@@ -34,28 +34,31 @@ use zen_agent_proto::control::{
     learning_intent_control_client::LearningIntentControlClient,
     memory_evidence_control_client::MemoryEvidenceControlClient,
     profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
-    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
+    runtime_control_client::RuntimeControlClient, scheduler_control_client::SchedulerControlClient,
+    session_control_client::SessionControlClient,
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     task_control_client::TaskControlClient, ActivateSkillVersionRequest,
-    ApplyMcpRegistryDraftRequest, BootstrapManagedRuntimeRequest, CancelChildTaskRequest,
-    CancelTaskRequest, CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
+    ApplyMcpRegistryDraftRequest, ApplyRecoverStaleSchedulerWorkRequest,
+    BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskRequest,
+    CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
     CreateDelegatedTaskPlanRequest, DisableProfileFactRequest, ExplainProfileFactRequest,
     ExplainSkillCatalogRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
     GetAggregatedDiagnosticsRequest, GetCanaryPromotionAssessmentRequest,
     GetChannelDeliveryWorkerStatusRequest, GetMcpAuthorizationStatusRequest,
     GetMemoryQualityRequest, GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
-    GetVersionRequest, GetWorkspaceReductionMetricsRequest, HealthCheckRequest,
-    ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    GetSchedulerStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptRequest, GetTaskDiagnosticsRequest,
+    GetTaskGraphRequest, GetTaskRequest, GetVersionRequest, GetWorkspaceReductionMetricsRequest,
+    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
     InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
-    InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
-    InterruptSessionRequest, ListCanaryPromotionAssessmentsRequest, ListExtensionsRequest,
-    ListExternalSourceTrustPoliciesRequest, ListLearningIntentsRequest, ListManagedRuntimesRequest,
-    ListMcpServersRequest, ListMemoryEvidenceRequest, ListMemoryImportanceRequest,
-    ListProfileFactsRequest, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest,
-    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest, ListSessionsRequest,
+    InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSchedulerWorkRequest,
+    InspectSkillPackageRequest, InterruptSessionRequest, ListCanaryPromotionAssessmentsRequest,
+    ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest, ListLearningIntentsRequest,
+    ListManagedRuntimesRequest, ListMcpServersRequest, ListMemoryEvidenceRequest,
+    ListMemoryImportanceRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
+    ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
+    ListRemoteRegistryStagedProposalsRequest, ListSchedulerQueueRequest, ListSessionsRequest,
     ListSkillCandidatesRequest, ListSkillCatalogRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListTaskGraphsRequest, ListTasksRequest,
     McpAuthorizationGrantIntent, McpServerAuthorizationStartSnapshot,
@@ -63,9 +66,10 @@ use zen_agent_proto::control::{
     RecallMemoryOnDemandRequest, RecommendSkillsRequest, RecordCanaryPromotionAssessmentRequest,
     ReductionMetricsRollupKey, RefreshRemoteRegistryRequest, ResetProfileFactsRequest,
     RespondApprovalRequest, ResumeParentFromTaskGraphRequest, ResumeSessionRequest,
-    ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest,
-    ReviewSkillCandidateRequest, RevokeMcpAuthorizationRequest, RevokeRememberedApprovalRequest,
-    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    RetrySchedulerWorkRequest, ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest,
+    ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest, RevokeMcpAuthorizationRequest,
+    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    SchedulerExecutionState, SchedulerExecutionStateValue, SchedulerWorkRef,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
     StartMcpAuthorizationRequest, StartSessionRequest, SubmitChannelIngressRequest,
     SubmitGatewayPromptRequest, SubmitPromptRequest, TestChannelTransportRequest,
@@ -77,6 +81,102 @@ use zen_agent_proto::control::{
 use zen_agent_proto::control::{submit_ingress_reply, SubmitIngressRequest};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+#[tokio::test]
+async fn scheduler_grpc_reports_disabled_empty_state_and_validates_mutation_reason() -> Result<()> {
+    let temp_root =
+        std::env::temp_dir().join(format!("zen-agent-grpc-scheduler-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let mut config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    config.scheduler.enabled = false;
+    let (endpoint, shutdown_tx, server_task) = spawn_service_with_resolved_config(config).await?;
+    let mut client = SchedulerControlClient::connect(endpoint).await?;
+
+    let status = client
+        .get_scheduler_status(GetSchedulerStatusRequest {})
+        .await?
+        .into_inner()
+        .status
+        .expect("scheduler status");
+    assert!(!status.enabled);
+    assert_eq!(status.health.expect("health").code, "DISABLED");
+
+    let queue = client
+        .list_scheduler_queue(ListSchedulerQueueRequest {
+            kind_code: None,
+            execution_state: None,
+            limit: 20,
+        })
+        .await?
+        .into_inner();
+    assert!(queue.items.is_empty());
+
+    let error = client
+        .list_scheduler_queue(ListSchedulerQueueRequest {
+            kind_code: None,
+            execution_state: None,
+            limit: 0,
+        })
+        .await
+        .expect_err("zero limit must be rejected");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+
+    let missing_work = SchedulerWorkRef {
+        kind_code: "BACKGROUND_JOB".to_owned(),
+        work_id: Uuid::new_v4().to_string(),
+    };
+    let error = client
+        .inspect_scheduler_work(InspectSchedulerWorkRequest {
+            work: Some(missing_work.clone()),
+        })
+        .await
+        .expect_err("missing work must be reported");
+    assert_eq!(error.code(), tonic::Code::NotFound);
+
+    let error = client
+        .retry_scheduler_work(RetrySchedulerWorkRequest {
+            work: Some(missing_work.clone()),
+            expected_state: Some(SchedulerExecutionStateValue {
+                value: SchedulerExecutionState::RetryScheduled as i32,
+                code: "RETRY_SCHEDULED".to_owned(),
+            }),
+            expected_updated_at: "2026-07-16T00:00:00Z".to_owned(),
+            operator_reason: " ".to_owned(),
+        })
+        .await
+        .expect_err("blank reason must be rejected");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+
+    let error = client
+        .retry_scheduler_work(RetrySchedulerWorkRequest {
+            work: Some(missing_work),
+            expected_state: Some(SchedulerExecutionStateValue {
+                value: SchedulerExecutionState::RetryScheduled as i32,
+                code: "RETRY_SCHEDULED".to_owned(),
+            }),
+            expected_updated_at: "2026-07-16T00:00:00Z".to_owned(),
+            operator_reason: "operator requested retry".to_owned(),
+        })
+        .await
+        .expect_err("missing work mutation must be reported");
+    assert_eq!(error.code(), tonic::Code::NotFound);
+
+    let error = client
+        .apply_recover_stale_scheduler_work(ApplyRecoverStaleSchedulerWorkRequest {
+            preview_token: " ".to_owned(),
+            operator_reason: "operator requested recovery".to_owned(),
+        })
+        .await
+        .expect_err("blank preview token must be rejected");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
 
 fn env_lock() -> MutexGuard<'static, ()> {
     ENV_LOCK.lock().expect("env lock poisoned")

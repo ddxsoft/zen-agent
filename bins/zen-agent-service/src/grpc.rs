@@ -34,8 +34,14 @@ use zen_agent_app::{
     McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
     McpOperatorOAuthRegistrationSummary, ProviderCheckRequest as AppProviderCheckRequest,
     ProviderCheckRunInput, ProviderCheckRunOutput, ProviderCheckRunner,
-    ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder, SchedulerRuntimeConfig,
-    SchedulerShutdownOutcome, SchedulerSupervisor, ServiceShellAppService,
+    ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
+    SchedulerHealthState as AppSchedulerHealthState, SchedulerLeaseState as AppSchedulerLeaseState,
+    SchedulerOperationSnapshot as AppSchedulerOperationSnapshot, SchedulerOperationsService,
+    SchedulerQueueFilter, SchedulerQueueItemSnapshot as AppSchedulerQueueItemSnapshot,
+    SchedulerRecoveryPreviewSnapshot as AppSchedulerRecoveryPreviewSnapshot, SchedulerRetryRequest,
+    SchedulerRuntimeConfig, SchedulerShutdownOutcome,
+    SchedulerStatusSnapshot as AppSchedulerStatusSnapshot, SchedulerSupervisor,
+    SchedulerWorkerState as AppSchedulerWorkerState, ServiceShellAppService,
     SubmitChannelPairingRequest, ZenAgentApp,
 };
 use zen_agent_domain::{
@@ -51,8 +57,12 @@ use zen_agent_domain::{
     ReductionMetricsRollup as DomainReductionMetricsRollup, RuntimeBootstrapEvidence,
     RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode,
     RuntimeCacheManifestStatus, RuntimeCachePruneProposal, RuntimeCacheVerificationState,
-    RuntimeResolutionEvidence, RuntimeSourcePolicy, SecretInjectionMode,
-    SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
+    RuntimeResolutionEvidence, RuntimeSourcePolicy,
+    SchedulerExecutionState as DomainSchedulerExecutionState,
+    SchedulerOperationResultCode as DomainSchedulerOperationResultCode,
+    SchedulerRetryDisposition as DomainSchedulerRetryDisposition,
+    SchedulerWorkKind as DomainSchedulerWorkKind, SchedulerWorkRef as DomainSchedulerWorkRef,
+    SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
 use zen_agent_llm_bridge::{
     config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
@@ -254,6 +264,37 @@ use zen_agent_proto::control::{
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 
+use zen_agent_proto::control::{
+    scheduler_control_server::{SchedulerControl, SchedulerControlServer},
+    ApplyRecoverStaleSchedulerWorkReply, ApplyRecoverStaleSchedulerWorkRequest,
+    CancelSchedulerWorkReply, CancelSchedulerWorkRequest, GetSchedulerStatusReply,
+    GetSchedulerStatusRequest, InspectSchedulerWorkReply, InspectSchedulerWorkRequest,
+    ListSchedulerQueueReply, ListSchedulerQueueRequest, PreviewRecoverStaleSchedulerWorkReply,
+    PreviewRecoverStaleSchedulerWorkRequest, RetrySchedulerWorkReply, RetrySchedulerWorkRequest,
+    SchedulerExecutionState as ProtoSchedulerExecutionState,
+    SchedulerExecutionStateValue as ProtoSchedulerExecutionStateValue,
+    SchedulerHealthReasonSnapshot as ProtoSchedulerHealthReasonSnapshot,
+    SchedulerHealthState as ProtoSchedulerHealthState,
+    SchedulerHealthStateValue as ProtoSchedulerHealthStateValue,
+    SchedulerLeaseState as ProtoSchedulerLeaseState,
+    SchedulerLeaseStateValue as ProtoSchedulerLeaseStateValue,
+    SchedulerOperationResult as ProtoSchedulerOperationResult,
+    SchedulerOperationResultValue as ProtoSchedulerOperationResultValue,
+    SchedulerOperationSnapshot as ProtoSchedulerOperationSnapshot,
+    SchedulerProcessMetricsSnapshot as ProtoSchedulerProcessMetricsSnapshot,
+    SchedulerQueueItemSnapshot as ProtoSchedulerQueueItemSnapshot,
+    SchedulerQueueMetricsSnapshot as ProtoSchedulerQueueMetricsSnapshot,
+    SchedulerRecoveryPreviewSnapshot as ProtoSchedulerRecoveryPreviewSnapshot,
+    SchedulerRetryDisposition as ProtoSchedulerRetryDisposition,
+    SchedulerRetryDispositionValue as ProtoSchedulerRetryDispositionValue,
+    SchedulerStatusSnapshot as ProtoSchedulerStatusSnapshot,
+    SchedulerWorkDetailSnapshot as ProtoSchedulerWorkDetailSnapshot,
+    SchedulerWorkRef as ProtoSchedulerWorkRef,
+    SchedulerWorkerSnapshot as ProtoSchedulerWorkerSnapshot,
+    SchedulerWorkerState as ProtoSchedulerWorkerState,
+    SchedulerWorkerStateValue as ProtoSchedulerWorkerStateValue,
+};
+
 #[derive(Debug, Clone)]
 pub enum ConfiguredChatModel {
     Stub(StubChatModel),
@@ -367,7 +408,7 @@ impl ChatModelPort for SwitchableChatModel {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ControlPlaneGrpc {
     shell: ServiceShellAppService,
     app: ZenAgentApp,
@@ -379,6 +420,7 @@ pub struct ControlPlaneGrpc {
     latest_runtime_bootstrap: Arc<RwLock<BTreeMap<String, RuntimeBootstrapEvidence>>>,
     workspace_root: PathBuf,
     dependency_preparation_proposals: Arc<RwLock<BTreeMap<String, DependencyPreparationProposal>>>,
+    scheduler_operations: Option<SchedulerOperationsService>,
 }
 
 #[derive(Debug, Clone)]
@@ -651,7 +693,22 @@ impl ControlPlaneGrpc {
             latest_runtime_bootstrap: Arc::new(RwLock::new(BTreeMap::new())),
             workspace_root: config.workspace_root.clone(),
             dependency_preparation_proposals: Arc::new(RwLock::new(BTreeMap::new())),
+            scheduler_operations: None,
         })
+    }
+
+    fn with_scheduler_operations(
+        mut self,
+        scheduler_operations: SchedulerOperationsService,
+    ) -> Self {
+        self.scheduler_operations = Some(scheduler_operations);
+        self
+    }
+
+    fn scheduler_operations(&self) -> Result<&SchedulerOperationsService, tonic::Status> {
+        self.scheduler_operations
+            .as_ref()
+            .ok_or_else(|| tonic::Status::unavailable("scheduler operations unavailable"))
     }
 
     async fn build_mcp_trust_policy(
@@ -5640,6 +5697,476 @@ impl DiagnosticsControl for ControlPlaneGrpc {
     }
 }
 
+#[tonic::async_trait]
+impl SchedulerControl for ControlPlaneGrpc {
+    async fn get_scheduler_status(
+        &self,
+        _request: tonic::Request<GetSchedulerStatusRequest>,
+    ) -> Result<tonic::Response<GetSchedulerStatusReply>, tonic::Status> {
+        let status = self
+            .scheduler_operations()?
+            .status(OffsetDateTime::now_utc())
+            .await
+            .map_err(map_scheduler_app_error)?;
+        Ok(tonic::Response::new(GetSchedulerStatusReply {
+            status: Some(map_scheduler_status(status)?),
+        }))
+    }
+
+    async fn list_scheduler_queue(
+        &self,
+        request: tonic::Request<ListSchedulerQueueRequest>,
+    ) -> Result<tonic::Response<ListSchedulerQueueReply>, tonic::Status> {
+        let request = request.into_inner();
+        let filter = SchedulerQueueFilter {
+            kind: request
+                .kind_code
+                .map(|value| parse_scheduler_kind(&value))
+                .transpose()?,
+            execution_state: request
+                .execution_state
+                .map(|value| parse_scheduler_execution_state(&value))
+                .transpose()?,
+            limit: request.limit as usize,
+        };
+        zen_agent_ports::validate_scheduler_queue_limit(filter.limit)
+            .map_err(map_scheduler_input_error)?;
+        let items = self
+            .scheduler_operations()?
+            .list_queue(filter, OffsetDateTime::now_utc())
+            .await
+            .map_err(map_scheduler_app_error)?
+            .into_iter()
+            .map(map_scheduler_queue_item)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(tonic::Response::new(ListSchedulerQueueReply { items }))
+    }
+
+    async fn inspect_scheduler_work(
+        &self,
+        request: tonic::Request<InspectSchedulerWorkRequest>,
+    ) -> Result<tonic::Response<InspectSchedulerWorkReply>, tonic::Status> {
+        let work = parse_scheduler_work_ref(request.into_inner().work)?;
+        let work = self
+            .scheduler_operations()?
+            .inspect(&work, OffsetDateTime::now_utc())
+            .await
+            .map_err(map_scheduler_app_error)?
+            .ok_or_else(|| tonic::Status::not_found("scheduler work not found"))?;
+        Ok(tonic::Response::new(InspectSchedulerWorkReply {
+            work: Some(map_scheduler_work_detail(work)?),
+        }))
+    }
+
+    async fn retry_scheduler_work(
+        &self,
+        request: tonic::Request<RetrySchedulerWorkRequest>,
+    ) -> Result<tonic::Response<RetrySchedulerWorkReply>, tonic::Status> {
+        let request = request.into_inner();
+        zen_agent_ports::validate_scheduler_operator_reason(&request.operator_reason)
+            .map_err(map_scheduler_input_error)?;
+        let operation = self
+            .scheduler_operations()?
+            .retry(
+                SchedulerRetryRequest {
+                    work: parse_scheduler_work_ref(request.work)?,
+                    expected_state: parse_required_scheduler_execution_state(
+                        request.expected_state,
+                    )?,
+                    expected_updated_at: parse_scheduler_time(&request.expected_updated_at)?,
+                    operator_reason: request.operator_reason,
+                },
+                OffsetDateTime::now_utc(),
+            )
+            .await
+            .map_err(map_scheduler_app_error)?;
+        Ok(tonic::Response::new(RetrySchedulerWorkReply {
+            operation: Some(map_applied_scheduler_operation(operation)?),
+        }))
+    }
+
+    async fn cancel_scheduler_work(
+        &self,
+        request: tonic::Request<CancelSchedulerWorkRequest>,
+    ) -> Result<tonic::Response<CancelSchedulerWorkReply>, tonic::Status> {
+        let request = request.into_inner();
+        zen_agent_ports::validate_scheduler_operator_reason(&request.operator_reason)
+            .map_err(map_scheduler_input_error)?;
+        let operation = self
+            .scheduler_operations()?
+            .cancel(
+                SchedulerRetryRequest {
+                    work: parse_scheduler_work_ref(request.work)?,
+                    expected_state: parse_required_scheduler_execution_state(
+                        request.expected_state,
+                    )?,
+                    expected_updated_at: parse_scheduler_time(&request.expected_updated_at)?,
+                    operator_reason: request.operator_reason,
+                },
+                OffsetDateTime::now_utc(),
+            )
+            .await
+            .map_err(map_scheduler_app_error)?;
+        Ok(tonic::Response::new(CancelSchedulerWorkReply {
+            operation: Some(map_applied_scheduler_operation(operation)?),
+        }))
+    }
+
+    async fn preview_recover_stale_scheduler_work(
+        &self,
+        request: tonic::Request<PreviewRecoverStaleSchedulerWorkRequest>,
+    ) -> Result<tonic::Response<PreviewRecoverStaleSchedulerWorkReply>, tonic::Status> {
+        let request = request.into_inner();
+        let limit = request.limit as usize;
+        zen_agent_ports::validate_scheduler_queue_limit(limit)
+            .map_err(map_scheduler_input_error)?;
+        let kind = request
+            .kind_code
+            .map(|value| parse_scheduler_kind(&value))
+            .transpose()?;
+        let candidates = self
+            .scheduler_operations()?
+            .preview_recover_stale(kind, limit, OffsetDateTime::now_utc())
+            .await
+            .map_err(map_scheduler_app_error)?
+            .into_iter()
+            .map(map_scheduler_recovery_preview)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(tonic::Response::new(
+            PreviewRecoverStaleSchedulerWorkReply { candidates },
+        ))
+    }
+
+    async fn apply_recover_stale_scheduler_work(
+        &self,
+        request: tonic::Request<ApplyRecoverStaleSchedulerWorkRequest>,
+    ) -> Result<tonic::Response<ApplyRecoverStaleSchedulerWorkReply>, tonic::Status> {
+        let request = request.into_inner();
+        if request.preview_token.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument(
+                "scheduler preview token is required",
+            ));
+        }
+        zen_agent_ports::validate_scheduler_operator_reason(&request.operator_reason)
+            .map_err(map_scheduler_input_error)?;
+        let operation = self
+            .scheduler_operations()?
+            .apply_recover_stale(
+                &request.preview_token,
+                &request.operator_reason,
+                OffsetDateTime::now_utc(),
+            )
+            .await
+            .map_err(map_scheduler_app_error)?;
+        Ok(tonic::Response::new(ApplyRecoverStaleSchedulerWorkReply {
+            operation: Some(map_applied_scheduler_operation(operation)?),
+        }))
+    }
+}
+
+fn map_scheduler_status(
+    value: AppSchedulerStatusSnapshot,
+) -> Result<ProtoSchedulerStatusSnapshot, tonic::Status> {
+    let (health_value, health_code) = map_scheduler_health(value.health);
+    Ok(ProtoSchedulerStatusSnapshot {
+        observed_at: format_scheduler_time(value.observed_at)?,
+        health: Some(ProtoSchedulerHealthStateValue {
+            value: health_value as i32,
+            code: health_code.to_owned(),
+        }),
+        health_reasons: value
+            .health_reasons
+            .into_iter()
+            .map(|reason| ProtoSchedulerHealthReasonSnapshot {
+                code: reason.code,
+                worker_kind_code: reason.worker_kind.map(|kind| kind.as_str().to_owned()),
+            })
+            .collect(),
+        enabled: value.enabled,
+        started_at: value.started_at.map(format_scheduler_time).transpose()?,
+        workers: value
+            .workers
+            .into_iter()
+            .map(|worker| {
+                let (state_value, state_code) = map_scheduler_worker_state(worker.state);
+                Ok(ProtoSchedulerWorkerSnapshot {
+                    kind_code: worker.kind.as_str().to_owned(),
+                    state: Some(ProtoSchedulerWorkerStateValue {
+                        value: state_value as i32,
+                        code: state_code.to_owned(),
+                    }),
+                    last_tick_at: worker.last_tick_at.map(format_scheduler_time).transpose()?,
+                    last_success_at: worker
+                        .last_success_at
+                        .map(format_scheduler_time)
+                        .transpose()?,
+                    last_heartbeat_at: worker
+                        .last_heartbeat_at
+                        .map(format_scheduler_time)
+                        .transpose()?,
+                    last_error_code: worker.last_error_code,
+                    last_duration_ms: worker.last_duration_ms,
+                    completed_tick_count: worker.completed_tick_count,
+                    failed_tick_count: worker.failed_tick_count,
+                    skipped_overlap_count: worker.skipped_overlap_count,
+                    throttle_multiplier: u32::from(worker.throttle_multiplier),
+                })
+            })
+            .collect::<Result<Vec<_>, tonic::Status>>()?,
+        queue: Some(ProtoSchedulerQueueMetricsSnapshot {
+            due_count: value.queue.due_count,
+            running_count: value.queue.running_count,
+            retry_scheduled_count: value.queue.retry_scheduled_count,
+            recovery_required_count: value.queue.recovery_required_count,
+            dead_lettered_count: value.queue.dead_lettered_count,
+            oldest_due_age_ms: value.queue.oldest_due_age_ms,
+            active_lease_count: value.queue.active_lease_count,
+            expired_lease_count: value.queue.expired_lease_count,
+        }),
+        process: Some(ProtoSchedulerProcessMetricsSnapshot {
+            claimed_count: value.process.claimed_count,
+            executed_count: value.process.executed_count,
+            failed_count: value.process.failed_count,
+            retry_scheduled_count: value.process.retry_scheduled_count,
+            dead_lettered_count: value.process.dead_lettered_count,
+            recovery_required_count: value.process.recovery_required_count,
+            stale_fence_count: value.process.stale_fence_count,
+            claim_conflict_count: value.process.claim_conflict_count,
+            deduplicated_count: value.process.deduplicated_count,
+            skipped_overlap_count: value.process.skipped_overlap_count,
+        }),
+    })
+}
+
+fn map_scheduler_queue_item(
+    value: AppSchedulerQueueItemSnapshot,
+) -> Result<ProtoSchedulerQueueItemSnapshot, tonic::Status> {
+    Ok(ProtoSchedulerQueueItemSnapshot {
+        work: Some(map_scheduler_work_ref(&value.work)),
+        execution_state: Some(map_scheduler_execution_state(value.execution_state)),
+        business_state_code: value.business_state_code,
+        action_state_code: value.action_state_code,
+        effective_due_at: value
+            .effective_due_at
+            .map(format_scheduler_time)
+            .transpose()?,
+        attempt_count: value.attempt_count,
+        max_attempts: value.max_attempts,
+        lease_state: Some(map_scheduler_lease_state(value.lease_state)),
+        lease_expires_at: value
+            .lease_expires_at
+            .map(format_scheduler_time)
+            .transpose()?,
+        last_heartbeat_at: value
+            .last_heartbeat_at
+            .map(format_scheduler_time)
+            .transpose()?,
+        last_error_code: value.last_error_code,
+        failure_class_code: value
+            .failure_class
+            .map(|failure| failure.as_str().to_owned()),
+        recovery_note_code: value.recovery_note_code,
+        updated_at: format_scheduler_time(value.updated_at)?,
+    })
+}
+
+fn map_scheduler_work_detail(
+    value: zen_agent_app::SchedulerWorkDetailSnapshot,
+) -> Result<ProtoSchedulerWorkDetailSnapshot, tonic::Status> {
+    Ok(ProtoSchedulerWorkDetailSnapshot {
+        item: Some(map_scheduler_queue_item(value.item)?),
+        safe_summary: value.safe_summary,
+    })
+}
+
+fn map_scheduler_recovery_preview(
+    value: AppSchedulerRecoveryPreviewSnapshot,
+) -> Result<ProtoSchedulerRecoveryPreviewSnapshot, tonic::Status> {
+    Ok(ProtoSchedulerRecoveryPreviewSnapshot {
+        preview_token: value.preview_token,
+        work: Some(map_scheduler_work_ref(&value.work)),
+        expected_state: Some(map_scheduler_execution_state(value.expected_state)),
+        expected_updated_at: format_scheduler_time(value.expected_updated_at)?,
+        recovery_reason_code: value.recovery_reason.as_str().to_owned(),
+        proposed_disposition: Some(map_scheduler_retry_disposition(value.proposed_disposition)),
+        expires_at: format_scheduler_time(value.expires_at)?,
+    })
+}
+
+fn map_applied_scheduler_operation(
+    value: AppSchedulerOperationSnapshot,
+) -> Result<ProtoSchedulerOperationSnapshot, tonic::Status> {
+    match value.code {
+        DomainSchedulerOperationResultCode::Applied => Ok(ProtoSchedulerOperationSnapshot {
+            result: Some(ProtoSchedulerOperationResultValue {
+                value: ProtoSchedulerOperationResult::Applied as i32,
+                code: value.code.as_str().to_owned(),
+            }),
+            work: value.work.map(map_scheduler_work_detail).transpose()?,
+        }),
+        DomainSchedulerOperationResultCode::NotFound => {
+            Err(tonic::Status::not_found("scheduler work not found"))
+        }
+        DomainSchedulerOperationResultCode::StaleExpectation => Err(tonic::Status::aborted(
+            "scheduler work expectation is stale",
+        )),
+        DomainSchedulerOperationResultCode::InvalidState
+        | DomainSchedulerOperationResultCode::PreviewExpired
+        | DomainSchedulerOperationResultCode::UnsupportedKind => {
+            Err(tonic::Status::failed_precondition(value.code.as_str()))
+        }
+    }
+}
+
+fn parse_scheduler_work_ref(
+    value: Option<ProtoSchedulerWorkRef>,
+) -> Result<DomainSchedulerWorkRef, tonic::Status> {
+    let value =
+        value.ok_or_else(|| tonic::Status::invalid_argument("scheduler work is required"))?;
+    DomainSchedulerWorkRef::new(parse_scheduler_kind(&value.kind_code)?, value.work_id)
+        .map_err(map_scheduler_input_error)
+}
+
+fn parse_scheduler_kind(value: &str) -> Result<DomainSchedulerWorkKind, tonic::Status> {
+    DomainSchedulerWorkKind::parse(value.trim()).map_err(map_scheduler_input_error)
+}
+
+fn parse_required_scheduler_execution_state(
+    value: Option<ProtoSchedulerExecutionStateValue>,
+) -> Result<DomainSchedulerExecutionState, tonic::Status> {
+    value
+        .as_ref()
+        .ok_or_else(|| tonic::Status::invalid_argument("scheduler execution state is required"))
+        .and_then(parse_scheduler_execution_state)
+}
+
+fn parse_scheduler_execution_state(
+    value: &ProtoSchedulerExecutionStateValue,
+) -> Result<DomainSchedulerExecutionState, tonic::Status> {
+    DomainSchedulerExecutionState::parse(value.code.trim()).map_err(map_scheduler_input_error)
+}
+
+fn parse_scheduler_time(value: &str) -> Result<OffsetDateTime, tonic::Status> {
+    OffsetDateTime::parse(value.trim(), &time::format_description::well_known::Rfc3339)
+        .map_err(|_| tonic::Status::invalid_argument("invalid scheduler timestamp"))
+}
+
+fn format_scheduler_time(value: OffsetDateTime) -> Result<String, tonic::Status> {
+    value
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|_| tonic::Status::internal("scheduler timestamp formatting failed"))
+}
+
+fn map_scheduler_work_ref(value: &DomainSchedulerWorkRef) -> ProtoSchedulerWorkRef {
+    ProtoSchedulerWorkRef {
+        kind_code: value.kind.as_str().to_owned(),
+        work_id: value.work_id.clone(),
+    }
+}
+
+fn map_scheduler_execution_state(
+    value: DomainSchedulerExecutionState,
+) -> ProtoSchedulerExecutionStateValue {
+    let proto = match value {
+        DomainSchedulerExecutionState::Ready => ProtoSchedulerExecutionState::Ready,
+        DomainSchedulerExecutionState::Claimed => ProtoSchedulerExecutionState::Claimed,
+        DomainSchedulerExecutionState::Executing => ProtoSchedulerExecutionState::Executing,
+        DomainSchedulerExecutionState::Succeeded => ProtoSchedulerExecutionState::Succeeded,
+        DomainSchedulerExecutionState::RetryScheduled => {
+            ProtoSchedulerExecutionState::RetryScheduled
+        }
+        DomainSchedulerExecutionState::DeadLettered => ProtoSchedulerExecutionState::DeadLettered,
+        DomainSchedulerExecutionState::RecoveryRequired => {
+            ProtoSchedulerExecutionState::RecoveryRequired
+        }
+        DomainSchedulerExecutionState::Canceled => ProtoSchedulerExecutionState::Canceled,
+    };
+    ProtoSchedulerExecutionStateValue {
+        value: proto as i32,
+        code: value.as_str().to_owned(),
+    }
+}
+
+fn map_scheduler_lease_state(value: AppSchedulerLeaseState) -> ProtoSchedulerLeaseStateValue {
+    let (proto, code) = match value {
+        AppSchedulerLeaseState::None => (ProtoSchedulerLeaseState::None, "NONE"),
+        AppSchedulerLeaseState::Active => (ProtoSchedulerLeaseState::Active, "ACTIVE"),
+        AppSchedulerLeaseState::Expired => (ProtoSchedulerLeaseState::Expired, "EXPIRED"),
+    };
+    ProtoSchedulerLeaseStateValue {
+        value: proto as i32,
+        code: code.to_owned(),
+    }
+}
+
+fn map_scheduler_retry_disposition(
+    value: DomainSchedulerRetryDisposition,
+) -> ProtoSchedulerRetryDispositionValue {
+    let proto = match value {
+        DomainSchedulerRetryDisposition::NoRetry => ProtoSchedulerRetryDisposition::NoRetry,
+        DomainSchedulerRetryDisposition::RetryScheduled => {
+            ProtoSchedulerRetryDisposition::RetryScheduled
+        }
+        DomainSchedulerRetryDisposition::DeadLettered => {
+            ProtoSchedulerRetryDisposition::DeadLettered
+        }
+        DomainSchedulerRetryDisposition::RecoveryRequired => {
+            ProtoSchedulerRetryDisposition::RecoveryRequired
+        }
+    };
+    ProtoSchedulerRetryDispositionValue {
+        value: proto as i32,
+        code: value.as_str().to_owned(),
+    }
+}
+
+fn map_scheduler_health(
+    value: AppSchedulerHealthState,
+) -> (ProtoSchedulerHealthState, &'static str) {
+    match value {
+        AppSchedulerHealthState::Disabled => (ProtoSchedulerHealthState::Disabled, "DISABLED"),
+        AppSchedulerHealthState::Healthy => (ProtoSchedulerHealthState::Healthy, "HEALTHY"),
+        AppSchedulerHealthState::Degraded => (ProtoSchedulerHealthState::Degraded, "DEGRADED"),
+        AppSchedulerHealthState::Stalled => (ProtoSchedulerHealthState::Stalled, "STALLED"),
+        AppSchedulerHealthState::RecoveryRequired => (
+            ProtoSchedulerHealthState::RecoveryRequired,
+            "RECOVERY_REQUIRED",
+        ),
+    }
+}
+
+fn map_scheduler_worker_state(
+    value: AppSchedulerWorkerState,
+) -> (ProtoSchedulerWorkerState, &'static str) {
+    match value {
+        AppSchedulerWorkerState::Disabled => (ProtoSchedulerWorkerState::Disabled, "DISABLED"),
+        AppSchedulerWorkerState::Starting => (ProtoSchedulerWorkerState::Starting, "STARTING"),
+        AppSchedulerWorkerState::Idle => (ProtoSchedulerWorkerState::Idle, "IDLE"),
+        AppSchedulerWorkerState::Running => (ProtoSchedulerWorkerState::Running, "RUNNING"),
+        AppSchedulerWorkerState::Throttled => (ProtoSchedulerWorkerState::Throttled, "THROTTLED"),
+        AppSchedulerWorkerState::Stopping => (ProtoSchedulerWorkerState::Stopping, "STOPPING"),
+        AppSchedulerWorkerState::Stopped => (ProtoSchedulerWorkerState::Stopped, "STOPPED"),
+    }
+}
+
+fn map_scheduler_input_error(_error: anyhow::Error) -> tonic::Status {
+    tonic::Status::invalid_argument("invalid scheduler operation input")
+}
+
+fn map_scheduler_app_error(error: anyhow::Error) -> tonic::Status {
+    let message = error.to_string();
+    if message.starts_with("scheduler queue limit")
+        || message.starts_with("scheduler operator reason")
+    {
+        return tonic::Status::invalid_argument("invalid scheduler operation input");
+    }
+    tracing::warn!(
+        reason_code = "scheduler.operations.failed",
+        "scheduler operation failed"
+    );
+    tonic::Status::internal("scheduler operation failed")
+}
+
 pub async fn serve_with_listener_shutdown_and_config<F>(
     listener: TcpListener,
     config: ResolvedServiceConfig,
@@ -5686,7 +6213,13 @@ where
         ControlPlaneGrpc::new_with_feishu_transport_override(&config, feishu_transport_override)
             .await?;
     let scheduler_runtime = SchedulerRuntimeConfig::try_from(&config.scheduler)?;
-    let scheduler = SchedulerSupervisor::start(grpc.app.clone(), scheduler_runtime)?;
+    let scheduler = SchedulerSupervisor::start(grpc.app.clone(), scheduler_runtime.clone())?;
+    let scheduler_operations = SchedulerOperationsService::new(
+        scheduler_runtime,
+        scheduler.snapshot_reader(),
+        Arc::new(grpc.provider_profiles.clone()),
+    );
+    let grpc = grpc.with_scheduler_operations(scheduler_operations);
     let scheduler_stop_for_shutdown = scheduler.stop_signal();
     let (delivery_stop_tx, mut delivery_stop_rx) = watch::channel(false);
     let delivery_ticker_task = if config.channel_delivery_ticker_enabled {
@@ -5742,6 +6275,7 @@ where
         .add_service(MemoryEvidenceControlServer::new(grpc.clone()))
         .add_service(TaskControlServer::new(grpc.clone()))
         .add_service(DiagnosticsControlServer::new(grpc.clone()))
+        .add_service(SchedulerControlServer::new(grpc.clone()))
         .add_service(SessionControlServer::new(grpc))
         .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async move {
             shutdown.await;
