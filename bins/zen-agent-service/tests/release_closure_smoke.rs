@@ -5597,7 +5597,7 @@ fn v0_14_0_boundary_audit_freezes_scheduler_authority_privacy_and_false_claims()
     let cli_scheduler = cli_main
         .split("pub(crate) enum SchedulerCommand")
         .nth(1)
-        .and_then(|tail| tail.split("async fn run_command").next())
+        .and_then(|tail| tail.split("pub(crate) enum ChannelResetCommand").next())
         .unwrap_or_default();
     let cli_rendering = cli_lib
         .split("pub fn format_scheduler_health_label")
