@@ -5,6 +5,7 @@ members = [
   "bins/zen-agent-tui",
   "bins/zen-agent-cli",
   "bins/zen-agent-channeld",
+  "bins/zen-agent-acp",
   "crates/zen-agent-domain",
   "crates/zen-agent-core",
   "crates/zen-agent-ports",
@@ -23,6 +24,7 @@ version = "0.1.0"
 
 [workspace.dependencies]
 zen-agent-client = { path = "crates/zen-agent-client" }
+agent-client-protocol = "=1.2.0"
 anyhow = "1"
 async-trait = "0.1"
 axum = "0.7"
