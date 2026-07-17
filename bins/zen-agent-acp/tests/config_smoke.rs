@@ -8,10 +8,7 @@ fn defaults_match_the_design() {
     let config = AcpBridgeConfig::try_from(args).expect("validate defaults");
     assert_eq!(config.endpoint, "http://127.0.0.1:50051");
     assert_eq!(config.prompt_timeout, Duration::from_millis(600_000));
-    assert_eq!(
-        config.writer_enqueue_timeout,
-        Duration::from_millis(5_000)
-    );
+    assert_eq!(config.writer_enqueue_timeout, Duration::from_millis(5_000));
     assert_eq!(config.shutdown_grace, Duration::from_millis(5_000));
     assert_eq!(config.max_sessions, 64);
     assert_eq!(config.max_in_flight_turns, 8);
@@ -38,10 +35,7 @@ fn explicit_values_are_preserved() {
     let config = AcpBridgeConfig::try_from(args).expect("validate explicit values");
     assert_eq!(config.endpoint, "http://127.0.0.1:61001");
     assert_eq!(config.prompt_timeout, Duration::from_millis(120_000));
-    assert_eq!(
-        config.writer_enqueue_timeout,
-        Duration::from_millis(2_500)
-    );
+    assert_eq!(config.writer_enqueue_timeout, Duration::from_millis(2_500));
     assert_eq!(config.shutdown_grace, Duration::from_millis(3_000));
     assert_eq!(config.max_sessions, 12);
     assert_eq!(config.max_in_flight_turns, 3);
@@ -65,12 +59,9 @@ fn zero_values_are_rejected() {
 #[test]
 fn prompt_timeout_above_thirty_minutes_is_rejected() {
     let too_large = (MAX_PROMPT_TIMEOUT_MS + 1).to_string();
-    let args = CliArgs::try_parse_from([
-        "zen-agent-acp",
-        "--prompt-timeout-ms",
-        too_large.as_str(),
-    ])
-    .expect("parse numeric syntax");
+    let args =
+        CliArgs::try_parse_from(["zen-agent-acp", "--prompt-timeout-ms", too_large.as_str()])
+            .expect("parse numeric syntax");
     let error = AcpBridgeConfig::try_from(args).expect_err("maximum must hold");
     assert_eq!(
         error.to_string(),

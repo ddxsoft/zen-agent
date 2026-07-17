@@ -16,11 +16,7 @@ pub struct AcpBridgeConfig {
 }
 
 #[derive(Debug, Clone, Parser)]
-#[command(
-    name = "zen-agent-acp",
-    version,
-    about = "Zen Agent ACP stdio bridge"
-)]
+#[command(name = "zen-agent-acp", version, about = "Zen Agent ACP stdio bridge")]
 pub struct CliArgs {
     #[arg(long)]
     pub endpoint: Option<String>,
@@ -56,15 +52,9 @@ impl TryFrom<CliArgs> for AcpBridgeConfig {
                 "--writer-enqueue-timeout-ms",
                 args.writer_enqueue_timeout_ms,
             )?,
-            shutdown_grace: positive_duration(
-                "--shutdown-grace-ms",
-                args.shutdown_grace_ms,
-            )?,
+            shutdown_grace: positive_duration("--shutdown-grace-ms", args.shutdown_grace_ms)?,
             max_sessions: positive_count("--max-sessions", args.max_sessions)?,
-            max_in_flight_turns: positive_count(
-                "--max-in-flight-turns",
-                args.max_in_flight_turns,
-            )?,
+            max_in_flight_turns: positive_count("--max-in-flight-turns", args.max_in_flight_turns)?,
         })
     }
 }
