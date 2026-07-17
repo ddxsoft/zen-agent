@@ -33,6 +33,8 @@ async fn sqlite_channel_store_persists_channel_bindings_events_and_delivery_acro
         .create_session(SessionRecord {
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,
@@ -685,6 +687,8 @@ async fn sqlite_channel_store_returns_latest_delivery_for_thread() -> Result<()>
         .create_session(SessionRecord {
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,
@@ -694,6 +698,8 @@ async fn sqlite_channel_store_returns_latest_delivery_for_thread() -> Result<()>
         .create_session(SessionRecord {
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,
@@ -787,6 +793,8 @@ async fn sqlite_channel_store_atomic_control_delivery_is_idempotent_and_rolls_ba
         .create_session(SessionRecord {
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,
@@ -911,6 +919,8 @@ async fn sqlite_channel_store_atomic_control_delivery_rejects_invalid_thread_sco
         .create_session(SessionRecord {
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,
@@ -977,6 +987,8 @@ async fn sqlite_channel_store_persists_delivery_retry_diagnostics() -> Result<()
         .create_session(SessionRecord {
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,
@@ -1055,6 +1067,8 @@ async fn governance_audit_and_source_evidence_round_trip_without_sensitive_paylo
         .create_session(SessionRecord {
             session_id: SessionId(Uuid::new_v4()),
             workspace_id: "default".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,

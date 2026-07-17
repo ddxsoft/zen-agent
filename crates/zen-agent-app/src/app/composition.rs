@@ -553,6 +553,7 @@ impl RuntimeServices {
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
         let session = Arc::new(SessionService::new(SessionServiceDeps {
+            authorization_root: workspace_root.clone(),
             sessions: handles.sessions.clone(),
             runtime_events: handles.runtime_events.clone(),
             context_projections: handles.context_projections.clone(),

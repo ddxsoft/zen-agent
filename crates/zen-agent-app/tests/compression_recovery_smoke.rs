@@ -2279,6 +2279,8 @@ async fn create_session_for_compaction_test(
         .create_session(SessionRecord {
             session_id,
             workspace_id: "workspace-test".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,

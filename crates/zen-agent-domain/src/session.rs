@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -24,6 +25,8 @@ impl SessionLifecycleState {
 pub struct SessionRecord {
     pub session_id: SessionId,
     pub workspace_id: String,
+    pub authorization_root: PathBuf,
+    pub working_directory: PathBuf,
     pub lifecycle_state: SessionLifecycleState,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,

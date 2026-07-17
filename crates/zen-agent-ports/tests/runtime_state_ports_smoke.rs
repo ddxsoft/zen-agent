@@ -20,6 +20,8 @@ impl SessionStorePort for NoopStore {
         Ok(Some(SessionRecord {
             session_id: session_id.clone(),
             workspace_id: "default".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: OffsetDateTime::UNIX_EPOCH,
             updated_at: OffsetDateTime::UNIX_EPOCH,
@@ -108,6 +110,8 @@ async fn runtime_state_ports_smoke() -> Result<()> {
         .update_session(SessionRecord {
             session_id: session_id.clone(),
             workspace_id: "default".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Interrupted,
             created_at: OffsetDateTime::UNIX_EPOCH,
             updated_at: OffsetDateTime::UNIX_EPOCH,

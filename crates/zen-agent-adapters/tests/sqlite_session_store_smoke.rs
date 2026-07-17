@@ -1,9 +1,89 @@
 use anyhow::Result;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use std::str::FromStr;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{SessionId, SessionLifecycleState, SessionRecord};
 use zen_agent_ports::{SessionListQuery, SessionStorePort, SESSION_LIST_LIMIT_MAX};
+
+#[tokio::test]
+async fn sqlite_session_store_workspace_binding_round_trips_and_reopens() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let working_directory = root.join("project-a");
+    std::fs::create_dir(&working_directory)?;
+    let working_directory = working_directory.canonicalize()?;
+    let database_url = sqlite_database_url(&root.join("sessions.sqlite3"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let record = SessionRecord {
+        session_id: SessionId(Uuid::new_v4()),
+        workspace_id: "workspace-binding".to_owned(),
+        authorization_root: root.clone(),
+        working_directory: working_directory.clone(),
+        lifecycle_state: SessionLifecycleState::Idle,
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        updated_at: OffsetDateTime::UNIX_EPOCH,
+    };
+
+    store.create_session(record.clone()).await?;
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let loaded = reopened
+        .get_session(&record.session_id)
+        .await?
+        .expect("persisted session");
+    assert_eq!(loaded.authorization_root, root);
+    assert_eq!(loaded.working_directory, working_directory);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_session_store_workspace_binding_backfills_legacy_blank_columns_once() -> Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let database_url = sqlite_database_url(&root.join("legacy.sqlite3"));
+    let session_id = SessionId(Uuid::new_v4());
+    let options = SqliteConnectOptions::from_str(&database_url)?.create_if_missing(true);
+    let pool = SqlitePoolOptions::new().connect_with(options).await?;
+    sqlx::query(
+        r#"
+        CREATE TABLE sessions (
+            session_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            lifecycle_state TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        "#,
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO sessions (session_id, workspace_id, lifecycle_state, created_at, updated_at)
+        VALUES (?1, 'legacy', 'IDLE', '1970-01-01T00:00:00Z', '1970-01-01T00:00:00Z')
+        "#,
+    )
+    .bind(session_id.0.to_string())
+    .execute(&pool)
+    .await?;
+    drop(pool);
+
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+
+    assert_eq!(store.backfill_session_workspace_bindings(&root).await?, 1);
+    assert_eq!(store.backfill_session_workspace_bindings(&root).await?, 0);
+    let loaded = store
+        .get_session(&session_id)
+        .await?
+        .expect("backfilled legacy session");
+    assert_eq!(loaded.authorization_root, root);
+    assert_eq!(loaded.working_directory, loaded.authorization_root);
+    Ok(())
+}
 
 #[tokio::test]
 async fn sqlite_session_store_lists_recent_sessions_with_limit_and_filter() -> Result<()> {
@@ -61,10 +141,18 @@ fn session(id: &str, state: SessionLifecycleState, updated_at: &str) -> Result<S
     Ok(SessionRecord {
         session_id: SessionId(Uuid::parse_str(id)?),
         workspace_id: "bootstrap".to_owned(),
+        authorization_root: std::env::temp_dir().canonicalize()?,
+        working_directory: std::env::temp_dir().canonicalize()?,
         lifecycle_state: state,
         created_at: updated_at,
         updated_at,
     })
+}
+
+fn sqlite_database_url(path: &std::path::Path) -> String {
+    let rendered = path.to_string_lossy();
+    let rendered = rendered.strip_prefix(r"\\?\").unwrap_or(&rendered);
+    format!("sqlite://{}", rendered.replace('\\', "/"))
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {

@@ -10,12 +10,17 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             workspace_id TEXT NOT NULL,
             lifecycle_state TEXT NOT NULL,
             created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            authorization_root TEXT,
+            working_directory TEXT
         );
         "#,
     )
     .execute(pool)
     .await?;
+
+    ensure_column(pool, "sessions", "authorization_root", "TEXT").await?;
+    ensure_column(pool, "sessions", "working_directory", "TEXT").await?;
 
     sqlx::query(
         r#"

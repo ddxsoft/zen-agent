@@ -5103,6 +5103,8 @@ async fn compaction_checkpoint_diagnostics_projects_latest_checkpoint_summary() 
     let session = SessionRecord {
         session_id: SessionId(Uuid::new_v4()),
         workspace_id: "default".to_owned(),
+        authorization_root: std::env::temp_dir(),
+        working_directory: std::env::temp_dir(),
         lifecycle_state: SessionLifecycleState::Idle,
         created_at: now,
         updated_at: now,
@@ -5157,6 +5159,8 @@ async fn llm_compaction_diagnostics_projects_default_disabled_and_latest_fallbac
     let session = SessionRecord {
         session_id: SessionId(Uuid::new_v4()),
         workspace_id: "default".to_owned(),
+        authorization_root: std::env::temp_dir(),
+        working_directory: std::env::temp_dir(),
         lifecycle_state: SessionLifecycleState::Idle,
         created_at: OffsetDateTime::now_utc(),
         updated_at: OffsetDateTime::now_utc(),

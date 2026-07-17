@@ -43,6 +43,8 @@ async fn persist_session_and_task(
     let session = SessionRecord {
         session_id: SessionId(Uuid::new_v4()),
         workspace_id: "workspace-1".to_owned(),
+        authorization_root: std::env::temp_dir(),
+        working_directory: std::env::temp_dir(),
         lifecycle_state: SessionLifecycleState::Idle,
         created_at: now,
         updated_at: now,

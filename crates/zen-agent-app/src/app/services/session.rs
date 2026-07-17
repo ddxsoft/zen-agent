@@ -1,4 +1,4 @@
-use std::{future::Future, sync::Arc};
+use std::{future::Future, path::PathBuf, sync::Arc};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -36,6 +36,7 @@ use crate::{
 
 #[derive(Clone)]
 pub(crate) struct SessionServiceDeps {
+    pub authorization_root: PathBuf,
     pub sessions: Arc<dyn SessionStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
@@ -111,6 +112,8 @@ impl SessionService {
             .create_session(SessionRecord {
                 session_id: SessionId(Uuid::new_v4()),
                 workspace_id: build_bootstrap_workspace().0,
+                authorization_root: self.deps.authorization_root.clone(),
+                working_directory: self.deps.authorization_root.clone(),
                 lifecycle_state: SessionLifecycleState::Idle,
                 created_at: now,
                 updated_at: now,

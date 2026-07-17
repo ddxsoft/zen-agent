@@ -544,6 +544,10 @@ where
     K: ExtensionCatalogPort + Clone + 'static,
 {
     std::fs::create_dir_all(&workspace_root)?;
+    let workspace_root = std::fs::canonicalize(workspace_root)?;
+    store
+        .backfill_session_workspace_bindings(&workspace_root)
+        .await?;
     if runtime_options.external_source_trust_policy_store.is_none() {
         runtime_options.external_source_trust_policy_store = Some(Arc::new(store.clone()));
     }

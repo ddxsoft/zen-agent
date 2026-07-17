@@ -18,6 +18,8 @@ async fn sqlite_runtime_event_store_round_trips_policy_budget_and_sandbox_events
         .create_session(SessionRecord {
             session_id: session_id.clone(),
             workspace_id: "workspace-1".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: OffsetDateTime::now_utc(),
             updated_at: OffsetDateTime::now_utc(),
@@ -108,6 +110,8 @@ async fn sqlite_runtime_event_store_round_trips_streaming_event_kinds() -> Resul
         .create_session(SessionRecord {
             session_id: session_id.clone(),
             workspace_id: "workspace-1".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,
@@ -171,6 +175,8 @@ async fn sqlite_runtime_events_after_cursor_are_ordered_empty_at_latest_and_empt
         .create_session(SessionRecord {
             session_id: session_id.clone(),
             workspace_id: "workspace-1".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,
@@ -224,6 +230,8 @@ async fn sqlite_runtime_event_store_round_trips_tool_outcome_payload_after_reope
         .create_session(SessionRecord {
             session_id: session_id.clone(),
             workspace_id: "workspace-1".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,

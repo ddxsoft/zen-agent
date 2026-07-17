@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sqlx::Row;
+use std::path::{Path, PathBuf};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{SessionId, SessionLifecycleState, SessionRecord};
@@ -13,8 +14,11 @@ impl SessionStorePort for SqliteRuntimeStateStore {
     async fn create_session(&self, session: SessionRecord) -> Result<SessionRecord> {
         sqlx::query(
             r#"
-            INSERT INTO sessions (session_id, workspace_id, lifecycle_state, created_at, updated_at)
-            VALUES (?1, ?2, ?3, ?4, ?5)
+            INSERT INTO sessions (
+                session_id, workspace_id, lifecycle_state, created_at, updated_at,
+                authorization_root, working_directory
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
             "#,
         )
         .bind(session.session_id.0.to_string())
@@ -22,6 +26,8 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         .bind(session.lifecycle_state.as_str())
         .bind(format_timestamp(session.created_at)?)
         .bind(format_timestamp(session.updated_at)?)
+        .bind(path_text(&session.authorization_root)?)
+        .bind(path_text(&session.working_directory)?)
         .execute(&self.pool)
         .await?;
 
@@ -31,7 +37,8 @@ impl SessionStorePort for SqliteRuntimeStateStore {
     async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>> {
         let row = sqlx::query(
             r#"
-            SELECT session_id, workspace_id, lifecycle_state, created_at, updated_at
+            SELECT session_id, workspace_id, lifecycle_state, created_at, updated_at,
+                   authorization_root, working_directory
             FROM sessions
             WHERE session_id = ?1
             "#,
@@ -47,7 +54,8 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         sqlx::query(
             r#"
             UPDATE sessions
-            SET workspace_id = ?2, lifecycle_state = ?3, updated_at = ?4
+            SET workspace_id = ?2, lifecycle_state = ?3, updated_at = ?4,
+                authorization_root = ?5, working_directory = ?6
             WHERE session_id = ?1
             "#,
         )
@@ -55,6 +63,8 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         .bind(session.workspace_id.clone())
         .bind(session.lifecycle_state.as_str())
         .bind(format_timestamp(session.updated_at)?)
+        .bind(path_text(&session.authorization_root)?)
+        .bind(path_text(&session.working_directory)?)
         .execute(&self.pool)
         .await?;
 
@@ -66,7 +76,8 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         let rows = if let Some(status) = query.status_filter {
             sqlx::query(
                 r#"
-                SELECT s.session_id, s.workspace_id, s.lifecycle_state, s.created_at, s.updated_at
+                SELECT s.session_id, s.workspace_id, s.lifecycle_state, s.created_at, s.updated_at,
+                       s.authorization_root, s.working_directory
                 FROM sessions s
                 LEFT JOIN (
                     SELECT session_id, MAX(recorded_at) AS latest_event_at
@@ -88,7 +99,8 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         } else {
             sqlx::query(
                 r#"
-                SELECT s.session_id, s.workspace_id, s.lifecycle_state, s.created_at, s.updated_at
+                SELECT s.session_id, s.workspace_id, s.lifecycle_state, s.created_at, s.updated_at,
+                       s.authorization_root, s.working_directory
                 FROM sessions s
                 LEFT JOIN (
                     SELECT session_id, MAX(recorded_at) AS latest_event_at
@@ -111,14 +123,54 @@ impl SessionStorePort for SqliteRuntimeStateStore {
     }
 }
 
+impl SqliteRuntimeStateStore {
+    pub async fn backfill_session_workspace_bindings(&self, canonical_root: &Path) -> Result<u64> {
+        let canonical_root = path_text(canonical_root)?;
+        let result = sqlx::query(
+            r#"
+            UPDATE sessions
+            SET authorization_root = CASE
+                    WHEN authorization_root IS NULL OR TRIM(authorization_root) = '' THEN ?1
+                    ELSE authorization_root
+                END,
+                working_directory = CASE
+                    WHEN working_directory IS NULL OR TRIM(working_directory) = '' THEN ?1
+                    ELSE working_directory
+                END
+            WHERE authorization_root IS NULL OR TRIM(authorization_root) = ''
+               OR working_directory IS NULL OR TRIM(working_directory) = ''
+            "#,
+        )
+        .bind(canonical_root)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+}
+
 fn map_session_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionRecord> {
     Ok(SessionRecord {
         session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
         workspace_id: row.get("workspace_id"),
+        authorization_root: required_path(&row, "authorization_root")?,
+        working_directory: required_path(&row, "working_directory")?,
         lifecycle_state: parse_lifecycle_state(row.get::<&str, _>("lifecycle_state"))?,
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
     })
+}
+
+fn required_path(row: &sqlx::sqlite::SqliteRow, column: &str) -> Result<PathBuf> {
+    let value = row
+        .try_get::<Option<String>, _>(column)?
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| anyhow!("session workspace binding column is blank: {column}"))?;
+    Ok(PathBuf::from(value))
+}
+
+fn path_text(path: &Path) -> Result<&str> {
+    path.to_str()
+        .ok_or_else(|| anyhow!("session workspace binding path is not valid UTF-8"))
 }
 
 fn parse_lifecycle_state(value: &str) -> Result<SessionLifecycleState> {

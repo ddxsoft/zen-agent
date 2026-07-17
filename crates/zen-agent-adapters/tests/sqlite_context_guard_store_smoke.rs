@@ -16,6 +16,8 @@ async fn sqlite_context_guard_store_persists_state_and_bridge_fields() -> Result
         .create_session(SessionRecord {
             session_id: session_id.clone(),
             workspace_id: "workspace-guard-store".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
             lifecycle_state: SessionLifecycleState::Idle,
             created_at: now,
             updated_at: now,

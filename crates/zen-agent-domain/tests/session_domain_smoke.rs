@@ -12,6 +12,8 @@ fn session_domain_smoke() {
     let session = SessionRecord {
         session_id: session_id.clone(),
         workspace_id: "default".to_owned(),
+        authorization_root: std::path::PathBuf::from("C:/workspace"),
+        working_directory: std::path::PathBuf::from("C:/workspace/project-a"),
         lifecycle_state: SessionLifecycleState::Idle,
         created_at: timestamp,
         updated_at: timestamp,
@@ -27,8 +29,34 @@ fn session_domain_smoke() {
     };
 
     assert_eq!(session.workspace_id, "default");
+    assert_eq!(
+        session.authorization_root,
+        std::path::PathBuf::from("C:/workspace")
+    );
+    assert_eq!(
+        session.working_directory,
+        std::path::PathBuf::from("C:/workspace/project-a")
+    );
     assert_eq!(session.lifecycle_state, SessionLifecycleState::Idle);
     assert_eq!(SessionLifecycleState::Interrupted.as_str(), "INTERRUPTED");
     assert_eq!(event.event_kind, RuntimeEventKind::SessionStarted);
     assert_eq!(event.sequence_no, 1);
+}
+
+#[test]
+fn session_workspace_binding_keeps_authorization_and_working_directory_distinct() {
+    let session = SessionRecord {
+        session_id: SessionId(Uuid::new_v4()),
+        workspace_id: "workspace-binding".to_owned(),
+        authorization_root: std::path::PathBuf::from("C:/workspace"),
+        working_directory: std::path::PathBuf::from("C:/workspace/project-a"),
+        lifecycle_state: SessionLifecycleState::Idle,
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        updated_at: OffsetDateTime::UNIX_EPOCH,
+    };
+
+    assert_ne!(session.authorization_root, session.working_directory);
+    assert!(session
+        .working_directory
+        .starts_with(&session.authorization_root));
 }
