@@ -240,6 +240,7 @@ impl ApprovedToolContinuationService {
         );
         let (messages, mut trace) = assemble_replay_messages_with_trace_and_pressure(
             &session.workspace_id,
+            &session.working_directory,
             &memory_context.memories,
             &[],
             &profile_context.profile_facts,
@@ -320,5 +321,42 @@ impl ApprovedToolContinuationOrchestrator {
         note.push_str(" profile_context_note=");
         note.push_str(&profile_context.context_note);
         note
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approved_tool_continuation_prompt_uses_working_directory() -> Result<()> {
+        let working_directory = std::path::Path::new("workspace/project-a");
+        let (messages, _) = assemble_replay_messages_with_trace_and_pressure(
+            "default",
+            working_directory,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            None,
+            CompressionPromptContext::compressed_only(None),
+            &[],
+            false,
+            None,
+            None,
+            None,
+            None,
+            &zen_agent_domain::ContextBudgetPolicy::legacy_default(),
+            PromptPressureInput::default(),
+            0,
+            0,
+            0,
+            "projection=none".to_owned(),
+        )?;
+        assert!(messages[0]
+            .content
+            .contains("Working directory: `workspace/project-a`."));
+        Ok(())
     }
 }

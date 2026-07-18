@@ -69,6 +69,7 @@ pub(crate) struct ComposedPromptSections {
 
 pub(crate) struct PromptSourceSectionBuildInput<'a> {
     pub workspace_id: &'a str,
+    pub working_directory: &'a std::path::Path,
     pub tool_rule_memories: &'a [MemoryRecord],
     pub working_memories: &'a [MemoryRecord],
     pub memories: &'a [MemoryRecord],
@@ -312,8 +313,9 @@ pub(crate) fn build_prompt_source_sections(
             kind: PromptSectionKind::Workspace,
             evidence_class: PromptSectionEvidenceClass::Instruction,
             content: format!(
-                "You are zen-agent operating in workspace `{}`.",
-                input.workspace_id
+                "You are zen-agent operating in workspace `{}`.\nWorking directory: `{}`.",
+                input.workspace_id,
+                input.working_directory.display()
             ),
         },
         source_record_section(

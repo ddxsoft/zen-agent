@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use anyhow::Result;
 use zen_agent_domain::MemoryRecallCitationPayload;
 use zen_agent_domain::{
@@ -169,6 +171,7 @@ pub fn assemble_turn_messages_with_trace(
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
     let (messages, trace, _) = assemble_turn_messages_with_trace_and_sections(
         workspace_id,
+        Path::new(workspace_id),
         &[],
         &[],
         memories,
@@ -195,6 +198,7 @@ pub fn assemble_turn_messages_with_trace(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     workspace_id: &str,
+    working_directory: &Path,
     tool_rule_memories: &[MemoryRecord],
     working_memories: &[MemoryRecord],
     memories: &[MemoryRecord],
@@ -221,6 +225,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
 )> {
     let (mut messages, mut trace, sections) = assemble_replay_messages_with_trace_and_sections(
         workspace_id,
+        working_directory,
         tool_rule_memories,
         working_memories,
         memories,
@@ -515,6 +520,7 @@ pub fn assemble_replay_messages_with_trace(
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
     let (messages, trace, _) = assemble_replay_messages_with_trace_and_sections(
         workspace_id,
+        Path::new(workspace_id),
         &[],
         &[],
         memories,
@@ -543,6 +549,7 @@ pub fn assemble_replay_messages_with_trace(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
     workspace_id: &str,
+    working_directory: &Path,
     memories: &[MemoryRecord],
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
@@ -565,6 +572,7 @@ pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
     let (messages, trace, _) = assemble_replay_messages_with_trace_and_sections(
         workspace_id,
+        working_directory,
         &[],
         &[],
         memories,
@@ -593,6 +601,7 @@ pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
 #[allow(clippy::too_many_arguments)]
 fn assemble_replay_messages_with_trace_and_sections(
     workspace_id: &str,
+    working_directory: &Path,
     tool_rule_memories: &[MemoryRecord],
     working_memories: &[MemoryRecord],
     memories: &[MemoryRecord],
@@ -621,6 +630,7 @@ fn assemble_replay_messages_with_trace_and_sections(
 )> {
     let mut sections = build_prompt_source_sections(PromptSourceSectionBuildInput {
         workspace_id,
+        working_directory,
         tool_rule_memories,
         working_memories,
         memories,

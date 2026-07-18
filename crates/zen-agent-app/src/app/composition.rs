@@ -4890,6 +4890,7 @@ impl RuntimeArchitecture {
         let mut snapshot = crate::session::context_service::build_prompt_context_snapshot(
             crate::session::context_service::PromptContextBuildInput {
                 workspace_id: &session.workspace_id,
+                working_directory: &session.working_directory,
                 prompt_context,
                 memories,
                 working_memories,

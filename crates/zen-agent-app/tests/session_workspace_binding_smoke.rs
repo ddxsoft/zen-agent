@@ -59,6 +59,38 @@ async fn session_workspace_binding_accepts_legacy_root_and_nested_directory() ->
 }
 
 #[tokio::test]
+async fn prompt_uses_working_directory_in_system_message_only() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("workspace");
+    let cwd = root.join("project-a");
+    std::fs::create_dir_all(&cwd)?;
+    let app = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(root)
+        .build_memory_aware()
+        .await?;
+    let session = app
+        .session()
+        .start_session_with_input(StartSessionInput {
+            requested_working_directory: Some(cwd.clone()),
+        })
+        .await?;
+    let prompt = "inspect the current project";
+    let messages = app
+        .submit_prompt_and_capture_messages(session.session_id, prompt.to_owned())
+        .await?;
+
+    let system = messages.first().expect("system message");
+    assert!(system.content.contains(&format!(
+        "Working directory: `{}`.",
+        cwd.canonicalize()?.display()
+    )));
+    let user = messages.last().expect("user message");
+    assert_eq!(user.content, prompt);
+    assert!(!user.content.contains("Working directory:"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_workspace_binding_rejects_invalid_paths_without_creating_a_session() -> Result<()>
 {
     let temp = tempfile::tempdir()?;

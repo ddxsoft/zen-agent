@@ -72,6 +72,7 @@ pub struct PromptContextSnapshot {
 
 pub(crate) struct PromptContextBuildInput<'a> {
     pub workspace_id: &'a str,
+    pub working_directory: &'a std::path::Path,
     pub prompt_context: SessionPromptContext,
     pub memories: Vec<MemoryRecord>,
     pub working_memories: Vec<MemoryRecord>,
@@ -128,6 +129,7 @@ pub(crate) fn build_prompt_context_snapshot(
     let (messages, mut prompt_trace, prompt_sections) =
         assemble_turn_messages_with_trace_and_sections(
             input.workspace_id,
+            input.working_directory,
             &input.tool_rule_memories,
             &input.working_memories,
             &input.memories,
