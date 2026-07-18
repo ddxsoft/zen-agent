@@ -2,6 +2,7 @@
 pub mod config;
 pub mod connection;
 pub mod error;
+pub mod map;
 pub mod methods;
 pub mod session_runtime;
 pub mod zen_client;

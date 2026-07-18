@@ -50,20 +50,60 @@ impl ZenSessionPort for ZenGrpcSessionClient {
 
     async fn validate_session_resource_path(
         &self,
-        _zen_session_id: &str,
-        _candidate: PathBuf,
+        zen_session_id: &str,
+        candidate: PathBuf,
     ) -> Result<ValidatedResourcePath, BridgeError> {
-        Err(BridgeError::new(
-            BridgeErrorKind::UnsupportedContent,
-            "acp.content.file_resource.unsupported",
-        ))
+        let validated = zen_agent_client::validate_session_resource_path(
+            self.endpoint.clone(),
+            zen_session_id.to_owned(),
+            candidate,
+        )
+        .await
+        .map_err(map_resource_client_error)?;
+        Ok(ValidatedResourcePath {
+            canonical_path: validated.canonical_path,
+        })
+    }
+}
+
+fn map_resource_client_error(error: ClientError) -> BridgeError {
+    match error {
+        ClientError::RpcFailed { code, .. }
+            if code.to_ascii_lowercase().contains("not implemented") =>
+        {
+            BridgeError::new(
+                BridgeErrorKind::UnsupportedContent,
+                "acp.content.file_resource.unsupported",
+            )
+        }
+        ClientError::RpcFailed { code, .. } if code.to_ascii_lowercase().contains("not found") => {
+            BridgeError::new(BridgeErrorKind::SessionNotFound, "acp.session.not_found")
+        }
+        ClientError::RpcFailed { code, .. }
+            if code.to_ascii_lowercase().contains("invalid argument") =>
+        {
+            BridgeError::new(
+                BridgeErrorKind::UnsupportedContent,
+                "acp.content.file_resource.rejected",
+            )
+        }
+        ClientError::Unreachable { .. }
+        | ClientError::InvalidEndpoint { .. }
+        | ClientError::Timeout { .. } => BridgeError::new(
+            BridgeErrorKind::ServiceUnavailable,
+            "zen.service.unavailable",
+        ),
+        ClientError::RpcFailed { .. } => {
+            BridgeError::new(BridgeErrorKind::Internal, "zen.resource_path.failed")
+        }
     }
 }
 
 fn map_client_error(error: ClientError) -> BridgeError {
     match error {
         ClientError::RpcFailed { code, message }
-            if code.to_ascii_lowercase().contains("invalid_argument")
+            if code.to_ascii_lowercase().contains("invalid argument")
+                || code.to_ascii_lowercase().contains("invalid_argument")
                 || code.to_ascii_lowercase().contains("invalidargument") =>
         {
             BridgeError::new(
@@ -94,5 +134,49 @@ fn map_working_directory_code(message: &str) -> &'static str {
             "session.working_directory.outside_authorization_root"
         }
         _ => "session.working_directory.invalid",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rpc(code: &str, message: &str) -> ClientError {
+        ClientError::RpcFailed {
+            code: code.to_owned(),
+            message: message.to_owned(),
+        }
+    }
+
+    #[test]
+    fn resource_client_error_recognizes_tonic_display_codes() {
+        assert_eq!(
+            map_resource_client_error(rpc(
+                "Operation is not implemented or not supported",
+                "unused",
+            ))
+            .kind(),
+            BridgeErrorKind::UnsupportedContent
+        );
+        assert_eq!(
+            map_resource_client_error(rpc("Some requested entity was not found", "unused",)).kind(),
+            BridgeErrorKind::SessionNotFound
+        );
+        assert_eq!(
+            map_resource_client_error(rpc("Client specified an invalid argument", "unused",))
+                .kind(),
+            BridgeErrorKind::UnsupportedContent
+        );
+    }
+
+    #[test]
+    fn session_client_error_recognizes_tonic_invalid_argument_description() {
+        let error = map_client_error(rpc(
+            "Client specified an invalid argument",
+            "session.working_directory.not_found",
+        ));
+
+        assert_eq!(error.kind(), BridgeErrorKind::InvalidParams);
+        assert_eq!(error.public_code(), "session.working_directory.not_found");
     }
 }
