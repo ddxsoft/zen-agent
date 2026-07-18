@@ -3,7 +3,10 @@ use async_trait::async_trait;
 use crate::{
     app::contracts::PromptSubmitExecutor,
     session::{
-        api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptResult},
+        api::{
+            InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptInput,
+            SubmitPromptResult,
+        },
         service::SessionAppRuntimeBoundary,
         snapshot::{
             RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
@@ -58,6 +61,14 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
             skill_names,
         )
         .await
+    }
+
+    async fn submit_prompt_with_input(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: SubmitPromptInput,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        RuntimeArchitecture::submit_prompt_with_input(self, executor, input).await
     }
 
     async fn interrupt_session(

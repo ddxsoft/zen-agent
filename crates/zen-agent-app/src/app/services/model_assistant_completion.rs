@@ -154,6 +154,7 @@ impl ModelAssistantCompletionService {
                     RuntimeEventKind::AssistantDelta,
                     serde_json::to_string(&PromptExecutionWorkflow::assistant_delta_payload(
                         executing_task.task_id.0.to_string(),
+                        executing_task.turn_id.clone(),
                         assistant_text.clone(),
                         0,
                         true,
@@ -179,6 +180,7 @@ impl ModelAssistantCompletionService {
                 next_sequence_no,
                 RuntimeEventKind::AssistantTurnCompleted,
                 serde_json::to_string(&PromptExecutionWorkflow::assistant_turn_completed_payload(
+                    &executing_task,
                     assistant_text.clone(),
                 ))?,
             )
@@ -229,6 +231,7 @@ impl ModelAssistantCompletionOrchestrator {
     ) -> SubmitPromptResult {
         SubmitPromptResult {
             session_id: session.session_id.0.to_string(),
+            turn_id: outcome.task.turn_id.clone(),
             lifecycle_state: session.lifecycle_state.as_str().to_owned(),
             workspace_id: session.workspace_id.clone(),
             assistant_text: outcome.assistant_text,

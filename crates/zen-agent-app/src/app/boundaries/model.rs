@@ -106,6 +106,7 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
         &self,
         session_id: &SessionId,
         task_id: &str,
+        turn_id: &str,
         next_sequence_no: &mut i64,
         delta: String,
         delta_index: u32,
@@ -114,6 +115,7 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
             self,
             session_id,
             task_id,
+            turn_id,
             next_sequence_no,
             delta,
             delta_index,
@@ -230,6 +232,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             ModelChatRequestInput {
                 session_id: session.session_id.clone(),
                 task_id: executing_task.task_id.0.to_string(),
+                turn_id: executing_task.turn_id.clone(),
                 metadata: metadata.clone(),
                 request,
             },
@@ -725,8 +728,9 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         session: &SessionRecord,
         prompt_text: String,
         reserved_task_id: Option<TaskId>,
+        turn_id: String,
     ) -> anyhow::Result<TaskRecord> {
-        self.create_prompt_task(session, prompt_text, reserved_task_id)
+        self.create_prompt_task(session, prompt_text, reserved_task_id, turn_id)
             .await
     }
 
@@ -785,11 +789,13 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
     ) -> anyhow::Result<i64> {
         let PreparedSubmitUserPromptInput {
             session,
+            planned_task,
             prompt_text,
             mut next_sequence_no,
         } = input;
         self.record_submit_user_prompt(
             &session,
+            &planned_task,
             &prompt_text,
             &mut next_sequence_no,
             time::OffsetDateTime::now_utc(),
@@ -1047,6 +1053,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
 
         Ok(Some(SubmitPromptResult {
             session_id: input.inline.session.session_id.0.to_string(),
+            turn_id: failed_task.turn_id.clone(),
             lifecycle_state: input.inline.session.lifecycle_state.as_str().to_owned(),
             workspace_id: input.inline.session.workspace_id.clone(),
             assistant_text: String::new(),

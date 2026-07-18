@@ -8,7 +8,10 @@ use crate::{
     app::contracts::PromptSubmitExecutor,
     memory::workflow::retrieval::CapturedMessagesPort,
     session::{
-        api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptResult},
+        api::{
+            InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptInput,
+            SubmitPromptResult,
+        },
         snapshot::{
             BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
             SessionListSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot,
@@ -41,6 +44,12 @@ pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
         session_id: String,
         prompt_text: String,
         skill_names: Vec<String>,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn submit_prompt_with_input(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: SubmitPromptInput,
     ) -> Result<SubmitPromptResult>;
 
     async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult>;
@@ -186,9 +195,13 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
         session_id: String,
         prompt_text: String,
     ) -> Result<SubmitPromptResult> {
-        self.runtime
-            .submit_prompt(self.executor, session_id, prompt_text)
-            .await
+        self.submit_prompt_with_input(SubmitPromptInput {
+            session_id,
+            turn_id: None,
+            prompt_text,
+            skill_names: Vec::new(),
+        })
+        .await
     }
 
     pub async fn submit_prompt_with_skills(
@@ -197,8 +210,21 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
         prompt_text: String,
         skill_names: Vec<String>,
     ) -> Result<SubmitPromptResult> {
+        self.submit_prompt_with_input(SubmitPromptInput {
+            session_id,
+            turn_id: None,
+            prompt_text,
+            skill_names,
+        })
+        .await
+    }
+
+    pub async fn submit_prompt_with_input(
+        &self,
+        input: SubmitPromptInput,
+    ) -> Result<SubmitPromptResult> {
         self.runtime
-            .submit_prompt_with_skills(self.executor, session_id, prompt_text, skill_names)
+            .submit_prompt_with_input(self.executor, input)
             .await
     }
 

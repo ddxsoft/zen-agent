@@ -875,6 +875,7 @@ pub(crate) trait TaskCommands: Send + Sync {
         session: &SessionRecord,
         prompt_text: String,
         reserved_task_id: Option<TaskId>,
+        turn_id: String,
     ) -> Result<TaskExecutionState>;
 
     async fn transition(&self, input: TaskTransitionInput) -> Result<TaskExecutionState>;
@@ -975,6 +976,7 @@ pub(crate) trait PromptSubmitExecutor: ModelCallStartRuntimePort + Sync {
         session: &SessionRecord,
         prompt_text: String,
         reserved_task_id: Option<TaskId>,
+        turn_id: String,
     ) -> Result<TaskRecord>;
 
     async fn evaluate_prepared_submit_guard(

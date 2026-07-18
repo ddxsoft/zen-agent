@@ -15,6 +15,7 @@ use crate::{
 pub(crate) struct ModelChatRequestInput {
     pub session_id: SessionId,
     pub task_id: String,
+    pub turn_id: String,
     pub metadata: ChatModelCapabilityMetadata,
     pub request: ChatCompletionRequest,
 }
@@ -35,6 +36,7 @@ pub(crate) trait ModelChatRequestRuntimePort: Sync {
         &self,
         session_id: &SessionId,
         task_id: &str,
+        turn_id: &str,
         next_sequence_no: &mut i64,
         delta: String,
         delta_index: u32,
@@ -107,6 +109,7 @@ impl ModelChatRequestService {
         let ModelChatRequestInput {
             session_id,
             task_id,
+            turn_id,
             metadata,
             request,
         } = input;
@@ -132,6 +135,7 @@ impl ModelChatRequestService {
                             .record_stream_assistant_delta(
                                 &session_id,
                                 &task_id,
+                                &turn_id,
                                 next_sequence_no,
                                 delta.clone(),
                                 text_delta_index,
@@ -230,6 +234,7 @@ impl ModelChatRequestService {
         runtime: &R,
         session_id: &SessionId,
         task_id: &str,
+        turn_id: &str,
         next_sequence_no: &mut i64,
         delta: String,
         delta_index: u32,
@@ -244,6 +249,7 @@ impl ModelChatRequestService {
                 RuntimeEventKind::AssistantDelta,
                 serde_json::to_string(&PromptExecutionWorkflow::assistant_delta_payload(
                     task_id.to_owned(),
+                    turn_id.to_owned(),
                     delta,
                     delta_index,
                     false,

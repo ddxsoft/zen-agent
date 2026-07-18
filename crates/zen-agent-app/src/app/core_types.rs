@@ -230,6 +230,7 @@ pub(crate) struct PreparedPromptGuardOutcome {
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedSubmitUserPromptInput {
     pub session: SessionRecord,
+    pub planned_task: TaskRecord,
     pub prompt_text: String,
     pub next_sequence_no: i64,
 }
@@ -252,6 +253,7 @@ pub(crate) struct PreparedPromptSubmit {
     pub next_sequence_no: i64,
     pub channel_evidence_snapshot: Option<ChannelPromptEvidenceSnapshot>,
     pub prompt_mode: PromptExecutionMode,
+    pub approval_source: zen_agent_domain::ApprovalSource,
 }
 
 #[derive(Debug, Clone)]
@@ -280,6 +282,7 @@ pub(crate) struct PreparedInlinePromptSubmit {
     pub next_sequence_no: i64,
     pub channel_evidence_snapshot: Option<ChannelPromptEvidenceSnapshot>,
     pub prompt_mode: PromptExecutionMode,
+    pub approval_source: zen_agent_domain::ApprovalSource,
 }
 
 #[derive(Debug, Clone)]

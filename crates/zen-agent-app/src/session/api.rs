@@ -1,6 +1,15 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmitPromptInput {
+    pub session_id: String,
+    pub turn_id: Option<String>,
+    pub prompt_text: String,
+    pub skill_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubmitPromptResult {
     pub session_id: String,
+    pub turn_id: String,
     pub lifecycle_state: String,
     pub workspace_id: String,
     pub assistant_text: String,

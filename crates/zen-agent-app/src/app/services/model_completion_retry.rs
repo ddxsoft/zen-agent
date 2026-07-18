@@ -255,7 +255,7 @@ impl ModelCompletionRetryService {
                 RuntimeEventKind::ProviderErrorClassified,
                 serde_json::to_string(
                     &PromptExecutionWorkflow::provider_error_classified_payload(
-                        executing_task.task_id.0.to_string(),
+                        executing_task,
                         metadata.provider.clone(),
                         metadata.model.clone(),
                         normalized,

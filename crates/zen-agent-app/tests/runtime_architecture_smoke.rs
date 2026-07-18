@@ -3195,7 +3195,7 @@ fn coordinator_submit_flow_is_routed_through_prompt_execution_engine() {
 fn prompt_execution_engine_owns_submit_session_preparation() {
     let engine = app_source("app/services/prompt_execution.rs");
     let execute_submit_body = engine
-        .split("pub(crate) async fn execute_submit_with_skills")
+        .split("pub(crate) async fn execute_submit_with_input")
         .nth(1)
         .and_then(|tail| tail.split("async fn execute_prepared_task_submit").next())
         .expect("prompt execution public submit body");
@@ -3255,8 +3255,9 @@ fn prompt_execution_engine_owns_public_prepared_submit_orchestration() {
         execute_submit_body
             .contains("load_submit_prompt_context(PreparedSubmitPromptContextInput {")
             && execute_submit_body.contains("let prompt_context = prompt_context.prompt_context;")
-            && execute_submit_body
-                .contains("create_submit_prompt_task(&session, prompt_text.clone())"),
+            && execute_submit_body.contains(
+                "create_submit_prompt_task(&session, prompt_text.clone(), None, turn_id)",
+            ),
         "PromptExecutionEngine must load submit context through a typed input/outcome before delegating public prompt task creation"
     );
     assert!(

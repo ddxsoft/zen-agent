@@ -7,7 +7,7 @@ use zen_agent_domain::{
     ModelCallStartedPayload, NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, SkillContextAttachedPayload,
-    SkillContextSkippedPayload, TaskStateChangedPayload, UserPromptSubmittedPayload,
+    SkillContextSkippedPayload, TaskRecord, TaskStateChangedPayload, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::ChatModelCapabilityMetadata;
 
@@ -103,9 +103,12 @@ impl PromptExecutionWorkflow {
         }
     }
 
-    pub(crate) fn user_prompt_submitted_payload(prompt_text: String) -> UserPromptSubmittedPayload {
+    pub(crate) fn user_prompt_submitted_payload(
+        turn_id: String,
+        prompt_text: String,
+    ) -> UserPromptSubmittedPayload {
         UserPromptSubmittedPayload {
-            turn_id: String::new(),
+            turn_id,
             prompt_text,
         }
     }
@@ -167,14 +170,14 @@ impl PromptExecutionWorkflow {
     }
 
     pub(crate) fn provider_error_classified_payload(
-        task_id: String,
+        task: &TaskRecord,
         provider: String,
         model: String,
         error: &NormalizedProviderError,
     ) -> ProviderErrorClassifiedPayload {
         ProviderErrorClassifiedPayload {
-            task_id,
-            turn_id: String::new(),
+            task_id: task.task_id.0.to_string(),
+            turn_id: task.turn_id.clone(),
             provider,
             model,
             category: error.category.clone(),
@@ -197,13 +200,14 @@ impl PromptExecutionWorkflow {
 
     pub(crate) fn assistant_delta_payload(
         task_id: String,
+        turn_id: String,
         delta_text: String,
         delta_index: u32,
         is_final_delta: bool,
     ) -> AssistantDeltaPayload {
         AssistantDeltaPayload {
             task_id,
-            turn_id: String::new(),
+            turn_id,
             delta_text,
             delta_index,
             is_final_delta,
@@ -262,11 +266,12 @@ impl PromptExecutionWorkflow {
     }
 
     pub(crate) fn assistant_turn_completed_payload(
+        task: &TaskRecord,
         assistant_text: String,
     ) -> AssistantTurnCompletedPayload {
         AssistantTurnCompletedPayload {
-            task_id: String::new(),
-            turn_id: String::new(),
+            task_id: task.task_id.0.to_string(),
+            turn_id: task.turn_id.clone(),
             assistant_text,
         }
     }

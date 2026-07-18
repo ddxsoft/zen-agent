@@ -994,6 +994,7 @@ impl TaskService {
             .await?;
         Ok(SubmitPromptResult {
             session_id: session.session_id.0.to_string(),
+            turn_id: planned_task.turn_id.clone(),
             lifecycle_state: session.lifecycle_state.as_str().to_owned(),
             workspace_id: session.workspace_id,
             assistant_text: String::new(),
@@ -2069,22 +2070,38 @@ impl TaskCommands for TaskService {
         session: &zen_agent_domain::SessionRecord,
         prompt_text: String,
         reserved_task_id: Option<TaskId>,
+        turn_id: String,
     ) -> Result<TaskExecutionState> {
         let now = OffsetDateTime::now_utc();
-        let task = self
+        let created = self
             .deps
             .tasks
             .create_task(TaskRecord {
                 task_id: reserved_task_id.unwrap_or_else(|| TaskId(Uuid::new_v4())),
                 session_id: session.session_id.clone(),
-                turn_id: String::new(),
+                turn_id: turn_id.clone(),
                 workspace_id: session.workspace_id.clone(),
                 input_text: prompt_text.clone(),
                 lifecycle_state: TaskLifecycleState::Queued,
                 created_at: now,
                 updated_at: now,
             })
-            .await?;
+            .await;
+        let task = match created {
+            Ok(task) => task,
+            Err(error) => {
+                if self
+                    .deps
+                    .tasks
+                    .get_task_for_turn(&session.session_id, &turn_id)
+                    .await?
+                    .is_some()
+                {
+                    return Err(anyhow!("prompt.turn_id.conflict"));
+                }
+                return Err(error);
+            }
+        };
         self.deps
             .task_events
             .append_task_event(TaskEventRecord {

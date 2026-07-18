@@ -313,7 +313,8 @@ pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
 pub use session::api::{
-    InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptResult,
+    InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptInput,
+    SubmitPromptResult,
 };
 pub use session::context_service::PromptContextSnapshot;
 pub use session::diagnostics::{

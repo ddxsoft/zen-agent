@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use serde_json::json;
-use zen_agent_domain::{SessionId, TaskLifecycleState, TaskRecord};
+use uuid::{Uuid, Version};
+use zen_agent_domain::{ApprovalSource, SessionId, TaskLifecycleState, TaskRecord};
 
 use super::super::contracts::PromptSubmitExecutor;
 use super::model_call_start::{ModelCallStartInput, ModelCallStartService};
@@ -60,6 +61,40 @@ impl PromptExecutionEngine {
         prompt_text: String,
         skill_names: Vec<String>,
     ) -> Result<crate::session::api::SubmitPromptResult> {
+        self.execute_submit_with_input(
+            executor,
+            crate::session::api::SubmitPromptInput {
+                session_id,
+                turn_id: None,
+                prompt_text,
+                skill_names,
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn execute_submit_with_input(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: crate::session::api::SubmitPromptInput,
+    ) -> Result<crate::session::api::SubmitPromptResult> {
+        let crate::session::api::SubmitPromptInput {
+            session_id,
+            turn_id,
+            prompt_text,
+            skill_names,
+        } = input;
+        let (turn_id, approval_source) = match turn_id {
+            Some(value) => {
+                let parsed =
+                    Uuid::parse_str(&value).map_err(|_| anyhow!("prompt.turn_id.invalid"))?;
+                if parsed.is_nil() || parsed.get_version() != Some(Version::Random) {
+                    return Err(anyhow!("prompt.turn_id.invalid"));
+                }
+                (parsed.to_string(), ApprovalSource::AcpV0150FailClosed)
+            }
+            None => (Uuid::new_v4().to_string(), ApprovalSource::ExistingClient),
+        };
         let prepared_session = executor
             .prepare_submit_session(PreparedSubmitSessionInput { session_id })
             .await?;
@@ -74,12 +109,13 @@ impl PromptExecutionEngine {
             .await?;
         let prompt_context = prompt_context.prompt_context;
         let planned_task = executor
-            .create_submit_prompt_task(&session, prompt_text.clone(), None)
+            .create_submit_prompt_task(&session, prompt_text.clone(), None, turn_id)
             .await?;
         let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
         next_sequence_no = executor
             .record_submit_user_prompt(PreparedSubmitUserPromptInput {
                 session: session.clone(),
+                planned_task: planned_task.clone(),
                 prompt_text: prompt_text.clone(),
                 next_sequence_no,
             })
@@ -114,6 +150,7 @@ impl PromptExecutionEngine {
                 next_sequence_no,
                 channel_evidence_snapshot: None,
                 prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
+                approval_source,
             },
         )
         .await
@@ -140,7 +177,12 @@ impl PromptExecutionEngine {
             .await?;
         let prompt_context = prompt_context.prompt_context;
         let planned_task = executor
-            .create_submit_prompt_task(&session, prompt_text.clone(), reserved_task_id)
+            .create_submit_prompt_task(
+                &session,
+                prompt_text.clone(),
+                reserved_task_id,
+                Uuid::new_v4().to_string(),
+            )
             .await?;
         let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
         let evidence = executor
@@ -157,6 +199,7 @@ impl PromptExecutionEngine {
         next_sequence_no = executor
             .record_submit_user_prompt(PreparedSubmitUserPromptInput {
                 session: session.clone(),
+                planned_task: planned_task.clone(),
                 prompt_text: prompt_text.clone(),
                 next_sequence_no,
             })
@@ -195,6 +238,7 @@ impl PromptExecutionEngine {
                 next_sequence_no,
                 channel_evidence_snapshot,
                 prompt_mode,
+                approval_source: ApprovalSource::ExistingClient,
             },
         )
         .await
@@ -374,6 +418,7 @@ impl PromptExecutionEngine {
             next_sequence_no: input.next_sequence_no,
             channel_evidence_snapshot: input.channel_evidence_snapshot,
             prompt_mode: input.prompt_mode,
+            approval_source: input.approval_source,
         })
     }
 

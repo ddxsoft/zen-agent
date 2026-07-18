@@ -142,10 +142,12 @@ impl ModelToolCallOutcomeService {
                     );
                 }
                 RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
+                    let turn_id = executing_task.turn_id.clone();
                     return Ok(ModelToolCallOutcomeOrchestrator::complete_waiting_approval(
                         &session,
                         *next_sequence_no,
                         approval,
+                        turn_id,
                     ));
                 }
             }
@@ -219,9 +221,11 @@ impl ModelToolCallOutcomeOrchestrator {
         session: &SessionRecord,
         next_sequence_no: i64,
         approval: ApprovalRequestSnapshot,
+        turn_id: String,
     ) -> LegacyModelToolCallsOutcome {
         LegacyModelToolCallsOutcome::Complete(SubmitPromptResult {
             session_id: session.session_id.0.to_string(),
+            turn_id,
             lifecycle_state: session.lifecycle_state.as_str().to_owned(),
             workspace_id: session.workspace_id.clone(),
             assistant_text: String::new(),

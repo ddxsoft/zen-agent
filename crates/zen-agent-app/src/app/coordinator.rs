@@ -5,8 +5,8 @@ use anyhow::Result;
 use super::composition::RuntimeServices;
 use super::contracts::PromptSubmitExecutor;
 use crate::session::{
-    api::SubmitPromptResult,
     api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput},
+    api::{SubmitPromptInput, SubmitPromptResult},
     snapshot::{
         RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
         SessionTranscriptSnapshot,
@@ -75,6 +75,17 @@ impl RuntimeCoordinator {
         self.services
             .prompt_execution
             .execute_submit_with_skills(executor, session_id, prompt_text, skill_names)
+            .await
+    }
+
+    pub(crate) async fn submit_prompt_with_input(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: SubmitPromptInput,
+    ) -> Result<SubmitPromptResult> {
+        self.services
+            .prompt_execution
+            .execute_submit_with_input(executor, input)
             .await
     }
 

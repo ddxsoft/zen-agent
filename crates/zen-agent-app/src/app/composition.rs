@@ -3472,12 +3472,14 @@ impl RuntimeArchitecture {
         session: &SessionRecord,
         prompt_text: String,
         reserved_task_id: Option<TaskId>,
+        turn_id: String,
     ) -> anyhow::Result<TaskRecord> {
         Ok(crate::app::contracts::TaskCommands::create_prompt_task(
             &*self.services.task,
             session,
             prompt_text,
             reserved_task_id,
+            turn_id,
         )
         .await?
         .task)
@@ -4624,6 +4626,7 @@ impl RuntimeArchitecture {
     async fn record_submit_user_prompt(
         &self,
         session: &SessionRecord,
+        planned_task: &TaskRecord,
         prompt_text: &str,
         next_sequence_no: &mut i64,
         recorded_at: time::OffsetDateTime,
@@ -4636,7 +4639,10 @@ impl RuntimeArchitecture {
                 sequence_no: *next_sequence_no,
                 event_kind: RuntimeEventKind::UserPromptSubmitted,
                 payload_json: serde_json::to_string(
-                    &PromptExecutionWorkflow::user_prompt_submitted_payload(prompt_text.to_owned()),
+                    &PromptExecutionWorkflow::user_prompt_submitted_payload(
+                        planned_task.turn_id.clone(),
+                        prompt_text.to_owned(),
+                    ),
                 )?,
                 recorded_at,
             })
@@ -5071,6 +5077,7 @@ impl RuntimeArchitecture {
             .await?;
         Ok(SubmitPromptResult {
             session_id: session.session_id.0.to_string(),
+            turn_id: waiting_task.turn_id.clone(),
             lifecycle_state: session.lifecycle_state.as_str().to_owned(),
             workspace_id: session.workspace_id,
             assistant_text: String::new(),
@@ -5093,6 +5100,7 @@ impl RuntimeArchitecture {
         mut task_events: Vec<TaskEventRecord>,
         tool_prompt: ParsedToolPrompt,
     ) -> anyhow::Result<SubmitPromptResult> {
+        let turn_id = executing_task.turn_id.clone();
         let mut outcome = self
             .execute_tool_call(
                 self,
@@ -5124,6 +5132,7 @@ impl RuntimeArchitecture {
         match outcome {
             RegisteredToolCallAppOutcome::WaitingApproval(approval) => Ok(SubmitPromptResult {
                 session_id: session.session_id.0.to_string(),
+                turn_id: turn_id.clone(),
                 lifecycle_state: session.lifecycle_state.as_str().to_owned(),
                 workspace_id: session.workspace_id,
                 assistant_text: String::new(),
@@ -5153,6 +5162,7 @@ impl RuntimeArchitecture {
 
                 Ok(SubmitPromptResult {
                     session_id: session.session_id.0.to_string(),
+                    turn_id,
                     lifecycle_state: session.lifecycle_state.as_str().to_owned(),
                     workspace_id: session.workspace_id,
                     assistant_text: completed.assistant_text,
