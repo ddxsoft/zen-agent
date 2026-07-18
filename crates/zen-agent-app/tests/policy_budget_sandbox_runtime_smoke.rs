@@ -194,7 +194,8 @@ async fn mcp_mutation_rejects_http_write_and_sandbox_scope_escape() -> Result<()
     .await?;
     let workspace = unique_workspace("mcp-mutation-scope")?;
     let mut context = ToolExecutionContext::test_default();
-    context.workspace_root = workspace;
+    context.authorization_root = workspace.clone();
+    context.working_directory = workspace;
     context.sandbox_profile = SandboxProfile::filesystem_write();
 
     let http_executor = McpToolExecutor::new_with_transport_map(

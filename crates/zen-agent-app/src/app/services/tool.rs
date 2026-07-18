@@ -796,7 +796,11 @@ impl ToolService {
             None
         };
 
-        let execution_result = if tool_call.tool_name == "memory.recall_on_demand" {
+        let binding_validation =
+            validate_session_tool_binding(&session.authorization_root, &session.working_directory);
+        let execution_result = if let Err(error) = binding_validation {
+            Err(error)
+        } else if tool_call.tool_name == "memory.recall_on_demand" {
             Ok(self
                 .execute_memory_recall_tool(
                     &session.workspace_id,
@@ -814,7 +818,8 @@ impl ToolService {
                         workspace_id: session.workspace_id.clone(),
                         session_id: session.session_id.0.to_string(),
                         task_id: waiting_task.task_id.0.to_string(),
-                        workspace_root: self.deps.workspace_root.clone(),
+                        authorization_root: session.authorization_root.clone(),
+                        working_directory: session.working_directory.clone(),
                         sandbox_profile,
                     },
                     backend: Some(tool_spec.backend.clone()),
@@ -1680,6 +1685,28 @@ impl ToolRuntime for ToolService {
     }
 }
 
+fn validate_session_tool_binding(
+    authorization_root: &std::path::Path,
+    working_directory: &std::path::Path,
+) -> Result<()> {
+    let authorization_root = std::fs::canonicalize(authorization_root)
+        .map_err(|_| anyhow!("session.authorization_root.unavailable"))?;
+    let working_directory = std::fs::canonicalize(working_directory)
+        .map_err(|_| anyhow!("session.working_directory.unavailable"))?;
+    if !authorization_root.is_dir() {
+        return Err(anyhow!("session.authorization_root.not_directory"));
+    }
+    if !working_directory.is_dir() {
+        return Err(anyhow!("session.working_directory.not_directory"));
+    }
+    if !working_directory.starts_with(&authorization_root) {
+        return Err(anyhow!(
+            "session.working_directory.outside_authorization_root"
+        ));
+    }
+    Ok(())
+}
+
 fn tool_metadata_for_event(tool: Option<&zen_agent_domain::ToolSpec>) -> ToolEventMetadata {
     tool.map(ToolEventMetadata::from_tool).unwrap_or_default()
 }
@@ -1751,4 +1778,53 @@ fn filter_tools_by_query(
                 .is_none_or(|backend| &tool.backend == backend)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod workspace_binding_tests {
+    use super::validate_session_tool_binding;
+
+    #[test]
+    fn workspace_binding_dispatch_revalidates_canonical_containment() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("workspace");
+        let cwd = root.join("project");
+        std::fs::create_dir_all(&cwd)?;
+        validate_session_tool_binding(&root, &cwd)?;
+
+        std::fs::remove_dir(&cwd)?;
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&outside)?;
+        create_directory_link(&outside, &cwd)?;
+        let error = validate_session_tool_binding(&root, &cwd)
+            .expect_err("a replaced working-directory link must fail closed");
+        assert_eq!(
+            error.to_string(),
+            "session.working_directory.outside_authorization_root"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn create_directory_link(
+        target: &std::path::Path,
+        link: &std::path::Path,
+    ) -> anyhow::Result<()> {
+        std::os::unix::fs::symlink(target, link)?;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn create_directory_link(
+        target: &std::path::Path,
+        link: &std::path::Path,
+    ) -> anyhow::Result<()> {
+        let output = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()?;
+        anyhow::ensure!(output.status.success(), "failed to create test junction");
+        Ok(())
+    }
 }

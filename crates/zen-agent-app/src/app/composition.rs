@@ -2354,6 +2354,12 @@ impl RuntimeArchitecture {
                     command: None,
                     path: None,
                     workspace_root: Some(self.workspace_root.to_string_lossy().to_string()),
+                    authorization_root: Some(
+                        self.workspace_root.to_string_lossy().to_string(),
+                    ),
+                    working_directory: Some(
+                        self.workspace_root.to_string_lossy().to_string(),
+                    ),
                     sandbox_profile_name: "scheduled-automation-approval".to_owned(),
                     estimated_tool_units: 0,
                     risk_reason: format!(

@@ -48,6 +48,47 @@ pub(crate) fn canonical_workspace_root(workspace_root: &Path) -> Result<PathBuf>
         .map_err(|error| anyhow!("workspace root unavailable: {error}"))
 }
 
+pub(crate) fn resolve_authorized_path(
+    authorization_root: &Path,
+    working_directory: &Path,
+    input: &Path,
+    allow_missing_leaf: bool,
+) -> Result<PathBuf> {
+    let authorization_root = canonical_workspace_root(authorization_root)?;
+    let working_directory = working_directory
+        .canonicalize()
+        .map_err(|error| anyhow!("working directory unavailable: {error}"))?;
+    if !working_directory.starts_with(&authorization_root) {
+        return Err(anyhow!("workspace boundary violation"));
+    }
+    let target = if input.is_absolute() {
+        input.to_path_buf()
+    } else {
+        working_directory.join(input)
+    };
+
+    if target.exists() {
+        let canonical = target.canonicalize()?;
+        if !canonical.starts_with(&authorization_root) {
+            return Err(anyhow!("workspace boundary violation"));
+        }
+        return Ok(canonical);
+    }
+
+    let existing_parent = nearest_existing_parent(&target)?;
+    let canonical_parent = existing_parent.canonicalize()?;
+    if !canonical_parent.starts_with(&authorization_root) {
+        return Err(anyhow!("workspace boundary violation"));
+    }
+    if !allow_missing_leaf {
+        return target.canonicalize().map_err(Into::into);
+    }
+    let missing_suffix = target
+        .strip_prefix(&existing_parent)
+        .map_err(|_| anyhow!("workspace boundary violation"))?;
+    Ok(canonical_parent.join(missing_suffix))
+}
+
 pub(crate) fn normalize_relative_path(path: &str) -> Result<PathBuf> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -67,33 +108,6 @@ pub(crate) fn normalize_relative_path(path: &str) -> Result<PathBuf> {
         ));
     }
     Ok(path.to_path_buf())
-}
-
-pub(crate) fn canonicalize_existing_parent_path(
-    root: &Path,
-    target_path: &Path,
-) -> Result<PathBuf> {
-    if target_path.exists() {
-        let canonical = target_path.canonicalize()?;
-        if !canonical.starts_with(root) {
-            return Err(anyhow!(
-                CoderMutationReasonCode::FsPathSymlinkEscape.as_str()
-            ));
-        }
-        return Ok(canonical);
-    }
-
-    let parent = target_path
-        .parent()
-        .ok_or_else(|| anyhow!("target path has no parent"))?;
-    let existing_parent = nearest_existing_parent(parent)?;
-    let canonical_parent = existing_parent.canonicalize()?;
-    if !canonical_parent.starts_with(root) {
-        return Err(anyhow!(
-            CoderMutationReasonCode::FsPathSymlinkEscape.as_str()
-        ));
-    }
-    Ok(target_path.to_path_buf())
 }
 
 fn nearest_existing_parent(path: &Path) -> Result<PathBuf> {

@@ -122,6 +122,8 @@ fn approval_request_carries_operator_visible_safety_context() {
         command: Some("cargo test -q".to_owned()),
         path: None,
         workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        authorization_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        working_directory: Some("E:/taiyi-soft/zen-agent/crates".to_owned()),
         sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
         estimated_tool_units: 3,
         risk_reason: "workspace shell command requires approval".to_owned(),
@@ -132,6 +134,14 @@ fn approval_request_carries_operator_visible_safety_context() {
     };
 
     assert_eq!(context.sandbox_profile_name, "WORKSPACE_SHELL");
+    assert_eq!(
+        context.authorization_root.as_deref(),
+        Some("E:/taiyi-soft/zen-agent")
+    );
+    assert_eq!(
+        context.working_directory.as_deref(),
+        Some("E:/taiyi-soft/zen-agent/crates")
+    );
     assert!(context.pattern_key.contains("native.shell.run"));
     assert!(context.operator_explanation.contains("workspace"));
 }

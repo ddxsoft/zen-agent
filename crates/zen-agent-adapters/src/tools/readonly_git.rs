@@ -4,11 +4,10 @@ use std::process::Command;
 use anyhow::{anyhow, Result};
 use serde::Deserialize;
 use zen_agent_domain::{
-    CoderMutationReasonCode, ReadonlyGitOutputState, ReadonlyGitOutputSummary,
-    ReadonlyGitQueryKind, WorkspacePathSafetyState,
+    CoderMutationReasonCode, ReadonlyGitOutputState, ReadonlyGitOutputSummary, ReadonlyGitQueryKind,
 };
 
-use super::coder_paths::{canonical_workspace_root, classify_workspace_mutation_path};
+use super::coder_paths::{canonical_workspace_root, resolve_authorized_path};
 
 const DEFAULT_MAX_OUTPUT_BYTES: u64 = 64 * 1024;
 
@@ -51,16 +50,25 @@ pub fn query_native_git_status(
     workspace_root: &Path,
     input: NativeGitStatusInput,
 ) -> Result<ReadonlyGitQueryRecord> {
-    let root = canonical_workspace_root(workspace_root)?;
-    if !root.join(".git").exists() {
-        return Ok(repo_missing_summary(root, ReadonlyGitQueryKind::Status));
-    }
+    query_native_git_status_in_directory(workspace_root, workspace_root, input)
+}
+
+pub(crate) fn query_native_git_status_in_directory(
+    authorization_root: &Path,
+    working_directory: &Path,
+    input: NativeGitStatusInput,
+) -> Result<ReadonlyGitQueryRecord> {
+    let (root, cwd) = resolve_git_binding(authorization_root, working_directory)?;
+    let Some(repo_root) = find_git_root(&root, &cwd) else {
+        return Ok(repo_missing_summary(cwd, ReadonlyGitQueryKind::Status));
+    };
     let mut args = vec!["status".to_owned(), "--porcelain=v1".to_owned()];
     if input.include_branch {
         args.push("--branch".to_owned());
     }
     run_git_query(
-        &root,
+        &cwd,
+        &repo_root,
         ReadonlyGitQueryKind::Status,
         None,
         Vec::new(),
@@ -73,15 +81,24 @@ pub fn query_native_git_log(
     workspace_root: &Path,
     input: NativeGitLogInput,
 ) -> Result<ReadonlyGitQueryRecord> {
-    let root = canonical_workspace_root(workspace_root)?;
-    if !root.join(".git").exists() {
-        return Ok(repo_missing_summary(root, ReadonlyGitQueryKind::Log));
-    }
+    query_native_git_log_in_directory(workspace_root, workspace_root, input)
+}
+
+pub(crate) fn query_native_git_log_in_directory(
+    authorization_root: &Path,
+    working_directory: &Path,
+    input: NativeGitLogInput,
+) -> Result<ReadonlyGitQueryRecord> {
+    let (root, cwd) = resolve_git_binding(authorization_root, working_directory)?;
+    let Some(repo_root) = find_git_root(&root, &cwd) else {
+        return Ok(repo_missing_summary(cwd, ReadonlyGitQueryKind::Log));
+    };
     let ref_name = input.ref_name.unwrap_or_else(|| "HEAD".to_owned());
     validate_ref_name(&ref_name)?;
     let max_count = input.max_count.unwrap_or(10).clamp(1, 100);
     run_git_query(
-        &root,
+        &cwd,
+        &repo_root,
         ReadonlyGitQueryKind::Log,
         Some(ref_name.clone()),
         Vec::new(),
@@ -99,12 +116,20 @@ pub fn query_native_git_diff(
     workspace_root: &Path,
     input: NativeGitDiffInput,
 ) -> Result<ReadonlyGitQueryRecord> {
-    let root = canonical_workspace_root(workspace_root)?;
-    if !root.join(".git").exists() {
-        return Ok(repo_missing_summary(root, ReadonlyGitQueryKind::Diff));
-    }
+    query_native_git_diff_in_directory(workspace_root, workspace_root, input)
+}
+
+pub(crate) fn query_native_git_diff_in_directory(
+    authorization_root: &Path,
+    working_directory: &Path,
+    input: NativeGitDiffInput,
+) -> Result<ReadonlyGitQueryRecord> {
+    let (root, cwd) = resolve_git_binding(authorization_root, working_directory)?;
+    let Some(repo_root) = find_git_root(&root, &cwd) else {
+        return Ok(repo_missing_summary(cwd, ReadonlyGitQueryKind::Diff));
+    };
     let scope = input.scope.unwrap_or_else(|| "working_tree".to_owned());
-    let validated_pathspecs = validate_pathspecs(&root, &input.pathspecs)?;
+    let validated_pathspecs = validate_pathspecs_in_directory(&root, &cwd, &input.pathspecs)?;
     let mut args = match scope.as_str() {
         "working_tree" => vec!["diff".to_owned(), "--no-ext-diff".to_owned()],
         "staged" => vec![
@@ -124,7 +149,8 @@ pub fn query_native_git_diff(
         args.extend(validated_pathspecs.iter().cloned());
     }
     run_git_query(
-        &root,
+        &cwd,
+        &repo_root,
         ReadonlyGitQueryKind::Diff,
         if scope == "head" {
             Some("HEAD".to_owned())
@@ -141,13 +167,21 @@ pub fn query_native_git_show(
     workspace_root: &Path,
     input: NativeGitShowInput,
 ) -> Result<ReadonlyGitQueryRecord> {
-    let root = canonical_workspace_root(workspace_root)?;
-    if !root.join(".git").exists() {
-        return Ok(repo_missing_summary(root, ReadonlyGitQueryKind::Show));
-    }
+    query_native_git_show_in_directory(workspace_root, workspace_root, input)
+}
+
+pub(crate) fn query_native_git_show_in_directory(
+    authorization_root: &Path,
+    working_directory: &Path,
+    input: NativeGitShowInput,
+) -> Result<ReadonlyGitQueryRecord> {
+    let (root, cwd) = resolve_git_binding(authorization_root, working_directory)?;
+    let Some(repo_root) = find_git_root(&root, &cwd) else {
+        return Ok(repo_missing_summary(cwd, ReadonlyGitQueryKind::Show));
+    };
     validate_ref_name(&input.ref_name)?;
     let pathspecs = if let Some(path) = input.path.as_deref() {
-        vec![validate_single_pathspec(&root, path)?]
+        vec![validate_single_pathspec_in_directory(&root, &cwd, path)?]
     } else {
         Vec::new()
     };
@@ -157,7 +191,8 @@ pub fn query_native_git_show(
         input.ref_name.clone()
     };
     run_git_query(
-        &root,
+        &cwd,
+        &repo_root,
         ReadonlyGitQueryKind::Show,
         Some(input.ref_name),
         pathspecs,
@@ -167,7 +202,8 @@ pub fn query_native_git_show(
 }
 
 fn run_git_query(
-    workspace_root: &Path,
+    working_directory: &Path,
+    repo_root: &Path,
     query_kind: ReadonlyGitQueryKind,
     ref_name: Option<String>,
     pathspecs: Vec<String>,
@@ -176,7 +212,7 @@ fn run_git_query(
 ) -> Result<ReadonlyGitQueryRecord> {
     let output = Command::new("git")
         .args(&args)
-        .current_dir(workspace_root)
+        .current_dir(working_directory)
         .output()?;
     if !output.status.success() {
         return Err(anyhow!(CoderMutationReasonCode::GitCommandFailed.as_str()));
@@ -206,9 +242,9 @@ fn run_git_query(
     Ok(ReadonlyGitQueryRecord {
         summary: ReadonlyGitOutputSummary {
             query_kind,
-            workspace_root: workspace_root.to_string_lossy().to_string(),
+            workspace_root: working_directory.to_string_lossy().to_string(),
             state,
-            repo_root: Some(workspace_root.to_string_lossy().to_string()),
+            repo_root: Some(repo_root.to_string_lossy().to_string()),
             ref_name,
             pathspecs,
             truncated,
@@ -254,18 +290,58 @@ fn validate_ref_name(ref_name: &str) -> Result<()> {
     }
 }
 
-fn validate_pathspecs(workspace_root: &Path, pathspecs: &[String]) -> Result<Vec<String>> {
+fn resolve_git_binding(
+    authorization_root: &Path,
+    working_directory: &Path,
+) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let root = canonical_workspace_root(authorization_root)?;
+    let cwd = std::fs::canonicalize(working_directory)?;
+    if !cwd.is_dir() || !cwd.starts_with(&root) {
+        return Err(anyhow!(CoderMutationReasonCode::GitPathspecInvalid.as_str()));
+    }
+    Ok((root, cwd))
+}
+
+fn find_git_root(
+    authorization_root: &Path,
+    working_directory: &Path,
+) -> Option<std::path::PathBuf> {
+    let mut candidate = Some(working_directory);
+    while let Some(path) = candidate {
+        if !path.starts_with(authorization_root) {
+            break;
+        }
+        if path.join(".git").exists() {
+            return Some(path.to_path_buf());
+        }
+        candidate = path.parent();
+    }
+    None
+}
+
+fn validate_pathspecs_in_directory(
+    authorization_root: &Path,
+    working_directory: &Path,
+    pathspecs: &[String],
+) -> Result<Vec<String>> {
     pathspecs
         .iter()
-        .map(|path| validate_single_pathspec(workspace_root, path))
+        .map(|path| {
+            validate_single_pathspec_in_directory(authorization_root, working_directory, path)
+        })
         .collect()
 }
 
-fn validate_single_pathspec(workspace_root: &Path, path: &str) -> Result<String> {
-    let safety = classify_workspace_mutation_path(workspace_root, path);
-    if safety.state != WorkspacePathSafetyState::InsideWorkspace {
+fn validate_single_pathspec_in_directory(
+    authorization_root: &Path,
+    working_directory: &Path,
+    path: &str,
+) -> Result<String> {
+    if path.trim().is_empty() || Path::new(path).is_absolute() || path.starts_with(':') {
         return Err(anyhow!(CoderMutationReasonCode::GitPathspecInvalid.as_str()));
     }
+    resolve_authorized_path(authorization_root, working_directory, Path::new(path), true)
+        .map_err(|_| anyhow!(CoderMutationReasonCode::GitPathspecInvalid.as_str()))?;
     Ok(path.replace('\\', "/"))
 }
 

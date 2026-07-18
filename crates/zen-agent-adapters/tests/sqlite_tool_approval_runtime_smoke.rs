@@ -128,6 +128,8 @@ async fn sqlite_store_persists_approval_safety_context_and_remembered_decision()
         command: Some("cargo test -q".to_owned()),
         path: None,
         workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        authorization_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        working_directory: Some("E:/taiyi-soft/zen-agent/crates".to_owned()),
         sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
         estimated_tool_units: 3,
         risk_reason: "shell command can read workspace state".to_owned(),
@@ -159,6 +161,15 @@ async fn sqlite_store_persists_approval_safety_context_and_remembered_decision()
             .unwrap()
             .estimated_tool_units,
         3
+    );
+    let safety_context = reloaded.safety_context.as_ref().unwrap();
+    assert_eq!(
+        safety_context.authorization_root.as_deref(),
+        Some("E:/taiyi-soft/zen-agent")
+    );
+    assert_eq!(
+        safety_context.working_directory.as_deref(),
+        Some("E:/taiyi-soft/zen-agent/crates")
     );
 
     store

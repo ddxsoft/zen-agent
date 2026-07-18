@@ -89,6 +89,50 @@ async fn native_fs_read_reads_workspace_relative_file() -> Result<()> {
 }
 
 #[tokio::test]
+async fn workspace_binding_native_fs_read_uses_working_directory_and_authorization_root(
+) -> Result<()> {
+    let authorization_root = unique_workspace("fs-read-working-directory")?;
+    let working_directory = authorization_root.join("project-a");
+    let sibling = authorization_root.join("project-b");
+    std::fs::create_dir_all(&working_directory)?;
+    std::fs::create_dir_all(&sibling)?;
+    std::fs::write(working_directory.join("note.txt"), "project-a")?;
+    std::fs::write(sibling.join("sibling.txt"), "project-b")?;
+
+    let executor = NativeToolExecutor::for_p4_m3();
+    let relative = executor
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.read".to_owned(),
+            input_json: serde_json::json!({ "path": "note.txt" }).to_string(),
+            context: test_context_with_binding(
+                &authorization_root,
+                &working_directory,
+                SandboxProfile::filesystem_read(),
+            ),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+    let relative: serde_json::Value = serde_json::from_str(&relative.output_json)?;
+    assert_eq!(relative["content"], "project-a");
+
+    let sibling = executor
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.read".to_owned(),
+            input_json: serde_json::json!({ "path": "../project-b/sibling.txt" }).to_string(),
+            context: test_context_with_binding(
+                &authorization_root,
+                &working_directory,
+                SandboxProfile::filesystem_read(),
+            ),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+    let sibling: serde_json::Value = serde_json::from_str(&sibling.output_json)?;
+    assert_eq!(sibling["content"], "project-b");
+    Ok(())
+}
+
+#[tokio::test]
 async fn native_fs_write_writes_workspace_relative_file() -> Result<()> {
     let workspace = unique_workspace("fs-write")?;
 
@@ -240,6 +284,58 @@ async fn native_fs_patch_applies_strict_patch_and_returns_mutation_outcome() -> 
 }
 
 #[tokio::test]
+async fn workspace_binding_native_fs_edit_and_patch_use_working_directory() -> Result<()> {
+    let authorization_root = unique_workspace("coder-working-directory")?;
+    let working_directory = authorization_root.join("project-a");
+    let file = working_directory.join("src").join("lib.rs");
+    std::fs::create_dir_all(file.parent().expect("source parent"))?;
+    std::fs::write(&file, "hello old\n")?;
+    let executor = NativeToolExecutor::for_p4_m3();
+
+    let edit = executor
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.edit".to_owned(),
+            input_json: serde_json::json!({
+                "path": "src/lib.rs",
+                "old_text": "hello",
+                "new_text": "welcome"
+            })
+            .to_string(),
+            context: test_context_with_binding(
+                &authorization_root,
+                &working_directory,
+                SandboxProfile::filesystem_write(),
+            ),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+    let edit: serde_json::Value = serde_json::from_str(&edit.output_json)?;
+    assert_eq!(edit["status"], "applied");
+
+    let patch = executor
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.patch".to_owned(),
+            input_json: serde_json::json!({
+                "patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-welcome old\n+welcome new\n",
+                "expected_files": ["src/lib.rs"],
+                "apply_mode": "strict"
+            })
+            .to_string(),
+            context: test_context_with_binding(
+                &authorization_root,
+                &working_directory,
+                SandboxProfile::filesystem_write(),
+            ),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+    let patch: serde_json::Value = serde_json::from_str(&patch.output_json)?;
+    assert_eq!(patch["status"], "applied");
+    assert_eq!(std::fs::read_to_string(file)?, "welcome new\n");
+    Ok(())
+}
+
+#[tokio::test]
 async fn native_fs_patch_reports_context_mismatch_without_writing() -> Result<()> {
     let workspace = unique_workspace("fs-patch-mismatch")?;
     let file = workspace.join("src").join("lib.rs");
@@ -358,6 +454,36 @@ async fn native_git_status_reports_repo_missing_without_error() -> Result<()> {
 }
 
 #[tokio::test]
+async fn workspace_binding_native_git_discovers_repository_from_working_directory() -> Result<()> {
+    let authorization_root = unique_workspace("git-binding")?;
+    init_git_workspace(&authorization_root)?;
+    let working_directory = authorization_root.join("nested");
+    std::fs::create_dir_all(&working_directory)?;
+    std::fs::write(working_directory.join("note.txt"), "hello\n")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.git.status".to_owned(),
+            input_json: serde_json::json!({}).to_string(),
+            context: test_context_with_binding(
+                &authorization_root,
+                &working_directory,
+                SandboxProfile::filesystem_read(),
+            ),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["state"], "ready");
+    assert_eq!(
+        std::fs::canonicalize(output["repo_root"].as_str().unwrap())?,
+        std::fs::canonicalize(&authorization_root)?
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn native_fs_tools_reject_workspace_escape_paths() -> Result<()> {
     let workspace = unique_workspace("fs-boundary")?;
     let read_error = NativeToolExecutor::for_p4_m3()
@@ -439,6 +565,40 @@ async fn native_shell_run_executes_from_workspace_root() -> Result<()> {
         .expect("stdout")
         .trim()
         .contains(&workspace.to_string_lossy().to_string()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_binding_native_shell_executes_from_working_directory() -> Result<()> {
+    let authorization_root = unique_workspace("shell-binding")?;
+    let working_directory = authorization_root.join("nested");
+    std::fs::create_dir_all(&working_directory)?;
+    let command = if cfg!(windows) {
+        "Get-Location | Select-Object -ExpandProperty Path"
+    } else {
+        "pwd"
+    };
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.shell.run".to_owned(),
+            input_json: serde_json::json!({ "command": command }).to_string(),
+            context: test_context_with_binding(
+                &authorization_root,
+                &working_directory,
+                SandboxProfile::workspace_shell(),
+            ),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["exit_code"], 0);
+    assert!(output["stdout"]
+        .as_str()
+        .unwrap()
+        .trim()
+        .contains(&working_directory.to_string_lossy().to_string()));
     Ok(())
 }
 
@@ -586,7 +746,21 @@ fn test_context_with_root(
     sandbox_profile: SandboxProfile,
 ) -> ToolExecutionContext {
     ToolExecutionContext {
-        workspace_root: workspace_root.to_path_buf(),
+        authorization_root: workspace_root.to_path_buf(),
+        working_directory: workspace_root.to_path_buf(),
+        sandbox_profile,
+        ..ToolExecutionContext::test_default()
+    }
+}
+
+fn test_context_with_binding(
+    authorization_root: &std::path::Path,
+    working_directory: &std::path::Path,
+    sandbox_profile: SandboxProfile,
+) -> ToolExecutionContext {
+    ToolExecutionContext {
+        authorization_root: authorization_root.to_path_buf(),
+        working_directory: working_directory.to_path_buf(),
         sandbox_profile,
         ..ToolExecutionContext::test_default()
     }

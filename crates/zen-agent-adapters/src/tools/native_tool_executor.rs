@@ -9,14 +9,18 @@ use zen_agent_domain::{CoderMutationReasonCode, SandboxCapability};
 use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
 
 use super::coder_edit::{
-    apply_native_fs_edit, failed_edit_outcome, NativeFsEditApplyContext, NativeFsEditInput,
+    apply_native_fs_edit_in_directory, failed_edit_outcome, NativeFsEditApplyContext,
+    NativeFsEditInput,
 };
 use super::coder_patch::{
-    apply_native_fs_patch, failed_patch_outcome, NativeFsPatchApplyContext, NativeFsPatchInput,
+    apply_native_fs_patch_in_directory, failed_patch_outcome, NativeFsPatchApplyContext,
+    NativeFsPatchInput,
 };
+use super::coder_paths::resolve_authorized_path;
 use super::readonly_git::{
-    query_native_git_diff, query_native_git_log, query_native_git_show, query_native_git_status,
-    NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput, NativeGitStatusInput,
+    query_native_git_diff_in_directory, query_native_git_log_in_directory,
+    query_native_git_show_in_directory, query_native_git_status_in_directory, NativeGitDiffInput,
+    NativeGitLogInput, NativeGitShowInput, NativeGitStatusInput,
 };
 
 #[derive(Debug, Default, Clone)]
@@ -176,18 +180,14 @@ pub fn classify_glob_pattern(pattern: &str) -> PathSafetyClassification {
 }
 
 fn ensure_safe_workspace_path(path: &str) -> Result<()> {
-    let classified = classify_workspace_path(path);
-    if classified.state == "blocked" {
-        let message = match classified.reason_code.as_str() {
-            "readiness.path.workspace_boundary" => {
-                format!("workspace boundary violation ({})", classified.reason_code)
-            }
-            "readiness.path.sensitive_path" => {
-                format!("sensitive path blocked ({})", classified.reason_code)
-            }
-            _ => classified.reason_code,
-        };
-        return Err(anyhow!(message));
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(anyhow!("readiness.path.empty"));
+    }
+    if is_sensitive_workspace_path(&trimmed.replace('\\', "/")) {
+        return Err(anyhow!(
+            "sensitive path blocked (readiness.path.sensitive_path)"
+        ));
     }
     Ok(())
 }
@@ -360,38 +360,22 @@ fn default_case_sensitive() -> bool {
     true
 }
 
-fn resolve_workspace_path(root: &Path, input_path: &str, for_write: bool) -> Result<PathBuf> {
+fn resolve_workspace_path(
+    authorization_root: &Path,
+    working_directory: &Path,
+    input_path: &str,
+    for_write: bool,
+) -> Result<PathBuf> {
     let trimmed = input_path.trim();
     if trimmed.is_empty() {
         return Err(anyhow!("path is required"));
     }
-
-    let root = root
-        .canonicalize()
-        .map_err(|error| anyhow!("workspace root unavailable: {error}"))?;
-    let candidate = PathBuf::from(trimmed);
-    let combined = if candidate.is_absolute() {
-        candidate
-    } else {
-        root.join(candidate)
-    };
-
-    if for_write {
-        let existing_parent = nearest_existing_parent(&combined)?;
-        let canonical_parent = existing_parent.canonicalize()?;
-        if !canonical_parent.starts_with(&root) {
-            return Err(anyhow!("workspace boundary violation"));
-        }
-        Ok(combined)
-    } else {
-        let existing_parent = nearest_existing_parent(&combined)?;
-        let canonical_parent = existing_parent.canonicalize()?;
-        if !canonical_parent.starts_with(&root) {
-            return Err(anyhow!("workspace boundary violation"));
-        }
-        let canonical = combined.canonicalize()?;
-        Ok(canonical)
-    }
+    resolve_authorized_path(
+        authorization_root,
+        working_directory,
+        Path::new(trimmed),
+        for_write,
+    )
 }
 
 fn ensure_filesystem_read(request: &ToolExecutionRequest) -> Result<()> {
@@ -410,34 +394,22 @@ fn workspace_root_canonical(root: &Path) -> Result<PathBuf> {
         .map_err(|error| anyhow!("workspace root unavailable: {error}"))
 }
 
-fn resolve_existing_workspace_path(root: &Path, input_path: &str) -> Result<PathBuf> {
+fn resolve_existing_workspace_path(
+    authorization_root: &Path,
+    working_directory: &Path,
+    input_path: &str,
+) -> Result<PathBuf> {
     let trimmed = input_path.trim();
     if trimmed.is_empty() {
         return Err(anyhow!("path is required"));
     }
 
-    let root = workspace_root_canonical(root)?;
-    let candidate = PathBuf::from(trimmed);
-    let combined = if candidate.is_absolute() {
-        candidate
-    } else {
-        root.join(candidate)
-    };
-
-    let canonical = if combined.exists() {
-        combined.canonicalize()?
-    } else {
-        let existing_parent = nearest_existing_parent(&combined)?;
-        let canonical_parent = existing_parent.canonicalize()?;
-        if !canonical_parent.starts_with(&root) {
-            return Err(anyhow!("workspace boundary violation"));
-        }
-        combined.canonicalize()?
-    };
-    if !canonical.starts_with(&root) {
-        return Err(anyhow!("workspace boundary violation"));
-    }
-    Ok(canonical)
+    resolve_authorized_path(
+        authorization_root,
+        working_directory,
+        Path::new(trimmed),
+        false,
+    )
 }
 
 fn workspace_relative_path(root: &Path, path: &Path) -> Result<String> {
@@ -828,17 +800,6 @@ fn match_segment(pattern: &str, text: &str) -> bool {
     )
 }
 
-fn nearest_existing_parent(path: &Path) -> Result<PathBuf> {
-    let mut current = path.parent().map(Path::to_path_buf);
-    while let Some(candidate) = current {
-        if candidate.exists() {
-            return Ok(candidate);
-        }
-        current = candidate.parent().map(Path::to_path_buf);
-    }
-    Err(anyhow!("workspace boundary violation"))
-}
-
 fn truncate_output(bytes: &[u8]) -> (String, bool) {
     let truncated = bytes.len() > MAX_SHELL_OUTPUT_BYTES;
     let bounded = if truncated {
@@ -919,8 +880,12 @@ impl ToolExecutorPort for NativeToolExecutor {
                 }
                 let input: FsReadInput = serde_json::from_str(&request.input_json)?;
                 ensure_safe_workspace_path(&input.path)?;
-                let path =
-                    resolve_workspace_path(&request.context.workspace_root, &input.path, false)?;
+                let path = resolve_workspace_path(
+                    &request.context.authorization_root,
+                    &request.context.working_directory,
+                    &input.path,
+                    false,
+                )?;
                 let metadata = fs::metadata(&path)?;
                 if metadata.is_dir() {
                     return Err(anyhow!("path is a directory"));
@@ -960,8 +925,12 @@ impl ToolExecutorPort for NativeToolExecutor {
                     return Err(anyhow!("write exceeds byte limit"));
                 }
 
-                let path =
-                    resolve_workspace_path(&request.context.workspace_root, &input.path, true)?;
+                let path = resolve_workspace_path(
+                    &request.context.authorization_root,
+                    &request.context.working_directory,
+                    &input.path,
+                    true,
+                )?;
                 if path.exists() && fs::metadata(&path)?.is_dir() {
                     return Err(anyhow!("path is a directory"));
                 }
@@ -993,8 +962,9 @@ impl ToolExecutorPort for NativeToolExecutor {
                     return Err(anyhow!("sandbox missing FilesystemWrite"));
                 }
                 let input: NativeFsEditInput = serde_json::from_str(&request.input_json)?;
-                let outcome = match apply_native_fs_edit(
-                    &request.context.workspace_root,
+                let outcome = match apply_native_fs_edit_in_directory(
+                    &request.context.authorization_root,
+                    &request.context.working_directory,
                     NativeFsEditApplyContext {
                         input,
                         approval_id: None,
@@ -1030,8 +1000,9 @@ impl ToolExecutorPort for NativeToolExecutor {
                     return Err(anyhow!("sandbox missing FilesystemWrite"));
                 }
                 let input: NativeFsPatchInput = serde_json::from_str(&request.input_json)?;
-                let outcome = match apply_native_fs_patch(
-                    &request.context.workspace_root,
+                let outcome = match apply_native_fs_patch_in_directory(
+                    &request.context.authorization_root,
+                    &request.context.working_directory,
                     NativeFsPatchApplyContext {
                         input,
                         approval_id: None,
@@ -1061,7 +1032,11 @@ impl ToolExecutorPort for NativeToolExecutor {
             "native.git.status" => {
                 ensure_filesystem_read(&request)?;
                 let input: NativeGitStatusInput = serde_json::from_str(&request.input_json)?;
-                let result = query_native_git_status(&request.context.workspace_root, input)?;
+                let result = query_native_git_status_in_directory(
+                    &request.context.authorization_root,
+                    &request.context.working_directory,
+                    input,
+                )?;
                 Ok(ToolExecutionResult::succeeded(
                     serde_json::json!({
                         "contract_kind": "readonly_git_output",
@@ -1083,7 +1058,11 @@ impl ToolExecutorPort for NativeToolExecutor {
             "native.git.log" => {
                 ensure_filesystem_read(&request)?;
                 let input: NativeGitLogInput = serde_json::from_str(&request.input_json)?;
-                let result = query_native_git_log(&request.context.workspace_root, input)?;
+                let result = query_native_git_log_in_directory(
+                    &request.context.authorization_root,
+                    &request.context.working_directory,
+                    input,
+                )?;
                 Ok(ToolExecutionResult::succeeded(
                     serde_json::json!({
                         "contract_kind": "readonly_git_output",
@@ -1105,7 +1084,11 @@ impl ToolExecutorPort for NativeToolExecutor {
             "native.git.diff" => {
                 ensure_filesystem_read(&request)?;
                 let input: NativeGitDiffInput = serde_json::from_str(&request.input_json)?;
-                let result = query_native_git_diff(&request.context.workspace_root, input)?;
+                let result = query_native_git_diff_in_directory(
+                    &request.context.authorization_root,
+                    &request.context.working_directory,
+                    input,
+                )?;
                 Ok(ToolExecutionResult::succeeded(
                     serde_json::json!({
                         "contract_kind": "readonly_git_output",
@@ -1127,7 +1110,11 @@ impl ToolExecutorPort for NativeToolExecutor {
             "native.git.show" => {
                 ensure_filesystem_read(&request)?;
                 let input: NativeGitShowInput = serde_json::from_str(&request.input_json)?;
-                let result = query_native_git_show(&request.context.workspace_root, input)?;
+                let result = query_native_git_show_in_directory(
+                    &request.context.authorization_root,
+                    &request.context.working_directory,
+                    input,
+                )?;
                 Ok(ToolExecutionResult::succeeded(
                     serde_json::json!({
                         "contract_kind": "readonly_git_output",
@@ -1150,9 +1137,12 @@ impl ToolExecutorPort for NativeToolExecutor {
                 ensure_filesystem_read(&request)?;
                 let input: FsListInput = serde_json::from_str(&request.input_json)?;
                 ensure_safe_workspace_path(&input.path)?;
-                let root = workspace_root_canonical(&request.context.workspace_root)?;
-                let path =
-                    resolve_existing_workspace_path(&request.context.workspace_root, &input.path)?;
+                let root = workspace_root_canonical(&request.context.authorization_root)?;
+                let path = resolve_existing_workspace_path(
+                    &request.context.authorization_root,
+                    &request.context.working_directory,
+                    &input.path,
+                )?;
                 let max_depth = clamp_depth(input.max_depth);
                 let limit = clamp_limit(input.limit, MAX_FS_LIST_ENTRIES);
                 let mut ignored = BTreeSet::new();
@@ -1199,9 +1189,12 @@ impl ToolExecutorPort for NativeToolExecutor {
                 let input: FsGlobInput = serde_json::from_str(&request.input_json)?;
                 ensure_safe_workspace_path(&input.path)?;
                 ensure_safe_glob_pattern(&input.pattern)?;
-                let root = workspace_root_canonical(&request.context.workspace_root)?;
-                let path =
-                    resolve_existing_workspace_path(&request.context.workspace_root, &input.path)?;
+                let root = workspace_root_canonical(&request.context.authorization_root)?;
+                let path = resolve_existing_workspace_path(
+                    &request.context.authorization_root,
+                    &request.context.working_directory,
+                    &input.path,
+                )?;
                 let limit = clamp_limit(input.limit, MAX_FS_GLOB_MATCHES);
                 let mut ignored = BTreeSet::new();
                 let entries = collect_all_non_ignored_entries(&root, &path, &mut ignored)?;
@@ -1251,9 +1244,12 @@ impl ToolExecutorPort for NativeToolExecutor {
                 validate_grep_query(&input.query)?;
                 ensure_safe_workspace_path(&input.path)?;
                 ensure_safe_glob_pattern(&input.include)?;
-                let root = workspace_root_canonical(&request.context.workspace_root)?;
-                let path =
-                    resolve_existing_workspace_path(&request.context.workspace_root, &input.path)?;
+                let root = workspace_root_canonical(&request.context.authorization_root)?;
+                let path = resolve_existing_workspace_path(
+                    &request.context.authorization_root,
+                    &request.context.working_directory,
+                    &input.path,
+                )?;
                 let context_lines = clamp_context_lines(input.context_lines);
                 let limit = clamp_limit(input.limit, MAX_FS_GREP_MATCHES);
                 let max_file_bytes = clamp_max_file_bytes(input.max_file_bytes);
@@ -1348,7 +1344,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                     command.args(["-c", command_text]);
                     command
                 };
-                command.current_dir(&request.context.workspace_root);
+                command.current_dir(&request.context.working_directory);
                 command.kill_on_drop(true);
                 command.stdout(Stdio::piped());
                 command.stderr(Stdio::piped());

@@ -192,6 +192,10 @@ pub struct ApprovalSafetyContext {
     pub command: Option<String>,
     pub path: Option<String>,
     pub workspace_root: Option<String>,
+    #[serde(default)]
+    pub authorization_root: Option<String>,
+    #[serde(default)]
+    pub working_directory: Option<String>,
     pub sandbox_profile_name: String,
     pub estimated_tool_units: u32,
     pub risk_reason: String,

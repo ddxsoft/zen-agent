@@ -12,8 +12,7 @@ use zen_agent_domain::{
 };
 
 use super::coder_paths::{
-    canonical_workspace_root, canonicalize_existing_parent_path, classify_workspace_mutation_path,
-    normalize_relative_path,
+    canonical_workspace_root, classify_workspace_mutation_path, resolve_authorized_path,
 };
 
 const MAX_PATCH_BYTES: usize = 64 * 1024;
@@ -103,8 +102,16 @@ pub fn preview_native_fs_patch(
     workspace_root: &Path,
     input: NativeFsPatchInput,
 ) -> Result<NativeFsPatchPreviewRecord> {
-    let root = canonical_workspace_root(workspace_root)?;
-    let parsed = parse_native_fs_patch(workspace_root, input.clone())?;
+    preview_native_fs_patch_in_directory(workspace_root, workspace_root, input)
+}
+
+pub(crate) fn preview_native_fs_patch_in_directory(
+    authorization_root: &Path,
+    working_directory: &Path,
+    input: NativeFsPatchInput,
+) -> Result<NativeFsPatchPreviewRecord> {
+    let root = canonical_workspace_root(authorization_root)?;
+    let parsed = parse_native_fs_patch(working_directory, input.clone())?;
     let mut path_safety = Vec::new();
     let mut preview_files = Vec::new();
     let mut changed_files = Vec::new();
@@ -118,8 +125,12 @@ pub fn preview_native_fs_patch(
                 .unwrap_or(CoderMutationReasonCode::FsPatchInvalidDiff)
                 .as_str()));
         }
-        let target_path = root.join(normalize_relative_path(&parsed_file.path)?);
-        let target_path = canonicalize_existing_parent_path(&root, &target_path)?;
+        let target_path = resolve_authorized_path(
+            &root,
+            working_directory,
+            Path::new(&parsed_file.path),
+            false,
+        )?;
         if !target_path.exists() {
             return Err(anyhow!(
                 CoderMutationReasonCode::FsPatchContextMismatch.as_str()
@@ -202,7 +213,16 @@ pub fn apply_native_fs_patch(
     workspace_root: &Path,
     context: NativeFsPatchApplyContext,
 ) -> Result<CoderMutationOutcome> {
-    let preview = preview_native_fs_patch(workspace_root, context.input)?;
+    apply_native_fs_patch_in_directory(workspace_root, workspace_root, context)
+}
+
+pub(crate) fn apply_native_fs_patch_in_directory(
+    authorization_root: &Path,
+    working_directory: &Path,
+    context: NativeFsPatchApplyContext,
+) -> Result<CoderMutationOutcome> {
+    let preview =
+        preview_native_fs_patch_in_directory(authorization_root, working_directory, context.input)?;
     let mut changed_files = Vec::new();
 
     for file in &preview.files {

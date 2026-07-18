@@ -12,8 +12,7 @@ use zen_agent_domain::{
 };
 
 use super::coder_paths::{
-    canonical_workspace_root, canonicalize_existing_parent_path, classify_workspace_mutation_path,
-    normalize_relative_path,
+    canonical_workspace_root, classify_workspace_mutation_path, resolve_authorized_path,
 };
 
 const MAX_EDIT_FILE_BYTES: usize = 256 * 1024;
@@ -48,16 +47,31 @@ pub fn preview_native_fs_edit(
     workspace_root: &Path,
     input: NativeFsEditInput,
 ) -> Result<NativeFsEditPreviewRecord> {
-    let root = canonical_workspace_root(workspace_root)?;
-    let safety = classify_workspace_mutation_path(&root, &input.path);
-    if safety.state != WorkspacePathSafetyState::InsideWorkspace {
+    preview_native_fs_edit_in_directory(workspace_root, workspace_root, input)
+}
+
+pub(crate) fn preview_native_fs_edit_in_directory(
+    authorization_root: &Path,
+    working_directory: &Path,
+    input: NativeFsEditInput,
+) -> Result<NativeFsEditPreviewRecord> {
+    let root = canonical_workspace_root(authorization_root)?;
+    let mut safety = classify_workspace_mutation_path(working_directory, &input.path);
+    if matches!(
+        safety.reason_code,
+        Some(CoderMutationReasonCode::FsPathSensitive)
+            | Some(CoderMutationReasonCode::FsEditInvalidRequest)
+    ) {
         return Err(anyhow!(safety
             .reason_code
             .unwrap_or(CoderMutationReasonCode::FsPreviewFailed)
             .as_str()));
     }
-    let target_path = root.join(normalize_relative_path(&input.path)?);
-    let target_path = canonicalize_existing_parent_path(&root, &target_path)?;
+    let target_path =
+        resolve_authorized_path(&root, working_directory, Path::new(input.path.trim()), true)?;
+    safety.state = WorkspacePathSafetyState::InsideWorkspace;
+    safety.reason_code = None;
+    safety.canonical_path = Some(target_path.to_string_lossy().to_string());
     let current_exists = target_path.exists();
     if current_exists && target_path.is_dir() {
         return Err(anyhow!("path is a directory"));
@@ -132,7 +146,16 @@ pub fn apply_native_fs_edit(
     workspace_root: &Path,
     context: NativeFsEditApplyContext,
 ) -> Result<CoderMutationOutcome> {
-    let preview = preview_native_fs_edit(workspace_root, context.input)?;
+    apply_native_fs_edit_in_directory(workspace_root, workspace_root, context)
+}
+
+pub(crate) fn apply_native_fs_edit_in_directory(
+    authorization_root: &Path,
+    working_directory: &Path,
+    context: NativeFsEditApplyContext,
+) -> Result<CoderMutationOutcome> {
+    let preview =
+        preview_native_fs_edit_in_directory(authorization_root, working_directory, context.input)?;
     if let Some(parent) = preview.target_path.parent() {
         fs::create_dir_all(parent)?;
     }

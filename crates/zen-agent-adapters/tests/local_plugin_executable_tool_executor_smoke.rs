@@ -65,6 +65,36 @@ async fn runtime_declared_plugin_tool_executes_through_resolved_interpreter_with
 }
 
 #[tokio::test]
+async fn workspace_binding_local_plugin_process_uses_working_directory() -> Result<()> {
+    let root = unique_workspace("plugin-cwd")?;
+    let cwd = root.join("nested");
+    std::fs::create_dir_all(&cwd)?;
+    std::fs::create_dir_all(root.join("bin"))?;
+    std::fs::write(root.join("bin").join("echo.js"), "console.log('ok');")?;
+    let runtime_path = root.join(if cfg!(windows) { "cwd.cmd" } else { "cwd.sh" });
+    write_runtime_command(
+        &runtime_path,
+        if cfg!(windows) { "echo %CD%" } else { "pwd" },
+    )?;
+    let executor =
+        LocalPluginExecutableToolExecutor::new(vec![runtime_plugin_source(&runtime_path)]);
+    let result = executor
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "plugin.runtime.echo.run".to_owned(),
+            input_json: "{}".to_owned(),
+            context: test_context_with_binding(&root, &cwd, SandboxProfile::local_process()),
+            backend: Some(ToolBackend::LocalPluginExecutable),
+        })
+        .await?;
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert!(output["stdout"]
+        .as_str()
+        .unwrap()
+        .contains(&cwd.to_string_lossy().to_string()));
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_declared_plugin_tool_fails_closed_when_runtime_is_not_ready() -> Result<()> {
     let workspace = unique_workspace("plugin-runtime-not-ready")?;
     std::fs::create_dir_all(workspace.join("bin"))?;
@@ -215,7 +245,21 @@ fn test_context_with_root(
     sandbox_profile: SandboxProfile,
 ) -> ToolExecutionContext {
     ToolExecutionContext {
-        workspace_root: workspace_root.to_path_buf(),
+        authorization_root: workspace_root.to_path_buf(),
+        working_directory: workspace_root.to_path_buf(),
+        sandbox_profile,
+        ..ToolExecutionContext::test_default()
+    }
+}
+
+fn test_context_with_binding(
+    authorization_root: &std::path::Path,
+    working_directory: &std::path::Path,
+    sandbox_profile: SandboxProfile,
+) -> ToolExecutionContext {
+    ToolExecutionContext {
+        authorization_root: authorization_root.to_path_buf(),
+        working_directory: working_directory.to_path_buf(),
         sandbox_profile,
         ..ToolExecutionContext::test_default()
     }

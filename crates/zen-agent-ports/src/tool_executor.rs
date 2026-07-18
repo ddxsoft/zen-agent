@@ -10,7 +10,8 @@ pub struct ToolExecutionContext {
     pub workspace_id: String,
     pub session_id: String,
     pub task_id: String,
-    pub workspace_root: PathBuf,
+    pub authorization_root: PathBuf,
+    pub working_directory: PathBuf,
     pub sandbox_profile: SandboxProfile,
 }
 
@@ -20,7 +21,8 @@ impl ToolExecutionContext {
             workspace_id: "default".to_owned(),
             session_id: "00000000-0000-0000-0000-000000000000".to_owned(),
             task_id: "00000000-0000-0000-0000-000000000000".to_owned(),
-            workspace_root: std::env::temp_dir().join("workspace-root"),
+            authorization_root: std::env::temp_dir().join("workspace-root"),
+            working_directory: std::env::temp_dir().join("workspace-root"),
             sandbox_profile: SandboxProfile::no_external_access(),
         }
     }

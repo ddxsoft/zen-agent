@@ -185,7 +185,8 @@ pub(crate) fn build_operator_explanation(tool_name: &str, sandbox_profile_name: 
 
 pub(crate) fn build_policy_approval_safety_context(
     local_approval_profile_id: &str,
-    workspace_root: &std::path::Path,
+    authorization_root: &std::path::Path,
+    working_directory: &std::path::Path,
     tool_name: &str,
     input_json: &str,
     policy_decision: &PolicyDecision,
@@ -204,7 +205,9 @@ pub(crate) fn build_policy_approval_safety_context(
     ApprovalSafetyContext {
         command,
         path,
-        workspace_root: Some(workspace_root.to_string_lossy().to_string()),
+        workspace_root: Some(authorization_root.to_string_lossy().to_string()),
+        authorization_root: Some(authorization_root.to_string_lossy().to_string()),
+        working_directory: Some(working_directory.to_string_lossy().to_string()),
         sandbox_profile_name: policy_decision.sandbox_profile_name.clone(),
         estimated_tool_units: policy_decision.estimated_tool_units,
         risk_reason: policy_decision

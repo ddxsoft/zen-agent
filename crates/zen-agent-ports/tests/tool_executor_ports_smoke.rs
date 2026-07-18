@@ -4,11 +4,12 @@ use zen_agent_domain::{ToolBackend, ToolOutputCompactionEvidence, ToolOutputComp
 use zen_agent_ports::ToolOutputCompactorPort;
 
 #[test]
-fn tool_execution_context_carries_workspace_root() {
+fn tool_execution_context_carries_authorization_root_and_working_directory() {
     let context = zen_agent_ports::ToolExecutionContext::test_default();
 
     assert_eq!(context.workspace_id, "default");
-    assert!(context.workspace_root.ends_with("workspace-root"));
+    assert!(context.authorization_root.ends_with("workspace-root"));
+    assert_eq!(context.working_directory, context.authorization_root);
 }
 
 #[test]

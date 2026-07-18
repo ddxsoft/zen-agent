@@ -2282,7 +2282,8 @@ impl ApprovalCommands for TaskService {
                 reason: input.policy_decision.reason.clone(),
                 safety_context: Some(build_policy_approval_safety_context(
                     &self.deps.local_approval_profile_id,
-                    &self.deps.workspace_root,
+                    &input.session.authorization_root,
+                    &input.session.working_directory,
                     &input.tool_name,
                     &input.input_json,
                     &input.policy_decision,

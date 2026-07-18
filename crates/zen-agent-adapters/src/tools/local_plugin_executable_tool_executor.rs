@@ -222,12 +222,12 @@ impl ToolExecutorPort for LocalPluginExecutableToolExecutor {
             ));
         }
 
-        let (command_path, args) = command_plan(&request.context.workspace_root, manifest)?;
+        let (command_path, args) = command_plan(&request.context.authorization_root, manifest)?;
         let max_result_bytes = manifest.max_result_bytes.unwrap_or(8192);
         let timeout = std::time::Duration::from_millis(manifest.timeout_ms);
         let mut command = tokio::process::Command::new(command_path);
         command.args(&args);
-        command.current_dir(&request.context.workspace_root);
+        command.current_dir(&request.context.working_directory);
         command.kill_on_drop(true);
         command.stdout(Stdio::piped());
         command.stderr(Stdio::piped());

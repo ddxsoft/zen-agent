@@ -589,7 +589,8 @@ fn test_context_with_root(
     sandbox_profile: SandboxProfile,
 ) -> ToolExecutionContext {
     ToolExecutionContext {
-        workspace_root: workspace_root.to_path_buf(),
+        authorization_root: workspace_root.to_path_buf(),
+        working_directory: workspace_root.to_path_buf(),
         sandbox_profile,
         ..ToolExecutionContext::test_default()
     }

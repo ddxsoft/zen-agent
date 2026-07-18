@@ -1,8 +1,4 @@
-use std::{
-    collections::BTreeMap,
-    path::{Component, Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -12,6 +8,8 @@ use zen_agent_ports::{
     McpClientPort, McpInvokeToolRequest, ToolExecutionRequest, ToolExecutionResult,
     ToolExecutorPort,
 };
+
+use super::coder_paths::resolve_authorized_path;
 
 const DEFAULT_MCP_TOOL_MAX_RESULT_BYTES: usize = 64 * 1024;
 const MCP_PREVIEW_FIELD: &str = "mcp_preview";
@@ -126,29 +124,33 @@ fn enforce_mcp_mutation_transport(backend: Option<ToolBackend>, transport: &str)
     Ok(())
 }
 
-fn enforce_mcp_mutation_workspace_scope(input_json: &str, workspace_root: &Path) -> Result<()> {
+fn enforce_mcp_mutation_workspace_scope(
+    input_json: &str,
+    authorization_root: &Path,
+    working_directory: &Path,
+) -> Result<()> {
     let input: serde_json::Value =
         serde_json::from_str(input_json).map_err(|_| anyhow!("mcp.tool.path_out_of_scope"))?;
-    let workspace_root = normalize_lexical_path(workspace_root);
-    enforce_workspace_scope_in_value(&input, &workspace_root)
+    enforce_workspace_scope_in_value(&input, authorization_root, working_directory)
 }
 
 fn enforce_workspace_scope_in_value(
     value: &serde_json::Value,
-    workspace_root: &Path,
+    authorization_root: &Path,
+    working_directory: &Path,
 ) -> Result<()> {
     match value {
         serde_json::Value::Object(map) => {
             for (key, value) in map {
                 if is_workspace_path_key(key) {
-                    enforce_workspace_path_value(value, workspace_root)?;
+                    enforce_workspace_path_value(value, authorization_root, working_directory)?;
                 }
-                enforce_workspace_scope_in_value(value, workspace_root)?;
+                enforce_workspace_scope_in_value(value, authorization_root, working_directory)?;
             }
         }
         serde_json::Value::Array(values) => {
             for value in values {
-                enforce_workspace_scope_in_value(value, workspace_root)?;
+                enforce_workspace_scope_in_value(value, authorization_root, working_directory)?;
             }
         }
         _ => {}
@@ -156,18 +158,24 @@ fn enforce_workspace_scope_in_value(
     Ok(())
 }
 
-fn enforce_workspace_path_value(value: &serde_json::Value, workspace_root: &Path) -> Result<()> {
+fn enforce_workspace_path_value(
+    value: &serde_json::Value,
+    authorization_root: &Path,
+    working_directory: &Path,
+) -> Result<()> {
     match value {
-        serde_json::Value::String(path) => enforce_workspace_path(path, workspace_root),
+        serde_json::Value::String(path) => {
+            enforce_workspace_path(path, authorization_root, working_directory)
+        }
         serde_json::Value::Array(values) => {
             for value in values {
-                enforce_workspace_path_value(value, workspace_root)?;
+                enforce_workspace_path_value(value, authorization_root, working_directory)?;
             }
             Ok(())
         }
         serde_json::Value::Object(map) => {
             for value in map.values() {
-                enforce_workspace_path_value(value, workspace_root)?;
+                enforce_workspace_path_value(value, authorization_root, working_directory)?;
             }
             Ok(())
         }
@@ -175,34 +183,14 @@ fn enforce_workspace_path_value(value: &serde_json::Value, workspace_root: &Path
     }
 }
 
-fn enforce_workspace_path(path: &str, workspace_root: &Path) -> Result<()> {
-    let path = Path::new(path);
-    let candidate = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        workspace_root.join(path)
-    };
-    let normalized = normalize_lexical_path(&candidate);
-    if !normalized.starts_with(workspace_root) {
-        return Err(anyhow!("mcp.tool.path_out_of_scope"));
-    }
-    Ok(())
-}
-
-fn normalize_lexical_path(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
-            Component::RootDir => normalized.push(component.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            Component::Normal(part) => normalized.push(part),
-        }
-    }
-    normalized
+fn enforce_workspace_path(
+    path: &str,
+    authorization_root: &Path,
+    working_directory: &Path,
+) -> Result<()> {
+    resolve_authorized_path(authorization_root, working_directory, Path::new(path), true)
+        .map(|_| ())
+        .map_err(|_| anyhow!("mcp.tool.path_out_of_scope"))
 }
 
 fn is_workspace_path_key(key: &str) -> bool {
@@ -304,7 +292,11 @@ impl ToolExecutorPort for McpToolExecutor {
         let (preview, input_json) = if is_mutation {
             enforce_mcp_mutation_transport(request.backend, &transport)?;
             let (preview, input_json) = validate_mcp_mutation_preview(&request.input_json)?;
-            enforce_mcp_mutation_workspace_scope(&input_json, &request.context.workspace_root)?;
+            enforce_mcp_mutation_workspace_scope(
+                &input_json,
+                &request.context.authorization_root,
+                &request.context.working_directory,
+            )?;
             (Some(preview), input_json)
         } else {
             (None, request.input_json)
