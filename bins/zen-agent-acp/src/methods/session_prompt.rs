@@ -188,6 +188,7 @@ async fn run_started_turn(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn process_event(
     acp_session_id: &str,
     turn_id: &str,

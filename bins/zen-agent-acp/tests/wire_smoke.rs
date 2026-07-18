@@ -12,9 +12,10 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 use zen_agent_acp::{
-    connection::run_connection,
+    config::AcpBridgeConfig,
+    connection::{run_connection, AcpConnectionDeps},
     error::BridgeError,
-    zen_client::{ValidatedResourcePath, ZenSessionPort},
+    zen_client::{ValidatedResourcePath, ZenGrpcTurnClient, ZenSessionPort},
 };
 use zen_agent_client::SessionSnapshot;
 
@@ -85,9 +86,23 @@ async fn wire_handlers_share_state_and_fail_individual_requests_closed() {
             let (server_writer, client_reader) = tokio::io::duplex(64 * 1024);
             let transport = ByteStreams::new(server_writer.compat_write(), server_reader.compat());
             let server = tokio::task::spawn_local(async move {
-                run_connection(transport, 1, Arc::new(port))
-                    .await
-                    .expect("wire connection")
+                run_connection(
+                    transport,
+                    AcpBridgeConfig {
+                        endpoint: "http://127.0.0.1:1".into(),
+                        prompt_timeout: std::time::Duration::from_secs(1),
+                        writer_enqueue_timeout: std::time::Duration::from_secs(1),
+                        shutdown_grace: std::time::Duration::from_secs(1),
+                        max_sessions: 1,
+                        max_in_flight_turns: 8,
+                    },
+                    AcpConnectionDeps {
+                        sessions: Arc::new(port),
+                        turns: Arc::new(ZenGrpcTurnClient::new("http://127.0.0.1:1")),
+                    },
+                )
+                .await
+                .expect("wire connection")
             });
             let mut client_reader = BufReader::new(client_reader);
 
