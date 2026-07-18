@@ -17,7 +17,7 @@ use crate::{
     },
     session_runtime::AcpSessionRegistry,
     supervisor::ConnectionSupervisor,
-    transport::{BoundedLineTransport, ConnectionWriteToken, TransportControl},
+    transport::{BoundedLineTransport, ConnectionWriteToken, TransportControl, TransportSignal},
     turn::TurnRuntimeConfig,
     zen_client::{ZenGrpcSessionClient, ZenGrpcTurnClient, ZenSessionPort, ZenTurnPort},
 };
@@ -32,8 +32,8 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use futures::FutureExt;
 use tokio::{
-    sync::{oneshot, Mutex},
-    time::timeout,
+    sync::{broadcast, oneshot, Mutex},
+    time::{timeout, Instant},
 };
 
 #[derive(Clone)]
@@ -213,7 +213,7 @@ pub async fn run_connection(
     config: AcpBridgeConfig,
     deps: AcpConnectionDeps,
 ) -> agent_client_protocol::Result<()> {
-    run_connection_inner(transport, config, deps, None).await
+    run_connection_inner(transport, config, deps, None, None).await
 }
 
 pub async fn run_bounded_connection(
@@ -221,9 +221,17 @@ pub async fn run_bounded_connection(
     config: AcpBridgeConfig,
     deps: AcpConnectionDeps,
 ) -> agent_client_protocol::Result<()> {
+    let signals = transport.subscribe();
     let receipts =
         UpdateReceiptCoordinator::new(transport.control(), config.writer_enqueue_timeout);
-    run_connection_inner(transport.into_lines(), config, deps, Some(receipts)).await
+    run_connection_inner(
+        transport.into_lines(),
+        config,
+        deps,
+        Some(receipts),
+        Some(signals),
+    )
+    .await
 }
 
 async fn run_connection_inner(
@@ -231,12 +239,13 @@ async fn run_connection_inner(
     config: AcpBridgeConfig,
     deps: AcpConnectionDeps,
     receipts: Option<UpdateReceiptCoordinator>,
+    mut transport_signals: Option<broadcast::Receiver<TransportSignal>>,
 ) -> agent_client_protocol::Result<()> {
     let registry = AcpSessionRegistry::new(config.max_sessions);
     let supervisor = ConnectionSupervisor::new(config.max_in_flight_turns);
     let next_write_token = Arc::new(AtomicU64::new(0));
     let turn_config = TurnRuntimeConfig::from_bridge(&config);
-    Agent
+    let result = Agent
         .builder()
         .name("zen-agent-acp")
         .on_receive_request(
@@ -353,9 +362,88 @@ async fn run_connection_inner(
             agent_client_protocol::on_receive_dispatch!(),
         )
         .connect_to(transport)
-        .await
+        .await;
+
+    if let Some(signals) = transport_signals.as_mut() {
+        let mut reader_eof = false;
+        let mut fatal_transport = false;
+        while let Ok(signal) = signals.try_recv() {
+            match signal {
+                TransportSignal::ReaderEof => reader_eof = true,
+                TransportSignal::InputFrameTooLarge
+                | TransportSignal::OutputFrameTooLarge
+                | TransportSignal::WriterQueueTimeout
+                | TransportSignal::WriterFailed
+                | TransportSignal::WriterStalled
+                | TransportSignal::TaskFailed => fatal_transport = true,
+            }
+        }
+        if reader_eof || fatal_transport {
+            registry.begin_closing().await;
+            supervisor.begin_closing();
+            let shutdown_deadline = Instant::now() + config.shutdown_grace;
+            deny_unclaimed_pending_approvals(&registry, deps.turns.as_ref(), shutdown_deadline)
+                .await;
+            let snapshot = registry.shutdown_snapshot().await;
+            if reader_eof
+                && !fatal_transport
+                && snapshot.in_flight.is_empty()
+                && snapshot.pending_approvals.is_empty()
+            {
+                return Ok(());
+            }
+            registry
+                .quarantine_all_in_flight("acp.transport.failed")
+                .await;
+        }
+    }
+    result
 }
 
+async fn deny_unclaimed_pending_approvals(
+    registry: &AcpSessionRegistry,
+    turns: &dyn ZenTurnPort,
+    deadline: Instant,
+) {
+    let approvals = registry.shutdown_snapshot().await.pending_approvals;
+    for approval in approvals {
+        if Instant::now() >= deadline {
+            return;
+        }
+        let claimed = registry
+            .claim_pending_approval_deny(&approval.acp_session_id)
+            .await
+            .unwrap_or(false);
+        if !claimed {
+            continue;
+        }
+        for attempt in 0..2 {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return;
+            }
+            let rpc_timeout = remaining.min(Duration::from_secs(2));
+            let result = timeout(
+                rpc_timeout,
+                turns.deny_approval(&approval.approval_request_id),
+            )
+            .await;
+            match result {
+                Ok(Ok(reply))
+                    if reply.approval_request_id == approval.approval_request_id
+                        && reply.approval_state.eq_ignore_ascii_case("denied") =>
+                {
+                    let _ = registry
+                        .complete_pending_approval_deny(&approval.acp_session_id)
+                        .await;
+                    break;
+                }
+                Ok(Err(error)) if attempt == 0 && error.is_retryable_service_unavailable() => {}
+                _ => break,
+            }
+        }
+    }
+}
 fn bounded_request_id(value: serde_json::Value) -> String {
     let value = value.to_string();
     value.chars().take(128).collect()

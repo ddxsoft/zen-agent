@@ -17,17 +17,22 @@ fn spawn_bridge() -> std::process::Child {
 }
 
 #[test]
-#[ignore = "agent-client-protocol 1.2.0 upstream issue #64: EOF hangs indefinitely"]
 fn eof_exits_cleanly_without_stdout_noise() {
     let mut child = spawn_bridge();
     drop(child.stdin.take());
-    thread::sleep(Duration::from_millis(250));
-    let status = child.try_wait().expect("poll after EOF");
-    if status.is_none() {
-        child.kill().expect("kill hung bridge");
-    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll after EOF") {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().expect("kill hung bridge");
+            panic!("bridge did not exit within shutdown grace");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
     let output = child.wait_with_output().expect("wait after EOF");
-    assert!(status.is_some(), "upstream issue #64 remains reproducible");
+    assert!(status.success(), "idle EOF must be a clean exit: {status}");
     assert!(
         output.stdout.is_empty(),
         "stdout: {}",

@@ -10,7 +10,7 @@ use crate::{
         content::map_content_blocks,
         events::{map_zen_event, MappedZenEvent},
     },
-    session_runtime::AcpSessionRegistry,
+    session_runtime::{AcpSessionRegistry, PendingApprovalShutdown},
     turn::{
         InFlightTurn, PreCorrelationBuffer, SequenceDecision, SequenceTracker, TurnRuntimeConfig,
         TurnState,
@@ -252,7 +252,24 @@ async fn process_event(
             {
                 return Err(state_conflict());
             }
+            registry
+                .register_pending_approval(PendingApprovalShutdown {
+                    acp_session_id: acp_session_id.to_owned(),
+                    approval_request_id: approval_request_id.clone(),
+                    turn_id: event_turn_id.clone(),
+                    tool_call_id: tool_call_id.clone(),
+                })
+                .await?;
+            if !registry.claim_pending_approval_deny(acp_session_id).await? {
+                return Err(BridgeError::new(
+                    BridgeErrorKind::SessionConflict,
+                    "acp.approval.deny_already_claimed",
+                ));
+            }
             let reply = deny_with_retry(turns, &approval_request_id, config).await?;
+            registry
+                .complete_pending_approval_deny(acp_session_id)
+                .await?;
             if reply.approval_request_id != approval_request_id
                 || !reply.approval_state.eq_ignore_ascii_case("denied")
             {
@@ -297,6 +314,7 @@ async fn process_event(
             {
                 return Err(state_conflict());
             }
+            registry.clear_pending_approval(acp_session_id).await?;
             Ok(Some(PromptResponse::new(StopReason::Refusal)))
         }
         MappedZenEvent::Ignored { .. } => Ok(None),

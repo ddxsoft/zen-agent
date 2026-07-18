@@ -40,6 +40,26 @@ pub struct OrphanedZenSession {
     pub reason_code: &'static str,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingApprovalShutdown {
+    pub acp_session_id: String,
+    pub approval_request_id: String,
+    pub turn_id: String,
+    pub tool_call_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShutdownSnapshot {
+    pub in_flight: Vec<AcpSessionState>,
+    pub pending_approvals: Vec<PendingApprovalShutdown>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingApprovalEntry {
+    snapshot: PendingApprovalShutdown,
+    claimed: bool,
+    completed: bool,
+}
 #[derive(Debug)]
 struct RegistryState {
     by_acp: HashMap<String, AcpSessionState>,
@@ -47,6 +67,8 @@ struct RegistryState {
     health: ConnectionHealth,
     orphan: Option<OrphanedZenSession>,
     cancel_diagnostics: CancelDiagnosticSnapshot,
+    accepting: bool,
+    pending_approvals: HashMap<String, PendingApprovalEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -65,12 +87,20 @@ impl AcpSessionRegistry {
                 health: ConnectionHealth::Healthy,
                 orphan: None,
                 cancel_diagnostics: CancelDiagnosticSnapshot::default(),
+                accepting: true,
+                pending_approvals: HashMap::new(),
             })),
         }
     }
 
     pub async fn ensure_accepting(&self) -> Result<(), BridgeError> {
         let state = self.state.read().await;
+        if !state.accepting {
+            return Err(BridgeError::new(
+                BridgeErrorKind::TransportClosed,
+                "acp.connection.closing",
+            ));
+        }
         if state.health == ConnectionHealth::Quarantined {
             return Err(BridgeError::new(
                 BridgeErrorKind::Quarantined,
@@ -88,6 +118,12 @@ impl AcpSessionRegistry {
 
     pub async fn insert(&self, session: AcpSessionState) -> Result<(), BridgeError> {
         let mut state = self.state.write().await;
+        if !state.accepting {
+            return Err(BridgeError::new(
+                BridgeErrorKind::TransportClosed,
+                "acp.connection.closing",
+            ));
+        }
         if state.health == ConnectionHealth::Quarantined {
             return Err(BridgeError::new(
                 BridgeErrorKind::Quarantined,
@@ -165,6 +201,12 @@ impl AcpSessionRegistry {
         turn: InFlightTurn,
     ) -> Result<(), BridgeError> {
         let mut state = self.state.write().await;
+        if !state.accepting {
+            return Err(BridgeError::new(
+                BridgeErrorKind::TransportClosed,
+                "acp.connection.closing",
+            ));
+        }
         let session = state.by_acp.get_mut(acp_session_id).ok_or_else(|| {
             BridgeError::new(BridgeErrorKind::SessionNotFound, "acp.session.not_found")
         })?;
@@ -260,6 +302,123 @@ impl AcpSessionRegistry {
                 BridgeErrorKind::SessionConflict,
                 "acp.turn.state_conflict",
             )),
+        }
+    }
+    pub async fn begin_closing(&self) -> bool {
+        let mut state = self.state.write().await;
+        if !state.accepting {
+            return false;
+        }
+        state.accepting = false;
+        true
+    }
+
+    pub async fn register_pending_approval(
+        &self,
+        approval: PendingApprovalShutdown,
+    ) -> Result<(), BridgeError> {
+        let mut state = self.state.write().await;
+        if !state.by_acp.contains_key(&approval.acp_session_id) {
+            return Err(BridgeError::new(
+                BridgeErrorKind::SessionNotFound,
+                "acp.session.not_found",
+            ));
+        }
+        if state
+            .pending_approvals
+            .contains_key(&approval.acp_session_id)
+        {
+            return Err(BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.approval.already_pending",
+            ));
+        }
+        state.pending_approvals.insert(
+            approval.acp_session_id.clone(),
+            PendingApprovalEntry {
+                snapshot: approval,
+                claimed: false,
+                completed: false,
+            },
+        );
+        Ok(())
+    }
+
+    pub async fn claim_pending_approval_deny(
+        &self,
+        acp_session_id: &str,
+    ) -> Result<bool, BridgeError> {
+        let mut state = self.state.write().await;
+        let entry = state
+            .pending_approvals
+            .get_mut(acp_session_id)
+            .ok_or_else(|| {
+                BridgeError::new(BridgeErrorKind::SessionConflict, "acp.approval.not_pending")
+            })?;
+        if entry.claimed {
+            return Ok(false);
+        }
+        entry.claimed = true;
+        Ok(true)
+    }
+
+    pub async fn complete_pending_approval_deny(
+        &self,
+        acp_session_id: &str,
+    ) -> Result<(), BridgeError> {
+        let mut state = self.state.write().await;
+        let entry = state
+            .pending_approvals
+            .get_mut(acp_session_id)
+            .ok_or_else(|| {
+                BridgeError::new(BridgeErrorKind::SessionConflict, "acp.approval.not_pending")
+            })?;
+        if !entry.claimed {
+            return Err(BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.approval.not_claimed",
+            ));
+        }
+        entry.completed = true;
+        Ok(())
+    }
+
+    pub async fn clear_pending_approval(&self, acp_session_id: &str) -> Result<(), BridgeError> {
+        let mut state = self.state.write().await;
+        if state.pending_approvals.remove(acp_session_id).is_none() {
+            return Err(BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.approval.not_pending",
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn shutdown_snapshot(&self) -> ShutdownSnapshot {
+        let state = self.state.read().await;
+        ShutdownSnapshot {
+            in_flight: state
+                .by_acp
+                .values()
+                .filter(|session| session.in_flight.is_some())
+                .cloned()
+                .collect(),
+            pending_approvals: state
+                .pending_approvals
+                .values()
+                .map(|entry| entry.snapshot.clone())
+                .collect(),
+        }
+    }
+
+    pub async fn quarantine_all_in_flight(&self, reason_code: &'static str) {
+        let mut state = self.state.write().await;
+        state.accepting = false;
+        for session in state.by_acp.values_mut() {
+            if let Some(turn) = session.in_flight.as_mut() {
+                turn.state = TurnState::Failed;
+                session.health = SessionHealth::Quarantined { reason_code };
+            }
         }
     }
     pub async fn finish_turn(
