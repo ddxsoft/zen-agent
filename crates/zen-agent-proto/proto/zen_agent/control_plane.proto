@@ -27,7 +27,9 @@ message GetSessionShellReply {
   repeated string supported_rpcs = 4;
 }
 
-message StartSessionRequest {}
+message StartSessionRequest {
+  string working_directory = 1;
+}
 
 message StartSessionReply {
   string session_id = 1;
@@ -35,6 +37,8 @@ message StartSessionReply {
   string workspace_id = 3;
   uint64 runtime_event_count = 4;
   string last_event_type = 5;
+  string authorization_root = 6;
+  string working_directory = 7;
 }
 
 message GetSessionRequest {
@@ -53,6 +57,8 @@ message GetSessionReply {
   string latest_approval_request_state = 9;
   string latest_background_job_id = 10;
   string latest_background_job_state = 11;
+  string authorization_root = 12;
+  string working_directory = 13;
 }
 
 message ListSessionsRequest {
@@ -68,6 +74,8 @@ message ListSessionItem {
   string last_event_type = 5;
   string last_activity_at = 6;
   string title_summary = 7;
+  string authorization_root = 8;
+  string working_directory = 9;
 }
 
 message ListSessionsReply {
@@ -84,6 +92,8 @@ message InterruptSessionReply {
   string workspace_id = 3;
   uint64 runtime_event_count = 4;
   string last_event_type = 5;
+  string authorization_root = 6;
+  string working_directory = 7;
 }
 
 message ResumeSessionRequest {
@@ -96,6 +106,8 @@ message ResumeSessionReply {
   string workspace_id = 3;
   uint64 runtime_event_count = 4;
   string last_event_type = 5;
+  string authorization_root = 6;
+  string working_directory = 7;
 }
 
 message SubmitPromptRequest {
@@ -1938,6 +1950,8 @@ message ApprovalRequestSnapshot {
   string pattern_key = 13;
   string operator_explanation = 14;
   string remembered_decision_state = 15;
+  optional string authorization_root = 16;
+  optional string working_directory = 17;
 }
 
 message RememberedApprovalDecisionSnapshot {

@@ -62,7 +62,9 @@ async fn enabled_service_automatically_executes_background_job() -> Result<()> {
     });
     let mut client = connect_session_client(&endpoint).await?;
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let submitted = client

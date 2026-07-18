@@ -12,6 +12,8 @@ fn tui_chat_workflow_snapshot_is_public_shared_type() {
             workspace_id: "workspace-1".to_owned(),
             runtime_event_count: 0,
             last_event_type: String::new(),
+            authorization_root: std::path::PathBuf::new(),
+            working_directory: std::path::PathBuf::new(),
         },
         transcript: SessionTranscriptSnapshot {
             session_id: "session-1".to_owned(),

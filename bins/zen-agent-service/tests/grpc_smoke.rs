@@ -2691,7 +2691,9 @@ async fn grpc_stewardship_control_lists_explains_and_cancels_followups() -> Resu
         )
         .await?;
     let session = sessions
-        .start_session(zen_agent_proto::control::StartSessionRequest {})
+        .start_session(zen_agent_proto::control::StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
 
@@ -2900,7 +2902,9 @@ async fn grpc_autonomy_control_grants_revokes_and_audits_delegations() -> Result
         )
         .await?;
     let session = sessions
-        .start_session(zen_agent_proto::control::StartSessionRequest {})
+        .start_session(zen_agent_proto::control::StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let mut stewardship =
@@ -3362,7 +3366,9 @@ async fn grpc_profile_control_lists_explains_disables_and_resets_profile_facts()
     let mut profile_client = ProfileControlClient::connect(endpoint.clone()).await?;
 
     let started = session_client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
 
@@ -3956,7 +3962,9 @@ async fn grpc_skill_candidate_control_lists_inspects_and_reviews_candidates() ->
     let mut candidate_client = SkillCandidateControlClient::connect(endpoint.clone()).await?;
 
     let started = session_client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
 
@@ -4008,7 +4016,9 @@ async fn grpc_skill_lifecycle_imports_activates_and_rolls_back_versions() -> Res
     let mut lifecycle_client = SkillLifecycleControlClient::connect(endpoint.clone()).await?;
 
     let started = session_client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     for prompt_text in [
@@ -4195,7 +4205,9 @@ async fn grpc_start_session_returns_backend_owned_session() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let fetched = client
@@ -4219,7 +4231,9 @@ async fn grpc_submit_prompt_returns_completed_task_snapshot() -> Result<()> {
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
 
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let reply = client
@@ -4260,7 +4274,9 @@ async fn grpc_submit_prompt_applies_selected_skill_context() -> Result<()> {
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
 
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let reply = client
@@ -4302,7 +4318,9 @@ async fn grpc_respond_approval_completes_waiting_task() -> Result<()> {
     let mut approval_client = ApprovalControlClient::connect(endpoint.clone()).await?;
 
     let started = session_client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let waiting = session_client
@@ -4354,7 +4372,9 @@ async fn grpc_get_session_transcript_returns_backend_projected_messages() -> Res
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
 
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     client
@@ -4387,7 +4407,9 @@ async fn grpc_denied_tool_approval_returns_contract_visible_transcript() -> Resu
     let mut approval_client = ApprovalControlClient::connect(endpoint.clone()).await?;
 
     let started = session_client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let waiting = session_client
@@ -4442,7 +4464,9 @@ async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Res
     let mut submitter = SessionControlClient::connect(endpoint.clone()).await?;
 
     let started = submitter
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let mut stream = watcher
@@ -4491,7 +4515,9 @@ async fn grpc_submit_prompt_streams_tool_activity_for_tool_prompt() -> Result<()
     let mut submitter = SessionControlClient::connect(endpoint.clone()).await?;
 
     let started = submitter
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let mut stream = watcher
@@ -4545,7 +4571,9 @@ async fn grpc_legacy_tool_requires_policy_approval_then_executes_after_approval(
     let mut approval_client = ApprovalControlClient::connect(endpoint.clone()).await?;
 
     let started = session_client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let submitted = session_client
@@ -4583,7 +4611,9 @@ async fn grpc_interrupt_session_blocks_submit_until_resume() -> Result<()> {
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
 
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let interrupted = client
@@ -4628,7 +4658,9 @@ async fn grpc_reconnect_replays_missed_interrupt_and_resume_events_from_sequence
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
 
     let started = operator
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let mut stream = watcher
@@ -4686,7 +4718,9 @@ async fn grpc_reconnect_after_resume_preserves_pending_approval_snapshot() -> Re
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
 
     let started = operator
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let submitted = operator
@@ -4761,7 +4795,9 @@ async fn grpc_cancel_pending_approval_while_interrupted_converges_after_resume()
     let mut task = TaskControlClient::connect(endpoint.clone()).await?;
 
     let started = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let submitted = session
@@ -4818,7 +4854,9 @@ async fn task_graph_grpc_create_review_inspect_cancel_and_resume_projection() ->
     let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
 
     let started = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let parent = session
@@ -4926,7 +4964,9 @@ async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_co
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
 
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let submitted = client
@@ -4980,7 +5020,9 @@ async fn grpc_watch_session_events_streams_background_job_progress() -> Result<(
     let mut submitter = SessionControlClient::connect(endpoint.clone()).await?;
 
     let started = submitter
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let mut stream = watcher
@@ -5030,11 +5072,15 @@ async fn grpc_list_tasks_returns_cross_session_task_snapshots() -> Result<()> {
     let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
 
     let first = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let second = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let older = session
@@ -5105,7 +5151,9 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
     let mut diagnostics_client = DiagnosticsControlClient::connect(endpoint.clone()).await?;
 
     let started = session_client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let waiting = session_client
@@ -5177,7 +5225,9 @@ async fn grpc_watch_session_events_replays_with_limit_and_cursor_metadata() -> R
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
     let started = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     session
@@ -5224,7 +5274,9 @@ async fn grpc_watch_session_events_returns_terminal_marker_for_cursor_beyond_lat
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
 
@@ -5273,7 +5325,9 @@ async fn grpc_watch_session_events_marks_bounded_replay_then_live_without_duplic
     let mut operator = SessionControlClient::connect(endpoint.clone()).await?;
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
     let started = operator
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
 
@@ -5886,7 +5940,9 @@ async fn grpc_session_diagnostics_returns_latest_tool_outcome_contract() -> Resu
     let mut diagnostics_client = DiagnosticsControlClient::connect(endpoint.clone()).await?;
 
     let started = session_client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let err = session_client
@@ -5929,7 +5985,9 @@ async fn grpc_reconnect_replays_failed_tool_degradation_and_diagnostics() -> Res
     let mut diagnostics_client = DiagnosticsControlClient::connect(endpoint.clone()).await?;
 
     let started = session_client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let _ = session_client
@@ -6000,7 +6058,9 @@ async fn assert_grpc_streaming_runtime_contract_smoke() -> Result<()> {
     let mut submitter = SessionControlClient::connect(endpoint.clone()).await?;
 
     let started = submitter
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let mut stream = watcher
@@ -6299,7 +6359,9 @@ async fn grpc_workspace_reduction_metrics_returns_sanitized_rollups() -> Result<
 
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
     let started = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     session
@@ -6561,7 +6623,9 @@ async fn grpc_get_task_returns_task_centric_snapshot() -> Result<()> {
     let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
 
     let started = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let submitted = session
@@ -6599,7 +6663,9 @@ async fn grpc_cancel_task_cancels_pending_background_job() -> Result<()> {
     let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
 
     let started = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let submitted = session
@@ -6638,7 +6704,9 @@ async fn grpc_watch_task_events_streams_incremental_task_deltas() -> Result<()> 
     let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
 
     let started = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let submitted = session
@@ -6687,7 +6755,9 @@ async fn grpc_disconnect_then_reconnect_recovers_task_and_background_progress() 
     let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
 
     let started = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let submitted = session
@@ -6770,7 +6840,9 @@ async fn grpc_session_diagnostics_reports_latest_experience_extraction_status() 
     let mut diagnostics_client = DiagnosticsControlClient::connect(endpoint).await?;
 
     let started = session_client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     session_client
@@ -6863,7 +6935,9 @@ async fn grpc_session_diagnostics_surfaces_profile_context_state() -> Result<()>
     let mut diagnostics_client = DiagnosticsControlClient::connect(endpoint).await?;
 
     let started = session_client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
 
@@ -6903,7 +6977,9 @@ async fn grpc_learning_intent_control_lists_reviews_and_routes() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut sessions = SessionControlClient::connect(endpoint.clone()).await?;
     let started = sessions
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     sessions
@@ -6988,11 +7064,15 @@ async fn grpc_list_sessions_returns_recent_sessions() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = SessionControlClient::connect(endpoint).await?;
     let first = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let second = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
 
@@ -7042,6 +7122,106 @@ async fn spawn_test_server() -> Result<(
     let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
     seed_default_skill_descriptors(&layout)?;
     spawn_profile_service(&layout.profile_dir).await
+}
+
+#[tokio::test]
+async fn session_workspace_grpc_admission_and_round_trip_are_consistent() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let root = std::fs::canonicalize(&config.workspace_root)?;
+    let nested = root.join("project-a");
+    std::fs::create_dir_all(&nested)?;
+    let nested = std::fs::canonicalize(nested)?;
+    let outside = root
+        .parent()
+        .unwrap()
+        .join(format!("outside-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&outside)?;
+    let mut client = SessionControlClient::connect(endpoint).await?;
+
+    let legacy = client
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(std::path::PathBuf::from(&legacy.authorization_root), root);
+    assert_eq!(legacy.working_directory, legacy.authorization_root);
+
+    let scoped = client
+        .start_session(StartSessionRequest {
+            working_directory: nested.to_string_lossy().to_string(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(std::path::PathBuf::from(&scoped.authorization_root), root);
+    assert_eq!(std::path::PathBuf::from(&scoped.working_directory), nested);
+
+    let before_rejections = client
+        .list_sessions(ListSessionsRequest {
+            limit: 100,
+            status_filter: String::new(),
+        })
+        .await?
+        .into_inner()
+        .items
+        .len();
+    for invalid in [
+        "relative/project".to_owned(),
+        root.join("missing").to_string_lossy().to_string(),
+        outside.to_string_lossy().to_string(),
+    ] {
+        let error = client
+            .start_session(StartSessionRequest {
+                working_directory: invalid,
+            })
+            .await
+            .expect_err("invalid cwd must fail at gRPC boundary");
+        assert_eq!(error.code(), tonic::Code::InvalidArgument);
+    }
+    let listed = client
+        .list_sessions(ListSessionsRequest {
+            limit: 100,
+            status_filter: String::new(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(listed.items.len(), before_rejections);
+    let listed_scoped = listed
+        .items
+        .iter()
+        .find(|item| item.session_id == scoped.session_id)
+        .unwrap();
+    assert_eq!(listed_scoped.authorization_root, scoped.authorization_root);
+    assert_eq!(listed_scoped.working_directory, scoped.working_directory);
+
+    let fetched = client
+        .get_session(GetSessionRequest {
+            session_id: scoped.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(fetched.authorization_root, scoped.authorization_root);
+    assert_eq!(fetched.working_directory, scoped.working_directory);
+    let interrupted = client
+        .interrupt_session(InterruptSessionRequest {
+            session_id: scoped.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(interrupted.authorization_root, scoped.authorization_root);
+    assert_eq!(interrupted.working_directory, scoped.working_directory);
+    let resumed = client
+        .resume_session(ResumeSessionRequest {
+            session_id: scoped.session_id,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(resumed.authorization_root, scoped.authorization_root);
+    assert_eq!(resumed.working_directory, scoped.working_directory);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
 }
 
 async fn spawn_mcp_operator_service() -> Result<(
@@ -7676,7 +7856,9 @@ async fn wait_for_health(endpoint: String) -> Result<()> {
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     Ok(started.session_id)

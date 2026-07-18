@@ -171,6 +171,8 @@ fn minimal_chat_workflow_snapshot(session_id: &str) -> zen_agent_tui::client::Ch
             workspace_id: "bootstrap".to_owned(),
             runtime_event_count: 1,
             last_event_type: "SessionStarted".to_owned(),
+            authorization_root: "E:/workspace".into(),
+            working_directory: "E:/workspace".into(),
         },
         transcript: zen_agent_tui::client::SessionTranscriptSnapshot {
             session_id: session_id.to_owned(),

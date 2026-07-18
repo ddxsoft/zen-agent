@@ -12,6 +12,8 @@ fn session_list_types_and_helper_are_public() {
             last_event_type: Some("SessionStarted".to_owned()),
             last_activity_at: "2026-07-09T00:00:00Z".to_owned(),
             title_summary: "SessionStarted".to_owned(),
+            authorization_root: "E:/workspace".into(),
+            working_directory: "E:/workspace/project".into(),
         }],
     };
 

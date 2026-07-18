@@ -4033,7 +4033,9 @@ async fn v0_8_5_release_validation_covers_memory_quality_loop_operator_surfaces(
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     Ok(started.session_id)

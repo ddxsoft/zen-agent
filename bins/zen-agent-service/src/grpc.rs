@@ -4326,20 +4326,29 @@ impl SessionControl for ControlPlaneGrpc {
 
     async fn start_session(
         &self,
-        _request: tonic::Request<StartSessionRequest>,
+        request: tonic::Request<StartSessionRequest>,
     ) -> Result<tonic::Response<StartSessionReply>, tonic::Status> {
+        let working_directory = request.into_inner().working_directory;
         let snapshot = self
             .app
             .session()
-            .start_session()
+            .start_session_with_input(zen_agent_app::StartSessionInput {
+                requested_working_directory: if working_directory.is_empty() {
+                    None
+                } else {
+                    Some(std::path::PathBuf::from(working_directory))
+                },
+            })
             .await
-            .map_err(internal_error)?;
+            .map_err(map_start_session_error)?;
         Ok(tonic::Response::new(StartSessionReply {
             session_id: snapshot.session_id,
             lifecycle_state: snapshot.lifecycle_state,
             workspace_id: snapshot.workspace_id,
             runtime_event_count: snapshot.runtime_event_count as u64,
             last_event_type: snapshot.last_event_type.unwrap_or_default(),
+            authorization_root: snapshot.authorization_root.to_string_lossy().to_string(),
+            working_directory: snapshot.working_directory.to_string_lossy().to_string(),
         }))
     }
 
@@ -4370,6 +4379,8 @@ impl SessionControl for ControlPlaneGrpc {
                 .unwrap_or_default(),
             latest_background_job_id: snapshot.latest_background_job_id.unwrap_or_default(),
             latest_background_job_state: snapshot.latest_background_job_state.unwrap_or_default(),
+            authorization_root: snapshot.authorization_root.to_string_lossy().to_string(),
+            working_directory: snapshot.working_directory.to_string_lossy().to_string(),
         }))
     }
 
@@ -4398,6 +4409,8 @@ impl SessionControl for ControlPlaneGrpc {
                     last_event_type: item.last_event_type.unwrap_or_default(),
                     last_activity_at: item.last_activity_at,
                     title_summary: item.title_summary,
+                    authorization_root: item.authorization_root.to_string_lossy().to_string(),
+                    working_directory: item.working_directory.to_string_lossy().to_string(),
                 })
                 .collect(),
         }))
@@ -4453,6 +4466,8 @@ impl SessionControl for ControlPlaneGrpc {
             workspace_id: reply.workspace_id,
             runtime_event_count: reply.runtime_event_count as u64,
             last_event_type: reply.last_event_type.unwrap_or_default(),
+            authorization_root: reply.authorization_root.to_string_lossy().to_string(),
+            working_directory: reply.working_directory.to_string_lossy().to_string(),
         }))
     }
 
@@ -4473,6 +4488,8 @@ impl SessionControl for ControlPlaneGrpc {
             workspace_id: reply.workspace_id,
             runtime_event_count: reply.runtime_event_count as u64,
             last_event_type: reply.last_event_type.unwrap_or_default(),
+            authorization_root: reply.authorization_root.to_string_lossy().to_string(),
+            working_directory: reply.working_directory.to_string_lossy().to_string(),
         }))
     }
 
@@ -7147,6 +7164,15 @@ fn map_app_service_error(error: anyhow::Error) -> tonic::Status {
     internal_error(error)
 }
 
+fn map_start_session_error(error: anyhow::Error) -> tonic::Status {
+    let message = error.to_string();
+    if message.starts_with("session.working_directory.") {
+        tonic::Status::invalid_argument(message)
+    } else {
+        internal_error(error)
+    }
+}
+
 fn map_mcp_authorization_error(error: anyhow::Error) -> tonic::Status {
     let message = error.to_string();
     if message.contains("unknown MCP server") {
@@ -8304,6 +8330,8 @@ fn map_session_snapshot(session: zen_agent_app::SessionRuntimeSnapshot) -> GetSe
         latest_approval_request_state: session.latest_approval_request_state.unwrap_or_default(),
         latest_background_job_id: session.latest_background_job_id.unwrap_or_default(),
         latest_background_job_state: session.latest_background_job_state.unwrap_or_default(),
+        authorization_root: session.authorization_root.to_string_lossy().to_string(),
+        working_directory: session.working_directory.to_string_lossy().to_string(),
     }
 }
 
@@ -9329,6 +9357,14 @@ fn map_approval_snapshot(
             .safety_context
             .as_ref()
             .and_then(|context| context.workspace_root.clone()),
+        authorization_root: approval
+            .safety_context
+            .as_ref()
+            .and_then(|context| context.authorization_root.clone()),
+        working_directory: approval
+            .safety_context
+            .as_ref()
+            .and_then(|context| context.working_directory.clone()),
         sandbox_profile_name: approval
             .safety_context
             .as_ref()

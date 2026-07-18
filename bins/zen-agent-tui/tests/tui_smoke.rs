@@ -499,6 +499,8 @@ fn tui_approval_safety_smoke() {
             command: Some("cargo test -q".to_owned()),
             path: None,
             workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+            authorization_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+            working_directory: Some("E:/taiyi-soft/zen-agent".to_owned()),
             sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
             estimated_tool_units: 3,
             risk_reason: "shell command can read workspace state".to_owned(),
@@ -3599,7 +3601,9 @@ async fn start_session(endpoint: String) -> Result<String> {
 
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     Ok(started.session_id)
@@ -3783,6 +3787,8 @@ fn session_snapshot(
         workspace_id: "workspace-1".to_owned(),
         runtime_event_count: 1,
         last_event_type: last_event_type.to_owned(),
+        authorization_root: "E:/taiyi-soft/zen-agent".into(),
+        working_directory: "E:/taiyi-soft/zen-agent".into(),
     }
 }
 
@@ -3840,6 +3846,8 @@ fn approval_snapshot(
         command: None,
         path: Some("tui.txt".to_owned()),
         workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        authorization_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        working_directory: Some("E:/taiyi-soft/zen-agent".to_owned()),
         sandbox_profile_name: "WORKSPACE_WRITE".to_owned(),
         estimated_tool_units: 1,
         risk_reason: "workspace write mutates repository state".to_owned(),
@@ -3864,6 +3872,8 @@ fn denied_approval_snapshot(
         command: Some("deploy prod".to_owned()),
         path: None,
         workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        authorization_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        working_directory: Some("E:/taiyi-soft/zen-agent".to_owned()),
         sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
         estimated_tool_units: 3,
         risk_reason: "shell command can mutate deployment target".to_owned(),

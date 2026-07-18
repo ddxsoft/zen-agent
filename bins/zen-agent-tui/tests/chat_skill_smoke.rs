@@ -67,6 +67,8 @@ fn minimal_chat_workflow_snapshot(session_id: &str) -> zen_agent_tui::client::Ch
             workspace_id: "workspace-1".to_owned(),
             runtime_event_count: 0,
             last_event_type: "AssistantTurnCompleted".to_owned(),
+            authorization_root: "E:/workspace".into(),
+            working_directory: "E:/workspace".into(),
         },
         transcript: zen_agent_tui::client::SessionTranscriptSnapshot {
             session_id: session_id.to_owned(),

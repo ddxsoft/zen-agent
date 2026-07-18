@@ -172,6 +172,8 @@ pub struct SessionSnapshot {
     pub workspace_id: String,
     pub runtime_event_count: u64,
     pub last_event_type: String,
+    pub authorization_root: std::path::PathBuf,
+    pub working_directory: std::path::PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,6 +185,8 @@ pub struct SessionListItemSnapshot {
     pub last_event_type: Option<String>,
     pub last_activity_at: String,
     pub title_summary: String,
+    pub authorization_root: std::path::PathBuf,
+    pub working_directory: std::path::PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,6 +355,8 @@ pub struct ApprovalRequestSnapshot {
     pub command: Option<String>,
     pub path: Option<String>,
     pub workspace_root: Option<String>,
+    pub authorization_root: Option<String>,
+    pub working_directory: Option<String>,
     pub sandbox_profile_name: String,
     pub estimated_tool_units: u32,
     pub risk_reason: String,
@@ -603,6 +609,8 @@ impl SessionDiagnosticsSnapshot {
                 workspace_id: String::new(),
                 runtime_event_count: 0,
                 last_event_type: String::new(),
+                authorization_root: std::path::PathBuf::new(),
+                working_directory: std::path::PathBuf::new(),
             },
             latest_task: None,
             latest_approval: None,

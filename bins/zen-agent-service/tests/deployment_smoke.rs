@@ -50,7 +50,9 @@ async fn local_profile_database_persists_runtime_state_across_restart() -> Resul
 
         let mut session = SessionControlClient::connect(endpoint.clone()).await?;
         let started = session
-            .start_session(StartSessionRequest {})
+            .start_session(StartSessionRequest {
+                working_directory: String::new(),
+            })
             .await?
             .into_inner();
         session

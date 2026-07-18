@@ -50,7 +50,9 @@ async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
 
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let reply = client
@@ -146,7 +148,9 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
 
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let reply = client

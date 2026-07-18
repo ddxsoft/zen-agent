@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::error::ClientError;
 use crate::mapping::{
     map_approval_snapshot, map_background_job_snapshot, map_budget_usage_snapshot,
@@ -19,10 +21,24 @@ use zen_agent_proto::control::{
 };
 
 pub async fn start_session(endpoint: String) -> Result<SessionSnapshot, ClientError> {
+    start_session_request(endpoint, String::new()).await
+}
+
+pub async fn start_session_in_directory(
+    endpoint: String,
+    working_directory: PathBuf,
+) -> Result<SessionSnapshot, ClientError> {
+    start_session_request(endpoint, working_directory.to_string_lossy().to_string()).await
+}
+
+async fn start_session_request(
+    endpoint: String,
+    working_directory: String,
+) -> Result<SessionSnapshot, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut session = SessionControlClient::new(channel);
     let reply = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest { working_directory })
         .await
         .map_err(crate::connect::map_status)?
         .into_inner();
@@ -33,6 +49,8 @@ pub async fn start_session(endpoint: String) -> Result<SessionSnapshot, ClientEr
         workspace_id: reply.workspace_id,
         runtime_event_count: reply.runtime_event_count,
         last_event_type: reply.last_event_type,
+        authorization_root: reply.authorization_root.into(),
+        working_directory: reply.working_directory.into(),
     })
 }
 
@@ -127,6 +145,8 @@ pub async fn fetch_session_snapshot(
         workspace_id: reply.workspace_id,
         runtime_event_count: reply.runtime_event_count,
         last_event_type: reply.last_event_type,
+        authorization_root: reply.authorization_root.into(),
+        working_directory: reply.working_directory.into(),
     })
 }
 
@@ -353,6 +373,8 @@ pub async fn interrupt_session(
         workspace_id: reply.workspace_id,
         runtime_event_count: reply.runtime_event_count,
         last_event_type: reply.last_event_type,
+        authorization_root: reply.authorization_root.into(),
+        working_directory: reply.working_directory.into(),
     })
 }
 
@@ -374,5 +396,7 @@ pub async fn resume_session(
         workspace_id: reply.workspace_id,
         runtime_event_count: reply.runtime_event_count,
         last_event_type: reply.last_event_type,
+        authorization_root: reply.authorization_root.into(),
+        working_directory: reply.working_directory.into(),
     })
 }

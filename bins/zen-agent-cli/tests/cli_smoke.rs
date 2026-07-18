@@ -908,6 +908,8 @@ fn mcp_mutation_approval_never_renders_replayable_token() {
         command: None,
         path: None,
         workspace_root: None,
+        authorization_root: None,
+        working_directory: None,
         sandbox_profile_name: "WORKSPACE_WRITE".to_owned(),
         estimated_tool_units: 1,
         risk_reason: "write_workspace".to_owned(),
@@ -4123,7 +4125,9 @@ async fn start_session(endpoint: String) -> Result<String> {
 
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     Ok(started.session_id)

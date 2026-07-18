@@ -444,7 +444,9 @@ async fn start_session(endpoint: String) -> Result<String> {
 
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     Ok(started.session_id)
@@ -536,6 +538,8 @@ fn chat_workflow_snapshot(
             workspace_id: "workspace-1".to_owned(),
             runtime_event_count,
             last_event_type: "AssistantTurnCompleted".to_owned(),
+            authorization_root: "E:/workspace".into(),
+            working_directory: "E:/workspace".into(),
         },
         transcript: zen_agent_tui::client::SessionTranscriptSnapshot {
             session_id: session_id.to_owned(),

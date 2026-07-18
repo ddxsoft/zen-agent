@@ -81,7 +81,9 @@ async fn switched_model_is_reflected_in_model_call_started_event() -> Result<()>
 
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
     let started = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let _ = session
@@ -138,7 +140,9 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
 
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
     let started = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let error = session
@@ -343,7 +347,9 @@ async fn anthropic_provider_profile_switch_builds_runtime_model() -> Result<()> 
 
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
     let started = session
-        .start_session(StartSessionRequest {})
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
     let reply = session

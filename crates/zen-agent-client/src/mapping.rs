@@ -199,6 +199,8 @@ pub(crate) fn map_session_snapshot(
         workspace_id: session.workspace_id,
         runtime_event_count: session.runtime_event_count,
         last_event_type: session.last_event_type,
+        authorization_root: session.authorization_root.into(),
+        working_directory: session.working_directory.into(),
     }
 }
 
@@ -213,6 +215,8 @@ pub(crate) fn map_session_list_item(
         last_event_type: crate::util::non_empty(item.last_event_type),
         last_activity_at: item.last_activity_at,
         title_summary: item.title_summary,
+        authorization_root: item.authorization_root.into(),
+        working_directory: item.working_directory.into(),
     }
 }
 
@@ -237,6 +241,8 @@ pub(crate) fn map_approval_snapshot(
         command: approval.command,
         path: approval.path,
         workspace_root: approval.workspace_root,
+        authorization_root: approval.authorization_root,
+        working_directory: approval.working_directory,
         sandbox_profile_name: approval.sandbox_profile_name,
         estimated_tool_units: approval.estimated_tool_units,
         risk_reason: approval.risk_reason,

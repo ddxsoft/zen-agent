@@ -161,6 +161,8 @@ fn item(id: &str, state: &str, last_activity_at: &str, summary: &str) -> Session
         session_id: id.to_owned(),
         lifecycle_state: state.to_owned(),
         workspace_id: "bootstrap".to_owned(),
+        authorization_root: PathBuf::from("bootstrap"),
+        working_directory: PathBuf::from("bootstrap"),
         runtime_event_count: 1,
         last_event_type: Some(summary.to_owned()),
         last_activity_at: last_activity_at.to_owned(),
@@ -440,6 +442,8 @@ fn minimal_chat_workflow_snapshot(session_id: &str) -> zen_agent_tui::client::Ch
             workspace_id: "bootstrap".to_owned(),
             runtime_event_count: 1,
             last_event_type: "SessionStarted".to_owned(),
+            authorization_root: "E:/workspace".into(),
+            working_directory: "E:/workspace".into(),
         },
         transcript: zen_agent_tui::client::SessionTranscriptSnapshot {
             session_id: session_id.to_owned(),

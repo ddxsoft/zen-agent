@@ -77,6 +77,35 @@ fn proto_contains_memory_importance_review_surface() {
 }
 
 #[test]
+fn session_workspace_fields_are_additive_and_default_empty() {
+    let start = StartSessionRequest::default();
+    assert_eq!(start.working_directory, "");
+
+    let started = zen_agent_proto::control::StartSessionReply::default();
+    assert_eq!(started.authorization_root, "");
+    assert_eq!(started.working_directory, "");
+    let fetched = GetSessionReply::default();
+    assert_eq!(fetched.authorization_root, "");
+    assert_eq!(fetched.working_directory, "");
+    let listed = ListSessionItem::default();
+    assert_eq!(listed.authorization_root, "");
+    assert_eq!(listed.working_directory, "");
+    let interrupted = InterruptSessionReply::default();
+    assert_eq!(interrupted.authorization_root, "");
+    assert_eq!(interrupted.working_directory, "");
+    let resumed = ResumeSessionReply::default();
+    assert_eq!(resumed.authorization_root, "");
+    assert_eq!(resumed.working_directory, "");
+    let approval = zen_agent_proto::control::ApprovalRequestSnapshot::default();
+    assert_eq!(approval.authorization_root, None);
+    assert_eq!(approval.working_directory, None);
+
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto.contains("string working_directory = 1;"));
+    assert!(!proto.contains("repeated string applied_skills = 14;"));
+}
+
+#[test]
 fn scheduler_control_is_additive_typed_and_keeps_lease_authority_private() {
     let proto = include_str!("../proto/zen_agent/control_plane.proto");
     for declaration in [
@@ -2731,6 +2760,8 @@ fn proto_exposes_m5_approval_safety_contract() {
         command: Some("cargo test -q".to_owned()),
         path: None,
         workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        authorization_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        working_directory: Some("E:/taiyi-soft/zen-agent/crates".to_owned()),
         sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
         estimated_tool_units: 3,
         risk_reason: "shell command can read workspace state".to_owned(),
@@ -3273,6 +3304,8 @@ fn proto_exposes_list_sessions_contract() {
         last_event_type: "SessionStarted".to_owned(),
         last_activity_at: "2026-07-09T00:00:00Z".to_owned(),
         title_summary: "SessionStarted".to_owned(),
+        authorization_root: "E:/taiyi-soft/zen-agent".to_owned(),
+        working_directory: "E:/taiyi-soft/zen-agent/crates".to_owned(),
     };
     let reply = ListSessionsReply {
         items: vec![item.clone()],
