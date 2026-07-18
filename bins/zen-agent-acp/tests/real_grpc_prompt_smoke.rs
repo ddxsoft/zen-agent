@@ -1,0 +1,107 @@
+use std::{sync::Mutex, time::Duration};
+
+use agent_client_protocol::schema::v1::{
+    ContentBlock, NewSessionRequest, PromptRequest, SessionId, StopReason, TextContent,
+};
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
+use tempfile::TempDir;
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::oneshot,
+    time::sleep,
+};
+use zen_agent_acp::{
+    error::BridgeError,
+    methods::{
+        session_new::handle_session_new,
+        session_prompt::{run_prompt_turn, AcpUpdatePort, WriteToken},
+    },
+    session_runtime::AcpSessionRegistry,
+    turn::TurnRuntimeConfig,
+    zen_client::{ZenGrpcSessionClient, ZenGrpcTurnClient},
+};
+
+#[derive(Default)]
+struct RecordingUpdates {
+    chunks: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl AcpUpdatePort for RecordingUpdates {
+    async fn send_agent_message_chunk_acked(
+        &self,
+        _acp_session_id: &str,
+        text: String,
+    ) -> Result<WriteToken, BridgeError> {
+        let mut chunks = self.chunks.lock().expect("updates lock");
+        chunks.push(text);
+        Ok(WriteToken::new(chunks.len() as u64))
+    }
+}
+
+#[tokio::test]
+async fn real_grpc_prompt_streams_update_before_end_turn() -> Result<()> {
+    let temp = TempDir::new()?;
+    let workspace = temp.path().join("workspace");
+    let profile = workspace.join(".zen-agent");
+    std::fs::create_dir_all(&profile)?;
+    let mut config = zen_agent_service::config::resolve_service_config(None, None, Some(profile))?;
+    config.scheduler.enabled = false;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(async move {
+        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+    });
+    wait_until_ready(&endpoint).await?;
+
+    let sessions = ZenGrpcSessionClient::new(endpoint.clone());
+    let turns = ZenGrpcTurnClient::new(endpoint);
+    let registry = AcpSessionRegistry::new(1);
+    let created =
+        handle_session_new(NewSessionRequest::new(workspace), &sessions, &registry).await?;
+    let updates = RecordingUpdates::default();
+    let response = run_prompt_turn(
+        "real-grpc-prompt-1".to_owned(),
+        PromptRequest::new(
+            SessionId::new(created.session_id.0.to_string()),
+            vec![ContentBlock::Text(TextContent::new("hello over real grpc"))],
+        ),
+        &registry,
+        &sessions,
+        &turns,
+        &updates,
+        TurnRuntimeConfig::new(Duration::from_secs(10)),
+    )
+    .await?;
+
+    assert_eq!(response.stop_reason, StopReason::EndTurn);
+    let chunks = updates.chunks.lock().expect("updates lock");
+    assert!(
+        !chunks.is_empty(),
+        "real service must emit an agent message chunk"
+    );
+    assert!(chunks.concat().contains("stub-echo: hello over real grpc"));
+    drop(chunks);
+    shutdown_tx.send(()).ok();
+    server.await??;
+    Ok(())
+}
+
+async fn wait_until_ready(endpoint: &str) -> Result<()> {
+    for _ in 0..40 {
+        if TcpStream::connect(endpoint.trim_start_matches("http://"))
+            .await
+            .is_ok()
+        {
+            return Ok(());
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    Err(anyhow!("service did not become ready"))
+}

@@ -49,7 +49,7 @@ pub async fn handle_session_new(
         zen_session_id: snapshot.session_id.clone(),
         authorization_root: snapshot.authorization_root,
         working_directory: snapshot.working_directory,
-        cursor: 0,
+        cursor: snapshot.runtime_event_count,
         health: SessionHealth::Ready,
         in_flight: None,
     };

@@ -20,4 +20,6 @@ uuid.workspace = true
 zen-agent-client.workspace = true
 
 [dev-dependencies]
+tempfile = "3"
 tokio-util.workspace = true
+zen-agent-service = { path = "../zen-agent-service" }

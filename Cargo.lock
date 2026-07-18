@@ -4838,6 +4838,7 @@ dependencies = [
  "clap",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
  "tracing",
@@ -4845,6 +4846,7 @@ dependencies = [
  "url",
  "uuid",
  "zen-agent-client",
+ "zen-agent-service",
 ]
 
 [[package]]

@@ -234,7 +234,7 @@ async fn session_new_creates_zen_then_publishes_a_uuid_v4_mapping() {
     let mapped = registry.get_by_acp(&acp_id).await.expect("published map");
     assert_eq!(mapped.zen_session_id, "zen-1");
     assert_eq!(mapped.working_directory, cwd);
-    assert_eq!(mapped.cursor, 0);
+    assert_eq!(mapped.cursor, 1);
     assert_eq!(mapped.health, SessionHealth::Ready);
     assert_eq!(port.calls(), 1);
 }
