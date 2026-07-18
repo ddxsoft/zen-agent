@@ -291,24 +291,22 @@ impl PromptExecutionWorkflow {
     }
 
     pub(crate) fn approval_required_payload(
-        approval_request_id: String,
-        task_id: String,
-        requested_action: String,
-        reason: String,
+        approval: &zen_agent_domain::ApprovalRequestRecord,
+        task: &TaskRecord,
     ) -> ApprovalRequiredPayload {
         ApprovalRequiredPayload {
-            approval_request_id,
-            task_id,
-            turn_id: String::new(),
-            tool_call_id: String::new(),
-            requested_action,
-            reason: reason.clone(),
+            approval_request_id: approval.approval_request_id.0.to_string(),
+            task_id: task.task_id.0.to_string(),
+            turn_id: task.turn_id.clone(),
+            tool_call_id: approval.tool_call_id.clone(),
+            requested_action: approval.requested_action.clone(),
+            reason: approval.reason.clone(),
             command: None,
             path: None,
             workspace_root: None,
             sandbox_profile_name: String::new(),
             estimated_tool_units: 0,
-            risk_reason: reason,
+            risk_reason: approval.reason.clone(),
             pattern_key: String::new(),
             operator_explanation: String::new(),
         }

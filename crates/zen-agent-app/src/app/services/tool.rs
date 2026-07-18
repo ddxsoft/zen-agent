@@ -400,6 +400,7 @@ impl ToolService {
             },
             input.sequence_start,
             input.completion_mode,
+            input.approval_source,
         )
         .await
     }
@@ -411,6 +412,7 @@ impl ToolService {
         tool_prompt: ParsedToolPrompt,
         sequence_start: i64,
         completion_mode: String,
+        approval_source: zen_agent_domain::ApprovalSource,
     ) -> Result<ToolCallExecutionOutcome> {
         let registered_tool = self
             .resolve_registered_tool(&tool_prompt.requested_tool_name)
@@ -560,6 +562,7 @@ impl ToolService {
                     policy_decision: policy_decision.clone(),
                     sequence_start: next_sequence_no,
                     completion_mode,
+                    approval_source,
                     mcp_approval_binding_digest,
                     mcp_preview_summary_json,
                     mcp_input_digest,

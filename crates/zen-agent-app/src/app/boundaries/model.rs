@@ -891,6 +891,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             input.executing_task,
             task_events,
             tool_prompt,
+            input.approval_source,
         )
         .await
     }
@@ -926,6 +927,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             input.executing_task,
             task_events,
             requested_action,
+            input.approval_source,
         )
         .await
     }
@@ -1166,6 +1168,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 initial_completion: Some(ModelTurnLoopInitialCompletion::Completion(
                     input.initial_completion,
                 )),
+                approval_source: input.approval_source,
             },
             &mut task_events,
         )

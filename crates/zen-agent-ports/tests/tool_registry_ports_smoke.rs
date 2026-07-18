@@ -63,6 +63,31 @@ struct FakeApprovalStore;
 
 #[async_trait]
 impl ApprovalRequestStorePort for FakeApprovalStore {
+    async fn list_expired_pending_approvals(
+        &self,
+        _now: OffsetDateTime,
+        _limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>> {
+        Ok(Vec::new())
+    }
+
+    async fn list_fail_closed_denied_approvals_needing_completion(
+        &self,
+        _limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>> {
+        Ok(Vec::new())
+    }
+
+    async fn resolve_pending_approval(
+        &self,
+        _approval_request_id: &ApprovalRequestId,
+        _decision: zen_agent_domain::ApprovalRequestState,
+        _note: &str,
+        _now: OffsetDateTime,
+    ) -> Result<zen_agent_ports::ApprovalResolutionAttempt> {
+        Err(anyhow::anyhow!("unused"))
+    }
+
     async fn create_approval_request(
         &self,
         _approval: ApprovalRequestRecord,

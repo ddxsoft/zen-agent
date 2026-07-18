@@ -7,8 +7,8 @@ use zen_agent_domain::{
     SessionId, TaskId, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest,
-    ToolExecutionResult, ToolExecutorPort,
+    ApprovalRequestStorePort, ApprovalResolutionAttempt, ToolCallStorePort, ToolExecutionContext,
+    ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
 };
 
 struct NoopToolApprovalPorts;
@@ -55,6 +55,36 @@ impl ApprovalRequestStorePort for NoopToolApprovalPorts {
         approval: ApprovalRequestRecord,
     ) -> Result<ApprovalRequestRecord> {
         Ok(approval)
+    }
+
+    async fn list_expired_pending_approvals(
+        &self,
+        _now: OffsetDateTime,
+        _limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>> {
+        Ok(Vec::new())
+    }
+
+    async fn list_fail_closed_denied_approvals_needing_completion(
+        &self,
+        _limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>> {
+        Ok(Vec::new())
+    }
+
+    async fn resolve_pending_approval(
+        &self,
+        approval_request_id: &ApprovalRequestId,
+        decision: ApprovalRequestState,
+        note: &str,
+        now: OffsetDateTime,
+    ) -> Result<ApprovalResolutionAttempt> {
+        let mut approval = make_approval_request(approval_request_id.clone());
+        approval.approval_state = decision;
+        approval.resolution_note = Some(note.to_owned());
+        approval.updated_at = now;
+        approval.resolved_at = Some(now);
+        Ok(ApprovalResolutionAttempt::Resolved(approval))
     }
 
     async fn get_latest_approval_for_task(
@@ -189,6 +219,9 @@ fn make_approval_request(approval_request_id: ApprovalRequestId) -> ApprovalRequ
         approval_request_id,
         task_id: TaskId(Uuid::nil()),
         session_id: SessionId(Uuid::from_u128(7)),
+        tool_call_id: String::new(),
+        source: zen_agent_domain::ApprovalSource::ExistingClient,
+        expires_at: None,
         requested_action: "deploy prod".to_owned(),
         reason: "needs operator approval".to_owned(),
         safety_context: None,

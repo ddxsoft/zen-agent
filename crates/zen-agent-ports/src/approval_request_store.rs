@@ -1,9 +1,16 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, McpApprovalBindingDigest, McpApprovalConsumeOutcome,
-    RememberedApprovalDecision, SessionId, TaskId,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, McpApprovalBindingDigest,
+    McpApprovalConsumeOutcome, RememberedApprovalDecision, SessionId, TaskId,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApprovalResolutionAttempt {
+    Resolved(ApprovalRequestRecord),
+    AlreadyResolved(ApprovalRequestRecord),
+    ExpiredPending(ApprovalRequestRecord),
+}
 
 #[async_trait]
 pub trait ApprovalRequestStorePort: Send + Sync {
@@ -21,6 +28,25 @@ pub trait ApprovalRequestStorePort: Send + Sync {
         &self,
         approval: ApprovalRequestRecord,
     ) -> Result<ApprovalRequestRecord>;
+
+    async fn list_expired_pending_approvals(
+        &self,
+        now: time::OffsetDateTime,
+        limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>>;
+
+    async fn list_fail_closed_denied_approvals_needing_completion(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>>;
+
+    async fn resolve_pending_approval(
+        &self,
+        approval_request_id: &ApprovalRequestId,
+        decision: ApprovalRequestState,
+        note: &str,
+        now: time::OffsetDateTime,
+    ) -> Result<ApprovalResolutionAttempt>;
 
     async fn get_latest_approval_for_task(
         &self,

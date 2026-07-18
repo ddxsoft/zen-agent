@@ -345,6 +345,7 @@ impl PromptExecutionEngine {
                 messages: prepared.messages,
                 next_sequence_no,
                 prompt_mode: inline.prompt_mode,
+                approval_source: inline.approval_source,
             },
         )
         .await
@@ -361,6 +362,7 @@ impl PromptExecutionEngine {
             messages,
             mut next_sequence_no,
             prompt_mode,
+            approval_source,
         } = input;
         let mut task_events = Vec::new();
         let started = ModelCallStartService::prepare_model_call_start(
@@ -392,6 +394,7 @@ impl PromptExecutionEngine {
                 next_sequence_no: attempt.next_sequence_no,
                 prompt_mode,
                 initial_completion: attempt.completion,
+                approval_source,
             })
             .await
     }

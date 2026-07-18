@@ -1,16 +1,49 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ApprovalRequestState, CompactionCheckpointRecord, CompressionLayer, LlmCompactionAttemptId,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSource,
+    CompactionCheckpointRecord, CompressionLayer, LlmCompactionAttemptId,
     LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerPolicy,
     LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
     LlmCompactionFallbackPolicy, LlmCompactionMode, LlmCompactionPolicy,
     LlmCompactionValidationFailure, McpApprovalBinding, McpApprovalBindingInput,
     McpConnectionState, McpReadOnlyMode, McpServerId, McpTransport, NormalizedProviderError,
-    ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId, ToolBackend,
+    ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId, TaskId, ToolBackend,
     ToolCallLifecycleState, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
     ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome, ToolSource,
 };
+
+#[test]
+fn approval_source_record_carries_stable_tool_and_expiry_contract() {
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let record = ApprovalRequestRecord {
+        approval_request_id: ApprovalRequestId(Uuid::new_v4()),
+        task_id: TaskId(Uuid::new_v4()),
+        session_id: SessionId(Uuid::new_v4()),
+        tool_call_id: "tool-call-1".to_owned(),
+        source: ApprovalSource::AcpV0150FailClosed,
+        expires_at: Some(now + time::Duration::seconds(60)),
+        requested_action: "deploy".to_owned(),
+        reason: "operator approval".to_owned(),
+        safety_context: None,
+        approval_pattern_key: None,
+        operator_explanation: None,
+        approval_state: ApprovalRequestState::Pending,
+        resolution_note: None,
+        created_at: now,
+        updated_at: now,
+        resolved_at: None,
+    };
+
+    assert_eq!(record.tool_call_id, "tool-call-1");
+    assert_eq!(record.source.as_str(), "ACP_V0150_FAIL_CLOSED");
+    assert_eq!(record.expires_at, Some(now + time::Duration::seconds(60)));
+    assert_eq!(
+        ApprovalSource::parse("EXISTING_CLIENT").unwrap(),
+        ApprovalSource::ExistingClient
+    );
+    assert!(ApprovalSource::parse("").is_err());
+}
 
 #[test]
 fn mcp_approval_binding_digest_changes_for_each_security_input() {

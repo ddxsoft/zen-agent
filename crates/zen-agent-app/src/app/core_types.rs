@@ -314,6 +314,7 @@ pub(crate) struct PreparedModelPromptSubmit {
     pub messages: Vec<ModelMessage>,
     pub next_sequence_no: i64,
     pub prompt_mode: PromptExecutionMode,
+    pub approval_source: zen_agent_domain::ApprovalSource,
 }
 
 #[derive(Debug, Clone)]
@@ -347,6 +348,7 @@ pub(crate) struct PreparedModelCompletionContinuation {
     pub next_sequence_no: i64,
     pub prompt_mode: PromptExecutionMode,
     pub initial_completion: ChatCompletionResult,
+    pub approval_source: zen_agent_domain::ApprovalSource,
 }
 
 #[derive(Debug, Clone)]
@@ -369,6 +371,7 @@ pub(crate) struct ExecuteToolCallInput {
     pub tool_call: ModelToolCall,
     pub sequence_start: i64,
     pub completion_mode: String,
+    pub approval_source: zen_agent_domain::ApprovalSource,
 }
 
 #[derive(Debug, Clone)]
@@ -395,6 +398,7 @@ pub(crate) struct PolicyToolApprovalRequest {
     pub policy_decision: PolicyDecision,
     pub sequence_start: i64,
     pub completion_mode: String,
+    pub approval_source: zen_agent_domain::ApprovalSource,
     pub mcp_approval_binding_digest: Option<String>,
     pub mcp_preview_summary_json: Option<String>,
     pub mcp_input_digest: Option<String>,

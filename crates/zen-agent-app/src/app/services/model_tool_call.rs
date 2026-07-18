@@ -21,12 +21,14 @@ pub(crate) struct ModelToolCallsOutcomeInput {
     pub executing_task: TaskRecord,
     pub prompt_mode: PromptExecutionMode,
     pub tool_calls: Vec<ModelToolCall>,
+    pub approval_source: zen_agent_domain::ApprovalSource,
 }
 
 pub(crate) struct ModelToolCallsExecutionInput {
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub tool_calls: Vec<ModelToolCall>,
+    pub approval_source: zen_agent_domain::ApprovalSource,
 }
 
 pub(crate) enum ModelToolCallsFailFastDecision {
@@ -59,6 +61,7 @@ pub(crate) trait ModelToolCallRuntimePort: Sync {
         task_events: &mut Vec<TaskEventRecord>,
         tool_call: ModelToolCall,
         next_sequence_no: i64,
+        approval_source: zen_agent_domain::ApprovalSource,
     ) -> Result<RegisteredToolCallAppOutcome>;
 }
 
@@ -80,6 +83,7 @@ impl ModelToolCallOutcomeService {
             executing_task,
             prompt_mode,
             tool_calls,
+            approval_source,
         } = input;
         Self::fail_fast_model_tool_calls_outcome(
             runtime,
@@ -98,6 +102,7 @@ impl ModelToolCallOutcomeService {
                 session,
                 executing_task,
                 tool_calls,
+                approval_source,
             },
             task_events,
             messages,
@@ -120,6 +125,7 @@ impl ModelToolCallOutcomeService {
             session,
             mut executing_task,
             tool_calls,
+            approval_source,
         } = input;
         messages.push(ModelMessage::assistant_tool_calls(tool_calls.clone()));
         for tool_call in tool_calls {
@@ -130,6 +136,7 @@ impl ModelToolCallOutcomeService {
                     task_events,
                     tool_call,
                     *next_sequence_no,
+                    approval_source,
                 )
                 .await?
             {

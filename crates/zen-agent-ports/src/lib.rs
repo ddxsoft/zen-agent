@@ -62,7 +62,7 @@ mod workspace_reduction_policy_store;
 
 use zen_agent_domain::WorkspaceId;
 
-pub use approval_request_store::ApprovalRequestStorePort;
+pub use approval_request_store::{ApprovalRequestStorePort, ApprovalResolutionAttempt};
 pub use autonomy_store::AutonomyStorePort;
 pub use background_job_store::{
     BackgroundJobClaimRequest, BackgroundJobCompletionRequest, BackgroundJobFailureRequest,

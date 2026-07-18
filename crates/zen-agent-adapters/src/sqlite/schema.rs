@@ -1104,6 +1104,9 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     ensure_column(pool, "approval_requests", "safety_context_json", "TEXT").await?;
     ensure_column(pool, "approval_requests", "approval_pattern_key", "TEXT").await?;
     ensure_column(pool, "approval_requests", "operator_explanation", "TEXT").await?;
+    ensure_column(pool, "approval_requests", "tool_call_id", "TEXT").await?;
+    ensure_column(pool, "approval_requests", "approval_source", "TEXT").await?;
+    ensure_column(pool, "approval_requests", "expires_at", "TEXT").await?;
     ensure_column(
         pool,
         "approval_requests",
@@ -3536,6 +3539,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_background_jobs_session_created
         ON background_jobs(session_id, created_at DESC, background_job_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_approval_requests_expiry
+        ON approval_requests(approval_state, approval_source, expires_at, approval_request_id);
         "#,
     )
     .execute(pool)

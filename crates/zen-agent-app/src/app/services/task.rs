@@ -373,8 +373,8 @@ impl TaskService {
                 serde_json::to_string(&ApprovalResolvedPayload {
                     approval_request_id: approval.approval_request_id.0.to_string(),
                     task_id: task.task_id.0.to_string(),
-                    turn_id: String::new(),
-                    tool_call_id: String::new(),
+                    turn_id: task.turn_id.clone(),
+                    tool_call_id: approval.tool_call_id.clone(),
                     decision: approval.approval_state.as_str().to_owned(),
                     note: input.note.clone(),
                 })?,
@@ -2309,6 +2309,14 @@ impl ApprovalCommands for TaskService {
                 approval_request_id: ApprovalRequestId(Uuid::new_v4()),
                 task_id: input.task.task_id.clone(),
                 session_id: input.session.session_id.clone(),
+                tool_call_id: input
+                    .provider_tool_call_id
+                    .clone()
+                    .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                source: input.approval_source,
+                expires_at: (input.approval_source
+                    == zen_agent_domain::ApprovalSource::AcpV0150FailClosed)
+                    .then_some(now + time::Duration::seconds(60)),
                 requested_action: requested_action.to_string(),
                 reason: input.policy_decision.reason.clone(),
                 safety_context: Some(build_policy_approval_safety_context(
@@ -2353,8 +2361,8 @@ impl ApprovalCommands for TaskService {
                 serde_json::to_string(&ApprovalRequiredPayload {
                     approval_request_id: approval.approval_request_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
-                    turn_id: String::new(),
-                    tool_call_id: input.provider_tool_call_id.clone().unwrap_or_default(),
+                    turn_id: waiting_task.turn_id.clone(),
+                    tool_call_id: approval.tool_call_id.clone(),
                     requested_action: approval.requested_action.clone(),
                     reason: approval.reason.clone(),
                     command: approval

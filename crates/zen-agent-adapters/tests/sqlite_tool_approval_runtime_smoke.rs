@@ -5,14 +5,175 @@ use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    McpApprovalBinding, McpApprovalBindingInput, McpApprovalConsumeOutcome, McpServerId,
-    McpToolGrant, McpToolRiskClass, SessionId, SessionLifecycleState, SessionRecord, TaskId,
-    TaskLifecycleState, TaskRecord, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+    ApprovalSource, McpApprovalBinding, McpApprovalBindingInput, McpApprovalConsumeOutcome,
+    McpServerId, McpToolGrant, McpToolRiskClass, SessionId, SessionLifecycleState, SessionRecord,
+    TaskId, TaskLifecycleState, TaskRecord, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
 };
+
+#[tokio::test]
+async fn sqlite_approval_expiry_round_trips_typed_source_and_tool_call() -> Result<()> {
+    let db_url = temp_sqlite_database_url("approval-expiry-round-trip");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let task = make_waiting_approval_task(session.session_id.clone());
+    store.create_session(session).await?;
+    store.create_task(task.clone()).await?;
+
+    let mut existing = make_pending_approval_request(&task);
+    existing.tool_call_id = "tool-existing".to_owned();
+    store.create_approval_request(existing.clone()).await?;
+    let mut acp = make_pending_approval_request(&task);
+    acp.tool_call_id = "tool-acp".to_owned();
+    acp.source = ApprovalSource::AcpV0150FailClosed;
+    acp.expires_at = Some(acp.created_at + time::Duration::seconds(60));
+    store.create_approval_request(acp.clone()).await?;
+
+    let loaded_existing = store
+        .get_approval_request(&existing.approval_request_id)
+        .await?
+        .expect("existing approval");
+    let loaded_acp = store
+        .get_approval_request(&acp.approval_request_id)
+        .await?
+        .expect("acp approval");
+    assert_eq!(loaded_existing.source, ApprovalSource::ExistingClient);
+    assert_eq!(loaded_existing.expires_at, None);
+    assert_eq!(loaded_existing.tool_call_id, "tool-existing");
+    assert_eq!(loaded_acp.source, ApprovalSource::AcpV0150FailClosed);
+    assert_eq!(loaded_acp.expires_at, acp.expires_at);
+    assert_eq!(loaded_acp.tool_call_id, "tool-acp");
+    Ok(())
+}
 use zen_agent_ports::{
-    ApprovalRequestStorePort, McpToolGrantStorePort, SessionStorePort, TaskStorePort,
-    ToolCallStorePort,
+    ApprovalRequestStorePort, ApprovalResolutionAttempt, McpToolGrantStorePort, SessionStorePort,
+    TaskStorePort, ToolCallStorePort,
 };
+
+#[tokio::test]
+async fn sqlite_approval_expiry_resolution_is_atomic_and_fail_closed() -> Result<()> {
+    let db_url = temp_sqlite_database_url("approval-expiry-cas");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let task = make_waiting_approval_task(session.session_id.clone());
+    store.create_session(session).await?;
+    store.create_task(task.clone()).await?;
+    let mut approval = make_pending_approval_request(&task);
+    approval.source = ApprovalSource::AcpV0150FailClosed;
+    approval.expires_at = Some(approval.created_at + time::Duration::seconds(60));
+    store.create_approval_request(approval.clone()).await?;
+
+    let before_expiry = approval.created_at + time::Duration::seconds(30);
+    let (first, second) = tokio::join!(
+        store.resolve_pending_approval(
+            &approval.approval_request_id,
+            ApprovalRequestState::Approved,
+            "allow",
+            before_expiry,
+        ),
+        store.resolve_pending_approval(
+            &approval.approval_request_id,
+            ApprovalRequestState::Denied,
+            "deny",
+            before_expiry,
+        ),
+    );
+    let attempts = [first?, second?];
+    assert_eq!(
+        attempts
+            .iter()
+            .filter(|attempt| matches!(attempt, ApprovalResolutionAttempt::Resolved(_)))
+            .count(),
+        1
+    );
+    assert!(!attempts
+        .iter()
+        .any(|attempt| { matches!(attempt, ApprovalResolutionAttempt::ExpiredPending(_)) }));
+
+    let mut expiring = make_pending_approval_request(&task);
+    expiring.source = ApprovalSource::AcpV0150FailClosed;
+    expiring.expires_at = Some(expiring.created_at + time::Duration::seconds(60));
+    store.create_approval_request(expiring.clone()).await?;
+    let at_expiry = expiring.expires_at.expect("expiry");
+    let late_allow = store
+        .resolve_pending_approval(
+            &expiring.approval_request_id,
+            ApprovalRequestState::Approved,
+            "late allow",
+            at_expiry,
+        )
+        .await?;
+    assert!(matches!(
+        late_allow,
+        ApprovalResolutionAttempt::ExpiredPending(_)
+    ));
+    let expired_deny = store
+        .resolve_pending_approval(
+            &expiring.approval_request_id,
+            ApprovalRequestState::Denied,
+            "approval_expired_fail_closed",
+            at_expiry,
+        )
+        .await?;
+    assert!(matches!(
+        expired_deny,
+        ApprovalResolutionAttempt::Resolved(ref record)
+            if record.approval_state == ApprovalRequestState::Denied
+    ));
+    let allow_after_denied = store
+        .resolve_pending_approval(
+            &expiring.approval_request_id,
+            ApprovalRequestState::Approved,
+            "cannot overwrite deny",
+            at_expiry + time::Duration::seconds(1),
+        )
+        .await?;
+    assert!(matches!(
+        allow_after_denied,
+        ApprovalResolutionAttempt::AlreadyResolved(ref record)
+            if record.approval_state == ApprovalRequestState::Denied
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_approval_expiry_queries_are_bounded_and_task_aware() -> Result<()> {
+    let db_url = temp_sqlite_database_url("approval-expiry-query");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let task = make_waiting_approval_task(session.session_id.clone());
+    store.create_session(session).await?;
+    store.create_task(task.clone()).await?;
+    let mut approval = make_pending_approval_request(&task);
+    approval.source = ApprovalSource::AcpV0150FailClosed;
+    approval.expires_at = Some(approval.created_at + time::Duration::seconds(60));
+    store.create_approval_request(approval.clone()).await?;
+    let now = approval.expires_at.expect("expiry");
+
+    let expired = store.list_expired_pending_approvals(now, 100).await?;
+    assert_eq!(expired.len(), 1);
+    assert!(store.list_expired_pending_approvals(now, 0).await.is_err());
+    assert!(store
+        .list_expired_pending_approvals(now, 101)
+        .await
+        .is_err());
+    store
+        .resolve_pending_approval(
+            &approval.approval_request_id,
+            ApprovalRequestState::Denied,
+            "approval_expired_fail_closed",
+            now,
+        )
+        .await?;
+    let needing_completion = store
+        .list_fail_closed_denied_approvals_needing_completion(100)
+        .await?;
+    assert_eq!(needing_completion.len(), 1);
+    assert_eq!(
+        needing_completion[0].approval_request_id,
+        approval.approval_request_id
+    );
+    Ok(())
+}
 
 #[tokio::test]
 async fn sqlite_mcp_tool_grant_round_trips_exact_tool_and_expiry() -> Result<()> {
@@ -248,6 +409,9 @@ fn make_pending_approval_request(task: &TaskRecord) -> ApprovalRequestRecord {
         approval_request_id: ApprovalRequestId(Uuid::new_v4()),
         task_id: task.task_id.clone(),
         session_id: task.session_id.clone(),
+        tool_call_id: String::new(),
+        source: zen_agent_domain::ApprovalSource::ExistingClient,
+        expires_at: None,
         requested_action: "deploy prod".to_owned(),
         reason: "needs operator approval".to_owned(),
         safety_context: None,

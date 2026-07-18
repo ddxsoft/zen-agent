@@ -2349,6 +2349,9 @@ impl RuntimeArchitecture {
                 approval_request_id: approval_request_id.clone(),
                 task_id: task_id,
                 session_id: follow_up.session_id.clone(),
+                tool_call_id: String::new(),
+                source: zen_agent_domain::ApprovalSource::ExistingClient,
+                expires_at: None,
                 requested_action,
                 reason: "scheduled automation requires operator approval".to_owned(),
                 safety_context: Some(ApprovalSafetyContext {
@@ -5030,9 +5033,12 @@ impl RuntimeArchitecture {
         executing_task: TaskRecord,
         mut task_events: Vec<TaskEventRecord>,
         requested_action: String,
+        approval_source: zen_agent_domain::ApprovalSource,
     ) -> anyhow::Result<SubmitPromptResult> {
         let mut next_sequence_no = sequence_start;
         let now = time::OffsetDateTime::now_utc();
+        let expires_at = (approval_source == zen_agent_domain::ApprovalSource::AcpV0150FailClosed)
+            .then_some(now + time::Duration::seconds(60));
         let approval = self
             .handles
             .approvals
@@ -5040,6 +5046,9 @@ impl RuntimeArchitecture {
                 approval_request_id: ApprovalRequestId(Uuid::new_v4()),
                 task_id: executing_task.task_id.clone(),
                 session_id: session.session_id.clone(),
+                tool_call_id: Uuid::new_v4().to_string(),
+                source: approval_source,
+                expires_at,
                 requested_action: requested_action.clone(),
                 reason: format!("approval required for prompt: {prompt_text}"),
                 safety_context: None,
@@ -5068,10 +5077,8 @@ impl RuntimeArchitecture {
                 &mut next_sequence_no,
                 RuntimeEventKind::ApprovalRequired,
                 serde_json::to_string(&PromptExecutionWorkflow::approval_required_payload(
-                    approval.approval_request_id.0.to_string(),
-                    waiting_task.task_id.0.to_string(),
-                    approval.requested_action.clone(),
-                    approval.reason.clone(),
+                    &approval,
+                    &waiting_task,
                 ))?,
             )
             .await?;
@@ -5099,6 +5106,7 @@ impl RuntimeArchitecture {
         executing_task: TaskRecord,
         mut task_events: Vec<TaskEventRecord>,
         tool_prompt: ParsedToolPrompt,
+        approval_source: zen_agent_domain::ApprovalSource,
     ) -> anyhow::Result<SubmitPromptResult> {
         let turn_id = executing_task.turn_id.clone();
         let mut outcome = self
@@ -5114,6 +5122,7 @@ impl RuntimeArchitecture {
                     },
                     sequence_start,
                     completion_mode: "tool_prompt".to_owned(),
+                    approval_source,
                 },
             )
             .await?;

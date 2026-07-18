@@ -4,10 +4,10 @@ use sqlx::Row;
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    McpApprovalBindingDigest, McpApprovalConsumeOutcome, RememberedApprovalDecision, SessionId,
-    TaskId,
+    ApprovalSource, McpApprovalBindingDigest, McpApprovalConsumeOutcome,
+    RememberedApprovalDecision, SessionId, TaskId,
 };
-use zen_agent_ports::ApprovalRequestStorePort;
+use zen_agent_ports::{ApprovalRequestStorePort, ApprovalResolutionAttempt};
 
 use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
@@ -36,9 +36,12 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
                 resolved_at,
                 mcp_mutation,
                 mcp_approval_binding_digest,
-                mcp_approval_expires_at
+                mcp_approval_expires_at,
+                tool_call_id,
+                approval_source,
+                expires_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
             "#,
         )
         .bind(approval.approval_request_id.0.to_string())
@@ -69,6 +72,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
             &approval.requested_action,
             "mcp_approval_expires_at",
         ))
+        .bind(approval.tool_call_id.clone())
+        .bind(approval.source.as_str())
+        .bind(approval.expires_at.map(format_timestamp).transpose()?)
         .execute(&self.pool)
         .await?;
 
@@ -81,7 +87,7 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<ApprovalRequestRecord>> {
         let row = sqlx::query(
             r#"
-            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at
+            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at
             FROM approval_requests
             WHERE approval_request_id = ?1
             "#,
@@ -108,7 +114,10 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
                 approval_state = ?7,
                 resolution_note = ?8,
                 updated_at = ?9,
-                resolved_at = ?10
+                resolved_at = ?10,
+                tool_call_id = ?11,
+                approval_source = ?12,
+                expires_at = ?13
             WHERE approval_request_id = ?1
             "#,
         )
@@ -128,10 +137,112 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         .bind(approval.resolution_note.clone())
         .bind(format_timestamp(approval.updated_at)?)
         .bind(approval.resolved_at.map(format_timestamp).transpose()?)
+        .bind(approval.tool_call_id.clone())
+        .bind(approval.source.as_str())
+        .bind(approval.expires_at.map(format_timestamp).transpose()?)
         .execute(&self.pool)
         .await?;
 
         Ok(approval)
+    }
+
+    async fn list_expired_pending_approvals(
+        &self,
+        now: time::OffsetDateTime,
+        limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>> {
+        ensure_approval_batch_limit(limit)?;
+        let rows = sqlx::query(
+            r#"
+            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at
+            FROM approval_requests
+            WHERE approval_state = 'PENDING'
+              AND approval_source = 'ACP_V0150_FAIL_CLOSED'
+              AND expires_at IS NOT NULL
+              AND expires_at <= ?1
+            ORDER BY expires_at ASC, approval_request_id ASC
+            LIMIT ?2
+            "#,
+        )
+        .bind(format_timestamp(now)?)
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(map_approval_request_row).collect()
+    }
+
+    async fn list_fail_closed_denied_approvals_needing_completion(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ApprovalRequestRecord>> {
+        ensure_approval_batch_limit(limit)?;
+        let rows = sqlx::query(
+            r#"
+            SELECT a.approval_request_id, a.task_id, a.session_id, a.requested_action, a.reason, a.safety_context_json, a.approval_pattern_key, a.operator_explanation, a.approval_state, a.resolution_note, a.created_at, a.updated_at, a.resolved_at, COALESCE(a.tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(a.approval_source, ''), 'EXISTING_CLIENT') AS approval_source, a.expires_at
+            FROM approval_requests a
+            INNER JOIN tasks t ON t.task_id = a.task_id
+            WHERE a.approval_state = 'DENIED'
+              AND a.approval_source = 'ACP_V0150_FAIL_CLOSED'
+              AND t.lifecycle_state = 'WAITING_APPROVAL'
+            ORDER BY a.resolved_at ASC, a.approval_request_id ASC
+            LIMIT ?1
+            "#,
+        )
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(map_approval_request_row).collect()
+    }
+
+    async fn resolve_pending_approval(
+        &self,
+        approval_request_id: &ApprovalRequestId,
+        decision: ApprovalRequestState,
+        note: &str,
+        now: time::OffsetDateTime,
+    ) -> Result<ApprovalResolutionAttempt> {
+        if decision == ApprovalRequestState::Pending {
+            return Err(anyhow!("approval decision must be terminal"));
+        }
+        let now_text = format_timestamp(now)?;
+        let approval_request_id_text = approval_request_id.0.to_string();
+        let result = if decision == ApprovalRequestState::Approved {
+            sqlx::query(
+                "UPDATE approval_requests SET approval_state = ?1, resolution_note = ?2, updated_at = ?3, resolved_at = ?3 WHERE approval_request_id = ?4 AND approval_state = 'PENDING' AND (expires_at IS NULL OR expires_at > ?3)",
+            )
+            .bind(decision.as_str())
+            .bind(note)
+            .bind(&now_text)
+            .bind(&approval_request_id_text)
+            .execute(&self.pool)
+            .await?
+        } else {
+            sqlx::query(
+                "UPDATE approval_requests SET approval_state = ?1, resolution_note = ?2, updated_at = ?3, resolved_at = ?3 WHERE approval_request_id = ?4 AND approval_state = 'PENDING'",
+            )
+            .bind(decision.as_str())
+            .bind(note)
+            .bind(&now_text)
+            .bind(&approval_request_id_text)
+            .execute(&self.pool)
+            .await?
+        };
+        let current = self
+            .get_approval_request(approval_request_id)
+            .await?
+            .ok_or_else(|| anyhow!("approval request not found"))?;
+        if result.rows_affected() == 1 {
+            return Ok(ApprovalResolutionAttempt::Resolved(current));
+        }
+        if current.approval_state == ApprovalRequestState::Pending
+            && decision == ApprovalRequestState::Approved
+            && current
+                .expires_at
+                .is_some_and(|expires_at| expires_at <= now)
+        {
+            return Ok(ApprovalResolutionAttempt::ExpiredPending(current));
+        }
+        Ok(ApprovalResolutionAttempt::AlreadyResolved(current))
     }
 
     async fn get_latest_approval_for_task(
@@ -140,7 +251,7 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<ApprovalRequestRecord>> {
         let row = sqlx::query(
             r#"
-            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at
+            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at
             FROM approval_requests
             WHERE task_id = ?1
             ORDER BY created_at DESC, approval_request_id DESC
@@ -160,7 +271,7 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<ApprovalRequestRecord>> {
         let row = sqlx::query(
             r#"
-            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at
+            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at
             FROM approval_requests
             WHERE session_id = ?1
             ORDER BY created_at DESC, approval_request_id DESC
@@ -314,6 +425,13 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
     }
 }
 
+fn ensure_approval_batch_limit(limit: usize) -> Result<()> {
+    if limit == 0 || limit > 100 {
+        return Err(anyhow!("approval batch limit must be between 1 and 100"));
+    }
+    Ok(())
+}
+
 fn mcp_mutation_flag(requested_action: &str) -> Option<i64> {
     Some(
         serde_json::from_str::<serde_json::Value>(requested_action)
@@ -346,6 +464,13 @@ fn map_approval_request_row(row: sqlx::sqlite::SqliteRow) -> Result<ApprovalRequ
         )?),
         task_id: zen_agent_domain::TaskId(Uuid::parse_str(row.get::<&str, _>("task_id"))?),
         session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
+        tool_call_id: row.get("tool_call_id"),
+        source: ApprovalSource::parse(row.get::<&str, _>("approval_source"))?,
+        expires_at: row
+            .get::<Option<String>, _>("expires_at")
+            .as_deref()
+            .map(parse_timestamp)
+            .transpose()?,
         requested_action: row.get("requested_action"),
         reason: row.get("reason"),
         safety_context: row

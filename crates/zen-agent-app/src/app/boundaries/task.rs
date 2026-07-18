@@ -310,6 +310,7 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
                 next_sequence_no,
                 prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
                 initial_completion: None,
+                approval_source: zen_agent_domain::ApprovalSource::ExistingClient,
             },
             task_events,
         )

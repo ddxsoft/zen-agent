@@ -43,6 +43,7 @@ pub(crate) struct ModelTurnLoopInput {
     pub next_sequence_no: i64,
     pub prompt_mode: PromptExecutionMode,
     pub initial_completion: Option<ModelTurnLoopInitialCompletion>,
+    pub approval_source: zen_agent_domain::ApprovalSource,
 }
 
 #[allow(dead_code)]
@@ -83,6 +84,7 @@ impl ModelTurnLoopService {
             mut next_sequence_no,
             prompt_mode,
             mut initial_completion,
+            approval_source,
         } = input;
 
         for turn_index in 0..MAX_MODEL_TOOL_TURNS {
@@ -165,6 +167,7 @@ impl ModelTurnLoopService {
                             executing_task,
                             prompt_mode,
                             tool_calls,
+                            approval_source,
                         },
                         task_events,
                         &mut messages,

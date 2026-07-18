@@ -2,7 +2,8 @@ use anyhow::Result;
 use uuid::{Uuid, Version};
 use zen_agent_app::SubmitPromptInput;
 use zen_agent_domain::{
-    AssistantDeltaPayload, AssistantTurnCompletedPayload, UserPromptSubmittedPayload,
+    ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
+    AssistantTurnCompletedPayload, UserPromptSubmittedPayload,
 };
 
 #[tokio::test]
@@ -20,6 +21,59 @@ async fn admission_legacy_submit_generates_uuid_v4_turn_id() -> Result<()> {
     let turn_id = Uuid::parse_str(&reply.turn_id)?;
     assert_eq!(turn_id.get_version(), Some(Version::Random));
     assert!(!turn_id.is_nil());
+    Ok(())
+}
+
+#[tokio::test]
+async fn event_chain_correlates_approval_required_and_resolved_evidence() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    let turn_id = Uuid::new_v4().to_string();
+    let waiting = service
+        .session()
+        .submit_prompt_with_input(SubmitPromptInput {
+            session_id: started.session_id.clone(),
+            turn_id: Some(turn_id.clone()),
+            prompt_text: "approval:deploy prod".to_owned(),
+            skill_names: Vec::new(),
+        })
+        .await?;
+    service
+        .task()
+        .respond_approval(
+            waiting.approval_request_id.clone().expect("approval id"),
+            "deny".to_owned(),
+            "not safe".to_owned(),
+        )
+        .await?;
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let required: ApprovalRequiredPayload = serde_json::from_str(
+        &events
+            .iter()
+            .find(|event| event.event_kind == "ApprovalRequired")
+            .expect("required event")
+            .payload_json,
+    )?;
+    let resolved: ApprovalResolvedPayload = serde_json::from_str(
+        &events
+            .iter()
+            .find(|event| event.event_kind == "ApprovalResolved")
+            .expect("resolved event")
+            .payload_json,
+    )?;
+
+    assert_eq!(required.task_id, waiting.task_id);
+    assert_eq!(required.turn_id, turn_id);
+    assert!(!required.tool_call_id.is_empty());
+    assert_eq!(resolved.approval_request_id, required.approval_request_id);
+    assert_eq!(resolved.task_id, required.task_id);
+    assert_eq!(resolved.turn_id, required.turn_id);
+    assert_eq!(resolved.tool_call_id, required.tool_call_id);
     Ok(())
 }
 

@@ -62,6 +62,7 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
         task_events: &mut Vec<TaskEventRecord>,
         tool_call: ModelToolCall,
         next_sequence_no: i64,
+        approval_source: zen_agent_domain::ApprovalSource,
     ) -> anyhow::Result<RegisteredToolCallAppOutcome> {
         let mut outcome = match self
             .execute_tool_runtime_call(ExecuteToolCallInput {
@@ -70,6 +71,7 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
                 tool_call,
                 sequence_start: next_sequence_no,
                 completion_mode: "model_turn_loop".to_owned(),
+                approval_source,
             })
             .await?
         {
