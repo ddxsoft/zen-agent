@@ -237,6 +237,7 @@ where
             .create_task(TaskRecord {
                 task_id: TaskId(Uuid::new_v4()),
                 session_id: plan.scope.session_id.clone(),
+                turn_id: String::new(),
                 workspace_id: parent.workspace_id,
                 input_text: plan.scope.goal.clone(),
                 lifecycle_state: TaskLifecycleState::Queued,

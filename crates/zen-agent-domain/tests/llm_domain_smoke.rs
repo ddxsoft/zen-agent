@@ -29,9 +29,12 @@ fn llm_domain_smoke() {
         },
     };
     let prompt_payload = UserPromptSubmittedPayload {
+        turn_id: String::new(),
         prompt_text: "hello".to_owned(),
     };
     let assistant_payload = AssistantTurnCompletedPayload {
+        task_id: String::new(),
+        turn_id: String::new(),
         assistant_text: "stub-echo: hello".to_owned(),
     };
     let assistant_tool_replay = ModelMessage::assistant_tool_calls(vec![ModelToolCall {

@@ -8,6 +8,12 @@ pub trait TaskStorePort: Send + Sync {
 
     async fn get_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>>;
 
+    async fn get_task_for_turn(
+        &self,
+        session_id: &SessionId,
+        turn_id: &str,
+    ) -> Result<Option<TaskRecord>>;
+
     async fn update_task(&self, task: TaskRecord) -> Result<TaskRecord>;
 
     async fn list_tasks(&self) -> Result<Vec<TaskRecord>>;

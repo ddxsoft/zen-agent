@@ -1372,6 +1372,7 @@ fn assistant_delta_event_at(
         sequence_no: seq,
         event_kind: RuntimeEventKind::AssistantDelta,
         payload_json: serde_json::to_string(&AssistantDeltaPayload {
+            turn_id: String::new(),
             task_id: task_id.0.to_string(),
             delta_text: text.to_owned(),
             delta_index: seq as u32,
@@ -1389,6 +1390,8 @@ fn assistant_completed_event(session_id: SessionId, seq: i64, text: &str) -> Run
         sequence_no: seq,
         event_kind: RuntimeEventKind::AssistantTurnCompleted,
         payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
+            task_id: String::new(),
+            turn_id: String::new(),
             assistant_text: text.to_owned(),
         })
         .expect("assistant completed payload"),

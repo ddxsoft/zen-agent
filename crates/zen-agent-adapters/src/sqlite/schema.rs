@@ -153,6 +153,17 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    ensure_column(pool, "tasks", "turn_id", "TEXT").await?;
+    sqlx::query(
+        r#"
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_session_turn_unique
+        ON tasks(session_id, turn_id)
+        WHERE turn_id IS NOT NULL AND turn_id <> '';
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS task_events (

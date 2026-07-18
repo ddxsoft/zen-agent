@@ -170,6 +170,29 @@ pub enum ApprovalRequestState {
     Denied,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ApprovalSource {
+    ExistingClient,
+    AcpV0150FailClosed,
+}
+
+impl ApprovalSource {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ExistingClient => "EXISTING_CLIENT",
+            Self::AcpV0150FailClosed => "ACP_V0150_FAIL_CLOSED",
+        }
+    }
+
+    pub fn parse(value: &str) -> anyhow::Result<Self> {
+        match value {
+            "EXISTING_CLIENT" => Ok(Self::ExistingClient),
+            "ACP_V0150_FAIL_CLOSED" => Ok(Self::AcpV0150FailClosed),
+            _ => anyhow::bail!("unknown approval source"),
+        }
+    }
+}
+
 impl ApprovalRequestState {
     pub fn as_str(&self) -> &'static str {
         match self {

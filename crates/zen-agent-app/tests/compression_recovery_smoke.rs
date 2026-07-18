@@ -411,12 +411,15 @@ async fn optional_llm_transcript_autocompact_uses_guarded_attempt_records() -> R
         (
             "UserPromptSubmitted",
             serde_json::to_string(&UserPromptSubmittedPayload {
+                turn_id: String::new(),
                 prompt_text: raw_payload.clone(),
             })?,
         ),
         (
             "AssistantTurnCompleted",
             serde_json::to_string(&AssistantTurnCompletedPayload {
+                task_id: String::new(),
+                turn_id: String::new(),
                 assistant_text: format!("assistant prior answer {raw_payload}"),
             })?,
         ),
@@ -560,12 +563,15 @@ async fn optional_llm_transcript_failure_updates_context_guard_state() -> Result
         (
             "UserPromptSubmitted",
             serde_json::to_string(&UserPromptSubmittedPayload {
+                turn_id: String::new(),
                 prompt_text: raw_payload.clone(),
             })?,
         ),
         (
             "AssistantTurnCompleted",
             serde_json::to_string(&AssistantTurnCompletedPayload {
+                task_id: String::new(),
+                turn_id: String::new(),
                 assistant_text: format!("assistant prior answer {raw_payload}"),
             })?,
         ),
@@ -658,6 +664,7 @@ async fn transcript_llm_autocompact_breaker_open_degrades_without_provider_call(
             1,
             RuntimeEventKind::UserPromptSubmitted,
             serde_json::to_string(&UserPromptSubmittedPayload {
+                turn_id: String::new(),
                 prompt_text: repeated_context.clone(),
             })?,
         )?,
@@ -666,6 +673,8 @@ async fn transcript_llm_autocompact_breaker_open_degrades_without_provider_call(
             2,
             RuntimeEventKind::AssistantTurnCompleted,
             serde_json::to_string(&AssistantTurnCompletedPayload {
+                task_id: String::new(),
+                turn_id: String::new(),
                 assistant_text: format!("assistant prior answer {repeated_context}"),
             })?,
         )?,
@@ -2439,6 +2448,7 @@ fn task_fact_events_for_test() -> Result<Vec<RuntimeEventRecord>> {
             2,
             RuntimeEventKind::UserPromptSubmitted,
             serde_json::to_string(&UserPromptSubmittedPayload {
+                turn_id: String::new(),
                 prompt_text: "current_task_goal: implement M2 checkpoint workflow; constraint: do not write profile memory".to_owned(),
             })?,
         ),
@@ -2447,6 +2457,8 @@ fn task_fact_events_for_test() -> Result<Vec<RuntimeEventRecord>> {
             3,
             RuntimeEventKind::AssistantTurnCompleted,
             serde_json::to_string(&AssistantTurnCompletedPayload {
+                task_id: String::new(),
+                turn_id: String::new(),
                 assistant_text:
                     "completed_steps: wrote failing tests and kept checkpoint summaries bounded"
                         .to_owned(),
@@ -2457,6 +2469,7 @@ fn task_fact_events_for_test() -> Result<Vec<RuntimeEventRecord>> {
             4,
             RuntimeEventKind::UserPromptSubmitted,
             serde_json::to_string(&UserPromptSubmittedPayload {
+                turn_id: String::new(),
                 prompt_text:
                     "decision: persist source-linked evidence only, no long-term memory/profile write"
                         .to_owned(),
@@ -2467,6 +2480,8 @@ fn task_fact_events_for_test() -> Result<Vec<RuntimeEventRecord>> {
             5,
             RuntimeEventKind::AssistantTurnCompleted,
             serde_json::to_string(&AssistantTurnCompletedPayload {
+                task_id: String::new(),
+                turn_id: String::new(),
                 assistant_text:
                     "completed_steps: implementation remains in session workflow compression module"
                         .to_owned(),
@@ -2696,6 +2711,7 @@ async fn transcript_llm_autocompact_pipeline_stage_mutates_messages() -> Result<
             1,
             RuntimeEventKind::UserPromptSubmitted,
             serde_json::to_string(&UserPromptSubmittedPayload {
+                turn_id: String::new(),
                 prompt_text: prior_context.clone(),
             })?,
         )?,
@@ -2704,6 +2720,8 @@ async fn transcript_llm_autocompact_pipeline_stage_mutates_messages() -> Result<
             2,
             RuntimeEventKind::AssistantTurnCompleted,
             serde_json::to_string(&AssistantTurnCompletedPayload {
+                task_id: String::new(),
+                turn_id: String::new(),
                 assistant_text: format!("assistant prior answer {prior_context}"),
             })?,
         )?,
@@ -2712,6 +2730,7 @@ async fn transcript_llm_autocompact_pipeline_stage_mutates_messages() -> Result<
             3,
             RuntimeEventKind::UserPromptSubmitted,
             serde_json::to_string(&UserPromptSubmittedPayload {
+                turn_id: String::new(),
                 prompt_text: current_prompt.to_owned(),
             })?,
         )?,
@@ -2787,18 +2806,22 @@ async fn transcript_llm_autocompact_pipeline_runs_after_deterministic_when_still
         (
             "UserPromptSubmitted",
             serde_json::to_string(&UserPromptSubmittedPayload {
+                turn_id: String::new(),
                 prompt_text: prior_context.clone(),
             })?,
         ),
         (
             "AssistantTurnCompleted",
             serde_json::to_string(&AssistantTurnCompletedPayload {
+                task_id: String::new(),
+                turn_id: String::new(),
                 assistant_text: format!("assistant prior answer {prior_context}"),
             })?,
         ),
         (
             "UserPromptSubmitted",
             serde_json::to_string(&UserPromptSubmittedPayload {
+                turn_id: String::new(),
                 prompt_text: current_prompt.to_owned(),
             })?,
         ),
@@ -3238,12 +3261,15 @@ fn deterministic_autocompact_stage_reduces_transcript_head() -> Result<()> {
             (
                 "UserPromptSubmitted",
                 serde_json::to_string(&UserPromptSubmittedPayload {
+                    turn_id: String::new(),
                     prompt_text: large_head,
                 })?,
             ),
             (
                 "AssistantTurnCompleted",
                 serde_json::to_string(&AssistantTurnCompletedPayload {
+                    task_id: String::new(),
+                    turn_id: String::new(),
                     assistant_text: "completed_steps: established prior facts".to_owned(),
                 })?,
             ),
@@ -3330,12 +3356,15 @@ fn production_pipeline_respects_replay_baseline_without_fallback_compaction() ->
             (
                 "UserPromptSubmitted",
                 serde_json::to_string(&UserPromptSubmittedPayload {
+                    turn_id: String::new(),
                     prompt_text: "current_task_goal: finish replay guard".to_owned(),
                 })?,
             ),
             (
                 "AssistantTurnCompleted",
                 serde_json::to_string(&AssistantTurnCompletedPayload {
+                    task_id: String::new(),
+                    turn_id: String::new(),
                     assistant_text: "completed_steps: compacted already".to_owned(),
                 })?,
             ),
@@ -3368,12 +3397,15 @@ fn production_pipeline_uses_pressure_percent_not_raw_used_units() -> Result<()> 
             (
                 "UserPromptSubmitted",
                 serde_json::to_string(&UserPromptSubmittedPayload {
+                    turn_id: String::new(),
                     prompt_text: "current_task_goal: stay below threshold".to_owned(),
                 })?,
             ),
             (
                 "AssistantTurnCompleted",
                 serde_json::to_string(&AssistantTurnCompletedPayload {
+                    task_id: String::new(),
+                    turn_id: String::new(),
                     assistant_text: "completed_steps: enough evidence exists".to_owned(),
                 })?,
             ),
@@ -3489,12 +3521,15 @@ fn deterministic_autocompact_runs_when_microcompact_has_no_eligible_tool_range()
             (
                 "UserPromptSubmitted",
                 serde_json::to_string(&UserPromptSubmittedPayload {
+                    turn_id: String::new(),
                     prompt_text: "current_task_goal: finish m3".to_owned(),
                 })?,
             ),
             (
                 "AssistantTurnCompleted",
                 serde_json::to_string(&AssistantTurnCompletedPayload {
+                    task_id: String::new(),
+                    turn_id: String::new(),
                     assistant_text: "completed_steps: wired m2".to_owned(),
                 })?,
             ),

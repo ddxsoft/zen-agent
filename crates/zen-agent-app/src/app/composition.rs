@@ -2299,6 +2299,7 @@ impl RuntimeArchitecture {
                 .create_task(TaskRecord {
                     task_id: task_id.clone(),
                     session_id: follow_up.session_id.clone(),
+                    turn_id: String::new(),
                     workspace_id: schedule_intent
                         .map(|intent| intent.workspace_id.clone())
                         .unwrap_or_else(|| crate::build_bootstrap_workspace().0),

@@ -16,17 +16,19 @@ impl TaskStorePort for SqliteRuntimeStateStore {
             INSERT INTO tasks (
                 task_id,
                 session_id,
+                turn_id,
                 workspace_id,
                 input_text,
                 lifecycle_state,
                 created_at,
                 updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
             "#,
         )
         .bind(task.task_id.0.to_string())
         .bind(task.session_id.0.to_string())
+        .bind(task.turn_id.clone())
         .bind(task.workspace_id.clone())
         .bind(task.input_text.clone())
         .bind(task.lifecycle_state.as_str())
@@ -41,12 +43,32 @@ impl TaskStorePort for SqliteRuntimeStateStore {
     async fn get_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>> {
         let row = sqlx::query(
             r#"
-            SELECT task_id, session_id, workspace_id, input_text, lifecycle_state, created_at, updated_at
+            SELECT task_id, session_id, COALESCE(turn_id, '') AS turn_id, workspace_id, input_text, lifecycle_state, created_at, updated_at
             FROM tasks
             WHERE task_id = ?1
             "#,
         )
         .bind(task_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(map_task_row).transpose()
+    }
+
+    async fn get_task_for_turn(
+        &self,
+        session_id: &SessionId,
+        turn_id: &str,
+    ) -> Result<Option<TaskRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT task_id, session_id, COALESCE(turn_id, '') AS turn_id, workspace_id, input_text, lifecycle_state, created_at, updated_at
+            FROM tasks
+            WHERE session_id = ?1 AND turn_id = ?2
+            "#,
+        )
+        .bind(session_id.0.to_string())
+        .bind(turn_id)
         .fetch_optional(&self.pool)
         .await?;
 
@@ -78,7 +100,7 @@ impl TaskStorePort for SqliteRuntimeStateStore {
     async fn list_tasks(&self) -> Result<Vec<TaskRecord>> {
         let rows = sqlx::query(
             r#"
-            SELECT task_id, session_id, workspace_id, input_text, lifecycle_state, created_at, updated_at
+            SELECT task_id, session_id, COALESCE(turn_id, '') AS turn_id, workspace_id, input_text, lifecycle_state, created_at, updated_at
             FROM tasks
             ORDER BY created_at DESC, task_id DESC
             "#,
@@ -92,7 +114,7 @@ impl TaskStorePort for SqliteRuntimeStateStore {
     async fn list_session_tasks(&self, session_id: &SessionId) -> Result<Vec<TaskRecord>> {
         let rows = sqlx::query(
             r#"
-            SELECT task_id, session_id, workspace_id, input_text, lifecycle_state, created_at, updated_at
+            SELECT task_id, session_id, COALESCE(turn_id, '') AS turn_id, workspace_id, input_text, lifecycle_state, created_at, updated_at
             FROM tasks
             WHERE session_id = ?1
             ORDER BY created_at ASC, task_id ASC
@@ -111,7 +133,7 @@ impl TaskStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<TaskRecord>> {
         let row = sqlx::query(
             r#"
-            SELECT task_id, session_id, workspace_id, input_text, lifecycle_state, created_at, updated_at
+            SELECT task_id, session_id, COALESCE(turn_id, '') AS turn_id, workspace_id, input_text, lifecycle_state, created_at, updated_at
             FROM tasks
             WHERE session_id = ?1
             ORDER BY created_at DESC, task_id DESC
@@ -130,6 +152,7 @@ fn map_task_row(row: sqlx::sqlite::SqliteRow) -> Result<TaskRecord> {
     Ok(TaskRecord {
         task_id: TaskId(Uuid::parse_str(row.get::<&str, _>("task_id"))?),
         session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
+        turn_id: row.get("turn_id"),
         workspace_id: row.get("workspace_id"),
         input_text: row.get("input_text"),
         lifecycle_state: parse_task_lifecycle_state(row.get::<&str, _>("lifecycle_state"))?,

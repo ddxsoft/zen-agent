@@ -41,7 +41,7 @@ mod transcript;
 
 pub use approval::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
-    McpApprovalBinding, McpApprovalBindingDigest, McpApprovalBindingInput,
+    ApprovalSource, McpApprovalBinding, McpApprovalBindingDigest, McpApprovalBindingInput,
     McpApprovalConsumeOutcome, RememberedApprovalDecision,
 };
 pub use autonomy::{

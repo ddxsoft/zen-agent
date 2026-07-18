@@ -367,6 +367,7 @@ impl TaskLifecycleState {
 pub struct TaskRecord {
     pub task_id: TaskId,
     pub session_id: SessionId,
+    pub turn_id: String,
     pub workspace_id: String,
     pub input_text: String,
     pub lifecycle_state: TaskLifecycleState,

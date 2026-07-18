@@ -183,6 +183,7 @@ fn make_task(session_id: SessionId) -> TaskRecord {
     TaskRecord {
         task_id: TaskId(Uuid::new_v4()),
         session_id,
+        turn_id: String::new(),
         workspace_id: "default".to_owned(),
         input_text: "hello learning".to_owned(),
         lifecycle_state: TaskLifecycleState::Completed,

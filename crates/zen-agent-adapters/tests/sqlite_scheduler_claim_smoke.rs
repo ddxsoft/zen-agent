@@ -305,6 +305,7 @@ async fn seed_pending_job(
     let task = TaskRecord {
         task_id: TaskId(Uuid::new_v4()),
         session_id: session.session_id.clone(),
+        turn_id: String::new(),
         workspace_id: "default".to_owned(),
         input_text: "background:echo hello".to_owned(),
         lifecycle_state: TaskLifecycleState::Planned,

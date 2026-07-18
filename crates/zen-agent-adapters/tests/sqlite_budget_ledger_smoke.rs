@@ -53,6 +53,7 @@ async fn persist_session_and_task(
     let task = TaskRecord {
         task_id: TaskId(Uuid::new_v4()),
         session_id: session.session_id.clone(),
+        turn_id: String::new(),
         workspace_id: session.workspace_id.clone(),
         input_text: "tool:native.echo".to_owned(),
         lifecycle_state: TaskLifecycleState::Completed,

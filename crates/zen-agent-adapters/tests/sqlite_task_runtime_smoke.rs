@@ -1,6 +1,6 @@
 use anyhow::Result;
-use sqlx::{Connection, SqliteConnection};
-use std::path::PathBuf;
+use sqlx::{sqlite::SqliteConnectOptions, ConnectOptions, Connection, SqliteConnection};
+use std::{path::PathBuf, str::FromStr};
 use time::OffsetDateTime;
 use tokio::time::{timeout, Duration};
 use uuid::Uuid;
@@ -167,6 +167,72 @@ async fn sqlite_latest_task_read_survives_concurrent_exclusive_writer() -> Resul
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_turn_correlation_enforces_session_scoped_uniqueness_and_lookup() -> Result<()> {
+    let db_url = temp_sqlite_database_url("task-turn-correlation");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let first_session = make_idle_session();
+    let second_session = make_idle_session();
+    store.create_session(first_session.clone()).await?;
+    store.create_session(second_session.clone()).await?;
+
+    let turn_id = Uuid::new_v4().to_string();
+    let mut first = make_queued_task(first_session.session_id.clone());
+    first.turn_id = turn_id.clone();
+    store.create_task(first.clone()).await?;
+
+    let loaded = store
+        .get_task_for_turn(&first_session.session_id, &turn_id)
+        .await?
+        .expect("turn task should exist");
+    assert_eq!(loaded.task_id, first.task_id);
+    assert_eq!(loaded.turn_id, turn_id);
+
+    let mut duplicate = make_queued_task(first_session.session_id.clone());
+    duplicate.turn_id = loaded.turn_id.clone();
+    assert!(store.create_task(duplicate).await.is_err());
+
+    let mut cross_session = make_queued_task(second_session.session_id.clone());
+    cross_session.turn_id = loaded.turn_id;
+    store.create_task(cross_session).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_turn_correlation_reopens_legacy_task_without_turn() -> Result<()> {
+    let db_url = temp_sqlite_database_url("legacy-task-turn-correlation");
+    let mut connection = SqliteConnectOptions::from_str(&db_url)?
+        .create_if_missing(true)
+        .connect()
+        .await?;
+    sqlx::query(
+        "CREATE TABLE tasks (task_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, workspace_id TEXT NOT NULL, input_text TEXT NOT NULL, lifecycle_state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    )
+    .execute(&mut connection)
+    .await?;
+    drop(connection);
+
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+    let task_id = TaskId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339)?;
+    let mut legacy_writer = SqliteConnection::connect(&db_url).await?;
+    sqlx::query("INSERT INTO tasks (task_id, session_id, workspace_id, input_text, lifecycle_state, created_at, updated_at) VALUES (?1, ?2, 'default', 'legacy', 'QUEUED', ?3, ?3)")
+        .bind(task_id.0.to_string())
+        .bind(session.session_id.0.to_string())
+        .bind(now)
+        .execute(&mut legacy_writer)
+        .await?;
+    drop(legacy_writer);
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let loaded = reopened.get_task(&task_id).await?.expect("legacy task");
+    assert_eq!(loaded.turn_id, "");
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
@@ -196,6 +262,7 @@ fn make_queued_task(session_id: SessionId) -> TaskRecord {
     TaskRecord {
         task_id: TaskId(Uuid::new_v4()),
         session_id,
+        turn_id: String::new(),
         workspace_id: "default".to_owned(),
         input_text: "hello world".to_owned(),
         lifecycle_state: TaskLifecycleState::Queued,

@@ -92,6 +92,8 @@ impl RuntimeEventKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserPromptSubmittedPayload {
+    #[serde(default)]
+    pub turn_id: String,
     pub prompt_text: String,
 }
 
@@ -197,6 +199,8 @@ pub struct ModelCallCompletedPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssistantDeltaPayload {
     pub task_id: String,
+    #[serde(default)]
+    pub turn_id: String,
     pub delta_text: String,
     pub delta_index: u32,
     pub is_final_delta: bool,
@@ -353,6 +357,10 @@ pub struct MemoryRecallCitationPayload {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssistantTurnCompletedPayload {
+    #[serde(default)]
+    pub task_id: String,
+    #[serde(default)]
+    pub turn_id: String,
     pub assistant_text: String,
 }
 
@@ -473,6 +481,10 @@ pub struct BudgetChargedPayload {
 pub struct ApprovalRequiredPayload {
     pub approval_request_id: String,
     pub task_id: String,
+    #[serde(default)]
+    pub turn_id: String,
+    #[serde(default)]
+    pub tool_call_id: String,
     pub requested_action: String,
     pub reason: String,
     pub command: Option<String>,
@@ -489,6 +501,10 @@ pub struct ApprovalRequiredPayload {
 pub struct ApprovalResolvedPayload {
     pub approval_request_id: String,
     pub task_id: String,
+    #[serde(default)]
+    pub turn_id: String,
+    #[serde(default)]
+    pub tool_call_id: String,
     pub decision: String,
     pub note: String,
 }
@@ -532,6 +548,8 @@ pub struct BackgroundJobCompletedPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderErrorClassifiedPayload {
     pub task_id: String,
+    #[serde(default)]
+    pub turn_id: String,
     pub provider: String,
     pub model: String,
     pub category: String,

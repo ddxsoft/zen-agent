@@ -23,6 +23,17 @@ impl TaskStorePort for NoopTaskStore {
         Ok(Some(make_task_record(task_id.clone())))
     }
 
+    async fn get_task_for_turn(
+        &self,
+        session_id: &SessionId,
+        turn_id: &str,
+    ) -> Result<Option<TaskRecord>> {
+        let mut task = make_task_record(TaskId(Uuid::from_u128(10)));
+        task.session_id = session_id.clone();
+        task.turn_id = turn_id.to_owned();
+        Ok(Some(task))
+    }
+
     async fn update_task(&self, task: TaskRecord) -> Result<TaskRecord> {
         Ok(task)
     }
@@ -207,6 +218,7 @@ fn make_task_record(task_id: TaskId) -> TaskRecord {
     TaskRecord {
         task_id,
         session_id: SessionId(Uuid::from_u128(7)),
+        turn_id: String::new(),
         workspace_id: "default".to_owned(),
         input_text: "hello world".to_owned(),
         lifecycle_state: TaskLifecycleState::Queued,

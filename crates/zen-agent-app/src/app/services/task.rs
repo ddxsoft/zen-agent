@@ -373,6 +373,8 @@ impl TaskService {
                 serde_json::to_string(&ApprovalResolvedPayload {
                     approval_request_id: approval.approval_request_id.0.to_string(),
                     task_id: task.task_id.0.to_string(),
+                    turn_id: String::new(),
+                    tool_call_id: String::new(),
                     decision: approval.approval_state.as_str().to_owned(),
                     note: input.note.clone(),
                 })?,
@@ -487,6 +489,8 @@ impl TaskService {
                 &mut next_sequence_no,
                 RuntimeEventKind::AssistantTurnCompleted,
                 serde_json::to_string(&AssistantTurnCompletedPayload {
+                    task_id: executing.task_id.0.to_string(),
+                    turn_id: String::new(),
                     assistant_text: format!(
                         "stub-approval-approved: {}",
                         resolution.requested_action
@@ -539,6 +543,8 @@ impl TaskService {
                 &mut next_sequence_no,
                 RuntimeEventKind::AssistantTurnCompleted,
                 serde_json::to_string(&AssistantTurnCompletedPayload {
+                    task_id: resolution.task.task_id.0.to_string(),
+                    turn_id: String::new(),
                     assistant_text: format!(
                         "stub-approval-denied: {}",
                         resolution.requested_action
@@ -760,6 +766,7 @@ impl TaskService {
             .create_task(TaskRecord {
                 task_id: TaskId(Uuid::new_v4()),
                 session_id: task.session_id.clone(),
+                turn_id: String::new(),
                 workspace_id: task.workspace_id.clone(),
                 input_text: "memory archivist threshold evaluation".to_owned(),
                 lifecycle_state: TaskLifecycleState::Planned,
@@ -807,6 +814,7 @@ impl TaskService {
             .create_task(TaskRecord {
                 task_id: TaskId(Uuid::new_v4()),
                 session_id: session_id.clone(),
+                turn_id: String::new(),
                 workspace_id: workspace_id.clone(),
                 input_text: "memory archivist background extraction".to_owned(),
                 lifecycle_state: TaskLifecycleState::Planned,
@@ -917,6 +925,8 @@ impl TaskService {
                             serde_json::to_string(&ApprovalResolvedPayload {
                                 approval_request_id: approval.approval_request_id.0.to_string(),
                                 task_id: task.task_id.0.to_string(),
+                                turn_id: String::new(),
+                                tool_call_id: String::new(),
                                 decision: approval.approval_state.as_str().to_owned(),
                                 note: note.clone(),
                             })?,
@@ -1168,6 +1178,8 @@ impl TaskService {
                         &mut next_sequence_no,
                         RuntimeEventKind::AssistantTurnCompleted,
                         match serde_json::to_string(&AssistantTurnCompletedPayload {
+                            task_id: executing_task.task_id.0.to_string(),
+                            turn_id: String::new(),
                             assistant_text,
                         }) {
                             Ok(payload) => payload,
@@ -1641,6 +1653,7 @@ impl TaskService {
             .create_task(TaskRecord {
                 task_id: TaskId(Uuid::new_v4()),
                 session_id: session_id.clone(),
+                turn_id: String::new(),
                 workspace_id: workspace_id.to_owned(),
                 input_text: "memory archivist threshold extraction".to_owned(),
                 lifecycle_state: TaskLifecycleState::Planned,
@@ -2064,6 +2077,7 @@ impl TaskCommands for TaskService {
             .create_task(TaskRecord {
                 task_id: reserved_task_id.unwrap_or_else(|| TaskId(Uuid::new_v4())),
                 session_id: session.session_id.clone(),
+                turn_id: String::new(),
                 workspace_id: session.workspace_id.clone(),
                 input_text: prompt_text.clone(),
                 lifecycle_state: TaskLifecycleState::Queued,
@@ -2322,6 +2336,8 @@ impl ApprovalCommands for TaskService {
                 serde_json::to_string(&ApprovalRequiredPayload {
                     approval_request_id: approval.approval_request_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
+                    turn_id: String::new(),
+                    tool_call_id: input.provider_tool_call_id.clone().unwrap_or_default(),
                     requested_action: approval.requested_action.clone(),
                     reason: approval.reason.clone(),
                     command: approval

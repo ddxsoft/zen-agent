@@ -218,6 +218,7 @@ fn make_waiting_approval_task(session_id: SessionId) -> TaskRecord {
     TaskRecord {
         task_id: TaskId(Uuid::new_v4()),
         session_id,
+        turn_id: String::new(),
         workspace_id: "default".to_owned(),
         input_text: "approval:deploy prod".to_owned(),
         lifecycle_state: TaskLifecycleState::WaitingApproval,

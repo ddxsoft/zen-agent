@@ -1,11 +1,11 @@
 use zen_agent_domain::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
-    ContextSignalEmittedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
-    NormalizedProviderError, ProviderErrorClassifiedPayload, RuntimeEventKind,
-    SessionInterruptedPayload, SessionResumedPayload, SkillContextSkippedPayload,
+    AssistantTurnCompletedPayload, ContextSignalEmittedPayload, ModelCallCompletedPayload,
+    ModelCallStartedPayload, NormalizedProviderError, ProviderErrorClassifiedPayload,
+    RuntimeEventKind, SessionInterruptedPayload, SessionResumedPayload, SkillContextSkippedPayload,
     TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
-    ToolCallStartedPayload,
+    ToolCallStartedPayload, UserPromptSubmittedPayload,
 };
 
 fn assert_runtime_event_domain_smoke() {
@@ -40,6 +40,7 @@ fn assert_runtime_event_domain_smoke() {
     };
     let delta = AssistantDeltaPayload {
         task_id: "task-1".to_owned(),
+        turn_id: "turn-1".to_owned(),
         delta_text: "hello".to_owned(),
         delta_index: 0,
         is_final_delta: false,
@@ -130,6 +131,8 @@ fn assert_runtime_event_domain_smoke() {
     let approval_resolved = ApprovalResolvedPayload {
         approval_request_id: "approval-1".to_owned(),
         task_id: "task-1".to_owned(),
+        turn_id: "turn-1".to_owned(),
+        tool_call_id: "tool-1".to_owned(),
         decision: "APPROVED".to_owned(),
         note: "ok".to_owned(),
     };
@@ -350,6 +353,7 @@ fn context_signal_payload_defaults_pressure_source_fields() -> anyhow::Result<()
 fn provider_error_event_payload_classifies_operator_visible_error() {
     let payload = ProviderErrorClassifiedPayload {
         task_id: "task-1".to_owned(),
+        turn_id: "turn-1".to_owned(),
         provider: "openai-compatible".to_owned(),
         model: "qwen2.5-coder".to_owned(),
         category: "auth_missing".to_owned(),
@@ -374,6 +378,7 @@ fn normalized_provider_error_roundtrips_with_operator_note() -> anyhow::Result<(
 
     let payload = ProviderErrorClassifiedPayload {
         task_id: "task-1".to_owned(),
+        turn_id: "turn-1".to_owned(),
         provider: "openai-compatible".to_owned(),
         model: "qwen2.5-coder".to_owned(),
         category: error.category.clone(),
@@ -393,6 +398,8 @@ fn approval_required_event_carries_safety_context() {
     let payload = ApprovalRequiredPayload {
         approval_request_id: "approval-1".to_owned(),
         task_id: "task-1".to_owned(),
+        turn_id: "turn-1".to_owned(),
+        tool_call_id: "tool-1".to_owned(),
         requested_action: "native.shell.run".to_owned(),
         reason: "workspace shell command".to_owned(),
         command: Some("cargo test -q".to_owned()),
@@ -439,4 +446,48 @@ fn approval_remembered_decision_runtime_events_have_operator_visible_payloads() 
 
     assert!(applied.pattern_key.contains("native.shell.run"));
     assert_eq!(rejected.reason, "collision");
+}
+
+#[test]
+fn historical_interactive_events_default_missing_turn_correlation() -> anyhow::Result<()> {
+    let prompt: UserPromptSubmittedPayload = serde_json::from_str(r#"{"prompt_text":"legacy"}"#)?;
+    let delta: AssistantDeltaPayload = serde_json::from_str(
+        r#"{"task_id":"task-1","delta_text":"old","delta_index":0,"is_final_delta":false}"#,
+    )?;
+    let completed: AssistantTurnCompletedPayload =
+        serde_json::from_str(r#"{"assistant_text":"old"}"#)?;
+    let required: ApprovalRequiredPayload = serde_json::from_str(
+        r#"{"approval_request_id":"approval-1","task_id":"task-1","requested_action":"legacy","reason":"legacy","command":null,"path":null,"workspace_root":null,"sandbox_profile_name":"","estimated_tool_units":0,"risk_reason":"","pattern_key":"","operator_explanation":""}"#,
+    )?;
+    let resolved: ApprovalResolvedPayload = serde_json::from_str(
+        r#"{"approval_request_id":"approval-1","task_id":"task-1","decision":"DENIED","note":"legacy"}"#,
+    )?;
+
+    assert_eq!(prompt.turn_id, "");
+    assert_eq!(delta.turn_id, "");
+    assert_eq!(completed.task_id, "");
+    assert_eq!(completed.turn_id, "");
+    assert_eq!(required.turn_id, "");
+    assert_eq!(required.tool_call_id, "");
+    assert_eq!(resolved.turn_id, "");
+    assert_eq!(resolved.tool_call_id, "");
+    Ok(())
+}
+
+#[test]
+fn current_approval_resolution_roundtrips_explicit_correlation() -> anyhow::Result<()> {
+    let payload = ApprovalResolvedPayload {
+        approval_request_id: "approval-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        turn_id: "turn-1".to_owned(),
+        tool_call_id: "tool-1".to_owned(),
+        decision: "DENIED".to_owned(),
+        note: "acp_v0150_fail_closed".to_owned(),
+    };
+
+    let encoded = serde_json::to_string(&payload)?;
+    let decoded: ApprovalResolvedPayload = serde_json::from_str(&encoded)?;
+    assert_eq!(decoded.turn_id, "turn-1");
+    assert_eq!(decoded.tool_call_id, "tool-1");
+    Ok(())
 }

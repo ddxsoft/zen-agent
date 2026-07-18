@@ -298,12 +298,15 @@ fn run_replay_baseline_covered(
         (
             "UserPromptSubmitted",
             serde_json::to_string(&zen_agent_domain::UserPromptSubmittedPayload {
+                turn_id: String::new(),
                 prompt_text: "current_task_goal: finish replay guard".to_owned(),
             })?,
         ),
         (
             "AssistantTurnCompleted",
             serde_json::to_string(&zen_agent_domain::AssistantTurnCompletedPayload {
+                task_id: String::new(),
+                turn_id: String::new(),
                 assistant_text: "completed_steps: compacted already".to_owned(),
             })?,
         ),

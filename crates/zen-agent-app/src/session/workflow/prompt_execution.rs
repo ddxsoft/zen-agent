@@ -104,7 +104,10 @@ impl PromptExecutionWorkflow {
     }
 
     pub(crate) fn user_prompt_submitted_payload(prompt_text: String) -> UserPromptSubmittedPayload {
-        UserPromptSubmittedPayload { prompt_text }
+        UserPromptSubmittedPayload {
+            turn_id: String::new(),
+            prompt_text,
+        }
     }
 
     pub(crate) fn skill_context_skipped_payload(
@@ -171,6 +174,7 @@ impl PromptExecutionWorkflow {
     ) -> ProviderErrorClassifiedPayload {
         ProviderErrorClassifiedPayload {
             task_id,
+            turn_id: String::new(),
             provider,
             model,
             category: error.category.clone(),
@@ -199,6 +203,7 @@ impl PromptExecutionWorkflow {
     ) -> AssistantDeltaPayload {
         AssistantDeltaPayload {
             task_id,
+            turn_id: String::new(),
             delta_text,
             delta_index,
             is_final_delta,
@@ -259,7 +264,11 @@ impl PromptExecutionWorkflow {
     pub(crate) fn assistant_turn_completed_payload(
         assistant_text: String,
     ) -> AssistantTurnCompletedPayload {
-        AssistantTurnCompletedPayload { assistant_text }
+        AssistantTurnCompletedPayload {
+            task_id: String::new(),
+            turn_id: String::new(),
+            assistant_text,
+        }
     }
 
     pub(crate) fn task_state_changed_payload(
@@ -285,6 +294,8 @@ impl PromptExecutionWorkflow {
         ApprovalRequiredPayload {
             approval_request_id,
             task_id,
+            turn_id: String::new(),
+            tool_call_id: String::new(),
             requested_action,
             reason: reason.clone(),
             command: None,
