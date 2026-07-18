@@ -113,6 +113,7 @@ pub struct ChatEventWatcher {
     stream: Option<crate::events::SessionEventStream>,
     effective_event_mode: ChatEventMode,
     fallback_notice_sent: bool,
+    established: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -298,17 +299,41 @@ impl ChatSessionDriver {
             config,
             stream: None,
             fallback_notice_sent: false,
+            established: false,
         })
     }
 }
 
 impl ChatEventWatcher {
+    pub fn cursor(&self) -> u64 {
+        self.cursor
+    }
+
     pub fn session_id(&self) -> &str {
         &self.session_id
     }
 
     pub fn effective_event_mode(&self) -> ChatEventMode {
         self.effective_event_mode
+    }
+
+    pub async fn establish(&mut self) -> Result<(), ClientError> {
+        if self.established {
+            return Ok(());
+        }
+        if self.effective_event_mode == ChatEventMode::Stream {
+            self.stream = Some(
+                crate::events::watch_session_events_stream(
+                    self.endpoint.clone(),
+                    self.session_id.clone(),
+                    self.cursor,
+                    self.config.replay_limit,
+                )
+                .await?,
+            );
+        }
+        self.established = true;
+        Ok(())
     }
 
     pub async fn next_batch(&mut self) -> Result<ChatEventLoopBatch, ClientError> {
@@ -318,6 +343,7 @@ impl ChatEventWatcher {
                 Ok(batch) => Ok(batch),
                 Err(stream_error) => {
                     self.stream = None;
+                    self.established = false;
                     self.effective_event_mode = ChatEventMode::Poll;
                     let notice = if self.fallback_notice_sent {
                         None
@@ -339,15 +365,8 @@ impl ChatEventWatcher {
 
     async fn next_stream_batch(&mut self) -> Result<ChatEventLoopBatch, ClientError> {
         if self.stream.is_none() {
-            self.stream = Some(
-                crate::events::watch_session_events_stream(
-                    self.endpoint.clone(),
-                    self.session_id.clone(),
-                    self.cursor,
-                    self.config.replay_limit,
-                )
-                .await?,
-            );
+            self.established = false;
+            self.establish().await?;
         }
 
         let stream = self.stream.as_mut().expect("stream initialized above");
@@ -367,6 +386,7 @@ impl ChatEventWatcher {
         }
         if stream_closed {
             self.stream = None;
+            self.established = false;
         }
 
         Ok(ChatEventLoopBatch {

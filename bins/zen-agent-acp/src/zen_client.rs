@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 
 use async_trait::async_trait;
-use zen_agent_client::{ClientError, SessionSnapshot};
+use zen_agent_client::{
+    ApprovalResponseSnapshot, ChatEventLoopConfig, ChatEventWatcher, ChatSessionDriver,
+    ClientError, RuntimeEventSnapshot, SessionSnapshot, SubmitPromptSnapshot,
+};
 
 use crate::error::{BridgeError, BridgeErrorKind};
 
@@ -24,6 +27,32 @@ pub trait ZenSessionPort: Send + Sync {
     ) -> Result<ValidatedResourcePath, BridgeError>;
 }
 
+#[async_trait]
+pub trait ZenEventWatcher: Send {
+    async fn next_batch(&mut self) -> Result<Vec<RuntimeEventSnapshot>, BridgeError>;
+}
+
+#[async_trait]
+pub trait ZenTurnPort: Send + Sync {
+    async fn establish_event_watcher(
+        &self,
+        zen_session_id: &str,
+        after_sequence_no: u64,
+    ) -> Result<Box<dyn ZenEventWatcher>, BridgeError>;
+
+    async fn submit_prompt_with_turn(
+        &self,
+        zen_session_id: &str,
+        turn_id: &str,
+        prompt_text: String,
+    ) -> Result<SubmitPromptSnapshot, BridgeError>;
+
+    async fn deny_approval(
+        &self,
+        approval_request_id: &str,
+    ) -> Result<ApprovalResponseSnapshot, BridgeError>;
+}
+
 #[derive(Debug, Clone)]
 pub struct ZenGrpcSessionClient {
     endpoint: String,
@@ -34,6 +63,83 @@ impl ZenGrpcSessionClient {
         Self {
             endpoint: endpoint.into(),
         }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ZenGrpcTurnClient {
+    endpoint: String,
+}
+
+impl ZenGrpcTurnClient {
+    pub fn new(endpoint: impl Into<String>) -> Self {
+        Self {
+            endpoint: endpoint.into(),
+        }
+    }
+}
+
+struct GrpcEventWatcher {
+    inner: ChatEventWatcher,
+}
+
+#[async_trait]
+impl ZenEventWatcher for GrpcEventWatcher {
+    async fn next_batch(&mut self) -> Result<Vec<RuntimeEventSnapshot>, BridgeError> {
+        self.inner
+            .next_batch()
+            .await
+            .map(|batch| batch.events)
+            .map_err(map_turn_client_error)
+    }
+}
+
+#[async_trait]
+impl ZenTurnPort for ZenGrpcTurnClient {
+    async fn establish_event_watcher(
+        &self,
+        zen_session_id: &str,
+        after_sequence_no: u64,
+    ) -> Result<Box<dyn ZenEventWatcher>, BridgeError> {
+        let driver = ChatSessionDriver::new(self.endpoint.clone(), zen_session_id.to_owned());
+        let mut watcher = driver
+            .watch_events(after_sequence_no, ChatEventLoopConfig::default())
+            .await
+            .map_err(map_turn_client_error)?;
+        watcher.establish().await.map_err(map_turn_client_error)?;
+        Ok(Box::new(GrpcEventWatcher { inner: watcher }))
+    }
+
+    async fn submit_prompt_with_turn(
+        &self,
+        zen_session_id: &str,
+        turn_id: &str,
+        prompt_text: String,
+    ) -> Result<SubmitPromptSnapshot, BridgeError> {
+        zen_agent_client::submit_prompt_with_turn(
+            self.endpoint.clone(),
+            zen_session_id.to_owned(),
+            turn_id.to_owned(),
+            prompt_text,
+            Vec::new(),
+        )
+        .await
+        .map_err(map_turn_client_error)
+    }
+
+    async fn deny_approval(
+        &self,
+        approval_request_id: &str,
+    ) -> Result<ApprovalResponseSnapshot, BridgeError> {
+        zen_agent_client::respond_approval(
+            self.endpoint.clone(),
+            approval_request_id.to_owned(),
+            "deny".to_owned(),
+            "acp_v0150_fail_closed".to_owned(),
+            false,
+        )
+        .await
+        .map_err(map_turn_client_error)
     }
 }
 
@@ -95,6 +201,35 @@ fn map_resource_client_error(error: ClientError) -> BridgeError {
         ),
         ClientError::RpcFailed { .. } => {
             BridgeError::new(BridgeErrorKind::Internal, "zen.resource_path.failed")
+        }
+    }
+}
+
+fn map_turn_client_error(error: ClientError) -> BridgeError {
+    match error {
+        ClientError::Unreachable { .. }
+        | ClientError::InvalidEndpoint { .. }
+        | ClientError::Timeout { .. } => BridgeError::new(
+            BridgeErrorKind::ServiceUnavailable,
+            "zen.service.unavailable",
+        ),
+        ClientError::RpcFailed { code, .. }
+            if code.to_ascii_lowercase().contains("invalid argument") =>
+        {
+            BridgeError::new(BridgeErrorKind::InvalidParams, "zen.turn.invalid")
+        }
+        ClientError::RpcFailed { code, .. }
+            if code.to_ascii_lowercase().contains("already exists")
+                || code.to_ascii_lowercase().contains("failed precondition")
+                || code.to_ascii_lowercase().contains("aborted") =>
+        {
+            BridgeError::new(BridgeErrorKind::SessionConflict, "zen.turn.conflict")
+        }
+        ClientError::RpcFailed { code, .. } if code.to_ascii_lowercase().contains("not found") => {
+            BridgeError::new(BridgeErrorKind::SessionNotFound, "zen.session.not_found")
+        }
+        ClientError::RpcFailed { .. } => {
+            BridgeError::new(BridgeErrorKind::Internal, "zen.turn.failed")
         }
     }
 }

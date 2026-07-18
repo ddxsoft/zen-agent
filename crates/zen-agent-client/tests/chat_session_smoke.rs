@@ -3,6 +3,40 @@ use zen_agent_client::chat_session::{
     ChatSessionDriver, SkillDirective, SkillDirectiveAction,
 };
 
+#[tokio::test]
+async fn watcher_establish_stream_attempts_connection_before_first_batch() {
+    let driver = ChatSessionDriver::new("http://127.0.0.1:1", "session-1");
+    let mut watcher = driver
+        .watch_events(17, ChatEventLoopConfig::default())
+        .await
+        .expect("construct watcher");
+
+    assert_eq!(watcher.cursor(), 17);
+    watcher
+        .establish()
+        .await
+        .expect_err("stream establishment must connect eagerly");
+    assert_eq!(watcher.cursor(), 17);
+}
+
+#[tokio::test]
+async fn watcher_establish_poll_is_immediate_and_idempotent() {
+    let driver = ChatSessionDriver::new("http://127.0.0.1:1", "session-1");
+    let mut config = ChatEventLoopConfig::default();
+    config.event_mode = ChatEventMode::Poll;
+    let mut watcher = driver
+        .watch_events(23, config)
+        .await
+        .expect("construct watcher");
+
+    watcher.establish().await.expect("establish poll watcher");
+    watcher
+        .establish()
+        .await
+        .expect("establish poll watcher twice");
+    assert_eq!(watcher.cursor(), 23);
+}
+
 #[test]
 fn active_skill_set_trims_dedupes_and_preserves_order() {
     let skills = ActiveSkillSet::from_names([
