@@ -3,6 +3,9 @@ use clap::Parser;
 use std::time::Duration;
 use zen_agent_client::config::DEFAULT_SERVICE_ENDPOINT;
 
+pub const DEFAULT_PROMPT_TIMEOUT_MS: u64 = 600_000;
+pub const DEFAULT_WRITER_ENQUEUE_TIMEOUT_MS: u64 = 5_000;
+pub const DEFAULT_SHUTDOWN_GRACE_MS: u64 = 5_000;
 pub const MAX_PROMPT_TIMEOUT_MS: u64 = 1_800_000;
 pub const DEFAULT_OUTBOUND_QUEUE_CAPACITY: usize = 256;
 pub const MAX_JSON_MESSAGE_BYTES: usize = 1024 * 1024;
@@ -32,15 +35,15 @@ pub struct AcpBridgeConfig {
 pub struct CliArgs {
     #[arg(long)]
     pub endpoint: Option<String>,
-    #[arg(long, default_value_t = 600_000)]
+    #[arg(long, default_value_t = DEFAULT_PROMPT_TIMEOUT_MS)]
     pub prompt_timeout_ms: u64,
-    #[arg(long, default_value_t = 5_000)]
+    #[arg(long, default_value_t = DEFAULT_WRITER_ENQUEUE_TIMEOUT_MS)]
     pub writer_enqueue_timeout_ms: u64,
-    #[arg(long, default_value_t = 5_000)]
+    #[arg(long, default_value_t = DEFAULT_SHUTDOWN_GRACE_MS)]
     pub shutdown_grace_ms: u64,
-    #[arg(long, default_value_t = 64)]
+    #[arg(long, default_value_t = MAX_SESSIONS)]
     pub max_sessions: usize,
-    #[arg(long, default_value_t = 8)]
+    #[arg(long, default_value_t = MAX_IN_FLIGHT_TURNS)]
     pub max_in_flight_turns: usize,
 }
 

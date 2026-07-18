@@ -81,13 +81,13 @@ async fn real_grpc_prompt_streams_update_before_end_turn() -> Result<()> {
     .await?;
 
     assert_eq!(response.stop_reason, StopReason::EndTurn);
-    let chunks = updates.chunks.lock().expect("updates lock");
+    let chunks = updates.chunks.lock().expect("updates lock").clone();
     assert!(
         !chunks.is_empty(),
         "real service must emit an agent message chunk"
     );
     assert!(chunks.concat().contains("stub-echo: hello over real grpc"));
-    drop(chunks);
+
     shutdown_tx.send(()).ok();
     server.await??;
     Ok(())

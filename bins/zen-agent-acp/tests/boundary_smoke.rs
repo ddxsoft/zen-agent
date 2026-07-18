@@ -1,54 +1,137 @@
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn rust_sources(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).expect("read source directory") {
+        let path = entry.expect("read source entry").path();
+        if path.is_dir() {
+            files.extend(rust_sources(&path));
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            files.push(path);
+        }
+    }
+    files
+}
+
+fn production_source() -> String {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    rust_sources(&dir)
+        .into_iter()
+        .map(|path| fs::read_to_string(path).expect("read Rust source"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 #[test]
-fn manifest_uses_only_the_allowed_dependency_direction() {
+fn manifest_uses_only_the_allowed_production_dependency_direction() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = crate_root.join("../..");
     let own = fs::read_to_string(crate_root.join("Cargo.toml")).expect("read crate manifest");
     let workspace = fs::read_to_string(root.join("Cargo.toml")).expect("read workspace manifest");
+    let production = own
+        .split("[dev-dependencies]")
+        .next()
+        .expect("production manifest sections");
+
     assert!(workspace.contains(r#""bins/zen-agent-acp""#));
     assert!(workspace.contains(r#"agent-client-protocol = "=1.2.0""#));
-    assert!(own.contains("agent-client-protocol.workspace = true"));
-    assert!(own.contains("zen-agent-client.workspace = true"));
+    assert!(production.contains("agent-client-protocol.workspace = true"));
+    assert!(production.contains("zen-agent-client.workspace = true"));
+    assert!(
+        own.split("[dev-dependencies]")
+            .nth(1)
+            .is_some_and(|dev| dev.contains("zen-agent-service")),
+        "the real gRPC fixture may depend on service only as a dev-dependency"
+    );
+
     for forbidden in [
         "zen-agent-domain",
         "zen-agent-app",
         "zen-agent-ports",
         "zen-agent-adapters",
+        "zen-agent-service",
         "sqlx",
         "rusqlite",
         "jsonrpsee",
     ] {
         assert!(
-            !own.contains(forbidden),
-            "forbidden dependency: {forbidden}"
+            !production.contains(forbidden),
+            "forbidden production dependency: {forbidden}"
         );
     }
 }
 
 #[test]
-fn source_delegates_protocol_io_to_the_sdk() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut source = String::new();
-    for entry in fs::read_dir(dir).expect("read src") {
-        let path = entry.expect("read entry").path();
-        if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
-            source.push_str(&fs::read_to_string(path).expect("read Rust source"));
-        }
-    }
+fn production_source_keeps_protocol_and_storage_behind_owned_boundaries() {
+    let source = production_source();
     for forbidden in [
+        "zen_agent_app",
+        "zen_agent_domain",
+        "zen_agent_ports",
+        "zen_agent_adapters",
+        "zen_agent_service",
+        "sqlx",
+        "rusqlite",
+        "std::fs",
+        "tokio::fs",
+        "File::open",
+        "read_to_string(",
         "println!(",
-        "tokio::io::stdin",
-        "tokio::io::stdout",
+        "print!(",
         "std::io::stdout",
         "BufReader",
         "serde_json::from_reader",
         "serde_json::from_slice",
-        "serde_json::from_str",
+        "mpsc::unbounded",
+        "unbounded_channel",
     ] {
         assert!(
             !source.contains(forbidden),
-            "SDK boundary violation: {forbidden}"
+            "production boundary violation: {forbidden}"
         );
     }
+
+    assert!(source.contains("agent_client_protocol::on_receive_dispatch!()"));
+    assert!(source.contains("BoundedLineTransport"));
+    assert_eq!(source.matches("tokio::io::stdin()").count(), 1);
+    assert_eq!(source.matches("tokio::io::stdout()").count(), 1);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let connection = fs::read_to_string(root.join("connection.rs")).expect("read connection");
+    assert!(!connection.contains("serde_json::from_str"));
+    for method in rust_sources(&root.join("methods")) {
+        let method = fs::read_to_string(method).expect("read method source");
+        assert!(!method.contains("serde_json::from_str"));
+    }
+}
+
+#[test]
+fn m6_owned_capacity_controls_are_named_and_wired() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let config = fs::read_to_string(root.join("config.rs")).expect("read config");
+    let transport = fs::read_to_string(root.join("transport.rs")).expect("read transport");
+    let connection = fs::read_to_string(root.join("connection.rs")).expect("read connection");
+    let supervisor = fs::read_to_string(root.join("supervisor.rs")).expect("read supervisor");
+    let registry = fs::read_to_string(root.join("session_runtime.rs")).expect("read registry");
+
+    for required in [
+        "DEFAULT_OUTBOUND_QUEUE_CAPACITY",
+        "MAX_JSON_MESSAGE_BYTES",
+        "MAX_SESSIONS",
+        "MAX_IN_FLIGHT_TURNS",
+        "DEFAULT_WRITER_ENQUEUE_TIMEOUT_MS",
+        "DEFAULT_SHUTDOWN_GRACE_MS",
+    ] {
+        assert!(config.contains(required), "missing named limit: {required}");
+    }
+    assert!(transport.contains("mpsc::channel(limits.outbound_queue_capacity)"));
+    assert!(transport.contains("Semaphore::new(limits.outbound_queue_capacity)"));
+    assert!(!transport.contains("mpsc::unbounded"));
+    assert!(connection.contains("AcpSessionRegistry::new(config.max_sessions)"));
+    assert!(connection.contains("ConnectionSupervisor::new(config.max_in_flight_turns)"));
+    assert!(connection.contains("config.shutdown_grace"));
+    assert!(supervisor.contains("Semaphore::new(max_in_flight_turns)"));
+    assert!(registry.contains("if state.by_acp.len() >= self.max_sessions"));
 }
