@@ -5,6 +5,7 @@ pub mod error;
 pub mod map;
 pub mod methods;
 pub mod session_runtime;
+pub mod transport;
 pub mod turn;
 pub mod zen_client;
 pub use connection::run_stdio;

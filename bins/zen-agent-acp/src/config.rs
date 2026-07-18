@@ -4,6 +4,18 @@ use std::time::Duration;
 use zen_agent_client::config::DEFAULT_SERVICE_ENDPOINT;
 
 pub const MAX_PROMPT_TIMEOUT_MS: u64 = 1_800_000;
+pub const DEFAULT_OUTBOUND_QUEUE_CAPACITY: usize = 256;
+pub const MAX_JSON_MESSAGE_BYTES: usize = 1024 * 1024;
+pub const MAX_SESSIONS: usize = 64;
+pub const MAX_IN_FLIGHT_TURNS: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransportLimits {
+    pub max_json_message_bytes: usize,
+    pub outbound_queue_capacity: usize,
+    pub writer_enqueue_timeout: Duration,
+    pub shutdown_grace: Duration,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpBridgeConfig {
@@ -45,7 +57,7 @@ impl TryFrom<CliArgs> for AcpBridgeConfig {
         if args.prompt_timeout_ms > MAX_PROMPT_TIMEOUT_MS {
             bail!("--prompt-timeout-ms must be at most {MAX_PROMPT_TIMEOUT_MS}");
         }
-        Ok(Self {
+        let config = Self {
             endpoint,
             prompt_timeout,
             writer_enqueue_timeout: positive_duration(
@@ -55,7 +67,33 @@ impl TryFrom<CliArgs> for AcpBridgeConfig {
             shutdown_grace: positive_duration("--shutdown-grace-ms", args.shutdown_grace_ms)?,
             max_sessions: positive_count("--max-sessions", args.max_sessions)?,
             max_in_flight_turns: positive_count("--max-in-flight-turns", args.max_in_flight_turns)?,
-        })
+        };
+        config.validate()?;
+        Ok(config)
+    }
+}
+
+impl AcpBridgeConfig {
+    pub fn validate(&self) -> Result<()> {
+        if self.max_sessions == 0 || self.max_sessions > MAX_SESSIONS {
+            bail!("--max-sessions must be between 1 and {MAX_SESSIONS}");
+        }
+        if self.max_in_flight_turns == 0 || self.max_in_flight_turns > MAX_IN_FLIGHT_TURNS {
+            bail!("--max-in-flight-turns must be between 1 and {MAX_IN_FLIGHT_TURNS}");
+        }
+        if self.writer_enqueue_timeout.is_zero() || self.shutdown_grace.is_zero() {
+            bail!("transport timeouts must be greater than zero");
+        }
+        Ok(())
+    }
+
+    pub fn transport_limits(&self) -> TransportLimits {
+        TransportLimits {
+            max_json_message_bytes: MAX_JSON_MESSAGE_BYTES,
+            outbound_queue_capacity: DEFAULT_OUTBOUND_QUEUE_CAPACITY,
+            writer_enqueue_timeout: self.writer_enqueue_timeout,
+            shutdown_grace: self.shutdown_grace,
+        }
     }
 }
 

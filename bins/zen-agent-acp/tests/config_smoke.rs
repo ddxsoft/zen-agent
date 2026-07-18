@@ -1,6 +1,9 @@
 use clap::Parser;
 use std::time::Duration;
-use zen_agent_acp::config::{AcpBridgeConfig, CliArgs, MAX_PROMPT_TIMEOUT_MS};
+use zen_agent_acp::config::{
+    AcpBridgeConfig, CliArgs, DEFAULT_OUTBOUND_QUEUE_CAPACITY, MAX_IN_FLIGHT_TURNS,
+    MAX_JSON_MESSAGE_BYTES, MAX_PROMPT_TIMEOUT_MS, MAX_SESSIONS,
+};
 
 #[test]
 fn defaults_match_the_design() {
@@ -67,4 +70,40 @@ fn prompt_timeout_above_thirty_minutes_is_rejected() {
         error.to_string(),
         "--prompt-timeout-ms must be at most 1800000"
     );
+}
+
+#[test]
+fn m6_limits_default_to_the_bounded_transport_contract() {
+    let args = CliArgs::try_parse_from(["zen-agent-acp"]).expect("parse defaults");
+    let config = AcpBridgeConfig::try_from(args).expect("validate defaults");
+    assert_eq!(config.max_sessions, MAX_SESSIONS);
+    assert_eq!(config.max_in_flight_turns, MAX_IN_FLIGHT_TURNS);
+    assert_eq!(
+        config.transport_limits().outbound_queue_capacity,
+        DEFAULT_OUTBOUND_QUEUE_CAPACITY
+    );
+    assert_eq!(
+        config.transport_limits().max_json_message_bytes,
+        MAX_JSON_MESSAGE_BYTES
+    );
+    assert_eq!(
+        config.transport_limits().writer_enqueue_timeout,
+        Duration::from_secs(5)
+    );
+    assert_eq!(
+        config.transport_limits().shutdown_grace,
+        Duration::from_secs(5)
+    );
+    assert!(config.validate().is_ok());
+}
+
+#[test]
+fn m6_limits_reject_values_above_the_public_caps() {
+    for argv in [
+        vec!["zen-agent-acp", "--max-sessions", "65"],
+        vec!["zen-agent-acp", "--max-in-flight-turns", "9"],
+    ] {
+        let args = CliArgs::try_parse_from(argv).expect("parse numeric syntax");
+        assert!(AcpBridgeConfig::try_from(args).is_err());
+    }
 }

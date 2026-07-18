@@ -6,7 +6,7 @@ use agent_client_protocol::{
         },
         ProtocolVersion,
     },
-    Agent, ConnectTo, Stdio,
+    Agent, ConnectTo, Lines, Stdio,
 };
 use std::{fs, path::Path};
 
@@ -31,6 +31,10 @@ fn official_v1_role_builder_stdio_and_schema_types_compile() {
     let _wire_version = ProtocolVersion::V1;
     let _builder = Agent.builder().name("zen-agent-acp-contract");
     accepts_agent_transport(Stdio::new());
+    fn assert_lines_type<T>() {}
+    assert_lines_type::<
+        Lines<futures::sink::Drain<String>, futures::stream::Empty<std::io::Result<String>>>,
+    >();
     fn assert_type<T>() {}
     assert_type::<InitializeRequest>();
     assert_type::<InitializeResponse>();
