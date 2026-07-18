@@ -68,7 +68,14 @@ pub(crate) fn preview_native_fs_edit_in_directory(
             .as_str()));
     }
     let target_path =
-        resolve_authorized_path(&root, working_directory, Path::new(input.path.trim()), true)?;
+        resolve_authorized_path(&root, working_directory, Path::new(input.path.trim()), true)
+            .map_err(|error| {
+                if error.to_string().contains("workspace boundary violation") {
+                    anyhow!(CoderMutationReasonCode::FsPathOutsideWorkspace.as_str())
+                } else {
+                    error
+                }
+            })?;
     safety.state = WorkspacePathSafetyState::InsideWorkspace;
     safety.reason_code = None;
     safety.canonical_path = Some(target_path.to_string_lossy().to_string());
