@@ -12,6 +12,9 @@ pub enum BridgeErrorKind {
     SessionCapacity,
     SessionNotFound,
     Quarantined,
+    ConnectionBusy,
+    ResourceLimit,
+    TransportClosed,
     Internal,
 }
 
@@ -45,11 +48,13 @@ impl BridgeError {
             | BridgeErrorKind::UnsupportedContent
             | BridgeErrorKind::SessionConflict
             | BridgeErrorKind::SessionCapacity
-            | BridgeErrorKind::Quarantined => Error::invalid_params(),
+            | BridgeErrorKind::Quarantined
+            | BridgeErrorKind::ConnectionBusy
+            | BridgeErrorKind::ResourceLimit => Error::invalid_params(),
             BridgeErrorKind::SessionNotFound => Error::resource_not_found(None),
-            BridgeErrorKind::ServiceUnavailable | BridgeErrorKind::Internal => {
-                Error::internal_error()
-            }
+            BridgeErrorKind::ServiceUnavailable
+            | BridgeErrorKind::TransportClosed
+            | BridgeErrorKind::Internal => Error::internal_error(),
         };
         error.message = self.public_code.to_owned();
         error
