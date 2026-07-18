@@ -4,4 +4,5 @@ pub mod connection;
 pub mod error;
 pub mod methods;
 pub mod session_runtime;
+pub mod zen_client;
 pub use connection::run_stdio;
