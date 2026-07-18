@@ -6,14 +6,17 @@ use std::{
 use tokio::net::TcpListener;
 use tokio_stream::{wrappers::TcpListenerStream, Stream};
 use tonic::{transport::Server, Request, Response, Status};
-use zen_agent_client::{start_session, start_session_in_directory, ClientError};
+use zen_agent_client::{
+    start_session, start_session_in_directory, validate_session_resource_path, ClientError,
+};
 use zen_agent_proto::control::{
     session_control_server::{SessionControl, SessionControlServer},
     GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
     GetSessionTranscriptReply, GetSessionTranscriptRequest, InterruptSessionReply,
     InterruptSessionRequest, ListSessionsReply, ListSessionsRequest, ResumeSessionReply,
     ResumeSessionRequest, StartSessionReply, StartSessionRequest, SubmitPromptReply,
-    SubmitPromptRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
+    SubmitPromptRequest, ValidateSessionResourcePathReply, ValidateSessionResourcePathRequest,
+    WatchSessionEventsReply, WatchSessionEventsRequest,
 };
 
 #[derive(Clone)]
@@ -59,6 +62,21 @@ impl SessionControl for SessionWorkspaceService {
         _: Request<GetSessionShellRequest>,
     ) -> Result<Response<GetSessionShellReply>, Status> {
         Err(Status::unimplemented("unused"))
+    }
+
+    async fn validate_session_resource_path(
+        &self,
+        request: Request<ValidateSessionResourcePathRequest>,
+    ) -> Result<Response<ValidateSessionResourcePathReply>, Status> {
+        let request = request.into_inner();
+        if request.candidate_path.contains("outside") {
+            return Err(Status::invalid_argument(
+                "session.resource_path.outside_authorization_root",
+            ));
+        }
+        Ok(Response::new(ValidateSessionResourcePathReply {
+            canonical_path: request.candidate_path,
+        }))
     }
     async fn get_session(
         &self,
@@ -134,6 +152,11 @@ async fn session_workspace_client_preserves_legacy_and_directory_requests(
     let scoped = start_session_in_directory(endpoint.clone(), nested.clone()).await?;
     assert_eq!(scoped.authorization_root, root);
     assert_eq!(scoped.working_directory, nested);
+    let candidate = nested.join("src").join("lib.rs");
+    let validated =
+        validate_session_resource_path(endpoint.clone(), "session-1".to_owned(), candidate.clone())
+            .await?;
+    assert_eq!(validated.canonical_path, candidate);
     let error = start_session_in_directory(endpoint, root.join("outside"))
         .await
         .expect_err("invalid argument should surface through client mapping");

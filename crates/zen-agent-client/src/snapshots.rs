@@ -177,6 +177,11 @@ pub struct SessionSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedResourcePath {
+    pub canonical_path: std::path::PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionListItemSnapshot {
     pub session_id: String,
     pub lifecycle_state: String,

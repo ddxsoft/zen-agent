@@ -10,7 +10,7 @@ use crate::mapping::{
 };
 use crate::snapshots::{
     SessionDiagnosticsSnapshot, SessionListSnapshot, SessionSnapshot, SessionTranscriptSnapshot,
-    SubmitPromptSnapshot, TranscriptItemSnapshot,
+    SubmitPromptSnapshot, TranscriptItemSnapshot, ValidatedResourcePath,
 };
 use crate::util::{non_empty, non_zero, non_zero_i64};
 use zen_agent_proto::control::{
@@ -18,6 +18,7 @@ use zen_agent_proto::control::{
     session_control_client::SessionControlClient, GetSessionDiagnosticsRequest, GetSessionRequest,
     GetSessionTranscriptRequest, InterruptSessionRequest, ListSessionsRequest,
     ResumeSessionRequest, StartSessionRequest, SubmitPromptRequest,
+    ValidateSessionResourcePathRequest,
 };
 
 pub async fn start_session(endpoint: String) -> Result<SessionSnapshot, ClientError> {
@@ -51,6 +52,27 @@ async fn start_session_request(
         last_event_type: reply.last_event_type,
         authorization_root: reply.authorization_root.into(),
         working_directory: reply.working_directory.into(),
+    })
+}
+
+pub async fn validate_session_resource_path(
+    endpoint: String,
+    session_id: String,
+    candidate: PathBuf,
+) -> Result<ValidatedResourcePath, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let mut session = SessionControlClient::new(channel);
+    let reply = session
+        .validate_session_resource_path(ValidateSessionResourcePathRequest {
+            session_id,
+            candidate_path: candidate.to_string_lossy().to_string(),
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+
+    Ok(ValidatedResourcePath {
+        canonical_path: reply.canonical_path.into(),
     })
 }
 

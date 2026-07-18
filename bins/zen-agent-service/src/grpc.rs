@@ -259,6 +259,7 @@ use zen_agent_proto::control::{
     TickChannelTransportDeliveryRequest, ToolCallSnapshot, ToolDiagnosticsEntrySnapshot,
     ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot, TranscriptItem,
     UpsertExternalSourceTrustPolicyReply, UpsertExternalSourceTrustPolicyRequest,
+    ValidateSessionResourcePathReply, ValidateSessionResourcePathRequest,
     VerifyRuntimeCacheEntryReply, VerifyRuntimeCacheEntryRequest, ViewSkillPackageFileReply,
     ViewSkillPackageFileRequest, WaitForMcpPkceCallbackRequest, WatchSessionEventsReply,
     WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
@@ -4350,6 +4351,40 @@ impl SessionControl for ControlPlaneGrpc {
             last_event_type: snapshot.last_event_type.unwrap_or_default(),
             authorization_root: snapshot.authorization_root.to_string_lossy().to_string(),
             working_directory: snapshot.working_directory.to_string_lossy().to_string(),
+        }))
+    }
+
+    async fn validate_session_resource_path(
+        &self,
+        request: tonic::Request<ValidateSessionResourcePathRequest>,
+    ) -> Result<tonic::Response<ValidateSessionResourcePathReply>, tonic::Status> {
+        let request = request.into_inner();
+        let session = self
+            .app
+            .session()
+            .get_session(request.session_id)
+            .await
+            .map_err(|_| tonic::Status::not_found("session not found"))?
+            .ok_or_else(|| tonic::Status::not_found("session not found"))?;
+        let candidate = PathBuf::from(request.candidate_path);
+        if !candidate.is_absolute() {
+            return Err(tonic::Status::invalid_argument(
+                "session.resource_path.must_be_absolute",
+            ));
+        }
+        let authorization_root = std::fs::canonicalize(&session.authorization_root)
+            .map_err(|_| tonic::Status::internal("session authorization root unavailable"))?;
+        let canonical_path = std::fs::canonicalize(candidate).map_err(|_| {
+            tonic::Status::invalid_argument("session.resource_path.canonicalization_failed")
+        })?;
+        if !canonical_path.starts_with(&authorization_root) {
+            return Err(tonic::Status::invalid_argument(
+                "session.resource_path.outside_authorization_root",
+            ));
+        }
+
+        Ok(tonic::Response::new(ValidateSessionResourcePathReply {
+            canonical_path: canonical_path.to_string_lossy().to_string(),
         }))
     }
 

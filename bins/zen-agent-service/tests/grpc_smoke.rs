@@ -3270,6 +3270,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "ListModels".to_owned(),
             "SwitchModel".to_owned(),
             "StartSession".to_owned(),
+            "ValidateSessionResourcePath".to_owned(),
             "GetSession".to_owned(),
             "SubmitPrompt".to_owned(),
             "GetSessionTranscript".to_owned(),

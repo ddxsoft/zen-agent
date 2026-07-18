@@ -63,6 +63,7 @@ use zen_agent_proto::control::{
     SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
     SwitchModelRequest, SwitchProviderProfileRequest, TaskGraphChildDiagnosticsSnapshot,
     TaskGraphDiagnosticsSnapshot, TaskGraphResumeProjectionSnapshot, TaskSnapshot,
+    ValidateSessionResourcePathReply, ValidateSessionResourcePathRequest,
     ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WaitForMcpPkceCallbackRequest,
     WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
 };
@@ -103,6 +104,28 @@ fn session_workspace_fields_are_additive_and_default_empty() {
     let proto = include_str!("../proto/zen_agent/control_plane.proto");
     assert!(proto.contains("string working_directory = 1;"));
     assert!(!proto.contains("repeated string applied_skills = 14;"));
+}
+
+#[test]
+fn session_resource_path_contract_is_additive_and_content_free() {
+    let request = ValidateSessionResourcePathRequest {
+        session_id: "session-1".to_owned(),
+        candidate_path: "E:/workspace/project/src/lib.rs".to_owned(),
+    };
+    let reply = ValidateSessionResourcePathReply {
+        canonical_path: "E:/workspace/project/src/lib.rs".to_owned(),
+    };
+
+    assert_eq!(request.session_id, "session-1");
+    assert_eq!(request.candidate_path, reply.canonical_path);
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto.contains("message ValidateSessionResourcePathRequest"));
+    assert!(proto.contains("string session_id = 1;"));
+    assert!(proto.contains("string candidate_path = 2;"));
+    assert!(proto.contains("message ValidateSessionResourcePathReply"));
+    assert!(proto.contains("string canonical_path = 1;"));
+    assert!(proto.contains("rpc ValidateSessionResourcePath"));
+    assert!(!proto.contains("resource_content"));
 }
 
 #[test]

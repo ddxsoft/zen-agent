@@ -13,7 +13,8 @@ use zen_agent_proto::control::{
     GetSessionTranscriptReply, GetSessionTranscriptRequest, InterruptSessionReply,
     InterruptSessionRequest, ListSessionsReply, ListSessionsRequest, ResumeSessionReply,
     ResumeSessionRequest, StartSessionReply, StartSessionRequest, SubmitPromptReply,
-    SubmitPromptRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
+    SubmitPromptRequest, ValidateSessionResourcePathReply, ValidateSessionResourcePathRequest,
+    WatchSessionEventsReply, WatchSessionEventsRequest,
 };
 
 #[derive(Clone, Default)]
@@ -55,6 +56,12 @@ impl SessionControl for TurnCaptureService {
         &self,
         _: Request<GetSessionShellRequest>,
     ) -> Result<Response<GetSessionShellReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn validate_session_resource_path(
+        &self,
+        _: Request<ValidateSessionResourcePathRequest>,
+    ) -> Result<Response<ValidateSessionResourcePathReply>, Status> {
         Err(Status::unimplemented("unused"))
     }
     async fn get_session(
