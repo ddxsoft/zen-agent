@@ -1024,6 +1024,13 @@ impl RuntimeArchitecture {
         self.coordinator.start_session().await
     }
 
+    pub(crate) async fn start_session_with_input(
+        &self,
+        input: crate::session::api::StartSessionInput,
+    ) -> anyhow::Result<SessionRuntimeSnapshot> {
+        self.coordinator.start_session_with_input(input).await
+    }
+
     pub(crate) async fn create_session_record(&self) -> anyhow::Result<SessionRecord> {
         self.services.session.create_record().await
     }

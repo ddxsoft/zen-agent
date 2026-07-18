@@ -8,7 +8,7 @@ use crate::{
     app::contracts::PromptSubmitExecutor,
     memory::workflow::retrieval::CapturedMessagesPort,
     session::{
-        api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
+        api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptResult},
         snapshot::{
             BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
             SessionListSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot,
@@ -20,6 +20,11 @@ use crate::{
 #[async_trait]
 pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
     async fn start_session(&self) -> Result<SessionRuntimeSnapshot>;
+
+    async fn start_session_with_input(
+        &self,
+        input: StartSessionInput,
+    ) -> Result<SessionRuntimeSnapshot>;
 
     async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>>;
 
@@ -163,6 +168,13 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
 
     pub async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
         self.runtime.start_session().await
+    }
+
+    pub async fn start_session_with_input(
+        &self,
+        input: StartSessionInput,
+    ) -> Result<SessionRuntimeSnapshot> {
+        self.runtime.start_session_with_input(input).await
     }
 
     pub async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {

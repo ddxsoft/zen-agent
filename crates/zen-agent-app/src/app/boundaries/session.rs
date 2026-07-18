@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use crate::{
     app::contracts::PromptSubmitExecutor,
     session::{
-        api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
+        api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptResult},
         service::SessionAppRuntimeBoundary,
         snapshot::{
             RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
@@ -18,6 +18,13 @@ use super::RuntimeArchitecture;
 impl SessionAppRuntimeBoundary for RuntimeArchitecture {
     async fn start_session(&self) -> anyhow::Result<SessionRuntimeSnapshot> {
         RuntimeArchitecture::start_session(self).await
+    }
+
+    async fn start_session_with_input(
+        &self,
+        input: StartSessionInput,
+    ) -> anyhow::Result<SessionRuntimeSnapshot> {
+        RuntimeArchitecture::start_session_with_input(self, input).await
     }
 
     async fn get_session(

@@ -15,6 +15,8 @@ pub struct SessionRuntimeSnapshot {
     pub session_id: String,
     pub lifecycle_state: String,
     pub workspace_id: String,
+    pub authorization_root: PathBuf,
+    pub working_directory: PathBuf,
     pub runtime_event_count: usize,
     pub last_event_type: Option<String>,
     pub latest_task_id: Option<String>,
@@ -30,6 +32,8 @@ pub struct SessionListItemSnapshot {
     pub session_id: String,
     pub lifecycle_state: String,
     pub workspace_id: String,
+    pub authorization_root: PathBuf,
+    pub working_directory: PathBuf,
     pub runtime_event_count: usize,
     pub last_event_type: Option<String>,
     pub last_activity_at: String,
@@ -138,6 +142,8 @@ pub(crate) fn build_session_snapshot(
         session_id: session.session_id.0.to_string(),
         lifecycle_state: session.lifecycle_state.as_str().to_owned(),
         workspace_id: session.workspace_id.clone(),
+        authorization_root: session.authorization_root.clone(),
+        working_directory: session.working_directory.clone(),
         runtime_event_count: events.len(),
         last_event_type: events
             .last()
@@ -322,3 +328,4 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_channel_thread_id: Option<String>,
     pub latest_channel_delivery_state: Option<String>,
 }
+use std::path::PathBuf;

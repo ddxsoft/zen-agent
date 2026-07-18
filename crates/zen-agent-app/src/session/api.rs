@@ -19,8 +19,16 @@ pub struct InterruptSessionResult {
     pub session_id: String,
     pub lifecycle_state: String,
     pub workspace_id: String,
+    pub authorization_root: PathBuf,
+    pub working_directory: PathBuf,
     pub runtime_event_count: usize,
     pub last_event_type: Option<String>,
 }
 
 pub type ResumeSessionResult = InterruptSessionResult;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartSessionInput {
+    pub requested_working_directory: Option<PathBuf>,
+}

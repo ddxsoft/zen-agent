@@ -312,7 +312,9 @@ pub use readiness::workflow::{
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
-pub use session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult};
+pub use session::api::{
+    InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptResult,
+};
 pub use session::context_service::PromptContextSnapshot;
 pub use session::diagnostics::{
     build_latest_compaction_checkpoint_diagnostics as build_latest_compaction_checkpoint_diagnostics_for_test,

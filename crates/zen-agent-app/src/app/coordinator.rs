@@ -6,7 +6,7 @@ use super::composition::RuntimeServices;
 use super::contracts::PromptSubmitExecutor;
 use crate::session::{
     api::SubmitPromptResult,
-    api::{InterruptSessionResult, ResumeSessionResult},
+    api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput},
     snapshot::{
         RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
         SessionTranscriptSnapshot,
@@ -33,6 +33,13 @@ impl RuntimeCoordinator {
 
     pub(crate) async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
         self.services.session.start_session().await
+    }
+
+    pub(crate) async fn start_session_with_input(
+        &self,
+        input: StartSessionInput,
+    ) -> Result<SessionRuntimeSnapshot> {
+        self.services.session.start_session_with_input(input).await
     }
 
     pub(crate) async fn interrupt_session(

@@ -24,7 +24,7 @@ use crate::{
     build_bootstrap_workspace,
     memory::workflow::retrieval::CapturedMessagesPort,
     session::{
-        api::{InterruptSessionResult, ResumeSessionResult},
+        api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput},
         snapshot::{
             build_session_snapshot, RuntimeEventDeltaSnapshot, SessionListItemSnapshot,
             SessionListSnapshot, SessionRuntimeSnapshot, SessionTranscriptItemSnapshot,
@@ -95,7 +95,15 @@ impl SessionService {
     }
 
     pub(crate) async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
-        let session = self.create_record().await?;
+        self.start_session_with_input(StartSessionInput::default())
+            .await
+    }
+
+    pub(crate) async fn start_session_with_input(
+        &self,
+        input: StartSessionInput,
+    ) -> Result<SessionRuntimeSnapshot> {
+        let session = self.create_record_with_input(input).await?;
         let events = self
             .deps
             .runtime_events
@@ -105,6 +113,12 @@ impl SessionService {
     }
 
     pub(crate) async fn create_record(&self) -> Result<SessionRecord> {
+        self.create_record_with_input(StartSessionInput::default())
+            .await
+    }
+
+    async fn create_record_with_input(&self, input: StartSessionInput) -> Result<SessionRecord> {
+        let working_directory = self.resolve_working_directory(input)?;
         let now = OffsetDateTime::now_utc();
         let session = self
             .deps
@@ -113,7 +127,7 @@ impl SessionService {
                 session_id: SessionId(Uuid::new_v4()),
                 workspace_id: build_bootstrap_workspace().0,
                 authorization_root: self.deps.authorization_root.clone(),
-                working_directory: self.deps.authorization_root.clone(),
+                working_directory,
                 lifecycle_state: SessionLifecycleState::Idle,
                 created_at: now,
                 updated_at: now,
@@ -134,6 +148,35 @@ impl SessionService {
             })
             .await?;
         Ok(session)
+    }
+
+    fn resolve_working_directory(&self, input: StartSessionInput) -> Result<PathBuf> {
+        let Some(requested) = input.requested_working_directory else {
+            return Ok(self.deps.authorization_root.clone());
+        };
+        if !requested.is_absolute() {
+            return Err(anyhow!("session.working_directory.must_be_absolute"));
+        }
+        let metadata = match std::fs::metadata(&requested) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(anyhow!("session.working_directory.not_found"));
+            }
+            Err(_) => {
+                return Err(anyhow!("session.working_directory.canonicalization_failed"));
+            }
+        };
+        if !metadata.is_dir() {
+            return Err(anyhow!("session.working_directory.not_directory"));
+        }
+        let working_directory = std::fs::canonicalize(requested)
+            .map_err(|_| anyhow!("session.working_directory.canonicalization_failed"))?;
+        if !working_directory.starts_with(&self.deps.authorization_root) {
+            return Err(anyhow!(
+                "session.working_directory.outside_authorization_root"
+            ));
+        }
+        Ok(working_directory)
     }
 
     pub(crate) async fn submit_prompt_and_capture_messages<F, M>(
@@ -352,6 +395,8 @@ impl SessionService {
                 session_id: session.session_id.0.to_string(),
                 lifecycle_state: session.lifecycle_state.as_str().to_owned(),
                 workspace_id: session.workspace_id,
+                authorization_root: session.authorization_root,
+                working_directory: session.working_directory,
                 runtime_event_count: events.len(),
                 title_summary: last_event_type
                     .clone()
