@@ -1,11 +1,14 @@
-use std::panic::AssertUnwindSafe;
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc,
+use std::{
+    panic::AssertUnwindSafe,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
 };
 
 use crate::{
-    config::AcpBridgeConfig,
+    config::{AcpBridgeConfig, MAX_JSON_MESSAGE_BYTES},
     error::{method_not_found_error, BridgeError, BridgeErrorKind},
     methods::{
         initialize::handle_initialize,
@@ -14,6 +17,7 @@ use crate::{
     },
     session_runtime::AcpSessionRegistry,
     supervisor::ConnectionSupervisor,
+    transport::{BoundedLineTransport, ConnectionWriteToken, TransportControl},
     turn::TurnRuntimeConfig,
     zen_client::{ZenGrpcSessionClient, ZenGrpcTurnClient, ZenSessionPort, ZenTurnPort},
 };
@@ -22,11 +26,15 @@ use agent_client_protocol::{
         CancelNotification, ContentBlock, ContentChunk, InitializeRequest, NewSessionRequest,
         PromptRequest, SessionId, SessionNotification, SessionUpdate, TextContent,
     },
-    Agent, Client, ConnectTo, ConnectionTo, Dispatch, Stdio,
+    Agent, Client, ConnectTo, ConnectionTo, Dispatch,
 };
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use futures::FutureExt;
+use tokio::{
+    sync::{oneshot, Mutex},
+    time::timeout,
+};
 
 #[derive(Clone)]
 pub struct AcpConnectionDeps {
@@ -34,17 +42,142 @@ pub struct AcpConnectionDeps {
     pub turns: Arc<dyn ZenTurnPort>,
 }
 
+#[derive(Clone, Debug)]
+pub struct UpdateReceiptCoordinator {
+    control: TransportControl,
+    enqueue_lock: Arc<Mutex<()>>,
+    receipt_timeout: Duration,
+}
+
+impl UpdateReceiptCoordinator {
+    pub fn new(control: TransportControl, receipt_timeout: Duration) -> Self {
+        Self {
+            control,
+            enqueue_lock: Arc::new(Mutex::new(())),
+            receipt_timeout,
+        }
+    }
+
+    pub async fn enqueue<F>(&self, send: F) -> Result<PendingPhysicalReceipt, BridgeError>
+    where
+        F: FnOnce() -> Result<(), BridgeError>,
+    {
+        let _guard = self.enqueue_lock.lock().await;
+        let (token, receipt) =
+            self.control.register_update_receipt().await.map_err(|_| {
+                BridgeError::new(BridgeErrorKind::TransportClosed, "acp.writer.failed")
+            })?;
+        if let Err(error) = send() {
+            self.control.cancel_update_receipt(token).await;
+            return Err(error);
+        }
+        Ok(PendingPhysicalReceipt {
+            token,
+            receipt,
+            receipt_timeout: self.receipt_timeout,
+        })
+    }
+}
+
+pub struct PendingPhysicalReceipt {
+    token: ConnectionWriteToken,
+    receipt: oneshot::Receiver<ConnectionWriteToken>,
+    receipt_timeout: Duration,
+}
+
+impl PendingPhysicalReceipt {
+    pub async fn wait(self) -> Result<WriteToken, BridgeError> {
+        let confirmed = timeout(self.receipt_timeout, self.receipt)
+            .await
+            .map_err(|_| BridgeError::new(BridgeErrorKind::TransportClosed, "acp.writer.timeout"))?
+            .map_err(|_| BridgeError::new(BridgeErrorKind::TransportClosed, "acp.writer.failed"))?;
+        if confirmed != self.token {
+            return Err(BridgeError::new(
+                BridgeErrorKind::Internal,
+                "acp.writer.receipt_mismatch",
+            ));
+        }
+        Ok(WriteToken::new(confirmed.0))
+    }
+}
+
+pub fn chunk_agent_message_text(
+    acp_session_id: &str,
+    text: &str,
+    max_json_message_bytes: usize,
+) -> Result<Vec<String>, BridgeError> {
+    let empty_size = serialized_update_len(acp_session_id, "")?;
+    let byte_budget = max_json_message_bytes
+        .checked_sub(empty_size)
+        .map(|available| available / 6)
+        .filter(|budget| *budget > 0)
+        .ok_or_else(|| {
+            BridgeError::new(BridgeErrorKind::ResourceLimit, "acp.output.frame_too_large")
+        })?;
+    let mut chunks = Vec::new();
+    let mut current = String::new();
+    for character in text.chars() {
+        if !current.is_empty() && current.len() + character.len_utf8() > byte_budget {
+            chunks.push(std::mem::take(&mut current));
+        }
+        current.push(character);
+    }
+    if !current.is_empty() || text.is_empty() {
+        chunks.push(current);
+    }
+    for chunk in &chunks {
+        if serialized_update_len(acp_session_id, chunk)? > max_json_message_bytes {
+            return Err(BridgeError::new(
+                BridgeErrorKind::ResourceLimit,
+                "acp.output.frame_too_large",
+            ));
+        }
+    }
+    Ok(chunks)
+}
+
+fn serialized_update_len(acp_session_id: &str, text: &str) -> Result<usize, BridgeError> {
+    serde_json::to_vec(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": SessionNotification::new(
+            SessionId::new(acp_session_id),
+            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                TextContent::new(text),
+            ))),
+        ),
+    }))
+    .map(|bytes| bytes.len())
+    .map_err(|_| BridgeError::new(BridgeErrorKind::Internal, "acp.writer.serialize_failed"))
+}
 struct SdkUpdatePort {
     connection: ConnectionTo<Client>,
-    next_token: AtomicU64,
+    next_token: Arc<AtomicU64>,
+    receipts: Option<UpdateReceiptCoordinator>,
 }
 
 impl SdkUpdatePort {
-    fn new(connection: ConnectionTo<Client>) -> Self {
+    fn new(
+        connection: ConnectionTo<Client>,
+        next_token: Arc<AtomicU64>,
+        receipts: Option<UpdateReceiptCoordinator>,
+    ) -> Self {
         Self {
             connection,
-            next_token: AtomicU64::new(0),
+            next_token,
+            receipts,
         }
+    }
+
+    fn send_chunk(&self, acp_session_id: &str, text: String) -> Result<(), BridgeError> {
+        self.connection
+            .send_notification(SessionNotification::new(
+                SessionId::new(acp_session_id),
+                SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                    TextContent::new(text),
+                ))),
+            ))
+            .map_err(|_| BridgeError::new(BridgeErrorKind::TransportClosed, "acp.writer.failed"))
     }
 }
 
@@ -55,22 +188,23 @@ impl AcpUpdatePort for SdkUpdatePort {
         acp_session_id: &str,
         text: String,
     ) -> Result<WriteToken, BridgeError> {
-        self.connection
-            .send_notification(SessionNotification::new(
-                SessionId::new(acp_session_id),
-                SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
-                    TextContent::new(text),
-                ))),
-            ))
-            .map_err(|_| BridgeError::new(BridgeErrorKind::Internal, "acp.writer.failed"))?;
-        let value = self
-            .next_token
-            .fetch_add(1, Ordering::SeqCst)
-            .checked_add(1)
-            .ok_or_else(|| {
-                BridgeError::new(BridgeErrorKind::Internal, "acp.writer.token_overflow")
-            })?;
-        Ok(WriteToken::new(value))
+        let chunks = chunk_agent_message_text(acp_session_id, &text, MAX_JSON_MESSAGE_BYTES)?;
+        let mut last_token = None;
+        for chunk in chunks {
+            let token = if let Some(coordinator) = &self.receipts {
+                coordinator
+                    .enqueue(|| self.send_chunk(acp_session_id, chunk))
+                    .await?
+                    .wait()
+                    .await?
+            } else {
+                self.send_chunk(acp_session_id, chunk)?;
+                WriteToken::new(self.next_token.fetch_add(1, Ordering::SeqCst))
+            };
+            last_token = Some(token);
+        }
+        last_token
+            .ok_or_else(|| BridgeError::new(BridgeErrorKind::Internal, "acp.writer.empty_update"))
     }
 }
 
@@ -79,8 +213,28 @@ pub async fn run_connection(
     config: AcpBridgeConfig,
     deps: AcpConnectionDeps,
 ) -> agent_client_protocol::Result<()> {
+    run_connection_inner(transport, config, deps, None).await
+}
+
+pub async fn run_bounded_connection(
+    transport: BoundedLineTransport,
+    config: AcpBridgeConfig,
+    deps: AcpConnectionDeps,
+) -> agent_client_protocol::Result<()> {
+    let receipts =
+        UpdateReceiptCoordinator::new(transport.control(), config.writer_enqueue_timeout);
+    run_connection_inner(transport.into_lines(), config, deps, Some(receipts)).await
+}
+
+async fn run_connection_inner(
+    transport: impl ConnectTo<Agent> + 'static,
+    config: AcpBridgeConfig,
+    deps: AcpConnectionDeps,
+    receipts: Option<UpdateReceiptCoordinator>,
+) -> agent_client_protocol::Result<()> {
     let registry = AcpSessionRegistry::new(config.max_sessions);
     let supervisor = ConnectionSupervisor::new(config.max_in_flight_turns);
+    let next_write_token = Arc::new(AtomicU64::new(0));
     let turn_config = TurnRuntimeConfig::from_bridge(&config);
     Agent
         .builder()
@@ -113,6 +267,8 @@ pub async fn run_connection(
                 let sessions = deps.sessions.clone();
                 let turns = deps.turns.clone();
                 let supervisor = supervisor.clone();
+                let receipts = receipts.clone();
+                let next_write_token = next_write_token.clone();
                 async move |request: PromptRequest, responder, connection| {
                     let acp_session_id = request.session_id.0.to_string();
                     match registry.get_by_acp(&acp_session_id).await {
@@ -142,7 +298,11 @@ pub async fn run_connection(
                     let registry = registry.clone();
                     let sessions = sessions.clone();
                     let turns = turns.clone();
-                    let updates = SdkUpdatePort::new(connection.clone());
+                    let updates = SdkUpdatePort::new(
+                        connection.clone(),
+                        next_write_token.clone(),
+                        receipts.clone(),
+                    );
                     let task_supervisor = supervisor.clone();
                     connection.spawn(async move {
                         let outcome = AssertUnwindSafe(run_prompt_turn(
@@ -205,7 +365,12 @@ pub async fn run_stdio(config: AcpBridgeConfig) -> Result<()> {
     let sessions: Arc<dyn ZenSessionPort> =
         Arc::new(ZenGrpcSessionClient::new(config.endpoint.clone()));
     let turns: Arc<dyn ZenTurnPort> = Arc::new(ZenGrpcTurnClient::new(config.endpoint.clone()));
-    run_connection(Stdio::new(), config, AcpConnectionDeps { sessions, turns })
+    let transport = BoundedLineTransport::new(
+        tokio::io::stdin(),
+        tokio::io::stdout(),
+        config.transport_limits(),
+    );
+    run_bounded_connection(transport, config, AcpConnectionDeps { sessions, turns })
         .await
         .context("ACP stdio connection failed")
 }

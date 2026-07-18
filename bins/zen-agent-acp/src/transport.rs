@@ -62,6 +62,15 @@ impl TransportControl {
         self.0.pending_updates.lock().await.push_back((token, tx));
         Ok((token, rx))
     }
+    pub async fn cancel_update_receipt(&self, token: ConnectionWriteToken) {
+        let mut pending = self.0.pending_updates.lock().await;
+        if let Some(index) = pending
+            .iter()
+            .position(|(candidate, _)| *candidate == token)
+        {
+            pending.remove(index);
+        }
+    }
     fn signal(&self, signal: TransportSignal) {
         let _ = self.0.signals.send(signal);
     }
