@@ -18,6 +18,11 @@ pub enum ConnectionHealth {
     Quarantined,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CancelDiagnosticSnapshot {
+    pub unsupported_count: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpSessionState {
     pub acp_session_id: String,
@@ -41,6 +46,7 @@ struct RegistryState {
     acp_by_zen: HashMap<String, String>,
     health: ConnectionHealth,
     orphan: Option<OrphanedZenSession>,
+    cancel_diagnostics: CancelDiagnosticSnapshot,
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +64,7 @@ impl AcpSessionRegistry {
                 acp_by_zen: HashMap::new(),
                 health: ConnectionHealth::Healthy,
                 orphan: None,
+                cancel_diagnostics: CancelDiagnosticSnapshot::default(),
             })),
         }
     }
@@ -215,6 +222,8 @@ impl AcpSessionRegistry {
 
     pub async fn mark_cancel_unsupported(&self, acp_session_id: &str) -> Result<bool, BridgeError> {
         let mut state = self.state.write().await;
+        state.cancel_diagnostics.unsupported_count =
+            state.cancel_diagnostics.unsupported_count.saturating_add(1);
         let session = get_session_mut(&mut state, acp_session_id)?;
         let Some(turn) = session.in_flight.as_mut() else {
             return Ok(false);
@@ -228,6 +237,31 @@ impl AcpSessionRegistry {
         }
     }
 
+    pub async fn cancel_diagnostics(&self) -> CancelDiagnosticSnapshot {
+        self.state.read().await.cancel_diagnostics
+    }
+
+    pub async fn mark_submit_confirmed(
+        &self,
+        acp_session_id: &str,
+    ) -> Result<TurnState, BridgeError> {
+        let mut state = self.state.write().await;
+        let session = get_session_mut(&mut state, acp_session_id)?;
+        let turn = session.in_flight.as_mut().ok_or_else(|| {
+            BridgeError::new(BridgeErrorKind::SessionConflict, "acp.turn.state_conflict")
+        })?;
+        match turn.state {
+            TurnState::Submitting => {
+                turn.state = TurnState::Streaming;
+                Ok(TurnState::Streaming)
+            }
+            TurnState::CancellingUnsupported => Ok(TurnState::CancellingUnsupported),
+            _ => Err(BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.turn.state_conflict",
+            )),
+        }
+    }
     pub async fn finish_turn(
         &self,
         acp_session_id: &str,

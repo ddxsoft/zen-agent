@@ -129,15 +129,7 @@ async fn run_started_turn(
             "acp.prompt.turn_mismatch",
         ));
     }
-    if !registry
-        .transition_turn(acp_session_id, TurnState::Submitting, TurnState::Streaming)
-        .await?
-    {
-        return Err(BridgeError::new(
-            BridgeErrorKind::SessionConflict,
-            "acp.turn.state_conflict",
-        ));
-    }
+    registry.mark_submit_confirmed(acp_session_id).await?;
 
     let mut sequence = SequenceTracker::new(turn_start_cursor);
     let mut pending_approval = None;
