@@ -114,6 +114,7 @@ message SubmitPromptRequest {
   string session_id = 1;
   string prompt_text = 2;
   repeated string skill_names = 3;
+  string turn_id = 4;
 }
 
 message SubmitPromptReply {
@@ -130,6 +131,7 @@ message SubmitPromptReply {
   string background_job_id = 11;
   string background_job_state = 12;
   repeated string applied_skills = 13;
+  string turn_id = 14;
 }
 
 message RespondApprovalRequest {

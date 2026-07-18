@@ -4048,6 +4048,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
             session_id,
             prompt_text: prompt_text.to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?;
     Ok(())

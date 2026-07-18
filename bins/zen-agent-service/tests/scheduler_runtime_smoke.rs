@@ -72,6 +72,7 @@ async fn enabled_service_automatically_executes_background_job() -> Result<()> {
             session_id: started.session_id,
             prompt_text: "background:echo unattended".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();

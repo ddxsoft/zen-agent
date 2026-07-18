@@ -4421,14 +4421,20 @@ impl SessionControl for ControlPlaneGrpc {
         request: tonic::Request<SubmitPromptRequest>,
     ) -> Result<tonic::Response<SubmitPromptReply>, tonic::Status> {
         let request = request.into_inner();
+        let turn_id = if request.turn_id.is_empty() {
+            None
+        } else {
+            Some(request.turn_id)
+        };
         let reply = self
             .app
             .session()
-            .submit_prompt_with_skills(
-                request.session_id,
-                request.prompt_text,
-                request.skill_names.clone(),
-            )
+            .submit_prompt_with_input(zen_agent_app::SubmitPromptInput {
+                session_id: request.session_id,
+                turn_id,
+                prompt_text: request.prompt_text,
+                skill_names: request.skill_names.clone(),
+            })
             .await
             .map_err(map_submit_prompt_error)?;
 
@@ -4446,6 +4452,7 @@ impl SessionControl for ControlPlaneGrpc {
             background_job_id: reply.background_job_id.unwrap_or_default(),
             background_job_state: reply.background_job_state.unwrap_or_default(),
             applied_skills: request.skill_names,
+            turn_id: reply.turn_id,
         }))
     }
 
@@ -7148,6 +7155,8 @@ fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {
     match error.to_string().as_str() {
         "session not found" => tonic::Status::not_found("session not found"),
         "session interrupted" => tonic::Status::failed_precondition("session interrupted"),
+        "prompt.turn_id.invalid" => tonic::Status::invalid_argument("prompt.turn_id.invalid"),
+        "prompt.turn_id.conflict" => tonic::Status::already_exists("prompt.turn_id.conflict"),
         _ => internal_error(error),
     }
 }

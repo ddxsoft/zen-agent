@@ -60,6 +60,7 @@ async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
             session_id: started.session_id,
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -158,6 +159,7 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
             session_id: started.session_id,
             prompt_text: "service hello".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();

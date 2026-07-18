@@ -1,0 +1,133 @@
+use std::{
+    pin::Pin,
+    sync::{Arc, Mutex},
+};
+
+use tokio::net::TcpListener;
+use tokio_stream::{wrappers::TcpListenerStream, Stream};
+use tonic::{transport::Server, Request, Response, Status};
+use zen_agent_client::{submit_prompt, submit_prompt_with_turn};
+use zen_agent_proto::control::{
+    session_control_server::{SessionControl, SessionControlServer},
+    GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
+    GetSessionTranscriptReply, GetSessionTranscriptRequest, InterruptSessionReply,
+    InterruptSessionRequest, ListSessionsReply, ListSessionsRequest, ResumeSessionReply,
+    ResumeSessionRequest, StartSessionReply, StartSessionRequest, SubmitPromptReply,
+    SubmitPromptRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
+};
+
+#[derive(Clone, Default)]
+struct TurnCaptureService {
+    turns: Arc<Mutex<Vec<String>>>,
+}
+
+#[tonic::async_trait]
+impl SessionControl for TurnCaptureService {
+    type WatchSessionEventsStream =
+        Pin<Box<dyn Stream<Item = Result<WatchSessionEventsReply, Status>> + Send>>;
+
+    async fn submit_prompt(
+        &self,
+        request: Request<SubmitPromptRequest>,
+    ) -> Result<Response<SubmitPromptReply>, Status> {
+        let request = request.into_inner();
+        self.turns.lock().unwrap().push(request.turn_id.clone());
+        let turn_id = if request.turn_id.is_empty() {
+            "22222222-2222-4222-8222-222222222222".to_owned()
+        } else {
+            request.turn_id
+        };
+        Ok(Response::new(SubmitPromptReply {
+            session_id: request.session_id,
+            task_id: "task-1".to_owned(),
+            turn_id,
+            ..Default::default()
+        }))
+    }
+
+    async fn start_session(
+        &self,
+        _: Request<StartSessionRequest>,
+    ) -> Result<Response<StartSessionReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn get_session_shell(
+        &self,
+        _: Request<GetSessionShellRequest>,
+    ) -> Result<Response<GetSessionShellReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn get_session(
+        &self,
+        _: Request<GetSessionRequest>,
+    ) -> Result<Response<GetSessionReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn list_sessions(
+        &self,
+        _: Request<ListSessionsRequest>,
+    ) -> Result<Response<ListSessionsReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn interrupt_session(
+        &self,
+        _: Request<InterruptSessionRequest>,
+    ) -> Result<Response<InterruptSessionReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn resume_session(
+        &self,
+        _: Request<ResumeSessionRequest>,
+    ) -> Result<Response<ResumeSessionReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn get_session_transcript(
+        &self,
+        _: Request<GetSessionTranscriptRequest>,
+    ) -> Result<Response<GetSessionTranscriptReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn watch_session_events(
+        &self,
+        _: Request<WatchSessionEventsRequest>,
+    ) -> Result<Response<Self::WatchSessionEventsStream>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+}
+
+#[tokio::test]
+async fn client_turn_correlation_preserves_legacy_and_explicit_contracts(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let service = TurnCaptureService::default();
+    let turns = service.turns.clone();
+    let server = tokio::spawn(async move {
+        Server::builder()
+            .add_service(SessionControlServer::new(service))
+            .serve_with_incoming(TcpListenerStream::new(listener))
+            .await
+    });
+
+    let legacy = submit_prompt(
+        endpoint.clone(),
+        "session-1".to_owned(),
+        "legacy".to_owned(),
+    )
+    .await?;
+    let explicit_turn = "11111111-1111-4111-8111-111111111111".to_owned();
+    let explicit = submit_prompt_with_turn(
+        endpoint,
+        "session-1".to_owned(),
+        explicit_turn.clone(),
+        "explicit".to_owned(),
+        Vec::new(),
+    )
+    .await?;
+
+    assert_eq!(legacy.turn_id, "22222222-2222-4222-8222-222222222222");
+    assert_eq!(explicit.turn_id, explicit_turn);
+    assert_eq!(&*turns.lock().unwrap(), &[String::new(), explicit_turn]);
+    server.abort();
+    Ok(())
+}

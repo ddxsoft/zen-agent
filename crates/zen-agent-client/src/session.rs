@@ -68,6 +68,33 @@ pub async fn submit_prompt_with_skills(
     prompt_text: String,
     skill_names: Vec<String>,
 ) -> Result<SubmitPromptSnapshot, ClientError> {
+    submit_prompt_request(
+        endpoint,
+        session_id,
+        String::new(),
+        prompt_text,
+        skill_names,
+    )
+    .await
+}
+
+pub async fn submit_prompt_with_turn(
+    endpoint: String,
+    session_id: String,
+    turn_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+) -> Result<SubmitPromptSnapshot, ClientError> {
+    submit_prompt_request(endpoint, session_id, turn_id, prompt_text, skill_names).await
+}
+
+async fn submit_prompt_request(
+    endpoint: String,
+    session_id: String,
+    turn_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+) -> Result<SubmitPromptSnapshot, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut session = SessionControlClient::new(channel);
     let reply = session
@@ -75,6 +102,7 @@ pub async fn submit_prompt_with_skills(
             session_id,
             prompt_text,
             skill_names,
+            turn_id,
         })
         .await
         .map_err(crate::connect::map_status)?
@@ -82,6 +110,7 @@ pub async fn submit_prompt_with_skills(
 
     Ok(SubmitPromptSnapshot {
         session_id: reply.session_id,
+        turn_id: reply.turn_id,
         lifecycle_state: reply.lifecycle_state,
         workspace_id: reply.workspace_id,
         assistant_text: reply.assistant_text,

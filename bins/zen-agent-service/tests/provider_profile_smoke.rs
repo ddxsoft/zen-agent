@@ -91,6 +91,7 @@ async fn switched_model_is_reflected_in_model_call_started_event() -> Result<()>
             session_id: started.session_id.clone(),
             prompt_text: "hello".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await;
 
@@ -150,6 +151,7 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
             session_id: started.session_id.clone(),
             prompt_text: "hello unsupported".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await
         .expect_err("stub-alt should reject tool capability path");
@@ -357,6 +359,7 @@ async fn anthropic_provider_profile_switch_builds_runtime_model() -> Result<()> 
             session_id: started.session_id.clone(),
             prompt_text: "service hello".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();

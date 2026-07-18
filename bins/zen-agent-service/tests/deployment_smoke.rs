@@ -60,6 +60,7 @@ async fn local_profile_database_persists_runtime_state_across_restart() -> Resul
                 session_id: started.session_id.clone(),
                 prompt_text: "hello persisted deployment".to_owned(),
                 skill_names: vec![],
+                turn_id: String::new(),
             })
             .await?;
 

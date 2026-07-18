@@ -197,6 +197,7 @@ pub struct SessionListSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubmitPromptSnapshot {
     pub session_id: String,
+    pub turn_id: String,
     pub lifecycle_state: String,
     pub workspace_id: String,
     pub assistant_text: String,

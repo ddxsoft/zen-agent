@@ -3381,6 +3381,7 @@ async fn grpc_profile_control_lists_explains_disables_and_resets_profile_facts()
                 session_id: started.session_id.clone(),
                 prompt_text: prompt_text.to_owned(),
                 skill_names: vec![],
+                turn_id: String::new(),
             })
             .await?;
     }
@@ -3977,6 +3978,7 @@ async fn grpc_skill_candidate_control_lists_inspects_and_reviews_candidates() ->
                 session_id: started.session_id.clone(),
                 prompt_text: prompt_text.to_owned(),
                 skill_names: vec![],
+                turn_id: String::new(),
             })
             .await?;
     }
@@ -4030,6 +4032,7 @@ async fn grpc_skill_lifecycle_imports_activates_and_rolls_back_versions() -> Res
                 session_id: started.session_id.clone(),
                 prompt_text: prompt_text.to_owned(),
                 skill_names: vec![],
+                turn_id: String::new(),
             })
             .await?;
     }
@@ -4241,6 +4244,7 @@ async fn grpc_submit_prompt_returns_completed_task_snapshot() -> Result<()> {
             session_id: started.session_id.clone(),
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -4266,6 +4270,84 @@ async fn grpc_submit_prompt_returns_completed_task_snapshot() -> Result<()> {
 }
 
 #[tokio::test]
+async fn grpc_submit_prompt_turn_correlation_validates_echoes_and_conflicts() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = SessionControlClient::connect(endpoint.clone()).await?;
+    let started = client
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
+        .await?
+        .into_inner();
+
+    let legacy = client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "legacy turn".to_owned(),
+            skill_names: Vec::new(),
+            turn_id: String::new(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(
+        Uuid::parse_str(&legacy.turn_id)?.get_version(),
+        Some(uuid::Version::Random)
+    );
+
+    let requested = Uuid::new_v4().to_string();
+    let explicit = client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "explicit turn".to_owned(),
+            skill_names: Vec::new(),
+            turn_id: requested.clone(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(explicit.turn_id, requested);
+    let before_rejections = client
+        .get_session(GetSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?
+        .into_inner()
+        .runtime_event_count;
+
+    let duplicate = client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "duplicate".to_owned(),
+            skill_names: Vec::new(),
+            turn_id: requested,
+        })
+        .await
+        .expect_err("duplicate turn must conflict");
+    assert_eq!(duplicate.code(), tonic::Code::AlreadyExists);
+    let malformed = client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "malformed".to_owned(),
+            skill_names: Vec::new(),
+            turn_id: "not-a-uuid".to_owned(),
+        })
+        .await
+        .expect_err("malformed turn must be invalid");
+    assert_eq!(malformed.code(), tonic::Code::InvalidArgument);
+    let after_rejections = client
+        .get_session(GetSessionRequest {
+            session_id: started.session_id,
+        })
+        .await?
+        .into_inner()
+        .runtime_event_count;
+    assert_eq!(after_rejections, before_rejections);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_submit_prompt_applies_selected_skill_context() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
@@ -4284,6 +4366,7 @@ async fn grpc_submit_prompt_applies_selected_skill_context() -> Result<()> {
             session_id: started.session_id.clone(),
             prompt_text: "summarize".to_owned(),
             skill_names: vec!["skill.safe-execution".to_owned()],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -4328,6 +4411,7 @@ async fn grpc_respond_approval_completes_waiting_task() -> Result<()> {
             session_id: started.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -4382,6 +4466,7 @@ async fn grpc_get_session_transcript_returns_backend_projected_messages() -> Res
             session_id: started.session_id.clone(),
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?;
 
@@ -4418,6 +4503,7 @@ async fn grpc_denied_tool_approval_returns_contract_visible_transcript() -> Resu
             prompt_text: "tool:native.fs.write {\"path\":\"note.txt\",\"content\":\"blocked\"}"
                 .to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -4483,6 +4569,7 @@ async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Res
             session_id: started.session_id.clone(),
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?;
 
@@ -4534,6 +4621,7 @@ async fn grpc_submit_prompt_streams_tool_activity_for_tool_prompt() -> Result<()
             session_id: started.session_id.clone(),
             prompt_text: "tool:native.echo {\"text\":\"hello world\"}".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?;
 
@@ -4581,6 +4669,7 @@ async fn grpc_legacy_tool_requires_policy_approval_then_executes_after_approval(
             session_id: started.session_id.clone(),
             prompt_text: "tool:legacy.echo hello".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -4630,6 +4719,7 @@ async fn grpc_interrupt_session_blocks_submit_until_resume() -> Result<()> {
             session_id: started.session_id.clone(),
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await
         .expect_err("submit should fail while interrupted");
@@ -4728,6 +4818,7 @@ async fn grpc_reconnect_after_resume_preserves_pending_approval_snapshot() -> Re
             session_id: started.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -4805,6 +4896,7 @@ async fn grpc_cancel_pending_approval_while_interrupted_converges_after_resume()
             session_id: started.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -4864,6 +4956,7 @@ async fn task_graph_grpc_create_review_inspect_cancel_and_resume_projection() ->
             session_id: started.session_id,
             prompt_text: "parent graph task".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -4974,6 +5067,7 @@ async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_co
             session_id: started.session_id.clone(),
             prompt_text: "background:echo hello world".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -5039,6 +5133,7 @@ async fn grpc_watch_session_events_streams_background_job_progress() -> Result<(
             session_id: started.session_id.clone(),
             prompt_text: "background:echo hello world".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?;
 
@@ -5088,6 +5183,7 @@ async fn grpc_list_tasks_returns_cross_session_task_snapshots() -> Result<()> {
             session_id: first.session_id.clone(),
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -5096,6 +5192,7 @@ async fn grpc_list_tasks_returns_cross_session_task_snapshots() -> Result<()> {
             session_id: second.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -5161,6 +5258,7 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
             session_id: started.session_id.clone(),
             prompt_text: "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -5235,6 +5333,7 @@ async fn grpc_watch_session_events_replays_with_limit_and_cursor_metadata() -> R
             session_id: started.session_id.clone(),
             prompt_text: "hello bounded replay".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?;
 
@@ -5336,6 +5435,7 @@ async fn grpc_watch_session_events_marks_bounded_replay_then_live_without_duplic
             session_id: started.session_id.clone(),
             prompt_text: "hello replay metadata".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?;
 
@@ -5950,6 +6050,7 @@ async fn grpc_session_diagnostics_returns_latest_tool_outcome_contract() -> Resu
             session_id: started.session_id.clone(),
             prompt_text: "tool:unknown.tool {\"value\":\"hello\"}".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await
         .expect_err("unknown tool should be rejected");
@@ -5995,6 +6096,7 @@ async fn grpc_reconnect_replays_failed_tool_degradation_and_diagnostics() -> Res
             session_id: started.session_id.clone(),
             prompt_text: "please call a failing tool".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await
         .expect_err("failing tool should fail");
@@ -6077,6 +6179,7 @@ async fn assert_grpc_streaming_runtime_contract_smoke() -> Result<()> {
             session_id: started.session_id.clone(),
             prompt_text: "hello streaming contract".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?;
 
@@ -6369,6 +6472,7 @@ async fn grpc_workspace_reduction_metrics_returns_sanitized_rollups() -> Result<
             session_id: started.session_id,
             prompt_text: "M3_REDUCTION_METRICS_RAW_PROMPT_SENTINEL".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?;
 
@@ -6633,6 +6737,7 @@ async fn grpc_get_task_returns_task_centric_snapshot() -> Result<()> {
             session_id: started.session_id,
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -6673,6 +6778,7 @@ async fn grpc_cancel_task_cancels_pending_background_job() -> Result<()> {
             session_id: started.session_id,
             prompt_text: "background:echo do-not-run".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -6714,6 +6820,7 @@ async fn grpc_watch_task_events_streams_incremental_task_deltas() -> Result<()> 
             session_id: started.session_id,
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -6765,6 +6872,7 @@ async fn grpc_disconnect_then_reconnect_recovers_task_and_background_progress() 
             session_id: started.session_id,
             prompt_text: "background:echo hello world".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
@@ -6850,6 +6958,7 @@ async fn grpc_session_diagnostics_reports_latest_experience_extraction_status() 
             session_id: started.session_id.clone(),
             prompt_text: "hello learning diagnostics".to_owned(),
             skill_names: Vec::new(),
+            turn_id: String::new(),
         })
         .await?;
 
@@ -6951,6 +7060,7 @@ async fn grpc_session_diagnostics_surfaces_profile_context_state() -> Result<()>
                 session_id: started.session_id.clone(),
                 prompt_text: prompt_text.to_owned(),
                 skill_names: vec![],
+                turn_id: String::new(),
             })
             .await?;
     }
@@ -6987,6 +7097,7 @@ async fn grpc_learning_intent_control_lists_reviews_and_routes() -> Result<()> {
             session_id: started.session_id.clone(),
             prompt_text: "\nLEARNING_INTENT: kind=PROFILE_FACT_UPDATE; confidence=88; risk=LOW; dedupe=profile:preference.output.concise_plans; content=Prefer concise implementation plans.".to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?;
 
@@ -7871,6 +7982,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
             session_id,
             prompt_text: prompt_text.to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?;
     Ok(())
@@ -7887,6 +7999,7 @@ async fn submit_prompt_and_return_task(
             session_id,
             prompt_text: prompt_text.to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();

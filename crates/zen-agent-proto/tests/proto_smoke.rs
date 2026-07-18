@@ -1471,6 +1471,7 @@ fn proto_exposes_direct_prompt_skill_injection_contract() {
         session_id: "session-1".to_owned(),
         prompt_text: "summarize".to_owned(),
         skill_names: vec!["skill.safe-execution".to_owned()],
+        turn_id: String::new(),
     };
     let reply = SubmitPromptReply {
         applied_skills: vec!["skill.safe-execution".to_owned()],
@@ -1482,6 +1483,25 @@ fn proto_exposes_direct_prompt_skill_injection_contract() {
         reply.applied_skills,
         vec!["skill.safe-execution".to_owned()]
     );
+}
+
+#[test]
+fn submit_prompt_turn_correlation_uses_frozen_additive_fields() {
+    let submit = SubmitPromptRequest {
+        session_id: "session-1".to_owned(),
+        prompt_text: "hello".to_owned(),
+        skill_names: Vec::new(),
+        turn_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+    };
+    let reply = SubmitPromptReply {
+        turn_id: submit.turn_id.clone(),
+        ..Default::default()
+    };
+    let schema = include_str!("../proto/zen_agent/control_plane.proto");
+
+    assert_eq!(reply.turn_id, submit.turn_id);
+    assert!(schema.contains("string turn_id = 4;"));
+    assert!(schema.contains("string turn_id = 14;"));
 }
 
 #[test]
