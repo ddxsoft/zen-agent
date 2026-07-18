@@ -186,6 +186,15 @@ fn map_resource_client_error(error: ClientError) -> BridgeError {
             BridgeError::new(BridgeErrorKind::SessionNotFound, "acp.session.not_found")
         }
         ClientError::RpcFailed { code, .. }
+            if code.to_ascii_lowercase().contains("unavailable")
+                || code.to_ascii_lowercase().contains("deadline exceeded") =>
+        {
+            BridgeError::new(
+                BridgeErrorKind::ServiceUnavailable,
+                "zen.service.unavailable",
+            )
+        }
+        ClientError::RpcFailed { code, .. }
             if code.to_ascii_lowercase().contains("invalid argument") =>
         {
             BridgeError::new(
@@ -213,6 +222,15 @@ fn map_turn_client_error(error: ClientError) -> BridgeError {
             BridgeErrorKind::ServiceUnavailable,
             "zen.service.unavailable",
         ),
+        ClientError::RpcFailed { code, .. }
+            if code.to_ascii_lowercase().contains("unavailable")
+                || code.to_ascii_lowercase().contains("deadline exceeded") =>
+        {
+            BridgeError::new(
+                BridgeErrorKind::ServiceUnavailable,
+                "zen.service.unavailable",
+            )
+        }
         ClientError::RpcFailed { code, .. }
             if code.to_ascii_lowercase().contains("invalid argument") =>
         {

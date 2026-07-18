@@ -1,6 +1,6 @@
 use agent_client_protocol::schema::v1::{PromptRequest, PromptResponse, StopReason};
 use async_trait::async_trait;
-use tokio::time::timeout;
+use tokio::time::{timeout, timeout_at, Instant};
 use uuid::Uuid;
 use zen_agent_client::RuntimeEventSnapshot;
 
@@ -140,14 +140,18 @@ async fn run_started_turn(
     }
 
     let mut sequence = SequenceTracker::new(turn_start_cursor);
+    let mut pending_approval = None;
     for event in prebuffer.drain().collect::<Vec<_>>() {
         if let Some(response) = process_event(
             acp_session_id,
             turn_id,
             event,
             registry,
+            turns,
             updates,
+            config,
             &mut sequence,
+            &mut pending_approval,
         )
         .await?
         {
@@ -155,14 +159,26 @@ async fn run_started_turn(
         }
     }
     loop {
-        for event in watcher.next_batch().await? {
+        let events = if let Some(approval) = &pending_approval {
+            timeout_at(approval.confirm_deadline, watcher.next_batch())
+                .await
+                .map_err(|_| {
+                    BridgeError::new(BridgeErrorKind::Internal, "acp.approval.deny_unconfirmed")
+                })??
+        } else {
+            watcher.next_batch().await?
+        };
+        for event in events {
             if let Some(response) = process_event(
                 acp_session_id,
                 turn_id,
                 event,
                 registry,
+                turns,
                 updates,
+                config,
                 &mut sequence,
+                &mut pending_approval,
             )
             .await?
             {
@@ -177,8 +193,11 @@ async fn process_event(
     turn_id: &str,
     event: RuntimeEventSnapshot,
     registry: &AcpSessionRegistry,
+    turns: &dyn ZenTurnPort,
     updates: &dyn AcpUpdatePort,
+    config: TurnRuntimeConfig,
     sequence: &mut SequenceTracker,
+    pending_approval: &mut Option<PendingApproval>,
 ) -> Result<Option<PromptResponse>, BridgeError> {
     match sequence.observe(event.sequence_no)? {
         SequenceDecision::Duplicate => return Ok(None),
@@ -219,9 +238,112 @@ async fn process_event(
             }
             Ok(Some(PromptResponse::new(StopReason::EndTurn)))
         }
-        MappedZenEvent::ApprovalRequired { .. } | MappedZenEvent::ApprovalDenied { .. } => Err(
-            BridgeError::new(BridgeErrorKind::Internal, "acp.approval.unsupported"),
-        ),
+        MappedZenEvent::ApprovalRequired {
+            approval_request_id,
+            turn_id: event_turn_id,
+            tool_call_id,
+            ..
+        } => {
+            let current = registry
+                .get_by_acp(acp_session_id)
+                .await
+                .and_then(|state| state.in_flight)
+                .map(|turn| turn.state)
+                .ok_or_else(state_conflict)?;
+            if !matches!(
+                current,
+                TurnState::Streaming | TurnState::CancellingUnsupported
+            ) || !registry
+                .transition_turn(acp_session_id, current, TurnState::DenyingApproval)
+                .await?
+            {
+                return Err(state_conflict());
+            }
+            let reply = deny_with_retry(turns, &approval_request_id, config).await?;
+            if reply.approval_request_id != approval_request_id
+                || !reply.approval_state.eq_ignore_ascii_case("denied")
+            {
+                return Err(BridgeError::new(
+                    BridgeErrorKind::Internal,
+                    "acp.approval.deny_unconfirmed",
+                ));
+            }
+            *pending_approval = Some(PendingApproval {
+                approval_request_id,
+                turn_id: event_turn_id,
+                tool_call_id,
+                confirm_deadline: Instant::now() + config.approval_confirm_timeout,
+            });
+            Ok(None)
+        }
+        MappedZenEvent::ApprovalDenied {
+            approval_request_id,
+            turn_id: event_turn_id,
+            tool_call_id,
+            ..
+        } => {
+            let approval = pending_approval.as_ref().ok_or_else(|| {
+                BridgeError::new(BridgeErrorKind::Internal, "acp.approval.deny_unconfirmed")
+            })?;
+            if approval.approval_request_id != approval_request_id
+                || approval.turn_id != event_turn_id
+                || approval.tool_call_id != tool_call_id
+            {
+                return Err(BridgeError::new(
+                    BridgeErrorKind::Internal,
+                    "acp.approval.deny_unconfirmed",
+                ));
+            }
+            if !registry
+                .finish_turn(
+                    acp_session_id,
+                    TurnState::DenyingApproval,
+                    TurnState::Refused,
+                )
+                .await?
+            {
+                return Err(state_conflict());
+            }
+            Ok(Some(PromptResponse::new(StopReason::Refusal)))
+        }
         MappedZenEvent::Ignored { .. } => Ok(None),
     }
+}
+
+struct PendingApproval {
+    approval_request_id: String,
+    turn_id: String,
+    tool_call_id: String,
+    confirm_deadline: Instant,
+}
+
+async fn deny_with_retry(
+    turns: &dyn ZenTurnPort,
+    approval_request_id: &str,
+    config: TurnRuntimeConfig,
+) -> Result<zen_agent_client::ApprovalResponseSnapshot, BridgeError> {
+    for attempt in 0..2 {
+        let result = timeout(
+            config.approval_rpc_timeout,
+            turns.deny_approval(approval_request_id),
+        )
+        .await
+        .map_err(|_| {
+            BridgeError::new(
+                BridgeErrorKind::ServiceUnavailable,
+                "zen.service.unavailable",
+            )
+        })
+        .and_then(|result| result);
+        match result {
+            Ok(reply) => return Ok(reply),
+            Err(error) if attempt == 0 && error.is_retryable_service_unavailable() => {}
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("bounded approval loop returns on the second attempt")
+}
+
+fn state_conflict() -> BridgeError {
+    BridgeError::new(BridgeErrorKind::SessionConflict, "acp.turn.state_conflict")
 }

@@ -34,6 +34,10 @@ impl BridgeError {
         self.public_code
     }
 
+    pub const fn is_retryable_service_unavailable(&self) -> bool {
+        matches!(self.kind, BridgeErrorKind::ServiceUnavailable)
+    }
+
     pub fn into_rpc_error(self) -> Error {
         let mut error = match self.kind {
             BridgeErrorKind::InvalidParams
