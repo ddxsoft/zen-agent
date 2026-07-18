@@ -1,0 +1,125 @@
+use zen_agent_acp::{
+    map::events::{map_zen_event, EventIgnoreReason, MappedZenEvent},
+    turn::{PreCorrelationBuffer, SequenceDecision, SequenceTracker},
+};
+use zen_agent_client::RuntimeEventSnapshot;
+
+fn event(sequence: u64, event_type: &str, payload: &str) -> RuntimeEventSnapshot {
+    RuntimeEventSnapshot {
+        session_id: "zen-1".into(),
+        sequence_no: sequence,
+        event_type: event_type.into(),
+        payload_json: payload.into(),
+        recorded_at: String::new(),
+        requested_after_sequence_no: 0,
+        latest_sequence_no: sequence,
+        replay_kind: String::new(),
+        stream_terminal: false,
+    }
+}
+
+#[test]
+fn map_matching_delta_completion_and_denied_approval() {
+    assert_eq!(
+        map_zen_event(
+            &event(
+                8,
+                "AssistantDelta",
+                r#"{"turn_id":"turn-1","delta_text":"hello"}"#
+            ),
+            "turn-1",
+        )
+        .unwrap(),
+        MappedZenEvent::AgentText {
+            sequence: 8,
+            text: "hello".into()
+        }
+    );
+    assert_eq!(
+        map_zen_event(
+            &event(9, "AssistantTurnCompleted", r#"{"turn_id":"turn-1"}"#),
+            "turn-1",
+        )
+        .unwrap(),
+        MappedZenEvent::Completed { sequence: 9 }
+    );
+    assert_eq!(
+        map_zen_event(
+            &event(
+                10,
+                "ApprovalResolved",
+                r#"{"turn_id":"turn-1","approval_request_id":"approval-1","tool_call_id":"tool-1","decision":"DENIED"}"#,
+            ),
+            "turn-1",
+        )
+        .unwrap(),
+        MappedZenEvent::ApprovalDenied {
+            sequence: 10,
+            approval_request_id: "approval-1".into(),
+            turn_id: "turn-1".into(),
+            tool_call_id: "tool-1".into(),
+        }
+    );
+}
+
+#[test]
+fn map_wrong_turn_isolated_but_missing_turn_and_malformed_fail_closed() {
+    let wrong = map_zen_event(
+        &event(
+            8,
+            "AssistantDelta",
+            r#"{"turn_id":"other","delta_text":"secret"}"#,
+        ),
+        "turn-1",
+    )
+    .unwrap();
+    assert_eq!(
+        wrong,
+        MappedZenEvent::Ignored {
+            sequence: 8,
+            reason: EventIgnoreReason::WrongTurn,
+        }
+    );
+
+    for bad in [
+        event(9, "AssistantDelta", r#"{"delta_text":"secret"}"#),
+        event(9, "ApprovalRequired", r#"{"turn_id":"turn-1"}"#),
+        event(9, "AssistantTurnCompleted", "not-json-secret"),
+    ] {
+        let error = map_zen_event(&bad, "turn-1").unwrap_err();
+        assert_eq!(error.public_code(), "acp.event.invalid");
+        assert!(!error.to_string().contains("secret"));
+    }
+}
+
+#[test]
+fn sequence_accepts_contiguous_dedupes_and_rejects_gap() {
+    let mut tracker = SequenceTracker::new(7);
+    assert_eq!(tracker.observe(8).unwrap(), SequenceDecision::Accept);
+    assert_eq!(tracker.observe(8).unwrap(), SequenceDecision::Duplicate);
+    assert_eq!(tracker.observe(0).unwrap(), SequenceDecision::LegacyAccept);
+    assert_eq!(tracker.observe(9).unwrap(), SequenceDecision::Accept);
+    assert!(tracker.observe(11).is_err());
+    assert_eq!(tracker.last_sequence(), 9);
+}
+
+#[test]
+fn prebuffer_is_fifo_and_enforces_both_bounds() {
+    let first = event(8, "Other", "a");
+    let second = event(9, "Other", "bb");
+    let one_size = PreCorrelationBuffer::event_size(&first);
+    let two_size = PreCorrelationBuffer::event_size(&second);
+    let mut buffer = PreCorrelationBuffer::new(2, one_size + two_size);
+    buffer.push(first.clone()).unwrap();
+    buffer.push(second.clone()).unwrap();
+    assert_eq!(buffer.drain().collect::<Vec<_>>(), vec![first, second]);
+
+    let mut count_limited = PreCorrelationBuffer::new(1, usize::MAX);
+    count_limited.push(event(1, "Other", "a")).unwrap();
+    assert!(count_limited.push(event(2, "Other", "b")).is_err());
+
+    let item = event(1, "Other", "abc");
+    let mut byte_limited =
+        PreCorrelationBuffer::new(2, PreCorrelationBuffer::event_size(&item) - 1);
+    assert!(byte_limited.push(item).is_err());
+}
