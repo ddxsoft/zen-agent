@@ -432,7 +432,10 @@ pub fn recurrence_upcoming_for_test(
 ) -> anyhow::Result<Vec<RecurrenceOccurrence>> {
     scheduler::recurrence::RecurrenceCalculator.upcoming(recurrence, timezone, after, limit)
 }
-pub use task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
+pub use task::api::{
+    ApprovalExpirySweepResult, ApprovalResponseResult, ExpirePendingApprovalsInput,
+    RespondApprovalOptions, SchedulerTickResult,
+};
 pub use task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, DelegatedTaskPlanSnapshot,
     ExecutableSourceDiagnosticsSnapshot, RememberedApprovalDecisionSnapshot,

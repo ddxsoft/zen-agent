@@ -12,7 +12,10 @@ use zen_agent_ports::{TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStore
 use crate::{
     app::core_types::{ApprovalResponseResolution, ApprovalResponseResolutionInput},
     task::{
-        api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult},
+        api::{
+            ApprovalExpirySweepResult, ApprovalResponseResult, ExpirePendingApprovalsInput,
+            RespondApprovalOptions, SchedulerTickResult,
+        },
         graph_service::TaskGraphService,
         snapshot::{
             ApprovalRequestSnapshot, BackgroundJobSnapshot, DelegatedTaskPlanSnapshot,
@@ -147,6 +150,16 @@ pub(crate) trait TaskAppRuntimePort: Sync {
         &self,
         resolution: ApprovalResponseResolution,
     ) -> Result<zen_agent_domain::TaskRecord>;
+
+    async fn expire_pending_approvals(
+        &self,
+        input: ExpirePendingApprovalsInput,
+    ) -> Result<ApprovalExpirySweepResult>;
+
+    async fn reconcile_fail_closed_approvals(
+        &self,
+        input: ExpirePendingApprovalsInput,
+    ) -> Result<ApprovalExpirySweepResult>;
 }
 
 #[async_trait]
@@ -500,6 +513,20 @@ where
         }
 
         Ok(approval_response_result(&resolution, &task))
+    }
+
+    pub async fn expire_pending_approvals(
+        &self,
+        input: ExpirePendingApprovalsInput,
+    ) -> Result<ApprovalExpirySweepResult> {
+        self.runtime.expire_pending_approvals(input).await
+    }
+
+    pub async fn reconcile_fail_closed_approvals(
+        &self,
+        input: ExpirePendingApprovalsInput,
+    ) -> Result<ApprovalExpirySweepResult> {
+        self.runtime.reconcile_fail_closed_approvals(input).await
     }
 }
 

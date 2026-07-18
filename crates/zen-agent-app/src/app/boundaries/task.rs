@@ -233,6 +233,20 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         RuntimeArchitecture::complete_resolved_approval_without_tool_continuation(self, resolution)
             .await
     }
+
+    async fn expire_pending_approvals(
+        &self,
+        input: crate::task::api::ExpirePendingApprovalsInput,
+    ) -> anyhow::Result<crate::task::api::ApprovalExpirySweepResult> {
+        RuntimeArchitecture::expire_pending_approvals(self, input).await
+    }
+
+    async fn reconcile_fail_closed_approvals(
+        &self,
+        input: crate::task::api::ExpirePendingApprovalsInput,
+    ) -> anyhow::Result<crate::task::api::ApprovalExpirySweepResult> {
+        RuntimeArchitecture::reconcile_fail_closed_approvals(self, input).await
+    }
 }
 
 #[async_trait]
@@ -310,7 +324,7 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
                 next_sequence_no,
                 prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
                 initial_completion: None,
-                approval_source: zen_agent_domain::ApprovalSource::ExistingClient,
+                approval_source: replay.approval_source,
             },
             task_events,
         )

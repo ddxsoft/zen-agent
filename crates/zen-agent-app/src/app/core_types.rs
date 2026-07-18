@@ -425,6 +425,8 @@ pub(crate) struct ApprovalResponseResolutionInput {
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovalResponseResolution {
     pub approval_request_id: String,
+    pub tool_call_id: String,
+    pub approval_source: zen_agent_domain::ApprovalSource,
     pub approval_state: String,
     pub task: TaskRecord,
     pub session_id: zen_agent_domain::SessionId,

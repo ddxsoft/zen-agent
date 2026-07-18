@@ -25,10 +25,11 @@ use zen_agent_domain::{
     ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, BackgroundJobClaimRequest, BackgroundJobCompletionRequest,
-    BackgroundJobFailureRequest, BackgroundJobLeaseRenewRequest, BackgroundJobRecoveryRequest,
-    BackgroundJobStorePort, ClaimedBackgroundJob, LearningIntentStorePort,
-    MemoryDepositionStorePort, MemoryStorePort, TaskEventStorePort, TaskStorePort,
+    ApprovalRequestStorePort, ApprovalResolutionAttempt, BackgroundJobClaimRequest,
+    BackgroundJobCompletionRequest, BackgroundJobFailureRequest, BackgroundJobLeaseRenewRequest,
+    BackgroundJobRecoveryRequest, BackgroundJobStorePort, ClaimedBackgroundJob,
+    LearningIntentStorePort, MemoryDepositionStorePort, MemoryStorePort, TaskEventStorePort,
+    TaskStorePort,
 };
 
 use crate::{
@@ -63,7 +64,7 @@ use crate::{
     session::api::SubmitPromptResult,
     shared::time::format_rfc3339,
     task::{
-        api::SchedulerTickResult,
+        api::{ApprovalExpirySweepResult, ExpirePendingApprovalsInput, SchedulerTickResult},
         diagnostics::build_latest_stuck_reason,
         snapshot::{
             build_task_snapshot, ApprovalRequestSnapshot, BackgroundJobSnapshot,
@@ -95,6 +96,13 @@ pub(crate) struct TaskServiceDeps {
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub workspace_root: std::path::PathBuf,
     pub local_approval_profile_id: String,
+}
+
+fn validate_approval_expiry_limit(limit: usize) -> Result<()> {
+    if !(1..=100).contains(&limit) {
+        return Err(anyhow!("approval.expiry.limit.invalid"));
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -266,7 +274,7 @@ impl TaskService {
         input: ApprovalResponseResolutionInput,
     ) -> Result<ApprovalResponseResolution> {
         let approval_request_id = ApprovalRequestId(Uuid::parse_str(&input.approval_request_id)?);
-        let Some(mut approval) = self
+        let Some(approval) = self
             .deps
             .approvals
             .get_approval_request(&approval_request_id)
@@ -320,6 +328,8 @@ impl TaskService {
                 }
                 return Ok(ApprovalResponseResolution {
                     approval_request_id: approval.approval_request_id.0.to_string(),
+                    tool_call_id: approval.tool_call_id,
+                    approval_source: approval.source,
                     approval_state: approval.approval_state.as_str().to_owned(),
                     task,
                     session_id,
@@ -329,24 +339,38 @@ impl TaskService {
                     next_sequence_no,
                 });
             }
-            return Err(anyhow!("approval request already resolved"));
+            if approval.approval_state == ApprovalRequestState::Denied
+                && normalized_decision == "deny"
+            {
+                return self.approval_resolution_from_record(approval, task, next_sequence_no);
+            }
+            return Err(anyhow!("approval.request.conflict"));
         }
 
-        let now = OffsetDateTime::now_utc();
         let normalized_decision = input.decision.to_ascii_lowercase();
-        approval.approval_state = match normalized_decision.as_str() {
+        let decision = match normalized_decision.as_str() {
             "approve" => ApprovalRequestState::Approved,
             "deny" => ApprovalRequestState::Denied,
             _ => return Err(anyhow!("unsupported approval decision")),
         };
-        approval.resolution_note = Some(input.note.clone());
-        approval.updated_at = now;
-        approval.resolved_at = Some(now);
-        let approval = self
+        let now = OffsetDateTime::now_utc();
+        let (approval, newly_resolved) = match self
             .deps
             .approvals
-            .update_approval_request(approval)
-            .await?;
+            .resolve_pending_approval(&approval_request_id, decision.clone(), &input.note, now)
+            .await?
+        {
+            ApprovalResolutionAttempt::Resolved(approval) => (approval, true),
+            ApprovalResolutionAttempt::AlreadyResolved(approval)
+                if approval.approval_state == decision =>
+            {
+                (approval, false)
+            }
+            ApprovalResolutionAttempt::ExpiredPending(_)
+            | ApprovalResolutionAttempt::AlreadyResolved(_) => {
+                return Err(anyhow!("approval.request.conflict"));
+            }
+        };
 
         if approval.approval_state == ApprovalRequestState::Approved && input.remember_for_profile {
             if let Some(pattern_key) = approval.approval_pattern_key.clone() {
@@ -364,22 +388,15 @@ impl TaskService {
             }
         }
 
-        self.deps
-            .journal
-            .append(
-                &session_id,
+        if newly_resolved {
+            self.append_approval_resolved_event(
+                &approval,
+                &task,
                 &mut next_sequence_no,
-                RuntimeEventKind::ApprovalResolved,
-                serde_json::to_string(&ApprovalResolvedPayload {
-                    approval_request_id: approval.approval_request_id.0.to_string(),
-                    task_id: task.task_id.0.to_string(),
-                    turn_id: task.turn_id.clone(),
-                    tool_call_id: approval.tool_call_id.clone(),
-                    decision: approval.approval_state.as_str().to_owned(),
-                    note: input.note.clone(),
-                })?,
+                input.note.clone(),
             )
             .await?;
+        }
 
         let policy_tool_action = parse_policy_tool_approval_action(&approval.requested_action)?
             .map(|action| ApprovalPolicyToolAction {
@@ -394,6 +411,8 @@ impl TaskService {
 
         Ok(ApprovalResponseResolution {
             approval_request_id: approval.approval_request_id.0.to_string(),
+            tool_call_id: approval.tool_call_id,
+            approval_source: approval.source,
             approval_state: approval.approval_state.as_str().to_owned(),
             task,
             session_id,
@@ -402,6 +421,168 @@ impl TaskService {
             policy_tool_action,
             next_sequence_no,
         })
+    }
+
+    fn approval_resolution_from_record(
+        &self,
+        approval: ApprovalRequestRecord,
+        task: TaskRecord,
+        next_sequence_no: i64,
+    ) -> Result<ApprovalResponseResolution> {
+        let policy_tool_action = parse_policy_tool_approval_action(&approval.requested_action)?
+            .map(|action| ApprovalPolicyToolAction {
+                tool_name: action.tool_name,
+                input_json: action.input_json,
+                estimated_tool_units: action.estimated_tool_units,
+                sandbox_profile_name: action.sandbox_profile_name,
+                completion_mode: action.completion_mode,
+                provider_tool_call_id: action.provider_tool_call_id,
+                mcp_approval_binding_digest: action.mcp_approval_binding_digest,
+            });
+        Ok(ApprovalResponseResolution {
+            approval_request_id: approval.approval_request_id.0.to_string(),
+            tool_call_id: approval.tool_call_id,
+            approval_source: approval.source,
+            approval_state: approval.approval_state.as_str().to_owned(),
+            session_id: approval.session_id,
+            requested_action: approval.requested_action,
+            resolution_note: approval.resolution_note.unwrap_or_default(),
+            policy_tool_action,
+            next_sequence_no,
+            task,
+        })
+    }
+
+    async fn append_approval_resolved_event(
+        &self,
+        approval: &ApprovalRequestRecord,
+        task: &TaskRecord,
+        next_sequence_no: &mut i64,
+        note: String,
+    ) -> Result<()> {
+        self.deps
+            .journal
+            .append(
+                &approval.session_id,
+                next_sequence_no,
+                RuntimeEventKind::ApprovalResolved,
+                serde_json::to_string(&ApprovalResolvedPayload {
+                    approval_request_id: approval.approval_request_id.0.to_string(),
+                    task_id: task.task_id.0.to_string(),
+                    turn_id: task.turn_id.clone(),
+                    tool_call_id: approval.tool_call_id.clone(),
+                    decision: approval.approval_state.as_str().to_owned(),
+                    note,
+                })?,
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn expire_pending_approvals(
+        &self,
+        input: ExpirePendingApprovalsInput,
+    ) -> Result<ApprovalExpirySweepResult> {
+        validate_approval_expiry_limit(input.limit)?;
+        let due = self
+            .deps
+            .approvals
+            .list_expired_pending_approvals(input.now, input.limit)
+            .await?;
+        let mut result = ApprovalExpirySweepResult::default();
+        for approval in due {
+            match self
+                .deps
+                .approvals
+                .resolve_pending_approval(
+                    &approval.approval_request_id,
+                    ApprovalRequestState::Denied,
+                    "approval_expired_fail_closed",
+                    input.now,
+                )
+                .await
+            {
+                Ok(ApprovalResolutionAttempt::Resolved(denied)) => {
+                    result.expired_count += 1;
+                    match self.finalize_fail_closed_denial(denied).await {
+                        Ok(true) => result.completed_count += 1,
+                        Ok(false) => {}
+                        Err(_) => result.failed_count += 1,
+                    }
+                }
+                Ok(ApprovalResolutionAttempt::AlreadyResolved(denied))
+                    if denied.approval_state == ApprovalRequestState::Denied =>
+                {
+                    match self.finalize_fail_closed_denial(denied).await {
+                        Ok(true) => result.completed_count += 1,
+                        Ok(false) => {}
+                        Err(_) => result.failed_count += 1,
+                    }
+                }
+                Ok(ApprovalResolutionAttempt::ExpiredPending(_))
+                | Ok(ApprovalResolutionAttempt::AlreadyResolved(_)) => {}
+                Err(_) => result.failed_count += 1,
+            }
+        }
+        Ok(result)
+    }
+
+    pub(crate) async fn reconcile_fail_closed_approvals(
+        &self,
+        input: ExpirePendingApprovalsInput,
+    ) -> Result<ApprovalExpirySweepResult> {
+        validate_approval_expiry_limit(input.limit)?;
+        let mut result = self.expire_pending_approvals(input).await?;
+        let denied = self
+            .deps
+            .approvals
+            .list_fail_closed_denied_approvals_needing_completion(input.limit)
+            .await?;
+        for approval in denied {
+            match self.finalize_fail_closed_denial(approval).await {
+                Ok(true) => result.completed_count += 1,
+                Ok(false) => {}
+                Err(_) => result.failed_count += 1,
+            }
+        }
+        Ok(result)
+    }
+
+    async fn finalize_fail_closed_denial(&self, approval: ApprovalRequestRecord) -> Result<bool> {
+        let task = self
+            .deps
+            .tasks
+            .get_task(&approval.task_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found for fail-closed approval"))?;
+        if task.lifecycle_state != TaskLifecycleState::WaitingApproval {
+            return Ok(false);
+        }
+        let events = self.deps.journal.list(&approval.session_id).await?;
+        let already_recorded = events.iter().any(|event| {
+            event.event_kind == RuntimeEventKind::ApprovalResolved
+                && serde_json::from_str::<ApprovalResolvedPayload>(&event.payload_json)
+                    .map(|payload| {
+                        payload.approval_request_id == approval.approval_request_id.0.to_string()
+                    })
+                    .unwrap_or(false)
+        });
+        let mut next_sequence_no = events.len() as i64 + 1;
+        if !already_recorded {
+            self.append_approval_resolved_event(
+                &approval,
+                &task,
+                &mut next_sequence_no,
+                approval
+                    .resolution_note
+                    .clone()
+                    .unwrap_or_else(|| "approval_expired_fail_closed".to_owned()),
+            )
+            .await?;
+        }
+        let resolution = self.approval_resolution_from_record(approval, task, next_sequence_no)?;
+        self.complete_approval_denied(resolution).await?;
+        Ok(true)
     }
 
     pub(crate) async fn complete_resolved_approval_without_tool_continuation(
@@ -512,6 +693,14 @@ impl TaskService {
         &self,
         resolution: ApprovalResponseResolution,
     ) -> Result<TaskRecord> {
+        if matches!(
+            resolution.task.lifecycle_state,
+            TaskLifecycleState::Canceled
+                | TaskLifecycleState::Completed
+                | TaskLifecycleState::Failed
+        ) {
+            return Ok(resolution.task);
+        }
         let mut next_sequence_no = resolution.next_sequence_no;
         if let Some(action) = resolution.policy_tool_action {
             self.deps
@@ -521,7 +710,7 @@ impl TaskService {
                     &mut next_sequence_no,
                     RuntimeEventKind::ToolCallCompleted,
                     serde_json::to_string(&ToolCallCompletedPayload {
-                        tool_call_id: format!("denied-{}", resolution.approval_request_id),
+                        tool_call_id: resolution.tool_call_id.clone(),
                         task_id: resolution.task.task_id.0.to_string(),
                         tool_name: action.tool_name,
                         outcome: ToolRuntimeOutcome::Denied.as_str().to_owned(),
@@ -544,7 +733,7 @@ impl TaskService {
                 RuntimeEventKind::AssistantTurnCompleted,
                 serde_json::to_string(&AssistantTurnCompletedPayload {
                     task_id: resolution.task.task_id.0.to_string(),
-                    turn_id: String::new(),
+                    turn_id: resolution.task.turn_id.clone(),
                     assistant_text: format!(
                         "stub-approval-denied: {}",
                         resolution.requested_action

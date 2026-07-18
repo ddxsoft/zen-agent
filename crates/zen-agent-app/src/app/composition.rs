@@ -3585,6 +3585,23 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn expire_pending_approvals(
+        &self,
+        input: crate::task::api::ExpirePendingApprovalsInput,
+    ) -> anyhow::Result<crate::task::api::ApprovalExpirySweepResult> {
+        self.services.task.expire_pending_approvals(input).await
+    }
+
+    pub(crate) async fn reconcile_fail_closed_approvals(
+        &self,
+        input: crate::task::api::ExpirePendingApprovalsInput,
+    ) -> anyhow::Result<crate::task::api::ApprovalExpirySweepResult> {
+        self.services
+            .task
+            .reconcile_fail_closed_approvals(input)
+            .await
+    }
+
     pub(crate) async fn prepare_approved_tool_continuation(
         &self,
         resolution: crate::app::core_types::ApprovalResponseResolution,

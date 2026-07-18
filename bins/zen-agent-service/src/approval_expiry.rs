@@ -1,0 +1,136 @@
+use anyhow::Result;
+use std::time::Duration;
+use time::OffsetDateTime;
+use tokio::{sync::watch, task::JoinHandle};
+use zen_agent_app::{ApprovalExpirySweepResult, ExpirePendingApprovalsInput, ZenAgentApp};
+
+pub const APPROVAL_EXPIRY_INTERVAL: Duration = Duration::from_secs(5);
+pub const APPROVAL_EXPIRY_BATCH_LIMIT: usize = 100;
+pub const APPROVAL_EXPIRY_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub struct ApprovalExpirySupervisor {
+    stop_tx: watch::Sender<bool>,
+    task: JoinHandle<()>,
+}
+
+impl ApprovalExpirySupervisor {
+    pub async fn start(app: ZenAgentApp) -> Result<Self> {
+        let startup = reconcile_once(&app, OffsetDateTime::now_utc()).await?;
+        log_summary("approval.expiry.startup_reconcile", startup);
+
+        let (stop_tx, mut stop_rx) = watch::channel(false);
+        let task = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(APPROVAL_EXPIRY_INTERVAL);
+            interval.tick().await;
+            loop {
+                tokio::select! {
+                    changed = stop_rx.changed() => {
+                        if changed.is_err() || *stop_rx.borrow() {
+                            break;
+                        }
+                    }
+                    _ = interval.tick() => {
+                        match reconcile_once(&app, OffsetDateTime::now_utc()).await {
+                            Ok(summary) => log_summary("approval.expiry.tick", summary),
+                            Err(_) => tracing::warn!(reason_code = "approval.expiry.tick_failed"),
+                        }
+                    }
+                }
+            }
+        });
+        Ok(Self { stop_tx, task })
+    }
+
+    pub fn stop_signal(&self) -> watch::Sender<bool> {
+        self.stop_tx.clone()
+    }
+
+    pub async fn shutdown(self) {
+        let _ = self.stop_tx.send(true);
+        let mut task = self.task;
+        if tokio::time::timeout(APPROVAL_EXPIRY_SHUTDOWN_TIMEOUT, &mut task)
+            .await
+            .is_err()
+        {
+            task.abort();
+            tracing::warn!(reason_code = "approval.expiry.shutdown_timeout");
+        }
+    }
+}
+
+pub async fn reconcile_once(
+    app: &ZenAgentApp,
+    now: OffsetDateTime,
+) -> Result<ApprovalExpirySweepResult> {
+    app.task()
+        .reconcile_fail_closed_approvals(ExpirePendingApprovalsInput {
+            now,
+            limit: APPROVAL_EXPIRY_BATCH_LIMIT,
+        })
+        .await
+}
+
+fn log_summary(reason_code: &'static str, summary: ApprovalExpirySweepResult) {
+    if summary.expired_count + summary.completed_count + summary.failed_count > 0 {
+        tracing::info!(
+            reason_code,
+            expired_count = summary.expired_count,
+            completed_count = summary.completed_count,
+            failed_count = summary.failed_count,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+    use zen_agent_app::{RuntimeTestBuilder, SubmitPromptInput};
+    use zen_agent_domain::ApprovalRequestId;
+    use zen_agent_ports::ApprovalRequestStorePort;
+
+    #[tokio::test]
+    async fn periodic_tick_expires_due_approval_and_shutdown_joins() -> Result<()> {
+        let database_url = format!(
+            "sqlite://{}/zen-agent-approval-supervisor-{}.sqlite3",
+            std::env::temp_dir().to_string_lossy().replace('\\', "/"),
+            Uuid::new_v4()
+        );
+        let app = RuntimeTestBuilder::sqlite()
+            .with_database_url(&database_url)
+            .build_app()
+            .await?;
+        let session = app.session().start_session().await?;
+        let waiting = app
+            .session()
+            .submit_prompt_with_input(SubmitPromptInput {
+                session_id: session.session_id,
+                turn_id: Some(Uuid::new_v4().to_string()),
+                prompt_text: "approval:supervised".to_owned(),
+                skill_names: Vec::new(),
+            })
+            .await?;
+        let approval_id = ApprovalRequestId(Uuid::parse_str(
+            waiting.approval_request_id.as_deref().expect("approval"),
+        )?);
+        let supervisor = ApprovalExpirySupervisor::start(app.clone()).await?;
+
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let mut approval = store
+            .get_approval_request(&approval_id)
+            .await?
+            .expect("approval");
+        approval.expires_at = Some(OffsetDateTime::now_utc() - time::Duration::seconds(1));
+        store.update_approval_request(approval).await?;
+
+        tokio::time::sleep(APPROVAL_EXPIRY_INTERVAL + Duration::from_millis(100)).await;
+        let approval = app
+            .task()
+            .get_approval_request(approval_id.0.to_string())
+            .await?
+            .expect("approval");
+        assert_eq!(approval.approval_state, "DENIED");
+        supervisor.shutdown().await;
+        Ok(())
+    }
+}

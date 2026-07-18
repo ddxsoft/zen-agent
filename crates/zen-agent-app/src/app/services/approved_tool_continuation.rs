@@ -23,12 +23,14 @@ use crate::{
 pub(crate) struct ApprovedToolModelLoopReplayInput {
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
+    pub approval_source: zen_agent_domain::ApprovalSource,
 }
 
 pub(crate) struct ApprovedToolModelLoopReplay {
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub messages: Vec<ModelMessage>,
+    pub approval_source: zen_agent_domain::ApprovalSource,
 }
 
 pub(crate) struct ApprovedToolMemoryContext {
@@ -188,6 +190,7 @@ impl ApprovedToolContinuationService {
                 ApprovedToolModelLoopReplayInput {
                     session,
                     executing_task: outcome.task,
+                    approval_source: resolution.approval_source,
                 },
                 &mut next_sequence_no,
             )
@@ -224,6 +227,7 @@ impl ApprovedToolContinuationService {
         let ApprovedToolModelLoopReplayInput {
             session,
             executing_task,
+            approval_source,
         } = input;
         let prompt_context = runtime.load_approved_tool_prompt_context(&session).await?;
         let memory_context = runtime.load_approved_tool_memory_context(&session).await;
@@ -274,6 +278,7 @@ impl ApprovedToolContinuationService {
             session,
             executing_task,
             messages,
+            approval_source,
         })
     }
 }

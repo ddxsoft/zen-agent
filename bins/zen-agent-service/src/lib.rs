@@ -1,3 +1,4 @@
+pub mod approval_expiry;
 pub mod config;
 pub mod feishu_callback_bridge;
 pub mod grpc;

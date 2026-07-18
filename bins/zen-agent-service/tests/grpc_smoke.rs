@@ -14,17 +14,18 @@ use zen_agent_app::{
     RuntimeTestBuilder,
 };
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
-    McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId, McpOAuthGrantPolicy,
-    McpOAuthMetadata, McpOAuthMetadataInput, McpOAuthRegistration, McpOAuthRegistrationInput,
-    McpServerId, McpTransport, MemoryArchivistMode, MemoryArchivistPreset,
-    MemoryArchivistThresholds, MemoryArchivistTrigger, MemoryDepositionCandidate,
-    MemoryDepositionKind, MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState,
-    MemoryId, MemoryImportanceSignal, MemoryImportanceTag, MemoryScope, ModelMessage,
+    ApprovalRequestId, ApprovalRequestState, ChatCompletionOutcome, ChatCompletionRequest,
+    ChatCompletionResult, McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId,
+    McpOAuthGrantPolicy, McpOAuthMetadata, McpOAuthMetadataInput, McpOAuthRegistration,
+    McpOAuthRegistrationInput, McpServerId, McpTransport, MemoryArchivistMode,
+    MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
+    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
+    MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryImportanceSignal,
+    MemoryImportanceTag, MemoryScope, ModelMessage,
 };
 use zen_agent_ports::{
-    ChatModelCapabilityMetadata, ChatModelPort, McpOAuthDeviceAuthorizationStorePort,
-    McpOAuthMetadataRecord, ReductionMetricsStorePort,
+    ApprovalRequestStorePort, ChatModelCapabilityMetadata, ChatModelPort,
+    McpOAuthDeviceAuthorizationStorePort, McpOAuthMetadataRecord, ReductionMetricsStorePort,
 };
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
@@ -4341,6 +4342,117 @@ async fn grpc_submit_prompt_turn_correlation_validates_echoes_and_conflicts() ->
         .into_inner()
         .runtime_event_count;
     assert_eq!(after_rejections, before_rejections);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts() -> Result<()> {
+    let temp_root =
+        std::env::temp_dir().join(format!("zen-agent-grpc-approval-expiry-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let database_url = format!(
+        "sqlite://{}",
+        temp_root
+            .join("approval-expiry.sqlite3")
+            .to_string_lossy()
+            .replace('\\', "/")
+    );
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.database_url = database_url.clone();
+    config.scheduler.enabled = false;
+
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_service_with_resolved_config(config.clone()).await?;
+    let mut sessions = SessionControlClient::connect(endpoint).await?;
+    let started = sessions
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
+        .await?
+        .into_inner();
+    let waiting = sessions
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id,
+            prompt_text: "approval:deploy prod".to_owned(),
+            skill_names: Vec::new(),
+            turn_id: Uuid::new_v4().to_string(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+    let crash_window = sessions
+        .submit_prompt(SubmitPromptRequest {
+            session_id: waiting.session_id.clone(),
+            prompt_text: "approval:restart recovery".to_owned(),
+            skill_names: Vec::new(),
+            turn_id: Uuid::new_v4().to_string(),
+        })
+        .await?
+        .into_inner();
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+    let approval_id = ApprovalRequestId(Uuid::parse_str(&waiting.approval_request_id)?);
+    let mut approval = store
+        .get_approval_request(&approval_id)
+        .await?
+        .expect("approval");
+    approval.expires_at = Some(time::OffsetDateTime::now_utc() - time::Duration::seconds(1));
+    store.update_approval_request(approval).await?;
+    let crash_approval_id = ApprovalRequestId(Uuid::parse_str(&crash_window.approval_request_id)?);
+    store
+        .resolve_pending_approval(
+            &crash_approval_id,
+            ApprovalRequestState::Denied,
+            "approval_expired_fail_closed",
+            time::OffsetDateTime::now_utc(),
+        )
+        .await?;
+
+    let (endpoint, shutdown_tx, server_task) = spawn_service_with_resolved_config(config).await?;
+    let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
+    let task = tasks
+        .get_task(GetTaskRequest {
+            task_id: waiting.task_id,
+        })
+        .await?
+        .into_inner()
+        .task
+        .expect("task");
+    assert_eq!(task.lifecycle_state, "CANCELED");
+    assert_eq!(task.latest_approval_request_state, "DENIED");
+    let recovered = tasks
+        .get_task(GetTaskRequest {
+            task_id: crash_window.task_id,
+        })
+        .await?
+        .into_inner()
+        .task
+        .expect("crash-window task");
+    assert_eq!(recovered.lifecycle_state, "CANCELED");
+    assert_eq!(recovered.latest_approval_request_state, "DENIED");
+
+    let mut approvals = ApprovalControlClient::connect(endpoint).await?;
+    let late = approvals
+        .respond_approval(RespondApprovalRequest {
+            approval_request_id: waiting.approval_request_id,
+            decision: "approve".to_owned(),
+            note: "too late".to_owned(),
+            remember_for_profile: false,
+        })
+        .await
+        .expect_err("late approval must fail closed");
+    assert_eq!(late.code(), tonic::Code::FailedPrecondition);
 
     let _ = shutdown_tx.send(());
     server_task.await??;

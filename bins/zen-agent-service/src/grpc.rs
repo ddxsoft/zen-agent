@@ -1,3 +1,4 @@
+use crate::approval_expiry::ApprovalExpirySupervisor;
 use crate::config::{
     ResolvedChatModelConfig, ResolvedModelEntry, ResolvedProviderStatus, ResolvedServiceConfig,
 };
@@ -6236,6 +6237,8 @@ where
     let grpc =
         ControlPlaneGrpc::new_with_feishu_transport_override(&config, feishu_transport_override)
             .await?;
+    let approval_expiry = ApprovalExpirySupervisor::start(grpc.app.clone()).await?;
+    let approval_expiry_stop_for_shutdown = approval_expiry.stop_signal();
     let scheduler_runtime = SchedulerRuntimeConfig::try_from(&config.scheduler)?;
     let scheduler = SchedulerSupervisor::start(grpc.app.clone(), scheduler_runtime.clone())?;
     let scheduler_operations = SchedulerOperationsService::new(
@@ -6304,12 +6307,14 @@ where
         .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async move {
             shutdown.await;
             scheduler_stop_for_shutdown.stop();
+            let _ = approval_expiry_stop_for_shutdown.send(true);
             let _ = delivery_stop_for_shutdown.send(true);
         })
         .await;
 
     let _ = delivery_stop_tx.send(true);
     let scheduler_result = scheduler.shutdown().await;
+    approval_expiry.shutdown().await;
     if let Some(delivery_ticker_task) = delivery_ticker_task {
         let _ = delivery_ticker_task.await;
     }
@@ -8209,6 +8214,9 @@ fn map_approval_error(error: anyhow::Error) -> tonic::Status {
         "approval request not found" => tonic::Status::not_found("approval request not found"),
         "approval request already resolved" => {
             tonic::Status::failed_precondition("approval request already resolved")
+        }
+        "approval.request.conflict" => {
+            tonic::Status::failed_precondition("approval.request.conflict")
         }
         "unsupported approval decision" => {
             tonic::Status::invalid_argument("unsupported approval decision")
