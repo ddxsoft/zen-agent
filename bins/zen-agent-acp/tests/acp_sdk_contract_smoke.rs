@@ -2,7 +2,7 @@ use agent_client_protocol::{
     schema::{
         v1::{
             InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse,
-            PromptRequest, PromptResponse,
+            PromptRequest, PromptResponse, RequestId,
         },
         ProtocolVersion,
     },
@@ -42,6 +42,15 @@ fn official_v1_role_builder_stdio_and_schema_types_compile() {
     assert_type::<NewSessionResponse>();
     assert_type::<PromptRequest>();
     assert_type::<PromptResponse>();
+}
+
+#[test]
+fn official_request_ids_preserve_numeric_and_string_wire_types() {
+    assert_eq!(serde_json::to_value(RequestId::Number(7)).unwrap(), 7);
+    assert_eq!(
+        serde_json::to_value(RequestId::Str("fixture-id".into())).unwrap(),
+        "fixture-id"
+    );
 }
 
 #[test]

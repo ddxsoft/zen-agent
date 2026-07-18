@@ -1,0 +1,270 @@
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use agent_client_protocol::ByteStreams;
+use async_trait::async_trait;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
+use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+use zen_agent_acp::{
+    config::AcpBridgeConfig,
+    connection::{run_connection, AcpConnectionDeps},
+    error::BridgeError,
+    zen_client::{ValidatedResourcePath, ZenEventWatcher, ZenSessionPort, ZenTurnPort},
+};
+use zen_agent_client::{
+    ApprovalResponseSnapshot, RuntimeEventSnapshot, SessionSnapshot, SubmitPromptSnapshot,
+};
+
+const INITIALIZE: &str = include_str!("fixtures/grok_build_v0_10_4/initialize_string_id.jsonl");
+const ESCAPED_NEW: &str = include_str!("fixtures/grok_build_v0_10_4/escaped_slash_methods.jsonl");
+
+fn event(sequence_no: u64, event_type: &str, payload_json: String) -> RuntimeEventSnapshot {
+    RuntimeEventSnapshot {
+        session_id: "zen-compat".into(),
+        sequence_no,
+        event_type: event_type.into(),
+        payload_json,
+        recorded_at: String::new(),
+        requested_after_sequence_no: 1,
+        latest_sequence_no: sequence_no,
+        replay_kind: String::new(),
+        stream_terminal: false,
+    }
+}
+
+struct CompatWatcher {
+    turn_id: Arc<Mutex<Option<String>>>,
+    batch: usize,
+}
+
+#[async_trait]
+impl ZenEventWatcher for CompatWatcher {
+    async fn next_batch(&mut self) -> Result<Vec<RuntimeEventSnapshot>, BridgeError> {
+        let turn_id = loop {
+            if let Some(turn_id) = self.turn_id.lock().expect("turn lock").clone() {
+                break turn_id;
+            }
+            tokio::task::yield_now().await;
+        };
+        self.batch += 1;
+        match self.batch {
+            1 => Ok(vec![event(
+                2,
+                "AssistantDelta",
+                json!({"turn_id": turn_id, "delta_text": "fixture-ok"}).to_string(),
+            )]),
+            2 => Ok(vec![event(
+                3,
+                "AssistantTurnCompleted",
+                json!({"turn_id": turn_id}).to_string(),
+            )]),
+            _ => std::future::pending().await,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct CompatPorts {
+    root: PathBuf,
+    turn_id: Arc<Mutex<Option<String>>>,
+}
+
+#[async_trait]
+impl ZenSessionPort for CompatPorts {
+    async fn start_session(
+        &self,
+        working_directory: PathBuf,
+    ) -> Result<SessionSnapshot, BridgeError> {
+        Ok(SessionSnapshot {
+            session_id: "zen-compat".into(),
+            lifecycle_state: "IDLE".into(),
+            workspace_id: "default".into(),
+            runtime_event_count: 1,
+            last_event_type: "SessionStarted".into(),
+            authorization_root: self.root.clone(),
+            working_directory,
+        })
+    }
+
+    async fn validate_session_resource_path(
+        &self,
+        _: &str,
+        candidate: PathBuf,
+    ) -> Result<ValidatedResourcePath, BridgeError> {
+        Ok(ValidatedResourcePath {
+            canonical_path: candidate,
+        })
+    }
+}
+
+#[async_trait]
+impl ZenTurnPort for CompatPorts {
+    async fn establish_event_watcher(
+        &self,
+        _: &str,
+        _: u64,
+    ) -> Result<Box<dyn ZenEventWatcher>, BridgeError> {
+        Ok(Box::new(CompatWatcher {
+            turn_id: Arc::clone(&self.turn_id),
+            batch: 0,
+        }))
+    }
+
+    async fn submit_prompt_with_turn(
+        &self,
+        _: &str,
+        turn_id: &str,
+        _: String,
+    ) -> Result<SubmitPromptSnapshot, BridgeError> {
+        *self.turn_id.lock().expect("turn lock") = Some(turn_id.into());
+        Ok(SubmitPromptSnapshot {
+            session_id: "zen-compat".into(),
+            turn_id: turn_id.into(),
+            lifecycle_state: String::new(),
+            workspace_id: String::new(),
+            assistant_text: String::new(),
+            runtime_event_count: 1,
+            last_event_type: String::new(),
+            task_id: String::new(),
+            task_lifecycle_state: String::new(),
+            approval_request_id: String::new(),
+            approval_request_state: String::new(),
+            background_job_id: String::new(),
+            background_job_state: String::new(),
+            applied_skills: Vec::new(),
+        })
+    }
+
+    async fn deny_approval(&self, _: &str) -> Result<ApprovalResponseSnapshot, BridgeError> {
+        unreachable!("compatibility fixture does not request approval")
+    }
+}
+
+async fn send_raw(writer: &mut DuplexStream, line: &str) {
+    writer
+        .write_all(line.trim().as_bytes())
+        .await
+        .expect("write fixture");
+    writer.write_all(b"\n").await.expect("write newline");
+    writer.flush().await.expect("flush fixture");
+}
+
+async fn receive(reader: &mut BufReader<DuplexStream>) -> Value {
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(5), reader.read_line(&mut line))
+        .await
+        .expect("response timeout")
+        .expect("read response");
+    serde_json::from_str(line.trim_end()).expect("stdout must contain only JSON-RPC")
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn production_connection_accepts_neutral_grok_build_wire_fixtures() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = std::env::current_dir().expect("absolute cwd");
+            let ports = CompatPorts {
+                root: root.clone(),
+                turn_id: Arc::new(Mutex::new(None)),
+            };
+            let (mut input, server_reader) = tokio::io::duplex(64 * 1024);
+            let (server_writer, output) = tokio::io::duplex(64 * 1024);
+            let transport =
+                ByteStreams::new(server_writer.compat_write(), server_reader.compat());
+            let server_ports = ports.clone();
+            let server = tokio::task::spawn_local(async move {
+                run_connection(
+                    transport,
+                    AcpBridgeConfig {
+                        endpoint: "http://127.0.0.1:1".into(),
+                        prompt_timeout: Duration::from_secs(2),
+                        writer_enqueue_timeout: Duration::from_secs(1),
+                        shutdown_grace: Duration::from_secs(1),
+                        max_sessions: 1,
+                        max_in_flight_turns: 8,
+                    },
+                    AcpConnectionDeps {
+                        sessions: Arc::new(server_ports.clone()),
+                        turns: Arc::new(server_ports),
+                    },
+                )
+                .await
+                .expect("production connection")
+            });
+            let mut output = BufReader::new(output);
+
+            send_raw(&mut input, INITIALIZE).await;
+            let initialized = receive(&mut output).await;
+            assert_eq!(
+                initialized["id"],
+                "7d8949d8-31c9-4d5d-80b6-c9c29b6771ac"
+            );
+            assert_eq!(initialized["result"]["protocolVersion"], 1);
+            assert_eq!(
+                initialized["result"]["agentInfo"]["name"],
+                "zen-agent-acp"
+            );
+
+            let escaped_new = ESCAPED_NEW.replace(
+                "__CWD__",
+                &root.to_string_lossy().replace('\\', "\\\\"),
+            );
+            assert!(escaped_new.contains("session\\/new"));
+            send_raw(&mut input, &escaped_new).await;
+            let created = receive(&mut output).await;
+            assert_eq!(created["id"], 1);
+            let session_id = created["result"]["sessionId"]
+                .as_str()
+                .expect("session id");
+
+            send_raw(
+                &mut input,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "session/prompt",
+                    "params": {
+                        "sessionId": session_id,
+                        "prompt": [{"type": "text", "text": "hello"}]
+                    }
+                })
+                .to_string(),
+            )
+            .await;
+            let mut saw_notification = false;
+            loop {
+                let message = receive(&mut output).await;
+                if message["method"] == "session/update" {
+                    saw_notification = true;
+                    continue;
+                }
+                if message["id"] == 2 {
+                    assert_eq!(message["result"]["stopReason"], "end_turn");
+                    break;
+                }
+            }
+            assert!(
+                saw_notification,
+                "notification must be allowed before final response"
+            );
+
+            send_raw(
+                &mut input,
+                r#"{"jsonrpc":"2.0","id":"4ebdf530-0b64-4b76-9be8-e77ad100c62a","method":"client/unsupported","params":{}}"#,
+            )
+            .await;
+            let unsupported = receive(&mut output).await;
+            assert_eq!(
+                unsupported["id"],
+                "4ebdf530-0b64-4b76-9be8-e77ad100c62a"
+            );
+            assert_eq!(unsupported["error"]["code"], -32601);
+
+            server.abort();
+        })
+        .await;
+}

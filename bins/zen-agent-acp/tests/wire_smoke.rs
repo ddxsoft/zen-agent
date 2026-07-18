@@ -162,10 +162,11 @@ async fn wire_handlers_share_state_and_fail_individual_requests_closed() {
 
             send(
                 &mut client_writer,
-                json!({"jsonrpc":"2.0","id":5,"method":"x.zen/unknown","params":{}}),
+                json!({"jsonrpc":"2.0","id":"wire-unknown","method":"x.zen/unknown","params":{}}),
             )
             .await;
             let unknown = receive(&mut client_reader).await;
+            assert_eq!(unknown["id"], "wire-unknown");
             assert_eq!(unknown["error"]["code"], -32601);
 
             server.abort();
