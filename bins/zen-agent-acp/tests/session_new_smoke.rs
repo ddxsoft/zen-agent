@@ -26,6 +26,7 @@ fn state(acp: &str, zen: &str) -> AcpSessionState {
         working_directory: PathBuf::from("E:/workspace/project"),
         cursor: 0,
         health: SessionHealth::Ready,
+        in_flight: None,
     }
 }
 

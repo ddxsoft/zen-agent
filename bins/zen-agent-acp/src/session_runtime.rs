@@ -3,10 +3,13 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::sync::RwLock;
 
 use crate::error::{BridgeError, BridgeErrorKind};
+use crate::turn::{InFlightTurn, TurnState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionHealth {
     Ready,
+    Busy,
+    Quarantined { reason_code: &'static str },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +26,7 @@ pub struct AcpSessionState {
     pub working_directory: PathBuf,
     pub cursor: u64,
     pub health: SessionHealth,
+    pub in_flight: Option<InFlightTurn>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,4 +151,138 @@ impl AcpSessionRegistry {
             reason_code,
         });
     }
+
+    pub async fn begin_turn(
+        &self,
+        acp_session_id: &str,
+        turn: InFlightTurn,
+    ) -> Result<(), BridgeError> {
+        let mut state = self.state.write().await;
+        let session = state.by_acp.get_mut(acp_session_id).ok_or_else(|| {
+            BridgeError::new(BridgeErrorKind::SessionNotFound, "acp.session.not_found")
+        })?;
+        match session.health {
+            SessionHealth::Ready if session.in_flight.is_none() => {
+                session.health = SessionHealth::Busy;
+                session.in_flight = Some(turn);
+                Ok(())
+            }
+            SessionHealth::Quarantined { .. } => Err(BridgeError::new(
+                BridgeErrorKind::Quarantined,
+                "acp.session.quarantined",
+            )),
+            SessionHealth::Ready | SessionHealth::Busy => Err(BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.session.busy",
+            )),
+        }
+    }
+
+    pub async fn transition_turn(
+        &self,
+        acp_session_id: &str,
+        expected: TurnState,
+        next: TurnState,
+    ) -> Result<bool, BridgeError> {
+        let mut state = self.state.write().await;
+        let session = get_session_mut(&mut state, acp_session_id)?;
+        let Some(turn) = session.in_flight.as_mut() else {
+            return Ok(false);
+        };
+        if turn.state != expected {
+            return Ok(false);
+        }
+        turn.state = next;
+        Ok(true)
+    }
+
+    pub async fn advance_cursor(
+        &self,
+        acp_session_id: &str,
+        sequence: u64,
+    ) -> Result<bool, BridgeError> {
+        let mut state = self.state.write().await;
+        let session = get_session_mut(&mut state, acp_session_id)?;
+        if sequence <= session.cursor {
+            return Ok(false);
+        }
+        session.cursor = sequence;
+        if let Some(turn) = session.in_flight.as_mut() {
+            turn.last_sequence = Some(sequence);
+        }
+        Ok(true)
+    }
+
+    pub async fn mark_cancel_unsupported(&self, acp_session_id: &str) -> Result<bool, BridgeError> {
+        let mut state = self.state.write().await;
+        let session = get_session_mut(&mut state, acp_session_id)?;
+        let Some(turn) = session.in_flight.as_mut() else {
+            return Ok(false);
+        };
+        match turn.state {
+            TurnState::Submitting | TurnState::Streaming => {
+                turn.state = TurnState::CancellingUnsupported;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    pub async fn finish_turn(
+        &self,
+        acp_session_id: &str,
+        expected: TurnState,
+        terminal: TurnState,
+    ) -> Result<bool, BridgeError> {
+        let mut state = self.state.write().await;
+        let session = get_session_mut(&mut state, acp_session_id)?;
+        if !matches!(
+            terminal,
+            TurnState::Completed | TurnState::Refused | TurnState::Failed
+        ) {
+            return Err(BridgeError::new(
+                BridgeErrorKind::Internal,
+                "acp.turn.invalid_terminal",
+            ));
+        }
+        let Some(turn) = session.in_flight.as_ref() else {
+            return Ok(false);
+        };
+        if turn.state != expected {
+            return Ok(false);
+        }
+        session.in_flight = None;
+        session.health = match terminal {
+            TurnState::Completed | TurnState::Refused => SessionHealth::Ready,
+            TurnState::Failed => SessionHealth::Quarantined {
+                reason_code: "acp.turn.failed",
+            },
+            _ => unreachable!("validated terminal above"),
+        };
+        Ok(true)
+    }
+
+    pub async fn quarantine_session(
+        &self,
+        acp_session_id: &str,
+        reason_code: &'static str,
+    ) -> Result<(), BridgeError> {
+        let mut state = self.state.write().await;
+        let session = get_session_mut(&mut state, acp_session_id)?;
+        session.health = SessionHealth::Quarantined { reason_code };
+        if let Some(turn) = session.in_flight.as_mut() {
+            turn.state = TurnState::Failed;
+        }
+        Ok(())
+    }
+}
+
+fn get_session_mut<'a>(
+    state: &'a mut RegistryState,
+    acp_session_id: &str,
+) -> Result<&'a mut AcpSessionState, BridgeError> {
+    state
+        .by_acp
+        .get_mut(acp_session_id)
+        .ok_or_else(|| BridgeError::new(BridgeErrorKind::SessionNotFound, "acp.session.not_found"))
 }

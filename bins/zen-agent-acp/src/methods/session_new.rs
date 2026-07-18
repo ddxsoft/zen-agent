@@ -51,6 +51,7 @@ pub async fn handle_session_new(
         working_directory: snapshot.working_directory,
         cursor: 0,
         health: SessionHealth::Ready,
+        in_flight: None,
     };
     if let Err(error) = registry.insert(state).await {
         registry
