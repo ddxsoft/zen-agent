@@ -2,7 +2,8 @@ use anyhow::Result;
 use uuid::Uuid;
 use zen_agent_app::SubmitPromptInput;
 use zen_agent_domain::{
-    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
+    ApprovalRequiredPayload, ApprovalResolvedPayload, ToolCallCompletedPayload,
+    ToolCallRequestedPayload, ToolCallStartedPayload,
 };
 
 #[tokio::test]
@@ -212,5 +213,72 @@ async fn executor_failure_keeps_the_explicit_turn_and_projection() -> Result<()>
     assert_eq!(completed.tool_call_id, requested.tool_call_id);
     assert_eq!(completed.outcome, "FAILED");
     assert!(completed.output_projection_json.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn approval_denied_completion_preserves_turn_and_tool_correlation() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let session = service.session().start_session().await?;
+    let turn_id = Uuid::new_v4().to_string();
+    let waiting = service
+        .session()
+        .submit_prompt_with_input(SubmitPromptInput {
+            session_id: session.session_id.clone(),
+            turn_id: Some(turn_id.clone()),
+            prompt_text: r#"tool:native.shell.run {"command":"echo hello"}"#.to_owned(),
+            skill_names: Vec::new(),
+        })
+        .await?;
+
+    service
+        .task()
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "deny".to_owned(),
+            "not safe".to_owned(),
+        )
+        .await?;
+    let events = service
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+    let required: ApprovalRequiredPayload = serde_json::from_str(
+        &events
+            .iter()
+            .find(|event| event.event_kind == "ApprovalRequired")
+            .expect("required")
+            .payload_json,
+    )?;
+    let resolved: ApprovalResolvedPayload = serde_json::from_str(
+        &events
+            .iter()
+            .find(|event| event.event_kind == "ApprovalResolved")
+            .expect("resolved")
+            .payload_json,
+    )?;
+    let completed: ToolCallCompletedPayload = serde_json::from_str(
+        &events
+            .iter()
+            .find(|event| {
+                event.event_kind == "ToolCallCompleted" && event.payload_json.contains("DENIED")
+            })
+            .expect("completed")
+            .payload_json,
+    )?;
+
+    assert_eq!(required.turn_id, turn_id);
+    assert_eq!(resolved.turn_id, required.turn_id);
+    assert_eq!(completed.turn_id, required.turn_id);
+    assert_eq!(resolved.tool_call_id, required.tool_call_id);
+    assert_eq!(completed.tool_call_id, required.tool_call_id);
+    assert_eq!(completed.outcome, "DENIED");
+    let projection = completed
+        .output_projection_json
+        .expect("display projection");
+    assert!(!projection.is_empty());
+    assert!(projection.len() <= 16 * 1024);
     Ok(())
 }

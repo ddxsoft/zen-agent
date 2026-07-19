@@ -79,7 +79,7 @@ use crate::{
             build_background_job_snapshot, execute_deterministic_background_job,
             persist_background_job_administrative_change,
         },
-        workflow::tool_calls::tool_runtime_contract_output_json,
+        workflow::tool_calls::{tool_event_output_projection, tool_runtime_contract_output_json},
     },
 };
 
@@ -703,6 +703,14 @@ impl TaskService {
         }
         let mut next_sequence_no = resolution.next_sequence_no;
         if let Some(action) = resolution.policy_tool_action {
+            let output_json = tool_runtime_contract_output_json(
+                ToolRuntimeContractKind::ApprovalDenied,
+                "approval denied",
+                "approval denied; tool not executed",
+                resolution.resolution_note.clone(),
+                true,
+            );
+            let output_projection_json = Some(tool_event_output_projection(&output_json));
             self.deps
                 .journal
                 .append(
@@ -712,17 +720,11 @@ impl TaskService {
                     serde_json::to_string(&ToolCallCompletedPayload {
                         tool_call_id: resolution.tool_call_id.clone(),
                         task_id: resolution.task.task_id.0.to_string(),
-                        turn_id: String::new(),
+                        turn_id: resolution.task.turn_id.clone(),
                         tool_name: action.tool_name,
                         outcome: ToolRuntimeOutcome::Denied.as_str().to_owned(),
-                        output_json: tool_runtime_contract_output_json(
-                            ToolRuntimeContractKind::ApprovalDenied,
-                            "approval denied",
-                            "approval denied; tool not executed",
-                            resolution.resolution_note.clone(),
-                            true,
-                        ),
-                        output_projection_json: None,
+                        output_json,
+                        output_projection_json,
                     })?,
                 )
                 .await?;

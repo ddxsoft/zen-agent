@@ -235,6 +235,14 @@ async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome()
     assert_eq!(output["assistant_visible"], true);
     assert_eq!(output["tool_visible"], true);
     assert_eq!(output["transcript_visible"], true);
+    assert!(!payload["turn_id"].as_str().unwrap_or_default().is_empty());
+    assert!(
+        payload["output_projection_json"]
+            .as_str()
+            .map(str::len)
+            .unwrap_or_default()
+            <= 16 * 1024
+    );
     Ok(())
 }
 
