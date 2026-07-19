@@ -271,9 +271,10 @@ async fn native_shell_approval_contains_safety_context() -> Result<()> {
 
     assert_eq!(safety.command.as_deref(), Some("cargo test -q"));
     assert_eq!(safety.sandbox_profile_name, "WORKSPACE_SHELL");
+    let canonical_workspace = std::fs::canonicalize(&workspace)?;
     assert_eq!(
-        safety.workspace_root.as_deref(),
-        Some(workspace.to_string_lossy().as_ref())
+        safety.workspace_root.as_deref().map(std::path::Path::new),
+        Some(canonical_workspace.as_path())
     );
     assert!(safety.risk_reason.contains("shell"));
     assert!(safety.pattern_key.contains("native.shell.run"));
