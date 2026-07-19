@@ -245,7 +245,7 @@ pub use runtime_event::{
     SandboxProfileSelectedPayload, SessionInterruptedPayload, SessionResumedPayload,
     SkillContextAttachedPayload, SkillContextSkippedPayload, TaskStateChangedPayload,
     ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
-    UserPromptSubmittedPayload,
+    TurnCancelledPayload, UserPromptSubmittedPayload,
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use scheduler::{

@@ -66,6 +66,7 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::ProviderCostEstimated
             | RuntimeEventKind::TaskStateChanged
             | RuntimeEventKind::ContextSignalEmitted
+            | RuntimeEventKind::TurnCancelled
             | RuntimeEventKind::ProviderErrorClassified
             | RuntimeEventKind::ReactiveRetryAttemptRecorded => {}
             RuntimeEventKind::UserPromptSubmitted => {

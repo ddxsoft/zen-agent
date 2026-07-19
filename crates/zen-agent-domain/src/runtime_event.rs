@@ -25,6 +25,7 @@ pub enum RuntimeEventKind {
     TaskStateChanged,
     ContextSignalEmitted,
     AssistantTurnCompleted,
+    TurnCancelled,
     SessionInterrupted,
     SessionResumed,
     GatewayIngressReceived,
@@ -66,6 +67,7 @@ impl RuntimeEventKind {
             Self::TaskStateChanged => "TaskStateChanged",
             Self::ContextSignalEmitted => "ContextSignalEmitted",
             Self::AssistantTurnCompleted => "AssistantTurnCompleted",
+            Self::TurnCancelled => "TurnCancelled",
             Self::SessionInterrupted => "SessionInterrupted",
             Self::SessionResumed => "SessionResumed",
             Self::GatewayIngressReceived => "GatewayIngressReceived",
@@ -490,9 +492,15 @@ pub struct ApprovalRequiredPayload {
     pub approval_request_id: String,
     pub task_id: String,
     #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
     pub turn_id: String,
     #[serde(default)]
     pub tool_call_id: String,
+    #[serde(default)]
+    pub approval_state: String,
+    #[serde(default)]
+    pub expires_at: Option<String>,
     pub requested_action: String,
     pub reason: String,
     pub command: Option<String>,
@@ -510,11 +518,29 @@ pub struct ApprovalResolvedPayload {
     pub approval_request_id: String,
     pub task_id: String,
     #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
     pub turn_id: String,
     #[serde(default)]
     pub tool_call_id: String,
+    #[serde(default)]
+    pub approval_state: String,
+    #[serde(default)]
+    pub expires_at: Option<String>,
     pub decision: String,
     pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnCancelledPayload {
+    pub session_id: String,
+    pub task_id: String,
+    pub turn_id: String,
+    pub cancel_request_id: String,
+    pub reason: String,
+    pub quiesced_at: String,
+    pub last_tool_call_id: Option<String>,
+    pub terminal_outcome: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

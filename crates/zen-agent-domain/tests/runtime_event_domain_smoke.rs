@@ -5,8 +5,93 @@ use zen_agent_domain::{
     ModelCallStartedPayload, NormalizedProviderError, ProviderErrorClassifiedPayload,
     RuntimeEventKind, SessionInterruptedPayload, SessionResumedPayload, SkillContextSkippedPayload,
     TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
-    ToolCallStartedPayload, UserPromptSubmittedPayload,
+    ToolCallStartedPayload, TurnCancelledPayload, UserPromptSubmittedPayload,
 };
+
+#[test]
+fn v0_15_2_m1_approval_events_roundtrip_identity_state_and_deadline() -> anyhow::Result<()> {
+    let required = ApprovalRequiredPayload {
+        approval_request_id: "approval-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        session_id: "session-1".to_owned(),
+        turn_id: "turn-1".to_owned(),
+        tool_call_id: "tool-1".to_owned(),
+        approval_state: "PENDING".to_owned(),
+        expires_at: Some("2026-07-19T12:05:00Z".to_owned()),
+        requested_action: "native.shell.run".to_owned(),
+        reason: "approval required".to_owned(),
+        command: Some("cargo test -q".to_owned()),
+        path: None,
+        workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
+        estimated_tool_units: 1,
+        risk_reason: "shell".to_owned(),
+        pattern_key: String::new(),
+        operator_explanation: "Review the command.".to_owned(),
+    };
+    let resolved = ApprovalResolvedPayload {
+        approval_request_id: required.approval_request_id.clone(),
+        task_id: required.task_id.clone(),
+        session_id: required.session_id.clone(),
+        turn_id: required.turn_id.clone(),
+        tool_call_id: required.tool_call_id.clone(),
+        approval_state: "DENIED".to_owned(),
+        expires_at: required.expires_at.clone(),
+        decision: "DENIED".to_owned(),
+        note: "operator rejected".to_owned(),
+    };
+
+    let required: ApprovalRequiredPayload =
+        serde_json::from_str(&serde_json::to_string(&required)?)?;
+    let resolved: ApprovalResolvedPayload =
+        serde_json::from_str(&serde_json::to_string(&resolved)?)?;
+    assert_eq!(required.session_id, "session-1");
+    assert_eq!(required.approval_state, "PENDING");
+    assert_eq!(
+        required.expires_at.as_deref(),
+        Some("2026-07-19T12:05:00Z")
+    );
+    assert_eq!(resolved.session_id, "session-1");
+    assert_eq!(resolved.approval_state, "DENIED");
+    Ok(())
+}
+
+#[test]
+fn v0_15_2_m1_historical_approval_events_default_new_fields() -> anyhow::Result<()> {
+    let required: ApprovalRequiredPayload = serde_json::from_str(
+        r#"{"approval_request_id":"approval-1","task_id":"task-1","requested_action":"legacy","reason":"legacy","command":null,"path":null,"workspace_root":null,"sandbox_profile_name":"","estimated_tool_units":0,"risk_reason":"","pattern_key":"","operator_explanation":""}"#,
+    )?;
+    let resolved: ApprovalResolvedPayload = serde_json::from_str(
+        r#"{"approval_request_id":"approval-1","task_id":"task-1","decision":"DENIED","note":"legacy"}"#,
+    )?;
+    assert_eq!(required.session_id, "");
+    assert_eq!(required.approval_state, "");
+    assert_eq!(required.expires_at, None);
+    assert_eq!(resolved.session_id, "");
+    assert_eq!(resolved.approval_state, "");
+    assert_eq!(resolved.expires_at, None);
+    Ok(())
+}
+
+#[test]
+fn v0_15_2_m1_turn_cancelled_payload_is_typed_and_terminal() -> anyhow::Result<()> {
+    assert_eq!(RuntimeEventKind::TurnCancelled.as_str(), "TurnCancelled");
+    let payload = TurnCancelledPayload {
+        session_id: "session-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        turn_id: "turn-1".to_owned(),
+        cancel_request_id: "cancel-1".to_owned(),
+        reason: "client requested cancellation".to_owned(),
+        quiesced_at: "2026-07-19T12:00:00Z".to_owned(),
+        last_tool_call_id: Some("tool-1".to_owned()),
+        terminal_outcome: "CANCELLED".to_owned(),
+    };
+    let decoded: TurnCancelledPayload =
+        serde_json::from_str(&serde_json::to_string(&payload)?)?;
+    assert_eq!(decoded, payload);
+    assert_eq!(decoded.terminal_outcome, "CANCELLED");
+    Ok(())
+}
 
 fn assert_runtime_event_domain_smoke() {
     assert_eq!(
@@ -135,8 +220,11 @@ fn assert_runtime_event_domain_smoke() {
     let approval_resolved = ApprovalResolvedPayload {
         approval_request_id: "approval-1".to_owned(),
         task_id: "task-1".to_owned(),
+        session_id: "session-1".to_owned(),
         turn_id: "turn-1".to_owned(),
         tool_call_id: "tool-1".to_owned(),
+        approval_state: "APPROVED".to_owned(),
+        expires_at: None,
         decision: "APPROVED".to_owned(),
         note: "ok".to_owned(),
     };
@@ -402,8 +490,11 @@ fn approval_required_event_carries_safety_context() {
     let payload = ApprovalRequiredPayload {
         approval_request_id: "approval-1".to_owned(),
         task_id: "task-1".to_owned(),
+        session_id: "session-1".to_owned(),
         turn_id: "turn-1".to_owned(),
         tool_call_id: "tool-1".to_owned(),
+        approval_state: "PENDING".to_owned(),
+        expires_at: None,
         requested_action: "native.shell.run".to_owned(),
         reason: "workspace shell command".to_owned(),
         command: Some("cargo test -q".to_owned()),
@@ -537,8 +628,11 @@ fn current_approval_resolution_roundtrips_explicit_correlation() -> anyhow::Resu
     let payload = ApprovalResolvedPayload {
         approval_request_id: "approval-1".to_owned(),
         task_id: "task-1".to_owned(),
+        session_id: "session-1".to_owned(),
         turn_id: "turn-1".to_owned(),
         tool_call_id: "tool-1".to_owned(),
+        approval_state: "DENIED".to_owned(),
+        expires_at: Some("2026-07-19T12:01:00Z".to_owned()),
         decision: "DENIED".to_owned(),
         note: "acp_v0150_fail_closed".to_owned(),
     };

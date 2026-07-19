@@ -297,8 +297,15 @@ impl PromptExecutionWorkflow {
         ApprovalRequiredPayload {
             approval_request_id: approval.approval_request_id.0.to_string(),
             task_id: task.task_id.0.to_string(),
+            session_id: approval.session_id.0.to_string(),
             turn_id: task.turn_id.clone(),
             tool_call_id: approval.tool_call_id.clone(),
+            approval_state: approval.approval_state.as_str().to_owned(),
+            expires_at: approval.expires_at.and_then(|value| {
+                value
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .ok()
+            }),
             requested_action: approval.requested_action.clone(),
             reason: approval.reason.clone(),
             command: None,
