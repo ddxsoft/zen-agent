@@ -1,4 +1,5 @@
 pub mod api;
+pub(crate) mod cancellation;
 pub mod context_service;
 pub mod diagnostics;
 pub mod reduction;

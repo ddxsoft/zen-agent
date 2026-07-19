@@ -1,0 +1,618 @@
+use crate::{CancelTurnInput, CancelTurnOutcome, CancelTurnResult};
+use anyhow::{anyhow, Result};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+pub(crate) const TURN_CANCELLATION_DEADLINE: std::time::Duration =
+    std::time::Duration::from_secs(30);
+pub(crate) const MAX_CANCEL_REQUEST_ID_CHARS: usize = 128;
+pub(crate) const MAX_CANCEL_REASON_CHARS: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TurnPhase {
+    Model,
+    Tool,
+    Approval,
+    Continuation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TurnTerminalOutcome {
+    Completed,
+    Refused,
+    Failed,
+    Cancelled,
+}
+
+impl TurnTerminalOutcome {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "COMPLETED",
+            Self::Refused => "REFUSED",
+            Self::Failed => "FAILED",
+            Self::Cancelled => "CANCELLED",
+        }
+    }
+    const fn code(self) -> u8 {
+        match self {
+            Self::Completed => 1,
+            Self::Refused => 2,
+            Self::Failed => 3,
+            Self::Cancelled => 4,
+        }
+    }
+    fn from_code(code: u8) -> Option<Self> {
+        match code {
+            1 => Some(Self::Completed),
+            2 => Some(Self::Refused),
+            3 => Some(Self::Failed),
+            4 => Some(Self::Cancelled),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct TurnKey {
+    pub session_id: String,
+    pub turn_id: String,
+}
+
+struct ActiveTurnEntry {
+    key: TurnKey,
+    task_id: String,
+    token: CancellationToken,
+    terminal_winner: AtomicU8,
+    active_phases: AtomicUsize,
+    phase_notify: Notify,
+    terminal_notify: Notify,
+    quarantined: AtomicBool,
+    request_results: Mutex<HashMap<String, CancelTurnResult>>,
+}
+
+pub(crate) struct TurnPhaseGuard {
+    entry: Arc<ActiveTurnEntry>,
+    _phase: TurnPhase,
+}
+impl Drop for TurnPhaseGuard {
+    fn drop(&mut self) {
+        if self.entry.active_phases.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.entry.phase_notify.notify_waiters();
+        }
+    }
+}
+
+struct RecentTerminalEntry {
+    key: TurnKey,
+    outcome: TurnTerminalOutcome,
+    last_event_sequence: u64,
+    request_results: HashMap<String, CancelTurnResult>,
+}
+struct RegistryState {
+    active_by_turn: HashMap<TurnKey, Arc<ActiveTurnEntry>>,
+    active_by_session: HashMap<String, TurnKey>,
+    recent_terminal: VecDeque<RecentTerminalEntry>,
+}
+
+#[derive(Clone)]
+pub(crate) struct TurnCancellationRegistry {
+    state: Arc<Mutex<RegistryState>>,
+    recent_terminal_capacity: usize,
+}
+impl std::fmt::Debug for TurnCancellationRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnCancellationRegistry")
+            .field("recent_terminal_capacity", &self.recent_terminal_capacity)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct TurnExecutionContext {
+    entry: Arc<ActiveTurnEntry>,
+    registry: TurnCancellationRegistry,
+}
+impl std::fmt::Debug for TurnExecutionContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnExecutionContext")
+            .field("session_id", &self.entry.key.session_id)
+            .field("turn_id", &self.entry.key.turn_id)
+            .field("task_id", &self.entry.task_id)
+            .finish_non_exhaustive()
+    }
+}
+impl TurnExecutionContext {
+    pub(crate) fn session_id(&self) -> &str {
+        &self.entry.key.session_id
+    }
+    pub(crate) fn turn_id(&self) -> &str {
+        &self.entry.key.turn_id
+    }
+    pub(crate) fn task_id(&self) -> &str {
+        &self.entry.task_id
+    }
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.entry.token.is_cancelled()
+    }
+    pub(crate) async fn cancelled(&self) {
+        self.entry.token.cancelled().await
+    }
+    pub(crate) fn checkpoint(&self) -> Result<()> {
+        if self.is_cancelled() {
+            Err(anyhow!("turn.cancelled"))
+        } else {
+            Ok(())
+        }
+    }
+    pub(crate) fn enter_phase(&self, phase: TurnPhase) -> Result<TurnPhaseGuard> {
+        self.checkpoint()?;
+        self.entry.active_phases.fetch_add(1, Ordering::AcqRel);
+        if self.is_cancelled() {
+            if self.entry.active_phases.fetch_sub(1, Ordering::AcqRel) == 1 {
+                self.entry.phase_notify.notify_waiters();
+            }
+            return Err(anyhow!("turn.cancelled"));
+        }
+        Ok(TurnPhaseGuard {
+            entry: self.entry.clone(),
+            _phase: phase,
+        })
+    }
+    pub(crate) fn try_claim_terminal(&self, outcome: TurnTerminalOutcome) -> bool {
+        self.entry
+            .terminal_winner
+            .compare_exchange(0, outcome.code(), Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+    pub(crate) fn is_quiescent(&self) -> bool {
+        self.entry.active_phases.load(Ordering::Acquire) == 0
+    }
+    pub(crate) async fn wait_quiescent(&self) {
+        while !self.is_quiescent() {
+            let notified = self.entry.phase_notify.notified();
+            if self.is_quiescent() {
+                break;
+            }
+            notified.await;
+        }
+    }
+    pub(crate) async fn wait_terminal(&self) {
+        while self.entry.terminal_winner.load(Ordering::Acquire) == 0 {
+            let notified = self.entry.terminal_notify.notified();
+            if self.entry.terminal_winner.load(Ordering::Acquire) != 0 {
+                break;
+            }
+            notified.await;
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum CancelRegistration {
+    Immediate(CancelTurnResult),
+    Accepted {
+        context: TurnExecutionContext,
+        result: CancelTurnResult,
+        request_id: String,
+        reason: String,
+    },
+    DuplicateAccepted {
+        context: TurnExecutionContext,
+        result: CancelTurnResult,
+        request_id: String,
+    },
+}
+impl CancelRegistration {
+    pub(crate) fn result(&self) -> &CancelTurnResult {
+        match self {
+            Self::Immediate(r)
+            | Self::Accepted { result: r, .. }
+            | Self::DuplicateAccepted { result: r, .. } => r,
+        }
+    }
+}
+
+impl TurnCancellationRegistry {
+    pub(crate) fn new(recent_terminal_capacity: usize) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(RegistryState {
+                active_by_turn: HashMap::new(),
+                active_by_session: HashMap::new(),
+                recent_terminal: VecDeque::new(),
+            })),
+            recent_terminal_capacity,
+        }
+    }
+    pub(crate) fn register(&self, key: TurnKey, task_id: String) -> Result<TurnExecutionContext> {
+        let mut state = self.state.lock().unwrap();
+        if state.active_by_session.contains_key(&key.session_id) {
+            return Err(anyhow!("prompt.turn_busy"));
+        }
+        let entry = Arc::new(ActiveTurnEntry {
+            key: key.clone(),
+            task_id,
+            token: CancellationToken::new(),
+            terminal_winner: AtomicU8::new(0),
+            active_phases: AtomicUsize::new(0),
+            phase_notify: Notify::new(),
+            terminal_notify: Notify::new(),
+            quarantined: AtomicBool::new(false),
+            request_results: Mutex::new(HashMap::new()),
+        });
+        state
+            .active_by_session
+            .insert(key.session_id.clone(), key.clone());
+        state.active_by_turn.insert(key, entry.clone());
+        drop(state);
+        Ok(TurnExecutionContext {
+            entry,
+            registry: self.clone(),
+        })
+    }
+    pub(crate) fn context(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Result<Option<TurnExecutionContext>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .active_by_turn
+            .get(&TurnKey {
+                session_id: session_id.to_owned(),
+                turn_id: turn_id.to_owned(),
+            })
+            .cloned()
+            .map(|entry| TurnExecutionContext {
+                entry,
+                registry: self.clone(),
+            }))
+    }
+    pub(crate) fn request_cancel(&self, input: CancelTurnInput) -> Result<CancelRegistration> {
+        if input.request_id.is_empty() {
+            return Err(anyhow!("session.cancel_turn.request_id_required"));
+        }
+        if input.request_id.chars().count() > MAX_CANCEL_REQUEST_ID_CHARS {
+            return Err(anyhow!("session.cancel_turn.request_id_too_long"));
+        }
+        Uuid::parse_str(&input.session_id)
+            .map_err(|_| anyhow!("session.cancel_turn.invalid_session_id"))?;
+        Uuid::parse_str(&input.turn_id)
+            .map_err(|_| anyhow!("session.cancel_turn.invalid_turn_id"))?;
+        let key = TurnKey {
+            session_id: input.session_id.clone(),
+            turn_id: input.turn_id.clone(),
+        };
+        let state = self.state.lock().unwrap();
+        if let Some(entry) = state.active_by_turn.get(&key).cloned() {
+            drop(state);
+            let mut results = entry.request_results.lock().unwrap();
+            if let Some(result) = results.get(&input.request_id).cloned() {
+                drop(results);
+                return Ok(CancelRegistration::DuplicateAccepted {
+                    context: TurnExecutionContext {
+                        entry,
+                        registry: self.clone(),
+                    },
+                    result,
+                    request_id: input.request_id,
+                });
+            }
+            if entry
+                .terminal_winner
+                .compare_exchange(
+                    0,
+                    TurnTerminalOutcome::Cancelled.code(),
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_err()
+            {
+                let outcome =
+                    TurnTerminalOutcome::from_code(entry.terminal_winner.load(Ordering::Acquire))
+                        .unwrap();
+                if outcome == TurnTerminalOutcome::Cancelled {
+                    return Ok(CancelRegistration::Immediate(CancelTurnResult {
+                        session_id: input.session_id,
+                        turn_id: input.turn_id,
+                        outcome: CancelTurnOutcome::AlreadyCancelling,
+                        terminal_state: None,
+                        last_event_sequence: 0,
+                    }));
+                }
+                return Ok(CancelRegistration::Immediate(CancelTurnResult {
+                    session_id: input.session_id,
+                    turn_id: input.turn_id,
+                    outcome: CancelTurnOutcome::AlreadyTerminal,
+                    terminal_state: Some(outcome.as_str().to_owned()),
+                    last_event_sequence: 0,
+                }));
+            }
+            let result = CancelTurnResult {
+                session_id: input.session_id,
+                turn_id: input.turn_id,
+                outcome: CancelTurnOutcome::Accepted,
+                terminal_state: None,
+                last_event_sequence: 0,
+            };
+            results.insert(input.request_id.clone(), result.clone());
+            drop(results);
+            entry.token.cancel();
+            entry.terminal_notify.notify_waiters();
+            let reason: String = input
+                .reason
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_CANCEL_REASON_CHARS)
+                .collect();
+            return Ok(CancelRegistration::Accepted {
+                context: TurnExecutionContext {
+                    entry,
+                    registry: self.clone(),
+                },
+                result,
+                request_id: input.request_id,
+                reason,
+            });
+        }
+        if state
+            .active_by_turn
+            .keys()
+            .any(|candidate| candidate.turn_id == input.turn_id)
+            || state.recent_terminal.iter().any(|candidate| {
+                candidate.key.turn_id == input.turn_id
+                    && candidate.key.session_id != input.session_id
+            })
+        {
+            return Err(anyhow!("session.cancel_turn.session_turn_mismatch"));
+        }
+        if let Some(recent) = state
+            .recent_terminal
+            .iter()
+            .find(|recent| recent.key == key)
+        {
+            return Ok(CancelRegistration::Immediate(CancelTurnResult {
+                session_id: input.session_id,
+                turn_id: input.turn_id,
+                outcome: CancelTurnOutcome::AlreadyTerminal,
+                terminal_state: Some(recent.outcome.as_str().to_owned()),
+                last_event_sequence: recent.last_event_sequence,
+            }));
+        }
+        Ok(CancelRegistration::Immediate(CancelTurnResult {
+            session_id: input.session_id,
+            turn_id: input.turn_id,
+            outcome: CancelTurnOutcome::NotFound,
+            terminal_state: None,
+            last_event_sequence: 0,
+        }))
+    }
+    pub(crate) fn persist_terminal(
+        &self,
+        context: &TurnExecutionContext,
+        sequence: u64,
+    ) -> Result<()> {
+        let outcome =
+            TurnTerminalOutcome::from_code(context.entry.terminal_winner.load(Ordering::Acquire))
+                .ok_or_else(|| anyhow!("turn.terminal_unclaimed"))?;
+        let mut state = self.state.lock().unwrap();
+        state.active_by_turn.remove(&context.entry.key);
+        state
+            .active_by_session
+            .remove(&context.entry.key.session_id);
+        let request_results = context.entry.request_results.lock().unwrap().clone();
+        state.recent_terminal.push_back(RecentTerminalEntry {
+            key: context.entry.key.clone(),
+            outcome,
+            last_event_sequence: sequence,
+            request_results,
+        });
+        while state.recent_terminal.len() > self.recent_terminal_capacity {
+            state.recent_terminal.pop_front();
+        }
+        Ok(())
+    }
+    pub(crate) fn abandon(&self, context: &TurnExecutionContext) {
+        let mut state = self.state.lock().unwrap();
+        state.active_by_turn.remove(&context.entry.key);
+        state
+            .active_by_session
+            .remove(&context.entry.key.session_id);
+    }
+    pub(crate) fn complete_cancel(
+        &self,
+        context: &TurnExecutionContext,
+        request_id: &str,
+        sequence: u64,
+    ) -> Result<CancelTurnResult> {
+        let mut result = self.result_for_request(context, request_id)?;
+        result.last_event_sequence = sequence;
+        result.terminal_state = Some("CANCELLED".to_owned());
+        context
+            .entry
+            .request_results
+            .lock()
+            .unwrap()
+            .insert(request_id.to_owned(), result.clone());
+        self.persist_terminal(context, sequence)?;
+        Ok(result)
+    }
+    pub(crate) fn result_for_request(
+        &self,
+        context: &TurnExecutionContext,
+        request_id: &str,
+    ) -> Result<CancelTurnResult> {
+        context
+            .entry
+            .request_results
+            .lock()
+            .unwrap()
+            .get(request_id)
+            .cloned()
+            .ok_or_else(|| anyhow!("session.cancel_turn.request_not_found"))
+    }
+    pub(crate) fn quarantine(&self, context: &TurnExecutionContext) {
+        context.entry.quarantined.store(true, Ordering::Release);
+    }
+    pub(crate) fn ensure_session_available(&self, session_id: &str) -> Result<()> {
+        let state = self.state.lock().unwrap();
+        if state
+            .active_by_session
+            .get(session_id)
+            .and_then(|key| state.active_by_turn.get(key))
+            .is_some_and(|entry| entry.quarantined.load(Ordering::Acquire))
+        {
+            Err(anyhow!("prompt.session_quarantined"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CancelTurnInput, CancelTurnOutcome};
+    use uuid::Uuid;
+
+    fn session_id(value: u128) -> String {
+        Uuid::from_u128(value).to_string()
+    }
+    fn turn_id(value: u128) -> String {
+        Uuid::from_u128(10_000 + value).to_string()
+    }
+    fn task_id(value: u128) -> String {
+        Uuid::from_u128(20_000 + value).to_string()
+    }
+    fn key(turn: u128) -> TurnKey {
+        TurnKey {
+            session_id: session_id(1),
+            turn_id: turn_id(turn),
+        }
+    }
+    fn key_for_session(value: u128) -> TurnKey {
+        TurnKey {
+            session_id: session_id(value),
+            turn_id: turn_id(value),
+        }
+    }
+    fn cancel_input(turn: u128, request_id: &str) -> CancelTurnInput {
+        CancelTurnInput {
+            session_id: session_id(1),
+            turn_id: turn_id(turn),
+            reason: "client requested cancellation".to_owned(),
+            request_id: request_id.to_owned(),
+        }
+    }
+
+    #[test]
+    fn registry_enforces_one_active_turn_per_session() {
+        let registry = TurnCancellationRegistry::new(2);
+        let first = registry.register(key(1), task_id(1)).unwrap();
+        assert_eq!(first.turn_id(), turn_id(1));
+        let error = registry.register(key(2), task_id(2)).unwrap_err();
+        assert_eq!(error.to_string(), "prompt.turn_busy");
+    }
+
+    #[tokio::test]
+    async fn duplicate_cancel_request_is_stable_and_second_request_is_already_cancelling() {
+        let registry = TurnCancellationRegistry::new(4);
+        registry.register(key(1), task_id(1)).unwrap();
+        let accepted = registry
+            .request_cancel(cancel_input(1, "request-a"))
+            .unwrap();
+        let duplicate = registry
+            .request_cancel(cancel_input(1, "request-a"))
+            .unwrap();
+        let second = registry
+            .request_cancel(cancel_input(1, "request-b"))
+            .unwrap();
+        assert_eq!(accepted.result().outcome, CancelTurnOutcome::Accepted);
+        assert_eq!(duplicate.result(), accepted.result());
+        assert_eq!(
+            second.result().outcome,
+            CancelTurnOutcome::AlreadyCancelling
+        );
+    }
+
+    #[test]
+    fn wrong_session_binding_does_not_cancel_the_real_turn() {
+        let registry = TurnCancellationRegistry::new(4);
+        let context = registry.register(key(1), task_id(1)).unwrap();
+        let mut input = cancel_input(1, "request-a");
+        input.session_id = session_id(2);
+        let error = registry.request_cancel(input).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "session.cancel_turn.session_turn_mismatch"
+        );
+        assert!(!context.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn phase_guard_delays_quiescence_until_drop() {
+        let registry = TurnCancellationRegistry::new(4);
+        let context = registry.register(key(1), task_id(1)).unwrap();
+        let guard = context.enter_phase(TurnPhase::Model).unwrap();
+        registry
+            .request_cancel(cancel_input(1, "request-a"))
+            .unwrap();
+        assert!(!context.is_quiescent());
+        drop(guard);
+        context.wait_quiescent().await;
+        assert!(context.is_quiescent());
+    }
+
+    #[test]
+    fn terminal_cache_is_bounded_and_preserves_late_cancel_metadata() {
+        let registry = TurnCancellationRegistry::new(1);
+        let first = registry.register(key(1), task_id(1)).unwrap();
+        assert!(first.try_claim_terminal(TurnTerminalOutcome::Completed));
+        registry.persist_terminal(&first, 9).unwrap();
+        let late = registry.request_cancel(cancel_input(1, "late-a")).unwrap();
+        assert_eq!(late.result().outcome, CancelTurnOutcome::AlreadyTerminal);
+        assert_eq!(late.result().terminal_state.as_deref(), Some("COMPLETED"));
+        assert_eq!(late.result().last_event_sequence, 9);
+        let second = registry.register(key_for_session(2), task_id(2)).unwrap();
+        assert!(second.try_claim_terminal(TurnTerminalOutcome::Failed));
+        registry.persist_terminal(&second, 11).unwrap();
+        assert_eq!(
+            registry
+                .request_cancel(cancel_input(1, "late-b"))
+                .unwrap()
+                .result()
+                .outcome,
+            CancelTurnOutcome::NotFound
+        );
+    }
+
+    #[test]
+    fn cancel_input_bounds_request_id_and_sanitizes_reason() {
+        let registry = TurnCancellationRegistry::new(4);
+        registry.register(key(1), task_id(1)).unwrap();
+        let mut empty = cancel_input(1, "");
+        assert_eq!(
+            registry
+                .request_cancel(empty.clone())
+                .unwrap_err()
+                .to_string(),
+            "session.cancel_turn.request_id_required"
+        );
+        empty.request_id = "x".repeat(129);
+        assert_eq!(
+            registry.request_cancel(empty).unwrap_err().to_string(),
+            "session.cancel_turn.request_id_too_long"
+        );
+        let mut bounded = cancel_input(1, "request-a");
+        bounded.reason = format!("cancel\n{}", "z".repeat(300));
+        let CancelRegistration::Accepted { reason, .. } = registry.request_cancel(bounded).unwrap()
+        else {
+            panic!("expected accepted")
+        };
+        assert!(!reason.contains('\n'));
+        assert_eq!(reason.chars().count(), 256);
+    }
+}
