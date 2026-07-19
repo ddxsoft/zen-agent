@@ -12,8 +12,10 @@ use crate::{
     map::{
         content::map_content_blocks,
         events::{map_zen_event, MappedZenEvent},
+        tool_calls::map_projection_action,
     },
     session_runtime::{AcpSessionRegistry, PendingApprovalShutdown},
+    tool_projection::ToolProjectionLedger,
     turn::{
         InFlightTurn, PreCorrelationBuffer, SequenceDecision, SequenceTracker, TurnRuntimeConfig,
         TurnState,
@@ -135,6 +137,7 @@ async fn run_started_turn(
     registry.mark_submit_confirmed(acp_session_id).await?;
 
     let mut sequence = SequenceTracker::new(turn_start_cursor);
+    let mut ledger = ToolProjectionLedger::new(turn_id);
     let mut pending_approval = None;
     for event in prebuffer.drain().collect::<Vec<_>>() {
         if let Some(response) = process_event(
@@ -146,6 +149,7 @@ async fn run_started_turn(
             updates,
             config,
             &mut sequence,
+            &mut ledger,
             &mut pending_approval,
         )
         .await?
@@ -173,6 +177,7 @@ async fn run_started_turn(
                 updates,
                 config,
                 &mut sequence,
+                &mut ledger,
                 &mut pending_approval,
             )
             .await?
@@ -193,6 +198,7 @@ async fn process_event(
     updates: &dyn AcpUpdatePort,
     config: TurnRuntimeConfig,
     sequence: &mut SequenceTracker,
+    ledger: &mut ToolProjectionLedger,
     pending_approval: &mut Option<PendingApproval>,
 ) -> Result<Option<PromptResponse>, BridgeError> {
     match sequence.observe(event.sequence_no)? {
@@ -217,6 +223,12 @@ async fn process_event(
             Ok(None)
         }
         MappedZenEvent::Completed { .. } => {
+            if !ledger.all_terminal() {
+                return Err(BridgeError::new(
+                    BridgeErrorKind::Internal,
+                    "acp.tool_projection.invalid_transition",
+                ));
+            }
             let current = registry
                 .get_by_acp(acp_session_id)
                 .await
@@ -325,7 +337,15 @@ async fn process_event(
             registry.clear_pending_approval(acp_session_id).await?;
             Ok(Some(PromptResponse::new(StopReason::Refusal)))
         }
-        MappedZenEvent::ToolCall(_) | MappedZenEvent::Ignored { .. } => Ok(None),
+        MappedZenEvent::ToolCall(event) => {
+            for action in ledger.observe(event)? {
+                if let Some(update) = map_projection_action(action)? {
+                    updates.send_update_acked(acp_session_id, update).await?;
+                }
+            }
+            Ok(None)
+        }
+        MappedZenEvent::Ignored { .. } => Ok(None),
     }
 }
 
