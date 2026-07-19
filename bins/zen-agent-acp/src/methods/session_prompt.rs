@@ -248,10 +248,12 @@ async fn process_event(
         }
         MappedZenEvent::Completed { .. } => {
             if !ledger.all_terminal() {
-                return Err(BridgeError::new(
+                let error = BridgeError::new(
                     BridgeErrorKind::Internal,
                     "acp.tool_projection.invalid_transition",
-                ));
+                );
+                record_projection_failure(acp_session_id, turn_id, &event, registry, &error).await;
+                return Err(error);
             }
             let current = registry
                 .get_by_acp(acp_session_id)
@@ -282,10 +284,12 @@ async fn process_event(
             ..
         } => {
             if !ledger.contains(&tool_call_id) {
-                return Err(BridgeError::new(
+                let error = BridgeError::new(
                     BridgeErrorKind::Internal,
                     "acp.tool_projection.invalid_transition",
-                ));
+                );
+                record_projection_failure(acp_session_id, turn_id, &event, registry, &error).await;
+                return Err(error);
             }
             let current = registry
                 .get_by_acp(acp_session_id)
@@ -365,24 +369,26 @@ async fn process_event(
                 finish_refusal(acp_session_id, registry, approval).await?,
             ))
         }
-        MappedZenEvent::ToolCall(event) => {
+        MappedZenEvent::ToolCall(tool_event) => {
             if let ToolProjectionEvent::Completed {
                 sequence, terminal, ..
-            } = &event
+            } = &tool_event
             {
                 if let Some(reason_code) = terminal.diagnostic_reason {
-                    registry
-                        .record_tool_projection_failure(
-                            reason_code,
-                            *sequence,
-                            "ToolCallCompleted",
-                            terminal.output_summary.len(),
-                            false,
-                        )
-                        .await;
+                    record_projection_diagnostic(
+                        acp_session_id,
+                        turn_id,
+                        *sequence,
+                        "ToolCallCompleted",
+                        terminal.output_summary.len(),
+                        false,
+                        registry,
+                        reason_code,
+                    )
+                    .await;
                 }
             }
-            let denied_identity = match &event {
+            let denied_identity = match &tool_event {
                 ToolProjectionEvent::Completed {
                     turn_id,
                     tool_call_id,
@@ -395,7 +401,15 @@ async fn process_event(
                 }
                 _ => None,
             };
-            send_projection_actions_acked(acp_session_id, ledger.observe(event)?, updates).await?;
+            let actions = match ledger.observe(tool_event) {
+                Ok(actions) => actions,
+                Err(error) => {
+                    record_projection_failure(acp_session_id, turn_id, &event, registry, &error)
+                        .await;
+                    return Err(error);
+                }
+            };
+            send_projection_actions_acked(acp_session_id, actions, updates).await?;
             if let Some((event_turn_id, tool_call_id)) = denied_identity {
                 if let Some(approval) = pending_approval.as_mut() {
                     approval.observe_completion_acked(&event_turn_id, &tool_call_id, true)?;
@@ -422,24 +436,47 @@ async fn record_projection_failure(
     registry: &AcpSessionRegistry,
     error: &BridgeError,
 ) {
-    let event_kind = projection_event_kind(&event.event_type);
+    record_projection_diagnostic(
+        acp_session_id,
+        turn_id,
+        event.sequence_no,
+        projection_event_kind(&event.event_type),
+        event.payload_json.len(),
+        false,
+        registry,
+        error.public_code(),
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn record_projection_diagnostic(
+    acp_session_id: &str,
+    turn_id: &str,
+    sequence: u64,
+    event_kind: &'static str,
+    projection_bytes: usize,
+    truncated: bool,
+    registry: &AcpSessionRegistry,
+    reason_code: &'static str,
+) {
     registry
         .record_tool_projection_failure(
-            error.public_code(),
-            event.sequence_no,
+            reason_code,
+            sequence,
             event_kind,
-            event.payload_json.len(),
-            false,
+            projection_bytes,
+            truncated,
         )
         .await;
     tracing::warn!(
         session_hash = %short_hash(acp_session_id),
         turn_hash = %short_hash(turn_id),
-        sequence = event.sequence_no,
+        sequence,
         event_kind,
-        reason_code = error.public_code(),
-        projection_bytes = event.payload_json.len(),
-        truncated = false,
+        reason_code,
+        projection_bytes,
+        truncated,
         "acp tool projection failure"
     );
 }
