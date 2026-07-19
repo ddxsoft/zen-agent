@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use agent_client_protocol::schema::v1::{
     ContentBlock, ContentChunk, SessionId, SessionNotification, SessionUpdate, TextContent,
+    ToolCall, ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
 };
 use futures::SinkExt;
 use tokio::io::{duplex, AsyncReadExt};
@@ -21,15 +22,19 @@ fn limits() -> TransportLimits {
 }
 
 fn update_line(session: &str, text: &str) -> String {
+    typed_update_line(
+        session,
+        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
+            text,
+        )))),
+    )
+}
+
+fn typed_update_line(session: &str, update: SessionUpdate) -> String {
     serde_json::json!({
         "jsonrpc": "2.0",
         "method": "session/update",
-        "params": SessionNotification::new(
-            SessionId::new(session),
-            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
-                TextContent::new(text),
-            ))),
-        ),
+        "params": SessionNotification::new(SessionId::new(session), update),
     })
     .to_string()
 }
@@ -84,4 +89,50 @@ fn utf8_chunks_round_trip_and_each_serialized_update_fits_the_frame_limit() {
     for chunk in chunks {
         assert!(update_line("session-a", &chunk).len() <= MAX_JSON_MESSAGE_BYTES);
     }
+}
+
+#[tokio::test]
+async fn typed_tool_updates_keep_fifo_receipts_through_physical_flush() {
+    let (_input_tx, input_rx) = duplex(64);
+    let (output_tx, mut output_rx) = duplex(1);
+    let transport = BoundedLineTransport::new(input_rx, output_tx, limits());
+    let coordinator = UpdateReceiptCoordinator::new(transport.control(), Duration::from_secs(1));
+    let mut outgoing = transport.into_outgoing();
+
+    let pending = SessionUpdate::ToolCall(ToolCall::new("call-1", "shell"));
+    let summary = "x".repeat(16_384);
+    let terminal = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+        "call-1",
+        ToolCallUpdateFields::new()
+            .status(ToolCallStatus::Completed)
+            .content(vec![ToolCallContent::from(ContentBlock::Text(
+                TextContent::new(summary),
+            ))]),
+    ));
+    let pending_line = typed_update_line("session-a", pending);
+    let terminal_line = typed_update_line("session-a", terminal);
+    assert!(pending_line.len() <= MAX_JSON_MESSAGE_BYTES);
+    assert!(terminal_line.len() <= MAX_JSON_MESSAGE_BYTES);
+
+    let pending_receipt = coordinator.enqueue(|| Ok(())).await.unwrap();
+    outgoing.send(pending_line.clone()).await.unwrap();
+    let terminal_receipt = coordinator.enqueue(|| Ok(())).await.unwrap();
+    outgoing.send(terminal_line.clone()).await.unwrap();
+
+    let mut pending_wait = Box::pin(pending_receipt.wait());
+    let mut terminal_wait = Box::pin(terminal_receipt.wait());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), &mut pending_wait)
+            .await
+            .is_err()
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), &mut terminal_wait)
+            .await
+            .is_err()
+    );
+
+    let mut bytes = vec![0; pending_line.len() + terminal_line.len() + 2];
+    output_rx.read_exact(&mut bytes).await.unwrap();
+    assert!(pending_wait.await.unwrap().value() < terminal_wait.await.unwrap().value());
 }
