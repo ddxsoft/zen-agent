@@ -27,14 +27,27 @@ pub struct ToolTerminalProjection {
 }
 
 pub fn bound_tool_title(tool_name: &str) -> String {
-    tool_name.chars().take(TOOL_TITLE_MAX_BYTES).collect()
+    utf8_prefix(tool_name, TOOL_TITLE_MAX_BYTES).to_owned()
 }
 
 pub fn project_tool_output(output_projection_json: Option<&str>) -> String {
-    output_projection_json
+    let source = output_projection_json
         .filter(|projection| !projection.is_empty())
-        .unwrap_or(LEGACY_OUTPUT_UNAVAILABLE)
-        .to_owned()
+        .unwrap_or(LEGACY_OUTPUT_UNAVAILABLE);
+    let sanitized: String = source
+        .chars()
+        .filter(|character| *character != '\0')
+        .collect();
+    if sanitized.len() <= TOOL_OUTPUT_MAX_BYTES {
+        return sanitized;
+    }
+
+    let prefix_budget = TOOL_OUTPUT_MAX_BYTES - TOOL_OUTPUT_TRUNCATED_MARKER.len();
+    let mut projected = String::with_capacity(TOOL_OUTPUT_MAX_BYTES);
+    projected.push_str(utf8_prefix(&sanitized, prefix_budget));
+    projected.push_str(TOOL_OUTPUT_TRUNCATED_MARKER);
+    debug_assert!(projected.len() <= TOOL_OUTPUT_MAX_BYTES);
+    projected
 }
 
 pub fn map_terminal_projection(
@@ -70,4 +83,12 @@ pub fn map_terminal_projection(
         failure_reason,
         output_summary: project_tool_output(output_projection_json),
     }
+}
+
+fn utf8_prefix(input: &str, max_bytes: usize) -> &str {
+    let mut end = input.len().min(max_bytes);
+    while !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    &input[..end]
 }
