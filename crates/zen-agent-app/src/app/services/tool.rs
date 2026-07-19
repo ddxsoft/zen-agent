@@ -734,12 +734,13 @@ impl ToolService {
             )
             .await?;
 
+        let tool_call_id = registered_tool_call_id(tool_prompt.provider_tool_call_id.as_deref());
         let now = OffsetDateTime::now_utc();
         let mut tool_call = self
             .deps
             .tool_calls
             .create_tool_call(ToolCallRecord {
-                tool_call_id: ToolCallId(Uuid::new_v4()),
+                tool_call_id,
                 task_id: executing_task.task_id.clone(),
                 session_id: session.session_id.clone(),
                 tool_name: tool_prompt.requested_tool_name,
@@ -1288,6 +1289,14 @@ struct McpMutationExecutionAuditContext {
     preview_summary_json: String,
     input_digest: String,
     rollback_hint: Option<String>,
+}
+
+fn registered_tool_call_id(provider_tool_call_id: Option<&str>) -> ToolCallId {
+    ToolCallId(
+        provider_tool_call_id
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .unwrap_or_else(Uuid::new_v4),
+    )
 }
 
 fn is_mcp_mutation_tool(tool: &ToolSpec) -> bool {

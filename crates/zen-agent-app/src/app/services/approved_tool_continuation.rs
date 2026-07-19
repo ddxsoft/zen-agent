@@ -165,7 +165,11 @@ impl ApprovedToolContinuationService {
                 task: preparation.task,
                 tool_name: action.tool_name,
                 input_json: action.input_json,
-                provider_tool_call_id: action.provider_tool_call_id,
+                provider_tool_call_id: Some(
+                    action
+                        .provider_tool_call_id
+                        .unwrap_or_else(|| resolution.tool_call_id.clone()),
+                ),
                 sandbox_profile_name: action.sandbox_profile_name,
                 estimated_tool_units: action.estimated_tool_units,
                 sequence_start: next_sequence_no,
