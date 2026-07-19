@@ -217,6 +217,10 @@ impl ApprovedToolContinuationService {
             approval_state: resolution.approval_state,
             task_id: task.task_id,
             task_lifecycle_state: task.task_lifecycle_state,
+            session_id: resolution.session_id.0.to_string(),
+            turn_id: resolution.task.turn_id,
+            tool_call_id: resolution.tool_call_id,
+            request_id: resolution.request_id,
         })
     }
 

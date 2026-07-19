@@ -750,6 +750,7 @@ async fn task_outcome_trigger_does_not_create_new_task_or_delivery_or_autonomy_a
             "complete source task".to_owned(),
             RespondApprovalOptions {
                 remember_for_profile: false,
+                ..RespondApprovalOptions::default()
             },
         )
         .await?;

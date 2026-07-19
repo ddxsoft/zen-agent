@@ -14,11 +14,11 @@ use zen_agent_app::{
     RuntimeTestBuilder,
 };
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestState, ChatCompletionOutcome, ChatCompletionRequest,
-    ChatCompletionResult, McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId,
-    McpOAuthGrantPolicy, McpOAuthMetadata, McpOAuthMetadataInput, McpOAuthRegistration,
-    McpOAuthRegistrationInput, McpServerId, McpTransport, MemoryArchivistMode,
-    MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
+    ApprovalRequestId, ApprovalRequestState, ApprovalRequiredPayload, ChatCompletionOutcome,
+    ChatCompletionRequest, ChatCompletionResult, McpOAuthDeviceAuthorizationJob,
+    McpOAuthDeviceAuthorizationJobId, McpOAuthGrantPolicy, McpOAuthMetadata, McpOAuthMetadataInput,
+    McpOAuthRegistration, McpOAuthRegistrationInput, McpServerId, McpTransport,
+    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
     MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
     MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryImportanceSignal,
     MemoryImportanceTag, MemoryScope, ModelMessage,
@@ -4470,6 +4470,7 @@ async fn grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts()
             decision: "approve".to_owned(),
             note: "too late".to_owned(),
             remember_for_profile: false,
+            ..Default::default()
         })
         .await
         .expect_err("late approval must fail closed");
@@ -4528,7 +4529,7 @@ async fn grpc_submit_prompt_applies_selected_skill_context() -> Result<()> {
 }
 
 #[tokio::test]
-async fn grpc_respond_approval_completes_waiting_task() -> Result<()> {
+async fn grpc_approval_correlation_rejects_partial_and_mismatch_then_accepts_match() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
     let mut approval_client = ApprovalControlClient::connect(endpoint.clone()).await?;
@@ -4553,6 +4554,23 @@ async fn grpc_respond_approval_completes_waiting_task() -> Result<()> {
     assert!(!waiting.approval_request_id.is_empty());
     assert_eq!(waiting.approval_request_state, "PENDING");
 
+    let diagnostics = DiagnosticsControlClient::connect(endpoint.clone())
+        .await?
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: 0,
+            limit: 100,
+        })
+        .await?
+        .into_inner();
+    let required_event = diagnostics
+        .runtime_events
+        .iter()
+        .find(|event| event.event_type == "ApprovalRequired")
+        .expect("ApprovalRequired event");
+    let required: ApprovalRequiredPayload = serde_json::from_str(&required_event.payload_json)?;
+    let tool_call_id = required.tool_call_id;
+
     let fetched = session_client
         .get_session(GetSessionRequest {
             session_id: started.session_id.clone(),
@@ -4565,18 +4583,67 @@ async fn grpc_respond_approval_completes_waiting_task() -> Result<()> {
     );
     assert_eq!(fetched.latest_approval_request_state, "PENDING");
 
+    let partial = approval_client
+        .respond_approval(RespondApprovalRequest {
+            approval_request_id: waiting.approval_request_id.clone(),
+            decision: "deny".to_owned(),
+            note: "partial correlation".to_owned(),
+            remember_for_profile: false,
+            session_id: started.session_id.clone(),
+            turn_id: String::new(),
+            tool_call_id: String::new(),
+            request_id: String::new(),
+        })
+        .await
+        .expect_err("partial correlation must fail");
+    assert_eq!(partial.code(), tonic::Code::InvalidArgument);
+    assert_eq!(partial.message(), "approval.correlation.partial");
+
+    let mismatched = approval_client
+        .respond_approval(RespondApprovalRequest {
+            approval_request_id: waiting.approval_request_id.clone(),
+            decision: "deny".to_owned(),
+            note: "wrong turn".to_owned(),
+            remember_for_profile: false,
+            session_id: started.session_id.clone(),
+            turn_id: "wrong-turn".to_owned(),
+            tool_call_id: tool_call_id.clone(),
+            request_id: Uuid::new_v4().to_string(),
+        })
+        .await
+        .expect_err("mismatched correlation must fail");
+    assert_eq!(mismatched.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(mismatched.message(), "approval.correlation.mismatch");
+
+    let still_pending = session_client
+        .get_session(GetSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(still_pending.latest_approval_request_state, "PENDING");
+
+    let request_id = Uuid::new_v4().to_string();
     let resolved = approval_client
         .respond_approval(RespondApprovalRequest {
             approval_request_id: waiting.approval_request_id.clone(),
             decision: "approve".to_owned(),
             note: "ship it".to_owned(),
             remember_for_profile: false,
+            session_id: started.session_id.clone(),
+            turn_id: waiting.turn_id.clone(),
+            tool_call_id: tool_call_id.clone(),
+            request_id: request_id.clone(),
         })
         .await?
         .into_inner();
 
     assert_eq!(resolved.approval_state, "APPROVED");
     assert_eq!(resolved.task_lifecycle_state, "COMPLETED");
+    assert_eq!(resolved.session_id, started.session_id);
+    assert_eq!(resolved.turn_id, waiting.turn_id);
+    assert_eq!(resolved.tool_call_id, tool_call_id);
+    assert_eq!(resolved.request_id, request_id);
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -4647,6 +4714,7 @@ async fn grpc_denied_tool_approval_returns_contract_visible_transcript() -> Resu
             decision: "deny".to_owned(),
             note: "not safe".to_owned(),
             remember_for_profile: false,
+            ..Default::default()
         })
         .await?
         .into_inner();
@@ -4816,6 +4884,7 @@ async fn grpc_legacy_tool_requires_policy_approval_then_executes_after_approval(
             decision: "approve".to_owned(),
             note: "ok".to_owned(),
             remember_for_profile: false,
+            ..Default::default()
         })
         .await?
         .into_inner();
@@ -5422,6 +5491,7 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
             decision: "approve".to_owned(),
             note: "remember".to_owned(),
             remember_for_profile: true,
+            ..Default::default()
         })
         .await?
         .into_inner();

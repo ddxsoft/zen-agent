@@ -3864,6 +3864,10 @@ impl ApprovalControl for ControlPlaneGrpc {
                 request.note,
                 zen_agent_app::RespondApprovalOptions {
                     remember_for_profile: request.remember_for_profile,
+                    session_id: optional_non_blank(request.session_id),
+                    turn_id: optional_non_blank(request.turn_id),
+                    tool_call_id: optional_non_blank(request.tool_call_id),
+                    request_id: optional_non_blank(request.request_id),
                 },
             )
             .await
@@ -3874,6 +3878,10 @@ impl ApprovalControl for ControlPlaneGrpc {
             approval_state: reply.approval_state,
             task_id: reply.task_id,
             task_lifecycle_state: reply.task_lifecycle_state,
+            session_id: reply.session_id,
+            turn_id: reply.turn_id,
+            tool_call_id: reply.tool_call_id,
+            request_id: reply.request_id,
         }))
     }
 
@@ -7920,6 +7928,10 @@ fn optional_non_empty(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
+fn optional_non_blank(value: String) -> Option<String> {
+    (!value.trim().is_empty()).then_some(value)
+}
+
 fn parse_managed_runtime_kind(value: &str) -> anyhow::Result<ManagedRuntimeKind> {
     match value {
         "node" => Ok(ManagedRuntimeKind::Node),
@@ -8261,6 +8273,12 @@ fn map_approval_error(error: anyhow::Error) -> tonic::Status {
         }
         "approval.request.conflict" => {
             tonic::Status::failed_precondition("approval.request.conflict")
+        }
+        "approval.correlation.partial" => {
+            tonic::Status::invalid_argument("approval.correlation.partial")
+        }
+        "approval.correlation.mismatch" => {
+            tonic::Status::failed_precondition("approval.correlation.mismatch")
         }
         "unsupported approval decision" => {
             tonic::Status::invalid_argument("unsupported approval decision")

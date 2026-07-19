@@ -21,6 +21,7 @@ pub async fn respond_approval(
             decision,
             note,
             remember_for_profile,
+            ..Default::default()
         })
         .await
         .map_err(crate::connect::map_status)?

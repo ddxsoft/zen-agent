@@ -492,6 +492,10 @@ where
                 decision,
                 note,
                 remember_for_profile: options.remember_for_profile,
+                session_id: options.session_id,
+                turn_id: options.turn_id,
+                tool_call_id: options.tool_call_id,
+                request_id: options.request_id,
             })
             .await?;
 
@@ -539,6 +543,10 @@ fn approval_response_result(
         approval_state: resolution.approval_state.clone(),
         task_id: task.task_id.0.to_string(),
         task_lifecycle_state: task.lifecycle_state.as_str().to_owned(),
+        session_id: resolution.session_id.0.to_string(),
+        turn_id: resolution.task.turn_id.clone(),
+        tool_call_id: resolution.tool_call_id.clone(),
+        request_id: resolution.request_id.clone(),
     }
 }
 

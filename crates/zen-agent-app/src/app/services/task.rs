@@ -105,6 +105,32 @@ fn validate_approval_expiry_limit(limit: usize) -> Result<()> {
     Ok(())
 }
 
+fn validate_approval_correlation(
+    input: &ApprovalResponseResolutionInput,
+    approval: &ApprovalRequestRecord,
+    task: &TaskRecord,
+) -> Result<()> {
+    let values = [
+        input.session_id.as_deref(),
+        input.turn_id.as_deref(),
+        input.tool_call_id.as_deref(),
+        input.request_id.as_deref(),
+    ];
+    let present = values.iter().filter(|value| value.is_some()).count();
+    if present == 0 {
+        return Ok(());
+    }
+    anyhow::ensure!(present == values.len(), "approval.correlation.partial");
+    let expected_session_id = approval.session_id.0.to_string();
+    anyhow::ensure!(
+        input.session_id.as_deref() == Some(expected_session_id.as_str())
+            && input.turn_id.as_deref() == Some(task.turn_id.as_str())
+            && input.tool_call_id.as_deref() == Some(approval.tool_call_id.as_str()),
+        "approval.correlation.mismatch"
+    );
+    Ok(())
+}
+
 #[derive(Clone)]
 pub(crate) struct TaskService {
     deps: TaskServiceDeps,
@@ -288,6 +314,7 @@ impl TaskService {
             .get_task(&approval.task_id)
             .await?
             .ok_or_else(|| anyhow!("task not found for approval request"))?;
+        validate_approval_correlation(&input, &approval, &task)?;
         let session_id = approval.session_id.clone();
         let mut next_sequence_no = self.deps.journal.list(&session_id).await?.len() as i64 + 1;
         if approval.approval_state != ApprovalRequestState::Pending {
@@ -329,6 +356,7 @@ impl TaskService {
                 return Ok(ApprovalResponseResolution {
                     approval_request_id: approval.approval_request_id.0.to_string(),
                     tool_call_id: approval.tool_call_id,
+                    request_id: input.request_id.clone().unwrap_or_default(),
                     approval_source: approval.source,
                     approval_state: approval.approval_state.as_str().to_owned(),
                     task,
@@ -342,7 +370,12 @@ impl TaskService {
             if approval.approval_state == ApprovalRequestState::Denied
                 && normalized_decision == "deny"
             {
-                return self.approval_resolution_from_record(approval, task, next_sequence_no);
+                return self.approval_resolution_from_record(
+                    approval,
+                    task,
+                    next_sequence_no,
+                    input.request_id.clone().unwrap_or_default(),
+                );
             }
             return Err(anyhow!("approval.request.conflict"));
         }
@@ -412,6 +445,7 @@ impl TaskService {
         Ok(ApprovalResponseResolution {
             approval_request_id: approval.approval_request_id.0.to_string(),
             tool_call_id: approval.tool_call_id,
+            request_id: input.request_id.unwrap_or_default(),
             approval_source: approval.source,
             approval_state: approval.approval_state.as_str().to_owned(),
             task,
@@ -428,6 +462,7 @@ impl TaskService {
         approval: ApprovalRequestRecord,
         task: TaskRecord,
         next_sequence_no: i64,
+        request_id: String,
     ) -> Result<ApprovalResponseResolution> {
         let policy_tool_action = parse_policy_tool_approval_action(&approval.requested_action)?
             .map(|action| ApprovalPolicyToolAction {
@@ -442,6 +477,7 @@ impl TaskService {
         Ok(ApprovalResponseResolution {
             approval_request_id: approval.approval_request_id.0.to_string(),
             tool_call_id: approval.tool_call_id,
+            request_id,
             approval_source: approval.source,
             approval_state: approval.approval_state.as_str().to_owned(),
             session_id: approval.session_id,
@@ -587,7 +623,8 @@ impl TaskService {
             )
             .await?;
         }
-        let resolution = self.approval_resolution_from_record(approval, task, next_sequence_no)?;
+        let resolution =
+            self.approval_resolution_from_record(approval, task, next_sequence_no, String::new())?;
         self.complete_approval_denied(resolution).await?;
         Ok(true)
     }

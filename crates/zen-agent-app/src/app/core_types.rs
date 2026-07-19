@@ -420,12 +420,17 @@ pub(crate) struct ApprovalResponseResolutionInput {
     pub decision: String,
     pub note: String,
     pub remember_for_profile: bool,
+    pub session_id: Option<String>,
+    pub turn_id: Option<String>,
+    pub tool_call_id: Option<String>,
+    pub request_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovalResponseResolution {
     pub approval_request_id: String,
     pub tool_call_id: String,
+    pub request_id: String,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub approval_state: String,
     pub task: TaskRecord,

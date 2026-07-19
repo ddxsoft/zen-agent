@@ -870,6 +870,7 @@ async fn remembered_approval_reuses_exact_pattern_without_prompting() -> Result<
             "remember this exact shell command".to_owned(),
             zen_agent_app::RespondApprovalOptions {
                 remember_for_profile: true,
+                ..zen_agent_app::RespondApprovalOptions::default()
             },
         )
         .await?;

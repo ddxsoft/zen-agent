@@ -4,11 +4,19 @@ pub struct ApprovalResponseResult {
     pub approval_state: String,
     pub task_id: String,
     pub task_lifecycle_state: String,
+    pub session_id: String,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub request_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RespondApprovalOptions {
     pub remember_for_profile: bool,
+    pub session_id: Option<String>,
+    pub turn_id: Option<String>,
+    pub tool_call_id: Option<String>,
+    pub request_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

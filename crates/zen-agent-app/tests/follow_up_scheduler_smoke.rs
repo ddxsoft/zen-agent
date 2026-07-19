@@ -1628,6 +1628,7 @@ async fn task_outcome_trigger_marks_followup_ready_without_action() -> anyhow::R
             "trigger task outcome".to_owned(),
             RespondApprovalOptions {
                 remember_for_profile: false,
+                ..RespondApprovalOptions::default()
             },
         )
         .await?;
