@@ -5,7 +5,7 @@ use std::{
 };
 
 use agent_client_protocol::schema::v1::{
-    ContentBlock, PromptRequest, SessionId, StopReason, TextContent,
+    ContentBlock, PromptRequest, SessionId, SessionUpdate, StopReason, TextContent,
 };
 use async_trait::async_trait;
 use tokio::sync::Notify;
@@ -133,19 +133,19 @@ impl ZenTurnPort for FakePorts {
 }
 
 struct BlockingUpdates {
-    texts: Arc<Mutex<Vec<String>>>,
+    updates: Arc<Mutex<Vec<SessionUpdate>>>,
     entered: Arc<Notify>,
     release: Arc<Notify>,
 }
 
 #[async_trait]
 impl AcpUpdatePort for BlockingUpdates {
-    async fn send_agent_message_chunk_acked(
+    async fn send_update_acked(
         &self,
         _: &str,
-        text: String,
+        update: SessionUpdate,
     ) -> Result<WriteToken, BridgeError> {
-        self.texts.lock().unwrap().push(text);
+        self.updates.lock().unwrap().push(update);
         self.entered.notify_one();
         self.release.notified().await;
         Ok(WriteToken::new(1))
@@ -182,7 +182,7 @@ async fn prompt_establishes_before_submit_and_waits_for_update_ack_before_termin
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let updates = Arc::new(BlockingUpdates {
-        texts: Arc::new(Mutex::new(Vec::new())),
+        updates: Arc::new(Mutex::new(Vec::new())),
         entered: Arc::clone(&entered),
         release: Arc::clone(&release),
     });
@@ -218,7 +218,14 @@ async fn prompt_establishes_before_submit_and_waits_for_update_ack_before_termin
 
     assert_eq!(response.stop_reason, StopReason::EndTurn);
     assert_eq!(&*ports.order.lock().unwrap(), &["establish", "submit"]);
-    assert_eq!(&*updates.texts.lock().unwrap(), &["hello"]);
+    let recorded = updates.updates.lock().unwrap();
+    let SessionUpdate::AgentMessageChunk(chunk) = &recorded[0] else {
+        panic!("expected agent message chunk");
+    };
+    let ContentBlock::Text(text) = &chunk.content else {
+        panic!("expected text content");
+    };
+    assert_eq!(text.text, "hello");
     assert_eq!(
         Uuid::parse_str(ports.turn_id.lock().unwrap().as_deref().unwrap())
             .unwrap()
@@ -236,7 +243,7 @@ async fn prompt_unknown_session_fails_without_external_calls() {
         batches: Arc::new(Mutex::new(Some(Vec::new()))),
     };
     let updates = BlockingUpdates {
-        texts: Arc::new(Mutex::new(Vec::new())),
+        updates: Arc::new(Mutex::new(Vec::new())),
         entered: Arc::new(Notify::new()),
         release: Arc::new(Notify::new()),
     };

@@ -1,4 +1,7 @@
-use agent_client_protocol::schema::v1::{PromptRequest, PromptResponse, StopReason};
+use agent_client_protocol::schema::v1::{
+    ContentBlock, ContentChunk, PromptRequest, PromptResponse, SessionUpdate, StopReason,
+    TextContent,
+};
 use async_trait::async_trait;
 use tokio::time::{timeout, timeout_at, Instant};
 use uuid::Uuid;
@@ -33,10 +36,10 @@ impl WriteToken {
 
 #[async_trait]
 pub trait AcpUpdatePort: Send + Sync {
-    async fn send_agent_message_chunk_acked(
+    async fn send_update_acked(
         &self,
         acp_session_id: &str,
-        text: String,
+        update: SessionUpdate,
     ) -> Result<WriteToken, BridgeError>;
 }
 
@@ -204,7 +207,12 @@ async fn process_event(
     match map_zen_event(&event, turn_id)? {
         MappedZenEvent::AgentText { text, .. } => {
             updates
-                .send_agent_message_chunk_acked(acp_session_id, text)
+                .send_update_acked(
+                    acp_session_id,
+                    SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(text),
+                    ))),
+                )
                 .await?;
             Ok(None)
         }

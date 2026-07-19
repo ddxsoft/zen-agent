@@ -1,7 +1,8 @@
 use std::{sync::Mutex, time::Duration};
 
 use agent_client_protocol::schema::v1::{
-    ContentBlock, NewSessionRequest, PromptRequest, SessionId, StopReason, TextContent,
+    ContentBlock, NewSessionRequest, PromptRequest, SessionId, SessionUpdate, StopReason,
+    TextContent,
 };
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -24,19 +25,19 @@ use zen_agent_acp::{
 
 #[derive(Default)]
 struct RecordingUpdates {
-    chunks: Mutex<Vec<String>>,
+    updates: Mutex<Vec<SessionUpdate>>,
 }
 
 #[async_trait]
 impl AcpUpdatePort for RecordingUpdates {
-    async fn send_agent_message_chunk_acked(
+    async fn send_update_acked(
         &self,
         _acp_session_id: &str,
-        text: String,
+        update: SessionUpdate,
     ) -> Result<WriteToken, BridgeError> {
-        let mut chunks = self.chunks.lock().expect("updates lock");
-        chunks.push(text);
-        Ok(WriteToken::new(chunks.len() as u64))
+        let mut updates = self.updates.lock().expect("updates lock");
+        updates.push(update);
+        Ok(WriteToken::new(updates.len() as u64))
     }
 }
 
@@ -81,12 +82,22 @@ async fn real_grpc_prompt_streams_update_before_end_turn() -> Result<()> {
     .await?;
 
     assert_eq!(response.stop_reason, StopReason::EndTurn);
-    let chunks = updates.chunks.lock().expect("updates lock").clone();
+    let recorded = updates.updates.lock().expect("updates lock").clone();
     assert!(
-        !chunks.is_empty(),
+        !recorded.is_empty(),
         "real service must emit an agent message chunk"
     );
-    assert!(chunks.concat().contains("stub-echo: hello over real grpc"));
+    let text = recorded
+        .into_iter()
+        .filter_map(|update| match update {
+            SessionUpdate::AgentMessageChunk(chunk) => match chunk.content {
+                ContentBlock::Text(text) => Some(text.text),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect::<String>();
+    assert!(text.contains("stub-echo: hello over real grpc"));
 
     shutdown_tx.send(()).ok();
     server.await??;

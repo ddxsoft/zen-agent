@@ -6,7 +6,7 @@ use std::{
 };
 
 use agent_client_protocol::schema::v1::{
-    ContentBlock, PromptRequest, SessionId, StopReason, TextContent,
+    ContentBlock, PromptRequest, SessionId, SessionUpdate, StopReason, TextContent,
 };
 use async_trait::async_trait;
 use zen_agent_acp::{
@@ -143,10 +143,10 @@ struct NoopUpdates;
 
 #[async_trait]
 impl AcpUpdatePort for NoopUpdates {
-    async fn send_agent_message_chunk_acked(
+    async fn send_update_acked(
         &self,
         _: &str,
-        _: String,
+        _: SessionUpdate,
     ) -> Result<WriteToken, BridgeError> {
         Ok(WriteToken::new(1))
     }

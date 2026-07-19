@@ -106,7 +106,7 @@ pub fn chunk_agent_message_text(
     text: &str,
     max_json_message_bytes: usize,
 ) -> Result<Vec<String>, BridgeError> {
-    let empty_size = serialized_update_len(acp_session_id, "")?;
+    let empty_size = serialized_update_len(acp_session_id, &agent_text_update(""))?;
     let byte_budget = max_json_message_bytes
         .checked_sub(empty_size)
         .map(|available| available / 6)
@@ -126,7 +126,9 @@ pub fn chunk_agent_message_text(
         chunks.push(current);
     }
     for chunk in &chunks {
-        if serialized_update_len(acp_session_id, chunk)? > max_json_message_bytes {
+        if serialized_update_len(acp_session_id, &agent_text_update(chunk))?
+            > max_json_message_bytes
+        {
             return Err(BridgeError::new(
                 BridgeErrorKind::ResourceLimit,
                 "acp.output.frame_too_large",
@@ -136,15 +138,51 @@ pub fn chunk_agent_message_text(
     Ok(chunks)
 }
 
-fn serialized_update_len(acp_session_id: &str, text: &str) -> Result<usize, BridgeError> {
+pub fn normalize_session_update(
+    acp_session_id: &str,
+    update: SessionUpdate,
+    max_json_message_bytes: usize,
+) -> Result<Vec<SessionUpdate>, BridgeError> {
+    if let SessionUpdate::AgentMessageChunk(chunk) = &update {
+        if let ContentBlock::Text(text) = &chunk.content {
+            return chunk_agent_message_text(acp_session_id, &text.text, max_json_message_bytes)
+                .map(|chunks| {
+                    chunks
+                        .into_iter()
+                        .map(|text| {
+                            let mut physical = chunk.clone();
+                            physical.content = ContentBlock::Text(TextContent::new(text));
+                            SessionUpdate::AgentMessageChunk(physical)
+                        })
+                        .collect()
+                });
+        }
+    }
+    if serialized_update_len(acp_session_id, &update)? > max_json_message_bytes {
+        return Err(BridgeError::new(
+            BridgeErrorKind::ResourceLimit,
+            "acp.output.frame_too_large",
+        ));
+    }
+    Ok(vec![update])
+}
+
+fn agent_text_update(text: impl Into<String>) -> SessionUpdate {
+    SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
+        text,
+    ))))
+}
+
+fn serialized_update_len(
+    acp_session_id: &str,
+    update: &SessionUpdate,
+) -> Result<usize, BridgeError> {
     serde_json::to_vec(&serde_json::json!({
         "jsonrpc": "2.0",
         "method": "session/update",
         "params": SessionNotification::new(
             SessionId::new(acp_session_id),
-            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
-                TextContent::new(text),
-            ))),
+            update.clone(),
         ),
     }))
     .map(|bytes| bytes.len())
@@ -169,13 +207,11 @@ impl SdkUpdatePort {
         }
     }
 
-    fn send_chunk(&self, acp_session_id: &str, text: String) -> Result<(), BridgeError> {
+    fn send_update(&self, acp_session_id: &str, update: SessionUpdate) -> Result<(), BridgeError> {
         self.connection
             .send_notification(SessionNotification::new(
                 SessionId::new(acp_session_id),
-                SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
-                    TextContent::new(text),
-                ))),
+                update,
             ))
             .map_err(|_| BridgeError::new(BridgeErrorKind::TransportClosed, "acp.writer.failed"))
     }
@@ -183,22 +219,23 @@ impl SdkUpdatePort {
 
 #[async_trait]
 impl AcpUpdatePort for SdkUpdatePort {
-    async fn send_agent_message_chunk_acked(
+    async fn send_update_acked(
         &self,
         acp_session_id: &str,
-        text: String,
+        update: SessionUpdate,
     ) -> Result<WriteToken, BridgeError> {
-        let chunks = chunk_agent_message_text(acp_session_id, &text, MAX_JSON_MESSAGE_BYTES)?;
+        let physical_updates =
+            normalize_session_update(acp_session_id, update, MAX_JSON_MESSAGE_BYTES)?;
         let mut last_token = None;
-        for chunk in chunks {
+        for physical in physical_updates {
             let token = if let Some(coordinator) = &self.receipts {
                 coordinator
-                    .enqueue(|| self.send_chunk(acp_session_id, chunk))
+                    .enqueue(|| self.send_update(acp_session_id, physical))
                     .await?
                     .wait()
                     .await?
             } else {
-                self.send_chunk(acp_session_id, chunk)?;
+                self.send_update(acp_session_id, physical)?;
                 WriteToken::new(self.next_token.fetch_add(1, Ordering::SeqCst))
             };
             last_token = Some(token);
