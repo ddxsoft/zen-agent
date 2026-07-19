@@ -1,7 +1,10 @@
 use std::{
     collections::VecDeque,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -15,7 +18,7 @@ use zen_agent_acp::{
         events::map_zen_event,
         tool_calls::{
             map_terminal_projection_value, ToolFailureReason, ToolProjectionStatus,
-            INVALID_OUTPUT_SUMMARY, OUTPUT_INVALID_CODE,
+            INVALID_OUTPUT_SUMMARY, OUTPUT_INVALID_CODE, TOOL_FAILURE_REASON_META_KEY,
         },
     },
     methods::session_prompt::{run_prompt_turn, AcpUpdatePort, WriteToken},
@@ -483,4 +486,119 @@ async fn prompt_failure_stderr_contains_only_bounded_fields() {
     ] {
         assert!(!captured.contains(bait), "stderr leaked {bait}: {captured}");
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn invalid_output_emits_fixed_failed_update_and_safe_diagnostic() {
+    let _trace_guard = TRACE_TEST_LOCK.lock().await;
+    let buffer = SharedBuffer::default();
+    let make_writer = {
+        let buffer = buffer.clone();
+        move || buffer.clone()
+    };
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(make_writer)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let updates = PromptUpdates::default();
+    let (result, registry) = run_failure_batches(
+        vec![vec![
+            runtime_event(
+                8,
+                "ToolCallCompleted",
+                r#"{"turn_id":"TURN","tool_call_id":"call-1","tool_name":"shell","outcome":"SUCCEEDED","output_projection_json":{"secret":"SECRET_OUTPUT_BAIT"}}"#,
+            ),
+            runtime_event(9, "AssistantTurnCompleted", r#"{"turn_id":"TURN"}"#),
+        ]],
+        &updates,
+    )
+    .await;
+    assert_eq!(result.unwrap().stop_reason, StopReason::EndTurn);
+
+    let values = updates
+        .updates
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|update| serde_json::to_value(update).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(values.len(), 2);
+    assert_eq!(values[0]["sessionUpdate"], "tool_call");
+    assert_eq!(values[1]["sessionUpdate"], "tool_call_update");
+    assert_eq!(values[1]["status"], "failed");
+    assert_eq!(
+        values[1]["_meta"][TOOL_FAILURE_REASON_META_KEY],
+        serde_json::json!("failed")
+    );
+    assert_eq!(
+        values[1]["content"][0]["content"]["text"],
+        serde_json::json!(INVALID_OUTPUT_SUMMARY)
+    );
+    assert!(!serde_json::to_string(&values)
+        .unwrap()
+        .contains("SECRET_OUTPUT_BAIT"));
+
+    let state = registry.get_by_acp("acp-1").await.unwrap();
+    assert_eq!(state.health, SessionHealth::Ready);
+    assert_eq!(state.in_flight, None);
+    let diagnostic = registry.tool_projection_diagnostics().await;
+    assert_eq!(diagnostic.failure_count, 1);
+    assert_eq!(diagnostic.last_reason_code, Some(OUTPUT_INVALID_CODE));
+    assert_eq!(diagnostic.last_sequence, Some(8));
+    assert_eq!(diagnostic.last_event_kind, Some("ToolCallCompleted"));
+
+    drop(_guard);
+    let captured = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+    assert!(captured.contains(OUTPUT_INVALID_CODE));
+    assert!(captured.contains("sequence=8"));
+    assert!(!captured.contains("SECRET_OUTPUT_BAIT"));
+}
+
+#[derive(Default)]
+struct FailingUpdates {
+    attempts: AtomicUsize,
+}
+
+#[async_trait]
+impl AcpUpdatePort for FailingUpdates {
+    async fn send_update_acked(
+        &self,
+        _: &str,
+        _: SessionUpdate,
+    ) -> Result<WriteToken, BridgeError> {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
+        Err(BridgeError::new(
+            BridgeErrorKind::TransportClosed,
+            "acp.writer.failed",
+        ))
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn writer_failure_preserves_exact_quarantine_and_does_not_retry() {
+    let updates = FailingUpdates::default();
+    let (result, registry) = run_failure_batches(
+        vec![vec![runtime_event(
+            8,
+            "ToolCallRequested",
+            r#"{"turn_id":"TURN","tool_call_id":"call-1","tool_name":"shell"}"#,
+        )]],
+        &updates,
+    )
+    .await;
+    assert_eq!(result.unwrap_err().public_code(), "acp.writer.failed");
+    assert_eq!(updates.attempts.load(Ordering::SeqCst), 1);
+    let state = registry.get_by_acp("acp-1").await.unwrap();
+    assert_eq!(
+        state.health,
+        SessionHealth::Quarantined {
+            reason_code: "acp.writer.failed",
+        }
+    );
+    assert_eq!(
+        registry.tool_projection_diagnostics().await.failure_count,
+        0
+    );
 }
