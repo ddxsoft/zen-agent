@@ -34,6 +34,31 @@ pub struct InterruptSessionResult {
     pub last_event_type: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CancelTurnInput {
+    pub session_id: String,
+    pub turn_id: String,
+    pub reason: String,
+    pub request_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelTurnOutcome {
+    Accepted,
+    AlreadyCancelling,
+    AlreadyTerminal,
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CancelTurnResult {
+    pub session_id: String,
+    pub turn_id: String,
+    pub outcome: CancelTurnOutcome,
+    pub terminal_state: Option<String>,
+    pub last_event_sequence: u64,
+}
+
 pub type ResumeSessionResult = InterruptSessionResult;
 use std::path::PathBuf;
 

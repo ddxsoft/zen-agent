@@ -105,15 +105,15 @@ use zen_agent_proto::control::{
     CancelFollowUpReply, CancelFollowUpRequest, CancelRecurringTriggerReply,
     CancelRecurringTriggerRequest, CancelScheduleIntentReply, CancelScheduleIntentRequest,
     CancelTaskGraphReply, CancelTaskGraphRequest, CancelTaskReply, CancelTaskRequest,
-    ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
-    ChannelPromptEvidenceSnapshot, ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply,
-    CheckMcpServerRequest, CheckProviderProfileReply, CheckProviderProfileRequest,
-    CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CommitMemoryImportanceReply,
-    CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
-    CreateDelegatedTaskPlanReply, CreateDelegatedTaskPlanRequest,
-    CreateDependencyPreparationProposalReply, CreateDependencyPreparationProposalRequest,
-    CreateFollowUpReply, CreateFollowUpRequest, CreateProviderProfileReply,
-    CreateProviderProfileRequest, CreateRuntimeCachePruneProposalReply,
+    CancelTurnReply, CancelTurnRequest, ChannelBindingDecisionSnapshot,
+    ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot,
+    ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply, CheckMcpServerRequest,
+    CheckProviderProfileReply, CheckProviderProfileRequest, CloseStewardshipGoalReply,
+    CloseStewardshipGoalRequest, CommitMemoryImportanceReply, CommitMemoryImportanceRequest,
+    CompleteMcpPkceAuthorizationRequest, CreateDelegatedTaskPlanReply,
+    CreateDelegatedTaskPlanRequest, CreateDependencyPreparationProposalReply,
+    CreateDependencyPreparationProposalRequest, CreateFollowUpReply, CreateFollowUpRequest,
+    CreateProviderProfileReply, CreateProviderProfileRequest, CreateRuntimeCachePruneProposalReply,
     CreateRuntimeCachePruneProposalRequest, CreateScheduleIntentReply, CreateScheduleIntentRequest,
     CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
     CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
@@ -4512,6 +4512,15 @@ impl SessionControl for ControlPlaneGrpc {
             authorization_root: reply.authorization_root.to_string_lossy().to_string(),
             working_directory: reply.working_directory.to_string_lossy().to_string(),
         }))
+    }
+
+    async fn cancel_turn(
+        &self,
+        _request: tonic::Request<CancelTurnRequest>,
+    ) -> Result<tonic::Response<CancelTurnReply>, tonic::Status> {
+        Err(tonic::Status::unimplemented(
+            "session.cancel_turn.runtime_unavailable",
+        ))
     }
 
     async fn resume_session(

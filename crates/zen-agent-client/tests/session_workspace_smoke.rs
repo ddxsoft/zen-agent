@@ -11,12 +11,12 @@ use zen_agent_client::{
 };
 use zen_agent_proto::control::{
     session_control_server::{SessionControl, SessionControlServer},
-    GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
-    GetSessionTranscriptReply, GetSessionTranscriptRequest, InterruptSessionReply,
-    InterruptSessionRequest, ListSessionsReply, ListSessionsRequest, ResumeSessionReply,
-    ResumeSessionRequest, StartSessionReply, StartSessionRequest, SubmitPromptReply,
-    SubmitPromptRequest, ValidateSessionResourcePathReply, ValidateSessionResourcePathRequest,
-    WatchSessionEventsReply, WatchSessionEventsRequest,
+    CancelTurnReply, CancelTurnRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
+    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
+    InterruptSessionReply, InterruptSessionRequest, ListSessionsReply, ListSessionsRequest,
+    ResumeSessionReply, ResumeSessionRequest, StartSessionReply, StartSessionRequest,
+    SubmitPromptReply, SubmitPromptRequest, ValidateSessionResourcePathReply,
+    ValidateSessionResourcePathRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
 };
 
 #[derive(Clone)]
@@ -94,6 +94,12 @@ impl SessionControl for SessionWorkspaceService {
         &self,
         _: Request<InterruptSessionRequest>,
     ) -> Result<Response<InterruptSessionReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn cancel_turn(
+        &self,
+        _: Request<CancelTurnRequest>,
+    ) -> Result<Response<CancelTurnReply>, Status> {
         Err(Status::unimplemented("unused"))
     }
     async fn resume_session(

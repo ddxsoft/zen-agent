@@ -47,10 +47,7 @@ fn v0_15_2_m1_approval_events_roundtrip_identity_state_and_deadline() -> anyhow:
         serde_json::from_str(&serde_json::to_string(&resolved)?)?;
     assert_eq!(required.session_id, "session-1");
     assert_eq!(required.approval_state, "PENDING");
-    assert_eq!(
-        required.expires_at.as_deref(),
-        Some("2026-07-19T12:05:00Z")
-    );
+    assert_eq!(required.expires_at.as_deref(), Some("2026-07-19T12:05:00Z"));
     assert_eq!(resolved.session_id, "session-1");
     assert_eq!(resolved.approval_state, "DENIED");
     Ok(())
@@ -86,8 +83,7 @@ fn v0_15_2_m1_turn_cancelled_payload_is_typed_and_terminal() -> anyhow::Result<(
         last_tool_call_id: Some("tool-1".to_owned()),
         terminal_outcome: "CANCELLED".to_owned(),
     };
-    let decoded: TurnCancelledPayload =
-        serde_json::from_str(&serde_json::to_string(&payload)?)?;
+    let decoded: TurnCancelledPayload = serde_json::from_str(&serde_json::to_string(&payload)?)?;
     assert_eq!(decoded, payload);
     assert_eq!(decoded.terminal_outcome, "CANCELLED");
     Ok(())

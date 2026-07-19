@@ -1131,9 +1131,7 @@ impl TaskService {
                                 approval_state: approval.approval_state.as_str().to_owned(),
                                 expires_at: approval.expires_at.and_then(|value| {
                                     value
-                                        .format(
-                                            &time::format_description::well_known::Rfc3339,
-                                        )
+                                        .format(&time::format_description::well_known::Rfc3339)
                                         .ok()
                                 }),
                                 decision: approval.approval_state.as_str().to_owned(),

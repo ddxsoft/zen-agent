@@ -80,6 +80,7 @@ fn service_shell_reports_phase4_tool_baseline() {
             "ListModels".to_owned(),
             "SwitchModel".to_owned(),
             "StartSession".to_owned(),
+            "ValidateSessionResourcePath".to_owned(),
             "GetSession".to_owned(),
             "SubmitPrompt".to_owned(),
             "GetSessionTranscript".to_owned(),
@@ -120,4 +121,5 @@ fn service_shell_reports_phase4_tool_baseline() {
             "GetTaskDiagnostics".to_owned(),
         ]
     );
+    assert!(!shell.supported_rpcs.iter().any(|rpc| rpc == "CancelTurn"));
 }

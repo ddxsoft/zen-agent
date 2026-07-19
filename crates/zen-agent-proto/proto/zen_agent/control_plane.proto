@@ -105,6 +105,29 @@ message InterruptSessionReply {
   string working_directory = 7;
 }
 
+enum CancelTurnOutcome {
+  CANCEL_TURN_OUTCOME_UNSPECIFIED = 0;
+  CANCEL_TURN_OUTCOME_ACCEPTED = 1;
+  CANCEL_TURN_OUTCOME_ALREADY_CANCELLING = 2;
+  CANCEL_TURN_OUTCOME_ALREADY_TERMINAL = 3;
+  CANCEL_TURN_OUTCOME_NOT_FOUND = 4;
+}
+
+message CancelTurnRequest {
+  string session_id = 1;
+  string turn_id = 2;
+  string reason = 3;
+  string request_id = 4;
+}
+
+message CancelTurnReply {
+  string session_id = 1;
+  string turn_id = 2;
+  CancelTurnOutcome outcome = 3;
+  string terminal_state = 4;
+  uint64 last_event_sequence = 5;
+}
+
 message ResumeSessionRequest {
   string session_id = 1;
 }
@@ -4241,6 +4264,7 @@ service SessionControl {
   rpc GetSession(GetSessionRequest) returns (GetSessionReply);
   rpc ListSessions(ListSessionsRequest) returns (ListSessionsReply);
   rpc InterruptSession(InterruptSessionRequest) returns (InterruptSessionReply);
+  rpc CancelTurn(CancelTurnRequest) returns (CancelTurnReply);
   rpc ResumeSession(ResumeSessionRequest) returns (ResumeSessionReply);
   rpc SubmitPrompt(SubmitPromptRequest) returns (SubmitPromptReply);
   rpc GetSessionTranscript(GetSessionTranscriptRequest) returns (GetSessionTranscriptReply);

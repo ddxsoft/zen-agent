@@ -41,7 +41,7 @@ use zen_agent_proto::control::{
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     task_control_client::TaskControlClient, ActivateSkillVersionRequest,
     ApplyMcpRegistryDraftRequest, ApplyRecoverStaleSchedulerWorkRequest,
-    BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskRequest,
+    BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskRequest, CancelTurnRequest,
     CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
     CreateDelegatedTaskPlanRequest, DisableProfileFactRequest, ExplainProfileFactRequest,
     ExplainSkillCatalogRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
@@ -82,6 +82,26 @@ use zen_agent_proto::control::{
 use zen_agent_proto::control::{submit_ingress_reply, SubmitIngressRequest};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+#[tokio::test]
+async fn grpc_cancel_turn_contract_is_explicitly_unimplemented_in_m1() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    let error = client
+        .cancel_turn(CancelTurnRequest {
+            session_id: "session-1".to_owned(),
+            turn_id: "turn-1".to_owned(),
+            reason: "client requested cancellation".to_owned(),
+            request_id: "cancel-1".to_owned(),
+        })
+        .await
+        .expect_err("M1 must not claim a real cancellation runtime");
+    assert_eq!(error.code(), tonic::Code::Unimplemented);
+    assert_eq!(error.message(), "session.cancel_turn.runtime_unavailable");
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
 
 #[tokio::test]
 async fn scheduler_grpc_reports_disabled_empty_state_and_validates_mutation_reason() -> Result<()> {
