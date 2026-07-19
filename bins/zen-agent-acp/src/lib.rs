@@ -6,6 +6,7 @@ pub mod map;
 pub mod methods;
 pub mod session_runtime;
 pub mod supervisor;
+pub mod tool_projection;
 pub mod transport;
 pub mod turn;
 pub mod zen_client;
