@@ -16,13 +16,16 @@ fn rust_sources(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn production_source() -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    rust_sources(&dir)
+fn joined_rust_sources(dir: &Path) -> String {
+    rust_sources(dir)
         .into_iter()
         .map(|path| fs::read_to_string(path).expect("read Rust source"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn production_source() -> String {
+    joined_rust_sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))
 }
 
 #[test]
@@ -134,4 +137,47 @@ fn m6_owned_capacity_controls_are_named_and_wired() {
     assert!(connection.contains("config.shutdown_grace"));
     assert!(supervisor.contains("Semaphore::new(max_in_flight_turns)"));
     assert!(registry.contains("if state.by_acp.len() >= self.max_sessions"));
+}
+
+#[test]
+fn m5_tool_visualization_scope_is_typed_bounded_and_feature_closed() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = production_source();
+    for required in [
+        "SessionUpdate::ToolCall(",
+        "SessionUpdate::ToolCallUpdate",
+        "TOOL_OUTPUT_MAX_BYTES",
+        "MAX_TOOL_CALLS_PER_TURN",
+        "UpdateReceiptCoordinator",
+    ] {
+        assert!(source.contains(required), "missing M5 boundary: {required}");
+    }
+    for forbidden in [
+        "ToolExecutorPort",
+        "request_permission(",
+        "CancelTurn",
+        "McpServer",
+        "SessionUpdate::Plan",
+        "UsageUpdate",
+        "mpsc::unbounded",
+        "unbounded_channel",
+    ] {
+        assert!(!source.contains(forbidden), "M5 scope leak: {forbidden}");
+    }
+
+    let mapper =
+        fs::read_to_string(crate_root.join("src/map/tool_calls.rs")).expect("read tool mapper");
+    for forbidden in ["raw_input", "raw_output", "payload_json", "output_json:"] {
+        assert!(
+            !mapper.contains(forbidden),
+            "projection source leak: {forbidden}"
+        );
+    }
+
+    let tests = joined_rust_sources(&crate_root.join("tests"));
+    let ignore_marker = ["#[", "ignore", "]"].concat();
+    assert!(
+        !tests.contains(&ignore_marker),
+        "ignored ACP test in M5 surface"
+    );
 }
