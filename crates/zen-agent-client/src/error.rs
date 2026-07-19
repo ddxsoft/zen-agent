@@ -8,6 +8,7 @@ pub enum ClientError {
     InvalidEndpoint { endpoint: String, reason: String },
     Timeout { endpoint: String },
     RpcFailed { code: String, message: String },
+    InvalidResponse { message: String },
 }
 
 impl fmt::Display for ClientError {
@@ -55,6 +56,9 @@ pub fn format_client_error(err: &ClientError) -> String {
         }
         ClientError::RpcFailed { code, message } => {
             format!("RPC failed ({code}): {}", redact_sensitive(message))
+        }
+        ClientError::InvalidResponse { message } => {
+            format!("invalid service response: {}", redact_sensitive(message))
         }
     }
 }
@@ -190,5 +194,14 @@ mod tests {
             "endpoint token leaked: {formatted}"
         );
         assert!(formatted.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn format_client_error_redacts_token_in_invalid_response() {
+        let formatted = format_client_error(&ClientError::InvalidResponse {
+            message: "invalid payload token=secret".to_owned(),
+        });
+        assert!(!formatted.contains("token=secret"));
+        assert!(formatted.contains("token=[REDACTED]"));
     }
 }

@@ -6,20 +6,24 @@ use std::{
 use tokio::net::TcpListener;
 use tokio_stream::{wrappers::TcpListenerStream, Stream};
 use tonic::{transport::Server, Request, Response, Status};
-use zen_agent_client::{submit_prompt, submit_prompt_with_turn};
+use zen_agent_client::{
+    cancel_turn, submit_prompt, submit_prompt_with_turn, CancelTurnOutcomeSnapshot,
+    CancelTurnRequestSnapshot, ClientError,
+};
 use zen_agent_proto::control::{
     session_control_server::{SessionControl, SessionControlServer},
-    CancelTurnReply, CancelTurnRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
-    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
-    InterruptSessionReply, InterruptSessionRequest, ListSessionsReply, ListSessionsRequest,
-    ResumeSessionReply, ResumeSessionRequest, StartSessionReply, StartSessionRequest,
-    SubmitPromptReply, SubmitPromptRequest, ValidateSessionResourcePathReply,
+    CancelTurnOutcome, CancelTurnReply, CancelTurnRequest, GetSessionReply, GetSessionRequest,
+    GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
+    GetSessionTranscriptRequest, InterruptSessionReply, InterruptSessionRequest, ListSessionsReply,
+    ListSessionsRequest, ResumeSessionReply, ResumeSessionRequest, StartSessionReply,
+    StartSessionRequest, SubmitPromptReply, SubmitPromptRequest, ValidateSessionResourcePathReply,
     ValidateSessionResourcePathRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
 };
 
 #[derive(Clone, Default)]
 struct TurnCaptureService {
     turns: Arc<Mutex<Vec<String>>>,
+    cancels: Arc<Mutex<Vec<CancelTurnRequest>>>,
 }
 
 #[tonic::async_trait]
@@ -84,9 +88,22 @@ impl SessionControl for TurnCaptureService {
     }
     async fn cancel_turn(
         &self,
-        _: Request<CancelTurnRequest>,
+        request: Request<CancelTurnRequest>,
     ) -> Result<Response<CancelTurnReply>, Status> {
-        Err(Status::unimplemented("unused"))
+        let request = request.into_inner();
+        self.cancels.lock().unwrap().push(request.clone());
+        let outcome = if request.request_id == "unspecified" {
+            CancelTurnOutcome::Unspecified
+        } else {
+            CancelTurnOutcome::AlreadyTerminal
+        };
+        Ok(Response::new(CancelTurnReply {
+            session_id: request.session_id,
+            turn_id: request.turn_id,
+            outcome: outcome as i32,
+            terminal_state: "COMPLETED".to_owned(),
+            last_event_sequence: 17,
+        }))
     }
     async fn resume_session(
         &self,
@@ -106,6 +123,78 @@ impl SessionControl for TurnCaptureService {
     ) -> Result<Response<Self::WatchSessionEventsStream>, Status> {
         Err(Status::unimplemented("unused"))
     }
+}
+
+#[tokio::test]
+async fn client_cancel_turn_roundtrips_typed_contract() -> Result<(), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let service = TurnCaptureService::default();
+    let cancels = service.cancels.clone();
+    let server = tokio::spawn(async move {
+        Server::builder()
+            .add_service(SessionControlServer::new(service))
+            .serve_with_incoming(TcpListenerStream::new(listener))
+            .await
+    });
+
+    let result = cancel_turn(
+        endpoint,
+        CancelTurnRequestSnapshot {
+            session_id: "session-1".to_owned(),
+            turn_id: "turn-1".to_owned(),
+            reason: "operator requested".to_owned(),
+            request_id: "cancel-1".to_owned(),
+        },
+    )
+    .await?;
+
+    let captured = cancels.lock().unwrap();
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0].session_id, "session-1");
+    assert_eq!(captured[0].turn_id, "turn-1");
+    assert_eq!(captured[0].reason, "operator requested");
+    assert_eq!(captured[0].request_id, "cancel-1");
+    assert_eq!(result.outcome, CancelTurnOutcomeSnapshot::AlreadyTerminal);
+    assert_eq!(result.terminal_state.as_deref(), Some("COMPLETED"));
+    assert_eq!(result.last_event_sequence, 17);
+    drop(captured);
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn client_cancel_turn_rejects_unspecified_outcome() -> Result<(), Box<dyn std::error::Error>>
+{
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let service = TurnCaptureService::default();
+    let server = tokio::spawn(async move {
+        Server::builder()
+            .add_service(SessionControlServer::new(service))
+            .serve_with_incoming(TcpListenerStream::new(listener))
+            .await
+    });
+
+    let error = cancel_turn(
+        endpoint,
+        CancelTurnRequestSnapshot {
+            session_id: "session-1".to_owned(),
+            turn_id: "turn-1".to_owned(),
+            reason: "operator requested".to_owned(),
+            request_id: "unspecified".to_owned(),
+        },
+    )
+    .await
+    .expect_err("unspecified outcome must be rejected");
+    assert_eq!(
+        error,
+        ClientError::InvalidResponse {
+            message: "cancel turn outcome missing".to_owned()
+        }
+    );
+    server.abort();
+    Ok(())
 }
 
 #[tokio::test]

@@ -223,6 +223,47 @@ pub struct ApprovalResponseSnapshot {
     pub approval_state: String,
     pub task_id: String,
     pub task_lifecycle_state: String,
+    pub session_id: String,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub request_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorrelatedApprovalResponseRequest {
+    pub approval_request_id: String,
+    pub session_id: String,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub request_id: String,
+    pub decision: String,
+    pub note: String,
+    pub remember_for_profile: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CancelTurnRequestSnapshot {
+    pub session_id: String,
+    pub turn_id: String,
+    pub reason: String,
+    pub request_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CancelTurnOutcomeSnapshot {
+    Accepted,
+    AlreadyCancelling,
+    AlreadyTerminal,
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CancelTurnSnapshot {
+    pub session_id: String,
+    pub turn_id: String,
+    pub outcome: CancelTurnOutcomeSnapshot,
+    pub terminal_state: Option<String>,
+    pub last_event_sequence: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

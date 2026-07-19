@@ -1,6 +1,8 @@
 use crate::error::ClientError;
 use crate::mapping::map_remembered_approval_snapshot;
-use crate::snapshots::{ApprovalResponseSnapshot, RememberedApprovalDecisionSnapshot};
+use crate::snapshots::{
+    ApprovalResponseSnapshot, CorrelatedApprovalResponseRequest, RememberedApprovalDecisionSnapshot,
+};
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, ListRememberedApprovalsRequest,
     RespondApprovalRequest, RevokeRememberedApprovalRequest,
@@ -13,16 +15,47 @@ pub async fn respond_approval(
     note: String,
     remember_for_profile: bool,
 ) -> Result<ApprovalResponseSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut approval = ApprovalControlClient::new(channel);
-    let reply = approval
-        .respond_approval(RespondApprovalRequest {
+    respond_approval_request(
+        endpoint,
+        RespondApprovalRequest {
             approval_request_id,
             decision,
             note,
             remember_for_profile,
             ..Default::default()
-        })
+        },
+    )
+    .await
+}
+
+pub async fn respond_approval_correlated(
+    endpoint: String,
+    input: CorrelatedApprovalResponseRequest,
+) -> Result<ApprovalResponseSnapshot, ClientError> {
+    respond_approval_request(
+        endpoint,
+        RespondApprovalRequest {
+            approval_request_id: input.approval_request_id,
+            decision: input.decision,
+            note: input.note,
+            remember_for_profile: input.remember_for_profile,
+            session_id: input.session_id,
+            turn_id: input.turn_id,
+            tool_call_id: input.tool_call_id,
+            request_id: input.request_id,
+        },
+    )
+    .await
+}
+
+async fn respond_approval_request(
+    endpoint: String,
+    request: RespondApprovalRequest,
+) -> Result<ApprovalResponseSnapshot, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let mut approval = ApprovalControlClient::new(channel);
+    let reply = approval
+        .respond_approval(request)
         .await
         .map_err(crate::connect::map_status)?
         .into_inner();
@@ -32,6 +65,10 @@ pub async fn respond_approval(
         approval_state: reply.approval_state,
         task_id: reply.task_id,
         task_lifecycle_state: reply.task_lifecycle_state,
+        session_id: reply.session_id,
+        turn_id: reply.turn_id,
+        tool_call_id: reply.tool_call_id,
+        request_id: reply.request_id,
     })
 }
 

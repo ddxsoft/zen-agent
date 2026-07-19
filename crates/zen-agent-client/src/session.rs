@@ -9,17 +9,54 @@ use crate::mapping::{
     map_task_snapshot, map_tool_diagnostics_snapshot,
 };
 use crate::snapshots::{
+    CancelTurnOutcomeSnapshot, CancelTurnRequestSnapshot, CancelTurnSnapshot,
     SessionDiagnosticsSnapshot, SessionListSnapshot, SessionSnapshot, SessionTranscriptSnapshot,
     SubmitPromptSnapshot, TranscriptItemSnapshot, ValidatedResourcePath,
 };
 use crate::util::{non_empty, non_zero, non_zero_i64};
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
-    session_control_client::SessionControlClient, GetSessionDiagnosticsRequest, GetSessionRequest,
-    GetSessionTranscriptRequest, InterruptSessionRequest, ListSessionsRequest,
-    ResumeSessionRequest, StartSessionRequest, SubmitPromptRequest,
-    ValidateSessionResourcePathRequest,
+    session_control_client::SessionControlClient, CancelTurnOutcome, CancelTurnRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionTranscriptRequest,
+    InterruptSessionRequest, ListSessionsRequest, ResumeSessionRequest, StartSessionRequest,
+    SubmitPromptRequest, ValidateSessionResourcePathRequest,
 };
+
+pub async fn cancel_turn(
+    endpoint: String,
+    input: CancelTurnRequestSnapshot,
+) -> Result<CancelTurnSnapshot, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let mut session = SessionControlClient::new(channel);
+    let reply = session
+        .cancel_turn(CancelTurnRequest {
+            session_id: input.session_id,
+            turn_id: input.turn_id,
+            reason: input.reason,
+            request_id: input.request_id,
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    let outcome = match CancelTurnOutcome::try_from(reply.outcome).ok() {
+        Some(CancelTurnOutcome::Accepted) => CancelTurnOutcomeSnapshot::Accepted,
+        Some(CancelTurnOutcome::AlreadyCancelling) => CancelTurnOutcomeSnapshot::AlreadyCancelling,
+        Some(CancelTurnOutcome::AlreadyTerminal) => CancelTurnOutcomeSnapshot::AlreadyTerminal,
+        Some(CancelTurnOutcome::NotFound) => CancelTurnOutcomeSnapshot::NotFound,
+        _ => {
+            return Err(ClientError::InvalidResponse {
+                message: "cancel turn outcome missing".to_owned(),
+            });
+        }
+    };
+    Ok(CancelTurnSnapshot {
+        session_id: reply.session_id,
+        turn_id: reply.turn_id,
+        outcome,
+        terminal_state: (!reply.terminal_state.is_empty()).then_some(reply.terminal_state),
+        last_event_sequence: reply.last_event_sequence,
+    })
+}
 
 pub async fn start_session(endpoint: String) -> Result<SessionSnapshot, ClientError> {
     start_session_request(endpoint, String::new()).await
