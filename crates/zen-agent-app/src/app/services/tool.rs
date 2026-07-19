@@ -68,7 +68,8 @@ use crate::{
         snapshot::{ToolCallSnapshot, ToolDiagnosticsSnapshot},
         workflow::{
             tool_calls::{
-                build_tool_call_snapshot, tool_execution_failure_message, tool_failed_output_json,
+                build_tool_call_snapshot, tool_event_output_projection,
+                tool_execution_failure_message, tool_failed_output_json,
                 tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
                 ParsedToolPrompt,
             },
@@ -485,6 +486,7 @@ impl ToolService {
                 &session.session_id,
                 &mut next_sequence_no,
                 &executing_task.task_id,
+                &executing_task.turn_id,
                 tool_prompt.requested_tool_name.clone(),
                 ToolRuntimeOutcome::Rejected,
                 ToolRuntimeContractKind::PolicyRejected,
@@ -766,7 +768,7 @@ impl ToolService {
                 serde_json::to_string(&ToolCallRequestedPayload {
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
-                    turn_id: String::new(),
+                    turn_id: waiting_task.turn_id.clone(),
                     tool_name: tool_call.tool_name.clone(),
                 })?,
             )
@@ -784,7 +786,7 @@ impl ToolService {
                 serde_json::to_string(&ToolCallStartedPayload {
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
-                    turn_id: String::new(),
+                    turn_id: waiting_task.turn_id.clone(),
                     tool_name: tool_call.tool_name.clone(),
                 })?,
             )
@@ -906,6 +908,7 @@ impl ToolService {
         tool_call.output_json = Some(execution.output_json.clone());
         tool_call.updated_at = OffsetDateTime::now_utc();
         let tool_call = self.deps.tool_calls.update_tool_call(tool_call).await?;
+        let output_json = execution.output_json.clone();
         self.deps
             .journal
             .append(
@@ -915,11 +918,11 @@ impl ToolService {
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
-                    turn_id: String::new(),
+                    turn_id: waiting_task.turn_id.clone(),
                     tool_name: tool_call.tool_name.clone(),
                     outcome: tool_call.lifecycle_state.as_str().to_owned(),
-                    output_json: execution.output_json.clone(),
-                    output_projection_json: None,
+                    output_projection_json: Some(tool_event_output_projection(&output_json)),
+                    output_json,
                 })?,
             )
             .await?;
@@ -1038,7 +1041,7 @@ impl ToolService {
                 serde_json::to_string(&ToolCallRequestedPayload {
                     tool_call_id: stored_tool_call.tool_call_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
-                    turn_id: String::new(),
+                    turn_id: waiting_task.turn_id.clone(),
                     tool_name: stored_tool_call.tool_name.clone(),
                 })?,
             )
@@ -1053,6 +1056,8 @@ impl ToolService {
             .tool_calls
             .update_tool_call(stored_tool_call)
             .await?;
+        let output_json = failed_tool_call.output_json.unwrap_or_default();
+        let output_projection_json = Some(tool_event_output_projection(&output_json));
         self.deps
             .journal
             .append(
@@ -1062,11 +1067,11 @@ impl ToolService {
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
-                    turn_id: String::new(),
+                    turn_id: waiting_task.turn_id.clone(),
                     tool_name: failed_tool_call.tool_name.clone(),
                     outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
-                    output_json: failed_tool_call.output_json.unwrap_or_default(),
-                    output_projection_json: None,
+                    output_json,
+                    output_projection_json,
                 })?,
             )
             .await?;
@@ -1084,6 +1089,7 @@ impl ToolService {
         session_id: &zen_agent_domain::SessionId,
         next_sequence_no: &mut i64,
         task_id: &zen_agent_domain::TaskId,
+        turn_id: &str,
         tool_name: String,
         outcome: ToolRuntimeOutcome,
         contract_kind: ToolRuntimeContractKind,
@@ -1091,6 +1097,9 @@ impl ToolService {
         message: impl Into<String>,
         reason: impl Into<String>,
     ) -> Result<()> {
+        let output_json =
+            tool_runtime_contract_output_json(contract_kind, error, message, reason, true);
+        let output_projection_json = Some(tool_event_output_projection(&output_json));
         self.deps
             .journal
             .append(
@@ -1100,17 +1109,11 @@ impl ToolService {
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: format!("{}-{}", contract_kind.as_str(), Uuid::new_v4()),
                     task_id: task_id.0.to_string(),
-                    turn_id: String::new(),
+                    turn_id: turn_id.to_owned(),
                     tool_name,
                     outcome: outcome.as_str().to_owned(),
-                    output_json: tool_runtime_contract_output_json(
-                        contract_kind,
-                        error,
-                        message,
-                        reason,
-                        true,
-                    ),
-                    output_projection_json: None,
+                    output_json,
+                    output_projection_json,
                 })?,
             )
             .await?;
@@ -1132,6 +1135,8 @@ impl ToolService {
         tool_call.output_json = Some(output_json);
         tool_call.updated_at = OffsetDateTime::now_utc();
         let failed_tool_call = self.deps.tool_calls.update_tool_call(tool_call).await?;
+        let output_json = failed_tool_call.output_json.unwrap_or_default();
+        let output_projection_json = Some(tool_event_output_projection(&output_json));
         self.deps
             .journal
             .append(
@@ -1141,11 +1146,11 @@ impl ToolService {
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
                     task_id: task.task_id.0.to_string(),
-                    turn_id: String::new(),
+                    turn_id: task.turn_id.clone(),
                     tool_name: failed_tool_call.tool_name.clone(),
                     outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
-                    output_json: failed_tool_call.output_json.unwrap_or_default(),
-                    output_projection_json: None,
+                    output_json,
+                    output_projection_json,
                 })?,
             )
             .await?;

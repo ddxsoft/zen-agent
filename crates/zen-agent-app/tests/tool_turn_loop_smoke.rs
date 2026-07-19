@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, MemoryDepositionPolicy,
     MemoryImportanceSignal, MemoryScope, ModelMessage, ModelToolCall, ProviderCalibrationMode,
-    ToolCallCompletedPayload,
+    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -1519,6 +1519,16 @@ async fn tool_activity_events_include_task_tool_and_lifecycle_context() -> Resul
     assert!(completed
         .payload_json
         .contains("\"tool_name\":\"native.echo\""));
+    let requested: ToolCallRequestedPayload = serde_json::from_str(&requested.payload_json)?;
+    let started_event: ToolCallStartedPayload = serde_json::from_str(&started_event.payload_json)?;
+    let completed: ToolCallCompletedPayload = serde_json::from_str(&completed.payload_json)?;
+
+    assert!(!requested.turn_id.is_empty());
+    assert_eq!(started_event.turn_id, requested.turn_id);
+    assert_eq!(completed.turn_id, requested.turn_id);
+    assert_eq!(started_event.tool_call_id, requested.tool_call_id);
+    assert_eq!(completed.tool_call_id, requested.tool_call_id);
+    assert!(completed.output_projection_json.is_some());
     Ok(())
 }
 
