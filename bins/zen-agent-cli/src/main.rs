@@ -2696,6 +2696,7 @@ fn json_cli_error(error: &anyhow::Error) -> (String, String) {
             zen_agent_client::ClientError::InvalidEndpoint { .. } => "INVALID_ENDPOINT".to_owned(),
             zen_agent_client::ClientError::Timeout { .. } => "TIMEOUT".to_owned(),
             zen_agent_client::ClientError::RpcFailed { code, .. } => code.clone(),
+            zen_agent_client::ClientError::InvalidResponse { .. } => "INVALID_RESPONSE".to_owned(),
         };
         return (code, zen_agent_client::format_client_error(client_error));
     }

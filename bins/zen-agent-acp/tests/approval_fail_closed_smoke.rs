@@ -203,6 +203,10 @@ fn denied() -> ApprovalResponseSnapshot {
         approval_state: "DENIED".into(),
         task_id: String::new(),
         task_lifecycle_state: String::new(),
+        session_id: String::new(),
+        turn_id: String::new(),
+        tool_call_id: String::new(),
+        request_id: String::new(),
     }
 }
 

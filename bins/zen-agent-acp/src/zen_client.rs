@@ -208,7 +208,7 @@ fn map_resource_client_error(error: ClientError) -> BridgeError {
             BridgeErrorKind::ServiceUnavailable,
             "zen.service.unavailable",
         ),
-        ClientError::RpcFailed { .. } => {
+        ClientError::RpcFailed { .. } | ClientError::InvalidResponse { .. } => {
             BridgeError::new(BridgeErrorKind::Internal, "zen.resource_path.failed")
         }
     }
@@ -246,7 +246,7 @@ fn map_turn_client_error(error: ClientError) -> BridgeError {
         ClientError::RpcFailed { code, .. } if code.to_ascii_lowercase().contains("not found") => {
             BridgeError::new(BridgeErrorKind::SessionNotFound, "zen.session.not_found")
         }
-        ClientError::RpcFailed { .. } => {
+        ClientError::RpcFailed { .. } | ClientError::InvalidResponse { .. } => {
             BridgeError::new(BridgeErrorKind::Internal, "zen.turn.failed")
         }
     }
@@ -270,7 +270,7 @@ fn map_client_error(error: ClientError) -> BridgeError {
             BridgeErrorKind::ServiceUnavailable,
             "zen.service.unavailable",
         ),
-        ClientError::RpcFailed { .. } => {
+        ClientError::RpcFailed { .. } | ClientError::InvalidResponse { .. } => {
             BridgeError::new(BridgeErrorKind::Internal, "zen.session.create_failed")
         }
     }
