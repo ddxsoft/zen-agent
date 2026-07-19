@@ -14,6 +14,7 @@ pub const TOOL_OUTPUT_MAX_BYTES: usize = 16_384;
 pub const LEGACY_OUTPUT_UNAVAILABLE: &str = "tool output unavailable for legacy event";
 pub const TOOL_OUTPUT_TRUNCATED_MARKER: &str = "\n…[zen-agent: tool output truncated]";
 pub const TOOL_FAILURE_REASON_META_KEY: &str = "zen-agent/tool_failure_reason";
+pub const APPROVAL_DENIED_SUMMARY: &str = "tool execution denied";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToolProjectionStatus {
@@ -36,6 +37,7 @@ pub struct ToolTerminalProjection {
     pub status: ToolProjectionStatus,
     pub failure_reason: Option<ToolFailureReason>,
     pub output_summary: String,
+    pub diagnostic_reason: Option<&'static str>,
 }
 
 pub fn bound_tool_title(tool_name: &str) -> String {
@@ -94,6 +96,7 @@ pub fn map_terminal_projection(
         status,
         failure_reason,
         output_summary: project_tool_output(output_projection_json),
+        diagnostic_reason: None,
     }
 }
 

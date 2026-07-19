@@ -4,6 +4,7 @@ use crate::{
     error::{BridgeError, BridgeErrorKind},
     map::{
         events::ToolProjectionEvent,
+        tool_calls::APPROVAL_DENIED_SUMMARY,
         tool_calls::{ToolFailureReason, ToolProjectionStatus, ToolTerminalProjection},
     },
 };
@@ -149,6 +150,49 @@ impl ToolProjectionLedger {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    pub fn contains(&self, tool_call_id: &str) -> bool {
+        self.entries.contains_key(tool_call_id)
+    }
+
+    pub fn is_denied_terminal(&self, tool_call_id: &str) -> bool {
+        matches!(
+            self.entries.get(tool_call_id).map(|entry| &entry.state),
+            Some(ToolProjectionState::Terminal(terminal))
+                if terminal.status == ToolProjectionStatus::Failed
+                    && terminal.failure_reason == Some(ToolFailureReason::Denied)
+        )
+    }
+
+    pub fn terminalize_denied(
+        &mut self,
+        sequence: u64,
+        tool_call_id: &str,
+    ) -> Result<Vec<ProjectionAction>, BridgeError> {
+        let existing = self
+            .entries
+            .get(tool_call_id)
+            .cloned()
+            .ok_or_else(invalid_transition)?;
+        let terminal = ToolTerminalProjection {
+            status: ToolProjectionStatus::Failed,
+            failure_reason: Some(ToolFailureReason::Denied),
+            output_summary: APPROVAL_DENIED_SUMMARY.to_owned(),
+            diagnostic_reason: None,
+        };
+        let (next_state, actions) = transition_existing(
+            tool_call_id,
+            &existing.state,
+            &ObservedKind::Completed(terminal),
+        )?;
+        let entry = self
+            .entries
+            .get_mut(tool_call_id)
+            .expect("entry checked above");
+        entry.state = next_state;
+        entry._last_sequence = sequence;
+        Ok(actions)
     }
 
     pub fn all_terminal(&self) -> bool {

@@ -42,6 +42,7 @@ fn completed(
             status,
             failure_reason,
             output_summary: summary.into(),
+            diagnostic_reason: None,
         },
     }
 }

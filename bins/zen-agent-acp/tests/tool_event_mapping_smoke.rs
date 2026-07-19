@@ -75,6 +75,7 @@ fn maps_requested_started_and_succeeded_completion_for_current_turn() {
                 status: ToolProjectionStatus::Completed,
                 failure_reason: None,
                 output_summary: "done".into(),
+                diagnostic_reason: None,
             },
         })
     );
