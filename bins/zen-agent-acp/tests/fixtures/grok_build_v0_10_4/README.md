@@ -19,3 +19,21 @@ tests.
 `__CWD__` is replaced by an absolute test working directory before a fixture is
 sent. Responses are asserted against ACP standard fields in the Rust test;
 private Grok extensions are intentionally not captured.
+
+## Standard tool update observation
+
+The tool update observation is derived from the standard fields accepted by the
+documented client harness at grok-build commit
+`8adf9013a0929e5c7f1d4e849492d2387837a28d`. The inspected sources remain:
+
+- `crates/codegen/xai-grok-test-support/src/acp_client.rs`
+- `crates/codegen/xai-grok-shell/tests/test_built_binary_e2e.rs`
+
+`tool_updates.jsonl` is a synthetic, protocol-neutral replay using only
+standard `session/update` ordering and standard tool fields. It is not
+captured raw grok output. Zen Agent's official ACP 1.2.0/schema 1.4.0 typed
+fixtures remain authoritative.
+
+This observation excludes x.ai extensions, authentication, automatic allow
+behavior, private update kinds, renderer behavior and transport
+implementation. It does not claim packaged-client certification.

@@ -28,6 +28,7 @@ use zen_agent_client::{
 
 const INITIALIZE: &str = include_str!("fixtures/grok_build_v0_10_4/initialize_string_id.jsonl");
 const ESCAPED_NEW: &str = include_str!("fixtures/grok_build_v0_10_4/escaped_slash_methods.jsonl");
+const GROK_TOOL_UPDATES: &str = include_str!("fixtures/grok_build_v0_10_4/tool_updates.jsonl");
 const ACP_V1_TOOL_UPDATES: &str = include_str!("fixtures/acp_v1_tool_calls/tool_updates.jsonl");
 const ACP_V1_NOTIFICATION_ORDER: &str =
     include_str!("fixtures/acp_v1_tool_calls/notification_before_response.jsonl");
@@ -266,6 +267,43 @@ fn acp_v1_tool_summary_limit_and_notification_order_are_stable() {
         vec![notification, response],
         jsonl_values(ACP_V1_NOTIFICATION_ORDER)
     );
+}
+
+#[test]
+fn grok_tool_updates_are_standard_and_notification_first() {
+    let messages = jsonl_values(GROK_TOOL_UPDATES);
+    assert_eq!(messages.len(), 4);
+    for message in &messages[..3] {
+        assert_eq!(message["jsonrpc"], "2.0");
+        assert_eq!(message["method"], "session/update");
+        assert_eq!(message["params"]["sessionId"], "grok-session");
+        assert_eq!(message["params"]["update"]["toolCallId"], "grok-call-1");
+    }
+    assert_eq!(
+        messages[0]["params"]["update"]["sessionUpdate"],
+        "tool_call"
+    );
+    assert_eq!(messages[1]["params"]["update"]["status"], "in_progress");
+    assert_eq!(messages[2]["params"]["update"]["status"], "completed");
+    assert_eq!(messages[3]["id"], 2);
+    assert_eq!(messages[3]["result"]["stopReason"], "end_turn");
+
+    let serialized = serde_json::to_string(&messages).unwrap();
+    for forbidden in [
+        "x.ai/",
+        "xai.api_key",
+        "AllowOnce",
+        "request_permission",
+        "rawInput",
+        "rawOutput",
+        "terminal",
+        "locations",
+    ] {
+        assert!(
+            !serialized.contains(forbidden),
+            "private field: {forbidden}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
