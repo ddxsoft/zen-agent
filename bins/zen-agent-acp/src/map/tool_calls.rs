@@ -15,6 +15,8 @@ pub const LEGACY_OUTPUT_UNAVAILABLE: &str = "tool output unavailable for legacy 
 pub const TOOL_OUTPUT_TRUNCATED_MARKER: &str = "\n…[zen-agent: tool output truncated]";
 pub const TOOL_FAILURE_REASON_META_KEY: &str = "zen-agent/tool_failure_reason";
 pub const APPROVAL_DENIED_SUMMARY: &str = "tool execution denied";
+pub const INVALID_OUTPUT_SUMMARY: &str = "tool output unavailable: invalid projection";
+pub const OUTPUT_INVALID_CODE: &str = "acp.tool_projection.output_invalid";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToolProjectionStatus {
@@ -97,6 +99,22 @@ pub fn map_terminal_projection(
         failure_reason,
         output_summary: project_tool_output(output_projection_json),
         diagnostic_reason: None,
+    }
+}
+
+pub fn map_terminal_projection_value(
+    outcome: &str,
+    value: Option<&Value>,
+) -> ToolTerminalProjection {
+    match value {
+        None | Some(Value::Null) => map_terminal_projection(outcome, None),
+        Some(Value::String(text)) => map_terminal_projection(outcome, Some(text)),
+        Some(_) => ToolTerminalProjection {
+            status: ToolProjectionStatus::Failed,
+            failure_reason: Some(ToolFailureReason::Failed),
+            output_summary: INVALID_OUTPUT_SUMMARY.to_owned(),
+            diagnostic_reason: Some(OUTPUT_INVALID_CODE),
+        },
     }
 }
 

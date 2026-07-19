@@ -23,6 +23,17 @@ pub struct CancelDiagnosticSnapshot {
     pub unsupported_count: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ToolProjectionDiagnosticSnapshot {
+    pub failure_count: u64,
+    pub wrong_turn_count: u64,
+    pub last_reason_code: Option<&'static str>,
+    pub last_sequence: Option<u64>,
+    pub last_event_kind: Option<&'static str>,
+    pub last_projection_bytes: usize,
+    pub last_truncated: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpSessionState {
     pub acp_session_id: String,
@@ -67,6 +78,7 @@ struct RegistryState {
     health: ConnectionHealth,
     orphan: Option<OrphanedZenSession>,
     cancel_diagnostics: CancelDiagnosticSnapshot,
+    tool_projection_diagnostics: ToolProjectionDiagnosticSnapshot,
     accepting: bool,
     pending_approvals: HashMap<String, PendingApprovalEntry>,
 }
@@ -87,6 +99,7 @@ impl AcpSessionRegistry {
                 health: ConnectionHealth::Healthy,
                 orphan: None,
                 cancel_diagnostics: CancelDiagnosticSnapshot::default(),
+                tool_projection_diagnostics: ToolProjectionDiagnosticSnapshot::default(),
                 accepting: true,
                 pending_approvals: HashMap::new(),
             })),
@@ -281,6 +294,36 @@ impl AcpSessionRegistry {
 
     pub async fn cancel_diagnostics(&self) -> CancelDiagnosticSnapshot {
         self.state.read().await.cancel_diagnostics
+    }
+
+    pub async fn record_tool_projection_failure(
+        &self,
+        reason_code: &'static str,
+        sequence: u64,
+        event_kind: &'static str,
+        projection_bytes: usize,
+        truncated: bool,
+    ) {
+        let mut state = self.state.write().await;
+        let d = &mut state.tool_projection_diagnostics;
+        d.failure_count = d.failure_count.saturating_add(1);
+        d.last_reason_code = Some(reason_code);
+        d.last_sequence = Some(sequence);
+        d.last_event_kind = Some(event_kind);
+        d.last_projection_bytes = projection_bytes;
+        d.last_truncated = truncated;
+    }
+
+    pub async fn record_wrong_turn(&self) {
+        let mut state = self.state.write().await;
+        state.tool_projection_diagnostics.wrong_turn_count = state
+            .tool_projection_diagnostics
+            .wrong_turn_count
+            .saturating_add(1);
+    }
+
+    pub async fn tool_projection_diagnostics(&self) -> ToolProjectionDiagnosticSnapshot {
+        self.state.read().await.tool_projection_diagnostics
     }
 
     pub async fn mark_submit_confirmed(
@@ -498,6 +541,16 @@ impl AcpSessionRegistry {
         }
         Ok(())
     }
+}
+
+pub fn format_tool_projection_diagnostic(
+    reason_code: &str,
+    sequence: u64,
+    event_kind: &str,
+    projection_bytes: usize,
+    truncated: bool,
+) -> String {
+    format!("acp tool projection failure reason_code={reason_code} sequence={sequence} event_kind={event_kind} projection_bytes={projection_bytes} truncated={truncated}")
 }
 
 fn get_session_mut<'a>(

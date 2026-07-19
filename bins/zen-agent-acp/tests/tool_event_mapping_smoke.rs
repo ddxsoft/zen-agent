@@ -198,7 +198,7 @@ fn legacy_completion_uses_unavailable_summary_and_never_raw_output() {
 fn malformed_and_unknown_events_preserve_existing_contract() {
     let error =
         map_zen_event(&event(40, "ToolCallStarted", "not-json-secret"), "turn-1").unwrap_err();
-    assert_eq!(error.public_code(), "acp.event.invalid");
+    assert_eq!(error.public_code(), "acp.tool_projection.invalid_event");
     assert!(!error.to_string().contains("secret"));
 
     assert_eq!(

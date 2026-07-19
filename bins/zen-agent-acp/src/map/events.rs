@@ -3,7 +3,7 @@ use zen_agent_client::RuntimeEventSnapshot;
 
 use crate::{
     error::{BridgeError, BridgeErrorKind},
-    map::tool_calls::{bound_tool_title, map_terminal_projection, ToolTerminalProjection},
+    map::tool_calls::{bound_tool_title, map_terminal_projection_value, ToolTerminalProjection},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,7 +109,7 @@ struct ToolCallCompletedWire {
     #[serde(default)]
     outcome: String,
     #[serde(default)]
-    output_projection_json: Option<String>,
+    output_projection_json: Option<serde_json::Value>,
 }
 
 pub fn map_zen_event(
@@ -139,7 +139,7 @@ pub fn map_zen_event(
             })
         }
         "ApprovalRequired" => {
-            let payload: ApprovalWire = decode(&event.payload_json)?;
+            let payload: ApprovalWire = decode_projection(&event.payload_json)?;
             validate_approval(&payload)?;
             correlate(&payload.turn_id, expected_turn_id, event.sequence_no)?;
             if payload.turn_id != expected_turn_id {
@@ -153,7 +153,7 @@ pub fn map_zen_event(
             })
         }
         "ApprovalResolved" => {
-            let payload: ApprovalWire = decode(&event.payload_json)?;
+            let payload: ApprovalWire = decode_projection(&event.payload_json)?;
             validate_approval(&payload)?;
             correlate(&payload.turn_id, expected_turn_id, event.sequence_no)?;
             if payload.turn_id != expected_turn_id {
@@ -173,7 +173,7 @@ pub fn map_zen_event(
             }
         }
         "ToolCallRequested" | "ToolCallStarted" => {
-            let payload: ToolCallLifecycleWire = decode(&event.payload_json)?;
+            let payload: ToolCallLifecycleWire = decode_projection(&event.payload_json)?;
             validate_tool_turn(&payload.turn_id)?;
             if payload.turn_id != expected_turn_id {
                 return Ok(ignored(event, EventIgnoreReason::WrongTurn));
@@ -197,7 +197,7 @@ pub fn map_zen_event(
             Ok(MappedZenEvent::ToolCall(projection))
         }
         "ToolCallCompleted" => {
-            let payload: ToolCallCompletedWire = decode(&event.payload_json)?;
+            let payload: ToolCallCompletedWire = decode_projection(&event.payload_json)?;
             validate_tool_turn(&payload.turn_id)?;
             if payload.turn_id != expected_turn_id {
                 return Ok(ignored(event, EventIgnoreReason::WrongTurn));
@@ -208,9 +208,9 @@ pub fn map_zen_event(
                 turn_id: payload.turn_id,
                 tool_call_id: payload.tool_call_id,
                 title: bound_tool_title(&payload.tool_name),
-                terminal: map_terminal_projection(
+                terminal: map_terminal_projection_value(
                     &payload.outcome,
-                    payload.output_projection_json.as_deref(),
+                    payload.output_projection_json.as_ref(),
                 ),
             }))
         }
@@ -224,6 +224,10 @@ pub fn map_zen_event(
 fn decode<T: for<'de> Deserialize<'de>>(payload: &str) -> Result<T, BridgeError> {
     serde_json::from_str(payload)
         .map_err(|_| BridgeError::new(BridgeErrorKind::Internal, "acp.event.invalid"))
+}
+
+fn decode_projection<T: for<'de> Deserialize<'de>>(payload: &str) -> Result<T, BridgeError> {
+    serde_json::from_str(payload).map_err(|_| invalid_tool_event())
 }
 
 fn correlate(
