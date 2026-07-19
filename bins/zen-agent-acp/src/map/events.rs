@@ -1,7 +1,10 @@
 use serde::Deserialize;
 use zen_agent_client::RuntimeEventSnapshot;
 
-use crate::error::{BridgeError, BridgeErrorKind};
+use crate::{
+    error::{BridgeError, BridgeErrorKind},
+    map::tool_calls::{bound_tool_title, map_terminal_projection, ToolTerminalProjection},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventIgnoreReason {
@@ -31,9 +34,33 @@ pub enum MappedZenEvent {
     Completed {
         sequence: u64,
     },
+    ToolCall(ToolProjectionEvent),
     Ignored {
         sequence: u64,
         reason: EventIgnoreReason,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolProjectionEvent {
+    Requested {
+        sequence: u64,
+        turn_id: String,
+        tool_call_id: String,
+        title: String,
+    },
+    Started {
+        sequence: u64,
+        turn_id: String,
+        tool_call_id: String,
+        title: String,
+    },
+    Completed {
+        sequence: u64,
+        turn_id: String,
+        tool_call_id: String,
+        title: String,
+        terminal: ToolTerminalProjection,
     },
 }
 
@@ -59,6 +86,30 @@ struct ApprovalWire {
     tool_call_id: String,
     #[serde(default)]
     decision: String,
+}
+
+#[derive(Deserialize)]
+struct ToolCallLifecycleWire {
+    #[serde(default)]
+    turn_id: String,
+    #[serde(default)]
+    tool_call_id: String,
+    #[serde(default)]
+    tool_name: String,
+}
+
+#[derive(Deserialize)]
+struct ToolCallCompletedWire {
+    #[serde(default)]
+    turn_id: String,
+    #[serde(default)]
+    tool_call_id: String,
+    #[serde(default)]
+    tool_name: String,
+    #[serde(default)]
+    outcome: String,
+    #[serde(default)]
+    output_projection_json: Option<String>,
 }
 
 pub fn map_zen_event(
@@ -121,12 +172,51 @@ pub fn map_zen_event(
                 Ok(ignored(event, EventIgnoreReason::UnsupportedProjection))
             }
         }
-        "AssistantThinkingDelta"
-        | "ProviderUsageRecorded"
-        | "ToolCallStarted"
-        | "ToolCallCompleted"
-        | "PlanUpdated"
-        | "SessionInfo" => Ok(ignored(event, EventIgnoreReason::UnsupportedProjection)),
+        "ToolCallRequested" | "ToolCallStarted" => {
+            let payload: ToolCallLifecycleWire = decode(&event.payload_json)?;
+            validate_tool_turn(&payload.turn_id)?;
+            if payload.turn_id != expected_turn_id {
+                return Ok(ignored(event, EventIgnoreReason::WrongTurn));
+            }
+            validate_tool_identity(&payload.tool_call_id, &payload.tool_name)?;
+            let projection = if event.event_type == "ToolCallRequested" {
+                ToolProjectionEvent::Requested {
+                    sequence: event.sequence_no,
+                    turn_id: payload.turn_id,
+                    tool_call_id: payload.tool_call_id,
+                    title: bound_tool_title(&payload.tool_name),
+                }
+            } else {
+                ToolProjectionEvent::Started {
+                    sequence: event.sequence_no,
+                    turn_id: payload.turn_id,
+                    tool_call_id: payload.tool_call_id,
+                    title: bound_tool_title(&payload.tool_name),
+                }
+            };
+            Ok(MappedZenEvent::ToolCall(projection))
+        }
+        "ToolCallCompleted" => {
+            let payload: ToolCallCompletedWire = decode(&event.payload_json)?;
+            validate_tool_turn(&payload.turn_id)?;
+            if payload.turn_id != expected_turn_id {
+                return Ok(ignored(event, EventIgnoreReason::WrongTurn));
+            }
+            validate_tool_identity(&payload.tool_call_id, &payload.tool_name)?;
+            Ok(MappedZenEvent::ToolCall(ToolProjectionEvent::Completed {
+                sequence: event.sequence_no,
+                turn_id: payload.turn_id,
+                tool_call_id: payload.tool_call_id,
+                title: bound_tool_title(&payload.tool_name),
+                terminal: map_terminal_projection(
+                    &payload.outcome,
+                    payload.output_projection_json.as_deref(),
+                ),
+            }))
+        }
+        "AssistantThinkingDelta" | "ProviderUsageRecorded" | "PlanUpdated" | "SessionInfo" => {
+            Ok(ignored(event, EventIgnoreReason::UnsupportedProjection))
+        }
         _ => Ok(ignored(event, EventIgnoreReason::UnknownEvent)),
     }
 }
@@ -158,6 +248,27 @@ fn validate_approval(payload: &ApprovalWire) -> Result<(), BridgeError> {
         ));
     }
     Ok(())
+}
+
+fn validate_tool_turn(turn_id: &str) -> Result<(), BridgeError> {
+    if turn_id.is_empty() {
+        return Err(invalid_tool_event());
+    }
+    Ok(())
+}
+
+fn validate_tool_identity(tool_call_id: &str, tool_name: &str) -> Result<(), BridgeError> {
+    if tool_call_id.is_empty() || tool_name.is_empty() {
+        return Err(invalid_tool_event());
+    }
+    Ok(())
+}
+
+fn invalid_tool_event() -> BridgeError {
+    BridgeError::new(
+        BridgeErrorKind::Internal,
+        "acp.tool_projection.invalid_event",
+    )
 }
 
 fn ignored(event: &RuntimeEventSnapshot, reason: EventIgnoreReason) -> MappedZenEvent {

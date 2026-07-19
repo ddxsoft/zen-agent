@@ -317,7 +317,7 @@ async fn process_event(
             registry.clear_pending_approval(acp_session_id).await?;
             Ok(Some(PromptResponse::new(StopReason::Refusal)))
         }
-        MappedZenEvent::Ignored { .. } => Ok(None),
+        MappedZenEvent::ToolCall(_) | MappedZenEvent::Ignored { .. } => Ok(None),
     }
 }
 
