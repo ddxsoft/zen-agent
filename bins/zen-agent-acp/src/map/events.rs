@@ -141,7 +141,7 @@ pub fn map_zen_event(
         "ApprovalRequired" => {
             let payload: ApprovalWire = decode_projection(&event.payload_json)?;
             validate_approval(&payload)?;
-            correlate(&payload.turn_id, expected_turn_id, event.sequence_no)?;
+            validate_tool_turn(&payload.turn_id)?;
             if payload.turn_id != expected_turn_id {
                 return Ok(ignored(event, EventIgnoreReason::WrongTurn));
             }
@@ -155,7 +155,7 @@ pub fn map_zen_event(
         "ApprovalResolved" => {
             let payload: ApprovalWire = decode_projection(&event.payload_json)?;
             validate_approval(&payload)?;
-            correlate(&payload.turn_id, expected_turn_id, event.sequence_no)?;
+            validate_tool_turn(&payload.turn_id)?;
             if payload.turn_id != expected_turn_id {
                 return Ok(ignored(event, EventIgnoreReason::WrongTurn));
             }
@@ -246,10 +246,7 @@ fn correlate(
 
 fn validate_approval(payload: &ApprovalWire) -> Result<(), BridgeError> {
     if payload.approval_request_id.is_empty() || payload.tool_call_id.is_empty() {
-        return Err(BridgeError::new(
-            BridgeErrorKind::Internal,
-            "acp.event.invalid",
-        ));
+        return Err(invalid_tool_event());
     }
     Ok(())
 }

@@ -159,7 +159,7 @@ impl AcpUpdatePort for NoopUpdates {
 
 async fn run_with_deny_results(
     results: Vec<Result<ApprovalResponseSnapshot, BridgeError>>,
-) -> (StopReason, usize) {
+) -> (Result<StopReason, BridgeError>, usize, SessionHealth) {
     let registry = AcpSessionRegistry::new(1);
     registry
         .insert(AcpSessionState {
@@ -191,9 +191,10 @@ async fn run_with_deny_results(
         TurnRuntimeConfig::new(Duration::from_secs(2)),
     )
     .await
-    .unwrap();
+    .map(|response| response.stop_reason);
     let calls = *ports.deny_calls.lock().unwrap();
-    (response.stop_reason, calls)
+    let health = registry.get_by_acp("acp-1").await.unwrap().health;
+    (response, calls, health)
 }
 
 fn denied() -> ApprovalResponseSnapshot {
@@ -207,14 +208,14 @@ fn denied() -> ApprovalResponseSnapshot {
 
 #[tokio::test]
 async fn approval_refusal_requires_rpc_reply_and_exact_watcher_confirmation() {
-    let (reason, calls) = run_with_deny_results(vec![Ok(denied())]).await;
-    assert_eq!(reason, StopReason::Refusal);
+    let (reason, calls, _) = run_with_deny_results(vec![Ok(denied())]).await;
+    assert_eq!(reason.unwrap(), StopReason::Refusal);
     assert_eq!(calls, 1);
 }
 
 #[tokio::test]
 async fn approval_retries_service_unavailable_exactly_once() {
-    let (reason, calls) = run_with_deny_results(vec![
+    let (reason, calls, _) = run_with_deny_results(vec![
         Err(BridgeError::new(
             BridgeErrorKind::ServiceUnavailable,
             "zen.service.unavailable",
@@ -222,6 +223,29 @@ async fn approval_retries_service_unavailable_exactly_once() {
         Ok(denied()),
     ])
     .await;
-    assert_eq!(reason, StopReason::Refusal);
+    assert_eq!(reason.unwrap(), StopReason::Refusal);
     assert_eq!(calls, 2);
+}
+
+#[tokio::test]
+async fn failed_denial_preserves_exact_quarantine_reason() {
+    let (result, calls, health) = run_with_deny_results(vec![
+        Err(BridgeError::new(
+            BridgeErrorKind::ServiceUnavailable,
+            "zen.service.unavailable",
+        )),
+        Err(BridgeError::new(
+            BridgeErrorKind::ServiceUnavailable,
+            "zen.service.unavailable",
+        )),
+    ])
+    .await;
+    assert_eq!(result.unwrap_err().public_code(), "zen.service.unavailable");
+    assert_eq!(calls, 2);
+    assert_eq!(
+        health,
+        SessionHealth::Quarantined {
+            reason_code: "zen.service.unavailable"
+        }
+    );
 }

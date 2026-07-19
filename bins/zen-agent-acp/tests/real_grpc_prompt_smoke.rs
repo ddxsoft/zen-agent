@@ -104,7 +104,6 @@ async fn real_grpc_prompt_streams_update_before_end_turn() -> Result<()> {
     Ok(())
 }
 
-/*
 #[tokio::test]
 async fn real_grpc_approval_denial_is_fail_closed() -> Result<()> {
     let temp = TempDir::new()?;
@@ -153,8 +152,6 @@ async fn real_grpc_approval_denial_is_fail_closed() -> Result<()> {
     server.await??;
     Ok(())
 }
-*/
-
 async fn wait_until_ready(endpoint: &str) -> Result<()> {
     for _ in 0..40 {
         if TcpStream::connect(endpoint.trim_start_matches("http://"))

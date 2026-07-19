@@ -22,7 +22,7 @@ use zen_agent_domain::{
     RuntimeEventRecord, SchedulerFailureClass, SchedulerMutationOutcome, SchedulerRetryDisposition,
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
     TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
-    ToolRuntimeContractKind, ToolRuntimeOutcome,
+    ToolCallRequestedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, ApprovalResolutionAttempt, BackgroundJobClaimRequest,
@@ -2495,6 +2495,24 @@ impl ApprovalCommands for TaskService {
                 input.mcp_approval_expires_at.clone().unwrap_or_default(),
             );
         }
+        let tool_call_id = input
+            .provider_tool_call_id
+            .clone()
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        self.deps
+            .journal
+            .append(
+                &input.session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ToolCallRequested,
+                serde_json::to_string(&ToolCallRequestedPayload {
+                    tool_call_id: tool_call_id.clone(),
+                    task_id: input.task.task_id.0.to_string(),
+                    turn_id: input.task.turn_id.clone(),
+                    tool_name: input.tool_name.clone(),
+                })?,
+            )
+            .await?;
         let approval = self
             .deps
             .approvals
@@ -2502,10 +2520,7 @@ impl ApprovalCommands for TaskService {
                 approval_request_id: ApprovalRequestId(Uuid::new_v4()),
                 task_id: input.task.task_id.clone(),
                 session_id: input.session.session_id.clone(),
-                tool_call_id: input
-                    .provider_tool_call_id
-                    .clone()
-                    .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                tool_call_id,
                 source: input.approval_source,
                 expires_at: (input.approval_source
                     == zen_agent_domain::ApprovalSource::AcpV0150FailClosed)

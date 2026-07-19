@@ -154,7 +154,7 @@ async fn nonterminal_ledger_rejects_completion_and_quarantines_session() {
     assert_eq!(
         registry.get_by_acp("acp-1").await.unwrap().health,
         SessionHealth::Quarantined {
-            reason_code: "acp.turn.failed"
+            reason_code: "acp.tool_projection.invalid_transition"
         }
     );
 }

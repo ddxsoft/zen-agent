@@ -215,6 +215,18 @@ fn malformed_and_unknown_events_preserve_existing_contract() {
 }
 
 #[test]
+fn approval_events_with_missing_correlation_use_projection_error_code() {
+    for payload in [
+        r#"{"turn_id":"turn-1","tool_call_id":"tool-1"}"#,
+        r#"{"turn_id":"turn-1","approval_request_id":"approval-1"}"#,
+        r#"{"approval_request_id":"approval-1","tool_call_id":"tool-1"}"#,
+    ] {
+        let error = map_zen_event(&event(41, "ApprovalRequired", payload), "turn-1").unwrap_err();
+        assert_eq!(error.public_code(), "acp.tool_projection.invalid_event");
+    }
+}
+
+#[test]
 fn completion_wire_source_does_not_declare_legacy_output_json() {
     let source = include_str!("../src/map/events.rs");
     let completed = source

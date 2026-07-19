@@ -94,9 +94,9 @@ pub async fn run_prompt_turn(
     .map_err(|_| BridgeError::new(BridgeErrorKind::Internal, "acp.prompt.timeout"))
     .and_then(|result| result);
 
-    if result.is_err() {
+    if let Err(error) = &result {
         let _ = registry
-            .quarantine_session(&acp_session_id, "acp.turn.failed")
+            .quarantine_session(&acp_session_id, error.public_code())
             .await;
     }
     result
@@ -227,7 +227,14 @@ async fn process_event(
         }
         SequenceDecision::LegacyAccept => {}
     }
-    match map_zen_event(&event, turn_id)? {
+    let mapped = match map_zen_event(&event, turn_id) {
+        Ok(mapped) => mapped,
+        Err(error) => {
+            record_projection_failure(acp_session_id, turn_id, &event, registry, &error).await;
+            return Err(error);
+        }
+    };
+    match mapped {
         MappedZenEvent::AgentText { text, .. } => {
             updates
                 .send_update_acked(
@@ -359,6 +366,22 @@ async fn process_event(
             ))
         }
         MappedZenEvent::ToolCall(event) => {
+            if let ToolProjectionEvent::Completed {
+                sequence, terminal, ..
+            } = &event
+            {
+                if let Some(reason_code) = terminal.diagnostic_reason {
+                    registry
+                        .record_tool_projection_failure(
+                            reason_code,
+                            *sequence,
+                            "ToolCallCompleted",
+                            terminal.output_summary.len(),
+                            false,
+                        )
+                        .await;
+                }
+            }
             let denied_identity = match &event {
                 ToolProjectionEvent::Completed {
                     turn_id,
@@ -383,8 +406,60 @@ async fn process_event(
             }
             Ok(None)
         }
-        MappedZenEvent::Ignored { .. } => Ok(None),
+        MappedZenEvent::Ignored { reason, .. } => {
+            if reason == crate::map::events::EventIgnoreReason::WrongTurn {
+                registry.record_wrong_turn().await;
+            }
+            Ok(None)
+        }
     }
+}
+
+async fn record_projection_failure(
+    acp_session_id: &str,
+    turn_id: &str,
+    event: &RuntimeEventSnapshot,
+    registry: &AcpSessionRegistry,
+    error: &BridgeError,
+) {
+    let event_kind = projection_event_kind(&event.event_type);
+    registry
+        .record_tool_projection_failure(
+            error.public_code(),
+            event.sequence_no,
+            event_kind,
+            event.payload_json.len(),
+            false,
+        )
+        .await;
+    tracing::warn!(
+        session_hash = %short_hash(acp_session_id),
+        turn_hash = %short_hash(turn_id),
+        sequence = event.sequence_no,
+        event_kind,
+        reason_code = error.public_code(),
+        projection_bytes = event.payload_json.len(),
+        truncated = false,
+        "acp tool projection failure"
+    );
+}
+
+fn projection_event_kind(event_kind: &str) -> &'static str {
+    match event_kind {
+        "ApprovalRequired" => "ApprovalRequired",
+        "ApprovalResolved" => "ApprovalResolved",
+        "ToolCallRequested" => "ToolCallRequested",
+        "ToolCallStarted" => "ToolCallStarted",
+        "ToolCallCompleted" => "ToolCallCompleted",
+        _ => "Unknown",
+    }
+}
+
+fn short_hash(value: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 async fn send_projection_actions_acked(

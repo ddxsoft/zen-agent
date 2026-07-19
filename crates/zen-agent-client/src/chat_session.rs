@@ -114,6 +114,7 @@ pub struct ChatEventWatcher {
     effective_event_mode: ChatEventMode,
     fallback_notice_sent: bool,
     established: bool,
+    pending_events: Vec<RuntimeEventSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -300,6 +301,7 @@ impl ChatSessionDriver {
             stream: None,
             fallback_notice_sent: false,
             established: false,
+            pending_events: Vec::new(),
         })
     }
 }
@@ -370,9 +372,8 @@ impl ChatEventWatcher {
         }
 
         let stream = self.stream.as_mut().expect("stream initialized above");
-        let mut events = Vec::new();
         let mut stream_closed = false;
-        while events.len() < self.config.batch_limit {
+        while self.pending_events.len() < self.config.batch_limit {
             let next = timeout(self.config.stream_idle_timeout, stream.next_event()).await;
             let Some(event) = (match next {
                 Ok(result) => result?,
@@ -381,12 +382,15 @@ impl ChatEventWatcher {
                 stream_closed = true;
                 break;
             };
-            Self::advance_cursor_from_event(&mut self.cursor, &event);
-            events.push(event);
+            self.pending_events.push(event);
         }
         if stream_closed {
             self.stream = None;
             self.established = false;
+        }
+        let events = std::mem::take(&mut self.pending_events);
+        for event in &events {
+            Self::advance_cursor_from_event(&mut self.cursor, event);
         }
 
         Ok(ChatEventLoopBatch {

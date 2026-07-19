@@ -83,13 +83,15 @@ fn map_wrong_turn_isolated_but_missing_turn_and_malformed_fail_closed() {
 
     for bad in [
         event(9, "AssistantDelta", r#"{"delta_text":"secret"}"#),
-        event(9, "ApprovalRequired", r#"{"turn_id":"turn-1"}"#),
         event(9, "AssistantTurnCompleted", "not-json-secret"),
     ] {
         let error = map_zen_event(&bad, "turn-1").unwrap_err();
         assert_eq!(error.public_code(), "acp.event.invalid");
         assert!(!error.to_string().contains("secret"));
     }
+    let approval = event(9, "ApprovalRequired", r#"{"turn_id":"turn-1"}"#);
+    let error = map_zen_event(&approval, "turn-1").unwrap_err();
+    assert_eq!(error.public_code(), "acp.tool_projection.invalid_event");
 }
 
 #[test]
