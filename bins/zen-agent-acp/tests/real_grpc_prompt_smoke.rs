@@ -104,6 +104,57 @@ async fn real_grpc_prompt_streams_update_before_end_turn() -> Result<()> {
     Ok(())
 }
 
+/*
+#[tokio::test]
+async fn real_grpc_approval_denial_is_fail_closed() -> Result<()> {
+    let temp = TempDir::new()?;
+    let workspace = temp.path().join("workspace");
+    let profile = workspace.join(".zen-agent");
+    std::fs::create_dir_all(&profile)?;
+    let mut config = zen_agent_service::config::resolve_service_config(None, None, Some(profile))?;
+    config.scheduler.enabled = false;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(async move {
+        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+    });
+    wait_until_ready(&endpoint).await?;
+    let sessions = ZenGrpcSessionClient::new(endpoint.clone());
+    let turns = ZenGrpcTurnClient::new(endpoint);
+    let registry = AcpSessionRegistry::new(1);
+    let created =
+        handle_session_new(NewSessionRequest::new(workspace), &sessions, &registry).await?;
+    let updates = RecordingUpdates::default();
+    let response = run_prompt_turn(
+        "real-grpc-approval-1".to_owned(),
+        PromptRequest::new(
+            SessionId::new(created.session_id.0.to_string()),
+            vec![ContentBlock::Text(TextContent::new(
+                "request approval to echo hello",
+            ))],
+        ),
+        &registry,
+        &sessions,
+        &turns,
+        &updates,
+        TurnRuntimeConfig::new(Duration::from_secs(10)),
+    )
+    .await?;
+    assert_eq!(response.stop_reason, StopReason::Refusal);
+    let recorded = updates.updates.lock().expect("updates lock").clone();
+    assert!(recorded
+        .iter()
+        .any(|update| matches!(update, SessionUpdate::ToolCallUpdate(_))));
+    shutdown_tx.send(()).ok();
+    server.await??;
+    Ok(())
+}
+*/
+
 async fn wait_until_ready(endpoint: &str) -> Result<()> {
     for _ in 0..40 {
         if TcpStream::connect(endpoint.trim_start_matches("http://"))
