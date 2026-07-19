@@ -114,19 +114,23 @@ fn assert_runtime_event_domain_smoke() {
     let tool_requested = ToolCallRequestedPayload {
         tool_call_id: "call-1".to_owned(),
         task_id: "task-1".to_owned(),
+        turn_id: String::new(),
         tool_name: "native.echo".to_owned(),
     };
     let tool_started = ToolCallStartedPayload {
         tool_call_id: "call-1".to_owned(),
         task_id: "task-1".to_owned(),
+        turn_id: String::new(),
         tool_name: "native.echo".to_owned(),
     };
     let tool_completed = ToolCallCompletedPayload {
         tool_call_id: "call-1".to_owned(),
         task_id: "task-1".to_owned(),
+        turn_id: String::new(),
         tool_name: "native.echo".to_owned(),
         outcome: "SUCCEEDED".to_owned(),
         output_json: "{\"text\":\"hello\"}".to_owned(),
+        output_projection_json: None,
     };
     let approval_resolved = ApprovalResolvedPayload {
         approval_request_id: "approval-1".to_owned(),
@@ -462,6 +466,15 @@ fn historical_interactive_events_default_missing_turn_correlation() -> anyhow::R
     let resolved: ApprovalResolvedPayload = serde_json::from_str(
         r#"{"approval_request_id":"approval-1","task_id":"task-1","decision":"DENIED","note":"legacy"}"#,
     )?;
+    let tool_requested: ToolCallRequestedPayload = serde_json::from_str(
+        r#"{"tool_call_id":"call-1","task_id":"task-1","tool_name":"native.echo"}"#,
+    )?;
+    let tool_started: ToolCallStartedPayload = serde_json::from_str(
+        r#"{"tool_call_id":"call-1","task_id":"task-1","tool_name":"native.echo"}"#,
+    )?;
+    let tool_completed: ToolCallCompletedPayload = serde_json::from_str(
+        r#"{"tool_call_id":"call-1","task_id":"task-1","tool_name":"native.echo","outcome":"SUCCEEDED","output_json":"{}"}"#,
+    )?;
 
     assert_eq!(prompt.turn_id, "");
     assert_eq!(delta.turn_id, "");
@@ -471,6 +484,51 @@ fn historical_interactive_events_default_missing_turn_correlation() -> anyhow::R
     assert_eq!(required.tool_call_id, "");
     assert_eq!(resolved.turn_id, "");
     assert_eq!(resolved.tool_call_id, "");
+    assert_eq!(tool_requested.turn_id, "");
+    assert_eq!(tool_started.turn_id, "");
+    assert_eq!(tool_completed.turn_id, "");
+    assert_eq!(tool_completed.output_projection_json, None);
+    Ok(())
+}
+
+#[test]
+fn current_tool_events_roundtrip_turn_and_output_projection() -> anyhow::Result<()> {
+    let requested = ToolCallRequestedPayload {
+        tool_call_id: "call-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        turn_id: "turn-1".to_owned(),
+        tool_name: "native.echo".to_owned(),
+    };
+    let started = ToolCallStartedPayload {
+        tool_call_id: "call-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        turn_id: "turn-1".to_owned(),
+        tool_name: "native.echo".to_owned(),
+    };
+    let completed = ToolCallCompletedPayload {
+        tool_call_id: "call-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        turn_id: "turn-1".to_owned(),
+        tool_name: "native.echo".to_owned(),
+        outcome: "SUCCEEDED".to_owned(),
+        output_json: r#"{"text":"raw"}"#.to_owned(),
+        output_projection_json: Some(r#"{"text":"display"}"#.to_owned()),
+    };
+
+    let requested: ToolCallRequestedPayload =
+        serde_json::from_str(&serde_json::to_string(&requested)?)?;
+    let started: ToolCallStartedPayload = serde_json::from_str(&serde_json::to_string(&started)?)?;
+    let completed: ToolCallCompletedPayload =
+        serde_json::from_str(&serde_json::to_string(&completed)?)?;
+
+    assert_eq!(requested.turn_id, "turn-1");
+    assert_eq!(started.turn_id, "turn-1");
+    assert_eq!(completed.turn_id, "turn-1");
+    assert_eq!(
+        completed.output_projection_json.as_deref(),
+        Some(r#"{"text":"display"}"#)
+    );
+    assert_eq!(completed.output_json, r#"{"text":"raw"}"#);
     Ok(())
 }
 

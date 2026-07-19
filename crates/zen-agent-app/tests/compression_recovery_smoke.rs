@@ -2418,6 +2418,7 @@ fn repeated_tool_noise_events_for_test() -> Result<Vec<RuntimeEventRecord>> {
             serde_json::to_string(&ToolCallCompletedPayload {
                 tool_call_id: format!("tool-{sequence_no}"),
                 task_id: format!("task-{sequence_no}"),
+                turn_id: String::new(),
                 tool_name: "native.echo".to_owned(),
                 outcome: "SUCCEEDED".to_owned(),
                 output_json: serde_json::json!({
@@ -2427,6 +2428,7 @@ fn repeated_tool_noise_events_for_test() -> Result<Vec<RuntimeEventRecord>> {
                     "summary": "repeated_tool_noise"
                 })
                 .to_string(),
+                output_projection_json: None,
             })?,
         ));
     }
@@ -2967,9 +2969,11 @@ fn tool_projection_reload_default_off_preserves_v0_10_4_parity() -> Result<()> {
             serde_json::to_string(&ToolCallCompletedPayload {
                 tool_call_id: "tool-1".to_owned(),
                 task_id: "task-1".to_owned(),
+                turn_id: String::new(),
                 tool_name: "shell".to_owned(),
                 outcome: "SUCCEEDED".to_owned(),
                 output_json: raw_tool_output,
+                output_projection_json: None,
             })?,
         )],
     )?;
@@ -3029,9 +3033,11 @@ fn microcompact_stage_mutates_in_flight_tool_messages() -> Result<()> {
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: "tool-1".to_owned(),
                     task_id: "task-1".to_owned(),
+                    turn_id: String::new(),
                     tool_name: "shell".to_owned(),
                     outcome: "SUCCEEDED".to_owned(),
                     output_json: large_tool_output,
+                    output_projection_json: None,
                 })?,
             ),
             (
@@ -3039,12 +3045,14 @@ fn microcompact_stage_mutates_in_flight_tool_messages() -> Result<()> {
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: "tool-2".to_owned(),
                     task_id: "task-2".to_owned(),
+                    turn_id: String::new(),
                     tool_name: "shell".to_owned(),
                     outcome: "SUCCEEDED".to_owned(),
                     output_json: serde_json::json!({
                         "stdout": "noise noise noise repeated_tool_noise"
                     })
                     .to_string(),
+                    output_projection_json: None,
                 })?,
             ),
         ],
@@ -3122,9 +3130,11 @@ fn no_apply_metadata_preserves_original_messages_on_units_mismatch() -> Result<(
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: "tool-1".to_owned(),
                     task_id: "task-1".to_owned(),
+                    turn_id: String::new(),
                     tool_name: "shell".to_owned(),
                     outcome: "SUCCEEDED".to_owned(),
                     output_json: large_event_output.clone(),
+                    output_projection_json: None,
                 })?,
             ),
             (
@@ -3132,9 +3142,11 @@ fn no_apply_metadata_preserves_original_messages_on_units_mismatch() -> Result<(
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: "tool-2".to_owned(),
                     task_id: "task-2".to_owned(),
+                    turn_id: String::new(),
                     tool_name: "shell".to_owned(),
                     outcome: "SUCCEEDED".to_owned(),
                     output_json: large_event_output,
+                    output_projection_json: None,
                 })?,
             ),
         ],
@@ -3190,9 +3202,11 @@ fn microcompact_message_range_fallback_replaces_only_tool_messages() -> Result<(
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: "unmatched-event-id-1".to_owned(),
                     task_id: "task-1".to_owned(),
+                    turn_id: String::new(),
                     tool_name: "shell".to_owned(),
                     outcome: "SUCCEEDED".to_owned(),
                     output_json: large_tool_output,
+                    output_projection_json: None,
                 })?,
             ),
             (
@@ -3200,12 +3214,14 @@ fn microcompact_message_range_fallback_replaces_only_tool_messages() -> Result<(
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: "unmatched-event-id-2".to_owned(),
                     task_id: "task-2".to_owned(),
+                    turn_id: String::new(),
                     tool_name: "shell".to_owned(),
                     outcome: "SUCCEEDED".to_owned(),
                     output_json: serde_json::json!({
                         "stdout": "noise noise noise repeated_tool_noise"
                     })
                     .to_string(),
+                    output_projection_json: None,
                 })?,
             ),
         ],
@@ -3461,12 +3477,14 @@ fn soft_threshold_triggers_microcompact_before_autocompact() -> Result<()> {
             serde_json::to_string(&ToolCallCompletedPayload {
                 tool_call_id: "tool-1".to_owned(),
                 task_id: "task-1".to_owned(),
+                turn_id: String::new(),
                 tool_name: "shell".to_owned(),
                 outcome: "SUCCEEDED".to_owned(),
                 output_json: serde_json::json!({
                     "stdout": "noise noise noise repeated_tool_noise"
                 })
                 .to_string(),
+                output_projection_json: None,
             })?,
         ),
         (
@@ -3474,12 +3492,14 @@ fn soft_threshold_triggers_microcompact_before_autocompact() -> Result<()> {
             serde_json::to_string(&ToolCallCompletedPayload {
                 tool_call_id: "tool-2".to_owned(),
                 task_id: "task-2".to_owned(),
+                turn_id: String::new(),
                 tool_name: "shell".to_owned(),
                 outcome: "SUCCEEDED".to_owned(),
                 output_json: serde_json::json!({
                     "stdout": "diagnostic diagnostic diagnostic repeated_tool_noise"
                 })
                 .to_string(),
+                output_projection_json: None,
             })?,
         ),
     ];

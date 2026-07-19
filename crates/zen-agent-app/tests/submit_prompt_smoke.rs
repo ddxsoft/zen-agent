@@ -859,9 +859,11 @@ fn submit_prompt_same_turn_utilization_drops_after_stage() -> Result<()> {
             serde_json::to_string(&zen_agent_domain::ToolCallCompletedPayload {
                 tool_call_id: "submit-tool-1".to_owned(),
                 task_id: "task-1".to_owned(),
+                turn_id: String::new(),
                 tool_name: "shell".to_owned(),
                 outcome: "SUCCEEDED".to_owned(),
                 output_json: large_tool_output,
+                output_projection_json: None,
             })?,
         ),
         (
@@ -869,12 +871,14 @@ fn submit_prompt_same_turn_utilization_drops_after_stage() -> Result<()> {
             serde_json::to_string(&zen_agent_domain::ToolCallCompletedPayload {
                 tool_call_id: "submit-tool-2".to_owned(),
                 task_id: "task-2".to_owned(),
+                turn_id: String::new(),
                 tool_name: "shell".to_owned(),
                 outcome: "SUCCEEDED".to_owned(),
                 output_json: serde_json::json!({
                     "stdout": "noise noise noise repeated_tool_noise diagnostic diagnostic diagnostic"
                 })
                 .to_string(),
+                output_projection_json: None,
             })?,
         ),
     ];

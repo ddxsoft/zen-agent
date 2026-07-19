@@ -766,6 +766,7 @@ impl ToolService {
                 serde_json::to_string(&ToolCallRequestedPayload {
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
+                    turn_id: String::new(),
                     tool_name: tool_call.tool_name.clone(),
                 })?,
             )
@@ -783,6 +784,7 @@ impl ToolService {
                 serde_json::to_string(&ToolCallStartedPayload {
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
+                    turn_id: String::new(),
                     tool_name: tool_call.tool_name.clone(),
                 })?,
             )
@@ -913,9 +915,11 @@ impl ToolService {
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
+                    turn_id: String::new(),
                     tool_name: tool_call.tool_name.clone(),
                     outcome: tool_call.lifecycle_state.as_str().to_owned(),
                     output_json: execution.output_json.clone(),
+                    output_projection_json: None,
                 })?,
             )
             .await?;
@@ -1034,6 +1038,7 @@ impl ToolService {
                 serde_json::to_string(&ToolCallRequestedPayload {
                     tool_call_id: stored_tool_call.tool_call_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
+                    turn_id: String::new(),
                     tool_name: stored_tool_call.tool_name.clone(),
                 })?,
             )
@@ -1057,9 +1062,11 @@ impl ToolService {
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
+                    turn_id: String::new(),
                     tool_name: failed_tool_call.tool_name.clone(),
                     outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
                     output_json: failed_tool_call.output_json.unwrap_or_default(),
+                    output_projection_json: None,
                 })?,
             )
             .await?;
@@ -1093,6 +1100,7 @@ impl ToolService {
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: format!("{}-{}", contract_kind.as_str(), Uuid::new_v4()),
                     task_id: task_id.0.to_string(),
+                    turn_id: String::new(),
                     tool_name,
                     outcome: outcome.as_str().to_owned(),
                     output_json: tool_runtime_contract_output_json(
@@ -1102,6 +1110,7 @@ impl ToolService {
                         reason,
                         true,
                     ),
+                    output_projection_json: None,
                 })?,
             )
             .await?;
@@ -1132,9 +1141,11 @@ impl ToolService {
                 serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
                     task_id: task.task_id.0.to_string(),
+                    turn_id: String::new(),
                     tool_name: failed_tool_call.tool_name.clone(),
                     outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
                     output_json: failed_tool_call.output_json.unwrap_or_default(),
+                    output_projection_json: None,
                 })?,
             )
             .await?;

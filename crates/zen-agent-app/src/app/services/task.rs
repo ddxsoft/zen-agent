@@ -712,6 +712,7 @@ impl TaskService {
                     serde_json::to_string(&ToolCallCompletedPayload {
                         tool_call_id: resolution.tool_call_id.clone(),
                         task_id: resolution.task.task_id.0.to_string(),
+                        turn_id: String::new(),
                         tool_name: action.tool_name,
                         outcome: ToolRuntimeOutcome::Denied.as_str().to_owned(),
                         output_json: tool_runtime_contract_output_json(
@@ -721,6 +722,7 @@ impl TaskService {
                             resolution.resolution_note.clone(),
                             true,
                         ),
+                        output_projection_json: None,
                     })?,
                 )
                 .await?;

@@ -444,6 +444,8 @@ pub struct SandboxProfileSelectedPayload {
 pub struct ToolCallRequestedPayload {
     pub tool_call_id: String,
     pub task_id: String,
+    #[serde(default)]
+    pub turn_id: String,
     pub tool_name: String,
 }
 
@@ -451,6 +453,8 @@ pub struct ToolCallRequestedPayload {
 pub struct ToolCallStartedPayload {
     pub tool_call_id: String,
     pub task_id: String,
+    #[serde(default)]
+    pub turn_id: String,
     pub tool_name: String,
 }
 
@@ -458,9 +462,13 @@ pub struct ToolCallStartedPayload {
 pub struct ToolCallCompletedPayload {
     pub tool_call_id: String,
     pub task_id: String,
+    #[serde(default)]
+    pub turn_id: String,
     pub tool_name: String,
     pub outcome: String,
     pub output_json: String,
+    #[serde(default)]
+    pub output_projection_json: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -253,9 +253,11 @@ async fn sqlite_runtime_event_store_round_trips_tool_outcome_payload_after_reope
             payload_json: serde_json::to_string(&zen_agent_domain::ToolCallCompletedPayload {
                 task_id: "task-1".to_owned(),
                 tool_call_id: "tool-call-1".to_owned(),
+                turn_id: String::new(),
                 tool_name: "native.fs.write".to_owned(),
                 outcome: "FAILED".to_owned(),
                 output_json,
+                output_projection_json: None,
             })?,
             recorded_at: now,
         })
