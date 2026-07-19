@@ -7,6 +7,15 @@ use zen_agent_ports::{ToolExecutionResult, ToolExecutionStatus};
 
 use crate::task::snapshot::ToolCallSnapshot;
 
+pub(crate) const TOOL_EVENT_OUTPUT_PROJECTION_MAX_BYTES: usize = 16 * 1024;
+
+pub(crate) fn tool_event_output_projection(output_json: &str) -> String {
+    zen_agent_adapters::bounded_sanitized_tool_output_projection(
+        output_json,
+        TOOL_EVENT_OUTPUT_PROJECTION_MAX_BYTES,
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedToolPrompt {
     pub(crate) requested_tool_name: String,
@@ -248,4 +257,21 @@ pub(crate) fn latest_tool_outcome_projection(
                     }),
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{tool_event_output_projection, TOOL_EVENT_OUTPUT_PROJECTION_MAX_BYTES};
+
+    #[test]
+    fn tool_event_output_projection_uses_fixed_budget() -> anyhow::Result<()> {
+        let raw = serde_json::json!({ "stdout": "界".repeat(20_000) }).to_string();
+        let projection = tool_event_output_projection(&raw);
+
+        assert_eq!(TOOL_EVENT_OUTPUT_PROJECTION_MAX_BYTES, 16 * 1024);
+        assert!(projection.len() <= TOOL_EVENT_OUTPUT_PROJECTION_MAX_BYTES);
+        assert!(!projection.is_empty());
+        serde_json::from_str::<serde_json::Value>(&projection)?;
+        Ok(())
+    }
 }

@@ -29,8 +29,8 @@ pub use native_tool_executor::{
     PathSafetyClassification, ShellCommandClassification,
 };
 pub use output_compactor::{
-    reduce_tool_output_projection, sanitized_tool_output_failure_projection,
-    BuiltinToolOutputCompactor,
+    bounded_sanitized_tool_output_projection, reduce_tool_output_projection,
+    sanitized_tool_output_failure_projection, BuiltinToolOutputCompactor,
 };
 pub use readonly_git::{
     query_native_git_diff, query_native_git_log, query_native_git_show, query_native_git_status,

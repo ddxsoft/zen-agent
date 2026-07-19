@@ -199,6 +199,50 @@ pub fn sanitized_tool_output_failure_projection(
     }
 }
 
+pub fn bounded_sanitized_tool_output_projection(
+    original_output_json: &str,
+    max_bytes: usize,
+) -> String {
+    const MIN_PROJECTION_BYTES: usize = 128;
+    const EMPTY_PROJECTION: &str = r#"{"summary_kind":"tool_event_output_projection"}"#;
+
+    let max_bytes = max_bytes.max(MIN_PROJECTION_BYTES);
+    let normalized = original_output_json.replace('\0', " ");
+    let sanitized = sanitize_tool_output_preview(&normalized);
+    let mut prefix = truncate_utf8_bytes(&sanitized, max_bytes.saturating_sub(128));
+
+    loop {
+        let candidate = serde_json::json!({
+            "summary_kind": "tool_event_output_projection",
+            "selected_prefix": prefix,
+            "original_bytes": original_output_json.len(),
+            "truncated": prefix.len() < sanitized.len(),
+            "redaction_status": redaction_status(original_output_json),
+        })
+        .to_string();
+        if candidate.len() <= max_bytes {
+            return candidate;
+        }
+        if prefix.is_empty() {
+            return EMPTY_PROJECTION.to_owned();
+        }
+        let overflow = candidate.len().saturating_sub(max_bytes).max(1);
+        let next_len = prefix.len().saturating_sub(overflow);
+        prefix = truncate_utf8_bytes(&prefix, next_len);
+    }
+}
+
+fn truncate_utf8_bytes(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_owned();
+    }
+    let mut end = max_bytes.min(value.len());
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value[..end].to_owned()
+}
+
 fn truncate_chars(value: &str, max_chars: usize) -> String {
     value.chars().take(max_chars).collect()
 }

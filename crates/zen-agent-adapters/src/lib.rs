@@ -131,10 +131,10 @@ pub use policy::{
 pub use sqlite::SqliteRuntimeStateStore;
 #[cfg(feature = "full")]
 pub use tools::{
-    apply_native_fs_edit, apply_native_fs_patch, build_mcp_mutation_preview,
-    classify_glob_pattern as classify_glob_pattern_for_test, classify_shell_command,
-    classify_shell_command as classify_shell_command_for_test, classify_workspace_path,
-    classify_workspace_path as classify_workspace_path_for_test,
+    apply_native_fs_edit, apply_native_fs_patch, bounded_sanitized_tool_output_projection,
+    build_mcp_mutation_preview, classify_glob_pattern as classify_glob_pattern_for_test,
+    classify_shell_command, classify_shell_command as classify_shell_command_for_test,
+    classify_workspace_path, classify_workspace_path as classify_workspace_path_for_test,
     local_plugin_executable_registry_source_from_snapshot,
     local_skill_executable_registry_source_from_snapshot, parse_native_fs_patch,
     preview_native_fs_edit, preview_native_fs_patch, query_native_git_diff, query_native_git_log,
