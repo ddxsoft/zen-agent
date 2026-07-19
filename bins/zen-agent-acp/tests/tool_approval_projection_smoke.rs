@@ -1,12 +1,31 @@
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use agent_client_protocol::schema::v1::{
+    ContentBlock, PromptRequest, SessionId, SessionUpdate, StopReason, TextContent, ToolCallStatus,
+};
+use async_trait::async_trait;
 use zen_agent_acp::{
     approval_projection::{
         ApprovalCorrelation, ApprovalTerminalCoordinator, DeniedTerminalDecision,
     },
+    error::BridgeError,
     map::{
         events::ToolProjectionEvent,
         tool_calls::{ToolFailureReason, ToolProjectionStatus, APPROVAL_DENIED_SUMMARY},
     },
+    methods::session_prompt::{run_prompt_turn, AcpUpdatePort, WriteToken},
+    session_runtime::{AcpSessionRegistry, AcpSessionState, SessionHealth},
     tool_projection::{ProjectionAction, ToolProjectionLedger},
+    turn::TurnRuntimeConfig,
+    zen_client::{ValidatedResourcePath, ZenEventWatcher, ZenSessionPort, ZenTurnPort},
+};
+use zen_agent_client::{
+    ApprovalResponseSnapshot, RuntimeEventSnapshot, SessionSnapshot, SubmitPromptSnapshot,
 };
 
 fn correlation() -> ApprovalCorrelation {
@@ -24,6 +43,231 @@ fn requested(sequence: u64) -> ToolProjectionEvent {
         tool_call_id: "tool-1".into(),
         title: "shell".into(),
     }
+}
+
+fn runtime_event(sequence: u64, event_type: &str, payload: &str) -> RuntimeEventSnapshot {
+    RuntimeEventSnapshot {
+        session_id: "zen-1".into(),
+        sequence_no: sequence,
+        event_type: event_type.into(),
+        payload_json: payload.into(),
+        recorded_at: String::new(),
+        requested_after_sequence_no: 0,
+        latest_sequence_no: sequence,
+        replay_kind: String::new(),
+        stream_terminal: false,
+    }
+}
+
+struct ScenarioWatcher {
+    batches: Arc<Mutex<VecDeque<Vec<RuntimeEventSnapshot>>>>,
+    turn_id: Arc<Mutex<Option<String>>>,
+}
+
+#[async_trait]
+impl ZenEventWatcher for ScenarioWatcher {
+    async fn next_batch(&mut self) -> Result<Vec<RuntimeEventSnapshot>, BridgeError> {
+        while self.turn_id.lock().unwrap().is_none() {
+            tokio::task::yield_now().await;
+        }
+        let turn_id = self.turn_id.lock().unwrap().clone().unwrap();
+        let batch = self.batches.lock().unwrap().pop_front();
+        let Some(batch) = batch else {
+            std::future::pending::<()>().await;
+            unreachable!();
+        };
+        Ok(batch
+            .into_iter()
+            .map(|mut event| {
+                event.payload_json = event.payload_json.replace("TURN", &turn_id);
+                event
+            })
+            .collect())
+    }
+}
+
+#[derive(Clone)]
+struct ScenarioPorts {
+    batches: Arc<Mutex<VecDeque<Vec<RuntimeEventSnapshot>>>>,
+    turn_id: Arc<Mutex<Option<String>>>,
+    deny_calls: Arc<Mutex<usize>>,
+}
+
+#[async_trait]
+impl ZenSessionPort for ScenarioPorts {
+    async fn start_session(&self, _: PathBuf) -> Result<SessionSnapshot, BridgeError> {
+        unreachable!()
+    }
+
+    async fn validate_session_resource_path(
+        &self,
+        _: &str,
+        path: PathBuf,
+    ) -> Result<ValidatedResourcePath, BridgeError> {
+        Ok(ValidatedResourcePath {
+            canonical_path: path,
+        })
+    }
+}
+
+#[async_trait]
+impl ZenTurnPort for ScenarioPorts {
+    async fn establish_event_watcher(
+        &self,
+        _: &str,
+        _: u64,
+    ) -> Result<Box<dyn ZenEventWatcher>, BridgeError> {
+        Ok(Box::new(ScenarioWatcher {
+            batches: Arc::clone(&self.batches),
+            turn_id: Arc::clone(&self.turn_id),
+        }))
+    }
+
+    async fn submit_prompt_with_turn(
+        &self,
+        _: &str,
+        turn_id: &str,
+        _: String,
+    ) -> Result<SubmitPromptSnapshot, BridgeError> {
+        *self.turn_id.lock().unwrap() = Some(turn_id.into());
+        Ok(SubmitPromptSnapshot {
+            session_id: "zen-1".into(),
+            turn_id: turn_id.into(),
+            lifecycle_state: String::new(),
+            workspace_id: String::new(),
+            assistant_text: String::new(),
+            runtime_event_count: 0,
+            last_event_type: String::new(),
+            task_id: String::new(),
+            task_lifecycle_state: String::new(),
+            approval_request_id: String::new(),
+            approval_request_state: String::new(),
+            background_job_id: String::new(),
+            background_job_state: String::new(),
+            applied_skills: Vec::new(),
+        })
+    }
+
+    async fn deny_approval(&self, _: &str) -> Result<ApprovalResponseSnapshot, BridgeError> {
+        *self.deny_calls.lock().unwrap() += 1;
+        Ok(ApprovalResponseSnapshot {
+            approval_request_id: "approval-1".into(),
+            approval_state: "DENIED".into(),
+            task_id: String::new(),
+            task_lifecycle_state: String::new(),
+        })
+    }
+}
+
+#[derive(Default)]
+struct RecordingUpdates {
+    updates: Mutex<Vec<SessionUpdate>>,
+}
+
+#[async_trait]
+impl AcpUpdatePort for RecordingUpdates {
+    async fn send_update_acked(
+        &self,
+        _: &str,
+        update: SessionUpdate,
+    ) -> Result<WriteToken, BridgeError> {
+        self.updates.lock().unwrap().push(update);
+        Ok(WriteToken::new(self.updates.lock().unwrap().len() as u64))
+    }
+}
+
+fn approval_event_batch(extra: &[RuntimeEventSnapshot]) -> Vec<RuntimeEventSnapshot> {
+    let mut events = vec![
+        runtime_event(
+            8,
+            "ToolCallRequested",
+            r#"{"turn_id":"TURN","tool_call_id":"tool-1","tool_name":"shell"}"#,
+        ),
+        runtime_event(
+            9,
+            "ApprovalRequired",
+            r#"{"turn_id":"TURN","approval_request_id":"approval-1","tool_call_id":"tool-1"}"#,
+        ),
+    ];
+    events.extend_from_slice(extra);
+    events
+}
+
+fn approval_resolved(sequence: u64) -> RuntimeEventSnapshot {
+    runtime_event(
+        sequence,
+        "ApprovalResolved",
+        r#"{"turn_id":"TURN","approval_request_id":"approval-1","tool_call_id":"tool-1","decision":"DENIED"}"#,
+    )
+}
+
+fn denied_completion(sequence: u64) -> RuntimeEventSnapshot {
+    runtime_event(
+        sequence,
+        "ToolCallCompleted",
+        r#"{"turn_id":"TURN","tool_call_id":"tool-1","tool_name":"shell","outcome":"DENIED","output_projection_json":"denied"}"#,
+    )
+}
+
+async fn run_approval_scenario(
+    batches: Vec<Vec<RuntimeEventSnapshot>>,
+    config: TurnRuntimeConfig,
+    updates: &RecordingUpdates,
+) -> (
+    Result<agent_client_protocol::schema::v1::PromptResponse, BridgeError>,
+    AcpSessionRegistry,
+) {
+    let registry = AcpSessionRegistry::new(1);
+    registry
+        .insert(AcpSessionState {
+            acp_session_id: "acp-1".into(),
+            zen_session_id: "zen-1".into(),
+            authorization_root: PathBuf::from("E:/workspace"),
+            working_directory: PathBuf::from("E:/workspace"),
+            cursor: 7,
+            health: SessionHealth::Ready,
+            in_flight: None,
+        })
+        .await
+        .unwrap();
+    let ports = ScenarioPorts {
+        batches: Arc::new(Mutex::new(batches.into_iter().collect())),
+        turn_id: Arc::new(Mutex::new(None)),
+        deny_calls: Arc::new(Mutex::new(0)),
+    };
+    let result = run_prompt_turn(
+        "approval-request".into(),
+        PromptRequest::new(
+            SessionId::new("acp-1"),
+            vec![ContentBlock::Text(TextContent::new("prompt"))],
+        ),
+        &registry,
+        &ports,
+        &ports,
+        updates,
+        config,
+    )
+    .await;
+    (result, registry)
+}
+
+fn status_shapes(updates: &RecordingUpdates) -> Vec<(String, Option<String>)> {
+    updates
+        .updates
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|update| {
+            let value = serde_json::to_value(update).unwrap();
+            (
+                value["sessionUpdate"].as_str().unwrap().to_owned(),
+                value
+                    .get("status")
+                    .and_then(|status| status.as_str())
+                    .map(str::to_owned),
+            )
+        })
+        .collect()
 }
 
 #[test]
@@ -135,5 +379,180 @@ fn ledger_rejects_synthetic_denied_for_missing_or_completed_tools() {
             .unwrap_err()
             .public_code(),
         "acp.tool_projection.invalid_transition"
+    );
+}
+
+#[tokio::test]
+async fn resolved_first_emits_one_failed_update_before_refusal() {
+    let updates = RecordingUpdates::default();
+    let (result, registry) = run_approval_scenario(
+        vec![vec![
+            runtime_event(
+                8,
+                "ToolCallRequested",
+                r#"{"turn_id":"TURN","tool_call_id":"tool-1","tool_name":"shell"}"#,
+            ),
+            runtime_event(
+                9,
+                "ApprovalRequired",
+                r#"{"turn_id":"TURN","approval_request_id":"approval-1","tool_call_id":"tool-1"}"#,
+            ),
+            approval_resolved(10),
+            denied_completion(11),
+        ]],
+        TurnRuntimeConfig::new(Duration::from_secs(2)),
+        &updates,
+    )
+    .await;
+
+    assert_eq!(result.unwrap().stop_reason, StopReason::Refusal);
+    assert_eq!(
+        status_shapes(&updates),
+        vec![
+            ("tool_call".into(), None),
+            ("tool_call_update".into(), Some("failed".into())),
+        ]
+    );
+    assert_eq!(
+        registry.shutdown_snapshot().await.pending_approvals.len(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn completion_first_reuses_service_denied_update_and_refuses_once() {
+    let updates = RecordingUpdates::default();
+    let (result, _) = run_approval_scenario(
+        vec![vec![
+            runtime_event(
+                8,
+                "ToolCallRequested",
+                r#"{"turn_id":"TURN","tool_call_id":"tool-1","tool_name":"shell"}"#,
+            ),
+            runtime_event(
+                9,
+                "ApprovalRequired",
+                r#"{"turn_id":"TURN","approval_request_id":"approval-1","tool_call_id":"tool-1"}"#,
+            ),
+            denied_completion(10),
+            approval_resolved(11),
+        ]],
+        TurnRuntimeConfig::new(Duration::from_secs(2)),
+        &updates,
+    )
+    .await;
+
+    assert_eq!(result.unwrap().stop_reason, StopReason::Refusal);
+    assert_eq!(
+        status_shapes(&updates)
+            .into_iter()
+            .filter(|(_, status)| status.as_deref() == Some("failed"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn confirmed_deny_timeout_synthesizes_failed_update_before_refusal() {
+    let updates = RecordingUpdates::default();
+    let config = TurnRuntimeConfig {
+        approval_confirm_timeout: Duration::from_millis(25),
+        ..TurnRuntimeConfig::new(Duration::from_secs(2))
+    };
+    let (result, _) =
+        run_approval_scenario(vec![approval_event_batch(&[]), vec![]], config, &updates).await;
+
+    assert_eq!(result.unwrap().stop_reason, StopReason::Refusal);
+    assert_eq!(
+        status_shapes(&updates)
+            .into_iter()
+            .filter(|(_, status)| status.as_deref() == Some("failed"))
+            .count(),
+        1
+    );
+}
+
+struct BlockingDeniedUpdates {
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl AcpUpdatePort for BlockingDeniedUpdates {
+    async fn send_update_acked(
+        &self,
+        _: &str,
+        update: SessionUpdate,
+    ) -> Result<WriteToken, BridgeError> {
+        if matches!(
+            update,
+            SessionUpdate::ToolCallUpdate(ref patch)
+                if patch.fields.status == Some(ToolCallStatus::Failed)
+        ) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        Ok(WriteToken::new(1))
+    }
+}
+
+#[tokio::test]
+async fn denied_terminal_receipt_blocks_refusal_response() {
+    let registry = AcpSessionRegistry::new(1);
+    registry
+        .insert(AcpSessionState {
+            acp_session_id: "acp-1".into(),
+            zen_session_id: "zen-1".into(),
+            authorization_root: PathBuf::from("E:/workspace"),
+            working_directory: PathBuf::from("E:/workspace"),
+            cursor: 7,
+            health: SessionHealth::Ready,
+            in_flight: None,
+        })
+        .await
+        .unwrap();
+    let ports = ScenarioPorts {
+        batches: Arc::new(Mutex::new(
+            vec![approval_event_batch(&[approval_resolved(10)])]
+                .into_iter()
+                .collect(),
+        )),
+        turn_id: Arc::new(Mutex::new(None)),
+        deny_calls: Arc::new(Mutex::new(0)),
+    };
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let updates = Arc::new(BlockingDeniedUpdates {
+        entered: Arc::clone(&entered),
+        release: Arc::clone(&release),
+    });
+    let task = tokio::spawn({
+        let registry = registry.clone();
+        let ports = ports.clone();
+        let updates = Arc::clone(&updates);
+        async move {
+            run_prompt_turn(
+                "approval-request".into(),
+                PromptRequest::new(
+                    SessionId::new("acp-1"),
+                    vec![ContentBlock::Text(TextContent::new("prompt"))],
+                ),
+                &registry,
+                &ports,
+                &ports,
+                updates.as_ref(),
+                TurnRuntimeConfig::new(Duration::from_secs(2)),
+            )
+            .await
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(1), entered.notified())
+        .await
+        .expect("denied terminal receipt was not entered");
+    assert!(!task.is_finished());
+    release.notify_one();
+    assert_eq!(
+        task.await.unwrap().unwrap().stop_reason,
+        StopReason::Refusal
     );
 }

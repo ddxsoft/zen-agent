@@ -3,7 +3,9 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::Barrier;
 use zen_agent_acp::{
     error::BridgeErrorKind,
-    session_runtime::{AcpSessionRegistry, AcpSessionState, SessionHealth},
+    session_runtime::{
+        AcpSessionRegistry, AcpSessionState, PendingApprovalShutdown, SessionHealth,
+    },
     turn::{InFlightTurn, TurnRuntimeConfig, TurnState},
 };
 
@@ -135,4 +137,40 @@ async fn unknown_and_quarantined_sessions_fail_closed() {
             reason_code: "acp.turn.failed"
         }
     );
+}
+
+#[tokio::test]
+async fn confirmed_denial_atomically_clears_pending_approval_and_turn() {
+    let registry = AcpSessionRegistry::new(1);
+    registry.insert(session("acp-1", "zen-1")).await.unwrap();
+    registry.begin_turn("acp-1", turn("deny")).await.unwrap();
+    registry
+        .transition_turn("acp-1", TurnState::Submitting, TurnState::DenyingApproval)
+        .await
+        .unwrap();
+    registry
+        .register_pending_approval(PendingApprovalShutdown {
+            acp_session_id: "acp-1".into(),
+            approval_request_id: "approval-1".into(),
+            turn_id: "turn-deny".into(),
+            tool_call_id: "tool-1".into(),
+        })
+        .await
+        .unwrap();
+    let unconfirmed = registry.finish_confirmed_denial("acp-1").await.unwrap_err();
+    assert_eq!(unconfirmed.public_code(), "acp.approval.deny_unconfirmed");
+    assert!(registry.claim_pending_approval_deny("acp-1").await.unwrap());
+    registry
+        .complete_pending_approval_deny("acp-1")
+        .await
+        .unwrap();
+    assert!(registry.finish_confirmed_denial("acp-1").await.unwrap());
+    let state = registry.get_by_acp("acp-1").await.unwrap();
+    assert_eq!(state.health, SessionHealth::Ready);
+    assert!(state.in_flight.is_none());
+    assert!(registry
+        .shutdown_snapshot()
+        .await
+        .pending_approvals
+        .is_empty());
 }

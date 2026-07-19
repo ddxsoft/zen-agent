@@ -95,11 +95,16 @@ impl ZenTurnPort for ApprovalPorts {
             batches: VecDeque::from([
                 vec![event(
                     8,
+                    "ToolCallRequested",
+                    r#"{"turn_id":"TURN","tool_call_id":"tool-1","tool_name":"shell"}"#,
+                )],
+                vec![event(
+                    9,
                     "ApprovalRequired",
                     r#"{"turn_id":"TURN","approval_request_id":"approval-1","tool_call_id":"tool-1"}"#,
                 )],
                 vec![event(
-                    9,
+                    10,
                     "ApprovalResolved",
                     r#"{"turn_id":"TURN","approval_request_id":"approval-1","tool_call_id":"tool-1","decision":"DENIED"}"#,
                 )],

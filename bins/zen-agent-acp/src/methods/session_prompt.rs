@@ -8,10 +8,13 @@ use uuid::Uuid;
 use zen_agent_client::RuntimeEventSnapshot;
 
 use crate::{
+    approval_projection::{
+        ApprovalCorrelation, ApprovalTerminalCoordinator, DeniedTerminalDecision,
+    },
     error::{BridgeError, BridgeErrorKind},
     map::{
         content::map_content_blocks,
-        events::{map_zen_event, MappedZenEvent},
+        events::{map_zen_event, MappedZenEvent, ToolProjectionEvent},
         tool_calls::map_projection_action,
     },
     session_runtime::{AcpSessionRegistry, PendingApprovalShutdown},
@@ -158,12 +161,26 @@ async fn run_started_turn(
         }
     }
     loop {
-        let events = if let Some(approval) = &pending_approval {
-            timeout_at(approval.confirm_deadline, watcher.next_batch())
-                .await
-                .map_err(|_| {
-                    BridgeError::new(BridgeErrorKind::Internal, "acp.approval.deny_unconfirmed")
-                })??
+        let events = if let Some(approval) = pending_approval.as_mut() {
+            match timeout_at(approval.confirm_deadline(), watcher.next_batch()).await {
+                Ok(events) => events?,
+                Err(_) => {
+                    if let DeniedTerminalDecision::EmitDenied { tool_call_id } =
+                        approval.on_deadline()
+                    {
+                        emit_synthetic_denied_acked(
+                            acp_session_id,
+                            sequence.last_sequence().saturating_add(1),
+                            &tool_call_id,
+                            &mut ledger,
+                            updates,
+                        )
+                        .await?;
+                        approval.mark_synthetic_terminal_acked(&tool_call_id)?;
+                    }
+                    return finish_refusal(acp_session_id, registry, approval).await;
+                }
+            }
         } else {
             watcher.next_batch().await?
         };
@@ -199,7 +216,7 @@ async fn process_event(
     config: TurnRuntimeConfig,
     sequence: &mut SequenceTracker,
     ledger: &mut ToolProjectionLedger,
-    pending_approval: &mut Option<PendingApproval>,
+    pending_approval: &mut Option<ApprovalTerminalCoordinator>,
 ) -> Result<Option<PromptResponse>, BridgeError> {
     match sequence.observe(event.sequence_no)? {
         SequenceDecision::Duplicate => return Ok(None),
@@ -257,6 +274,12 @@ async fn process_event(
             tool_call_id,
             ..
         } => {
+            if !ledger.contains(&tool_call_id) {
+                return Err(BridgeError::new(
+                    BridgeErrorKind::Internal,
+                    "acp.tool_projection.invalid_transition",
+                ));
+            }
             let current = registry
                 .get_by_acp(acp_session_id)
                 .await
@@ -298,12 +321,14 @@ async fn process_event(
                     "acp.approval.deny_unconfirmed",
                 ));
             }
-            *pending_approval = Some(PendingApproval {
-                approval_request_id,
-                turn_id: event_turn_id,
-                tool_call_id,
-                confirm_deadline: Instant::now() + config.approval_confirm_timeout,
-            });
+            *pending_approval = Some(ApprovalTerminalCoordinator::new_confirmed(
+                ApprovalCorrelation {
+                    approval_request_id,
+                    turn_id: event_turn_id,
+                    tool_call_id,
+                },
+                Instant::now() + config.approval_confirm_timeout,
+            ));
             Ok(None)
         }
         MappedZenEvent::ApprovalDenied {
@@ -312,35 +337,48 @@ async fn process_event(
             tool_call_id,
             ..
         } => {
-            let approval = pending_approval.as_ref().ok_or_else(|| {
+            let approval = pending_approval.as_mut().ok_or_else(|| {
                 BridgeError::new(BridgeErrorKind::Internal, "acp.approval.deny_unconfirmed")
             })?;
-            if approval.approval_request_id != approval_request_id
-                || approval.turn_id != event_turn_id
-                || approval.tool_call_id != tool_call_id
-            {
-                return Err(BridgeError::new(
-                    BridgeErrorKind::Internal,
-                    "acp.approval.deny_unconfirmed",
-                ));
+            match approval.observe_resolved(&approval_request_id, &event_turn_id, &tool_call_id)? {
+                DeniedTerminalDecision::EmitDenied { tool_call_id } => {
+                    emit_synthetic_denied_acked(
+                        acp_session_id,
+                        event.sequence_no,
+                        &tool_call_id,
+                        ledger,
+                        updates,
+                    )
+                    .await?;
+                    approval.mark_synthetic_terminal_acked(&tool_call_id)?;
+                }
+                DeniedTerminalDecision::AlreadyAcked => {}
             }
-            if !registry
-                .finish_turn(
-                    acp_session_id,
-                    TurnState::DenyingApproval,
-                    TurnState::Refused,
-                )
-                .await?
-            {
-                return Err(state_conflict());
-            }
-            registry.clear_pending_approval(acp_session_id).await?;
-            Ok(Some(PromptResponse::new(StopReason::Refusal)))
+            Ok(Some(
+                finish_refusal(acp_session_id, registry, approval).await?,
+            ))
         }
         MappedZenEvent::ToolCall(event) => {
-            for action in ledger.observe(event)? {
-                if let Some(update) = map_projection_action(action)? {
-                    updates.send_update_acked(acp_session_id, update).await?;
+            let denied_identity = match &event {
+                ToolProjectionEvent::Completed {
+                    turn_id,
+                    tool_call_id,
+                    terminal,
+                    ..
+                } if terminal.failure_reason
+                    == Some(crate::map::tool_calls::ToolFailureReason::Denied) =>
+                {
+                    Some((turn_id.clone(), tool_call_id.clone()))
+                }
+                _ => None,
+            };
+            send_projection_actions_acked(acp_session_id, ledger.observe(event)?, updates).await?;
+            if let Some((event_turn_id, tool_call_id)) = denied_identity {
+                if let Some(approval) = pending_approval.as_mut() {
+                    approval.observe_completion_acked(&event_turn_id, &tool_call_id, true)?;
+                    return Ok(Some(
+                        finish_refusal(acp_session_id, registry, approval).await?,
+                    ));
                 }
             }
             Ok(None)
@@ -349,11 +387,45 @@ async fn process_event(
     }
 }
 
-struct PendingApproval {
-    approval_request_id: String,
-    turn_id: String,
-    tool_call_id: String,
-    confirm_deadline: Instant,
+async fn send_projection_actions_acked(
+    acp_session_id: &str,
+    actions: Vec<crate::tool_projection::ProjectionAction>,
+    updates: &dyn AcpUpdatePort,
+) -> Result<Option<WriteToken>, BridgeError> {
+    let mut last_token = None;
+    for action in actions {
+        if let Some(update) = map_projection_action(action)? {
+            last_token = Some(updates.send_update_acked(acp_session_id, update).await?);
+        }
+    }
+    Ok(last_token)
+}
+
+async fn emit_synthetic_denied_acked(
+    acp_session_id: &str,
+    sequence: u64,
+    tool_call_id: &str,
+    ledger: &mut ToolProjectionLedger,
+    updates: &dyn AcpUpdatePort,
+) -> Result<WriteToken, BridgeError> {
+    send_projection_actions_acked(
+        acp_session_id,
+        ledger.terminalize_denied(sequence, tool_call_id)?,
+        updates,
+    )
+    .await?
+    .ok_or_else(|| BridgeError::new(BridgeErrorKind::Internal, "acp.writer.empty_update"))
+}
+
+async fn finish_refusal(
+    acp_session_id: &str,
+    registry: &AcpSessionRegistry,
+    approval: &ApprovalTerminalCoordinator,
+) -> Result<PromptResponse, BridgeError> {
+    if !approval.ready_to_refuse() || !registry.finish_confirmed_denial(acp_session_id).await? {
+        return Err(state_conflict());
+    }
+    Ok(PromptResponse::new(StopReason::Refusal))
 }
 
 async fn deny_with_retry(

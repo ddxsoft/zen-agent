@@ -394,6 +394,36 @@ impl AcpSessionRegistry {
         Ok(())
     }
 
+    pub async fn finish_confirmed_denial(&self, acp_session_id: &str) -> Result<bool, BridgeError> {
+        let mut state = self.state.write().await;
+        let completed = state
+            .pending_approvals
+            .get(acp_session_id)
+            .map(|entry| entry.claimed && entry.completed)
+            .ok_or_else(|| {
+                BridgeError::new(BridgeErrorKind::SessionConflict, "acp.approval.not_pending")
+            })?;
+        if !completed {
+            return Err(BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.approval.deny_unconfirmed",
+            ));
+        }
+        {
+            let session = get_session_mut(&mut state, acp_session_id)?;
+            if !matches!(
+                session.in_flight.as_ref(),
+                Some(turn) if turn.state == TurnState::DenyingApproval
+            ) {
+                return Ok(false);
+            }
+            session.in_flight = None;
+            session.health = SessionHealth::Ready;
+        }
+        state.pending_approvals.remove(acp_session_id);
+        Ok(true)
+    }
+
     pub async fn shutdown_snapshot(&self) -> ShutdownSnapshot {
         let state = self.state.read().await;
         ShutdownSnapshot {
