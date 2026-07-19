@@ -1,0 +1,5 @@
+{"sessionUpdate":"tool_call","toolCallId":"call-fixture","title":"shell"}
+{"sessionUpdate":"tool_call_update","toolCallId":"call-fixture","status":"pending"}
+{"sessionUpdate":"tool_call_update","toolCallId":"call-fixture","status":"in_progress"}
+{"sessionUpdate":"tool_call_update","toolCallId":"call-fixture","status":"completed","content":[{"type":"content","content":{"type":"text","text":"fixture complete"}}]}
+{"sessionUpdate":"tool_call_update","toolCallId":"call-fixture","status":"failed","content":[{"type":"content","content":{"type":"text","text":"tool execution denied"}}],"_meta":{"zen-agent/tool_failure_reason":"denied"}}

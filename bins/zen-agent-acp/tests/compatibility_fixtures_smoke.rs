@@ -4,6 +4,9 @@ use std::{
     time::Duration,
 };
 
+use agent_client_protocol::schema::v1::{
+    PromptResponse, SessionId, SessionNotification, SessionUpdate, StopReason,
+};
 use agent_client_protocol::ByteStreams;
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -13,6 +16,10 @@ use zen_agent_acp::{
     config::AcpBridgeConfig,
     connection::{run_connection, AcpConnectionDeps},
     error::BridgeError,
+    map::tool_calls::{
+        map_projection_action, ToolFailureReason, ToolProjectionStatus, TOOL_OUTPUT_MAX_BYTES,
+    },
+    tool_projection::ProjectionAction,
     zen_client::{ValidatedResourcePath, ZenEventWatcher, ZenSessionPort, ZenTurnPort},
 };
 use zen_agent_client::{
@@ -21,6 +28,23 @@ use zen_agent_client::{
 
 const INITIALIZE: &str = include_str!("fixtures/grok_build_v0_10_4/initialize_string_id.jsonl");
 const ESCAPED_NEW: &str = include_str!("fixtures/grok_build_v0_10_4/escaped_slash_methods.jsonl");
+const ACP_V1_TOOL_UPDATES: &str = include_str!("fixtures/acp_v1_tool_calls/tool_updates.jsonl");
+const ACP_V1_NOTIFICATION_ORDER: &str =
+    include_str!("fixtures/acp_v1_tool_calls/notification_before_response.jsonl");
+
+fn jsonl_values(input: &str) -> Vec<Value> {
+    input
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("valid JSONL fixture"))
+        .collect()
+}
+
+fn mapped_tool(action: ProjectionAction) -> SessionUpdate {
+    map_projection_action(action)
+        .expect("valid official mapping")
+        .expect("physical update")
+}
 
 fn event(sequence_no: u64, event_type: &str, payload_json: String) -> RuntimeEventSnapshot {
     RuntimeEventSnapshot {
@@ -160,6 +184,88 @@ async fn receive(reader: &mut BufReader<DuplexStream>) -> Value {
         .expect("response timeout")
         .expect("read response");
     serde_json::from_str(line.trim_end()).expect("stdout must contain only JSON-RPC")
+}
+
+#[test]
+fn acp_v1_tool_updates_match_locked_sdk_wire_fixture() {
+    let updates = vec![
+        mapped_tool(ProjectionAction::EmitInitial {
+            tool_call_id: "call-fixture".into(),
+            title: "shell".into(),
+        }),
+        mapped_tool(ProjectionAction::EmitStatus {
+            tool_call_id: "call-fixture".into(),
+            status: ToolProjectionStatus::Pending,
+            failure_reason: None,
+            output_summary: None,
+        }),
+        mapped_tool(ProjectionAction::EmitStatus {
+            tool_call_id: "call-fixture".into(),
+            status: ToolProjectionStatus::InProgress,
+            failure_reason: None,
+            output_summary: None,
+        }),
+        mapped_tool(ProjectionAction::EmitStatus {
+            tool_call_id: "call-fixture".into(),
+            status: ToolProjectionStatus::Completed,
+            failure_reason: None,
+            output_summary: Some("fixture complete".into()),
+        }),
+        mapped_tool(ProjectionAction::EmitStatus {
+            tool_call_id: "call-fixture".into(),
+            status: ToolProjectionStatus::Failed,
+            failure_reason: Some(ToolFailureReason::Denied),
+            output_summary: Some("tool execution denied".into()),
+        }),
+    ];
+    let actual = updates
+        .into_iter()
+        .map(|update| serde_json::to_value(update).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(actual, jsonl_values(ACP_V1_TOOL_UPDATES));
+}
+
+#[test]
+fn acp_v1_tool_summary_limit_and_notification_order_are_stable() {
+    let summary = "x".repeat(TOOL_OUTPUT_MAX_BYTES);
+    let terminal = mapped_tool(ProjectionAction::EmitStatus {
+        tool_call_id: "call-fixture".into(),
+        status: ToolProjectionStatus::Completed,
+        failure_reason: None,
+        output_summary: Some(summary),
+    });
+    let terminal_value = serde_json::to_value(&terminal).unwrap();
+    assert_eq!(
+        terminal_value["content"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .len(),
+        TOOL_OUTPUT_MAX_BYTES
+    );
+    assert!(!serde_json::to_string(&terminal_value)
+        .unwrap()
+        .contains("rawOutput"));
+
+    let notification = json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": SessionNotification::new(
+            SessionId::new("session-fixture"),
+            mapped_tool(ProjectionAction::EmitInitial {
+                tool_call_id: "call-fixture".into(),
+                title: "shell".into(),
+            }),
+        ),
+    });
+    let response = json!({
+        "jsonrpc": "2.0",
+        "id": 9,
+        "result": PromptResponse::new(StopReason::EndTurn),
+    });
+    assert_eq!(
+        vec![notification, response],
+        jsonl_values(ACP_V1_NOTIFICATION_ORDER)
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
