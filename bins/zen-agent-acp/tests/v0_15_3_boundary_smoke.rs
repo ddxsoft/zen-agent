@@ -479,3 +479,21 @@ fn m4_evidence_records_every_acp_focused_target() {
         assert!(evidence.contains(target), "missing ACP row: {target}");
     }
 }
+
+#[test]
+fn m4_evidence_records_affected_and_static_gates() {
+    let contract = contract();
+    let qualification = &contract["adoptionQualification"];
+    let evidence = read_workspace(
+        qualification["evidencePath"]
+            .as_str()
+            .expect("M4 evidence path"),
+    );
+
+    for section in ["affectedTargets", "staticGates"] {
+        for value in qualification[section].as_array().expect("M4 rows") {
+            let marker = value.as_str().expect("M4 marker");
+            assert!(evidence.contains(marker), "missing evidence row: {marker}");
+        }
+    }
+}
