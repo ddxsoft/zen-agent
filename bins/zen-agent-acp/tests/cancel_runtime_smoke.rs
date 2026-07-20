@@ -70,6 +70,7 @@ async fn begin_streaming_turn(registry: &AcpSessionRegistry, turn_id: &str) {
 struct RecordingCancelPort {
     outcome: CancelTurnOutcomeSnapshot,
     calls: Arc<Mutex<Vec<CancelTurnInput>>>,
+    never_returns: bool,
 }
 
 impl RecordingCancelPort {
@@ -77,6 +78,15 @@ impl RecordingCancelPort {
         Self {
             outcome,
             calls: Arc::new(Mutex::new(Vec::new())),
+            never_returns: false,
+        }
+    }
+
+    fn never_returns() -> Self {
+        Self {
+            outcome: CancelTurnOutcomeSnapshot::Accepted,
+            calls: Arc::new(Mutex::new(Vec::new())),
+            never_returns: true,
         }
     }
 
@@ -113,6 +123,9 @@ impl ZenTurnPort for RecordingCancelPort {
 
     async fn cancel_turn(&self, input: CancelTurnInput) -> Result<CancelTurnSnapshot, BridgeError> {
         self.calls.lock().unwrap().push(input.clone());
+        if self.never_returns {
+            std::future::pending::<()>().await;
+        }
         Ok(CancelTurnSnapshot {
             session_id: input.identity.zen_session_id,
             turn_id: input.identity.turn_id,
@@ -311,4 +324,75 @@ async fn already_terminal_observes_runtime_winner_without_claiming_cancelled() {
             .state,
         TurnState::Cancelled
     );
+}
+
+#[tokio::test]
+async fn cancellation_diagnostics_are_bounded_and_do_not_capture_prompt_data() {
+    let registry = ready_registry().await;
+    for _ in 0..3 {
+        assert_eq!(
+            registry.begin_cancel("acp-1").await.unwrap(),
+            CancelStartOutcome::NoActiveTurn
+        );
+    }
+    begin_streaming_turn(&registry, "turn-1").await;
+    let identity = match registry.begin_cancel("acp-1").await.unwrap() {
+        CancelStartOutcome::Dispatch(identity) => identity,
+        other => panic!("{other:?}"),
+    };
+    for _ in 0..3 {
+        assert_eq!(
+            registry.begin_cancel("acp-1").await.unwrap(),
+            CancelStartOutcome::Duplicate(identity.clone())
+        );
+    }
+    registry.record_cancel_stale_event().await;
+    registry.record_cancel_writer_failure().await;
+    let diagnostics = registry.cancel_diagnostics().await;
+    assert_eq!(diagnostics.no_active_count, 3);
+    assert_eq!(diagnostics.duplicate_count, 3);
+    assert_eq!(diagnostics.stale_event_count, 1);
+    assert_eq!(diagnostics.writer_failure_count, 1);
+    assert!(!format!("{diagnostics:?}").contains("secret-prompt"));
+}
+
+#[tokio::test]
+async fn cancel_not_found_quarantines_without_fabricating_cancelled() {
+    let registry = ready_registry().await;
+    begin_streaming_turn(&registry, "turn-1").await;
+    let turns = RecordingCancelPort::new(CancelTurnOutcomeSnapshot::NotFound);
+
+    let error = handle_cancel_notification("acp-1", &registry, &turns, Duration::from_secs(1))
+        .await
+        .unwrap_err();
+    assert_eq!(error.public_code(), "acp.cancel.not_found");
+    let session = registry.get_by_acp("acp-1").await.unwrap();
+    assert_eq!(
+        session.health,
+        SessionHealth::Quarantined {
+            reason_code: "acp.cancel.not_found"
+        }
+    );
+    assert_ne!(session.in_flight.unwrap().state, TurnState::Cancelled);
+}
+
+#[tokio::test]
+async fn cancel_rpc_timeout_quarantines_without_cancelled_state() {
+    let registry = ready_registry().await;
+    begin_streaming_turn(&registry, "turn-1").await;
+    let turns = RecordingCancelPort::never_returns();
+
+    let error = handle_cancel_notification("acp-1", &registry, &turns, Duration::ZERO)
+        .await
+        .unwrap_err();
+    assert_eq!(error.public_code(), "acp.cancel.rpc_timeout");
+    let session = registry.get_by_acp("acp-1").await.unwrap();
+    assert_eq!(
+        session.health,
+        SessionHealth::Quarantined {
+            reason_code: "acp.cancel.rpc_timeout"
+        }
+    );
+    assert_ne!(session.in_flight.unwrap().state, TurnState::Cancelled);
+    assert_eq!(turns.calls().len(), 1);
 }

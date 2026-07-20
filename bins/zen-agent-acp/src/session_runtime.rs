@@ -63,6 +63,18 @@ pub struct PermissionDiagnosticSnapshot {
     pub last_reason_code: Option<&'static str>,
 }
 
+/// Bounded cancellation observability.  Deliberately contains no request
+/// payload, RPC message, prompt text, tool output, or filesystem path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CancelDiagnosticSnapshot {
+    pub no_active_count: u64,
+    pub duplicate_count: u64,
+    pub stale_event_count: u64,
+    pub rpc_failure_count: u64,
+    pub writer_failure_count: u64,
+    pub last_reason_code: Option<&'static str>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpSessionState {
     pub acp_session_id: String,
@@ -108,6 +120,7 @@ struct RegistryState {
     orphan: Option<OrphanedZenSession>,
     tool_projection_diagnostics: ToolProjectionDiagnosticSnapshot,
     permission_diagnostics: PermissionDiagnosticSnapshot,
+    cancel_diagnostics: CancelDiagnosticSnapshot,
     accepting: bool,
     pending_permissions: HashMap<String, PendingPermissionEntry>,
 }
@@ -129,6 +142,7 @@ impl AcpSessionRegistry {
                 orphan: None,
                 tool_projection_diagnostics: ToolProjectionDiagnosticSnapshot::default(),
                 permission_diagnostics: PermissionDiagnosticSnapshot::default(),
+                cancel_diagnostics: CancelDiagnosticSnapshot::default(),
                 accepting: true,
                 pending_permissions: HashMap::new(),
             })),
@@ -309,41 +323,67 @@ impl AcpSessionRegistry {
         acp_session_id: &str,
     ) -> Result<CancelStartOutcome, BridgeError> {
         let mut state = self.state.write().await;
-        let session = get_session_mut(&mut state, acp_session_id)?;
-        let zen_session_id = session.zen_session_id.clone();
-        let Some(turn) = session.in_flight.as_mut() else {
+        if state
+            .by_acp
+            .get(acp_session_id)
+            .ok_or_else(|| {
+                BridgeError::new(BridgeErrorKind::SessionNotFound, "acp.session.not_found")
+            })?
+            .in_flight
+            .is_none()
+        {
+            state.cancel_diagnostics.no_active_count =
+                state.cancel_diagnostics.no_active_count.saturating_add(1);
             return Ok(CancelStartOutcome::NoActiveTurn);
-        };
-        match turn.state {
-            TurnState::Submitting
-            | TurnState::Streaming
-            | TurnState::AwaitingPermission
-            | TurnState::SubmittingPermissionDecision
-            | TurnState::DenyingApproval => {
-                let identity = CancelIdentity::new(acp_session_id, &zen_session_id, &turn.turn_id);
-                turn.cancel_request_id = Some(identity.cancel_request_id.clone());
-                turn.state = TurnState::CancelRequested;
-                Ok(CancelStartOutcome::Dispatch(identity))
-            }
-            TurnState::CancelRequested | TurnState::Cancelling => {
-                let cancel_request_id = turn.cancel_request_id.clone().ok_or_else(|| {
-                    BridgeError::new(
-                        BridgeErrorKind::SessionConflict,
-                        "acp.cancel.identity_missing",
-                    )
-                })?;
-                Ok(CancelStartOutcome::Duplicate(CancelIdentity {
-                    acp_session_id: acp_session_id.to_owned(),
-                    zen_session_id,
-                    turn_id: turn.turn_id.clone(),
-                    cancel_request_id,
-                }))
-            }
-            TurnState::Completed
-            | TurnState::Refused
-            | TurnState::Cancelled
-            | TurnState::Failed => Ok(CancelStartOutcome::NoActiveTurn),
         }
+        let outcome = {
+            let session = get_session_mut(&mut state, acp_session_id)?;
+            let zen_session_id = session.zen_session_id.clone();
+            let turn = session.in_flight.as_mut().expect("in-flight prechecked");
+            match turn.state {
+                TurnState::Submitting
+                | TurnState::Streaming
+                | TurnState::AwaitingPermission
+                | TurnState::SubmittingPermissionDecision
+                | TurnState::DenyingApproval => {
+                    let identity =
+                        CancelIdentity::new(acp_session_id, &zen_session_id, &turn.turn_id);
+                    turn.cancel_request_id = Some(identity.cancel_request_id.clone());
+                    turn.state = TurnState::CancelRequested;
+                    CancelStartOutcome::Dispatch(identity)
+                }
+                TurnState::CancelRequested | TurnState::Cancelling => {
+                    let cancel_request_id = turn.cancel_request_id.clone().ok_or_else(|| {
+                        BridgeError::new(
+                            BridgeErrorKind::SessionConflict,
+                            "acp.cancel.identity_missing",
+                        )
+                    })?;
+                    CancelStartOutcome::Duplicate(CancelIdentity {
+                        acp_session_id: acp_session_id.to_owned(),
+                        zen_session_id,
+                        turn_id: turn.turn_id.clone(),
+                        cancel_request_id,
+                    })
+                }
+                TurnState::Completed
+                | TurnState::Refused
+                | TurnState::Cancelled
+                | TurnState::Failed => CancelStartOutcome::NoActiveTurn,
+            }
+        };
+        match outcome {
+            CancelStartOutcome::Duplicate(_) => {
+                state.cancel_diagnostics.duplicate_count =
+                    state.cancel_diagnostics.duplicate_count.saturating_add(1);
+            }
+            CancelStartOutcome::NoActiveTurn => {
+                state.cancel_diagnostics.no_active_count =
+                    state.cancel_diagnostics.no_active_count.saturating_add(1);
+            }
+            CancelStartOutcome::Dispatch(_) => {}
+        }
+        Ok(outcome)
     }
 
     pub async fn mark_cancel_rpc_disposition(
@@ -436,11 +476,34 @@ impl AcpSessionRegistry {
             TurnState::CancelRequested | TurnState::Cancelling => {
                 turn.state = TurnState::Failed;
                 session.health = SessionHealth::Quarantined { reason_code };
+                state.cancel_diagnostics.rpc_failure_count =
+                    state.cancel_diagnostics.rpc_failure_count.saturating_add(1);
+                state.cancel_diagnostics.last_reason_code = Some(reason_code);
             }
             state if is_terminal(state) => {}
             _ => return Err(cancel_state_conflict()),
         }
         Ok(())
+    }
+
+    pub async fn record_cancel_stale_event(&self) {
+        let mut state = self.state.write().await;
+        state.cancel_diagnostics.stale_event_count =
+            state.cancel_diagnostics.stale_event_count.saturating_add(1);
+        state.cancel_diagnostics.last_reason_code = Some("acp.cancel.stale_event");
+    }
+
+    pub async fn record_cancel_writer_failure(&self) {
+        let mut state = self.state.write().await;
+        state.cancel_diagnostics.writer_failure_count = state
+            .cancel_diagnostics
+            .writer_failure_count
+            .saturating_add(1);
+        state.cancel_diagnostics.last_reason_code = Some("acp.cancel.writer_failed");
+    }
+
+    pub async fn cancel_diagnostics(&self) -> CancelDiagnosticSnapshot {
+        self.state.read().await.cancel_diagnostics
     }
 
     pub async fn record_tool_projection_failure(
@@ -954,6 +1017,9 @@ impl AcpSessionRegistry {
     ) -> Result<(), BridgeError> {
         let mut state = self.state.write().await;
         let session = get_session_mut(&mut state, acp_session_id)?;
+        if matches!(session.health, SessionHealth::Quarantined { .. }) {
+            return Ok(());
+        }
         session.health = SessionHealth::Quarantined { reason_code };
         if let Some(turn) = session.in_flight.as_mut() {
             turn.state = TurnState::Failed;

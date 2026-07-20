@@ -103,6 +103,22 @@ pub async fn run_prompt_turn(
     .map_err(|_| BridgeError::new(BridgeErrorKind::Internal, "acp.prompt.timeout"))
     .and_then(|result| result);
 
+    let result = match result {
+        Err(error)
+            if error.public_code() == "acp.prompt.timeout"
+                && matches!(
+                    current_turn_state(registry, &acp_session_id).await,
+                    Ok(TurnState::CancelRequested | TurnState::Cancelling)
+                ) =>
+        {
+            Err(BridgeError::new(
+                BridgeErrorKind::ServiceUnavailable,
+                "acp.cancel.quiescence_failed",
+            ))
+        }
+        other => other,
+    };
+
     if let Err(error) = &result {
         let _ = registry
             .quarantine_session(&acp_session_id, error.public_code())
@@ -298,18 +314,28 @@ async fn process_event(
                 .await?
             {
                 TerminalClaimOutcome::Won => {
-                    send_projection_actions_acked(
+                    if let Err(error) = send_projection_actions_acked(
                         acp_session_id,
                         ledger.terminalize_cancelled(sequence),
                         updates,
                     )
-                    .await?;
+                    .await
+                    {
+                        registry.record_cancel_writer_failure().await;
+                        registry
+                            .quarantine_session(acp_session_id, "acp.cancel.writer_failed")
+                            .await?;
+                        return Err(error);
+                    }
                     registry
                         .finalize_terminal_delivery(acp_session_id, TurnState::Cancelled)
                         .await?;
                     Ok(Some(PromptResponse::new(StopReason::Cancelled)))
                 }
-                TerminalClaimOutcome::Lost(_) => Ok(None),
+                TerminalClaimOutcome::Lost(_) => {
+                    registry.record_cancel_stale_event().await;
+                    Ok(None)
+                }
             }
         }
         MappedZenEvent::ApprovalRequired {

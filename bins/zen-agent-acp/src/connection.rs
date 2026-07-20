@@ -23,7 +23,7 @@ use crate::{
         BoundedLineTransport, ConnectionWriteToken, ReceiptFrameKind, TransportControl,
         TransportSignal,
     },
-    turn::TurnRuntimeConfig,
+    turn::{TurnRuntimeConfig, TurnState},
     zen_client::{ZenGrpcSessionClient, ZenGrpcTurnClient, ZenSessionPort, ZenTurnPort},
 };
 use agent_client_protocol::{
@@ -519,6 +519,13 @@ async fn run_connection_inner(
                 turn_config,
             )
             .await;
+            cleanup_active_turns(
+                &registry,
+                deps.turns.as_ref(),
+                shutdown_deadline,
+                turn_config,
+            )
+            .await;
             let snapshot = registry.shutdown_snapshot().await;
             if reader_eof
                 && !fatal_transport
@@ -533,6 +540,44 @@ async fn run_connection_inner(
         }
     }
     result
+}
+
+async fn cleanup_active_turns(
+    registry: &AcpSessionRegistry,
+    turns: &dyn ZenTurnPort,
+    deadline: Instant,
+    config: TurnRuntimeConfig,
+) {
+    let sessions = registry.shutdown_snapshot().await.in_flight;
+    for session in sessions {
+        if Instant::now() >= deadline {
+            return;
+        }
+        let Some(turn) = session.in_flight else {
+            continue;
+        };
+        // A cancelling turn already owns its correlation identity and RPC.  It
+        // may only converge through that existing service-side request.
+        if matches!(
+            turn.state,
+            TurnState::CancelRequested | TurnState::Cancelling
+        ) {
+            continue;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let cancel_timeout = remaining.min(config.cancel_rpc_timeout);
+        if cancel_timeout.is_zero() {
+            return;
+        }
+        if let Err(error) =
+            handle_cancel_notification(&session.acp_session_id, registry, turns, cancel_timeout)
+                .await
+        {
+            let _ = registry
+                .quarantine_session(&session.acp_session_id, error.public_code())
+                .await;
+        }
+    }
 }
 
 async fn cleanup_unclaimed_permissions(
