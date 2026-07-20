@@ -1,0 +1,8 @@
+{
+  "release": "v0.15.3-m1",
+  "wire": {
+    "protocolVersion": 1,
+    "sdk": "agent-client-protocol@1.2.0",
+    "schema": "agent-client-protocol-schema@1.4.0"
+  }
+}
