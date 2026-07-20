@@ -39,6 +39,8 @@ impl InFlightTurn {
 pub enum TurnState {
     Submitting,
     Streaming,
+    AwaitingPermission,
+    SubmittingPermissionDecision,
     DenyingApproval,
     CancellingUnsupported,
     Completed,
@@ -51,6 +53,7 @@ pub struct TurnRuntimeConfig {
     pub prompt_timeout: Duration,
     pub approval_rpc_timeout: Duration,
     pub approval_confirm_timeout: Duration,
+    pub permission_response_timeout: Duration,
     pub prebuffer_max_events: usize,
     pub prebuffer_max_bytes: usize,
 }
@@ -61,6 +64,7 @@ impl TurnRuntimeConfig {
             prompt_timeout,
             approval_rpc_timeout: Duration::from_secs(2),
             approval_confirm_timeout: Duration::from_secs(10),
+            permission_response_timeout: Duration::from_secs(5 * 60),
             prebuffer_max_events: 128,
             prebuffer_max_bytes: 1024 * 1024,
         }

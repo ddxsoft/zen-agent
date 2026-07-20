@@ -5,6 +5,7 @@ pub mod connection;
 pub mod error;
 pub mod map;
 pub mod methods;
+pub mod permission;
 pub mod session_runtime;
 pub mod supervisor;
 pub mod tool_projection;

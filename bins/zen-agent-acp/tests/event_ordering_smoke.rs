@@ -1,5 +1,6 @@
 use zen_agent_acp::{
     map::events::{map_zen_event, EventIgnoreReason, MappedZenEvent},
+    permission::ApprovalResolution,
     turn::{PreCorrelationBuffer, SequenceDecision, SequenceTracker},
 };
 use zen_agent_client::RuntimeEventSnapshot;
@@ -53,11 +54,12 @@ fn map_matching_delta_completion_and_denied_approval() {
             "turn-1",
         )
         .unwrap(),
-        MappedZenEvent::ApprovalDenied {
+        MappedZenEvent::ApprovalResolved {
             sequence: 10,
             approval_request_id: "approval-1".into(),
             turn_id: "turn-1".into(),
             tool_call_id: "tool-1".into(),
+            resolution: ApprovalResolution::Denied,
         }
     );
 }

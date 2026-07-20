@@ -36,6 +36,10 @@ fn runtime_config_uses_m5_fixed_bounds() {
     assert_eq!(config.prompt_timeout, Duration::from_secs(600));
     assert_eq!(config.approval_rpc_timeout, Duration::from_secs(2));
     assert_eq!(config.approval_confirm_timeout, Duration::from_secs(10));
+    assert_eq!(
+        config.permission_response_timeout,
+        Duration::from_secs(5 * 60)
+    );
     assert_eq!(config.prebuffer_max_events, 128);
     assert_eq!(config.prebuffer_max_bytes, 1024 * 1024);
 }

@@ -45,6 +45,44 @@ fn official_v1_role_builder_stdio_and_schema_types_compile() {
 }
 
 #[test]
+fn official_v1_permission_request_and_response_shapes_are_locked() {
+    use agent_client_protocol::schema::v1::{
+        PermissionOption, PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,
+        RequestPermissionResponse, SelectedPermissionOutcome, ToolCallStatus, ToolCallUpdate,
+        ToolCallUpdateFields,
+    };
+
+    let request = RequestPermissionRequest::new(
+        "acp-1",
+        ToolCallUpdate::new(
+            "tool-1",
+            ToolCallUpdateFields::new().status(ToolCallStatus::Pending),
+        ),
+        vec![
+            PermissionOption::new("allow_once", "Allow once", PermissionOptionKind::AllowOnce),
+            PermissionOption::new(
+                "reject_once",
+                "Reject once",
+                PermissionOptionKind::RejectOnce,
+            ),
+        ],
+    );
+    let wire = serde_json::to_value(request).unwrap();
+    assert_eq!(wire["sessionId"], "acp-1");
+    assert_eq!(wire["toolCall"]["toolCallId"], "tool-1");
+    assert_eq!(wire["options"][0]["kind"], "allow_once");
+    assert_eq!(wire["options"][1]["kind"], "reject_once");
+
+    let response = RequestPermissionResponse::new(RequestPermissionOutcome::Selected(
+        SelectedPermissionOutcome::new("allow_once"),
+    ));
+    assert_eq!(
+        serde_json::to_value(response).unwrap()["outcome"]["optionId"],
+        "allow_once"
+    );
+}
+
+#[test]
 fn official_request_ids_preserve_numeric_and_string_wire_types() {
     assert_eq!(serde_json::to_value(RequestId::Number(7)).unwrap(), 7);
     assert_eq!(

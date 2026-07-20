@@ -342,10 +342,11 @@ async fn process_event(
             ));
             Ok(None)
         }
-        MappedZenEvent::ApprovalDenied {
+        MappedZenEvent::ApprovalResolved {
             approval_request_id,
             turn_id: event_turn_id,
             tool_call_id,
+            resolution: crate::permission::ApprovalResolution::Denied,
             ..
         } => {
             let approval = pending_approval.as_mut().ok_or_else(|| {
@@ -369,6 +370,10 @@ async fn process_event(
                 finish_refusal(acp_session_id, registry, approval).await?,
             ))
         }
+        MappedZenEvent::ApprovalResolved {
+            resolution: crate::permission::ApprovalResolution::Approved,
+            ..
+        } => Ok(None),
         MappedZenEvent::ToolCall(tool_event) => {
             if let ToolProjectionEvent::Completed {
                 sequence, terminal, ..

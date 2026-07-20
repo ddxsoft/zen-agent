@@ -4,6 +4,7 @@ use zen_agent_client::RuntimeEventSnapshot;
 use crate::{
     error::{BridgeError, BridgeErrorKind},
     map::tool_calls::{bound_tool_title, map_terminal_projection_value, ToolTerminalProjection},
+    permission::ApprovalResolution,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,12 +25,14 @@ pub enum MappedZenEvent {
         approval_request_id: String,
         turn_id: String,
         tool_call_id: String,
+        expires_at: Option<String>,
     },
-    ApprovalDenied {
+    ApprovalResolved {
         sequence: u64,
         approval_request_id: String,
         turn_id: String,
         tool_call_id: String,
+        resolution: ApprovalResolution,
     },
     Completed {
         sequence: u64,
@@ -86,6 +89,8 @@ struct ApprovalWire {
     tool_call_id: String,
     #[serde(default)]
     decision: String,
+    #[serde(default)]
+    expires_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -150,6 +155,7 @@ pub fn map_zen_event(
                 approval_request_id: payload.approval_request_id,
                 turn_id: payload.turn_id,
                 tool_call_id: payload.tool_call_id,
+                expires_at: payload.expires_at,
             })
         }
         "ApprovalResolved" => {
@@ -159,18 +165,24 @@ pub fn map_zen_event(
             if payload.turn_id != expected_turn_id {
                 return Ok(ignored(event, EventIgnoreReason::WrongTurn));
             }
-            if payload.decision.eq_ignore_ascii_case("denied")
+            let resolution = if payload.decision.eq_ignore_ascii_case("approved")
+                || payload.decision.eq_ignore_ascii_case("approve")
+            {
+                ApprovalResolution::Approved
+            } else if payload.decision.eq_ignore_ascii_case("denied")
                 || payload.decision.eq_ignore_ascii_case("deny")
             {
-                Ok(MappedZenEvent::ApprovalDenied {
-                    sequence: event.sequence_no,
-                    approval_request_id: payload.approval_request_id,
-                    turn_id: payload.turn_id,
-                    tool_call_id: payload.tool_call_id,
-                })
+                ApprovalResolution::Denied
             } else {
-                Ok(ignored(event, EventIgnoreReason::UnsupportedProjection))
-            }
+                return Ok(ignored(event, EventIgnoreReason::UnsupportedProjection));
+            };
+            Ok(MappedZenEvent::ApprovalResolved {
+                sequence: event.sequence_no,
+                approval_request_id: payload.approval_request_id,
+                turn_id: payload.turn_id,
+                tool_call_id: payload.tool_call_id,
+                resolution,
+            })
         }
         "ToolCallRequested" | "ToolCallStarted" => {
             let payload: ToolCallLifecycleWire = decode_projection(&event.payload_json)?;

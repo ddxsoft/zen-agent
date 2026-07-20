@@ -4,6 +4,7 @@ use zen_agent_acp::map::{
         ToolFailureReason, ToolProjectionStatus, ToolTerminalProjection, LEGACY_OUTPUT_UNAVAILABLE,
     },
 };
+use zen_agent_acp::permission::ApprovalResolution;
 use zen_agent_client::RuntimeEventSnapshot;
 
 fn event(sequence: u64, event_type: &str, payload: &str) -> RuntimeEventSnapshot {
@@ -224,6 +225,70 @@ fn approval_events_with_missing_correlation_use_projection_error_code() {
         let error = map_zen_event(&event(41, "ApprovalRequired", payload), "turn-1").unwrap_err();
         assert_eq!(error.public_code(), "acp.tool_projection.invalid_event");
     }
+}
+
+#[test]
+fn approval_events_preserve_expiry_and_promote_exact_resolutions() {
+    assert_eq!(
+        map_zen_event(
+            &event(
+                42,
+                "ApprovalRequired",
+                r#"{"approval_request_id":"approval-1","turn_id":"turn-1","tool_call_id":"tool-1","expires_at":"2026-07-20T00:02:00Z"}"#,
+            ),
+            "turn-1",
+        )
+        .unwrap(),
+        MappedZenEvent::ApprovalRequired {
+            sequence: 42,
+            approval_request_id: "approval-1".into(),
+            turn_id: "turn-1".into(),
+            tool_call_id: "tool-1".into(),
+            expires_at: Some("2026-07-20T00:02:00Z".into()),
+        }
+    );
+
+    for (sequence, decision, resolution) in [
+        (43, "approved", ApprovalResolution::Approved),
+        (44, "deny", ApprovalResolution::Denied),
+    ] {
+        let payload = serde_json::json!({
+            "approval_request_id": "approval-1",
+            "turn_id": "turn-1",
+            "tool_call_id": "tool-1",
+            "decision": decision,
+        })
+        .to_string();
+        assert_eq!(
+            map_zen_event(&event(sequence, "ApprovalResolved", &payload), "turn-1").unwrap(),
+            MappedZenEvent::ApprovalResolved {
+                sequence,
+                approval_request_id: "approval-1".into(),
+                turn_id: "turn-1".into(),
+                tool_call_id: "tool-1".into(),
+                resolution,
+            }
+        );
+    }
+}
+
+#[test]
+fn unknown_approval_resolution_is_ignored() {
+    assert_eq!(
+        map_zen_event(
+            &event(
+                45,
+                "ApprovalResolved",
+                r#"{"approval_request_id":"approval-1","turn_id":"turn-1","tool_call_id":"tool-1","decision":"future"}"#,
+            ),
+            "turn-1",
+        )
+        .unwrap(),
+        MappedZenEvent::Ignored {
+            sequence: 45,
+            reason: EventIgnoreReason::UnsupportedProjection,
+        }
+    );
 }
 
 #[test]

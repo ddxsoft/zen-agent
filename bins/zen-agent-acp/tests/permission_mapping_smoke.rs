@@ -1,0 +1,98 @@
+use std::time::Duration;
+
+use agent_client_protocol::schema::v1::{
+    RequestPermissionOutcome, RequestPermissionResponse, SelectedPermissionOutcome,
+};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use tokio::time::Instant;
+use zen_agent_acp::permission::{
+    build_permission_request, decode_permission_response, effective_permission_deadline,
+    PermissionDecision, PermissionIdentity, ALLOW_ONCE_OPTION_ID, REJECT_ONCE_OPTION_ID,
+};
+
+fn identity() -> PermissionIdentity {
+    PermissionIdentity {
+        acp_session_id: "acp-1".into(),
+        zen_session_id: "zen-1".into(),
+        turn_id: "turn-1".into(),
+        tool_call_id: "tool-1".into(),
+        approval_request_id: "approval-1".into(),
+        decision_request_id: "decision-1".into(),
+        cleanup_request_id: "cleanup-1".into(),
+    }
+}
+
+#[test]
+fn mapping_publishes_only_one_shot_options_and_exact_tool_identity() {
+    let request = build_permission_request(&identity()).unwrap();
+    assert_eq!(request.session_id.0.as_ref(), "acp-1");
+    assert_eq!(request.tool_call.tool_call_id.0.as_ref(), "tool-1");
+    assert_eq!(request.options.len(), 2);
+    assert_eq!(
+        request.options[0].option_id.0.as_ref(),
+        ALLOW_ONCE_OPTION_ID
+    );
+    assert_eq!(
+        request.options[1].option_id.0.as_ref(),
+        REJECT_ONCE_OPTION_ID
+    );
+}
+
+#[test]
+fn response_decoder_accepts_known_once_options_and_rejects_unknown() {
+    let selected = |id| {
+        RequestPermissionResponse::new(RequestPermissionOutcome::Selected(
+            SelectedPermissionOutcome::new(id),
+        ))
+    };
+    assert_eq!(
+        decode_permission_response(selected("allow_once")).unwrap(),
+        PermissionDecision::ApproveOnce
+    );
+    assert_eq!(
+        decode_permission_response(selected("reject_once")).unwrap(),
+        PermissionDecision::RejectOnce
+    );
+    assert_eq!(
+        decode_permission_response(selected("allow_always"))
+            .unwrap_err()
+            .public_code(),
+        "acp.permission.option_invalid"
+    );
+    assert_eq!(
+        decode_permission_response(RequestPermissionResponse::new(
+            RequestPermissionOutcome::Cancelled,
+        ))
+        .unwrap_err()
+        .public_code(),
+        "acp.permission.cancelled"
+    );
+}
+
+#[test]
+fn deadline_uses_service_expiry_and_never_exceeds_local_hard_bounds() {
+    let now = Instant::now();
+    let now_utc = OffsetDateTime::parse("2026-07-20T00:00:00Z", &Rfc3339).unwrap();
+    let expiry = "2026-07-20T00:02:00Z";
+    let deadline = effective_permission_deadline(
+        now,
+        now_utc,
+        Some(expiry),
+        now + Duration::from_secs(600),
+        Duration::from_secs(300),
+    )
+    .unwrap();
+    assert_eq!(deadline.duration_since(now), Duration::from_secs(120));
+    assert_eq!(
+        effective_permission_deadline(
+            now,
+            now_utc,
+            Some("bad"),
+            now + Duration::from_secs(600),
+            Duration::from_secs(300),
+        )
+        .unwrap_err()
+        .public_code(),
+        "acp.permission.expiry_invalid"
+    );
+}

@@ -1,0 +1,138 @@
+use std::time::Duration;
+
+use agent_client_protocol::schema::v1::{
+    PermissionOption, PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use tokio::time::Instant;
+
+use crate::error::{BridgeError, BridgeErrorKind};
+
+pub const ALLOW_ONCE_OPTION_ID: &str = "allow_once";
+pub const REJECT_ONCE_OPTION_ID: &str = "reject_once";
+pub const PERMISSION_HARD_MAX: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionIdentity {
+    pub acp_session_id: String,
+    pub zen_session_id: String,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub approval_request_id: String,
+    pub decision_request_id: String,
+    pub cleanup_request_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionDecision {
+    ApproveOnce,
+    RejectOnce,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalResolution {
+    Approved,
+    Denied,
+}
+
+pub fn build_permission_request(
+    identity: &PermissionIdentity,
+) -> Result<RequestPermissionRequest, BridgeError> {
+    if [
+        identity.acp_session_id.as_str(),
+        identity.zen_session_id.as_str(),
+        identity.turn_id.as_str(),
+        identity.tool_call_id.as_str(),
+        identity.approval_request_id.as_str(),
+        identity.decision_request_id.as_str(),
+        identity.cleanup_request_id.as_str(),
+    ]
+    .iter()
+    .any(|value| value.is_empty())
+    {
+        return Err(BridgeError::new(
+            BridgeErrorKind::Internal,
+            "acp.permission.identity_invalid",
+        ));
+    }
+
+    Ok(RequestPermissionRequest::new(
+        identity.acp_session_id.clone(),
+        ToolCallUpdate::new(
+            identity.tool_call_id.clone(),
+            ToolCallUpdateFields::new().status(ToolCallStatus::Pending),
+        ),
+        vec![
+            PermissionOption::new(
+                ALLOW_ONCE_OPTION_ID,
+                "Allow once",
+                PermissionOptionKind::AllowOnce,
+            ),
+            PermissionOption::new(
+                REJECT_ONCE_OPTION_ID,
+                "Reject once",
+                PermissionOptionKind::RejectOnce,
+            ),
+        ],
+    ))
+}
+
+pub fn decode_permission_response(
+    response: RequestPermissionResponse,
+) -> Result<PermissionDecision, BridgeError> {
+    match response.outcome {
+        RequestPermissionOutcome::Selected(selected)
+            if selected.option_id.0.as_ref() == ALLOW_ONCE_OPTION_ID =>
+        {
+            Ok(PermissionDecision::ApproveOnce)
+        }
+        RequestPermissionOutcome::Selected(selected)
+            if selected.option_id.0.as_ref() == REJECT_ONCE_OPTION_ID =>
+        {
+            Ok(PermissionDecision::RejectOnce)
+        }
+        RequestPermissionOutcome::Selected(_) => Err(BridgeError::new(
+            BridgeErrorKind::UnsupportedContent,
+            "acp.permission.option_invalid",
+        )),
+        RequestPermissionOutcome::Cancelled => Err(BridgeError::new(
+            BridgeErrorKind::SessionConflict,
+            "acp.permission.cancelled",
+        )),
+        _ => Err(BridgeError::new(
+            BridgeErrorKind::UnsupportedContent,
+            "acp.permission.outcome_invalid",
+        )),
+    }
+}
+
+pub fn effective_permission_deadline(
+    now: Instant,
+    now_utc: OffsetDateTime,
+    expires_at: Option<&str>,
+    turn_deadline: Instant,
+    configured_timeout: Duration,
+) -> Result<Instant, BridgeError> {
+    let mut deadline = now + configured_timeout.min(PERMISSION_HARD_MAX);
+    deadline = deadline.min(turn_deadline);
+    if let Some(raw) = expires_at {
+        let expiry = OffsetDateTime::parse(raw, &Rfc3339).map_err(|_| {
+            BridgeError::new(
+                BridgeErrorKind::UnsupportedContent,
+                "acp.permission.expiry_invalid",
+            )
+        })?;
+        let remaining: Duration = (expiry - now_utc).try_into().map_err(|_| {
+            BridgeError::new(BridgeErrorKind::SessionConflict, "acp.permission.expired")
+        })?;
+        if remaining.is_zero() {
+            return Err(BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.permission.expired",
+            ));
+        }
+        deadline = deadline.min(now + remaining);
+    }
+    Ok(deadline)
+}
