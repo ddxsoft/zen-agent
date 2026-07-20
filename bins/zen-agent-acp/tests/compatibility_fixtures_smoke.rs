@@ -164,7 +164,10 @@ impl ZenTurnPort for CompatPorts {
         })
     }
 
-    async fn deny_approval(&self, _: &str) -> Result<ApprovalResponseSnapshot, BridgeError> {
+    async fn respond_approval(
+        &self,
+        _: zen_agent_acp::zen_client::ApprovalDecisionInput,
+    ) -> Result<ApprovalResponseSnapshot, BridgeError> {
         unreachable!("compatibility fixture does not request approval")
     }
 }

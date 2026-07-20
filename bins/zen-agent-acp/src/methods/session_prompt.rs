@@ -23,7 +23,7 @@ use crate::{
         InFlightTurn, PreCorrelationBuffer, SequenceDecision, SequenceTracker, TurnRuntimeConfig,
         TurnState,
     },
-    zen_client::{ZenSessionPort, ZenTurnPort},
+    zen_client::{ApprovalDecisionInput, ZenSessionPort, ZenTurnPort},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -291,10 +291,13 @@ async fn process_event(
                 record_projection_failure(acp_session_id, turn_id, &event, registry, &error).await;
                 return Err(error);
             }
-            let current = registry
+            let session = registry
                 .get_by_acp(acp_session_id)
                 .await
-                .and_then(|state| state.in_flight)
+                .ok_or_else(state_conflict)?;
+            let zen_session_id = session.zen_session_id.clone();
+            let current = session
+                .in_flight
                 .map(|turn| turn.state)
                 .ok_or_else(state_conflict)?;
             if !matches!(
@@ -320,18 +323,31 @@ async fn process_event(
                     "acp.approval.deny_already_claimed",
                 ));
             }
-            let reply = deny_with_retry(turns, &approval_request_id, config).await?;
-            registry
-                .complete_pending_approval_deny(acp_session_id)
-                .await?;
+            let decision = ApprovalDecisionInput {
+                approval_request_id: approval_request_id.clone(),
+                zen_session_id,
+                turn_id: event_turn_id.clone(),
+                tool_call_id: tool_call_id.clone(),
+                request_id: format!("{approval_request_id}:decision"),
+                decision: "deny".into(),
+                note: "acp_v0150_fail_closed".into(),
+            };
+            let reply = deny_with_retry(turns, &decision, config).await?;
             if reply.approval_request_id != approval_request_id
                 || !reply.approval_state.eq_ignore_ascii_case("denied")
+                || reply.session_id != decision.zen_session_id
+                || reply.turn_id != decision.turn_id
+                || reply.tool_call_id != decision.tool_call_id
+                || reply.request_id != decision.request_id
             {
                 return Err(BridgeError::new(
                     BridgeErrorKind::Internal,
                     "acp.approval.deny_unconfirmed",
                 ));
             }
+            registry
+                .complete_pending_approval_deny(acp_session_id)
+                .await?;
             *pending_approval = Some(ApprovalTerminalCoordinator::new_confirmed(
                 ApprovalCorrelation {
                     approval_request_id,
@@ -547,13 +563,13 @@ async fn finish_refusal(
 
 async fn deny_with_retry(
     turns: &dyn ZenTurnPort,
-    approval_request_id: &str,
+    input: &ApprovalDecisionInput,
     config: TurnRuntimeConfig,
 ) -> Result<zen_agent_client::ApprovalResponseSnapshot, BridgeError> {
     for attempt in 0..2 {
         let result = timeout(
             config.approval_rpc_timeout,
-            turns.deny_approval(approval_request_id),
+            turns.respond_approval(input.clone()),
         )
         .await
         .map_err(|_| {

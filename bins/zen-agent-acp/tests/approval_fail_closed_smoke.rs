@@ -138,9 +138,33 @@ impl ZenTurnPort for ApprovalPorts {
         })
     }
 
-    async fn deny_approval(&self, _: &str) -> Result<ApprovalResponseSnapshot, BridgeError> {
+    async fn respond_approval(
+        &self,
+        input: zen_agent_acp::zen_client::ApprovalDecisionInput,
+    ) -> Result<ApprovalResponseSnapshot, BridgeError> {
         *self.deny_calls.lock().unwrap() += 1;
-        self.deny_results.lock().unwrap().pop_front().unwrap()
+        self.deny_results
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap()
+            .map(|mut reply| {
+                if reply.request_id == "preserve-mismatch" {
+                    return reply;
+                }
+                reply.approval_request_id = input.approval_request_id;
+                reply.approval_state = if input.decision == "approve" {
+                    "APPROVED"
+                } else {
+                    "DENIED"
+                }
+                .into();
+                reply.session_id = input.zen_session_id;
+                reply.turn_id = input.turn_id;
+                reply.tool_call_id = input.tool_call_id;
+                reply.request_id = input.request_id;
+                reply
+            })
     }
 }
 
@@ -159,7 +183,12 @@ impl AcpUpdatePort for NoopUpdates {
 
 async fn run_with_deny_results(
     results: Vec<Result<ApprovalResponseSnapshot, BridgeError>>,
-) -> (Result<StopReason, BridgeError>, usize, SessionHealth) {
+) -> (
+    Result<StopReason, BridgeError>,
+    usize,
+    SessionHealth,
+    Option<zen_agent_acp::permission::PermissionLifecycle>,
+) {
     let registry = AcpSessionRegistry::new(1);
     registry
         .insert(AcpSessionState {
@@ -194,7 +223,11 @@ async fn run_with_deny_results(
     .map(|response| response.stop_reason);
     let calls = *ports.deny_calls.lock().unwrap();
     let health = registry.get_by_acp("acp-1").await.unwrap().health;
-    (response, calls, health)
+    let lifecycle = registry
+        .pending_permission("acp-1")
+        .await
+        .map(|pending| pending.lifecycle);
+    (response, calls, health, lifecycle)
 }
 
 fn denied() -> ApprovalResponseSnapshot {
@@ -212,14 +245,14 @@ fn denied() -> ApprovalResponseSnapshot {
 
 #[tokio::test]
 async fn approval_refusal_requires_rpc_reply_and_exact_watcher_confirmation() {
-    let (reason, calls, _) = run_with_deny_results(vec![Ok(denied())]).await;
+    let (reason, calls, _, _) = run_with_deny_results(vec![Ok(denied())]).await;
     assert_eq!(reason.unwrap(), StopReason::Refusal);
     assert_eq!(calls, 1);
 }
 
 #[tokio::test]
 async fn approval_retries_service_unavailable_exactly_once() {
-    let (reason, calls, _) = run_with_deny_results(vec![
+    let (reason, calls, _, _) = run_with_deny_results(vec![
         Err(BridgeError::new(
             BridgeErrorKind::ServiceUnavailable,
             "zen.service.unavailable",
@@ -233,7 +266,7 @@ async fn approval_retries_service_unavailable_exactly_once() {
 
 #[tokio::test]
 async fn failed_denial_preserves_exact_quarantine_reason() {
-    let (result, calls, health) = run_with_deny_results(vec![
+    let (result, calls, health, _) = run_with_deny_results(vec![
         Err(BridgeError::new(
             BridgeErrorKind::ServiceUnavailable,
             "zen.service.unavailable",
@@ -251,5 +284,21 @@ async fn failed_denial_preserves_exact_quarantine_reason() {
         SessionHealth::Quarantined {
             reason_code: "zen.service.unavailable"
         }
+    );
+}
+
+#[tokio::test]
+async fn mismatched_correlated_reply_is_not_marked_deny_confirmed() {
+    let mut mismatch = denied();
+    mismatch.request_id = "preserve-mismatch".into();
+    let (result, calls, _, lifecycle) = run_with_deny_results(vec![Ok(mismatch)]).await;
+    assert_eq!(
+        result.unwrap_err().public_code(),
+        "acp.approval.deny_unconfirmed"
+    );
+    assert_eq!(calls, 1);
+    assert_ne!(
+        lifecycle,
+        Some(zen_agent_acp::permission::PermissionLifecycle::DeniedConfirmed)
     );
 }

@@ -1,6 +1,6 @@
 use zen_agent_acp::{
     error::BridgeErrorKind,
-    zen_client::{ZenGrpcTurnClient, ZenTurnPort},
+    zen_client::{ApprovalDecisionInput, ZenGrpcTurnClient, ZenTurnPort},
 };
 
 fn assert_turn_port<T: ZenTurnPort>() {}
@@ -24,21 +24,34 @@ async fn watcher_is_established_before_the_adapter_returns() {
 }
 
 #[tokio::test]
-async fn submit_and_deny_map_unreachable_without_leaking_inputs() {
+async fn submit_maps_unreachable_without_leaking_inputs() {
     let client = ZenGrpcTurnClient::new("http://127.0.0.1:1");
 
     let submit = client
         .submit_prompt_with_turn("secret-session", "secret-turn", "secret prompt".into())
         .await
         .expect_err("submit must connect");
-    let deny = client
-        .deny_approval("secret-approval")
-        .await
-        .expect_err("deny must connect");
+    assert_eq!(submit.kind(), BridgeErrorKind::ServiceUnavailable);
+    assert_eq!(submit.to_string(), "zen.service.unavailable");
+    assert!(!submit.to_string().contains("secret"));
+}
 
-    for error in [submit, deny] {
-        assert_eq!(error.kind(), BridgeErrorKind::ServiceUnavailable);
-        assert_eq!(error.to_string(), "zen.service.unavailable");
-        assert!(!error.to_string().contains("secret"));
-    }
+#[tokio::test]
+async fn correlated_approval_maps_unreachable_without_leaking_inputs() {
+    let client = ZenGrpcTurnClient::new("http://127.0.0.1:1");
+    let error = client
+        .respond_approval(ApprovalDecisionInput {
+            approval_request_id: "secret-approval".into(),
+            zen_session_id: "secret-session".into(),
+            turn_id: "secret-turn".into(),
+            tool_call_id: "secret-tool".into(),
+            request_id: "secret-request".into(),
+            decision: "approve".into(),
+            note: "acp_allow_once".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), BridgeErrorKind::ServiceUnavailable);
+    assert_eq!(error.to_string(), "zen.service.unavailable");
+    assert!(!error.to_string().contains("secret"));
 }

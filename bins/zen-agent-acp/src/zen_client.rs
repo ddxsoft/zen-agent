@@ -13,6 +13,17 @@ pub struct ValidatedResourcePath {
     pub canonical_path: PathBuf,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalDecisionInput {
+    pub approval_request_id: String,
+    pub zen_session_id: String,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub request_id: String,
+    pub decision: String,
+    pub note: String,
+}
+
 #[async_trait]
 pub trait ZenSessionPort: Send + Sync {
     async fn start_session(
@@ -47,9 +58,9 @@ pub trait ZenTurnPort: Send + Sync {
         prompt_text: String,
     ) -> Result<SubmitPromptSnapshot, BridgeError>;
 
-    async fn deny_approval(
+    async fn respond_approval(
         &self,
-        approval_request_id: &str,
+        input: ApprovalDecisionInput,
     ) -> Result<ApprovalResponseSnapshot, BridgeError>;
 }
 
@@ -127,16 +138,22 @@ impl ZenTurnPort for ZenGrpcTurnClient {
         .map_err(map_turn_client_error)
     }
 
-    async fn deny_approval(
+    async fn respond_approval(
         &self,
-        approval_request_id: &str,
+        input: ApprovalDecisionInput,
     ) -> Result<ApprovalResponseSnapshot, BridgeError> {
-        zen_agent_client::respond_approval(
+        zen_agent_client::respond_approval_correlated(
             self.endpoint.clone(),
-            approval_request_id.to_owned(),
-            "deny".to_owned(),
-            "acp_v0150_fail_closed".to_owned(),
-            false,
+            zen_agent_client::CorrelatedApprovalResponseRequest {
+                approval_request_id: input.approval_request_id,
+                session_id: input.zen_session_id,
+                turn_id: input.turn_id,
+                tool_call_id: input.tool_call_id,
+                request_id: input.request_id,
+                decision: input.decision,
+                note: input.note,
+                remember_for_profile: false,
+            },
         )
         .await
         .map_err(map_turn_client_error)

@@ -148,17 +148,25 @@ impl ZenTurnPort for ScenarioPorts {
         })
     }
 
-    async fn deny_approval(&self, _: &str) -> Result<ApprovalResponseSnapshot, BridgeError> {
+    async fn respond_approval(
+        &self,
+        input: zen_agent_acp::zen_client::ApprovalDecisionInput,
+    ) -> Result<ApprovalResponseSnapshot, BridgeError> {
         *self.deny_calls.lock().unwrap() += 1;
         Ok(ApprovalResponseSnapshot {
-            approval_request_id: "approval-1".into(),
-            approval_state: "DENIED".into(),
+            approval_request_id: input.approval_request_id,
+            approval_state: if input.decision == "approve" {
+                "APPROVED"
+            } else {
+                "DENIED"
+            }
+            .into(),
             task_id: String::new(),
             task_lifecycle_state: String::new(),
-            session_id: String::new(),
-            turn_id: String::new(),
-            tool_call_id: String::new(),
-            request_id: String::new(),
+            session_id: input.zen_session_id,
+            turn_id: input.turn_id,
+            tool_call_id: input.tool_call_id,
+            request_id: input.request_id,
         })
     }
 }

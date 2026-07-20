@@ -23,7 +23,9 @@ use crate::{
         TransportSignal,
     },
     turn::TurnRuntimeConfig,
-    zen_client::{ZenGrpcSessionClient, ZenGrpcTurnClient, ZenSessionPort, ZenTurnPort},
+    zen_client::{
+        ApprovalDecisionInput, ZenGrpcSessionClient, ZenGrpcTurnClient, ZenSessionPort, ZenTurnPort,
+    },
 };
 use agent_client_protocol::{
     schema::v1::{
@@ -512,13 +514,14 @@ async fn deny_unclaimed_pending_approvals(
     turns: &dyn ZenTurnPort,
     deadline: Instant,
 ) {
-    let approvals = registry.shutdown_snapshot().await.pending_approvals;
-    for approval in approvals {
+    let permissions = registry.shutdown_snapshot().await.pending_permissions;
+    for permission in permissions {
         if Instant::now() >= deadline {
             return;
         }
+        let identity = permission.identity;
         let claimed = registry
-            .claim_pending_approval_deny(&approval.acp_session_id)
+            .claim_pending_approval_deny(&identity.acp_session_id)
             .await
             .unwrap_or(false);
         if !claimed {
@@ -530,18 +533,27 @@ async fn deny_unclaimed_pending_approvals(
                 return;
             }
             let rpc_timeout = remaining.min(Duration::from_secs(2));
-            let result = timeout(
-                rpc_timeout,
-                turns.deny_approval(&approval.approval_request_id),
-            )
-            .await;
+            let input = ApprovalDecisionInput {
+                approval_request_id: identity.approval_request_id.clone(),
+                zen_session_id: identity.zen_session_id.clone(),
+                turn_id: identity.turn_id.clone(),
+                tool_call_id: identity.tool_call_id.clone(),
+                request_id: identity.cleanup_request_id.clone(),
+                decision: "deny".into(),
+                note: "acp_permission_fail_closed".into(),
+            };
+            let result = timeout(rpc_timeout, turns.respond_approval(input.clone())).await;
             match result {
                 Ok(Ok(reply))
-                    if reply.approval_request_id == approval.approval_request_id
-                        && reply.approval_state.eq_ignore_ascii_case("denied") =>
+                    if reply.approval_request_id == input.approval_request_id
+                        && reply.approval_state.eq_ignore_ascii_case("denied")
+                        && reply.session_id == input.zen_session_id
+                        && reply.turn_id == input.turn_id
+                        && reply.tool_call_id == input.tool_call_id
+                        && reply.request_id == input.request_id =>
                 {
                     let _ = registry
-                        .complete_pending_approval_deny(&approval.acp_session_id)
+                        .complete_pending_approval_deny(&identity.acp_session_id)
                         .await;
                     break;
                 }
