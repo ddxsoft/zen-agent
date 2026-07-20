@@ -395,12 +395,18 @@ async fn process_event(
                 registry
                     .mark_permission_request_written(acp_session_id)
                     .await?;
-                let decision = decode_permission_response(waiter.wait(deadline).await?)?;
+                let Some(response) =
+                    wait_for_permission_or_cancelled(waiter, deadline, registry, acp_session_id)
+                        .await?
+                else {
+                    return Ok(None);
+                };
+                let decision = decode_permission_response(response)?;
                 match registry
                     .select_permission_decision(acp_session_id, decision)
                     .await?
                 {
-                    PermissionSelection::Won | PermissionSelection::Duplicate => Ok(decision),
+                    PermissionSelection::Won | PermissionSelection::Duplicate => Ok(Some(decision)),
                     PermissionSelection::Conflict => Err(BridgeError::new(
                         BridgeErrorKind::SessionConflict,
                         "acp.permission.response_conflict",
@@ -409,7 +415,8 @@ async fn process_event(
             }
             .await
             {
-                Ok(decision) => decision,
+                Ok(Some(decision)) => decision,
+                Ok(None) => return Ok(None),
                 Err(error) => {
                     if error.public_code() == "acp.permission.timeout" {
                         registry
@@ -461,12 +468,15 @@ async fn process_event(
             resolution,
             ..
         } => {
-            let approval = pending_approval.as_mut().ok_or_else(|| {
-                BridgeError::new(
+            let Some(approval) = pending_approval.as_mut() else {
+                if is_cancel_state(current_turn_state(registry, acp_session_id).await?) {
+                    return Ok(None);
+                }
+                return Err(BridgeError::new(
                     BridgeErrorKind::Internal,
                     "acp.permission.resolution_mismatch",
-                )
-            })?;
+                ));
+            };
             let action = approval.observe_resolved(
                 &approval_request_id,
                 &event_turn_id,
@@ -879,6 +889,25 @@ async fn current_turn_state(
         .and_then(|session| session.in_flight)
         .map(|turn| turn.state)
         .ok_or_else(state_conflict)
+}
+
+async fn wait_for_permission_or_cancelled(
+    waiter: crate::permission::PermissionResponseWaiter,
+    deadline: Instant,
+    registry: &AcpSessionRegistry,
+    acp_session_id: &str,
+) -> Result<Option<agent_client_protocol::schema::v1::RequestPermissionResponse>, BridgeError> {
+    let mut response = Box::pin(waiter.wait(deadline));
+    loop {
+        tokio::select! {
+            result = &mut response => return result.map(Some),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(5)) => {
+                if matches!(current_turn_state(registry, acp_session_id).await?, TurnState::CancelRequested | TurnState::Cancelling) {
+                    return Ok(None);
+                }
+            }
+        }
+    }
 }
 
 fn is_cancel_state(state: TurnState) -> bool {

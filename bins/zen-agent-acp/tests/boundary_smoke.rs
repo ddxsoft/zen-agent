@@ -155,7 +155,6 @@ fn m5_tool_visualization_scope_is_typed_bounded_and_feature_closed() {
     for forbidden in [
         "ToolExecutorPort",
         "request_permission(",
-        "CancelTurn",
         "McpServer",
         "SessionUpdate::Plan",
         "UsageUpdate",
