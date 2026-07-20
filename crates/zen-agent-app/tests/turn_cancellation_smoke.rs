@@ -215,6 +215,56 @@ async fn second_foreground_turn_is_busy_while_first_is_active() -> Result<()> {
 }
 
 #[tokio::test]
+async fn same_session_accepts_new_turn_after_turn_cancelled() -> Result<()> {
+    let model = GatedModel::default();
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let session = app.session().start_session().await?;
+    let first_turn = Uuid::new_v4().to_string();
+    let submitted_turn = first_turn.clone();
+    let first = tokio::spawn({
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        async move { submit(&app, session_id, submitted_turn, "first").await }
+    });
+    model.entered.notified().await;
+    let cancelled = app
+        .session()
+        .cancel_turn(CancelTurnInput {
+            session_id: session.session_id.clone(),
+            turn_id: first_turn,
+            reason: "client requested cancellation".to_owned(),
+            request_id: Uuid::new_v4().to_string(),
+        })
+        .await?;
+    assert_eq!(cancelled.outcome, CancelTurnOutcome::Accepted);
+    assert_eq!(first.await?.unwrap_err().to_string(), "turn.cancelled");
+
+    let second_turn = Uuid::new_v4().to_string();
+    let second = tokio::spawn({
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        let turn_id = second_turn.clone();
+        async move { submit(&app, session_id, turn_id, "second").await }
+    });
+    model.entered.notified().await;
+    model.release.notify_one();
+    let second = second.await??;
+    assert_eq!(second.turn_id, second_turn);
+    assert_eq!(second.task_lifecycle_state, "COMPLETED");
+    assert_eq!(
+        app.session()
+            .get_session(session.session_id)
+            .await?
+            .expect("session")
+            .lifecycle_state,
+        "IDLE"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn invalid_turn_initialization_releases_registration() -> Result<()> {
     let model = GatedModel::default();
     let app = RuntimeTestBuilder::sqlite()
