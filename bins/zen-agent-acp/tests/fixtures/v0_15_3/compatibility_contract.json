@@ -299,5 +299,18 @@
       "workspace-wide qualification PASS",
       "Zed certified"
     ]
+  },
+  "releaseClosure": {
+    "path": "docs/architecture/v0.15/v0.15.3/2026-07-21-zen-agent-v0.15.3-release-closure.md",
+    "evidencePath": "docs/plans/v0.15.3/2026-07-20-zen-agent-v0.15.3-implementation-evidence.md",
+    "requiredAssets": [
+      "docs/architecture/v0.15/v0.15.0/2026-07-17-zen-agent-v0.15.0-release-closure.md",
+      "docs/architecture/v0.15/v0.15.1/2026-07-19-zen-agent-v0.15.1-release-closure.md",
+      "docs/architecture/v0.15/v0.15.2/2026-07-20-zen-agent-v0.15.2-release-closure.md",
+      "integrations/acp/zed.external-agent.example.json",
+      "docs/operations/2026-07-20-zen-agent-v0.15-acp-operator-guide.md",
+      "docs/operations/2026-07-20-zen-agent-v0.15-acp-registry-readiness.md",
+      "docs/plans/v0.15.3/2026-07-20-zen-agent-v0.15.3-implementation-evidence.md"
+    ]
   }
 }

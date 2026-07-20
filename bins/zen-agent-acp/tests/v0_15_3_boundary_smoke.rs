@@ -543,3 +543,29 @@ fn m4_evidence_keeps_manual_and_release_claims_honest() {
         "unresolved evidence section"
     );
 }
+
+#[test]
+fn m5_release_closure_contract_freezes_cross_version_evidence() {
+    let contract = contract();
+    let closure = &contract["releaseClosure"];
+
+    assert_eq!(
+        closure["path"],
+        json!("docs/architecture/v0.15/v0.15.3/2026-07-21-zen-agent-v0.15.3-release-closure.md")
+    );
+    assert_eq!(
+        closure["evidencePath"],
+        contract["adoptionQualification"]["evidencePath"]
+    );
+
+    for asset in closure["requiredAssets"]
+        .as_array()
+        .expect("release closure required assets")
+    {
+        let path = asset.as_str().expect("release closure asset path");
+        assert!(
+            workspace_root().join(path).is_file(),
+            "missing asset: {path}"
+        );
+    }
+}
