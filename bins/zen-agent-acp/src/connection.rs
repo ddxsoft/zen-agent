@@ -13,7 +13,7 @@ use crate::{
     methods::{
         initialize::handle_initialize,
         session_new::handle_session_new,
-        session_prompt::{run_prompt_turn, AcpUpdatePort, WriteToken},
+        session_prompt::{cleanup_permission, run_prompt_turn, AcpUpdatePort, WriteToken},
     },
     permission::{AcpPermissionPort, PermissionResponseWaiter},
     session_runtime::AcpSessionRegistry,
@@ -23,9 +23,7 @@ use crate::{
         TransportSignal,
     },
     turn::TurnRuntimeConfig,
-    zen_client::{
-        ApprovalDecisionInput, ZenGrpcSessionClient, ZenGrpcTurnClient, ZenSessionPort, ZenTurnPort,
-    },
+    zen_client::{ZenGrpcSessionClient, ZenGrpcTurnClient, ZenSessionPort, ZenTurnPort},
 };
 use agent_client_protocol::{
     schema::v1::{
@@ -496,13 +494,18 @@ async fn run_connection_inner(
             registry.begin_closing().await;
             supervisor.begin_closing();
             let shutdown_deadline = Instant::now() + config.shutdown_grace;
-            deny_unclaimed_pending_approvals(&registry, deps.turns.as_ref(), shutdown_deadline)
-                .await;
+            cleanup_unclaimed_permissions(
+                &registry,
+                deps.turns.as_ref(),
+                shutdown_deadline,
+                turn_config,
+            )
+            .await;
             let snapshot = registry.shutdown_snapshot().await;
             if reader_eof
                 && !fatal_transport
                 && snapshot.in_flight.is_empty()
-                && snapshot.pending_approvals.is_empty()
+                && snapshot.pending_permissions.is_empty()
             {
                 return Ok(());
             }
@@ -514,57 +517,24 @@ async fn run_connection_inner(
     result
 }
 
-async fn deny_unclaimed_pending_approvals(
+async fn cleanup_unclaimed_permissions(
     registry: &AcpSessionRegistry,
     turns: &dyn ZenTurnPort,
     deadline: Instant,
+    config: TurnRuntimeConfig,
 ) {
     let permissions = registry.shutdown_snapshot().await.pending_permissions;
     for permission in permissions {
         if Instant::now() >= deadline {
             return;
         }
-        let identity = permission.identity;
-        let claimed = registry
-            .claim_pending_approval_deny(&identity.acp_session_id)
-            .await
-            .unwrap_or(false);
-        if !claimed {
-            continue;
-        }
-        for attempt in 0..2 {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return;
-            }
-            let rpc_timeout = remaining.min(Duration::from_secs(2));
-            let input = ApprovalDecisionInput {
-                approval_request_id: identity.approval_request_id.clone(),
-                zen_session_id: identity.zen_session_id.clone(),
-                turn_id: identity.turn_id.clone(),
-                tool_call_id: identity.tool_call_id.clone(),
-                request_id: identity.cleanup_request_id.clone(),
-                decision: "deny".into(),
-                note: "acp_permission_fail_closed".into(),
-            };
-            let result = timeout(rpc_timeout, turns.respond_approval(input.clone())).await;
-            match result {
-                Ok(Ok(reply))
-                    if reply.approval_request_id == input.approval_request_id
-                        && reply.approval_state.eq_ignore_ascii_case("denied")
-                        && reply.session_id == input.zen_session_id
-                        && reply.turn_id == input.turn_id
-                        && reply.tool_call_id == input.tool_call_id
-                        && reply.request_id == input.request_id =>
-                {
-                    let _ = registry
-                        .complete_pending_approval_deny(&identity.acp_session_id)
-                        .await;
-                    break;
-                }
-                Ok(Err(error)) if attempt == 0 && error.is_retryable_service_unavailable() => {}
-                _ => break,
-            }
+        let acp_session_id = permission.identity.acp_session_id;
+        if let Err(error) =
+            cleanup_permission(registry, turns, &acp_session_id, deadline, config).await
+        {
+            let _ = registry
+                .quarantine_session(&acp_session_id, error.public_code())
+                .await;
         }
     }
 }

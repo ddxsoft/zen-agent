@@ -496,22 +496,31 @@ async fn completion_first_reuses_service_denied_update_and_refuses_once() {
 }
 
 #[tokio::test]
-async fn confirmed_deny_timeout_synthesizes_failed_update_before_refusal() {
+async fn confirmed_deny_timeout_quarantines_without_a_fabricated_refusal() {
     let updates = RecordingUpdates::default();
     let config = TurnRuntimeConfig {
         approval_confirm_timeout: Duration::from_millis(25),
         ..TurnRuntimeConfig::new(Duration::from_secs(2))
     };
-    let (result, _) =
+    let (result, registry) =
         run_approval_scenario(vec![approval_event_batch(&[]), vec![]], config, &updates).await;
 
-    assert_eq!(result.unwrap().stop_reason, StopReason::Refusal);
+    assert_eq!(
+        result.unwrap_err().public_code(),
+        "acp.permission.deny_event_timeout"
+    );
+    assert_eq!(
+        registry.get_by_acp("acp-1").await.unwrap().health,
+        SessionHealth::Quarantined {
+            reason_code: "acp.permission.deny_event_timeout"
+        }
+    );
     assert_eq!(
         status_shapes(&updates)
             .into_iter()
             .filter(|(_, status)| status.as_deref() == Some("failed"))
             .count(),
-        1
+        0
     );
 }
 

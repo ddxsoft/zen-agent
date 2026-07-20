@@ -14,7 +14,7 @@ use agent_client_protocol::schema::v1::{
 use async_trait::async_trait;
 use tokio::time::Instant;
 use zen_agent_acp::{
-    error::BridgeError,
+    error::{BridgeError, BridgeErrorKind},
     methods::session_prompt::{run_prompt_turn, AcpUpdatePort, WriteToken},
     permission::{
         build_permission_request, decode_permission_response, AcpPermissionPort,
@@ -410,6 +410,7 @@ struct InteractivePorts {
     turn_id: Arc<Mutex<Option<String>>>,
     decisions: Arc<Mutex<Vec<ApprovalDecisionInput>>>,
     trace: Arc<Mutex<Vec<&'static str>>>,
+    reply_mismatch: bool,
 }
 
 #[async_trait]
@@ -493,7 +494,11 @@ impl ZenTurnPort for InteractivePorts {
             session_id: input.zen_session_id,
             turn_id: input.turn_id,
             tool_call_id: input.tool_call_id,
-            request_id: input.request_id,
+            request_id: if self.reply_mismatch {
+                "mismatch".into()
+            } else {
+                input.request_id
+            },
         })
     }
 }
@@ -520,8 +525,9 @@ impl AcpUpdatePort for InteractiveUpdates {
 async fn run_interactive_scenario(
     permissions: &support::permission::ScriptedPermissionPort,
     events: Vec<RuntimeEventSnapshot>,
+    reply_mismatch: bool,
 ) -> (
-    agent_client_protocol::schema::v1::PromptResponse,
+    Result<agent_client_protocol::schema::v1::PromptResponse, BridgeError>,
     Vec<ApprovalDecisionInput>,
     Vec<&'static str>,
     AcpSessionState,
@@ -534,6 +540,7 @@ async fn run_interactive_scenario(
         turn_id: Arc::new(Mutex::new(None)),
         decisions: Arc::clone(&decisions),
         trace: Arc::clone(&trace),
+        reply_mismatch,
     };
     let updates = InteractiveUpdates {
         trace: Arc::clone(&trace),
@@ -551,9 +558,8 @@ async fn run_interactive_scenario(
         &updates,
         TurnRuntimeConfig::new(Duration::from_secs(2)),
     )
-    .await
-    .unwrap();
-    if response.stop_reason == StopReason::Refusal {
+    .await;
+    if matches!(&response, Ok(response) if response.stop_reason == StopReason::Refusal) {
         trace.lock().unwrap().push("prompt_refusal");
     }
     let captured_decisions = decisions.lock().unwrap().clone();
@@ -617,9 +623,10 @@ async fn allow_waits_for_matching_approved_event_then_continues_same_turn() {
             ),
             interactive_event(13, "AssistantTurnCompleted", r#"{"turn_id":"TURN"}"#),
         ],
+        false,
     )
     .await;
-    assert_eq!(response.stop_reason, StopReason::EndTurn);
+    assert_eq!(response.unwrap().stop_reason, StopReason::EndTurn);
     assert_eq!(decisions[0].decision, "approve");
     assert_eq!(decisions[0].note, "acp_allow_once");
     assert_eq!(permissions.requests().len(), 1);
@@ -636,9 +643,10 @@ async fn reject_confirms_service_and_terminal_receipt_before_refusal() {
             interactive_approval_required(9),
             interactive_approval_resolved(10, "DENIED"),
         ],
+        false,
     )
     .await;
-    assert_eq!(response.stop_reason, StopReason::Refusal);
+    assert_eq!(response.unwrap().stop_reason, StopReason::Refusal);
     assert_eq!(decisions[0].decision, "deny");
     assert_eq!(
         trace,
@@ -650,4 +658,61 @@ async fn reject_confirms_service_and_terminal_receipt_before_refusal() {
     );
     assert_eq!(permissions.requests().len(), 1);
     assert_eq!(session.health, SessionHealth::Ready);
+}
+
+#[tokio::test]
+async fn writer_failure_claims_one_cleanup_deny_and_quarantines_without_refusal() {
+    let permissions = support::permission::ScriptedPermissionPort::new([Err(BridgeError::new(
+        BridgeErrorKind::TransportClosed,
+        "acp.writer.failed",
+    ))]);
+    let (response, decisions, trace, session) = run_interactive_scenario(
+        &permissions,
+        vec![
+            interactive_tool_requested(8),
+            interactive_approval_required(9),
+        ],
+        false,
+    )
+    .await;
+    assert_eq!(response.unwrap_err().public_code(), "acp.writer.failed");
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions[0].decision, "deny");
+    assert_eq!(decisions[0].note, "acp_permission_fail_closed");
+    assert_eq!(trace, vec!["deny_rpc_confirmed"]);
+    assert_eq!(
+        session.health,
+        SessionHealth::Quarantined {
+            reason_code: "acp.writer.failed"
+        }
+    );
+}
+
+#[tokio::test]
+async fn unconfirmed_cleanup_deny_quarantines_without_refusal() {
+    let permissions = support::permission::ScriptedPermissionPort::new([Err(BridgeError::new(
+        BridgeErrorKind::TransportClosed,
+        "acp.writer.failed",
+    ))]);
+    let (response, decisions, trace, session) = run_interactive_scenario(
+        &permissions,
+        vec![
+            interactive_tool_requested(8),
+            interactive_approval_required(9),
+        ],
+        true,
+    )
+    .await;
+    assert_eq!(
+        response.unwrap_err().public_code(),
+        "acp.permission.deny_unconfirmed"
+    );
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(trace, vec!["deny_rpc_confirmed"]);
+    assert_eq!(
+        session.health,
+        SessionHealth::Quarantined {
+            reason_code: "acp.permission.deny_unconfirmed"
+        }
+    );
 }

@@ -172,41 +172,13 @@ async fn run_started_turn(
             match timeout_at(approval.confirm_deadline(), watcher.next_batch()).await {
                 Ok(events) => events?,
                 Err(_) => {
-                    if approval.decision() == PermissionDecision::ApproveOnce {
-                        return Err(BridgeError::new(
-                            BridgeErrorKind::SessionConflict,
-                            "acp.permission.resolution_timeout",
-                        ));
-                    }
-                    if let ResolutionAction::EmitDenied {
-                        sequence: denied_sequence,
-                    } = approval.on_deadline(sequence.last_sequence().saturating_add(1))?
-                    {
-                        let tool_call_id = approval.correlation().tool_call_id.clone();
-                        emit_synthetic_denied_acked(
-                            acp_session_id,
-                            denied_sequence,
-                            &tool_call_id,
-                            &mut ledger,
-                            updates,
-                        )
-                        .await?;
-                        approval.mark_synthetic_terminal_acked(&tool_call_id)?;
-                    }
-                    if !registry
-                        .transition_turn(
-                            acp_session_id,
-                            TurnState::SubmittingPermissionDecision,
-                            TurnState::DenyingApproval,
-                        )
-                        .await?
-                    {
-                        return Err(state_conflict());
-                    }
-                    registry
-                        .mark_permission_deny_confirmed(acp_session_id)
-                        .await?;
-                    return finish_refusal(acp_session_id, registry, approval).await;
+                    let code = if approval.decision() == PermissionDecision::ApproveOnce {
+                        "acp.permission.approve_event_timeout"
+                    } else {
+                        "acp.permission.deny_event_timeout"
+                    };
+                    registry.record_permission_timeout(code).await;
+                    return Err(BridgeError::new(BridgeErrorKind::SessionConflict, code));
                 }
             }
         } else {
@@ -367,25 +339,42 @@ async fn process_event(
                     selected: None,
                 })
                 .await?;
-            let waiter = permissions
-                .send_permission_request(build_permission_request(&identity)?)
-                .await?;
-            registry
-                .mark_permission_request_written(acp_session_id)
-                .await?;
-            let decision = decode_permission_response(waiter.wait(deadline).await?)?;
-            match registry
-                .select_permission_decision(acp_session_id, decision)
-                .await?
-            {
-                PermissionSelection::Won | PermissionSelection::Duplicate => {}
-                PermissionSelection::Conflict => {
-                    return Err(BridgeError::new(
+            let decision = match async {
+                let waiter = permissions
+                    .send_permission_request(build_permission_request(&identity)?)
+                    .await?;
+                registry
+                    .mark_permission_request_written(acp_session_id)
+                    .await?;
+                let decision = decode_permission_response(waiter.wait(deadline).await?)?;
+                match registry
+                    .select_permission_decision(acp_session_id, decision)
+                    .await?
+                {
+                    PermissionSelection::Won | PermissionSelection::Duplicate => Ok(decision),
+                    PermissionSelection::Conflict => Err(BridgeError::new(
                         BridgeErrorKind::SessionConflict,
                         "acp.permission.response_conflict",
-                    ));
+                    )),
                 }
             }
+            .await
+            {
+                Ok(decision) => decision,
+                Err(error) => {
+                    if error.public_code() == "acp.permission.timeout" {
+                        registry
+                            .record_permission_timeout(error.public_code())
+                            .await;
+                    }
+                    match cleanup_permission(registry, turns, acp_session_id, deadline, config)
+                        .await
+                    {
+                        Ok(_) => return Err(error),
+                        Err(cleanup_error) => return Err(cleanup_error),
+                    }
+                }
+            };
             if !registry
                 .transition_turn(
                     acp_session_id,
@@ -727,6 +716,79 @@ async fn respond_with_retry(
         }
     }
     unreachable!("bounded approval loop returns on the second attempt")
+}
+
+pub(crate) async fn cleanup_permission(
+    registry: &AcpSessionRegistry,
+    turns: &dyn ZenTurnPort,
+    acp_session_id: &str,
+    deadline: Instant,
+    config: TurnRuntimeConfig,
+) -> Result<bool, BridgeError> {
+    if !registry.claim_permission_cleanup(acp_session_id).await? {
+        return Ok(false);
+    }
+    let pending = registry
+        .pending_permission(acp_session_id)
+        .await
+        .ok_or_else(|| {
+            BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.permission.not_pending",
+            )
+        })?;
+    let input = ApprovalDecisionInput {
+        approval_request_id: pending.identity.approval_request_id,
+        zen_session_id: pending.identity.zen_session_id,
+        turn_id: pending.identity.turn_id,
+        tool_call_id: pending.identity.tool_call_id,
+        request_id: pending.identity.cleanup_request_id,
+        decision: "deny".into(),
+        note: "acp_permission_fail_closed".into(),
+    };
+    let reply = respond_with_retry_until(turns, input.clone(), config, deadline).await?;
+    validate_decision_reply(&input, &reply).map_err(|_| {
+        BridgeError::new(BridgeErrorKind::Internal, "acp.permission.deny_unconfirmed")
+    })?;
+    registry
+        .mark_permission_deny_confirmed(acp_session_id)
+        .await?;
+    Ok(true)
+}
+
+async fn respond_with_retry_until(
+    turns: &dyn ZenTurnPort,
+    input: ApprovalDecisionInput,
+    config: TurnRuntimeConfig,
+    deadline: Instant,
+) -> Result<zen_agent_client::ApprovalResponseSnapshot, BridgeError> {
+    for attempt in 0..2 {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.permission.cleanup_timeout",
+            ));
+        }
+        let result = timeout(
+            remaining.min(config.approval_rpc_timeout),
+            turns.respond_approval(input.clone()),
+        )
+        .await
+        .map_err(|_| {
+            BridgeError::new(
+                BridgeErrorKind::ServiceUnavailable,
+                "zen.service.unavailable",
+            )
+        })
+        .and_then(|result| result);
+        match result {
+            Ok(reply) => return Ok(reply),
+            Err(error) if attempt == 0 && error.is_retryable_service_unavailable() => {}
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("bounded cleanup retry loop returns on the second attempt")
 }
 
 fn state_conflict() -> BridgeError {

@@ -38,6 +38,15 @@ pub struct ToolProjectionDiagnosticSnapshot {
     pub last_truncated: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PermissionDiagnosticSnapshot {
+    pub timeout_count: u64,
+    pub late_response_count: u64,
+    pub conflict_count: u64,
+    pub cleanup_count: u64,
+    pub last_reason_code: Option<&'static str>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpSessionState {
     pub acp_session_id: String,
@@ -83,6 +92,7 @@ struct RegistryState {
     orphan: Option<OrphanedZenSession>,
     cancel_diagnostics: CancelDiagnosticSnapshot,
     tool_projection_diagnostics: ToolProjectionDiagnosticSnapshot,
+    permission_diagnostics: PermissionDiagnosticSnapshot,
     accepting: bool,
     pending_permissions: HashMap<String, PendingPermissionEntry>,
 }
@@ -104,6 +114,7 @@ impl AcpSessionRegistry {
                 orphan: None,
                 cancel_diagnostics: CancelDiagnosticSnapshot::default(),
                 tool_projection_diagnostics: ToolProjectionDiagnosticSnapshot::default(),
+                permission_diagnostics: PermissionDiagnosticSnapshot::default(),
                 accepting: true,
                 pending_permissions: HashMap::new(),
             })),
@@ -330,6 +341,26 @@ impl AcpSessionRegistry {
         self.state.read().await.tool_projection_diagnostics
     }
 
+    pub async fn permission_diagnostics(&self) -> PermissionDiagnosticSnapshot {
+        self.state.read().await.permission_diagnostics
+    }
+
+    pub async fn record_permission_timeout(&self, reason_code: &'static str) {
+        let mut state = self.state.write().await;
+        state.permission_diagnostics.timeout_count =
+            state.permission_diagnostics.timeout_count.saturating_add(1);
+        state.permission_diagnostics.last_reason_code = Some(reason_code);
+    }
+
+    pub async fn record_permission_late_response(&self, reason_code: &'static str) {
+        let mut state = self.state.write().await;
+        state.permission_diagnostics.late_response_count = state
+            .permission_diagnostics
+            .late_response_count
+            .saturating_add(1);
+        state.permission_diagnostics.last_reason_code = Some(reason_code);
+    }
+
     pub async fn mark_submit_confirmed(
         &self,
         acp_session_id: &str,
@@ -474,11 +505,33 @@ impl AcpSessionRegistry {
         let mut state = self.state.write().await;
         let entry = pending_permission_mut(&mut state, acp_session_id)?;
         if entry.cleanup_claimed {
+            state.permission_diagnostics.conflict_count = state
+                .permission_diagnostics
+                .conflict_count
+                .saturating_add(1);
+            state.permission_diagnostics.last_reason_code =
+                Some("acp.permission.response_conflict");
             return Ok(PermissionSelection::Conflict);
         }
         match entry.snapshot.selected {
-            Some(selected) if selected == decision => Ok(PermissionSelection::Duplicate),
-            Some(_) => Ok(PermissionSelection::Conflict),
+            Some(selected) if selected == decision => {
+                state.permission_diagnostics.late_response_count = state
+                    .permission_diagnostics
+                    .late_response_count
+                    .saturating_add(1);
+                state.permission_diagnostics.last_reason_code =
+                    Some("acp.permission.late_response");
+                Ok(PermissionSelection::Duplicate)
+            }
+            Some(_) => {
+                state.permission_diagnostics.conflict_count = state
+                    .permission_diagnostics
+                    .conflict_count
+                    .saturating_add(1);
+                state.permission_diagnostics.last_reason_code =
+                    Some("acp.permission.response_conflict");
+                Ok(PermissionSelection::Conflict)
+            }
             None if entry.snapshot.lifecycle == PermissionLifecycle::RequestWritten => {
                 entry.snapshot.selected = Some(decision);
                 entry.snapshot.lifecycle = PermissionLifecycle::ResponseSelected;
@@ -562,6 +615,9 @@ impl AcpSessionRegistry {
         }
         entry.cleanup_claimed = true;
         entry.snapshot.lifecycle = PermissionLifecycle::CleanupClaimed;
+        state.permission_diagnostics.cleanup_count =
+            state.permission_diagnostics.cleanup_count.saturating_add(1);
+        state.permission_diagnostics.last_reason_code = Some("acp.permission.cleanup_claimed");
         Ok(true)
     }
 
