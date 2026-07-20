@@ -569,3 +569,22 @@ fn m5_release_closure_contract_freezes_cross_version_evidence() {
         );
     }
 }
+
+#[test]
+fn m5_coverage_matrix_links_the_v0_15_3_closure() {
+    let contract = contract();
+    let closure = &contract["releaseClosure"];
+    let matrix = read_workspace("docs/quality/test-coverage-matrix.md");
+
+    for marker in [
+        "v0.15.3",
+        "v0_15_3_boundary_smoke",
+        "local_client_config_smoke",
+        contract["adoptionQualification"]["evidencePath"]
+            .as_str()
+            .expect("M4 evidence path"),
+        closure["path"].as_str().expect("release closure path"),
+    ] {
+        assert!(matrix.contains(marker), "matrix missing marker: {marker}");
+    }
+}
