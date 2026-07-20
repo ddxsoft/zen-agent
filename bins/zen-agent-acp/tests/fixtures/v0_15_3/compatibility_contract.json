@@ -4,5 +4,43 @@
     "protocolVersion": 1,
     "sdk": "agent-client-protocol@1.2.0",
     "schema": "agent-client-protocol-schema@1.4.0"
+  },
+  "supported": {
+    "requests": [
+      "initialize",
+      "session/new",
+      "session/prompt"
+    ],
+    "notifications": [
+      "session/cancel"
+    ],
+    "serverRequests": [
+      "session/request_permission"
+    ],
+    "serverNotifications": [
+      "session/update"
+    ],
+    "inputContent": [
+      "text",
+      "resource_link"
+    ],
+    "stopReasons": [
+      "end_turn",
+      "refusal",
+      "cancelled"
+    ],
+    "evidence": [
+      "bins/zen-agent-acp/tests/initialize_smoke.rs",
+      "bins/zen-agent-acp/tests/session_new_smoke.rs",
+      "bins/zen-agent-acp/tests/prompt_stream_smoke.rs",
+      "bins/zen-agent-acp/tests/content_mapping_smoke.rs",
+      "bins/zen-agent-acp/tests/tool_event_mapping_smoke.rs",
+      "bins/zen-agent-acp/tests/tool_approval_projection_smoke.rs",
+      "bins/zen-agent-acp/tests/permission_runtime_smoke.rs",
+      "bins/zen-agent-acp/tests/cancel_runtime_smoke.rs",
+      "bins/zen-agent-acp/tests/cancel_race_smoke.rs",
+      "bins/zen-agent-acp/tests/multi_turn_continuity_smoke.rs",
+      "bins/zen-agent-acp/tests/compatibility_fixtures_smoke.rs"
+    ]
   }
 }
