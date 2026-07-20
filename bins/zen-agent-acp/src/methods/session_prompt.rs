@@ -8,16 +8,19 @@ use uuid::Uuid;
 use zen_agent_client::RuntimeEventSnapshot;
 
 use crate::{
-    approval_projection::{
-        ApprovalCorrelation, ApprovalTerminalCoordinator, DeniedTerminalDecision,
-    },
+    approval_projection::{ApprovalCorrelation, ApprovalResolutionCoordinator, ResolutionAction},
     error::{BridgeError, BridgeErrorKind},
     map::{
         content::map_content_blocks,
         events::{map_zen_event, MappedZenEvent, ToolProjectionEvent},
         tool_calls::map_projection_action,
     },
-    session_runtime::{AcpSessionRegistry, PendingApprovalShutdown},
+    permission::{
+        build_permission_request, decode_permission_response, effective_permission_deadline,
+        AcpPermissionPort, PendingPermissionSnapshot, PermissionDecision, PermissionIdentity,
+        PermissionLifecycle, PermissionSelection,
+    },
+    session_runtime::AcpSessionRegistry,
     tool_projection::ToolProjectionLedger,
     turn::{
         InFlightTurn, PreCorrelationBuffer, SequenceDecision, SequenceTracker, TurnRuntimeConfig,
@@ -54,6 +57,7 @@ pub async fn run_prompt_turn(
     registry: &AcpSessionRegistry,
     sessions: &dyn ZenSessionPort,
     turns: &dyn ZenTurnPort,
+    permissions: &dyn AcpPermissionPort,
     updates: &dyn AcpUpdatePort,
     config: TurnRuntimeConfig,
 ) -> Result<PromptResponse, BridgeError> {
@@ -86,6 +90,7 @@ pub async fn run_prompt_turn(
             prompt_text,
             registry,
             turns,
+            permissions,
             updates,
             config,
         ),
@@ -111,6 +116,7 @@ async fn run_started_turn(
     prompt_text: String,
     registry: &AcpSessionRegistry,
     turns: &dyn ZenTurnPort,
+    permissions: &dyn AcpPermissionPort,
     updates: &dyn AcpUpdatePort,
     config: TurnRuntimeConfig,
 ) -> Result<PromptResponse, BridgeError> {
@@ -149,6 +155,7 @@ async fn run_started_turn(
             event,
             registry,
             turns,
+            permissions,
             updates,
             config,
             &mut sequence,
@@ -165,12 +172,20 @@ async fn run_started_turn(
             match timeout_at(approval.confirm_deadline(), watcher.next_batch()).await {
                 Ok(events) => events?,
                 Err(_) => {
-                    if let DeniedTerminalDecision::EmitDenied { tool_call_id } =
-                        approval.on_deadline()
+                    if approval.decision() == PermissionDecision::ApproveOnce {
+                        return Err(BridgeError::new(
+                            BridgeErrorKind::SessionConflict,
+                            "acp.permission.resolution_timeout",
+                        ));
+                    }
+                    if let ResolutionAction::EmitDenied {
+                        sequence: denied_sequence,
+                    } = approval.on_deadline(sequence.last_sequence().saturating_add(1))?
                     {
+                        let tool_call_id = approval.correlation().tool_call_id.clone();
                         emit_synthetic_denied_acked(
                             acp_session_id,
-                            sequence.last_sequence().saturating_add(1),
+                            denied_sequence,
                             &tool_call_id,
                             &mut ledger,
                             updates,
@@ -178,6 +193,19 @@ async fn run_started_turn(
                         .await?;
                         approval.mark_synthetic_terminal_acked(&tool_call_id)?;
                     }
+                    if !registry
+                        .transition_turn(
+                            acp_session_id,
+                            TurnState::SubmittingPermissionDecision,
+                            TurnState::DenyingApproval,
+                        )
+                        .await?
+                    {
+                        return Err(state_conflict());
+                    }
+                    registry
+                        .mark_permission_deny_confirmed(acp_session_id)
+                        .await?;
                     return finish_refusal(acp_session_id, registry, approval).await;
                 }
             }
@@ -191,6 +219,7 @@ async fn run_started_turn(
                 event,
                 registry,
                 turns,
+                permissions,
                 updates,
                 config,
                 &mut sequence,
@@ -212,11 +241,12 @@ async fn process_event(
     event: RuntimeEventSnapshot,
     registry: &AcpSessionRegistry,
     turns: &dyn ZenTurnPort,
+    permissions: &dyn AcpPermissionPort,
     updates: &dyn AcpUpdatePort,
     config: TurnRuntimeConfig,
     sequence: &mut SequenceTracker,
     ledger: &mut ToolProjectionLedger,
-    pending_approval: &mut Option<ApprovalTerminalCoordinator>,
+    pending_approval: &mut Option<ApprovalResolutionCoordinator>,
 ) -> Result<Option<PromptResponse>, BridgeError> {
     match sequence.observe(event.sequence_no)? {
         SequenceDecision::Duplicate => return Ok(None),
@@ -281,6 +311,7 @@ async fn process_event(
             approval_request_id,
             turn_id: event_turn_id,
             tool_call_id,
+            expires_at,
             ..
         } => {
             if !ledger.contains(&tool_call_id) {
@@ -296,64 +327,88 @@ async fn process_event(
                 .await
                 .ok_or_else(state_conflict)?;
             let zen_session_id = session.zen_session_id.clone();
-            let current = session
-                .in_flight
-                .map(|turn| turn.state)
-                .ok_or_else(state_conflict)?;
+            let in_flight = session.in_flight.ok_or_else(state_conflict)?;
+            let current = in_flight.state;
             if !matches!(
                 current,
                 TurnState::Streaming | TurnState::CancellingUnsupported
             ) || !registry
-                .transition_turn(acp_session_id, current, TurnState::DenyingApproval)
+                .transition_turn(acp_session_id, current, TurnState::AwaitingPermission)
                 .await?
             {
                 return Err(state_conflict());
             }
-            registry
-                .register_pending_approval(PendingApprovalShutdown {
-                    acp_session_id: acp_session_id.to_owned(),
-                    approval_request_id: approval_request_id.clone(),
-                    turn_id: event_turn_id.clone(),
-                    tool_call_id: tool_call_id.clone(),
-                })
-                .await?;
-            if !registry.claim_pending_approval_deny(acp_session_id).await? {
-                return Err(BridgeError::new(
-                    BridgeErrorKind::SessionConflict,
-                    "acp.approval.deny_already_claimed",
-                ));
-            }
-            let decision = ApprovalDecisionInput {
-                approval_request_id: approval_request_id.clone(),
+            let identity = PermissionIdentity {
+                acp_session_id: acp_session_id.to_owned(),
                 zen_session_id,
                 turn_id: event_turn_id.clone(),
                 tool_call_id: tool_call_id.clone(),
-                request_id: format!("{approval_request_id}:decision"),
-                decision: "deny".into(),
-                note: "acp_v0150_fail_closed".into(),
+                approval_request_id: approval_request_id.clone(),
+                decision_request_id: Uuid::new_v4().to_string(),
+                cleanup_request_id: Uuid::new_v4().to_string(),
             };
-            let reply = deny_with_retry(turns, &decision, config).await?;
-            if reply.approval_request_id != approval_request_id
-                || !reply.approval_state.eq_ignore_ascii_case("denied")
-                || reply.session_id != decision.zen_session_id
-                || reply.turn_id != decision.turn_id
-                || reply.tool_call_id != decision.tool_call_id
-                || reply.request_id != decision.request_id
-            {
-                return Err(BridgeError::new(
-                    BridgeErrorKind::Internal,
-                    "acp.approval.deny_unconfirmed",
-                ));
-            }
+            let remaining = in_flight
+                .terminal_deadline
+                .saturating_duration_since(std::time::Instant::now());
+            let permission_now = Instant::now();
+            let deadline = effective_permission_deadline(
+                permission_now,
+                time::OffsetDateTime::now_utc(),
+                expires_at.as_deref(),
+                permission_now + remaining,
+                config.permission_response_timeout,
+            )?;
             registry
-                .complete_pending_approval_deny(acp_session_id)
+                .register_pending_permission(PendingPermissionSnapshot {
+                    identity: identity.clone(),
+                    deadline,
+                    resume_state: current,
+                    lifecycle: PermissionLifecycle::Registered,
+                    selected: None,
+                })
                 .await?;
-            *pending_approval = Some(ApprovalTerminalCoordinator::new_confirmed(
+            let waiter = permissions
+                .send_permission_request(build_permission_request(&identity)?)
+                .await?;
+            registry
+                .mark_permission_request_written(acp_session_id)
+                .await?;
+            let decision = decode_permission_response(waiter.wait(deadline).await?)?;
+            match registry
+                .select_permission_decision(acp_session_id, decision)
+                .await?
+            {
+                PermissionSelection::Won | PermissionSelection::Duplicate => {}
+                PermissionSelection::Conflict => {
+                    return Err(BridgeError::new(
+                        BridgeErrorKind::SessionConflict,
+                        "acp.permission.response_conflict",
+                    ));
+                }
+            }
+            if !registry
+                .transition_turn(
+                    acp_session_id,
+                    TurnState::AwaitingPermission,
+                    TurnState::SubmittingPermissionDecision,
+                )
+                .await?
+            {
+                return Err(state_conflict());
+            }
+            let input = decision_input(&identity, decision);
+            let reply = respond_with_retry(turns, &input, config).await?;
+            validate_decision_reply(&input, &reply)?;
+            registry
+                .mark_permission_decision_submitted(acp_session_id)
+                .await?;
+            *pending_approval = Some(ApprovalResolutionCoordinator::new_confirmed(
                 ApprovalCorrelation {
                     approval_request_id,
                     turn_id: event_turn_id,
                     tool_call_id,
                 },
+                decision,
                 Instant::now() + config.approval_confirm_timeout,
             ));
             Ok(None)
@@ -362,34 +417,77 @@ async fn process_event(
             approval_request_id,
             turn_id: event_turn_id,
             tool_call_id,
-            resolution: crate::permission::ApprovalResolution::Denied,
+            resolution,
             ..
         } => {
             let approval = pending_approval.as_mut().ok_or_else(|| {
-                BridgeError::new(BridgeErrorKind::Internal, "acp.approval.deny_unconfirmed")
+                BridgeError::new(
+                    BridgeErrorKind::Internal,
+                    "acp.permission.resolution_mismatch",
+                )
             })?;
-            match approval.observe_resolved(&approval_request_id, &event_turn_id, &tool_call_id)? {
-                DeniedTerminalDecision::EmitDenied { tool_call_id } => {
+            match approval.observe_resolved(
+                &approval_request_id,
+                &event_turn_id,
+                &tool_call_id,
+                resolution,
+                event.sequence_no,
+            )? {
+                ResolutionAction::Resume => {
+                    registry
+                        .mark_permission_resolution_confirmed(acp_session_id)
+                        .await?;
+                    registry.clear_pending_permission(acp_session_id).await?;
+                    *pending_approval = None;
+                    Ok(None)
+                }
+                ResolutionAction::EmitDenied { sequence } => {
+                    if !registry
+                        .transition_turn(
+                            acp_session_id,
+                            TurnState::SubmittingPermissionDecision,
+                            TurnState::DenyingApproval,
+                        )
+                        .await?
+                    {
+                        return Err(state_conflict());
+                    }
+                    registry
+                        .mark_permission_deny_confirmed(acp_session_id)
+                        .await?;
                     emit_synthetic_denied_acked(
                         acp_session_id,
-                        event.sequence_no,
+                        sequence,
                         &tool_call_id,
                         ledger,
                         updates,
                     )
                     .await?;
                     approval.mark_synthetic_terminal_acked(&tool_call_id)?;
+                    Ok(Some(
+                        finish_refusal(acp_session_id, registry, approval).await?,
+                    ))
                 }
-                DeniedTerminalDecision::AlreadyAcked => {}
+                ResolutionAction::AlreadyTerminal => {
+                    if !registry
+                        .transition_turn(
+                            acp_session_id,
+                            TurnState::SubmittingPermissionDecision,
+                            TurnState::DenyingApproval,
+                        )
+                        .await?
+                    {
+                        return Err(state_conflict());
+                    }
+                    registry
+                        .mark_permission_deny_confirmed(acp_session_id)
+                        .await?;
+                    Ok(Some(
+                        finish_refusal(acp_session_id, registry, approval).await?,
+                    ))
+                }
             }
-            Ok(Some(
-                finish_refusal(acp_session_id, registry, approval).await?,
-            ))
         }
-        MappedZenEvent::ApprovalResolved {
-            resolution: crate::permission::ApprovalResolution::Approved,
-            ..
-        } => Ok(None),
         MappedZenEvent::ToolCall(tool_event) => {
             if let ToolProjectionEvent::Completed {
                 sequence, terminal, ..
@@ -434,9 +532,6 @@ async fn process_event(
             if let Some((event_turn_id, tool_call_id)) = denied_identity {
                 if let Some(approval) = pending_approval.as_mut() {
                     approval.observe_completion_acked(&event_turn_id, &tool_call_id, true)?;
-                    return Ok(Some(
-                        finish_refusal(acp_session_id, registry, approval).await?,
-                    ));
                 }
             }
             Ok(None)
@@ -553,7 +648,7 @@ async fn emit_synthetic_denied_acked(
 async fn finish_refusal(
     acp_session_id: &str,
     registry: &AcpSessionRegistry,
-    approval: &ApprovalTerminalCoordinator,
+    approval: &ApprovalResolutionCoordinator,
 ) -> Result<PromptResponse, BridgeError> {
     if !approval.ready_to_refuse() || !registry.finish_confirmed_denial(acp_session_id).await? {
         return Err(state_conflict());
@@ -561,7 +656,50 @@ async fn finish_refusal(
     Ok(PromptResponse::new(StopReason::Refusal))
 }
 
-async fn deny_with_retry(
+fn decision_input(
+    identity: &PermissionIdentity,
+    decision: PermissionDecision,
+) -> ApprovalDecisionInput {
+    let (decision, note) = match decision {
+        PermissionDecision::ApproveOnce => ("approve", "acp_allow_once"),
+        PermissionDecision::RejectOnce => ("deny", "acp_reject_once"),
+    };
+    ApprovalDecisionInput {
+        approval_request_id: identity.approval_request_id.clone(),
+        zen_session_id: identity.zen_session_id.clone(),
+        turn_id: identity.turn_id.clone(),
+        tool_call_id: identity.tool_call_id.clone(),
+        request_id: identity.decision_request_id.clone(),
+        decision: decision.into(),
+        note: note.into(),
+    }
+}
+
+fn validate_decision_reply(
+    input: &ApprovalDecisionInput,
+    reply: &zen_agent_client::ApprovalResponseSnapshot,
+) -> Result<(), BridgeError> {
+    let expected_state = if input.decision == "approve" {
+        "approved"
+    } else {
+        "denied"
+    };
+    if reply.approval_request_id != input.approval_request_id
+        || reply.session_id != input.zen_session_id
+        || reply.turn_id != input.turn_id
+        || reply.tool_call_id != input.tool_call_id
+        || reply.request_id != input.request_id
+        || !reply.approval_state.eq_ignore_ascii_case(expected_state)
+    {
+        return Err(BridgeError::new(
+            BridgeErrorKind::Internal,
+            "acp.permission.decision_unconfirmed",
+        ));
+    }
+    Ok(())
+}
+
+async fn respond_with_retry(
     turns: &dyn ZenTurnPort,
     input: &ApprovalDecisionInput,
     config: TurnRuntimeConfig,
@@ -580,7 +718,10 @@ async fn deny_with_retry(
         })
         .and_then(|result| result);
         match result {
-            Ok(reply) => return Ok(reply),
+            Ok(reply) => {
+                validate_decision_reply(input, &reply)?;
+                return Ok(reply);
+            }
             Err(error) if attempt == 0 && error.is_retryable_service_unavailable() => {}
             Err(error) => return Err(error),
         }

@@ -55,6 +55,7 @@ async fn run_tool_batches(
         &registry,
         &ports,
         &ports,
+        &support::permission::ScriptedPermissionPort::reject_once(),
         &updates,
         TurnRuntimeConfig::new(Duration::from_secs(5)),
     )
@@ -231,6 +232,7 @@ async fn terminal_tool_ack_blocks_prompt_response() {
                 &registry,
                 &ports,
                 &ports,
+                &support::permission::ScriptedPermissionPort::reject_once(),
                 updates.as_ref(),
                 TurnRuntimeConfig::new(Duration::from_secs(5)),
             )

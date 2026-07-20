@@ -205,6 +205,7 @@ async fn prompt_establishes_before_submit_and_waits_for_update_ack_before_termin
                 &registry,
                 &ports,
                 &ports,
+                &support::permission::ScriptedPermissionPort::reject_once(),
                 updates.as_ref(),
                 TurnRuntimeConfig::new(Duration::from_secs(5)),
             )
@@ -259,6 +260,7 @@ async fn prompt_unknown_session_fails_without_external_calls() {
         &registry,
         &ports,
         &ports,
+        &support::permission::ScriptedPermissionPort::reject_once(),
         &updates,
         TurnRuntimeConfig::new(Duration::from_millis(20)),
     )
@@ -267,3 +269,4 @@ async fn prompt_unknown_session_fails_without_external_calls() {
     assert_eq!(error.kind(), BridgeErrorKind::SessionNotFound);
     assert!(ports.order.lock().unwrap().is_empty());
 }
+mod support;

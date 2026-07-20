@@ -190,6 +190,7 @@ async fn run_failure_batches(
         &registry,
         &ports,
         &ports,
+        &support::permission::ScriptedPermissionPort::reject_once(),
         updates,
         TurnRuntimeConfig::new(Duration::from_secs(2)),
     )
@@ -605,3 +606,4 @@ async fn writer_failure_preserves_exact_quarantine_and_does_not_retry() {
         0
     );
 }
+mod support;

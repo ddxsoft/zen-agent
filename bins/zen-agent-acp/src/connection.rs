@@ -421,6 +421,10 @@ async fn run_connection_inner(
                         next_write_token.clone(),
                         receipts.clone(),
                     );
+                    let permissions = SdkPermissionPort {
+                        connection: connection.clone(),
+                        receipts: receipts.clone(),
+                    };
                     let task_supervisor = supervisor.clone();
                     connection.spawn(async move {
                         let outcome = AssertUnwindSafe(run_prompt_turn(
@@ -429,6 +433,7 @@ async fn run_connection_inner(
                             &registry,
                             sessions.as_ref(),
                             turns.as_ref(),
+                            &permissions,
                             &updates,
                             turn_config,
                         ))

@@ -216,6 +216,7 @@ async fn run_with_deny_results(
         &registry,
         &ports,
         &ports,
+        &support::permission::ScriptedPermissionPort::reject_once(),
         &NoopUpdates,
         TurnRuntimeConfig::new(Duration::from_secs(2)),
     )
@@ -294,7 +295,7 @@ async fn mismatched_correlated_reply_is_not_marked_deny_confirmed() {
     let (result, calls, _, lifecycle) = run_with_deny_results(vec![Ok(mismatch)]).await;
     assert_eq!(
         result.unwrap_err().public_code(),
-        "acp.approval.deny_unconfirmed"
+        "acp.permission.decision_unconfirmed"
     );
     assert_eq!(calls, 1);
     assert_ne!(
@@ -302,3 +303,4 @@ async fn mismatched_correlated_reply_is_not_marked_deny_confirmed() {
         Some(zen_agent_acp::permission::PermissionLifecycle::DeniedConfirmed)
     );
 }
+mod support;

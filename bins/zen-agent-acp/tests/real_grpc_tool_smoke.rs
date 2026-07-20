@@ -113,6 +113,7 @@ async fn run(
         &registry,
         &sessions,
         &turns,
+        &support::permission::ScriptedPermissionPort::reject_once(),
         &updates,
         TurnRuntimeConfig::new(Duration::from_secs(10)),
     )
@@ -253,3 +254,4 @@ async fn wait_until_ready(endpoint: &str) -> Result<()> {
     }
     Err(anyhow!("service did not become ready"))
 }
+mod support;

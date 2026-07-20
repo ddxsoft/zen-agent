@@ -76,6 +76,7 @@ async fn real_grpc_prompt_streams_update_before_end_turn() -> Result<()> {
         &registry,
         &sessions,
         &turns,
+        &support::permission::ScriptedPermissionPort::reject_once(),
         &updates,
         TurnRuntimeConfig::new(Duration::from_secs(10)),
     )
@@ -139,6 +140,7 @@ async fn real_grpc_approval_denial_is_fail_closed() -> Result<()> {
         &registry,
         &sessions,
         &turns,
+        &support::permission::ScriptedPermissionPort::reject_once(),
         &updates,
         TurnRuntimeConfig::new(Duration::from_secs(10)),
     )
@@ -164,3 +166,4 @@ async fn wait_until_ready(endpoint: &str) -> Result<()> {
     }
     Err(anyhow!("service did not become ready"))
 }
+mod support;

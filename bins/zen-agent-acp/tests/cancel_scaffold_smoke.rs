@@ -182,6 +182,7 @@ async fn cancel_during_submit_preserves_the_real_completed_outcome() {
                 &registry,
                 &ports,
                 &ports,
+                &support::permission::ScriptedPermissionPort::reject_once(),
                 &Updates,
                 TurnRuntimeConfig::new(Duration::from_secs(5)),
             )
@@ -228,3 +229,4 @@ async fn cancel_does_not_overwrite_denying_approval_and_diagnostics_are_bounded(
     );
     assert_eq!(registry.cancel_diagnostics().await.unsupported_count, 1);
 }
+mod support;

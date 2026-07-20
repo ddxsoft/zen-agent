@@ -10,15 +10,14 @@ use agent_client_protocol::schema::v1::{
 };
 use async_trait::async_trait;
 use zen_agent_acp::{
-    approval_projection::{
-        ApprovalCorrelation, ApprovalTerminalCoordinator, DeniedTerminalDecision,
-    },
+    approval_projection::{ApprovalCorrelation, ApprovalResolutionCoordinator, ResolutionAction},
     error::BridgeError,
     map::{
         events::ToolProjectionEvent,
         tool_calls::{ToolFailureReason, ToolProjectionStatus, APPROVAL_DENIED_SUMMARY},
     },
     methods::session_prompt::{run_prompt_turn, AcpUpdatePort, WriteToken},
+    permission::{ApprovalResolution, PermissionDecision},
     session_runtime::{AcpSessionRegistry, AcpSessionState, SessionHealth},
     tool_projection::{ProjectionAction, ToolProjectionLedger},
     turn::TurnRuntimeConfig,
@@ -256,6 +255,7 @@ async fn run_approval_scenario(
         &registry,
         &ports,
         &ports,
+        &support::permission::ScriptedPermissionPort::reject_once(),
         updates,
         config,
     )
@@ -284,16 +284,21 @@ fn status_shapes(updates: &RecordingUpdates) -> Vec<(String, Option<String>)> {
 
 #[test]
 fn resolved_requires_exact_correlation_and_terminal_ack_before_refusal() {
-    let mut gate = ApprovalTerminalCoordinator::new_confirmed(
+    let mut gate = ApprovalResolutionCoordinator::new_confirmed(
         correlation(),
+        PermissionDecision::RejectOnce,
         tokio::time::Instant::now() + std::time::Duration::from_secs(1),
     );
     assert_eq!(
-        gate.observe_resolved("approval-1", "turn-1", "tool-1")
-            .unwrap(),
-        DeniedTerminalDecision::EmitDenied {
-            tool_call_id: "tool-1".into()
-        }
+        gate.observe_resolved(
+            "approval-1",
+            "turn-1",
+            "tool-1",
+            ApprovalResolution::Denied,
+            9,
+        )
+        .unwrap(),
+        ResolutionAction::EmitDenied { sequence: 9 }
     );
     assert!(!gate.ready_to_refuse());
     gate.mark_synthetic_terminal_acked("tool-1").unwrap();
@@ -302,8 +307,9 @@ fn resolved_requires_exact_correlation_and_terminal_ack_before_refusal() {
 
 #[test]
 fn completion_ack_and_deadline_each_open_the_same_single_terminal_gate() {
-    let mut completion = ApprovalTerminalCoordinator::new_confirmed(
+    let mut completion = ApprovalResolutionCoordinator::new_confirmed(
         correlation(),
+        PermissionDecision::RejectOnce,
         tokio::time::Instant::now() + std::time::Duration::from_secs(1),
     );
     completion
@@ -311,30 +317,55 @@ fn completion_ack_and_deadline_each_open_the_same_single_terminal_gate() {
         .unwrap();
     assert!(completion.ready_to_refuse());
 
-    let deadline =
-        ApprovalTerminalCoordinator::new_confirmed(correlation(), tokio::time::Instant::now());
+    let deadline = ApprovalResolutionCoordinator::new_confirmed(
+        correlation(),
+        PermissionDecision::RejectOnce,
+        tokio::time::Instant::now(),
+    );
     assert_eq!(
-        deadline.on_deadline(),
-        DeniedTerminalDecision::EmitDenied {
-            tool_call_id: "tool-1".into()
-        }
+        deadline.on_deadline(10).unwrap(),
+        ResolutionAction::EmitDenied { sequence: 10 }
     );
 }
 
 #[test]
 fn mismatched_resolved_or_non_denied_completion_fails_closed() {
-    let mut gate = ApprovalTerminalCoordinator::new_confirmed(
+    let mut gate = ApprovalResolutionCoordinator::new_confirmed(
         correlation(),
+        PermissionDecision::RejectOnce,
         tokio::time::Instant::now() + std::time::Duration::from_secs(1),
     );
     let resolved = gate
-        .observe_resolved("other", "turn-1", "tool-1")
+        .observe_resolved("other", "turn-1", "tool-1", ApprovalResolution::Denied, 9)
         .unwrap_err();
-    assert_eq!(resolved.public_code(), "acp.approval.deny_unconfirmed");
+    assert_eq!(resolved.public_code(), "acp.permission.resolution_mismatch");
     let completion = gate
         .observe_completion_acked("turn-1", "tool-1", false)
         .unwrap_err();
-    assert_eq!(completion.public_code(), "acp.approval.deny_unconfirmed");
+    assert_eq!(
+        completion.public_code(),
+        "acp.permission.resolution_mismatch"
+    );
+}
+
+#[test]
+fn approved_resolution_resumes_only_for_an_approve_decision() {
+    let gate = ApprovalResolutionCoordinator::new_confirmed(
+        correlation(),
+        PermissionDecision::ApproveOnce,
+        tokio::time::Instant::now() + std::time::Duration::from_secs(1),
+    );
+    assert_eq!(
+        gate.observe_resolved(
+            "approval-1",
+            "turn-1",
+            "tool-1",
+            ApprovalResolution::Approved,
+            9,
+        )
+        .unwrap(),
+        ResolutionAction::Resume,
+    );
 }
 
 #[test]
@@ -552,6 +583,7 @@ async fn denied_terminal_receipt_blocks_refusal_response() {
                 &registry,
                 &ports,
                 &ports,
+                &support::permission::ScriptedPermissionPort::reject_once(),
                 updates.as_ref(),
                 TurnRuntimeConfig::new(Duration::from_secs(2)),
             )
@@ -568,3 +600,4 @@ async fn denied_terminal_receipt_blocks_refusal_response() {
         StopReason::Refusal
     );
 }
+mod support;
