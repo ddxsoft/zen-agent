@@ -15,16 +15,21 @@ use crate::{
         session_new::handle_session_new,
         session_prompt::{run_prompt_turn, AcpUpdatePort, WriteToken},
     },
+    permission::{AcpPermissionPort, PermissionResponseWaiter},
     session_runtime::AcpSessionRegistry,
     supervisor::ConnectionSupervisor,
-    transport::{BoundedLineTransport, ConnectionWriteToken, TransportControl, TransportSignal},
+    transport::{
+        BoundedLineTransport, ConnectionWriteToken, ReceiptFrameKind, TransportControl,
+        TransportSignal,
+    },
     turn::TurnRuntimeConfig,
     zen_client::{ZenGrpcSessionClient, ZenGrpcTurnClient, ZenSessionPort, ZenTurnPort},
 };
 use agent_client_protocol::{
     schema::v1::{
         CancelNotification, ContentBlock, ContentChunk, InitializeRequest, NewSessionRequest,
-        PromptRequest, SessionId, SessionNotification, SessionUpdate, TextContent,
+        PromptRequest, RequestPermissionRequest, RequestPermissionResponse, SessionId,
+        SessionNotification, SessionUpdate, TextContent,
     },
     Agent, Client, ConnectTo, ConnectionTo, Dispatch,
 };
@@ -43,13 +48,13 @@ pub struct AcpConnectionDeps {
 }
 
 #[derive(Clone, Debug)]
-pub struct UpdateReceiptCoordinator {
+pub struct WriteReceiptCoordinator {
     control: TransportControl,
     enqueue_lock: Arc<Mutex<()>>,
     receipt_timeout: Duration,
 }
 
-impl UpdateReceiptCoordinator {
+impl WriteReceiptCoordinator {
     pub fn new(control: TransportControl, receipt_timeout: Duration) -> Self {
         Self {
             control,
@@ -77,7 +82,49 @@ impl UpdateReceiptCoordinator {
             receipt_timeout: self.receipt_timeout,
         })
     }
+
+    pub async fn enqueue_permission<F>(
+        &self,
+        send: F,
+    ) -> Result<PermissionResponseWaiter, BridgeError>
+    where
+        F: FnOnce() -> Result<
+            agent_client_protocol::SentRequest<RequestPermissionResponse>,
+            BridgeError,
+        >,
+    {
+        let _guard = self.enqueue_lock.lock().await;
+        let (token, receipt) = self
+            .control
+            .register_receipt(ReceiptFrameKind::PermissionRequest)
+            .await
+            .map_err(|_| BridgeError::new(BridgeErrorKind::TransportClosed, "acp.writer.failed"))?;
+        let response = match send() {
+            Ok(response) => response,
+            Err(error) => {
+                self.control.cancel_update_receipt(token).await;
+                return Err(error);
+            }
+        };
+        PendingPhysicalReceipt {
+            token,
+            receipt,
+            receipt_timeout: self.receipt_timeout,
+        }
+        .wait()
+        .await?;
+        Ok(PermissionResponseWaiter::new(async move {
+            response.block_task().await.map_err(|_| {
+                BridgeError::new(
+                    BridgeErrorKind::TransportClosed,
+                    "acp.permission.response_failed",
+                )
+            })
+        }))
+    }
 }
+
+pub type UpdateReceiptCoordinator = WriteReceiptCoordinator;
 
 pub struct PendingPhysicalReceipt {
     token: ConnectionWriteToken,
@@ -191,14 +238,14 @@ fn serialized_update_len(
 struct SdkUpdatePort {
     connection: ConnectionTo<Client>,
     next_token: Arc<AtomicU64>,
-    receipts: Option<UpdateReceiptCoordinator>,
+    receipts: Option<WriteReceiptCoordinator>,
 }
 
 impl SdkUpdatePort {
     fn new(
         connection: ConnectionTo<Client>,
         next_token: Arc<AtomicU64>,
-        receipts: Option<UpdateReceiptCoordinator>,
+        receipts: Option<WriteReceiptCoordinator>,
     ) -> Self {
         Self {
             connection,
@@ -214,6 +261,30 @@ impl SdkUpdatePort {
                 update,
             ))
             .map_err(|_| BridgeError::new(BridgeErrorKind::TransportClosed, "acp.writer.failed"))
+    }
+}
+
+struct SdkPermissionPort {
+    connection: ConnectionTo<Client>,
+    receipts: Option<WriteReceiptCoordinator>,
+}
+
+#[async_trait]
+impl AcpPermissionPort for SdkPermissionPort {
+    async fn send_permission_request(
+        &self,
+        request: RequestPermissionRequest,
+    ) -> Result<PermissionResponseWaiter, BridgeError> {
+        self.receipts
+            .as_ref()
+            .ok_or_else(|| {
+                BridgeError::new(
+                    BridgeErrorKind::TransportClosed,
+                    "acp.writer.receipt_unavailable",
+                )
+            })?
+            .enqueue_permission(|| Ok(self.connection.send_request(request)))
+            .await
     }
 }
 
@@ -259,8 +330,7 @@ pub async fn run_bounded_connection(
     deps: AcpConnectionDeps,
 ) -> agent_client_protocol::Result<()> {
     let signals = transport.subscribe();
-    let receipts =
-        UpdateReceiptCoordinator::new(transport.control(), config.writer_enqueue_timeout);
+    let receipts = WriteReceiptCoordinator::new(transport.control(), config.writer_enqueue_timeout);
     run_connection_inner(
         transport.into_lines(),
         config,
@@ -275,7 +345,7 @@ async fn run_connection_inner(
     transport: impl ConnectTo<Agent> + 'static,
     config: AcpBridgeConfig,
     deps: AcpConnectionDeps,
-    receipts: Option<UpdateReceiptCoordinator>,
+    receipts: Option<WriteReceiptCoordinator>,
     mut transport_signals: Option<broadcast::Receiver<TransportSignal>>,
 ) -> agent_client_protocol::Result<()> {
     let registry = AcpSessionRegistry::new(config.max_sessions);

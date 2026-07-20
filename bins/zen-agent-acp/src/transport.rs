@@ -35,7 +35,18 @@ pub enum TransportSignal {
     TaskFailed,
 }
 
-type PendingReceipt = (ConnectionWriteToken, oneshot::Sender<ConnectionWriteToken>);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiptFrameKind {
+    SessionUpdate,
+    PermissionRequest,
+}
+
+type PendingReceipt = (
+    ReceiptFrameKind,
+    ConnectionWriteToken,
+    oneshot::Sender<ConnectionWriteToken>,
+);
+type WriteReceipt = (ConnectionWriteToken, oneshot::Sender<ConnectionWriteToken>);
 
 #[derive(Debug)]
 struct ControlInner {
@@ -57,16 +68,29 @@ impl TransportControl {
         ConnectionWriteToken,
         oneshot::Receiver<ConnectionWriteToken>,
     )> {
+        self.register_receipt(ReceiptFrameKind::SessionUpdate).await
+    }
+    pub async fn register_receipt(
+        &self,
+        kind: ReceiptFrameKind,
+    ) -> io::Result<(
+        ConnectionWriteToken,
+        oneshot::Receiver<ConnectionWriteToken>,
+    )> {
         let token = ConnectionWriteToken(self.0.next_token.fetch_add(1, Ordering::Relaxed));
         let (tx, rx) = oneshot::channel();
-        self.0.pending_updates.lock().await.push_back((token, tx));
+        self.0
+            .pending_updates
+            .lock()
+            .await
+            .push_back((kind, token, tx));
         Ok((token, rx))
     }
     pub async fn cancel_update_receipt(&self, token: ConnectionWriteToken) {
         let mut pending = self.0.pending_updates.lock().await;
         if let Some(index) = pending
             .iter()
-            .position(|(candidate, _)| *candidate == token)
+            .position(|(_, candidate, _)| *candidate == token)
         {
             pending.remove(index);
         }
@@ -78,7 +102,7 @@ impl TransportControl {
 
 struct WriteCommand {
     line: String,
-    receipt: Option<PendingReceipt>,
+    receipt: Option<WriteReceipt>,
     _capacity_permit: OwnedSemaphorePermit,
 }
 
@@ -117,14 +141,23 @@ impl BoundedLineTransport {
                         "ACP output frame exceeds limit",
                     ));
                 }
-                let receipt = if is_session_update(&line) {
+                let receipt = if let Some(kind) = classify_receipt_frame(&line) {
                     match control.0.pending_updates.lock().await.pop_front() {
-                        Some(receipt) => Some(receipt),
+                        Some((expected, token, receipt)) if expected == kind => {
+                            Some((token, receipt))
+                        }
+                        Some(_) => {
+                            control.signal(TransportSignal::WriterFailed);
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "ACP receipt frame kind mismatch",
+                            ));
+                        }
                         None => {
                             control.signal(TransportSignal::WriterFailed);
                             return Err(io::Error::new(
                                 io::ErrorKind::InvalidData,
-                                "session update has no registered receipt",
+                                "ACP receipt frame has no registration",
                             ));
                         }
                     }
@@ -277,15 +310,11 @@ async fn write_lines<W>(
     }
 }
 
-fn is_session_update(line: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(line)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("method")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-        .as_deref()
-        == Some("session/update")
+pub fn classify_receipt_frame(line: &str) -> Option<ReceiptFrameKind> {
+    let value: serde_json::Value = serde_json::from_str(line).ok()?;
+    match value.get("method").and_then(serde_json::Value::as_str) {
+        Some("session/update") => Some(ReceiptFrameKind::SessionUpdate),
+        Some("session/request_permission") => Some(ReceiptFrameKind::PermissionRequest),
+        _ => None,
+    }
 }

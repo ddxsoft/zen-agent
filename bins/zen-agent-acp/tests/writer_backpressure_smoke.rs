@@ -5,11 +5,11 @@ use agent_client_protocol::schema::v1::{
     ToolCall, ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
 };
 use futures::SinkExt;
-use tokio::io::{duplex, AsyncReadExt};
+use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
 use zen_agent_acp::{
     config::{TransportLimits, DEFAULT_OUTBOUND_QUEUE_CAPACITY, MAX_JSON_MESSAGE_BYTES},
     connection::{chunk_agent_message_text, UpdateReceiptCoordinator},
-    transport::BoundedLineTransport,
+    transport::{classify_receipt_frame, BoundedLineTransport, ReceiptFrameKind},
 };
 
 fn limits() -> TransportLimits {
@@ -37,6 +37,49 @@ fn typed_update_line(session: &str, update: SessionUpdate) -> String {
         "params": SessionNotification::new(SessionId::new(session), update),
     })
     .to_string()
+}
+
+#[test]
+fn receipt_classifier_distinguishes_update_and_permission_request() {
+    assert_eq!(
+        classify_receipt_frame(r#"{"jsonrpc":"2.0","method":"session/update","params":{}}"#),
+        Some(ReceiptFrameKind::SessionUpdate),
+    );
+    assert_eq!(
+        classify_receipt_frame(
+            r#"{"jsonrpc":"2.0","id":"p-1","method":"session/request_permission","params":{}}"#,
+        ),
+        Some(ReceiptFrameKind::PermissionRequest),
+    );
+    assert_eq!(
+        classify_receipt_frame(r#"{"jsonrpc":"2.0","id":"p-1","result":{}}"#),
+        None,
+    );
+}
+
+#[tokio::test]
+async fn permission_receipt_resolves_only_after_writer_flush() {
+    let (reader, mut peer_writer) = duplex(4096);
+    let (mut peer_reader, writer) = duplex(4096);
+    let transport = BoundedLineTransport::new(reader, writer, limits());
+    let control = transport.control();
+    let mut outgoing = transport.into_outgoing();
+    let (token, receipt) = control
+        .register_receipt(ReceiptFrameKind::PermissionRequest)
+        .await
+        .unwrap();
+    let line = r#"{"jsonrpc":"2.0","id":"p-1","method":"session/request_permission","params":{}}"#
+        .to_owned();
+    futures::SinkExt::send(&mut outgoing, line).await.unwrap();
+    let mut bytes = vec![0_u8; 256];
+    let read = tokio::io::AsyncReadExt::read(&mut peer_reader, &mut bytes)
+        .await
+        .unwrap();
+    assert!(std::str::from_utf8(&bytes[..read])
+        .unwrap()
+        .contains("session/request_permission"));
+    assert_eq!(receipt.await.unwrap(), token);
+    peer_writer.shutdown().await.unwrap();
 }
 
 #[tokio::test]

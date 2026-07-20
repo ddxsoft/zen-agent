@@ -4,6 +4,7 @@ use agent_client_protocol::schema::v1::{
     PermissionOption, PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,
     RequestPermissionResponse, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
 };
+use async_trait::async_trait;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use tokio::time::Instant;
 
@@ -61,6 +62,46 @@ pub enum PermissionSelection {
     Won,
     Duplicate,
     Conflict,
+}
+
+#[async_trait]
+pub trait AcpPermissionPort: Send + Sync {
+    async fn send_permission_request(
+        &self,
+        request: RequestPermissionRequest,
+    ) -> Result<PermissionResponseWaiter, BridgeError>;
+}
+
+pub struct PermissionResponseWaiter {
+    response: std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<RequestPermissionResponse, BridgeError>> + Send,
+        >,
+    >,
+}
+
+impl PermissionResponseWaiter {
+    pub fn new(
+        response: impl std::future::Future<Output = Result<RequestPermissionResponse, BridgeError>>
+            + Send
+            + 'static,
+    ) -> Self {
+        Self {
+            response: Box::pin(response),
+        }
+    }
+
+    pub fn ready(response: Result<RequestPermissionResponse, BridgeError>) -> Self {
+        Self::new(async move { response })
+    }
+
+    pub async fn wait(self, deadline: Instant) -> Result<RequestPermissionResponse, BridgeError> {
+        tokio::time::timeout_at(deadline, self.response)
+            .await
+            .map_err(|_| {
+                BridgeError::new(BridgeErrorKind::SessionConflict, "acp.permission.timeout")
+            })?
+    }
 }
 
 pub fn build_permission_request(

@@ -1,10 +1,21 @@
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
+use agent_client_protocol::schema::v1::{
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome,
+};
+use async_trait::async_trait;
 use tokio::time::Instant;
 use zen_agent_acp::{
+    error::BridgeError,
     permission::{
+        build_permission_request, decode_permission_response, AcpPermissionPort,
         PendingPermissionSnapshot, PermissionDecision, PermissionIdentity, PermissionLifecycle,
-        PermissionSelection,
+        PermissionResponseWaiter, PermissionSelection,
     },
     session_runtime::{AcpSessionRegistry, AcpSessionState, SessionHealth},
     turn::{InFlightTurn, TurnState},
@@ -43,6 +54,64 @@ fn pending_permission() -> PendingPermissionSnapshot {
         lifecycle: PermissionLifecycle::Registered,
         selected: None,
     }
+}
+
+fn identity() -> PermissionIdentity {
+    pending_permission().identity
+}
+
+struct ReceiptOrderedPermissionPort {
+    trace: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl ReceiptOrderedPermissionPort {
+    fn new(trace: Arc<Mutex<Vec<&'static str>>>) -> Self {
+        Self { trace }
+    }
+}
+
+#[async_trait]
+impl AcpPermissionPort for ReceiptOrderedPermissionPort {
+    async fn send_permission_request(
+        &self,
+        _: RequestPermissionRequest,
+    ) -> Result<PermissionResponseWaiter, BridgeError> {
+        self.trace.lock().unwrap().push("request_enqueued");
+        self.trace.lock().unwrap().push("request_written");
+        let trace = self.trace.clone();
+        Ok(PermissionResponseWaiter::new(async move {
+            trace.lock().unwrap().push("response_polled");
+            Ok(RequestPermissionResponse::new(
+                RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new("allow_once")),
+            ))
+        }))
+    }
+}
+
+#[tokio::test]
+async fn permission_response_is_not_polled_before_physical_receipt() {
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let port = ReceiptOrderedPermissionPort::new(trace.clone());
+    let waiter = port
+        .send_permission_request(build_permission_request(&identity()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        *trace.lock().unwrap(),
+        vec!["request_enqueued", "request_written"]
+    );
+    let response = waiter
+        .wait(Instant::now() + Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        decode_permission_response(response).unwrap(),
+        PermissionDecision::ApproveOnce
+    );
+    assert_eq!(
+        *trace.lock().unwrap(),
+        vec!["request_enqueued", "request_written", "response_polled"]
+    );
 }
 
 #[tokio::test]
