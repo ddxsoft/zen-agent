@@ -1,0 +1,13 @@
+{
+  "agent_servers": {
+    "zen-agent": {
+      "type": "custom",
+      "command": "zen-agent-acp",
+      "args": [
+        "--endpoint",
+        "http://127.0.0.1:50051"
+      ],
+      "env": {}
+    }
+  }
+}
