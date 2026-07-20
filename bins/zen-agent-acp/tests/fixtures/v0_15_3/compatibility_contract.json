@@ -105,5 +105,31 @@
       "cargo test --workspace",
       "cargo clippy --workspace --all-targets -- -D warnings"
     ]
+  },
+  "localPackaging": {
+    "target": "zed-custom-agent",
+    "example": "integrations/acp/zed.external-agent.example.json",
+    "readme": "integrations/acp/README.md",
+    "agentKey": "zen-agent",
+    "command": "zen-agent-acp",
+    "args": [
+      "--endpoint",
+      "http://127.0.0.1:50051"
+    ],
+    "env": {},
+    "requiredAssets": [
+      "integrations/acp/zed.external-agent.example.json",
+      "integrations/acp/README.md",
+      "bins/zen-agent-acp/tests/local_client_config_smoke.rs"
+    ],
+    "forbiddenAssets": [
+      "integrations/acp/agent.json",
+      "integrations/acp/icon.svg",
+      "integrations/acp/vscode.external-agent.example.json",
+      "integrations/acp/visual-studio.external-agent.example.json",
+      "integrations/acp/jetbrains.external-agent.example.json",
+      "acp_registry/agent.json",
+      "acp_registry/icon.svg"
+    ]
   }
 }

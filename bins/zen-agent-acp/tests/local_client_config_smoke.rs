@@ -183,7 +183,10 @@ fn local_readme_describes_safe_zed_new_thread_setup() {
         "## Diagnostics",
         "## Rollback",
     ] {
-        assert!(readme.contains(heading), "missing README heading: {heading}");
+        assert!(
+            readme.contains(heading),
+            "missing README heading: {heading}"
+        );
     }
 
     for required_text in [

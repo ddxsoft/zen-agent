@@ -232,3 +232,51 @@ fn m1_qualification_is_reproducible_and_scoped() {
         );
     }
 }
+
+#[test]
+fn m2_local_packaging_is_frozen_and_keeps_registry_scope_absent() {
+    let contract = contract();
+    assert_eq!(
+        contract["localPackaging"]["target"],
+        json!("zed-custom-agent")
+    );
+    assert_eq!(
+        contract["localPackaging"]["example"],
+        json!("integrations/acp/zed.external-agent.example.json")
+    );
+    assert_eq!(
+        contract["localPackaging"]["readme"],
+        json!("integrations/acp/README.md")
+    );
+    assert_eq!(contract["localPackaging"]["agentKey"], json!("zen-agent"));
+    assert_eq!(
+        contract["localPackaging"]["command"],
+        json!("zen-agent-acp")
+    );
+    assert_eq!(
+        contract["localPackaging"]["args"],
+        json!(["--endpoint", "http://127.0.0.1:50051"])
+    );
+    assert_eq!(contract["localPackaging"]["env"], json!({}));
+
+    for value in contract["localPackaging"]["requiredAssets"]
+        .as_array()
+        .expect("required local assets")
+    {
+        let path = value.as_str().expect("local asset path");
+        assert!(
+            workspace_root().join(path).is_file(),
+            "missing local asset: {path}"
+        );
+    }
+    for value in contract["localPackaging"]["forbiddenAssets"]
+        .as_array()
+        .expect("forbidden local assets")
+    {
+        let path = value.as_str().expect("forbidden local asset");
+        assert!(
+            !workspace_root().join(path).exists(),
+            "out-of-scope local packaging asset exists: {path}"
+        );
+    }
+}
