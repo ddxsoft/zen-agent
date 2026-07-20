@@ -1051,6 +1051,33 @@ Use this fixture only for runtime setup-needed smoke tests.
         Ok(self.build_with_chat_model(chat_model).await?.app)
     }
 
+    pub async fn build_app_with_tooling_for_test<R, X, M>(
+        self,
+        tool_registry: R,
+        tool_executor: X,
+        chat_model: M,
+    ) -> Result<ZenAgentApp>
+    where
+        R: zen_agent_ports::ToolRegistryPort + Clone + 'static,
+        X: zen_agent_ports::ToolExecutorPort + Clone + 'static,
+        M: ChatModelPort + Clone + 'static,
+    {
+        let (database_url, workspace_root) = self.fixture_locations();
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let architecture = build_sqlite_runtime_architecture_with_tooling(
+            store,
+            workspace_root,
+            tool_registry,
+            tool_executor,
+            chat_model,
+            zen_agent_adapters::StaticExtensionCatalog::for_p5_m1(),
+            zen_agent_domain::PersonalBudgetLimit::session_tool_units(16),
+            RuntimeOptions::default(),
+        )
+        .await?;
+        Ok(ZenAgentApp::from_architecture(architecture))
+    }
+
     pub async fn build_app_with_chat_model_and_extension_catalog<M, K>(
         self,
         chat_model: M,

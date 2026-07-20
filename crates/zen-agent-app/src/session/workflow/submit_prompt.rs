@@ -697,7 +697,7 @@ fn assemble_replay_messages_with_trace_and_sections(
             | RuntimeEventKind::PromptGuardVerdictRecorded
             | RuntimeEventKind::SkillContextAttached
             | RuntimeEventKind::SkillContextSkipped => {}
-            RuntimeEventKind::ToolCallCompleted => {
+            RuntimeEventKind::ToolCallCompleted | RuntimeEventKind::ToolCallFailed => {
                 let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
                 messages.push(ModelMessage::tool(
                     payload.tool_call_id,

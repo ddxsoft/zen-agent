@@ -11,15 +11,85 @@ use zen_agent_app::{
     ZenAgentApp,
 };
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage, ModelToolCall,
 };
-use zen_agent_ports::{ChatModelPort, ExecutionCancellationSafety};
+use zen_agent_ports::{
+    ChatModelPort, ExecutionCancellationSafety, ToolExecutionRequest, ToolExecutionResult,
+    ToolExecutorPort,
+};
 
 #[derive(Clone, Default)]
 struct GatedModel {
     entered: Arc<Notify>,
     release: Arc<Notify>,
     calls: Arc<AtomicUsize>,
+}
+
+#[derive(Clone, Default)]
+struct ToolCallingModel {
+    calls: Arc<AtomicUsize>,
+    release_tool_call: Arc<Notify>,
+    before_tool_result: Arc<Notify>,
+    allow_tool_result: Arc<Notify>,
+}
+
+#[async_trait]
+impl ChatModelPort for ToolCallingModel {
+    async fn complete(&self, _: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        if call == 0 {
+            self.release_tool_call.notified().await;
+            self.before_tool_result.notify_one();
+            self.allow_tool_result.notified().await;
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: Uuid::new_v4().to_string(),
+                        tool_name: "native.echo".to_owned(),
+                        arguments_json: serde_json::json!({ "text": "cancel" }).to_string(),
+                    }],
+                },
+            });
+        }
+        Ok(final_completion("tool complete"))
+    }
+
+    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Cooperative
+    }
+}
+
+#[derive(Clone, Default)]
+struct GatedToolExecutor {
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+    calls: Arc<AtomicUsize>,
+    dropped: Arc<AtomicUsize>,
+}
+
+struct ToolFutureDropGuard(Arc<AtomicUsize>);
+
+impl Drop for ToolFutureDropGuard {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl ToolExecutorPort for GatedToolExecutor {
+    async fn execute_tool(&self, _: ToolExecutionRequest) -> Result<ToolExecutionResult> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let _drop_guard = ToolFutureDropGuard(self.dropped.clone());
+        self.entered.notify_one();
+        self.release.notified().await;
+        Ok(ToolExecutionResult::succeeded(
+            serde_json::json!({ "echoed_text": "cancel" }).to_string(),
+        ))
+    }
+
+    fn cancellation_safety(&self, _: &ToolExecutionRequest) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Cooperative
+    }
 }
 
 #[async_trait]
@@ -202,5 +272,104 @@ async fn completion_wins_before_late_cancel() -> Result<()> {
         .iter()
         .any(|event| event.event_kind == "TurnCancelled"));
     assert_eq!(completed.task_lifecycle_state, "COMPLETED");
+    Ok(())
+}
+
+async fn cancel_signal(app: &ZenAgentApp, session_id: &str, turn_id: &str) -> Result<()> {
+    let error = app
+        .session()
+        .cancel_turn(CancelTurnInput {
+            session_id: session_id.to_owned(),
+            turn_id: turn_id.to_owned(),
+            reason: "client requested cancellation".to_owned(),
+            request_id: Uuid::new_v4().to_string(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "session.cancel_turn.finalizer_unavailable"
+    );
+    Ok(())
+}
+
+async fn cancellation_tool_fixture() -> Result<(ZenAgentApp, ToolCallingModel, GatedToolExecutor)> {
+    let model = ToolCallingModel::default();
+    let executor = GatedToolExecutor::default();
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_tooling_for_test(
+            zen_agent_adapters::StaticToolRegistry::for_p4_m3(),
+            executor.clone(),
+            model.clone(),
+        )
+        .await?;
+    Ok((app, model, executor))
+}
+
+#[tokio::test]
+async fn accepted_cancel_prevents_tool_from_starting() -> Result<()> {
+    let (app, model, executor) = cancellation_tool_fixture().await?;
+    let session = app.session().start_session().await?;
+    let turn_id = Uuid::new_v4().to_string();
+    let submitted = tokio::spawn({
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        let turn_id = turn_id.clone();
+        async move { submit(&app, session_id, turn_id, "use a tool").await }
+    });
+    model.release_tool_call.notify_one();
+    model.before_tool_result.notified().await;
+    cancel_signal(&app, &session.session_id, &turn_id).await?;
+    model.allow_tool_result.notify_one();
+    assert_eq!(submitted.await?.unwrap_err().to_string(), "turn.cancelled");
+    assert_eq!(executor.calls.load(Ordering::SeqCst), 0);
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "ToolCallStarted"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_during_cooperative_tool_wait_blocks_continuation() -> Result<()> {
+    let (app, model, executor) = cancellation_tool_fixture().await?;
+    model.release_tool_call.notify_one();
+    model.allow_tool_result.notify_one();
+    let session = app.session().start_session().await?;
+    let turn_id = Uuid::new_v4().to_string();
+    let submitted = tokio::spawn({
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        let turn_id = turn_id.clone();
+        async move { submit(&app, session_id, turn_id, "use a tool").await }
+    });
+    executor.entered.notified().await;
+    cancel_signal(&app, &session.session_id, &turn_id).await?;
+    assert_eq!(submitted.await?.unwrap_err().to_string(), "turn.cancelled");
+    assert_eq!(executor.dropped.load(Ordering::SeqCst), 1);
+    assert_eq!(model.calls.load(Ordering::SeqCst), 1);
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+    let event_types = events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect::<Vec<_>>();
+    let started = event_types
+        .iter()
+        .position(|kind| *kind == "ToolCallStarted")
+        .expect("tool start event");
+    let failed = event_types
+        .iter()
+        .position(|kind| *kind == "ToolCallFailed")
+        .expect("tool failure event");
+    assert!(started < failed);
+    assert!(!event_types.contains(&"ToolCallCompleted"));
+    assert!(!event_types.contains(&"BudgetCharged"));
+    assert!(!event_types.contains(&"TurnCancelled"));
     Ok(())
 }

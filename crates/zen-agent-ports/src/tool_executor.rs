@@ -5,6 +5,8 @@ use zen_agent_domain::{
     ContextReductionPolicy, SandboxProfile, ToolBackend, ToolOutputCompactionEvidence,
 };
 
+use crate::ExecutionCancellationSafety;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolExecutionContext {
     pub workspace_id: String,
@@ -92,6 +94,10 @@ pub struct ToolOutputCompactionResult {
 
 #[async_trait]
 pub trait ToolExecutorPort: Send + Sync {
+    fn cancellation_safety(&self, _request: &ToolExecutionRequest) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Unbounded
+    }
+
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult>;
 }
 

@@ -191,6 +191,13 @@ fn bounded_streams(
 
 #[async_trait]
 impl ToolExecutorPort for LocalSkillExecutableToolExecutor {
+    fn cancellation_safety(
+        &self,
+        _: &ToolExecutionRequest,
+    ) -> zen_agent_ports::ExecutionCancellationSafety {
+        zen_agent_ports::ExecutionCancellationSafety::Cooperative
+    }
+
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
         let manifest = self.manifests.get(&request.tool_name).ok_or_else(|| {
             anyhow!(

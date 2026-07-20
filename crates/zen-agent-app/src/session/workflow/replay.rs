@@ -91,7 +91,7 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
                     recorded_at: event.recorded_at,
                 });
             }
-            RuntimeEventKind::ToolCallCompleted => {
+            RuntimeEventKind::ToolCallCompleted | RuntimeEventKind::ToolCallFailed => {
                 let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
                 let partial_summary = partial_tool_output_summary(&payload.output_json);
                 let text = if payload.outcome != "SUCCEEDED" {

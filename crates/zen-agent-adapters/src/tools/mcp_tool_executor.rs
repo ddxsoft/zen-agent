@@ -5,13 +5,14 @@ use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{SandboxCapability, ToolBackend};
 use zen_agent_ports::{
-    McpClientPort, McpInvokeToolRequest, ToolExecutionRequest, ToolExecutionResult,
-    ToolExecutorPort,
+    ExecutionCancellationSafety, McpClientPort, McpInvokeToolRequest, ToolExecutionRequest,
+    ToolExecutionResult, ToolExecutorPort,
 };
 
 use super::coder_paths::resolve_authorized_path;
 
 const DEFAULT_MCP_TOOL_MAX_RESULT_BYTES: usize = 64 * 1024;
+const MCP_TOOL_EXECUTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const MCP_PREVIEW_FIELD: &str = "mcp_preview";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -270,6 +271,12 @@ fn is_secret_like_key(key: &str) -> bool {
 
 #[async_trait]
 impl ToolExecutorPort for McpToolExecutor {
+    fn cancellation_safety(&self, _: &ToolExecutionRequest) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::BoundedOnly {
+            max_wait: MCP_TOOL_EXECUTION_TIMEOUT,
+        }
+    }
+
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
         if !matches!(
             request.backend,
@@ -306,15 +313,17 @@ impl ToolExecutorPort for McpToolExecutor {
             .get(&server_id)
             .copied()
             .unwrap_or(DEFAULT_MCP_TOOL_MAX_RESULT_BYTES);
-        let result = self
-            .mcp_client
-            .invoke_tool(McpInvokeToolRequest {
+        let result = tokio::time::timeout(
+            MCP_TOOL_EXECUTION_TIMEOUT,
+            self.mcp_client.invoke_tool(McpInvokeToolRequest {
                 server_id: server_id.clone(),
                 raw_tool_name: raw_tool_name.clone(),
                 input_json,
                 max_result_bytes,
-            })
-            .await?;
+            }),
+        )
+        .await
+        .map_err(|_| anyhow!("mcp.tool.execution_timeout"))??;
         let output_json = serde_json::json!({
             "contract_kind": "mcp_tool_output",
             "backend": "mcp",

@@ -1,7 +1,9 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
-use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
+use zen_agent_ports::{
+    ExecutionCancellationSafety, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
+};
 
 #[derive(Debug, Default, Clone)]
 pub struct LegacyToolCompatibilityExecutor;
@@ -19,6 +21,12 @@ struct EchoInput {
 
 #[async_trait]
 impl ToolExecutorPort for LegacyToolCompatibilityExecutor {
+    fn cancellation_safety(&self, _: &ToolExecutionRequest) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::BoundedOnly {
+            max_wait: std::time::Duration::from_secs(30),
+        }
+    }
+
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
         match request.tool_name.as_str() {
             "legacy.echo" => {

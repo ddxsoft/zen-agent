@@ -109,6 +109,32 @@ impl NativeAndLegacyToolExecutor {
 
 #[async_trait]
 impl ToolExecutorPort for NativeAndLegacyToolExecutor {
+    fn cancellation_safety(
+        &self,
+        request: &ToolExecutionRequest,
+    ) -> zen_agent_ports::ExecutionCancellationSafety {
+        match request.backend.as_ref() {
+            Some(ToolBackend::NativeBuiltin) => self.native.cancellation_safety(request),
+            Some(ToolBackend::LegacyCompat) => self.legacy.cancellation_safety(request),
+            Some(ToolBackend::Mcp | ToolBackend::McpStdio) => self
+                .mcp
+                .as_ref()
+                .map(|executor| executor.cancellation_safety(request))
+                .unwrap_or(zen_agent_ports::ExecutionCancellationSafety::Unbounded),
+            Some(ToolBackend::LocalPluginExecutable) => self
+                .local_plugin
+                .as_ref()
+                .map(|executor| executor.cancellation_safety(request))
+                .unwrap_or(zen_agent_ports::ExecutionCancellationSafety::Unbounded),
+            Some(ToolBackend::LocalSkillExecutable) => self
+                .local_skill
+                .as_ref()
+                .map(|executor| executor.cancellation_safety(request))
+                .unwrap_or(zen_agent_ports::ExecutionCancellationSafety::Unbounded),
+            None => zen_agent_ports::ExecutionCancellationSafety::Unbounded,
+        }
+    }
+
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
         let backend = request
             .backend

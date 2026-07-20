@@ -4,13 +4,17 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelMessageRole, ModelToolCall,
 };
-use zen_agent_ports::ChatModelPort;
+use zen_agent_ports::{ChatModelPort, ExecutionCancellationSafety};
 
 #[derive(Debug, Default, Clone)]
 pub struct StubChatModel;
 
 #[async_trait]
 impl ChatModelPort for StubChatModel {
+    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Cooperative
+    }
+
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
         let last_tool = request
             .messages

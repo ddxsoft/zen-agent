@@ -9,7 +9,7 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelMessageRole, ModelToolCall, NormalizedProviderError, ToolInputField, ToolSpec,
 };
-use zen_agent_ports::ChatModelPort;
+use zen_agent_ports::{ChatModelPort, ExecutionCancellationSafety};
 
 // v0.7.7: retained for explicit rollback compatibility. New Provider runtime
 // streaming, fallback, and catalog behavior belongs to zen-agent-llm-bridge/taiyi.
@@ -48,6 +48,10 @@ impl OpenAiCompatibleChatModel {
 
 #[async_trait]
 impl ChatModelPort for OpenAiCompatibleChatModel {
+    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Cooperative
+    }
+
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
         let body = json!({
             "model": self.model,

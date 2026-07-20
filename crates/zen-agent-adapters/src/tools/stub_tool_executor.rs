@@ -1,7 +1,9 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
-use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
+use zen_agent_ports::{
+    ExecutionCancellationSafety, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
+};
 
 #[derive(Debug, Default, Clone)]
 pub struct StubToolExecutor;
@@ -13,6 +15,10 @@ struct EchoInput {
 
 #[async_trait]
 impl ToolExecutorPort for StubToolExecutor {
+    fn cancellation_safety(&self, _: &ToolExecutionRequest) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Cooperative
+    }
+
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
         match request.tool_name.as_str() {
             "echo" => {

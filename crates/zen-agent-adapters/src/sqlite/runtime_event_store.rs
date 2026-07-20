@@ -126,6 +126,7 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "SandboxProfileSelected" => Ok(RuntimeEventKind::SandboxProfileSelected),
         "ToolCallRequested" => Ok(RuntimeEventKind::ToolCallRequested),
         "ToolCallStarted" => Ok(RuntimeEventKind::ToolCallStarted),
+        "ToolCallFailed" => Ok(RuntimeEventKind::ToolCallFailed),
         "ToolCallCompleted" => Ok(RuntimeEventKind::ToolCallCompleted),
         "BudgetCharged" => Ok(RuntimeEventKind::BudgetCharged),
         "ApprovalRequired" => Ok(RuntimeEventKind::ApprovalRequired),

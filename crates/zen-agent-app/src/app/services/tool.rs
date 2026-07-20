@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, future::Future, path::PathBuf, sync::Arc};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -18,10 +18,10 @@ use zen_agent_domain::{
     WorkspaceId,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, McpToolGrantStorePort,
-    PolicyEvaluatorPort, SandboxProfileCatalogPort, ToolCallStorePort, ToolExecutionContext,
-    ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort, ToolOutputCompactorPort,
-    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
+    ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, ExecutionCancellationSafety,
+    McpToolGrantStorePort, PolicyEvaluatorPort, SandboxProfileCatalogPort, ToolCallStorePort,
+    ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
+    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
@@ -62,7 +62,10 @@ use crate::{
             ToolReadinessInput,
         },
     },
-    session::snapshot::BudgetUsageAppSnapshot,
+    session::{
+        cancellation::{TurnExecutionContext, TurnPhase},
+        snapshot::BudgetUsageAppSnapshot,
+    },
     task::{
         diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
         snapshot::{ToolCallSnapshot, ToolDiagnosticsSnapshot},
@@ -378,6 +381,7 @@ impl ToolService {
         &self,
         input: ExecuteToolCallInput,
     ) -> Result<ToolCallExecutionOutcome> {
+        input.turn_context.checkpoint()?;
         if input.tool_call.tool_name.trim().is_empty() {
             let transitions = self
                 .persist_invalid_model_tool_call(
@@ -392,6 +396,7 @@ impl ToolService {
         }
 
         self.execute_registered_tool_request(
+            Some(input.turn_context),
             input.session,
             input.task,
             ParsedToolPrompt {
@@ -408,6 +413,7 @@ impl ToolService {
 
     async fn execute_registered_tool_request(
         &self,
+        turn_context: Option<TurnExecutionContext>,
         session: zen_agent_domain::SessionRecord,
         executing_task: zen_agent_domain::TaskRecord,
         tool_prompt: ParsedToolPrompt,
@@ -578,6 +584,7 @@ impl ToolService {
                 } => {
                     let outcome = self
                         .execute_allowed_tool_request(
+                            turn_context,
                             session,
                             executing_task,
                             tool_prompt,
@@ -601,6 +608,7 @@ impl ToolService {
 
         let outcome = self
             .execute_allowed_tool_request(
+                turn_context,
                 session,
                 executing_task,
                 tool_prompt,
@@ -657,6 +665,7 @@ impl ToolService {
 
     async fn execute_allowed_tool_request(
         &self,
+        turn_context: Option<TurnExecutionContext>,
         session: zen_agent_domain::SessionRecord,
         executing_task: zen_agent_domain::TaskRecord,
         tool_prompt: ParsedToolPrompt,
@@ -760,6 +769,9 @@ impl ToolService {
         if let Some(side_effects) = &self.deps.side_effects {
             side_effects.on_pre_tool_use().await;
         }
+        if let Some(context) = &turn_context {
+            context.checkpoint()?;
+        }
         self.deps
             .journal
             .append(
@@ -817,23 +829,47 @@ impl ToolService {
                 )
                 .await)
         } else {
-            self.deps
-                .executor
-                .execute_tool(ToolExecutionRequest {
-                    tool_name: tool_call.tool_name.clone(),
-                    input_json: tool_call.input_json.clone(),
-                    context: ToolExecutionContext {
-                        workspace_id: session.workspace_id.clone(),
-                        session_id: session.session_id.0.to_string(),
-                        task_id: waiting_task.task_id.0.to_string(),
-                        authorization_root: session.authorization_root.clone(),
-                        working_directory: session.working_directory.clone(),
-                        sandbox_profile,
-                    },
-                    backend: Some(tool_spec.backend.clone()),
-                })
-                .await
+            let request = ToolExecutionRequest {
+                tool_name: tool_call.tool_name.clone(),
+                input_json: tool_call.input_json.clone(),
+                context: ToolExecutionContext {
+                    workspace_id: session.workspace_id.clone(),
+                    session_id: session.session_id.0.to_string(),
+                    task_id: waiting_task.task_id.0.to_string(),
+                    authorization_root: session.authorization_root.clone(),
+                    working_directory: session.working_directory.clone(),
+                    sandbox_profile,
+                },
+                backend: Some(tool_spec.backend.clone()),
+            };
+            let safety = self.deps.executor.cancellation_safety(&request);
+            match &turn_context {
+                Some(context) => {
+                    await_tool_execution(context, safety, self.deps.executor.execute_tool(request))
+                        .await
+                }
+                None => self.deps.executor.execute_tool(request).await,
+            }
         };
+        if turn_context
+            .as_ref()
+            .is_some_and(TurnExecutionContext::is_cancelled)
+        {
+            let reason = execution_result
+                .as_ref()
+                .err()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| "turn.cancelled".to_owned());
+            self.complete_cancelled_tool_call(
+                &session.session_id,
+                &waiting_task,
+                tool_call,
+                &reason,
+                &mut next_sequence_no,
+            )
+            .await?;
+            return Err(anyhow!("turn.cancelled"));
+        }
         let mut execution = match execution_result {
             Ok(execution) => execution,
             Err(error) => {
@@ -1152,6 +1188,42 @@ impl ToolService {
                     outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
                     output_json,
                     output_projection_json,
+                })?,
+            )
+            .await?;
+        if let Some(side_effects) = &self.deps.side_effects {
+            side_effects.on_post_tool_use().await;
+        }
+        Ok(())
+    }
+
+    async fn complete_cancelled_tool_call(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        task: &zen_agent_domain::TaskRecord,
+        mut tool_call: ToolCallRecord,
+        reason: &str,
+        next_sequence_no: &mut i64,
+    ) -> Result<()> {
+        tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
+        tool_call.output_json = Some(tool_failed_output_json(reason.to_owned()));
+        tool_call.updated_at = OffsetDateTime::now_utc();
+        let failed_tool_call = self.deps.tool_calls.update_tool_call(tool_call).await?;
+        let output_json = failed_tool_call.output_json.unwrap_or_default();
+        self.deps
+            .journal
+            .append(
+                session_id,
+                next_sequence_no,
+                RuntimeEventKind::ToolCallFailed,
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
+                    task_id: task.task_id.0.to_string(),
+                    turn_id: task.turn_id.clone(),
+                    tool_name: failed_tool_call.tool_name,
+                    outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
+                    output_json,
+                    output_projection_json: None,
                 })?,
             )
             .await?;
@@ -1698,6 +1770,7 @@ impl ToolRuntime for ToolService {
             })
             .transpose()?;
         self.execute_allowed_tool_request(
+            None,
             input.session,
             input.task,
             ParsedToolPrompt {
@@ -1710,6 +1783,39 @@ impl ToolRuntime for ToolService {
             mcp_mutation_audit,
         )
         .await
+    }
+}
+
+async fn await_tool_execution<F>(
+    context: &TurnExecutionContext,
+    safety: ExecutionCancellationSafety,
+    future: F,
+) -> Result<ToolExecutionResult>
+where
+    F: Future<Output = Result<ToolExecutionResult>>,
+{
+    context.checkpoint()?;
+    let _phase = context.enter_phase(TurnPhase::Tool)?;
+    tokio::pin!(future);
+    match safety {
+        ExecutionCancellationSafety::Cooperative => tokio::select! {
+            biased;
+            _ = context.cancelled() => Err(anyhow!("turn.cancelled")),
+            result = &mut future => result,
+        },
+        ExecutionCancellationSafety::BoundedOnly { max_wait } => tokio::select! {
+            biased;
+            _ = context.cancelled() => tokio::time::timeout(max_wait, &mut future)
+                .await
+                .map_err(|_| anyhow!("turn.cancellation.quiescence_deadline_exceeded"))?,
+            result = &mut future => result,
+        },
+        ExecutionCancellationSafety::Unbounded => tokio::select! {
+            result = &mut future => result,
+            _ = context.cancelled() => {
+                std::future::pending::<Result<ToolExecutionResult>>().await
+            }
+        },
     }
 }
 

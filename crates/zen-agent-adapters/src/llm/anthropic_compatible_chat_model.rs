@@ -9,7 +9,7 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelMessageRole, ModelToolCall, NormalizedProviderError, ToolInputField, ToolSpec,
 };
-use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
+use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ExecutionCancellationSafety};
 
 const DEFAULT_MAX_TOKENS: u32 = 1024;
 const MAX_PROVIDER_ERROR_BODY_BYTES: usize = 4096;
@@ -57,6 +57,10 @@ impl AnthropicCompatibleChatModel {
 
 #[async_trait]
 impl ChatModelPort for AnthropicCompatibleChatModel {
+    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Cooperative
+    }
+
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
         let body = map_request(&self.model, &request)?;
         let response = self

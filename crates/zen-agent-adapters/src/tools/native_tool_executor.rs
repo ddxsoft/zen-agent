@@ -856,6 +856,19 @@ fn coder_patch_reason_from_error(message: &str) -> CoderMutationReasonCode {
 
 #[async_trait]
 impl ToolExecutorPort for NativeToolExecutor {
+    fn cancellation_safety(
+        &self,
+        request: &ToolExecutionRequest,
+    ) -> zen_agent_ports::ExecutionCancellationSafety {
+        if request.tool_name == "native.shell.run" {
+            zen_agent_ports::ExecutionCancellationSafety::Cooperative
+        } else {
+            zen_agent_ports::ExecutionCancellationSafety::BoundedOnly {
+                max_wait: std::time::Duration::from_secs(30),
+            }
+        }
+    }
+
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
         match request.tool_name.as_str() {
             "native.echo" => {
