@@ -280,3 +280,33 @@ fn m2_local_packaging_is_frozen_and_keeps_registry_scope_absent() {
         );
     }
 }
+
+#[test]
+fn m3_operator_guide_has_a_service_first_new_thread_journey() {
+    let contract = contract();
+    let guide_path = contract["operatorDocumentation"]["operatorGuidePath"]
+        .as_str()
+        .expect("operator guide path");
+    let guide = read_workspace(guide_path);
+
+    for value in contract["operatorDocumentation"]["requiredHeadings"]
+        .as_array()
+        .expect("operator guide headings")
+    {
+        let heading = value.as_str().expect("operator guide heading");
+        assert!(
+            guide.contains(heading),
+            "missing operator guide heading: {heading}"
+        );
+    }
+    for value in contract["operatorDocumentation"]["successFlow"]
+        .as_array()
+        .expect("operator success flow")
+    {
+        let marker = value.as_str().expect("operator success marker");
+        assert!(
+            guide.contains(marker),
+            "missing operator flow marker: {marker}"
+        );
+    }
+}

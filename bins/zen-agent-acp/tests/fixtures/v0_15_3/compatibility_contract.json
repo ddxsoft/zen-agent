@@ -131,5 +131,25 @@
       "acp_registry/agent.json",
       "acp_registry/icon.svg"
     ]
+  },
+  "operatorDocumentation": {
+    "operatorGuidePath": "docs/operations/2026-07-20-zen-agent-v0.15-acp-operator-guide.md",
+    "requiredHeadings": [
+      "# Zen Agent v0.15 ACP Operator Guide",
+      "## Scope and support level",
+      "## Prerequisites",
+      "## Start the service",
+      "## Configure Zed",
+      "## Minimal success flow",
+      "## Known limitations",
+      "## Rollback"
+    ],
+    "successFlow": [
+      "zen-agent-service",
+      "zen-agent-acp --endpoint http://127.0.0.1:50051",
+      "Add Custom Agent",
+      "session/new.cwd",
+      "streamed text"
+    ]
   }
 }
