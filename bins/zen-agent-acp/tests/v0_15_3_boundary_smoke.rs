@@ -645,3 +645,29 @@ fn m5_release_closure_is_linked_scoped_and_honest() {
         );
     }
 }
+
+#[test]
+fn m5_release_closure_qualification_is_reproducible() {
+    let contract = contract();
+    let path = contract["releaseClosure"]["path"]
+        .as_str()
+        .expect("release closure path");
+    let document = read_workspace(path);
+
+    for marker in [
+        "v0_15_3_boundary_smoke",
+        "local_client_config_smoke",
+        "compatibility_fixtures_smoke",
+        "multi_turn_continuity_smoke",
+        "NOT RUN",
+    ] {
+        assert!(
+            document.contains(marker),
+            "missing reproducible qualification marker: {marker}"
+        );
+    }
+    assert!(
+        !document.contains("TODO"),
+        "release closure contains unresolved TODO"
+    );
+}
