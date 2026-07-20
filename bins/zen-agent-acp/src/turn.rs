@@ -13,6 +13,7 @@ pub struct InFlightTurn {
     pub turn_id: String,
     pub turn_start_cursor: u64,
     pub state: TurnState,
+    pub cancel_request_id: Option<String>,
     pub last_sequence: Option<u64>,
     pub terminal_deadline: Instant,
 }
@@ -29,6 +30,7 @@ impl InFlightTurn {
             turn_id,
             turn_start_cursor,
             state: TurnState::Submitting,
+            cancel_request_id: None,
             last_sequence: None,
             terminal_deadline: Instant::now() + prompt_timeout,
         }
@@ -42,9 +44,12 @@ pub enum TurnState {
     AwaitingPermission,
     SubmittingPermissionDecision,
     DenyingApproval,
+    CancelRequested,
+    Cancelling,
     CancellingUnsupported,
     Completed,
     Refused,
+    Cancelled,
     Failed,
 }
 

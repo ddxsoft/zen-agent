@@ -2,6 +2,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use tokio::sync::RwLock;
 
+use crate::cancel::{CancelIdentity, CancelRpcDisposition};
 use crate::error::{BridgeError, BridgeErrorKind};
 use crate::permission::{
     PendingPermissionSnapshot, PermissionDecision, PermissionIdentity, PermissionLifecycle,
@@ -25,6 +26,26 @@ pub enum ConnectionHealth {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CancelDiagnosticSnapshot {
     pub unsupported_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CancelStartOutcome {
+    Dispatch(CancelIdentity),
+    Duplicate(CancelIdentity),
+    NoActiveTurn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalClaim {
+    Completed,
+    Refused,
+    Cancelled { cancel_request_id: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalClaimOutcome {
+    Won,
+    Lost(TurnState),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -290,6 +311,146 @@ impl AcpSessionRegistry {
         Ok(true)
     }
 
+    pub async fn begin_cancel(
+        &self,
+        acp_session_id: &str,
+    ) -> Result<CancelStartOutcome, BridgeError> {
+        let mut state = self.state.write().await;
+        let session = get_session_mut(&mut state, acp_session_id)?;
+        let zen_session_id = session.zen_session_id.clone();
+        let Some(turn) = session.in_flight.as_mut() else {
+            return Ok(CancelStartOutcome::NoActiveTurn);
+        };
+        match turn.state {
+            TurnState::Submitting
+            | TurnState::Streaming
+            | TurnState::AwaitingPermission
+            | TurnState::SubmittingPermissionDecision
+            | TurnState::DenyingApproval => {
+                let identity = CancelIdentity::new(acp_session_id, &zen_session_id, &turn.turn_id);
+                turn.cancel_request_id = Some(identity.cancel_request_id.clone());
+                turn.state = TurnState::CancelRequested;
+                Ok(CancelStartOutcome::Dispatch(identity))
+            }
+            TurnState::CancelRequested | TurnState::Cancelling => {
+                let cancel_request_id = turn.cancel_request_id.clone().ok_or_else(|| {
+                    BridgeError::new(
+                        BridgeErrorKind::SessionConflict,
+                        "acp.cancel.identity_missing",
+                    )
+                })?;
+                Ok(CancelStartOutcome::Duplicate(CancelIdentity {
+                    acp_session_id: acp_session_id.to_owned(),
+                    zen_session_id,
+                    turn_id: turn.turn_id.clone(),
+                    cancel_request_id,
+                }))
+            }
+            TurnState::CancellingUnsupported
+            | TurnState::Completed
+            | TurnState::Refused
+            | TurnState::Cancelled
+            | TurnState::Failed => Ok(CancelStartOutcome::NoActiveTurn),
+        }
+    }
+
+    pub async fn mark_cancel_rpc_disposition(
+        &self,
+        acp_session_id: &str,
+        identity: &CancelIdentity,
+        _disposition: CancelRpcDisposition,
+    ) -> Result<(), BridgeError> {
+        let mut state = self.state.write().await;
+        let session = get_session_mut(&mut state, acp_session_id)?;
+        let zen_session_id = session.zen_session_id.clone();
+        let turn = session
+            .in_flight
+            .as_mut()
+            .ok_or_else(cancel_state_conflict)?;
+        validate_cancel_identity(acp_session_id, &zen_session_id, turn, identity)?;
+        match turn.state {
+            TurnState::CancelRequested => turn.state = TurnState::Cancelling,
+            state if is_terminal(state) => {}
+            _ => return Err(cancel_state_conflict()),
+        }
+        Ok(())
+    }
+
+    pub async fn claim_terminal(
+        &self,
+        acp_session_id: &str,
+        claim: TerminalClaim,
+    ) -> Result<TerminalClaimOutcome, BridgeError> {
+        let mut state = self.state.write().await;
+        let session = get_session_mut(&mut state, acp_session_id)?;
+        let turn = session.in_flight.as_mut().ok_or_else(turn_state_conflict)?;
+        if is_terminal(turn.state) {
+            return Ok(TerminalClaimOutcome::Lost(turn.state));
+        }
+        let terminal = match claim {
+            TerminalClaim::Completed => TurnState::Completed,
+            TerminalClaim::Refused => TurnState::Refused,
+            TerminalClaim::Cancelled { cancel_request_id } => {
+                if turn.cancel_request_id.as_deref() != Some(cancel_request_id.as_str()) {
+                    return Err(BridgeError::new(
+                        BridgeErrorKind::SessionConflict,
+                        "acp.cancel.identity_mismatch",
+                    ));
+                }
+                TurnState::Cancelled
+            }
+        };
+        turn.state = terminal;
+        Ok(TerminalClaimOutcome::Won)
+    }
+
+    pub async fn finalize_terminal_delivery(
+        &self,
+        acp_session_id: &str,
+        terminal: TurnState,
+    ) -> Result<(), BridgeError> {
+        if !matches!(
+            terminal,
+            TurnState::Completed | TurnState::Refused | TurnState::Cancelled
+        ) {
+            return Err(BridgeError::new(
+                BridgeErrorKind::Internal,
+                "acp.turn.invalid_terminal",
+            ));
+        }
+        let mut state = self.state.write().await;
+        let session = get_session_mut(&mut state, acp_session_id)?;
+        if !matches!(session.in_flight.as_ref(), Some(turn) if turn.state == terminal) {
+            return Err(turn_state_conflict());
+        }
+        session.in_flight = None;
+        session.health = SessionHealth::Ready;
+        state.pending_permissions.remove(acp_session_id);
+        Ok(())
+    }
+
+    pub async fn fail_cancel(
+        &self,
+        acp_session_id: &str,
+        reason_code: &'static str,
+    ) -> Result<(), BridgeError> {
+        let mut state = self.state.write().await;
+        let session = get_session_mut(&mut state, acp_session_id)?;
+        let turn = session
+            .in_flight
+            .as_mut()
+            .ok_or_else(cancel_state_conflict)?;
+        match turn.state {
+            TurnState::CancelRequested | TurnState::Cancelling => {
+                turn.state = TurnState::Failed;
+                session.health = SessionHealth::Quarantined { reason_code };
+            }
+            state if is_terminal(state) => {}
+            _ => return Err(cancel_state_conflict()),
+        }
+        Ok(())
+    }
+
     pub async fn mark_cancel_unsupported(&self, acp_session_id: &str) -> Result<bool, BridgeError> {
         let mut state = self.state.write().await;
         state.cancel_diagnostics.unsupported_count =
@@ -375,7 +536,9 @@ impl AcpSessionRegistry {
                 turn.state = TurnState::Streaming;
                 Ok(TurnState::Streaming)
             }
-            TurnState::CancellingUnsupported => Ok(TurnState::CancellingUnsupported),
+            TurnState::CancelRequested
+            | TurnState::Cancelling
+            | TurnState::CancellingUnsupported => Ok(turn.state),
             _ => Err(BridgeError::new(
                 BridgeErrorKind::SessionConflict,
                 "acp.turn.state_conflict",
@@ -863,5 +1026,42 @@ fn permission_state_conflict() -> BridgeError {
     BridgeError::new(
         BridgeErrorKind::SessionConflict,
         "acp.permission.state_conflict",
+    )
+}
+
+fn validate_cancel_identity(
+    acp_session_id: &str,
+    zen_session_id: &str,
+    turn: &InFlightTurn,
+    identity: &CancelIdentity,
+) -> Result<(), BridgeError> {
+    if identity.acp_session_id != acp_session_id
+        || identity.zen_session_id != zen_session_id
+        || identity.turn_id != turn.turn_id
+        || turn.cancel_request_id.as_deref() != Some(identity.cancel_request_id.as_str())
+    {
+        return Err(BridgeError::new(
+            BridgeErrorKind::SessionConflict,
+            "acp.cancel.identity_mismatch",
+        ));
+    }
+    Ok(())
+}
+
+fn cancel_state_conflict() -> BridgeError {
+    BridgeError::new(
+        BridgeErrorKind::SessionConflict,
+        "acp.cancel.state_conflict",
+    )
+}
+
+fn turn_state_conflict() -> BridgeError {
+    BridgeError::new(BridgeErrorKind::SessionConflict, "acp.turn.state_conflict")
+}
+
+fn is_terminal(state: TurnState) -> bool {
+    matches!(
+        state,
+        TurnState::Completed | TurnState::Refused | TurnState::Cancelled | TurnState::Failed
     )
 }
