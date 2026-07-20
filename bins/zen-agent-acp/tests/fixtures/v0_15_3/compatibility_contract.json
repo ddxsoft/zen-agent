@@ -86,5 +86,24 @@
       "acp_registry/agent.json",
       "acp_registry/icon.svg"
     ]
+  },
+  "qualification": {
+    "focusedTargets": [
+      "initialize_smoke",
+      "content_mapping_smoke",
+      "compatibility_fixtures_smoke",
+      "multi_turn_continuity_smoke",
+      "v0_15_3_boundary_smoke"
+    ],
+    "staticGates": [
+      "cargo fmt --all -- --check",
+      "cargo check -p zen-agent-acp",
+      "cargo clippy -p zen-agent-acp --all-targets --no-deps -- -D warnings",
+      "git diff --check"
+    ],
+    "releaseOwnerOptional": [
+      "cargo test --workspace",
+      "cargo clippy --workspace --all-targets -- -D warnings"
+    ]
   }
 }

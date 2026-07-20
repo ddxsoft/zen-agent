@@ -189,3 +189,46 @@ fn m1_deferred_scope_stays_fail_closed_and_uncertified() {
         );
     }
 }
+
+#[test]
+fn m1_qualification_is_reproducible_and_scoped() {
+    let contract = contract();
+    assert_eq!(
+        contract["qualification"]["focusedTargets"],
+        json!([
+            "initialize_smoke",
+            "content_mapping_smoke",
+            "compatibility_fixtures_smoke",
+            "multi_turn_continuity_smoke",
+            "v0_15_3_boundary_smoke"
+        ])
+    );
+    assert_eq!(
+        contract["qualification"]["staticGates"],
+        json!([
+            "cargo fmt --all -- --check",
+            "cargo check -p zen-agent-acp",
+            "cargo clippy -p zen-agent-acp --all-targets --no-deps -- -D warnings",
+            "git diff --check"
+        ])
+    );
+    assert_eq!(
+        contract["qualification"]["releaseOwnerOptional"],
+        json!([
+            "cargo test --workspace",
+            "cargo clippy --workspace --all-targets -- -D warnings"
+        ])
+    );
+    for value in contract["qualification"]["focusedTargets"]
+        .as_array()
+        .expect("focused targets")
+    {
+        let target = value.as_str().expect("target name");
+        assert!(
+            workspace_root()
+                .join(format!("bins/zen-agent-acp/tests/{target}.rs"))
+                .is_file(),
+            "missing focused target {target}"
+        );
+    }
+}
