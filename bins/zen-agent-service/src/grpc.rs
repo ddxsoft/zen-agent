@@ -105,15 +105,16 @@ use zen_agent_proto::control::{
     CancelFollowUpReply, CancelFollowUpRequest, CancelRecurringTriggerReply,
     CancelRecurringTriggerRequest, CancelScheduleIntentReply, CancelScheduleIntentRequest,
     CancelTaskGraphReply, CancelTaskGraphRequest, CancelTaskReply, CancelTaskRequest,
-    CancelTurnReply, CancelTurnRequest, ChannelBindingDecisionSnapshot,
-    ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot,
-    ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply, CheckMcpServerRequest,
-    CheckProviderProfileReply, CheckProviderProfileRequest, CloseStewardshipGoalReply,
-    CloseStewardshipGoalRequest, CommitMemoryImportanceReply, CommitMemoryImportanceRequest,
-    CompleteMcpPkceAuthorizationRequest, CreateDelegatedTaskPlanReply,
-    CreateDelegatedTaskPlanRequest, CreateDependencyPreparationProposalReply,
-    CreateDependencyPreparationProposalRequest, CreateFollowUpReply, CreateFollowUpRequest,
-    CreateProviderProfileReply, CreateProviderProfileRequest, CreateRuntimeCachePruneProposalReply,
+    CancelTurnOutcome as ProtoCancelTurnOutcome, CancelTurnReply, CancelTurnRequest,
+    ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
+    ChannelPromptEvidenceSnapshot, ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply,
+    CheckMcpServerRequest, CheckProviderProfileReply, CheckProviderProfileRequest,
+    CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CommitMemoryImportanceReply,
+    CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
+    CreateDelegatedTaskPlanReply, CreateDelegatedTaskPlanRequest,
+    CreateDependencyPreparationProposalReply, CreateDependencyPreparationProposalRequest,
+    CreateFollowUpReply, CreateFollowUpRequest, CreateProviderProfileReply,
+    CreateProviderProfileRequest, CreateRuntimeCachePruneProposalReply,
     CreateRuntimeCachePruneProposalRequest, CreateScheduleIntentReply, CreateScheduleIntentRequest,
     CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
     CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
@@ -4524,11 +4525,41 @@ impl SessionControl for ControlPlaneGrpc {
 
     async fn cancel_turn(
         &self,
-        _request: tonic::Request<CancelTurnRequest>,
+        request: tonic::Request<CancelTurnRequest>,
     ) -> Result<tonic::Response<CancelTurnReply>, tonic::Status> {
-        Err(tonic::Status::unimplemented(
-            "session.cancel_turn.runtime_unavailable",
-        ))
+        let request = request.into_inner();
+        let reply = self
+            .app
+            .session()
+            .cancel_turn(zen_agent_app::CancelTurnInput {
+                session_id: request.session_id,
+                turn_id: request.turn_id,
+                reason: request.reason,
+                request_id: request.request_id,
+            })
+            .await
+            .map_err(map_cancel_turn_error)?;
+
+        Ok(tonic::Response::new(CancelTurnReply {
+            session_id: reply.session_id,
+            turn_id: reply.turn_id,
+            outcome: match reply.outcome {
+                zen_agent_app::CancelTurnOutcome::Accepted => {
+                    ProtoCancelTurnOutcome::Accepted as i32
+                }
+                zen_agent_app::CancelTurnOutcome::AlreadyCancelling => {
+                    ProtoCancelTurnOutcome::AlreadyCancelling as i32
+                }
+                zen_agent_app::CancelTurnOutcome::AlreadyTerminal => {
+                    ProtoCancelTurnOutcome::AlreadyTerminal as i32
+                }
+                zen_agent_app::CancelTurnOutcome::NotFound => {
+                    ProtoCancelTurnOutcome::NotFound as i32
+                }
+            },
+            terminal_state: reply.terminal_state.unwrap_or_default(),
+            last_event_sequence: reply.last_event_sequence,
+        }))
     }
 
     async fn resume_session(
@@ -7215,6 +7246,22 @@ fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {
         "prompt.turn_id.invalid" => tonic::Status::invalid_argument("prompt.turn_id.invalid"),
         "prompt.turn_id.conflict" => tonic::Status::already_exists("prompt.turn_id.conflict"),
         _ => internal_error(error),
+    }
+}
+
+fn map_cancel_turn_error(error: anyhow::Error) -> tonic::Status {
+    let reason = error.to_string();
+    match reason.as_str() {
+        "session.cancel_turn.invalid_session_id"
+        | "session.cancel_turn.invalid_turn_id"
+        | "session.cancel_turn.request_id_required"
+        | "session.cancel_turn.request_id_too_long"
+        | "session.cancel_turn.session_turn_mismatch" => tonic::Status::invalid_argument(reason),
+        "prompt.session_quarantined" => tonic::Status::failed_precondition(reason),
+        "turn.cancellation.quiescence_deadline_exceeded" => {
+            tonic::Status::deadline_exceeded(reason)
+        }
+        _ => tonic::Status::internal("session.cancel_turn.internal"),
     }
 }
 

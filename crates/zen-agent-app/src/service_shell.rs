@@ -126,6 +126,7 @@ impl ServiceShellAppService {
                 "GetSessionTranscript".to_owned(),
                 "WatchSessionEvents".to_owned(),
                 "InterruptSession".to_owned(),
+                "CancelTurn".to_owned(),
                 "ResumeSession".to_owned(),
                 "RespondApproval".to_owned(),
                 "ListRememberedApprovals".to_owned(),

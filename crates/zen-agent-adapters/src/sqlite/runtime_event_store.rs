@@ -117,6 +117,7 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "TaskStateChanged" => Ok(RuntimeEventKind::TaskStateChanged),
         "ContextSignalEmitted" => Ok(RuntimeEventKind::ContextSignalEmitted),
         "AssistantTurnCompleted" => Ok(RuntimeEventKind::AssistantTurnCompleted),
+        "TurnCancelled" => Ok(RuntimeEventKind::TurnCancelled),
         "SessionInterrupted" => Ok(RuntimeEventKind::SessionInterrupted),
         "SessionResumed" => Ok(RuntimeEventKind::SessionResumed),
         "GatewayIngressReceived" => Ok(RuntimeEventKind::GatewayIngressReceived),

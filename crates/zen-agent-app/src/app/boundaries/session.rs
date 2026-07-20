@@ -14,6 +14,9 @@ use crate::{
         },
     },
 };
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_domain::{RuntimeEventKind, SessionId, TurnCancelledPayload};
 
 use super::RuntimeArchitecture;
 
@@ -83,20 +86,56 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         match self.turn_cancellations.request_cancel(input)? {
             CancelRegistration::Immediate(result) => Ok(result),
             CancelRegistration::Accepted {
-                context, reason, ..
+                context,
+                request_id,
+                reason,
+                ..
             } => {
                 match tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent())
                     .await
                 {
                     Ok(()) => {
-                        let session_id = zen_agent_domain::SessionId(uuid::Uuid::parse_str(
-                            context.session_id(),
-                        )?);
-                        self.services
-                            .task
-                            .converge_turn_for_cancellation(&session_id, context.turn_id(), &reason)
-                            .await?;
-                        Err(anyhow::anyhow!("session.cancel_turn.finalizer_unavailable"))
+                        let finalization = async {
+                            let session_id = SessionId(Uuid::parse_str(context.session_id())?);
+                            let mut convergence = self
+                                .services
+                                .task
+                                .converge_turn_for_cancellation(
+                                    &session_id,
+                                    context.turn_id(),
+                                    &reason,
+                                )
+                                .await?;
+                            let event = self
+                                .append_runtime_event(
+                                    &session_id,
+                                    &mut convergence.next_sequence_no,
+                                    RuntimeEventKind::TurnCancelled,
+                                    serde_json::to_string(&TurnCancelledPayload {
+                                        session_id: context.session_id().to_owned(),
+                                        task_id: convergence.task.task_id.0.to_string(),
+                                        turn_id: context.turn_id().to_owned(),
+                                        cancel_request_id: request_id.clone(),
+                                        reason: reason.clone(),
+                                        quiesced_at: crate::shared::time::format_rfc3339(
+                                            OffsetDateTime::now_utc(),
+                                        )?,
+                                        last_tool_call_id: convergence.last_tool_call_id,
+                                        terminal_outcome: "CANCELLED".to_owned(),
+                                    })?,
+                                )
+                                .await?;
+                            self.turn_cancellations.complete_cancel(
+                                &context,
+                                &request_id,
+                                event.sequence_no as u64,
+                            )
+                        }
+                        .await;
+                        if finalization.is_err() {
+                            self.turn_cancellations.quarantine(&context);
+                        }
+                        finalization
                     }
                     Err(_) => {
                         self.turn_cancellations.quarantine(&context);
@@ -106,11 +145,17 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
                     }
                 }
             }
-            CancelRegistration::DuplicateAccepted { context, .. } => {
-                match tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent())
+            CancelRegistration::DuplicateAccepted {
+                context,
+                request_id,
+                ..
+            } => {
+                match tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_terminal())
                     .await
                 {
-                    Ok(()) => Err(anyhow::anyhow!("session.cancel_turn.finalizer_unavailable")),
+                    Ok(()) => self
+                        .turn_cancellations
+                        .result_for_request(&context, &request_id),
                     Err(_) => {
                         self.turn_cancellations.quarantine(&context);
                         Err(anyhow::anyhow!(

@@ -3906,7 +3906,7 @@ impl RuntimeArchitecture {
         }
     }
 
-    async fn append_runtime_event(
+    pub(crate) async fn append_runtime_event(
         &self,
         session_id: &SessionId,
         next_sequence_no: &mut i64,

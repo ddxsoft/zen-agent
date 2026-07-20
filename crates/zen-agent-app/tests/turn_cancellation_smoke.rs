@@ -4,6 +4,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
 };
+use std::time::Duration;
 use tokio::sync::{Barrier, Notify};
 use uuid::Uuid;
 use zen_agent_app::{
@@ -68,6 +69,12 @@ struct GatedToolExecutor {
 }
 
 #[derive(Clone, Default)]
+struct LongBoundedToolExecutor {
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+#[derive(Clone, Default)]
 struct ApprovalToolModel {
     calls: Arc<AtomicUsize>,
 }
@@ -117,6 +124,23 @@ impl ToolExecutorPort for GatedToolExecutor {
 
     fn cancellation_safety(&self, _: &ToolExecutionRequest) -> ExecutionCancellationSafety {
         ExecutionCancellationSafety::Cooperative
+    }
+}
+
+#[async_trait]
+impl ToolExecutorPort for LongBoundedToolExecutor {
+    async fn execute_tool(&self, _: ToolExecutionRequest) -> Result<ToolExecutionResult> {
+        self.entered.notify_one();
+        self.release.notified().await;
+        Ok(ToolExecutionResult::succeeded(
+            serde_json::json!({ "echoed_text": "released" }).to_string(),
+        ))
+    }
+
+    fn cancellation_safety(&self, _: &ToolExecutionRequest) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::BoundedOnly {
+            max_wait: Duration::from_secs(60),
+        }
     }
 }
 
@@ -233,7 +257,7 @@ async fn cancel_during_model_wait_stops_without_completion_or_retry() -> Result<
         async move { submit(&app, session_id, turn_id, "cancel me").await }
     });
     model.entered.notified().await;
-    let error = app
+    let cancel = app
         .session()
         .cancel_turn(CancelTurnInput {
             session_id: session.session_id.clone(),
@@ -241,12 +265,8 @@ async fn cancel_during_model_wait_stops_without_completion_or_retry() -> Result<
             reason: "client requested cancellation".to_owned(),
             request_id: Uuid::new_v4().to_string(),
         })
-        .await
-        .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "session.cancel_turn.finalizer_unavailable"
-    );
+        .await?;
+    assert_eq!(cancel.outcome, CancelTurnOutcome::Accepted);
     let submit_error = submit.await?.unwrap_err();
     assert_eq!(submit_error.to_string(), "turn.cancelled");
     assert_eq!(model.calls.load(Ordering::SeqCst), 1);
@@ -304,7 +324,7 @@ async fn completion_wins_before_late_cancel() -> Result<()> {
 }
 
 async fn cancel_signal(app: &ZenAgentApp, session_id: &str, turn_id: &str) -> Result<()> {
-    let error = app
+    let result = app
         .session()
         .cancel_turn(CancelTurnInput {
             session_id: session_id.to_owned(),
@@ -312,12 +332,8 @@ async fn cancel_signal(app: &ZenAgentApp, session_id: &str, turn_id: &str) -> Re
             reason: "client requested cancellation".to_owned(),
             request_id: Uuid::new_v4().to_string(),
         })
-        .await
-        .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "session.cancel_turn.finalizer_unavailable"
-    );
+        .await?;
+    assert_eq!(result.outcome, CancelTurnOutcome::Accepted);
     Ok(())
 }
 
@@ -398,7 +414,11 @@ async fn cancel_during_cooperative_tool_wait_blocks_continuation() -> Result<()>
     assert!(started < failed);
     assert!(!event_types.contains(&"ToolCallCompleted"));
     assert!(!event_types.contains(&"BudgetCharged"));
-    assert!(!event_types.contains(&"TurnCancelled"));
+    let cancelled = event_types
+        .iter()
+        .position(|kind| *kind == "TurnCancelled")
+        .expect("turn cancellation event");
+    assert!(failed < cancelled);
     Ok(())
 }
 
@@ -415,7 +435,16 @@ async fn cancel_waiting_approval_denies_it_before_turn_cancelled() -> Result<()>
     )
     .await?;
     assert_eq!(pending.task_lifecycle_state, "WAITING_APPROVAL");
-    cancel_signal(&app, &session.session_id, &turn_id).await?;
+    let cancel = app
+        .session()
+        .cancel_turn(CancelTurnInput {
+            session_id: session.session_id.clone(),
+            turn_id,
+            reason: "client requested cancellation".to_owned(),
+            request_id: Uuid::new_v4().to_string(),
+        })
+        .await?;
+    assert_eq!(cancel.outcome, CancelTurnOutcome::Accepted);
     let events = app
         .session()
         .list_runtime_events_after(session.session_id, 0)
@@ -441,8 +470,209 @@ async fn cancel_waiting_approval_denies_it_before_turn_cancelled() -> Result<()>
         })
         .map(|(index, _)| index)
         .expect("task canceled");
-    assert!(required < resolved && resolved < canceled_task);
-    assert!(!event_types.contains(&"TurnCancelled"));
+    let cancelled = event_types
+        .iter()
+        .position(|kind| *kind == "TurnCancelled")
+        .expect("turn cancelled");
+    assert!(required < resolved && resolved < canceled_task && canceled_task < cancelled);
+    Ok(())
+}
+
+#[tokio::test]
+async fn turn_cancelled_is_unique_and_follows_quiescence() -> Result<()> {
+    let model = ToolCallingModel::default();
+    let executor = LongBoundedToolExecutor::default();
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_tooling_for_test(
+            zen_agent_adapters::StaticToolRegistry::for_p4_m3(),
+            executor.clone(),
+            model.clone(),
+        )
+        .await?;
+    model.release_tool_call.notify_one();
+    model.allow_tool_result.notify_one();
+    let session = app.session().start_session().await?;
+    let turn_id = Uuid::new_v4().to_string();
+    let submitted = tokio::spawn({
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        let turn_id = turn_id.clone();
+        async move { submit(&app, session_id, turn_id, "use a tool").await }
+    });
+    executor.entered.notified().await;
+    let cancel = tokio::spawn({
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        let turn_id = turn_id.clone();
+        async move {
+            app.session()
+                .cancel_turn(CancelTurnInput {
+                    session_id,
+                    turn_id,
+                    reason: "client requested cancellation".to_owned(),
+                    request_id: Uuid::new_v4().to_string(),
+                })
+                .await
+        }
+    });
+    tokio::task::yield_now().await;
+    let before = app
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+    assert!(!before
+        .iter()
+        .any(|event| event.event_kind == "TurnCancelled"));
+    executor.release.notify_one();
+    let reply = cancel.await??;
+    assert_eq!(reply.outcome, CancelTurnOutcome::Accepted);
+    assert_eq!(submitted.await?.unwrap_err().to_string(), "turn.cancelled");
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_kind == "TurnCancelled")
+            .count(),
+        1
+    );
+    let failed = events
+        .iter()
+        .position(|event| event.event_kind == "ToolCallFailed")
+        .expect("tool failed");
+    let cancelled = events
+        .iter()
+        .position(|event| event.event_kind == "TurnCancelled")
+        .expect("turn cancelled");
+    assert!(failed < cancelled);
+    Ok(())
+}
+
+#[tokio::test]
+async fn quiescence_timeout_quarantines_without_turn_cancelled() -> Result<()> {
+    let model = ToolCallingModel::default();
+    let executor = LongBoundedToolExecutor::default();
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_tooling_for_test(
+            zen_agent_adapters::StaticToolRegistry::for_p4_m3(),
+            executor.clone(),
+            model.clone(),
+        )
+        .await?;
+    model.release_tool_call.notify_one();
+    model.allow_tool_result.notify_one();
+    let session = app.session().start_session().await?;
+    let turn_id = Uuid::new_v4().to_string();
+    let submitted = tokio::spawn({
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        let turn_id = turn_id.clone();
+        async move { submit(&app, session_id, turn_id, "use a tool").await }
+    });
+    executor.entered.notified().await;
+    tokio::time::pause();
+    let cancel = tokio::spawn({
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        async move {
+            app.session()
+                .cancel_turn(CancelTurnInput {
+                    session_id,
+                    turn_id,
+                    reason: "client requested cancellation".to_owned(),
+                    request_id: Uuid::new_v4().to_string(),
+                })
+                .await
+        }
+    });
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(30)).await;
+    assert_eq!(
+        cancel.await?.unwrap_err().to_string(),
+        "turn.cancellation.quiescence_deadline_exceeded"
+    );
+    tokio::time::resume();
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "TurnCancelled"));
+    let next = submit(
+        &app,
+        session.session_id.clone(),
+        Uuid::new_v4().to_string(),
+        "next",
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(next.to_string(), "prompt.session_quarantined");
+    executor.release.notify_one();
+    assert_eq!(submitted.await?.unwrap_err().to_string(), "turn.cancelled");
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_completion_cancel_has_exactly_one_terminal_event() -> Result<()> {
+    let model = GatedModel::default();
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let session = app.session().start_session().await?;
+    let turn_id = Uuid::new_v4().to_string();
+    let submitted = tokio::spawn({
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        let turn_id = turn_id.clone();
+        async move { submit(&app, session_id, turn_id, "race").await }
+    });
+    model.entered.notified().await;
+    let barrier = Arc::new(Barrier::new(3));
+    let release = tokio::spawn({
+        let barrier = barrier.clone();
+        let model = model.clone();
+        async move {
+            barrier.wait().await;
+            model.release.notify_one();
+        }
+    });
+    let cancel = tokio::spawn({
+        let barrier = barrier.clone();
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        async move {
+            barrier.wait().await;
+            app.session()
+                .cancel_turn(CancelTurnInput {
+                    session_id,
+                    turn_id,
+                    reason: "client requested cancellation".to_owned(),
+                    request_id: Uuid::new_v4().to_string(),
+                })
+                .await
+        }
+    });
+    barrier.wait().await;
+    release.await?;
+    let _ = submitted.await?;
+    let _ = cancel.await?;
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+    let terminal_count = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.event_kind.as_str(),
+                "AssistantTurnCompleted" | "TurnCancelled"
+            )
+        })
+        .count();
+    assert_eq!(terminal_count, 1);
     Ok(())
 }
 
@@ -475,7 +705,7 @@ async fn accepted_cancel_beats_late_approval_allow_without_tool_execution() -> R
         )
         .await
         .unwrap_err();
-    assert_eq!(error.to_string(), "turn.terminal_lost");
+    assert_eq!(error.to_string(), "approval.request.conflict");
     assert_eq!(executor.calls.load(Ordering::SeqCst), 0);
     Ok(())
 }

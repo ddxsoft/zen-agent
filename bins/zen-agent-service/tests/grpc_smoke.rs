@@ -41,17 +41,18 @@ use zen_agent_proto::control::{
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     task_control_client::TaskControlClient, ActivateSkillVersionRequest,
     ApplyMcpRegistryDraftRequest, ApplyRecoverStaleSchedulerWorkRequest,
-    BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskRequest, CancelTurnRequest,
-    CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
-    CreateDelegatedTaskPlanRequest, DisableProfileFactRequest, ExplainProfileFactRequest,
-    ExplainSkillCatalogRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
-    GetAggregatedDiagnosticsRequest, GetCanaryPromotionAssessmentRequest,
-    GetChannelDeliveryWorkerStatusRequest, GetMcpAuthorizationStatusRequest,
-    GetMemoryQualityRequest, GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
-    GetSchedulerStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
-    GetSessionShellRequest, GetSessionTranscriptRequest, GetTaskDiagnosticsRequest,
-    GetTaskGraphRequest, GetTaskRequest, GetVersionRequest, GetWorkspaceReductionMetricsRequest,
-    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskRequest,
+    CancelTurnOutcome as ProtoCancelTurnOutcome, CancelTurnRequest, CommitMemoryImportanceRequest,
+    CompleteMcpPkceAuthorizationRequest, CreateDelegatedTaskPlanRequest, DisableProfileFactRequest,
+    ExplainProfileFactRequest, ExplainSkillCatalogRequest, ExplainSkillPackageRequest,
+    ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest,
+    GetCanaryPromotionAssessmentRequest, GetChannelDeliveryWorkerStatusRequest,
+    GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
+    GetProviderStatusRequest, GetReadinessRequest, GetSchedulerStatusRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
+    GetVersionRequest, GetWorkspaceReductionMetricsRequest, HealthCheckRequest,
+    ImportSkillCandidateRequest, ImportSkillPackageRequest,
     InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSchedulerWorkRequest,
     InspectSkillPackageRequest, InterruptSessionRequest, ListCanaryPromotionAssessmentsRequest,
@@ -84,20 +85,133 @@ use zen_agent_proto::control::{submit_ingress_reply, SubmitIngressRequest};
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 #[tokio::test]
-async fn grpc_cancel_turn_contract_is_explicitly_unimplemented_in_m1() -> Result<()> {
+async fn grpc_cancel_turn_resolves_waiting_approval_and_maps_typed_outcomes() -> Result<()> {
+    use tokio::time::{timeout, Duration};
+
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = SessionControlClient::connect(endpoint).await?;
-    let error = client
+    let started = client
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
+        .await?
+        .into_inner();
+    let turn_id = Uuid::new_v4().to_string();
+    let submitted = client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "approval:deploy prod".to_owned(),
+            skill_names: Vec::new(),
+            turn_id: turn_id.clone(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(submitted.task_lifecycle_state, "WAITING_APPROVAL");
+
+    let request_id = Uuid::new_v4().to_string();
+    let cancel_request = CancelTurnRequest {
+        session_id: started.session_id.clone(),
+        turn_id: turn_id.clone(),
+        reason: "client requested cancellation".to_owned(),
+        request_id: request_id.clone(),
+    };
+    let accepted = client
+        .cancel_turn(cancel_request.clone())
+        .await?
+        .into_inner();
+    assert_eq!(accepted.outcome, ProtoCancelTurnOutcome::Accepted as i32);
+    assert_eq!(accepted.terminal_state, "CANCELLED");
+    assert!(accepted.last_event_sequence > 0);
+
+    let mut events = client
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: 0,
+            replay_limit: 100,
+        })
+        .await?
+        .into_inner();
+    let mut saw_cancelled = false;
+    for _ in 0..20 {
+        let event = timeout(Duration::from_secs(2), events.message())
+            .await??
+            .expect("runtime event");
+        if event.event_type == "TurnCancelled" {
+            assert!(event.payload_json.contains(&turn_id));
+            assert!(event.payload_json.contains(&request_id));
+            saw_cancelled = true;
+            break;
+        }
+    }
+    assert!(saw_cancelled);
+    drop(events);
+
+    let duplicate = client.cancel_turn(cancel_request).await?.into_inner();
+    assert_eq!(duplicate.outcome, ProtoCancelTurnOutcome::Accepted as i32);
+    assert_eq!(duplicate.last_event_sequence, accepted.last_event_sequence);
+
+    let terminal = client
         .cancel_turn(CancelTurnRequest {
-            session_id: "session-1".to_owned(),
-            turn_id: "turn-1".to_owned(),
+            session_id: started.session_id.clone(),
+            turn_id: turn_id.clone(),
             reason: "client requested cancellation".to_owned(),
-            request_id: "cancel-1".to_owned(),
+            request_id: Uuid::new_v4().to_string(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(
+        terminal.outcome,
+        ProtoCancelTurnOutcome::AlreadyTerminal as i32
+    );
+    assert_eq!(terminal.terminal_state, "CANCELLED");
+
+    let fetched = client
+        .get_session(GetSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(fetched.lifecycle_state, "IDLE");
+
+    let malformed = client
+        .cancel_turn(CancelTurnRequest {
+            session_id: started.session_id.clone(),
+            turn_id: "not-a-uuid".to_owned(),
+            reason: String::new(),
+            request_id: Uuid::new_v4().to_string(),
         })
         .await
-        .expect_err("M1 must not claim a real cancellation runtime");
-    assert_eq!(error.code(), tonic::Code::Unimplemented);
-    assert_eq!(error.message(), "session.cancel_turn.runtime_unavailable");
+        .expect_err("malformed turn id");
+    assert_eq!(malformed.code(), tonic::Code::InvalidArgument);
+
+    let unknown = client
+        .cancel_turn(CancelTurnRequest {
+            session_id: started.session_id.clone(),
+            turn_id: Uuid::new_v4().to_string(),
+            reason: String::new(),
+            request_id: Uuid::new_v4().to_string(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(unknown.outcome, ProtoCancelTurnOutcome::NotFound as i32);
+
+    let other = client
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
+        .await?
+        .into_inner();
+    let mismatch = client
+        .cancel_turn(CancelTurnRequest {
+            session_id: other.session_id,
+            turn_id,
+            reason: String::new(),
+            request_id: Uuid::new_v4().to_string(),
+        })
+        .await
+        .expect_err("wrong session binding");
+    assert_eq!(mismatch.code(), tonic::Code::InvalidArgument);
+
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
@@ -3296,6 +3410,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "GetSessionTranscript".to_owned(),
             "WatchSessionEvents".to_owned(),
             "InterruptSession".to_owned(),
+            "CancelTurn".to_owned(),
             "ResumeSession".to_owned(),
             "RespondApproval".to_owned(),
             "ListRememberedApprovals".to_owned(),

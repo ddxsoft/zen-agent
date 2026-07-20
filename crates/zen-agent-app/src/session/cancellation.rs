@@ -67,6 +67,7 @@ struct ActiveTurnEntry {
     task_id: String,
     token: CancellationToken,
     terminal_winner: AtomicU8,
+    terminal_persisted: AtomicBool,
     active_phases: AtomicUsize,
     phase_notify: Notify,
     terminal_notify: Notify,
@@ -190,9 +191,9 @@ impl TurnExecutionContext {
         }
     }
     pub(crate) async fn wait_terminal(&self) {
-        while self.entry.terminal_winner.load(Ordering::Acquire) == 0 {
+        while !self.entry.terminal_persisted.load(Ordering::Acquire) {
             let notified = self.entry.terminal_notify.notified();
-            if self.entry.terminal_winner.load(Ordering::Acquire) != 0 {
+            if self.entry.terminal_persisted.load(Ordering::Acquire) {
                 break;
             }
             notified.await;
@@ -246,6 +247,7 @@ impl TurnCancellationRegistry {
             task_id,
             token: CancellationToken::new(),
             terminal_winner: AtomicU8::new(0),
+            terminal_persisted: AtomicBool::new(false),
             active_phases: AtomicUsize::new(0),
             phase_notify: Notify::new(),
             terminal_notify: Notify::new(),
@@ -350,7 +352,6 @@ impl TurnCancellationRegistry {
             results.insert(input.request_id.clone(), result.clone());
             drop(results);
             entry.token.cancel();
-            entry.terminal_notify.notify_waiters();
             let reason: String = input
                 .reason
                 .chars()
@@ -383,6 +384,9 @@ impl TurnCancellationRegistry {
             .iter()
             .find(|recent| recent.key == key)
         {
+            if let Some(result) = recent.request_results.get(&input.request_id) {
+                return Ok(CancelRegistration::Immediate(result.clone()));
+            }
             return Ok(CancelRegistration::Immediate(CancelTurnResult {
                 session_id: input.session_id,
                 turn_id: input.turn_id,
@@ -422,6 +426,11 @@ impl TurnCancellationRegistry {
         while state.recent_terminal.len() > self.recent_terminal_capacity {
             state.recent_terminal.pop_front();
         }
+        context
+            .entry
+            .terminal_persisted
+            .store(true, Ordering::Release);
+        context.entry.terminal_notify.notify_waiters();
         Ok(())
     }
     pub(crate) fn abandon(&self, context: &TurnExecutionContext) {
