@@ -497,3 +497,49 @@ fn m4_evidence_records_affected_and_static_gates() {
         }
     }
 }
+
+#[test]
+fn m4_evidence_keeps_manual_and_release_claims_honest() {
+    let contract = contract();
+    let qualification = &contract["adoptionQualification"];
+    let evidence = read_workspace(
+        qualification["evidencePath"]
+            .as_str()
+            .expect("M4 evidence path"),
+    );
+    let manual_row = evidence
+        .lines()
+        .find(|line| line.contains("| Manual Zed flow |"))
+        .expect("missing Manual Zed flow row");
+
+    assert!(
+        qualification["manualStatuses"]
+            .as_array()
+            .expect("manual statuses")
+            .iter()
+            .any(|status| manual_row.contains(status.as_str().expect("manual status"))),
+        "manual Zed flow has no explicit status"
+    );
+    for value in qualification["optionalGates"]
+        .as_array()
+        .expect("optional gates")
+    {
+        let gate = value.as_str().expect("optional gate");
+        assert!(evidence.contains(gate), "missing optional gate: {gate}");
+    }
+    for value in qualification["forbiddenEvidenceClaims"]
+        .as_array()
+        .expect("forbidden claims")
+    {
+        let claim = value.as_str().expect("forbidden claim");
+        assert!(!evidence.contains(claim), "unsupported claim: {claim}");
+    }
+    assert!(
+        !evidence.contains("Task 3 replaces"),
+        "unresolved evidence section"
+    );
+    assert!(
+        !evidence.contains("Task 4 replaces"),
+        "unresolved evidence section"
+    );
+}
