@@ -250,11 +250,10 @@ async fn accepted_cancel_prevents_approved_resolution_from_restoring_streaming()
         registry.begin_cancel("acp-1").await.unwrap(),
         zen_agent_acp::session_runtime::CancelStartOutcome::Dispatch(_)
     ));
-    let error = registry
+    registry
         .mark_permission_resolution_confirmed("acp-1")
         .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), "acp.permission.state_conflict");
+        .unwrap();
 
     let state = registry.get_by_acp("acp-1").await.unwrap();
     assert_eq!(state.in_flight.unwrap().state, TurnState::CancelRequested);
@@ -264,7 +263,7 @@ async fn accepted_cancel_prevents_approved_resolution_from_restoring_streaming()
             .await
             .unwrap()
             .lifecycle,
-        PermissionLifecycle::DecisionSubmitted
+        PermissionLifecycle::ResolutionConfirmed
     );
 }
 

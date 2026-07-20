@@ -406,6 +406,9 @@ async fn process_event(
                 )
                 .await?
             {
+                if is_cancel_state(current_turn_state(registry, acp_session_id).await?) {
+                    return Ok(None);
+                }
                 return Err(state_conflict());
             }
             let input = decision_input(&identity, decision);
@@ -438,13 +441,22 @@ async fn process_event(
                     "acp.permission.resolution_mismatch",
                 )
             })?;
-            match approval.observe_resolved(
+            let action = approval.observe_resolved(
                 &approval_request_id,
                 &event_turn_id,
                 &tool_call_id,
                 resolution,
                 event.sequence_no,
-            )? {
+            )?;
+            if is_cancel_state(current_turn_state(registry, acp_session_id).await?) {
+                registry
+                    .mark_permission_resolution_confirmed(acp_session_id)
+                    .await?;
+                registry.clear_pending_permission(acp_session_id).await?;
+                *pending_approval = None;
+                return Ok(None);
+            }
+            match action {
                 ResolutionAction::Resume => {
                     registry
                         .mark_permission_resolution_confirmed(acp_session_id)
@@ -664,10 +676,21 @@ async fn finish_refusal(
     registry: &AcpSessionRegistry,
     approval: &ApprovalResolutionCoordinator,
 ) -> Result<PromptResponse, BridgeError> {
-    if !approval.ready_to_refuse() || !registry.finish_confirmed_denial(acp_session_id).await? {
+    if !approval.ready_to_refuse() {
         return Err(state_conflict());
     }
-    Ok(PromptResponse::new(StopReason::Refusal))
+    match registry
+        .claim_terminal(acp_session_id, TerminalClaim::Refused)
+        .await?
+    {
+        TerminalClaimOutcome::Won => {
+            registry
+                .finalize_terminal_delivery(acp_session_id, TurnState::Refused)
+                .await?;
+            Ok(PromptResponse::new(StopReason::Refusal))
+        }
+        TerminalClaimOutcome::Lost(_) => Err(state_conflict()),
+    }
 }
 
 fn decision_input(
@@ -818,4 +841,23 @@ async fn respond_with_retry_until(
 
 fn state_conflict() -> BridgeError {
     BridgeError::new(BridgeErrorKind::SessionConflict, "acp.turn.state_conflict")
+}
+
+async fn current_turn_state(
+    registry: &AcpSessionRegistry,
+    acp_session_id: &str,
+) -> Result<TurnState, BridgeError> {
+    registry
+        .get_by_acp(acp_session_id)
+        .await
+        .and_then(|session| session.in_flight)
+        .map(|turn| turn.state)
+        .ok_or_else(state_conflict)
+}
+
+fn is_cancel_state(state: TurnState) -> bool {
+    matches!(
+        state,
+        TurnState::CancelRequested | TurnState::Cancelling | TurnState::Cancelled
+    )
 }

@@ -707,23 +707,32 @@ impl AcpSessionRegistry {
         }
         let selected = entry.snapshot.selected;
         let resume_state = entry.snapshot.resume_state;
-        if selected == Some(PermissionDecision::ApproveOnce) {
-            let turn = state
-                .by_acp
-                .get(acp_session_id)
-                .and_then(|session| session.in_flight.as_ref())
-                .ok_or_else(permission_state_conflict)?;
-            if turn.state != TurnState::SubmittingPermissionDecision {
-                return Err(permission_state_conflict());
+        let turn_state = state
+            .by_acp
+            .get(acp_session_id)
+            .and_then(|session| session.in_flight.as_ref())
+            .map(|turn| turn.state)
+            .ok_or_else(permission_state_conflict)?;
+        let restore_streaming = match (selected, turn_state) {
+            (Some(PermissionDecision::ApproveOnce), TurnState::SubmittingPermissionDecision) => {
+                true
             }
-        }
+            (
+                Some(PermissionDecision::ApproveOnce | PermissionDecision::RejectOnce),
+                TurnState::CancelRequested | TurnState::Cancelling | TurnState::Cancelled,
+            ) => false,
+            (Some(PermissionDecision::RejectOnce), TurnState::SubmittingPermissionDecision) => {
+                false
+            }
+            _ => return Err(permission_state_conflict()),
+        };
         state
             .pending_permissions
             .get_mut(acp_session_id)
             .expect("pending permission validated under write lock")
             .snapshot
             .lifecycle = PermissionLifecycle::ResolutionConfirmed;
-        if selected == Some(PermissionDecision::ApproveOnce) {
+        if restore_streaming {
             let turn = get_session_mut(&mut state, acp_session_id)?
                 .in_flight
                 .as_mut()
