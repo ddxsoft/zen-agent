@@ -19,6 +19,11 @@ fn example() -> Value {
     serde_json::from_str(&raw).expect("parse Zed external-agent example")
 }
 
+fn read_workspace(path: &str) -> String {
+    fs::read_to_string(workspace_root().join(path))
+        .unwrap_or_else(|error| panic!("read {path}: {error}"))
+}
+
 #[test]
 fn zed_example_is_the_exact_local_custom_agent_contract() {
     let example = example();
@@ -164,4 +169,42 @@ fn zed_example_rejects_shell_secret_registry_and_cwd_escape_shapes() {
     cwd_override["agent_servers"]["zen-agent"]["env"] =
         json!({"PWD": "E:/outside-authorized-root"});
     assert_panics(|| assert_safe_local_config(&cwd_override));
+}
+
+#[test]
+fn local_readme_describes_safe_zed_new_thread_setup() {
+    let readme = read_workspace("integrations/acp/README.md");
+
+    for heading in [
+        "# Zen Agent ACP local editor integration",
+        "## Prerequisites",
+        "## Configure Zed",
+        "## Verify a new thread",
+        "## Diagnostics",
+        "## Rollback",
+    ] {
+        assert!(readme.contains(heading), "missing README heading: {heading}");
+    }
+
+    for required_text in [
+        "zen-agent-service",
+        "zen-agent-acp",
+        "--endpoint",
+        "http://127.0.0.1:50051",
+        "PATH",
+        "Add Custom Agent",
+        "agent_servers",
+        "session/new.cwd",
+        "mcpServers",
+        "dev: open acp logs",
+        "not a public ACP Registry manifest",
+        "ZEN_AGENT_ENDPOINT",
+        "session/list",
+        "session/load",
+    ] {
+        assert!(
+            readme.contains(required_text),
+            "missing README guidance: {required_text}"
+        );
+    }
 }
