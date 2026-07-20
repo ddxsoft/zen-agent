@@ -180,3 +180,77 @@ fn m5_tool_visualization_scope_is_typed_bounded_and_feature_closed() {
         "ignored ACP test in M5 surface"
     );
 }
+
+#[test]
+fn v0_15_2_m5_freezes_continuity_scope_and_sensitive_wire_boundary() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = production_source();
+    for forbidden in [
+        "interrupt_session(",
+        ".abort(",
+        "mpsc::unbounded",
+        "unbounded_channel",
+        "SessionLoad",
+        "McpServer",
+        "SessionUpdate::Plan",
+        "UsageUpdate",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "v0.15.2 M5 scope leak: {forbidden}"
+        );
+    }
+
+    let permission =
+        fs::read_to_string(crate_root.join("src/permission.rs")).expect("read permission source");
+    for forbidden in ["AllowAlways", "RejectAlways", "allow_always", "remember"] {
+        assert!(
+            !permission.contains(forbidden),
+            "persistent permission policy leak: {forbidden}"
+        );
+    }
+
+    let cancel = fs::read_to_string(crate_root.join("src/cancel.rs")).expect("read cancel source");
+    assert!(cancel.contains("turns.cancel_turn(CancelTurnInput"));
+    assert!(!cancel.contains("interrupt_session("));
+
+    let fixture_root = crate_root.join("tests/fixtures/acp_v1_permission_cancel");
+    let cancel_fixture =
+        fs::read_to_string(fixture_root.join("cancel.jsonl")).expect("read cancel fixture");
+    let first: serde_json::Value = serde_json::from_str(
+        cancel_fixture
+            .lines()
+            .next()
+            .expect("cancel notification fixture line"),
+    )
+    .expect("valid cancel notification JSON");
+    assert_eq!(first["method"], "session/cancel");
+    assert!(
+        first.get("id").is_none(),
+        "cancel must remain a notification"
+    );
+
+    let fixtures = [
+        "permission_allow.jsonl",
+        "permission_reject.jsonl",
+        "cancel.jsonl",
+    ]
+    .into_iter()
+    .map(|name| fs::read_to_string(fixture_root.join(name)).expect("read M5 fixture"))
+    .collect::<Vec<_>>()
+    .join("\n");
+    for forbidden in [
+        "rawInput",
+        "rawOutput",
+        "credential",
+        "authorizationRoot",
+        "x.ai/",
+        "allow_always",
+        "remember",
+    ] {
+        assert!(
+            !fixtures.contains(forbidden),
+            "sensitive wire boundary violation: {forbidden}"
+        );
+    }
+}
