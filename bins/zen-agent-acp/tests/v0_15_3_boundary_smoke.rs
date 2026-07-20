@@ -456,3 +456,26 @@ fn m4_adoption_qualification_inventory_is_reproducible() {
         );
     }
 }
+
+#[test]
+fn m4_evidence_records_every_acp_focused_target() {
+    let contract = contract();
+    let qualification = &contract["adoptionQualification"];
+    let evidence = read_workspace(
+        qualification["evidencePath"]
+            .as_str()
+            .expect("M4 evidence path"),
+    );
+
+    for value in qualification["requiredEvidenceHeadings"]
+        .as_array()
+        .expect("M4 headings")
+    {
+        let heading = value.as_str().expect("M4 heading");
+        assert!(evidence.contains(heading), "missing heading: {heading}");
+    }
+    for value in qualification["acpTargets"].as_array().expect("ACP targets") {
+        let target = value.as_str().expect("ACP target");
+        assert!(evidence.contains(target), "missing ACP row: {target}");
+    }
+}
