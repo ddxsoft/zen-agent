@@ -36,6 +36,33 @@ pub enum ApprovalResolution {
     Denied,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionLifecycle {
+    Registered,
+    RequestWritten,
+    ResponseSelected,
+    DecisionSubmitted,
+    ResolutionConfirmed,
+    CleanupClaimed,
+    DeniedConfirmed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingPermissionSnapshot {
+    pub identity: PermissionIdentity,
+    pub deadline: Instant,
+    pub resume_state: crate::turn::TurnState,
+    pub lifecycle: PermissionLifecycle,
+    pub selected: Option<PermissionDecision>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionSelection {
+    Won,
+    Duplicate,
+    Conflict,
+}
+
 pub fn build_permission_request(
     identity: &PermissionIdentity,
 ) -> Result<RequestPermissionRequest, BridgeError> {

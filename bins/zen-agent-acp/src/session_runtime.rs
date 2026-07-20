@@ -3,6 +3,10 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::sync::RwLock;
 
 use crate::error::{BridgeError, BridgeErrorKind};
+use crate::permission::{
+    PendingPermissionSnapshot, PermissionDecision, PermissionIdentity, PermissionLifecycle,
+    PermissionSelection,
+};
 use crate::turn::{InFlightTurn, TurnState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,14 +66,14 @@ pub struct PendingApprovalShutdown {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShutdownSnapshot {
     pub in_flight: Vec<AcpSessionState>,
+    pub pending_permissions: Vec<PendingPermissionSnapshot>,
     pub pending_approvals: Vec<PendingApprovalShutdown>,
 }
 
 #[derive(Debug, Clone)]
-struct PendingApprovalEntry {
-    snapshot: PendingApprovalShutdown,
-    claimed: bool,
-    completed: bool,
+struct PendingPermissionEntry {
+    snapshot: PendingPermissionSnapshot,
+    cleanup_claimed: bool,
 }
 #[derive(Debug)]
 struct RegistryState {
@@ -80,7 +84,7 @@ struct RegistryState {
     cancel_diagnostics: CancelDiagnosticSnapshot,
     tool_projection_diagnostics: ToolProjectionDiagnosticSnapshot,
     accepting: bool,
-    pending_approvals: HashMap<String, PendingApprovalEntry>,
+    pending_permissions: HashMap<String, PendingPermissionEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -101,7 +105,7 @@ impl AcpSessionRegistry {
                 cancel_diagnostics: CancelDiagnosticSnapshot::default(),
                 tool_projection_diagnostics: ToolProjectionDiagnosticSnapshot::default(),
                 accepting: true,
-                pending_approvals: HashMap::new(),
+                pending_permissions: HashMap::new(),
             })),
         }
     }
@@ -360,30 +364,249 @@ impl AcpSessionRegistry {
         &self,
         approval: PendingApprovalShutdown,
     ) -> Result<(), BridgeError> {
+        let zen_session_id = self
+            .get_by_acp(&approval.acp_session_id)
+            .await
+            .ok_or_else(|| {
+                BridgeError::new(BridgeErrorKind::SessionNotFound, "acp.session.not_found")
+            })?
+            .zen_session_id;
+        let approval_request_id = approval.approval_request_id;
+        self.register_pending_permission(PendingPermissionSnapshot {
+            identity: PermissionIdentity {
+                acp_session_id: approval.acp_session_id,
+                zen_session_id,
+                turn_id: approval.turn_id,
+                tool_call_id: approval.tool_call_id,
+                decision_request_id: format!("{approval_request_id}:decision"),
+                cleanup_request_id: format!("{approval_request_id}:cleanup"),
+                approval_request_id,
+            },
+            deadline: tokio::time::Instant::now() + std::time::Duration::from_secs(5 * 60),
+            resume_state: TurnState::Streaming,
+            lifecycle: PermissionLifecycle::Registered,
+            selected: None,
+        })
+        .await
+        .map_err(|error| {
+            if error.public_code() == "acp.permission.already_pending" {
+                BridgeError::new(
+                    BridgeErrorKind::SessionConflict,
+                    "acp.approval.already_pending",
+                )
+            } else {
+                error
+            }
+        })
+    }
+
+    pub async fn register_pending_permission(
+        &self,
+        pending: PendingPermissionSnapshot,
+    ) -> Result<(), BridgeError> {
         let mut state = self.state.write().await;
-        if !state.by_acp.contains_key(&approval.acp_session_id) {
-            return Err(BridgeError::new(
-                BridgeErrorKind::SessionNotFound,
-                "acp.session.not_found",
-            ));
-        }
-        if state
-            .pending_approvals
-            .contains_key(&approval.acp_session_id)
+        let session = state
+            .by_acp
+            .get(&pending.identity.acp_session_id)
+            .ok_or_else(|| {
+                BridgeError::new(BridgeErrorKind::SessionNotFound, "acp.session.not_found")
+            })?;
+        if session.zen_session_id != pending.identity.zen_session_id
+            || !matches!(
+                pending.resume_state,
+                TurnState::Streaming | TurnState::CancellingUnsupported
+            )
+            || pending.lifecycle != PermissionLifecycle::Registered
+            || pending.selected.is_some()
         {
             return Err(BridgeError::new(
                 BridgeErrorKind::SessionConflict,
-                "acp.approval.already_pending",
+                "acp.permission.identity_invalid",
             ));
         }
-        state.pending_approvals.insert(
-            approval.acp_session_id.clone(),
-            PendingApprovalEntry {
-                snapshot: approval,
-                claimed: false,
-                completed: false,
+        let acp_session_id = pending.identity.acp_session_id.clone();
+        if state.pending_permissions.contains_key(&acp_session_id) {
+            return Err(BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.permission.already_pending",
+            ));
+        }
+        state.pending_permissions.insert(
+            acp_session_id,
+            PendingPermissionEntry {
+                snapshot: pending,
+                cleanup_claimed: false,
             },
         );
+        Ok(())
+    }
+
+    pub async fn pending_permission(
+        &self,
+        acp_session_id: &str,
+    ) -> Option<PendingPermissionSnapshot> {
+        self.state
+            .read()
+            .await
+            .pending_permissions
+            .get(acp_session_id)
+            .map(|entry| entry.snapshot.clone())
+    }
+
+    pub async fn mark_permission_request_written(
+        &self,
+        acp_session_id: &str,
+    ) -> Result<(), BridgeError> {
+        let mut state = self.state.write().await;
+        let entry = pending_permission_mut(&mut state, acp_session_id)?;
+        if entry.cleanup_claimed || entry.snapshot.lifecycle != PermissionLifecycle::Registered {
+            return Err(permission_state_conflict());
+        }
+        entry.snapshot.lifecycle = PermissionLifecycle::RequestWritten;
+        Ok(())
+    }
+
+    pub async fn select_permission_decision(
+        &self,
+        acp_session_id: &str,
+        decision: PermissionDecision,
+    ) -> Result<PermissionSelection, BridgeError> {
+        let mut state = self.state.write().await;
+        let entry = pending_permission_mut(&mut state, acp_session_id)?;
+        if entry.cleanup_claimed {
+            return Ok(PermissionSelection::Conflict);
+        }
+        match entry.snapshot.selected {
+            Some(selected) if selected == decision => Ok(PermissionSelection::Duplicate),
+            Some(_) => Ok(PermissionSelection::Conflict),
+            None if entry.snapshot.lifecycle == PermissionLifecycle::RequestWritten => {
+                entry.snapshot.selected = Some(decision);
+                entry.snapshot.lifecycle = PermissionLifecycle::ResponseSelected;
+                Ok(PermissionSelection::Won)
+            }
+            None => Ok(PermissionSelection::Conflict),
+        }
+    }
+
+    pub async fn mark_permission_decision_submitted(
+        &self,
+        acp_session_id: &str,
+    ) -> Result<(), BridgeError> {
+        let mut state = self.state.write().await;
+        let entry = pending_permission_mut(&mut state, acp_session_id)?;
+        if entry.cleanup_claimed
+            || entry.snapshot.selected.is_none()
+            || entry.snapshot.lifecycle != PermissionLifecycle::ResponseSelected
+        {
+            return Err(permission_state_conflict());
+        }
+        entry.snapshot.lifecycle = PermissionLifecycle::DecisionSubmitted;
+        Ok(())
+    }
+
+    pub async fn mark_permission_resolution_confirmed(
+        &self,
+        acp_session_id: &str,
+    ) -> Result<(), BridgeError> {
+        let mut state = self.state.write().await;
+        let entry = state
+            .pending_permissions
+            .get(acp_session_id)
+            .ok_or_else(|| {
+                BridgeError::new(
+                    BridgeErrorKind::SessionConflict,
+                    "acp.permission.not_pending",
+                )
+            })?;
+        if entry.cleanup_claimed
+            || entry.snapshot.lifecycle != PermissionLifecycle::DecisionSubmitted
+        {
+            return Err(permission_state_conflict());
+        }
+        let selected = entry.snapshot.selected;
+        let resume_state = entry.snapshot.resume_state;
+        if selected == Some(PermissionDecision::ApproveOnce) {
+            let turn = state
+                .by_acp
+                .get(acp_session_id)
+                .and_then(|session| session.in_flight.as_ref())
+                .ok_or_else(permission_state_conflict)?;
+            if turn.state != TurnState::SubmittingPermissionDecision {
+                return Err(permission_state_conflict());
+            }
+        }
+        state
+            .pending_permissions
+            .get_mut(acp_session_id)
+            .expect("pending permission validated under write lock")
+            .snapshot
+            .lifecycle = PermissionLifecycle::ResolutionConfirmed;
+        if selected == Some(PermissionDecision::ApproveOnce) {
+            let turn = get_session_mut(&mut state, acp_session_id)?
+                .in_flight
+                .as_mut()
+                .ok_or_else(permission_state_conflict)?;
+            turn.state = resume_state;
+        }
+        Ok(())
+    }
+
+    pub async fn claim_permission_cleanup(
+        &self,
+        acp_session_id: &str,
+    ) -> Result<bool, BridgeError> {
+        let mut state = self.state.write().await;
+        let entry = pending_permission_mut(&mut state, acp_session_id)?;
+        if entry.cleanup_claimed || entry.snapshot.selected.is_some() {
+            return Ok(false);
+        }
+        entry.cleanup_claimed = true;
+        entry.snapshot.lifecycle = PermissionLifecycle::CleanupClaimed;
+        Ok(true)
+    }
+
+    pub async fn mark_permission_deny_confirmed(
+        &self,
+        acp_session_id: &str,
+    ) -> Result<(), BridgeError> {
+        let mut state = self.state.write().await;
+        let entry = pending_permission_mut(&mut state, acp_session_id)?;
+        let cleanup_deny = entry.cleanup_claimed
+            && entry.snapshot.lifecycle == PermissionLifecycle::CleanupClaimed;
+        let selected_deny = entry.snapshot.selected == Some(PermissionDecision::RejectOnce)
+            && entry.snapshot.lifecycle == PermissionLifecycle::DecisionSubmitted;
+        if !cleanup_deny && !selected_deny {
+            return Err(permission_state_conflict());
+        }
+        entry.snapshot.lifecycle = PermissionLifecycle::DeniedConfirmed;
+        Ok(())
+    }
+
+    pub async fn clear_pending_permission(&self, acp_session_id: &str) -> Result<(), BridgeError> {
+        let mut state = self.state.write().await;
+        let lifecycle = state
+            .pending_permissions
+            .get(acp_session_id)
+            .ok_or_else(|| {
+                BridgeError::new(
+                    BridgeErrorKind::SessionConflict,
+                    "acp.permission.not_pending",
+                )
+            })?
+            .snapshot
+            .lifecycle;
+        if !matches!(
+            lifecycle,
+            PermissionLifecycle::ResolutionConfirmed | PermissionLifecycle::DeniedConfirmed
+        ) {
+            return Err(permission_state_conflict());
+        }
+        if state.pending_permissions.remove(acp_session_id).is_none() {
+            return Err(BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.permission.not_pending",
+            ));
+        }
         Ok(())
     }
 
@@ -391,58 +614,42 @@ impl AcpSessionRegistry {
         &self,
         acp_session_id: &str,
     ) -> Result<bool, BridgeError> {
-        let mut state = self.state.write().await;
-        let entry = state
-            .pending_approvals
-            .get_mut(acp_session_id)
-            .ok_or_else(|| {
-                BridgeError::new(BridgeErrorKind::SessionConflict, "acp.approval.not_pending")
-            })?;
-        if entry.claimed {
-            return Ok(false);
-        }
-        entry.claimed = true;
-        Ok(true)
+        self.claim_permission_cleanup(acp_session_id).await
     }
 
     pub async fn complete_pending_approval_deny(
         &self,
         acp_session_id: &str,
     ) -> Result<(), BridgeError> {
-        let mut state = self.state.write().await;
-        let entry = state
-            .pending_approvals
-            .get_mut(acp_session_id)
-            .ok_or_else(|| {
-                BridgeError::new(BridgeErrorKind::SessionConflict, "acp.approval.not_pending")
-            })?;
-        if !entry.claimed {
-            return Err(BridgeError::new(
-                BridgeErrorKind::SessionConflict,
-                "acp.approval.not_claimed",
-            ));
-        }
-        entry.completed = true;
-        Ok(())
+        self.mark_permission_deny_confirmed(acp_session_id)
+            .await
+            .map_err(|error| {
+                if error.public_code() == "acp.permission.state_conflict" {
+                    BridgeError::new(BridgeErrorKind::SessionConflict, "acp.approval.not_claimed")
+                } else {
+                    error
+                }
+            })
     }
 
     pub async fn clear_pending_approval(&self, acp_session_id: &str) -> Result<(), BridgeError> {
-        let mut state = self.state.write().await;
-        if state.pending_approvals.remove(acp_session_id).is_none() {
-            return Err(BridgeError::new(
-                BridgeErrorKind::SessionConflict,
-                "acp.approval.not_pending",
-            ));
-        }
-        Ok(())
+        self.clear_pending_permission(acp_session_id)
+            .await
+            .map_err(|error| {
+                if error.public_code() == "acp.permission.not_pending" {
+                    BridgeError::new(BridgeErrorKind::SessionConflict, "acp.approval.not_pending")
+                } else {
+                    error
+                }
+            })
     }
 
     pub async fn finish_confirmed_denial(&self, acp_session_id: &str) -> Result<bool, BridgeError> {
         let mut state = self.state.write().await;
         let completed = state
-            .pending_approvals
+            .pending_permissions
             .get(acp_session_id)
-            .map(|entry| entry.claimed && entry.completed)
+            .map(|entry| entry.snapshot.lifecycle == PermissionLifecycle::DeniedConfirmed)
             .ok_or_else(|| {
                 BridgeError::new(BridgeErrorKind::SessionConflict, "acp.approval.not_pending")
             })?;
@@ -463,7 +670,7 @@ impl AcpSessionRegistry {
             session.in_flight = None;
             session.health = SessionHealth::Ready;
         }
-        state.pending_approvals.remove(acp_session_id);
+        state.pending_permissions.remove(acp_session_id);
         Ok(true)
     }
 
@@ -476,10 +683,20 @@ impl AcpSessionRegistry {
                 .filter(|session| session.in_flight.is_some())
                 .cloned()
                 .collect(),
-            pending_approvals: state
-                .pending_approvals
+            pending_permissions: state
+                .pending_permissions
                 .values()
                 .map(|entry| entry.snapshot.clone())
+                .collect(),
+            pending_approvals: state
+                .pending_permissions
+                .values()
+                .map(|entry| PendingApprovalShutdown {
+                    acp_session_id: entry.snapshot.identity.acp_session_id.clone(),
+                    approval_request_id: entry.snapshot.identity.approval_request_id.clone(),
+                    turn_id: entry.snapshot.identity.turn_id.clone(),
+                    tool_call_id: entry.snapshot.identity.tool_call_id.clone(),
+                })
                 .collect(),
         }
     }
@@ -501,7 +718,6 @@ impl AcpSessionRegistry {
         terminal: TurnState,
     ) -> Result<bool, BridgeError> {
         let mut state = self.state.write().await;
-        let session = get_session_mut(&mut state, acp_session_id)?;
         if !matches!(
             terminal,
             TurnState::Completed | TurnState::Refused | TurnState::Failed
@@ -511,6 +727,15 @@ impl AcpSessionRegistry {
                 "acp.turn.invalid_terminal",
             ));
         }
+        if matches!(terminal, TurnState::Completed | TurnState::Refused)
+            && state.pending_permissions.contains_key(acp_session_id)
+        {
+            return Err(BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.permission.still_pending",
+            ));
+        }
+        let session = get_session_mut(&mut state, acp_session_id)?;
         let Some(turn) = session.in_flight.as_ref() else {
             return Ok(false);
         };
@@ -561,4 +786,26 @@ fn get_session_mut<'a>(
         .by_acp
         .get_mut(acp_session_id)
         .ok_or_else(|| BridgeError::new(BridgeErrorKind::SessionNotFound, "acp.session.not_found"))
+}
+
+fn pending_permission_mut<'a>(
+    state: &'a mut RegistryState,
+    acp_session_id: &str,
+) -> Result<&'a mut PendingPermissionEntry, BridgeError> {
+    state
+        .pending_permissions
+        .get_mut(acp_session_id)
+        .ok_or_else(|| {
+            BridgeError::new(
+                BridgeErrorKind::SessionConflict,
+                "acp.permission.not_pending",
+            )
+        })
+}
+
+fn permission_state_conflict() -> BridgeError {
+    BridgeError::new(
+        BridgeErrorKind::SessionConflict,
+        "acp.permission.state_conflict",
+    )
 }
