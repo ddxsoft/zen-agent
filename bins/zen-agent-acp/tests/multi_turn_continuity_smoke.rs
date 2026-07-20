@@ -21,6 +21,7 @@ use zen_agent_acp::{
         session_new::handle_session_new,
         session_prompt::{run_prompt_turn, AcpUpdatePort, WriteToken},
     },
+    permission::AcpPermissionPort,
     session_runtime::{AcpSessionRegistry, AcpSessionState, SessionHealth},
     turn::TurnRuntimeConfig,
     zen_client::{
@@ -146,6 +147,20 @@ impl ContinuityFixture {
     }
 
     async fn run_prompt(&self, request_id: &str, prompt: &str) -> Result<TurnEvidence> {
+        self.run_prompt_with_permission(
+            request_id,
+            prompt,
+            &support::permission::ScriptedPermissionPort::reject_once(),
+        )
+        .await
+    }
+
+    async fn run_prompt_with_permission(
+        &self,
+        request_id: &str,
+        prompt: &str,
+        permissions: &dyn AcpPermissionPort,
+    ) -> Result<TurnEvidence> {
         let before = self.turns.turn_ids.lock().expect("turn ids lock").len();
         let updates = RecordingUpdates::default();
         let response = run_prompt_turn(
@@ -157,7 +172,7 @@ impl ContinuityFixture {
             &self.registry,
             &self.sessions,
             &self.turns,
-            &support::permission::ScriptedPermissionPort::reject_once(),
+            permissions,
             &updates,
             TurnRuntimeConfig::new(Duration::from_secs(10)),
         )
@@ -198,6 +213,62 @@ async fn normal_turn_reuses_session_with_new_turn_and_cursor() -> Result<()> {
     let state = fixture.session_state().await;
     assert_eq!(state.health, SessionHealth::Ready);
     assert!(state.in_flight.is_none());
+    fixture.stop().await
+}
+
+#[tokio::test]
+async fn allow_end_turn_then_next_prompt_reuses_same_session() -> Result<()> {
+    let fixture = ContinuityFixture::start().await?;
+    let allowed = fixture
+        .run_prompt_with_permission(
+            "allow-1",
+            "request approval to echo hello",
+            &support::permission::ScriptedPermissionPort::approve_once(),
+        )
+        .await?;
+    let next = fixture.run_prompt("allow-2", "hello after allow").await?;
+
+    assert_eq!(allowed.stop_reason, StopReason::EndTurn);
+    assert_eq!(next.stop_reason, StopReason::EndTurn);
+    assert_ne!(allowed.turn_id, next.turn_id);
+    assert!(next.cursor > allowed.cursor);
+    let state = fixture.session_state().await;
+    assert_eq!(state.health, SessionHealth::Ready);
+    assert!(state.in_flight.is_none());
+    assert!(fixture
+        .registry
+        .shutdown_snapshot()
+        .await
+        .pending_permissions
+        .is_empty());
+    fixture.stop().await
+}
+
+#[tokio::test]
+async fn reject_refusal_then_next_prompt_reuses_same_session() -> Result<()> {
+    let fixture = ContinuityFixture::start().await?;
+    let rejected = fixture
+        .run_prompt_with_permission(
+            "reject-1",
+            "request approval to echo hello",
+            &support::permission::ScriptedPermissionPort::reject_once(),
+        )
+        .await?;
+    let next = fixture.run_prompt("reject-2", "hello after reject").await?;
+
+    assert_eq!(rejected.stop_reason, StopReason::Refusal);
+    assert_eq!(next.stop_reason, StopReason::EndTurn);
+    assert_ne!(rejected.turn_id, next.turn_id);
+    assert!(next.cursor > rejected.cursor);
+    let state = fixture.session_state().await;
+    assert_eq!(state.health, SessionHealth::Ready);
+    assert!(state.in_flight.is_none());
+    assert!(fixture
+        .registry
+        .shutdown_snapshot()
+        .await
+        .pending_permissions
+        .is_empty());
     fixture.stop().await
 }
 
