@@ -588,3 +588,60 @@ fn m5_coverage_matrix_links_the_v0_15_3_closure() {
         assert!(matrix.contains(marker), "matrix missing marker: {marker}");
     }
 }
+
+#[test]
+fn m5_release_closure_is_linked_scoped_and_honest() {
+    let contract = contract();
+    let closure = &contract["releaseClosure"];
+    let path = closure["path"].as_str().expect("release closure path");
+    let document = read_workspace(path);
+
+    for heading in [
+        "# Zen Agent v0.15.3 Release Closure",
+        "## Decision and scope",
+        "## v0.15 cross-version evidence",
+        "## Compatibility and local package",
+        "## Qualification status",
+        "## Known limitations and non-claims",
+        "## Rollback",
+        "## Future handoff",
+    ] {
+        assert!(
+            document.contains(heading),
+            "missing closure heading: {heading}"
+        );
+    }
+    for marker in [
+        "2026-07-17-zen-agent-v0.15.0-release-closure.md",
+        "2026-07-19-zen-agent-v0.15.1-release-closure.md",
+        "2026-07-20-zen-agent-v0.15.2-release-closure.md",
+        "agent-client-protocol 1.2.0",
+        "schema 1.4.0",
+        "127.0.0.1",
+        "empty environment",
+        "Zed manual adoption status: NOT RUN",
+        "cargo test --workspace | NOT RUN",
+        "cargo clippy --workspace --all-targets -- -D warnings | NOT RUN",
+        "remove the Zed external-agent entry",
+        "future design",
+    ] {
+        assert!(
+            document.contains(marker),
+            "missing closure marker: {marker}"
+        );
+    }
+    for claim in [
+        "Registry published",
+        "Registry ready",
+        "authMethods implemented",
+        "native VS Code ACP supported",
+        "Visual Studio supported",
+        "JetBrains supported",
+        "workspace-wide qualification PASS",
+    ] {
+        assert!(
+            !document.contains(claim),
+            "unsupported closure claim: {claim}"
+        );
+    }
+}
