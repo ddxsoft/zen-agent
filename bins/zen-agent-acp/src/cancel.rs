@@ -1,7 +1,12 @@
+use std::time::Duration;
+
+use tokio::time::timeout;
 use uuid::Uuid;
 use zen_agent_client::{CancelTurnOutcomeSnapshot, CancelTurnSnapshot};
 
 use crate::error::{BridgeError, BridgeErrorKind};
+use crate::session_runtime::{AcpSessionRegistry, CancelStartOutcome};
+use crate::zen_client::ZenTurnPort;
 
 const CANCEL_NAMESPACE: Uuid = Uuid::from_u128(0x7f4c3d6e_9496_4c4b_a1d2_4ba7f8ad0152);
 
@@ -65,4 +70,43 @@ pub fn classify_cancel_reply(
             "acp.cancel.not_found",
         )),
     }
+}
+
+pub async fn handle_cancel_notification(
+    acp_session_id: &str,
+    registry: &AcpSessionRegistry,
+    turns: &dyn ZenTurnPort,
+    rpc_timeout: Duration,
+) -> Result<(), BridgeError> {
+    let identity = match registry.begin_cancel(acp_session_id).await? {
+        CancelStartOutcome::Dispatch(identity) => identity,
+        CancelStartOutcome::Duplicate(_) | CancelStartOutcome::NoActiveTurn => return Ok(()),
+    };
+    let result = async {
+        let reply = timeout(
+            rpc_timeout,
+            turns.cancel_turn(CancelTurnInput {
+                identity: identity.clone(),
+                reason: ACP_CANCEL_REASON.to_owned(),
+            }),
+        )
+        .await
+        .map_err(|_| {
+            BridgeError::new(
+                BridgeErrorKind::ServiceUnavailable,
+                "acp.cancel.rpc_timeout",
+            )
+        })??;
+        let disposition = classify_cancel_reply(&identity, reply)?;
+        registry
+            .mark_cancel_rpc_disposition(acp_session_id, &identity, disposition)
+            .await
+    }
+    .await;
+    if let Err(error) = &result {
+        let _ = registry
+            .fail_cancel(acp_session_id, error.public_code())
+            .await;
+    }
+    result
 }

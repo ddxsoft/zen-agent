@@ -34,6 +34,7 @@ fn turn(id: &str) -> InFlightTurn {
 fn runtime_config_uses_m5_fixed_bounds() {
     let config = TurnRuntimeConfig::new(Duration::from_secs(600));
     assert_eq!(config.prompt_timeout, Duration::from_secs(600));
+    assert_eq!(config.cancel_rpc_timeout, Duration::from_secs(2));
     assert_eq!(config.approval_rpc_timeout, Duration::from_secs(2));
     assert_eq!(config.approval_confirm_timeout, Duration::from_secs(10));
     assert_eq!(

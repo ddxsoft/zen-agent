@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::{
+    cancel::handle_cancel_notification,
     config::{AcpBridgeConfig, MAX_JSON_MESSAGE_BYTES},
     error::{method_not_found_error, BridgeError, BridgeErrorKind},
     methods::{
@@ -459,9 +460,26 @@ async fn run_connection_inner(
         .on_receive_notification(
             {
                 let registry = registry.clone();
-                async move |notification: CancelNotification, _connection| {
+                let turns = deps.turns.clone();
+                async move |notification: CancelNotification, connection| {
                     let acp_session_id = notification.session_id.0.to_string();
-                    let _ = registry.mark_cancel_unsupported(&acp_session_id).await;
+                    let registry = registry.clone();
+                    let turns = turns.clone();
+                    connection.spawn(async move {
+                        if let Err(error) = handle_cancel_notification(
+                            &acp_session_id,
+                            &registry,
+                            turns.as_ref(),
+                            turn_config.cancel_rpc_timeout,
+                        )
+                        .await
+                        {
+                            let _ = registry
+                                .quarantine_session(&acp_session_id, error.public_code())
+                                .await;
+                        }
+                        Ok(())
+                    })?;
                     Ok(())
                 }
             },

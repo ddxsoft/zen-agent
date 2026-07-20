@@ -56,6 +56,7 @@ pub enum TurnState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TurnRuntimeConfig {
     pub prompt_timeout: Duration,
+    pub cancel_rpc_timeout: Duration,
     pub approval_rpc_timeout: Duration,
     pub approval_confirm_timeout: Duration,
     pub permission_response_timeout: Duration,
@@ -67,6 +68,7 @@ impl TurnRuntimeConfig {
     pub const fn new(prompt_timeout: Duration) -> Self {
         Self {
             prompt_timeout,
+            cancel_rpc_timeout: Duration::from_secs(2),
             approval_rpc_timeout: Duration::from_secs(2),
             approval_confirm_timeout: Duration::from_secs(10),
             permission_response_timeout: Duration::from_secs(5 * 60),

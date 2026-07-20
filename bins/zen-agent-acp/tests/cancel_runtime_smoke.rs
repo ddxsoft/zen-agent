@@ -1,14 +1,24 @@
-use std::{path::PathBuf, time::Duration};
-
-use zen_agent_acp::cancel::{
-    classify_cancel_reply, stable_cancel_request_id, CancelIdentity, CancelRpcDisposition,
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
 };
+
+use async_trait::async_trait;
+use zen_agent_acp::cancel::{
+    classify_cancel_reply, handle_cancel_notification, stable_cancel_request_id, CancelIdentity,
+    CancelRpcDisposition, CancelTurnInput,
+};
+use zen_agent_acp::error::BridgeError;
 use zen_agent_acp::session_runtime::{
     AcpSessionRegistry, AcpSessionState, CancelStartOutcome, SessionHealth, TerminalClaim,
     TerminalClaimOutcome,
 };
 use zen_agent_acp::turn::{InFlightTurn, TurnState};
-use zen_agent_client::{CancelTurnOutcomeSnapshot, CancelTurnSnapshot};
+use zen_agent_acp::zen_client::{ApprovalDecisionInput, ZenEventWatcher, ZenTurnPort};
+use zen_agent_client::{
+    ApprovalResponseSnapshot, CancelTurnOutcomeSnapshot, CancelTurnSnapshot, SubmitPromptSnapshot,
+};
 
 fn reply(outcome: CancelTurnOutcomeSnapshot) -> CancelTurnSnapshot {
     CancelTurnSnapshot {
@@ -54,6 +64,63 @@ async fn begin_streaming_turn(registry: &AcpSessionRegistry, turn_id: &str) {
         registry.mark_submit_confirmed("acp-1").await.unwrap(),
         TurnState::Streaming
     );
+}
+
+#[derive(Clone)]
+struct RecordingCancelPort {
+    outcome: CancelTurnOutcomeSnapshot,
+    calls: Arc<Mutex<Vec<CancelTurnInput>>>,
+}
+
+impl RecordingCancelPort {
+    fn new(outcome: CancelTurnOutcomeSnapshot) -> Self {
+        Self {
+            outcome,
+            calls: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn calls(&self) -> Vec<CancelTurnInput> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl ZenTurnPort for RecordingCancelPort {
+    async fn establish_event_watcher(
+        &self,
+        _: &str,
+        _: u64,
+    ) -> Result<Box<dyn ZenEventWatcher>, BridgeError> {
+        unreachable!()
+    }
+
+    async fn submit_prompt_with_turn(
+        &self,
+        _: &str,
+        _: &str,
+        _: String,
+    ) -> Result<SubmitPromptSnapshot, BridgeError> {
+        unreachable!()
+    }
+
+    async fn respond_approval(
+        &self,
+        _: ApprovalDecisionInput,
+    ) -> Result<ApprovalResponseSnapshot, BridgeError> {
+        unreachable!()
+    }
+
+    async fn cancel_turn(&self, input: CancelTurnInput) -> Result<CancelTurnSnapshot, BridgeError> {
+        self.calls.lock().unwrap().push(input.clone());
+        Ok(CancelTurnSnapshot {
+            session_id: input.identity.zen_session_id,
+            turn_id: input.identity.turn_id,
+            outcome: self.outcome.clone(),
+            terminal_state: None,
+            last_event_sequence: 7,
+        })
+    }
 }
 
 #[test]
@@ -193,4 +260,55 @@ async fn late_cancel_rpc_result_cannot_overwrite_an_existing_terminal_winner() {
     let session = registry.get_by_acp("acp-1").await.unwrap();
     assert_eq!(session.health, SessionHealth::Busy);
     assert_eq!(session.in_flight.unwrap().state, TurnState::Completed);
+}
+
+#[tokio::test]
+async fn notification_dispatches_one_correlated_cancel_and_duplicate_is_idempotent() {
+    let registry = ready_registry().await;
+    begin_streaming_turn(&registry, "turn-1").await;
+    let turns = RecordingCancelPort::new(CancelTurnOutcomeSnapshot::Accepted);
+
+    handle_cancel_notification("acp-1", &registry, &turns, Duration::from_secs(1))
+        .await
+        .unwrap();
+    handle_cancel_notification("acp-1", &registry, &turns, Duration::from_secs(1))
+        .await
+        .unwrap();
+
+    let calls = turns.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].identity.zen_session_id, "zen-1");
+    assert_eq!(calls[0].identity.turn_id, "turn-1");
+    assert_eq!(
+        registry
+            .get_by_acp("acp-1")
+            .await
+            .unwrap()
+            .in_flight
+            .unwrap()
+            .state,
+        TurnState::Cancelling
+    );
+}
+
+#[tokio::test]
+async fn already_terminal_observes_runtime_winner_without_claiming_cancelled() {
+    let registry = ready_registry().await;
+    begin_streaming_turn(&registry, "turn-1").await;
+    let turns = RecordingCancelPort::new(CancelTurnOutcomeSnapshot::AlreadyTerminal);
+
+    handle_cancel_notification("acp-1", &registry, &turns, Duration::from_secs(1))
+        .await
+        .unwrap();
+
+    assert_ne!(
+        registry
+            .get_by_acp("acp-1")
+            .await
+            .unwrap()
+            .in_flight
+            .unwrap()
+            .state,
+        TurnState::Cancelled
+    );
 }
