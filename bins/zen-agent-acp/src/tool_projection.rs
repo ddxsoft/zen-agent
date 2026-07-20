@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     error::{BridgeError, BridgeErrorKind},
@@ -29,6 +29,7 @@ pub enum ProjectionAction {
 pub struct ToolProjectionLedger {
     turn_id: String,
     entries: HashMap<String, ToolProjectionEntry>,
+    nonblocking_approval_gates: HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -64,6 +65,7 @@ impl ToolProjectionLedger {
         Self {
             turn_id: turn_id.into(),
             entries: HashMap::new(),
+            nonblocking_approval_gates: HashSet::new(),
         }
     }
 
@@ -76,6 +78,7 @@ impl ToolProjectionLedger {
             return Err(invalid_transition());
         }
         validate_completed_kind(&event.kind)?;
+        self.nonblocking_approval_gates.remove(&event.tool_call_id);
 
         if let Some(existing) = self.entries.get(&event.tool_call_id).cloned() {
             if existing.title != event.title {
@@ -195,10 +198,18 @@ impl ToolProjectionLedger {
         Ok(actions)
     }
 
+    pub fn mark_approved_gate_nonblocking(&mut self, tool_call_id: &str) {
+        if self.entries.contains_key(tool_call_id) {
+            self.nonblocking_approval_gates
+                .insert(tool_call_id.to_owned());
+        }
+    }
+
     pub fn all_terminal(&self) -> bool {
-        self.entries
-            .values()
-            .all(|entry| matches!(entry.state, ToolProjectionState::Terminal(_)))
+        self.entries.iter().all(|(tool_call_id, entry)| {
+            self.nonblocking_approval_gates.contains(tool_call_id)
+                || matches!(entry.state, ToolProjectionState::Terminal(_))
+        })
     }
 }
 

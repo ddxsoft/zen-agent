@@ -51,6 +51,10 @@ pub trait AcpUpdatePort: Send + Sync {
     ) -> Result<WriteToken, BridgeError>;
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The independently injected session, turn, permission, and update ports are protocol boundaries."
+)]
 pub async fn run_prompt_turn(
     request_id: String,
     request: PromptRequest,
@@ -286,14 +290,6 @@ async fn process_event(
             expires_at,
             ..
         } => {
-            if !ledger.contains(&tool_call_id) {
-                let error = BridgeError::new(
-                    BridgeErrorKind::Internal,
-                    "acp.tool_projection.invalid_transition",
-                );
-                record_projection_failure(acp_session_id, turn_id, &event, registry, &error).await;
-                return Err(error);
-            }
             let session = registry
                 .get_by_acp(acp_session_id)
                 .await
@@ -427,6 +423,7 @@ async fn process_event(
                         .mark_permission_resolution_confirmed(acp_session_id)
                         .await?;
                     registry.clear_pending_permission(acp_session_id).await?;
+                    ledger.mark_approved_gate_nonblocking(&tool_call_id);
                     *pending_approval = None;
                     Ok(None)
                 }

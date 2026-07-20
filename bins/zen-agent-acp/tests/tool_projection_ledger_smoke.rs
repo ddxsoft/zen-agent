@@ -275,3 +275,18 @@ fn all_terminal_reflects_observed_nonterminal_entries() {
     ledger.observe(succeeded(3, "call-2", "done")).unwrap();
     assert!(ledger.all_terminal());
 }
+
+#[test]
+fn approved_gate_stops_blocking_only_until_the_same_tool_resumes() {
+    let mut ledger = ToolProjectionLedger::new("turn-1");
+    ledger
+        .observe(requested(1, "turn-1", "approval-gate", "approval"))
+        .unwrap();
+    ledger.mark_approved_gate_nonblocking("approval-gate");
+    assert!(ledger.all_terminal());
+
+    ledger
+        .observe(started(2, "turn-1", "approval-gate", "approval"))
+        .unwrap();
+    assert!(!ledger.all_terminal());
+}

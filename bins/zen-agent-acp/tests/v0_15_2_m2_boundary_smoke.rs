@@ -27,7 +27,7 @@ fn m2_service_exposes_real_cancel_without_interrupt_coupling() {
 }
 
 #[test]
-fn m2_keeps_acp_permission_and_cancel_out_of_scope() {
+fn m2_keeps_acp_cancel_out_of_scope() {
     let root = root();
     let connection = std::fs::read_to_string(root.join("bins/zen-agent-acp/src/connection.rs"))
         .expect("read ACP connection");
@@ -35,7 +35,6 @@ fn m2_keeps_acp_permission_and_cancel_out_of_scope() {
         std::fs::read_to_string(root.join("bins/zen-agent-acp/src/session_runtime.rs"))
             .expect("read ACP session runtime");
 
-    assert!(!connection.contains("request_permission("));
     assert!(!connection.contains("zen_client.cancel_turn("));
     assert!(session_runtime.contains("CancellingUnsupported"));
 }
