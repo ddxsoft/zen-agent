@@ -245,6 +245,8 @@ pub(crate) struct PreparedSubmitSkillContextInput {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedPromptSubmit {
+    pub turn_context: crate::session::cancellation::TurnExecutionContext,
+    pub branch: PreparedTaskSubmitBranch,
     pub session: SessionRecord,
     pub prompt_text: String,
     pub skill_resolution: SkillAttachmentResolution,
@@ -274,6 +276,7 @@ pub(crate) enum PreparedTaskSubmitBranch {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedInlinePromptSubmit {
+    pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub session: SessionRecord,
     pub prompt_text: String,
     pub skill_resolution: SkillAttachmentResolution,
@@ -309,6 +312,7 @@ pub(crate) struct PreparedModelPromptContext {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedModelPromptSubmit {
+    pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub messages: Vec<ModelMessage>,
@@ -326,6 +330,7 @@ pub(crate) struct PreparedModelCallStart {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedModelCompletionAttempt {
+    pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub messages: Vec<ModelMessage>,
@@ -342,6 +347,7 @@ pub(crate) struct PreparedModelCompletionAttemptResult {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedModelCompletionContinuation {
+    pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub messages: Vec<ModelMessage>,
@@ -366,6 +372,7 @@ pub(crate) struct TaskTransitionInput {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ExecuteToolCallInput {
+    pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub session: SessionRecord,
     pub task: TaskRecord,
     pub tool_call: ModelToolCall,

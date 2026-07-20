@@ -11,9 +11,10 @@ use crate::app::core_types::{
     PreparedModelCompletionContinuation, PreparedModelPromptSubmit, PreparedPromptGuardInput,
     PreparedPromptSubmit, PreparedSubmitEvidenceInput, PreparedSubmitForSessionInput,
     PreparedSubmitPromptContextInput, PreparedSubmitSessionInput, PreparedSubmitSkillContextInput,
-    PreparedSubmitUserPromptInput, PreparedTaskSubmitBranch, RegisteredToolCallAppOutcome,
-    RegisteredToolExecutionOutcome, RegisteredToolExecutionResult, TaskTransitionInput,
-    ToolCallExecutionOutcome, ToolCallFailureOutcome, ToolTaskTransitionIntent,
+    PreparedSubmitUserPromptInput, PreparedTaskSubmitBranch, PromptExecutionMode,
+    RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
+    TaskTransitionInput, ToolCallExecutionOutcome, ToolCallFailureOutcome,
+    ToolTaskTransitionIntent,
 };
 use crate::session::workflow::prompt_execution::PromptExecutionWorkflow;
 use crate::task::workflow::{
@@ -111,16 +112,35 @@ impl PromptExecutionEngine {
         let planned_task = executor
             .create_submit_prompt_task(&session, prompt_text.clone(), None, turn_id)
             .await?;
+        let branch = self.resolve_prepared_submit_branch(&prompt_text, PromptExecutionMode::Normal);
+        let turn_context = if matches!(branch, PreparedTaskSubmitBranch::Background { .. }) {
+            None
+        } else {
+            Some(executor.register_foreground_turn(
+                &session.session_id,
+                &planned_task.turn_id,
+                &planned_task.task_id,
+            )?)
+        };
         let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
-        next_sequence_no = executor
+        next_sequence_no = match executor
             .record_submit_user_prompt(PreparedSubmitUserPromptInput {
                 session: session.clone(),
                 planned_task: planned_task.clone(),
                 prompt_text: prompt_text.clone(),
                 next_sequence_no,
             })
-            .await?;
-        let guard = executor
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                if let Some(context) = &turn_context {
+                    executor.abandon_foreground_turn(context);
+                }
+                return Err(error);
+            }
+        };
+        let guard = match executor
             .evaluate_prepared_submit_guard(PreparedPromptGuardInput {
                 session: session.clone(),
                 prompt_text: prompt_text.clone(),
@@ -128,20 +148,55 @@ impl PromptExecutionEngine {
                 next_sequence_no,
                 source_kind: zen_agent_domain::PromptGuardSourceKind::UserPrompt,
             })
-            .await?;
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                if let Some(context) = &turn_context {
+                    executor.abandon_foreground_turn(context);
+                }
+                return Err(error);
+            }
+        };
         next_sequence_no = guard.next_sequence_no;
         let planned_task = guard.planned_task;
-        next_sequence_no = executor
+        next_sequence_no = match executor
             .record_submit_skill_context(PreparedSubmitSkillContextInput {
                 session: session.clone(),
                 planned_task: planned_task.clone(),
                 skill_resolution: skill_resolution.clone(),
                 next_sequence_no,
             })
-            .await?;
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                if let Some(context) = &turn_context {
+                    executor.abandon_foreground_turn(context);
+                }
+                return Err(error);
+            }
+        };
+        if let PreparedTaskSubmitBranch::Background {
+            job_type,
+            payload_json,
+        } = branch
+        {
+            return executor
+                .register_background_prompt(PreparedBackgroundPromptSubmit {
+                    session,
+                    planned_task,
+                    job_type,
+                    payload_json,
+                    next_sequence_no,
+                })
+                .await;
+        }
         self.execute_prepared_task_submit(
             executor,
             PreparedPromptSubmit {
+                turn_context: turn_context.expect("foreground branch has turn context"),
+                branch,
                 session,
                 prompt_text,
                 skill_resolution,
@@ -184,8 +239,18 @@ impl PromptExecutionEngine {
                 Uuid::new_v4().to_string(),
             )
             .await?;
+        let branch = self.resolve_prepared_submit_branch(&prompt_text, prompt_mode);
+        let turn_context = if matches!(branch, PreparedTaskSubmitBranch::Background { .. }) {
+            None
+        } else {
+            Some(executor.register_foreground_turn(
+                &session.session_id,
+                &planned_task.turn_id,
+                &planned_task.task_id,
+            )?)
+        };
         let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
-        let evidence = executor
+        let evidence = match executor
             .record_submit_evidence(PreparedSubmitEvidenceInput {
                 session: session.clone(),
                 planned_task: planned_task.clone(),
@@ -193,18 +258,36 @@ impl PromptExecutionEngine {
                 channel_evidence,
                 next_sequence_no,
             })
-            .await?;
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                if let Some(context) = &turn_context {
+                    executor.abandon_foreground_turn(context);
+                }
+                return Err(error);
+            }
+        };
         next_sequence_no = evidence.next_sequence_no;
         let channel_evidence_snapshot = evidence.channel_evidence_snapshot;
-        next_sequence_no = executor
+        next_sequence_no = match executor
             .record_submit_user_prompt(PreparedSubmitUserPromptInput {
                 session: session.clone(),
                 planned_task: planned_task.clone(),
                 prompt_text: prompt_text.clone(),
                 next_sequence_no,
             })
-            .await?;
-        let guard = executor
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                if let Some(context) = &turn_context {
+                    executor.abandon_foreground_turn(context);
+                }
+                return Err(error);
+            }
+        };
+        let guard = match executor
             .evaluate_prepared_submit_guard(PreparedPromptGuardInput {
                 session: session.clone(),
                 prompt_text: prompt_text.clone(),
@@ -215,21 +298,57 @@ impl PromptExecutionEngine {
                     prompt_mode,
                 ),
             })
-            .await?;
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                if let Some(context) = &turn_context {
+                    executor.abandon_foreground_turn(context);
+                }
+                return Err(error);
+            }
+        };
         next_sequence_no = guard.next_sequence_no;
         let planned_task = guard.planned_task;
-        next_sequence_no = executor
+        next_sequence_no = match executor
             .record_submit_skill_context(PreparedSubmitSkillContextInput {
                 session: session.clone(),
                 planned_task: planned_task.clone(),
                 skill_resolution: skill_resolution.clone(),
                 next_sequence_no,
             })
-            .await?;
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                if let Some(context) = &turn_context {
+                    executor.abandon_foreground_turn(context);
+                }
+                return Err(error);
+            }
+        };
+
+        if let PreparedTaskSubmitBranch::Background {
+            job_type,
+            payload_json,
+        } = branch
+        {
+            return executor
+                .register_background_prompt(PreparedBackgroundPromptSubmit {
+                    session,
+                    planned_task,
+                    job_type,
+                    payload_json,
+                    next_sequence_no,
+                })
+                .await;
+        }
 
         self.execute_prepared_task_submit(
             executor,
             PreparedPromptSubmit {
+                turn_context: turn_context.expect("foreground branch has turn context"),
+                branch,
                 session,
                 prompt_text,
                 skill_resolution,
@@ -249,8 +368,9 @@ impl PromptExecutionEngine {
         executor: &dyn PromptSubmitExecutor,
         input: PreparedPromptSubmit,
     ) -> Result<crate::session::api::SubmitPromptResult> {
-        let branch = self.resolve_prepared_submit_branch(&input);
-        match branch {
+        let branch = input.branch.clone();
+        let turn_context = input.turn_context.clone();
+        let result = match branch {
             PreparedTaskSubmitBranch::Background {
                 job_type,
                 payload_json,
@@ -283,35 +403,41 @@ impl PromptExecutionEngine {
                 let inline = self.prepare_inline_submit(executor, input).await?;
                 self.execute_model_prompt_branch(executor, inline).await
             }
+        };
+        match &result {
+            Ok(reply) if reply.task_lifecycle_state == "WAITING_APPROVAL" => {}
+            _ => executor.abandon_foreground_turn(&turn_context),
         }
+        result
     }
 
     fn resolve_prepared_submit_branch(
         &self,
-        input: &PreparedPromptSubmit,
+        prompt_text: &str,
+        prompt_mode: PromptExecutionMode,
     ) -> PreparedTaskSubmitBranch {
-        if input.prompt_mode != crate::app::core_types::PromptExecutionMode::Normal {
+        if prompt_mode != crate::app::core_types::PromptExecutionMode::Normal {
             return PreparedTaskSubmitBranch::Model;
         }
-        if let Some(echo_text) = parse_background_echo_prompt(&input.prompt_text) {
+        if let Some(echo_text) = parse_background_echo_prompt(prompt_text) {
             return PreparedTaskSubmitBranch::Background {
                 job_type: "background:echo".to_owned(),
                 payload_json: json!({ "text": echo_text }).to_string(),
             };
         }
-        if let Some(unsupported_text) = parse_background_unsupported_prompt(&input.prompt_text) {
+        if let Some(unsupported_text) = parse_background_unsupported_prompt(prompt_text) {
             return PreparedTaskSubmitBranch::Background {
                 job_type: "background:unsupported".to_owned(),
                 payload_json: json!({ "text": unsupported_text }).to_string(),
             };
         }
-        if let Some(tool_prompt) = parse_tool_prompt(&input.prompt_text) {
+        if let Some(tool_prompt) = parse_tool_prompt(prompt_text) {
             return PreparedTaskSubmitBranch::Tool { tool_prompt };
         }
-        if input.prompt_text.starts_with("tool:echo ") || input.prompt_text.trim() == "tool:echo" {
+        if prompt_text.starts_with("tool:echo ") || prompt_text.trim() == "tool:echo" {
             return PreparedTaskSubmitBranch::RetiredToolAlias;
         }
-        if let Some(requested_action) = parse_approval_prompt(&input.prompt_text) {
+        if let Some(requested_action) = parse_approval_prompt(prompt_text) {
             return PreparedTaskSubmitBranch::Approval { requested_action };
         }
         PreparedTaskSubmitBranch::Model
@@ -340,6 +466,7 @@ impl PromptExecutionEngine {
         self.execute_model_turn_loop(
             executor,
             PreparedModelPromptSubmit {
+                turn_context: inline.turn_context,
                 session: inline.session,
                 executing_task: inline.executing_task,
                 messages: prepared.messages,
@@ -357,6 +484,7 @@ impl PromptExecutionEngine {
         input: PreparedModelPromptSubmit,
     ) -> Result<crate::session::api::SubmitPromptResult> {
         let PreparedModelPromptSubmit {
+            turn_context,
             session,
             executing_task,
             messages,
@@ -378,6 +506,7 @@ impl PromptExecutionEngine {
         .await?;
         let attempt = executor
             .execute_model_completion_with_reactive_retry(PreparedModelCompletionAttempt {
+                turn_context: turn_context.clone(),
                 session: session.clone(),
                 executing_task: executing_task.clone(),
                 messages: messages.clone(),
@@ -388,6 +517,7 @@ impl PromptExecutionEngine {
             .await?;
         executor
             .continue_model_completion_after_attempt(PreparedModelCompletionContinuation {
+                turn_context,
                 session,
                 executing_task,
                 messages,
@@ -413,6 +543,7 @@ impl PromptExecutionEngine {
             .await?
             .task;
         Ok(PreparedInlinePromptSubmit {
+            turn_context: input.turn_context,
             session: input.session,
             prompt_text: input.prompt_text,
             skill_resolution: input.skill_resolution,

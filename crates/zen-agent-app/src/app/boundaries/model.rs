@@ -672,11 +672,44 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl PromptSubmitExecutor for RuntimeArchitecture {
+    fn register_foreground_turn(
+        &self,
+        session_id: &SessionId,
+        turn_id: &str,
+        task_id: &zen_agent_domain::TaskId,
+    ) -> anyhow::Result<crate::session::cancellation::TurnExecutionContext> {
+        self.turn_cancellations.register(
+            crate::session::cancellation::TurnKey {
+                session_id: session_id.0.to_string(),
+                turn_id: turn_id.to_owned(),
+            },
+            task_id.0.to_string(),
+        )
+    }
+
+    fn abandon_foreground_turn(
+        &self,
+        context: &crate::session::cancellation::TurnExecutionContext,
+    ) {
+        self.turn_cancellations.abandon(context);
+    }
+
+    fn persist_foreground_terminal(
+        &self,
+        context: &crate::session::cancellation::TurnExecutionContext,
+        last_sequence_no: u64,
+    ) -> anyhow::Result<()> {
+        self.turn_cancellations
+            .persist_terminal(context, last_sequence_no)
+    }
+
     async fn prepare_submit_session(
         &self,
         input: PreparedSubmitSessionInput,
     ) -> anyhow::Result<PreparedSubmitSessionOutcome> {
         let PreparedSubmitSessionInput { session_id } = input;
+        self.turn_cancellations
+            .ensure_session_available(&session_id)?;
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
         let Some(session) = self.get_session_record(&session_id).await? else {
             return Err(anyhow!("session not found"));

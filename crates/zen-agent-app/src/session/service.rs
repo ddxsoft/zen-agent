@@ -9,8 +9,8 @@ use crate::{
     memory::workflow::retrieval::CapturedMessagesPort,
     session::{
         api::{
-            InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptInput,
-            SubmitPromptResult,
+            CancelTurnInput, CancelTurnResult, InterruptSessionResult, ResumeSessionResult,
+            StartSessionInput, SubmitPromptInput, SubmitPromptResult,
         },
         snapshot::{
             BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
@@ -53,6 +53,8 @@ pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
     ) -> Result<SubmitPromptResult>;
 
     async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult>;
+
+    async fn cancel_turn(&self, input: CancelTurnInput) -> Result<CancelTurnResult>;
 
     async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult>;
 
@@ -230,6 +232,10 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
 
     pub async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult> {
         self.runtime.interrupt_session(session_id).await
+    }
+
+    pub async fn cancel_turn(&self, input: CancelTurnInput) -> Result<CancelTurnResult> {
+        self.runtime.cancel_turn(input).await
     }
 
     pub async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult> {

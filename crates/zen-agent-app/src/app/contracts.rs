@@ -955,6 +955,21 @@ pub(crate) trait PromptContextSources: Send + Sync {
 
 #[async_trait]
 pub(crate) trait PromptSubmitExecutor: ModelCallStartRuntimePort + Sync {
+    fn register_foreground_turn(
+        &self,
+        session_id: &SessionId,
+        turn_id: &str,
+        task_id: &TaskId,
+    ) -> Result<crate::session::cancellation::TurnExecutionContext>;
+
+    fn abandon_foreground_turn(&self, context: &crate::session::cancellation::TurnExecutionContext);
+
+    fn persist_foreground_terminal(
+        &self,
+        context: &crate::session::cancellation::TurnExecutionContext,
+        last_sequence_no: u64,
+    ) -> Result<()>;
+
     async fn prepare_submit_session(
         &self,
         input: PreparedSubmitSessionInput,

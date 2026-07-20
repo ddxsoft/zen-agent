@@ -66,6 +66,10 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
     ) -> anyhow::Result<RegisteredToolCallAppOutcome> {
         let mut outcome = match self
             .execute_tool_runtime_call(ExecuteToolCallInput {
+                turn_context: self
+                    .turn_cancellations
+                    .context(&session.session_id.0.to_string(), &executing_task.turn_id)?
+                    .ok_or_else(|| anyhow::anyhow!("turn.context_not_found"))?,
                 session: session.clone(),
                 task: executing_task,
                 tool_call,

@@ -864,6 +864,7 @@ pub(crate) struct RuntimeArchitecture {
     skill_attachment_policy_source: SkillAttachmentPolicySource,
     workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
+    pub(crate) turn_cancellations: Arc<crate::session::cancellation::TurnCancellationRegistry>,
 }
 
 #[allow(dead_code)]
@@ -893,6 +894,9 @@ impl RuntimeArchitecture {
             skill_attachment_policy_source,
             workspace_root,
             session_tool_budget_limit,
+            turn_cancellations: Arc::new(
+                crate::session::cancellation::TurnCancellationRegistry::new(1_024),
+            ),
         }
     }
 
@@ -5130,6 +5134,10 @@ impl RuntimeArchitecture {
             .execute_tool_call(
                 self,
                 ExecuteToolCallInput {
+                    turn_context: self
+                        .turn_cancellations
+                        .context(&session.session_id.0.to_string(), &executing_task.turn_id)?
+                        .ok_or_else(|| anyhow!("turn.context_not_found"))?,
                     session: session.clone(),
                     task: executing_task,
                     tool_call: ModelToolCall {

@@ -4,8 +4,8 @@ use crate::{
     app::contracts::PromptSubmitExecutor,
     session::{
         api::{
-            InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptInput,
-            SubmitPromptResult,
+            CancelTurnInput, CancelTurnResult, InterruptSessionResult, ResumeSessionResult,
+            StartSessionInput, SubmitPromptInput, SubmitPromptResult,
         },
         service::SessionAppRuntimeBoundary,
         snapshot::{
@@ -76,6 +76,27 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         session_id: String,
     ) -> anyhow::Result<InterruptSessionResult> {
         RuntimeArchitecture::interrupt_session(self, session_id).await
+    }
+
+    async fn cancel_turn(&self, input: CancelTurnInput) -> anyhow::Result<CancelTurnResult> {
+        use crate::session::cancellation::{CancelRegistration, TURN_CANCELLATION_DEADLINE};
+        match self.turn_cancellations.request_cancel(input)? {
+            CancelRegistration::Immediate(result) => Ok(result),
+            CancelRegistration::Accepted { context, .. }
+            | CancelRegistration::DuplicateAccepted { context, .. } => {
+                match tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent())
+                    .await
+                {
+                    Ok(()) => Err(anyhow::anyhow!("session.cancel_turn.finalizer_unavailable")),
+                    Err(_) => {
+                        self.turn_cancellations.quarantine(&context);
+                        Err(anyhow::anyhow!(
+                            "turn.cancellation.quiescence_deadline_exceeded"
+                        ))
+                    }
+                }
+            }
+        }
     }
 
     async fn resume_session(&self, session_id: String) -> anyhow::Result<ResumeSessionResult> {
