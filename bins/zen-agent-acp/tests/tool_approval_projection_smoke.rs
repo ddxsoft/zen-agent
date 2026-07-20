@@ -168,6 +168,13 @@ impl ZenTurnPort for ScenarioPorts {
             request_id: input.request_id,
         })
     }
+
+    async fn cancel_turn(
+        &self,
+        _: zen_agent_acp::cancel::CancelTurnInput,
+    ) -> Result<zen_agent_client::CancelTurnSnapshot, BridgeError> {
+        unreachable!("tool approval fixture does not cancel")
+    }
 }
 
 #[derive(Default)]

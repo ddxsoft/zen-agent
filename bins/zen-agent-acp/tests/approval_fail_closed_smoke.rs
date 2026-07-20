@@ -166,6 +166,13 @@ impl ZenTurnPort for ApprovalPorts {
                 reply
             })
     }
+
+    async fn cancel_turn(
+        &self,
+        _: zen_agent_acp::cancel::CancelTurnInput,
+    ) -> Result<zen_agent_client::CancelTurnSnapshot, BridgeError> {
+        unreachable!("approval fixture does not cancel")
+    }
 }
 
 struct NoopUpdates;

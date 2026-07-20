@@ -85,6 +85,13 @@ impl ZenTurnPort for RecordingTurns {
         *self.approval_reply.lock().unwrap() = Some(reply.clone());
         Ok(reply)
     }
+
+    async fn cancel_turn(
+        &self,
+        input: zen_agent_acp::cancel::CancelTurnInput,
+    ) -> Result<zen_agent_client::CancelTurnSnapshot, BridgeError> {
+        self.inner.cancel_turn(input).await
+    }
 }
 
 struct RealPermissionFixture {

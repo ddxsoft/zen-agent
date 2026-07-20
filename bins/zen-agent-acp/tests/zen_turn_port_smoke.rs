@@ -1,4 +1,5 @@
 use zen_agent_acp::{
+    cancel::{CancelIdentity, CancelTurnInput, ACP_CANCEL_REASON},
     error::BridgeErrorKind,
     zen_client::{ApprovalDecisionInput, ZenGrpcTurnClient, ZenTurnPort},
 };
@@ -48,6 +49,25 @@ async fn correlated_approval_maps_unreachable_without_leaking_inputs() {
             request_id: "secret-request".into(),
             decision: "approve".into(),
             note: "acp_allow_once".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), BridgeErrorKind::ServiceUnavailable);
+    assert_eq!(error.to_string(), "zen.service.unavailable");
+    assert!(!error.to_string().contains("secret"));
+}
+
+#[tokio::test]
+async fn cancel_maps_unreachable_without_leaking_inputs() {
+    let client = ZenGrpcTurnClient::new("http://127.0.0.1:1");
+    let error = client
+        .cancel_turn(CancelTurnInput {
+            identity: CancelIdentity::new(
+                "secret-acp-session",
+                "secret-zen-session",
+                "secret-turn",
+            ),
+            reason: ACP_CANCEL_REASON.into(),
         })
         .await
         .unwrap_err();

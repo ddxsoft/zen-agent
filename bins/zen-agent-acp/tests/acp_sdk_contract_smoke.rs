@@ -83,6 +83,19 @@ fn official_v1_permission_request_and_response_shapes_are_locked() {
 }
 
 #[test]
+fn official_v1_cancel_is_a_typed_notification_and_cancelled_is_a_stop_reason() {
+    use agent_client_protocol::schema::v1::{CancelNotification, SessionId, StopReason};
+
+    let notification = CancelNotification::new(SessionId::new("acp-1"));
+    let wire = serde_json::to_value(notification).unwrap();
+    assert_eq!(wire["sessionId"], "acp-1");
+    assert_eq!(
+        serde_json::to_value(StopReason::Cancelled).unwrap(),
+        "cancelled"
+    );
+}
+
+#[test]
 fn official_request_ids_preserve_numeric_and_string_wire_types() {
     assert_eq!(serde_json::to_value(RequestId::Number(7)).unwrap(), 7);
     assert_eq!(

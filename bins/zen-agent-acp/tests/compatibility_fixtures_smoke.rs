@@ -170,6 +170,13 @@ impl ZenTurnPort for CompatPorts {
     ) -> Result<ApprovalResponseSnapshot, BridgeError> {
         unreachable!("compatibility fixture does not request approval")
     }
+
+    async fn cancel_turn(
+        &self,
+        _: zen_agent_acp::cancel::CancelTurnInput,
+    ) -> Result<zen_agent_client::CancelTurnSnapshot, BridgeError> {
+        unreachable!("compatibility fixture does not cancel")
+    }
 }
 
 async fn send_raw(writer: &mut DuplexStream, line: &str) {

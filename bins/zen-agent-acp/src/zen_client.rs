@@ -2,11 +2,15 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 use zen_agent_client::{
-    ApprovalResponseSnapshot, ChatEventLoopConfig, ChatEventWatcher, ChatSessionDriver,
-    ClientError, RuntimeEventSnapshot, SessionSnapshot, SubmitPromptSnapshot,
+    ApprovalResponseSnapshot, CancelTurnRequestSnapshot, CancelTurnSnapshot, ChatEventLoopConfig,
+    ChatEventWatcher, ChatSessionDriver, ClientError, RuntimeEventSnapshot, SessionSnapshot,
+    SubmitPromptSnapshot,
 };
 
-use crate::error::{BridgeError, BridgeErrorKind};
+use crate::{
+    cancel::CancelTurnInput,
+    error::{BridgeError, BridgeErrorKind},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedResourcePath {
@@ -62,6 +66,8 @@ pub trait ZenTurnPort: Send + Sync {
         &self,
         input: ApprovalDecisionInput,
     ) -> Result<ApprovalResponseSnapshot, BridgeError>;
+
+    async fn cancel_turn(&self, input: CancelTurnInput) -> Result<CancelTurnSnapshot, BridgeError>;
 }
 
 #[derive(Debug, Clone)]
@@ -157,6 +163,20 @@ impl ZenTurnPort for ZenGrpcTurnClient {
         )
         .await
         .map_err(map_turn_client_error)
+    }
+
+    async fn cancel_turn(&self, input: CancelTurnInput) -> Result<CancelTurnSnapshot, BridgeError> {
+        zen_agent_client::cancel_turn(
+            self.endpoint.clone(),
+            CancelTurnRequestSnapshot {
+                session_id: input.identity.zen_session_id,
+                turn_id: input.identity.turn_id,
+                reason: input.reason,
+                request_id: input.identity.cancel_request_id,
+            },
+        )
+        .await
+        .map_err(map_cancel_client_error)
     }
 }
 
@@ -265,6 +285,37 @@ fn map_turn_client_error(error: ClientError) -> BridgeError {
         }
         ClientError::RpcFailed { .. } | ClientError::InvalidResponse { .. } => {
             BridgeError::new(BridgeErrorKind::Internal, "zen.turn.failed")
+        }
+    }
+}
+
+fn map_cancel_client_error(error: ClientError) -> BridgeError {
+    match error {
+        ClientError::Unreachable { .. }
+        | ClientError::InvalidEndpoint { .. }
+        | ClientError::Timeout { .. } => BridgeError::new(
+            BridgeErrorKind::ServiceUnavailable,
+            "zen.service.unavailable",
+        ),
+        ClientError::RpcFailed { code, .. }
+            if code.to_ascii_lowercase().contains("unavailable")
+                || code.to_ascii_lowercase().contains("deadline exceeded") =>
+        {
+            BridgeError::new(
+                BridgeErrorKind::ServiceUnavailable,
+                "zen.service.unavailable",
+            )
+        }
+        ClientError::RpcFailed { code, .. }
+            if code.to_ascii_lowercase().contains("invalid argument") =>
+        {
+            BridgeError::new(BridgeErrorKind::InvalidParams, "zen.turn.invalid")
+        }
+        ClientError::RpcFailed { code, .. } if code.to_ascii_lowercase().contains("not found") => {
+            BridgeError::new(BridgeErrorKind::SessionNotFound, "zen.session.not_found")
+        }
+        ClientError::RpcFailed { .. } | ClientError::InvalidResponse { .. } => {
+            BridgeError::new(BridgeErrorKind::Internal, "zen.turn.cancel_failed")
         }
     }
 }

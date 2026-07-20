@@ -146,6 +146,13 @@ impl ZenTurnPort for BlockingSubmit {
     ) -> Result<ApprovalResponseSnapshot, BridgeError> {
         unreachable!()
     }
+
+    async fn cancel_turn(
+        &self,
+        _: zen_agent_acp::cancel::CancelTurnInput,
+    ) -> Result<zen_agent_client::CancelTurnSnapshot, BridgeError> {
+        unreachable!("cancel scaffold does not call the service yet")
+    }
 }
 
 struct Updates;

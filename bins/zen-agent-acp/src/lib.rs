@@ -1,5 +1,6 @@
 //! ACP stdio bridge for Zen Agent.
 pub mod approval_projection;
+pub mod cancel;
 pub mod config;
 pub mod connection;
 pub mod error;

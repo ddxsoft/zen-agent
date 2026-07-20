@@ -501,6 +501,13 @@ impl ZenTurnPort for InteractivePorts {
             },
         })
     }
+
+    async fn cancel_turn(
+        &self,
+        _: zen_agent_acp::cancel::CancelTurnInput,
+    ) -> Result<zen_agent_client::CancelTurnSnapshot, BridgeError> {
+        unreachable!("permission fixture does not cancel")
+    }
 }
 
 struct InteractiveUpdates {
