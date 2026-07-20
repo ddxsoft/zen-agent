@@ -181,5 +181,44 @@
       "tools are auto-allowed",
       "session/load supported"
     ]
+  },
+  "registryReadiness": {
+    "path": "docs/operations/2026-07-20-zen-agent-v0.15-acp-registry-readiness.md",
+    "requiredHeadings": [
+      "# Zen Agent ACP Registry Readiness",
+      "## Decision",
+      "## Current Registry requirements",
+      "## Gap checklist",
+      "## What this milestone does not publish",
+      "## Revalidation trigger"
+    ],
+    "requirements": [
+      "https://github.com/agentclientprotocol/registry",
+      "https://raw.githubusercontent.com/agentclientprotocol/registry/main/CONTRIBUTING.md",
+      "authMethods",
+      "Agent Auth",
+      "Terminal Auth",
+      "agent.json",
+      "icon.svg",
+      "binary",
+      "npx",
+      "uvx"
+    ],
+    "gapRows": [
+      "| Stable id/name/version/description/repository/license | Missing/Deferred |",
+      "| 16x16 monochrome currentColor icon | Missing/Deferred |",
+      "| Downloadable version-matched binary, npx, or uvx distribution | Missing/Deferred |",
+      "| Required platform and URL validation | Missing/Deferred |",
+      "| initialize authMethods with Agent Auth or Terminal Auth | Missing/Deferred |",
+      "| Official schema/validator CI | Not run/Deferred |",
+      "| Registry PR and merge | Not attempted/Deferred |"
+    ],
+    "forbiddenClaims": [
+      "Registry published",
+      "Registry ready",
+      "Registry submission complete",
+      "authMethods implemented",
+      "distribution available"
+    ]
   }
 }

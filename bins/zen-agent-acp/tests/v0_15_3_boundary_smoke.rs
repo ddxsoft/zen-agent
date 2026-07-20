@@ -343,3 +343,24 @@ fn m3_operator_guide_keeps_diagnostics_safe_and_client_status_honest() {
         );
     }
 }
+
+#[test]
+fn m3_registry_readiness_is_a_gap_checklist_not_a_manifest() {
+    let contract = contract();
+    let readiness = &contract["registryReadiness"];
+    let document = read_workspace(readiness["path"].as_str().expect("readiness path"));
+
+    for section in ["requiredHeadings", "requirements", "gapRows"] {
+        for value in readiness[section].as_array().expect("readiness strings") {
+            let marker = value.as_str().expect("readiness marker");
+            assert!(
+                document.contains(marker),
+                "missing readiness marker: {marker}"
+            );
+        }
+    }
+    for value in readiness["forbiddenClaims"].as_array().expect("readiness claims") {
+        let claim = value.as_str().expect("forbidden readiness claim");
+        assert!(!document.contains(claim), "false Registry claim: {claim}");
+    }
+}
