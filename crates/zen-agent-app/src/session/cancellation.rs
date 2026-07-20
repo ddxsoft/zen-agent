@@ -171,6 +171,12 @@ impl TurnExecutionContext {
     pub(crate) fn has_terminal_winner(&self) -> bool {
         self.entry.terminal_winner.load(Ordering::Acquire) != 0
     }
+    pub(crate) fn persist_terminal(&self, sequence: u64) -> Result<()> {
+        self.registry.persist_terminal(self, sequence)
+    }
+    pub(crate) fn quarantine(&self) {
+        self.registry.quarantine(self);
+    }
     pub(crate) fn is_quiescent(&self) -> bool {
         self.entry.active_phases.load(Ordering::Acquire) == 0
     }

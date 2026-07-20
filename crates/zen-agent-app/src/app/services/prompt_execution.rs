@@ -13,8 +13,7 @@ use crate::app::core_types::{
     PreparedSubmitPromptContextInput, PreparedSubmitSessionInput, PreparedSubmitSkillContextInput,
     PreparedSubmitUserPromptInput, PreparedTaskSubmitBranch, PromptExecutionMode,
     RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
-    TaskTransitionInput, ToolCallExecutionOutcome, ToolCallFailureOutcome,
-    ToolTaskTransitionIntent,
+    TaskTransitionInput, ToolCallExecutionOutcome, ToolTaskTransitionIntent,
 };
 use crate::session::workflow::prompt_execution::PromptExecutionWorkflow;
 use crate::task::workflow::{
@@ -562,10 +561,15 @@ impl PromptExecutionEngine {
         executor: &dyn PromptSubmitExecutor,
         input: ExecuteToolCallInput,
     ) -> Result<RegisteredToolCallAppOutcome> {
+        let turn_context = input.turn_context.clone();
+        let fallback_task = input.task.clone();
         let mut outcome = match executor.execute_tool_call(input).await? {
             ToolCallExecutionOutcome::Completed(outcome) => outcome,
             ToolCallExecutionOutcome::Failed(failure) => {
-                return self.apply_tool_failure(executor, failure).await
+                executor
+                    .apply_foreground_tool_failure(failure, turn_context, fallback_task)
+                    .await?;
+                unreachable!("foreground tool failure always returns an error")
             }
         };
         if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {
@@ -580,10 +584,15 @@ impl PromptExecutionEngine {
         executor: &dyn PromptSubmitExecutor,
         input: ApprovedToolContinuationInput,
     ) -> Result<RegisteredToolExecutionOutcome> {
+        let turn_context = input.turn_context.clone();
+        let fallback_task = input.task.clone();
         let mut outcome = match executor.execute_approved_tool_call(input).await? {
             RegisteredToolExecutionResult::Executed(outcome) => outcome,
             RegisteredToolExecutionResult::Failed(failure) => {
-                return self.apply_tool_failure(executor, failure).await;
+                executor
+                    .apply_foreground_tool_failure(failure, turn_context, fallback_task)
+                    .await?;
+                unreachable!("foreground tool failure always returns an error")
             }
         };
         self.apply_pending_tool_transitions(executor, &mut outcome)
@@ -624,17 +633,6 @@ impl PromptExecutionEngine {
             outcome.task = task;
         }
         Ok(())
-    }
-
-    async fn apply_tool_failure<T>(
-        &self,
-        executor: &dyn PromptSubmitExecutor,
-        failure: ToolCallFailureOutcome,
-    ) -> Result<T> {
-        for intent in failure.pending_task_transitions {
-            self.apply_tool_transition_intent(executor, intent).await?;
-        }
-        Err(anyhow!(failure.message))
     }
 
     async fn apply_tool_transition_intent(

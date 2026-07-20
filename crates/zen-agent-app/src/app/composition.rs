@@ -578,6 +578,7 @@ impl RuntimeServices {
             tasks: handles.tasks.clone(),
             task_events: handles.task_events.clone(),
             approvals: handles.approvals.clone(),
+            tool_calls: handles.tool_calls.clone(),
             background_jobs: handles.background_jobs.clone(),
             journal: session.clone(),
             memories: handles.memories.clone(),
@@ -3576,7 +3577,18 @@ impl RuntimeArchitecture {
         &self,
         input: crate::app::core_types::ApprovalResponseResolutionInput,
     ) -> anyhow::Result<crate::app::core_types::ApprovalResponseResolution> {
-        self.services.task.resolve_approval_response(input).await
+        let (session_id, turn_id) = self
+            .services
+            .task
+            .approval_turn_binding(&input.approval_request_id)
+            .await?;
+        let turn_context = self
+            .turn_cancellations
+            .context(&session_id.0.to_string(), &turn_id)?;
+        self.services
+            .task
+            .resolve_approval_response(input, turn_context)
+            .await
     }
 
     pub(crate) async fn complete_resolved_approval_without_tool_continuation(
@@ -3930,6 +3942,43 @@ impl RuntimeArchitecture {
         .await
     }
 
+    async fn persist_failed_turn_terminal_event(
+        &self,
+        turn_context: &crate::session::cancellation::TurnExecutionContext,
+        previous_state: &str,
+        failed_task: &TaskRecord,
+        reason: &str,
+    ) -> anyhow::Result<()> {
+        let mut next_sequence_no = self
+            .services
+            .session
+            .list(&failed_task.session_id)
+            .await?
+            .into_iter()
+            .map(|event| event.sequence_no)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let event = match self
+            .append_task_state_changed_event(
+                &failed_task.session_id,
+                &mut next_sequence_no,
+                &failed_task.task_id,
+                previous_state,
+                failed_task.lifecycle_state.as_str(),
+                reason,
+            )
+            .await
+        {
+            Ok(event) => event,
+            Err(error) => {
+                turn_context.quarantine();
+                return Err(error);
+            }
+        };
+        turn_context.persist_terminal(event.sequence_no as u64)
+    }
+
     async fn transition_task_record_with_runtime_effects(
         &self,
         task: TaskRecord,
@@ -4016,14 +4065,64 @@ impl RuntimeArchitecture {
         Ok(())
     }
 
-    async fn apply_model_tool_failure<T>(
+    async fn apply_foreground_tool_failure_with_terminal(
         &self,
         failure: crate::app::core_types::ToolCallFailureOutcome,
-    ) -> anyhow::Result<T> {
-        for intent in failure.pending_task_transitions {
-            self.apply_model_tool_transition_intent(intent).await?;
+        turn_context: crate::session::cancellation::TurnExecutionContext,
+        fallback_task: TaskRecord,
+    ) -> anyhow::Result<()> {
+        if !turn_context
+            .try_claim_terminal(crate::session::cancellation::TurnTerminalOutcome::Failed)
+        {
+            return Err(anyhow!("turn.terminal_lost"));
         }
-        Err(anyhow!(failure.message))
+        let message = failure.message;
+        let previous_state = fallback_task.lifecycle_state.as_str().to_owned();
+        let result: anyhow::Result<()> = async {
+            let mut failed_task = None;
+            let mut terminal_sequence = None;
+            for intent in failure.pending_task_transitions {
+                if let crate::app::core_types::ToolTaskTransitionIntent::MarkToolFailed {
+                    next_sequence_no,
+                    ..
+                } = &intent
+                {
+                    terminal_sequence = Some(*next_sequence_no as u64);
+                }
+                failed_task = Some(self.apply_model_tool_transition_intent(intent).await?);
+            }
+            let failed_task = match failed_task {
+                Some(task) if task.lifecycle_state == TaskLifecycleState::Failed => task,
+                _ => {
+                    let mut task_events = Vec::new();
+                    self.transition_task_record_with_runtime_effects(
+                        fallback_task,
+                        TaskLifecycleState::Failed,
+                        &message,
+                        &mut task_events,
+                    )
+                    .await?
+                }
+            };
+            match terminal_sequence {
+                Some(sequence) => turn_context.persist_terminal(sequence),
+                None => {
+                    self.persist_failed_turn_terminal_event(
+                        &turn_context,
+                        &previous_state,
+                        &failed_task,
+                        &message,
+                    )
+                    .await
+                }
+            }
+        }
+        .await;
+        if let Err(error) = result {
+            turn_context.quarantine();
+            return Err(error);
+        }
+        Err(anyhow!(message))
     }
 
     pub(crate) async fn compact_tool_output_for_replay(

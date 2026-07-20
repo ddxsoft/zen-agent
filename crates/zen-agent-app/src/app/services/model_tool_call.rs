@@ -17,6 +17,7 @@ pub(crate) enum LegacyModelToolCallsOutcome {
 }
 
 pub(crate) struct ModelToolCallsOutcomeInput {
+    pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub prompt_mode: PromptExecutionMode,
@@ -42,10 +43,11 @@ pub(crate) struct ModelToolCallOutcomeOrchestrator;
 pub(crate) trait ModelToolCallRuntimePort: Sync {
     async fn fail_model_tool_calls_task(
         &self,
+        turn_context: &crate::session::cancellation::TurnExecutionContext,
         executing_task: TaskRecord,
         reason: &'static str,
         task_events: &mut Vec<TaskEventRecord>,
-    );
+    ) -> Result<()>;
 
     async fn record_model_tool_calls_completed(
         &self,
@@ -79,6 +81,7 @@ impl ModelToolCallOutcomeService {
         R: ModelToolCallRuntimePort + ?Sized,
     {
         let ModelToolCallsOutcomeInput {
+            turn_context,
             session,
             executing_task,
             prompt_mode,
@@ -88,6 +91,7 @@ impl ModelToolCallOutcomeService {
         Self::fail_fast_model_tool_calls_outcome(
             runtime,
             &session,
+            &turn_context,
             &executing_task,
             task_events,
             next_sequence_no,
@@ -167,6 +171,7 @@ impl ModelToolCallOutcomeService {
     async fn fail_fast_model_tool_calls_outcome<R>(
         runtime: &R,
         session: &SessionRecord,
+        turn_context: &crate::session::cancellation::TurnExecutionContext,
         executing_task: &TaskRecord,
         task_events: &mut Vec<TaskEventRecord>,
         next_sequence_no: &mut i64,
@@ -182,9 +187,20 @@ impl ModelToolCallOutcomeService {
         ) {
             ModelToolCallsFailFastDecision::Ready => {}
             ModelToolCallsFailFastDecision::FailTask { reason } => {
+                if !turn_context
+                    .try_claim_terminal(crate::session::cancellation::TurnTerminalOutcome::Failed)
+                {
+                    return Err(anyhow!("turn.terminal_lost"));
+                }
                 runtime
-                    .fail_model_tool_calls_task(executing_task.clone(), reason, task_events)
-                    .await;
+                    .fail_model_tool_calls_task(
+                        turn_context,
+                        executing_task.clone(),
+                        reason,
+                        task_events,
+                    )
+                    .await
+                    .inspect_err(|_| turn_context.quarantine())?;
                 return Err(anyhow!(reason));
             }
         }

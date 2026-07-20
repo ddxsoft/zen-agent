@@ -723,6 +723,16 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             .persist_terminal(context, last_sequence_no)
     }
 
+    async fn apply_foreground_tool_failure(
+        &self,
+        failure: crate::app::core_types::ToolCallFailureOutcome,
+        turn_context: crate::session::cancellation::TurnExecutionContext,
+        fallback_task: TaskRecord,
+    ) -> anyhow::Result<()> {
+        self.apply_foreground_tool_failure_with_terminal(failure, turn_context, fallback_task)
+            .await
+    }
+
     async fn prepare_submit_session(
         &self,
         input: PreparedSubmitSessionInput,
@@ -1281,6 +1291,17 @@ impl ModelLoopControlRuntimePort for RuntimeArchitecture {
             task_events,
         )
         .await
+    }
+
+    async fn persist_failed_turn_terminal(
+        &self,
+        turn_context: &crate::session::cancellation::TurnExecutionContext,
+        previous_state: &str,
+        failed_task: &TaskRecord,
+        reason: &str,
+    ) -> anyhow::Result<()> {
+        self.persist_failed_turn_terminal_event(turn_context, previous_state, failed_task, reason)
+            .await
     }
 }
 

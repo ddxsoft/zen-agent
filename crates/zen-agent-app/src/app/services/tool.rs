@@ -673,6 +673,10 @@ impl ToolService {
         sequence_start: i64,
         mcp_mutation_audit: Option<McpMutationExecutionAuditContext>,
     ) -> Result<RegisteredToolExecutionResult> {
+        let _tool_phase = match &turn_context {
+            Some(context) => Some(context.enter_phase(TurnPhase::Tool)?),
+            None => None,
+        };
         let mut next_sequence_no = sequence_start;
         let mut pending_task_transitions = Vec::new();
         let consumed_before = self
@@ -1770,7 +1774,7 @@ impl ToolRuntime for ToolService {
             })
             .transpose()?;
         self.execute_allowed_tool_request(
-            None,
+            Some(input.turn_context),
             input.session,
             input.task,
             ParsedToolPrompt {

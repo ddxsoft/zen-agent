@@ -22,14 +22,14 @@ use zen_agent_domain::{
     RuntimeEventRecord, SchedulerFailureClass, SchedulerMutationOutcome, SchedulerRetryDisposition,
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
     TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
-    ToolCallRequestedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
+    ToolCallLifecycleState, ToolCallRequestedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, ApprovalResolutionAttempt, BackgroundJobClaimRequest,
     BackgroundJobCompletionRequest, BackgroundJobFailureRequest, BackgroundJobLeaseRenewRequest,
     BackgroundJobRecoveryRequest, BackgroundJobStorePort, ClaimedBackgroundJob,
     LearningIntentStorePort, MemoryDepositionStorePort, MemoryStorePort, TaskEventStorePort,
-    TaskStorePort,
+    TaskStorePort, ToolCallStorePort,
 };
 
 use crate::{
@@ -88,6 +88,7 @@ pub(crate) struct TaskServiceDeps {
     pub tasks: Arc<dyn TaskStorePort>,
     pub task_events: Arc<dyn TaskEventStorePort>,
     pub approvals: Arc<dyn ApprovalRequestStorePort>,
+    pub tool_calls: Arc<dyn ToolCallStorePort>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
     pub journal: Arc<dyn RuntimeEventJournal>,
     pub memories: Arc<dyn MemoryStorePort>,
@@ -96,6 +97,13 @@ pub(crate) struct TaskServiceDeps {
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub workspace_root: std::path::PathBuf,
     pub local_approval_profile_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TurnCancellationTaskOutcome {
+    pub task: TaskRecord,
+    pub last_tool_call_id: Option<String>,
+    pub next_sequence_no: i64,
 }
 
 fn validate_approval_expiry_limit(limit: usize) -> Result<()> {
@@ -138,6 +146,26 @@ pub(crate) struct TaskService {
 }
 
 impl TaskService {
+    pub(crate) async fn approval_turn_binding(
+        &self,
+        approval_request_id: &str,
+    ) -> Result<(zen_agent_domain::SessionId, String)> {
+        let approval_request_id = ApprovalRequestId(Uuid::parse_str(approval_request_id)?);
+        let approval = self
+            .deps
+            .approvals
+            .get_approval_request(&approval_request_id)
+            .await?
+            .ok_or_else(|| anyhow!("approval request not found"))?;
+        let task = self
+            .deps
+            .tasks
+            .get_task(&approval.task_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found for approval request"))?;
+        Ok((task.session_id, task.turn_id))
+    }
+
     pub(crate) fn new(deps: TaskServiceDeps) -> Self {
         Self {
             deps,
@@ -298,6 +326,7 @@ impl TaskService {
     pub(crate) async fn resolve_approval_response(
         &self,
         input: ApprovalResponseResolutionInput,
+        turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
     ) -> Result<ApprovalResponseResolution> {
         let approval_request_id = ApprovalRequestId(Uuid::parse_str(&input.approval_request_id)?);
         let Some(approval) = self
@@ -315,6 +344,27 @@ impl TaskService {
             .await?
             .ok_or_else(|| anyhow!("task not found for approval request"))?;
         validate_approval_correlation(&input, &approval, &task)?;
+        if input.decision.eq_ignore_ascii_case("approve")
+            && turn_context
+                .as_ref()
+                .is_some_and(|context| context.has_terminal_winner())
+        {
+            return Err(anyhow!("turn.terminal_lost"));
+        }
+        let _approval_phase = if approval.approval_state == ApprovalRequestState::Pending {
+            let turn_context = turn_context
+                .as_ref()
+                .ok_or_else(|| anyhow!("turn.terminal_lost"))?;
+            if input.decision.eq_ignore_ascii_case("approve") {
+                if turn_context.has_terminal_winner() {
+                    return Err(anyhow!("turn.terminal_lost"));
+                }
+                turn_context.checkpoint()?;
+            }
+            Some(turn_context.enter_phase(crate::session::cancellation::TurnPhase::Approval)?)
+        } else {
+            None
+        };
         let session_id = approval.session_id.clone();
         let mut next_sequence_no = self.deps.journal.list(&session_id).await?.len() as i64 + 1;
         if approval.approval_state != ApprovalRequestState::Pending {
@@ -354,6 +404,7 @@ impl TaskService {
                     }
                 }
                 return Ok(ApprovalResponseResolution {
+                    turn_context,
                     approval_request_id: approval.approval_request_id.0.to_string(),
                     tool_call_id: approval.tool_call_id,
                     request_id: input.request_id.clone().unwrap_or_default(),
@@ -375,6 +426,7 @@ impl TaskService {
                     task,
                     next_sequence_no,
                     input.request_id.clone().unwrap_or_default(),
+                    turn_context,
                 );
             }
             return Err(anyhow!("approval.request.conflict"));
@@ -443,6 +495,7 @@ impl TaskService {
             });
 
         Ok(ApprovalResponseResolution {
+            turn_context,
             approval_request_id: approval.approval_request_id.0.to_string(),
             tool_call_id: approval.tool_call_id,
             request_id: input.request_id.unwrap_or_default(),
@@ -463,6 +516,7 @@ impl TaskService {
         task: TaskRecord,
         next_sequence_no: i64,
         request_id: String,
+        turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
     ) -> Result<ApprovalResponseResolution> {
         let policy_tool_action = parse_policy_tool_approval_action(&approval.requested_action)?
             .map(|action| ApprovalPolicyToolAction {
@@ -475,6 +529,7 @@ impl TaskService {
                 mcp_approval_binding_digest: action.mcp_approval_binding_digest,
             });
         Ok(ApprovalResponseResolution {
+            turn_context,
             approval_request_id: approval.approval_request_id.0.to_string(),
             tool_call_id: approval.tool_call_id,
             request_id,
@@ -623,8 +678,13 @@ impl TaskService {
             )
             .await?;
         }
-        let resolution =
-            self.approval_resolution_from_record(approval, task, next_sequence_no, String::new())?;
+        let resolution = self.approval_resolution_from_record(
+            approval,
+            task,
+            next_sequence_no,
+            String::new(),
+            None,
+        )?;
         self.complete_approval_denied(resolution).await?;
         Ok(true)
     }
@@ -745,6 +805,35 @@ impl TaskService {
         ) {
             return Ok(resolution.task);
         }
+        let turn_context = resolution.turn_context.clone();
+        if let Some(context) = &turn_context {
+            if !context
+                .try_claim_terminal(crate::session::cancellation::TurnTerminalOutcome::Refused)
+            {
+                return Err(anyhow!("turn.terminal_lost"));
+            }
+        }
+        let result = self.complete_claimed_approval_denied(resolution).await;
+        match result {
+            Ok((task, last_sequence)) => {
+                if let Some(context) = turn_context {
+                    context.persist_terminal(last_sequence)?;
+                }
+                Ok(task)
+            }
+            Err(error) => {
+                if let Some(context) = turn_context {
+                    context.quarantine();
+                }
+                Err(error)
+            }
+        }
+    }
+
+    async fn complete_claimed_approval_denied(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<(TaskRecord, u64)> {
         let mut next_sequence_no = resolution.next_sequence_no;
         if let Some(action) = resolution.policy_tool_action {
             let output_json = tool_runtime_contract_output_json(
@@ -789,14 +878,16 @@ impl TaskService {
                 })?,
             )
             .await?;
-        self.transition_record_and_runtime_event(
-            &resolution.session_id,
-            resolution.task,
-            TaskLifecycleState::Canceled,
-            "approval denied",
-            &mut next_sequence_no,
-        )
-        .await
+        let task = self
+            .transition_record_and_runtime_event(
+                &resolution.session_id,
+                resolution.task,
+                TaskLifecycleState::Canceled,
+                "approval denied",
+                &mut next_sequence_no,
+            )
+            .await?;
+        Ok((task, (next_sequence_no - 1) as u64))
     }
 
     pub(crate) async fn get_background_job(
@@ -1190,6 +1281,118 @@ impl TaskService {
             )
             .await?;
         self.build_runtime_snapshot(canceled).await
+    }
+
+    pub(crate) async fn converge_turn_for_cancellation(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        turn_id: &str,
+        reason: &str,
+    ) -> Result<TurnCancellationTaskOutcome> {
+        let task = self
+            .deps
+            .tasks
+            .get_task_for_turn(session_id, turn_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found for turn cancellation"))?;
+        let mut next_sequence_no = self
+            .deps
+            .journal
+            .list(session_id)
+            .await?
+            .into_iter()
+            .map(|event| event.sequence_no)
+            .max()
+            .unwrap_or(0)
+            + 1;
+
+        if task.lifecycle_state == TaskLifecycleState::WaitingApproval {
+            if let Some(approval) = self
+                .deps
+                .approvals
+                .get_latest_approval_for_task(&task.task_id)
+                .await?
+            {
+                if approval.approval_state == ApprovalRequestState::Pending {
+                    let now = OffsetDateTime::now_utc();
+                    if let ApprovalResolutionAttempt::Resolved(approval) = self
+                        .deps
+                        .approvals
+                        .resolve_pending_approval(
+                            &approval.approval_request_id,
+                            ApprovalRequestState::Denied,
+                            reason,
+                            now,
+                        )
+                        .await?
+                    {
+                        self.append_approval_resolved_event(
+                            &approval,
+                            &task,
+                            &mut next_sequence_no,
+                            reason.to_owned(),
+                        )
+                        .await?;
+                    }
+                }
+            }
+        }
+
+        let mut last_tool_call_id = None;
+        for mut tool_call in self
+            .deps
+            .tool_calls
+            .list_task_tool_calls(&task.task_id)
+            .await?
+        {
+            last_tool_call_id = Some(tool_call.tool_call_id.0.to_string());
+            if !matches!(
+                tool_call.lifecycle_state,
+                ToolCallLifecycleState::Requested | ToolCallLifecycleState::Running
+            ) {
+                continue;
+            }
+            tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
+            tool_call.output_json =
+                Some(json!({"outcome": "FAILED", "reason": reason, "cancelled": true}).to_string());
+            tool_call.updated_at = OffsetDateTime::now_utc();
+            let failed = self.deps.tool_calls.update_tool_call(tool_call).await?;
+            self.deps
+                .journal
+                .append(
+                    session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::ToolCallFailed,
+                    serde_json::to_string(&ToolCallCompletedPayload {
+                        tool_call_id: failed.tool_call_id.0.to_string(),
+                        task_id: task.task_id.0.to_string(),
+                        turn_id: task.turn_id.clone(),
+                        tool_name: failed.tool_name,
+                        outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
+                        output_json: failed.output_json.unwrap_or_default(),
+                        output_projection_json: None,
+                    })?,
+                )
+                .await?;
+        }
+
+        let task = if task.lifecycle_state == TaskLifecycleState::Canceled {
+            task
+        } else {
+            self.transition_record_and_runtime_event(
+                session_id,
+                task,
+                TaskLifecycleState::Canceled,
+                reason,
+                &mut next_sequence_no,
+            )
+            .await?
+        };
+        Ok(TurnCancellationTaskOutcome {
+            task,
+            last_tool_call_id,
+            next_sequence_no,
+        })
     }
 
     pub(crate) async fn register_background_prompt(

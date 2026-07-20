@@ -38,7 +38,7 @@ use super::core_types::{
     PreparedSubmitUserPromptInput, PromptContextSourceData, PromptContextSourceRequest,
     PromptExecutionMode, RegisteredToolExecutionResult, RuntimeTaskTransitionOutcome,
     TaskExecutionState, TaskTransitionInput, TaskTransitionRecommendation,
-    ToolCallExecutionOutcome, ToolTaskTransitionIntent,
+    ToolCallExecutionOutcome, ToolCallFailureOutcome, ToolTaskTransitionIntent,
 };
 use crate::mcp::diagnostics::McpRuntimeDiagnosticsInput;
 use crate::mcp::snapshot::McpToolInvokeOutcomeSnapshot;
@@ -968,6 +968,13 @@ pub(crate) trait PromptSubmitExecutor: ModelCallStartRuntimePort + Sync {
         &self,
         context: &crate::session::cancellation::TurnExecutionContext,
         last_sequence_no: u64,
+    ) -> Result<()>;
+
+    async fn apply_foreground_tool_failure(
+        &self,
+        failure: ToolCallFailureOutcome,
+        turn_context: crate::session::cancellation::TurnExecutionContext,
+        fallback_task: TaskRecord,
     ) -> Result<()>;
 
     async fn prepare_submit_session(

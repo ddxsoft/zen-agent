@@ -82,8 +82,31 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         use crate::session::cancellation::{CancelRegistration, TURN_CANCELLATION_DEADLINE};
         match self.turn_cancellations.request_cancel(input)? {
             CancelRegistration::Immediate(result) => Ok(result),
-            CancelRegistration::Accepted { context, .. }
-            | CancelRegistration::DuplicateAccepted { context, .. } => {
+            CancelRegistration::Accepted {
+                context, reason, ..
+            } => {
+                match tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent())
+                    .await
+                {
+                    Ok(()) => {
+                        let session_id = zen_agent_domain::SessionId(uuid::Uuid::parse_str(
+                            context.session_id(),
+                        )?);
+                        self.services
+                            .task
+                            .converge_turn_for_cancellation(&session_id, context.turn_id(), &reason)
+                            .await?;
+                        Err(anyhow::anyhow!("session.cancel_turn.finalizer_unavailable"))
+                    }
+                    Err(_) => {
+                        self.turn_cancellations.quarantine(&context);
+                        Err(anyhow::anyhow!(
+                            "turn.cancellation.quiescence_deadline_exceeded"
+                        ))
+                    }
+                }
+            }
+            CancelRegistration::DuplicateAccepted { context, .. } => {
                 match tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent())
                     .await
                 {

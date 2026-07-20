@@ -273,10 +273,18 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         &self,
         input: ApprovedToolContinuationInput,
     ) -> anyhow::Result<RegisteredToolExecutionOutcome> {
+        let turn_context = input.turn_context.clone();
+        let fallback_task = input.task.clone();
         let mut outcome = match self.execute_approved_tool_runtime_call(input).await? {
             RegisteredToolExecutionResult::Executed(outcome) => outcome,
             RegisteredToolExecutionResult::Failed(failure) => {
-                return self.apply_model_tool_failure(failure).await;
+                self.apply_foreground_tool_failure_with_terminal(
+                    failure,
+                    turn_context,
+                    fallback_task,
+                )
+                .await?;
+                unreachable!("foreground tool failure always returns an error")
             }
         };
         self.apply_pending_model_tool_transitions(&mut outcome)

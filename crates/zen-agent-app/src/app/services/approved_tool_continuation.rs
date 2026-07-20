@@ -10,6 +10,7 @@ use crate::{
         ApprovalResponseResolution, ApprovedToolContinuationInput,
         ApprovedToolContinuationPreparation, RegisteredToolExecutionOutcome,
     },
+    session::cancellation::TurnPhase,
     session::workflow::{
         replay::SessionPromptContext,
         submit_prompt::{
@@ -143,6 +144,12 @@ impl ApprovedToolContinuationService {
     where
         R: ApprovedToolContinuationRuntimePort,
     {
+        let turn_context = resolution
+            .turn_context
+            .clone()
+            .ok_or_else(|| anyhow!("turn.terminal_lost"))?;
+        turn_context.checkpoint()?;
+        let _continuation_phase = turn_context.enter_phase(TurnPhase::Continuation)?;
         let Some(action) = resolution.policy_tool_action.clone() else {
             return Err(anyhow!(
                 "approved response does not require tool continuation"
@@ -158,8 +165,10 @@ impl ApprovedToolContinuationService {
         let mut next_sequence_no = preparation.next_sequence_no;
         let session_id = resolution.session_id.clone();
         let session = runtime.load_approved_tool_session(&session_id).await?;
+        turn_context.checkpoint()?;
         let mut outcome = runtime
             .execute_approved_tool_call(ApprovedToolContinuationInput {
+                turn_context: turn_context.clone(),
                 approval_request_id: Some(resolution.approval_request_id.clone()),
                 session: session.clone(),
                 task: preparation.task,
@@ -187,6 +196,7 @@ impl ApprovedToolContinuationService {
             .await?;
 
         let task = if action.completion_mode == "model_turn_loop" {
+            turn_context.checkpoint()?;
             next_sequence_no = outcome.next_sequence_no;
             let session = runtime.load_approved_tool_session(&session_id).await?;
             let replay = ApprovedToolContinuationService::prepare_model_loop_replay(

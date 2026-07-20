@@ -172,6 +172,7 @@ impl ModelTurnLoopService {
                     match ModelToolCallOutcomeService::handle_model_tool_calls_outcome(
                         runtime,
                         ModelToolCallsOutcomeInput {
+                            turn_context: turn_context.clone(),
                             session: session.clone(),
                             executing_task,
                             prompt_mode,
@@ -195,7 +196,10 @@ impl ModelTurnLoopService {
 
         ModelLoopControlService::fail_exhausted_model_tool_loop(
             runtime,
-            ModelLoopExhaustedInput { executing_task },
+            ModelLoopExhaustedInput {
+                turn_context,
+                executing_task,
+            },
             task_events,
         )
         .await?;

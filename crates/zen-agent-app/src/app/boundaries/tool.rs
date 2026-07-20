@@ -21,18 +21,22 @@ use super::RuntimeArchitecture;
 impl ModelToolCallRuntimePort for RuntimeArchitecture {
     async fn fail_model_tool_calls_task(
         &self,
+        turn_context: &crate::session::cancellation::TurnExecutionContext,
         executing_task: TaskRecord,
         reason: &'static str,
         task_events: &mut Vec<TaskEventRecord>,
-    ) {
-        let _ = self
+    ) -> anyhow::Result<()> {
+        let previous_state = executing_task.lifecycle_state.as_str().to_owned();
+        let failed = self
             .transition_task_record_with_runtime_effects(
                 executing_task,
                 TaskLifecycleState::Failed,
                 reason,
                 task_events,
             )
-            .await;
+            .await?;
+        self.persist_failed_turn_terminal_event(turn_context, &previous_state, &failed, reason)
+            .await
     }
 
     async fn record_model_tool_calls_completed(
@@ -64,12 +68,14 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
         next_sequence_no: i64,
         approval_source: zen_agent_domain::ApprovalSource,
     ) -> anyhow::Result<RegisteredToolCallAppOutcome> {
+        let turn_context = self
+            .turn_cancellations
+            .context(&session.session_id.0.to_string(), &executing_task.turn_id)?
+            .ok_or_else(|| anyhow::anyhow!("turn.context_not_found"))?;
+        let fallback_task = executing_task.clone();
         let mut outcome = match self
             .execute_tool_runtime_call(ExecuteToolCallInput {
-                turn_context: self
-                    .turn_cancellations
-                    .context(&session.session_id.0.to_string(), &executing_task.turn_id)?
-                    .ok_or_else(|| anyhow::anyhow!("turn.context_not_found"))?,
+                turn_context: turn_context.clone(),
                 session: session.clone(),
                 task: executing_task,
                 tool_call,
@@ -81,7 +87,13 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
         {
             ToolCallExecutionOutcome::Completed(outcome) => outcome,
             ToolCallExecutionOutcome::Failed(failure) => {
-                return self.apply_model_tool_failure(failure).await;
+                self.apply_foreground_tool_failure_with_terminal(
+                    failure,
+                    turn_context,
+                    fallback_task,
+                )
+                .await?;
+                unreachable!("foreground tool failure always returns an error")
             }
         };
         if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {

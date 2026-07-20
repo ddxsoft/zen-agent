@@ -5,6 +5,7 @@ use zen_agent_domain::{TaskEventRecord, TaskRecord};
 pub(crate) const MAX_MODEL_TOOL_TURNS: usize = 4;
 
 pub(crate) struct ModelLoopExhaustedInput {
+    pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub executing_task: TaskRecord,
 }
 
@@ -16,6 +17,14 @@ pub(crate) trait ModelLoopControlRuntimePort: Sync {
         reason: &str,
         task_events: &mut Vec<TaskEventRecord>,
     ) -> Result<TaskRecord>;
+
+    async fn persist_failed_turn_terminal(
+        &self,
+        turn_context: &crate::session::cancellation::TurnExecutionContext,
+        previous_state: &str,
+        failed_task: &TaskRecord,
+        reason: &str,
+    ) -> Result<()>;
 }
 
 pub(crate) struct ModelLoopControlService;
@@ -29,23 +38,43 @@ impl ModelLoopControlService {
     where
         R: ModelLoopControlRuntimePort + ?Sized,
     {
-        let ModelLoopExhaustedInput { executing_task } = input;
+        let ModelLoopExhaustedInput {
+            turn_context,
+            executing_task,
+        } = input;
+        if !turn_context
+            .try_claim_terminal(crate::session::cancellation::TurnTerminalOutcome::Failed)
+        {
+            return Err(anyhow!("turn.terminal_lost"));
+        }
         let reason = ModelLoopControlOrchestrator::exhausted_reason();
-        Self::fail_model_loop_task(runtime, executing_task, reason, task_events).await;
+        if let Err(error) =
+            Self::fail_model_loop_task(runtime, &turn_context, executing_task, reason, task_events)
+                .await
+        {
+            turn_context.quarantine();
+            return Err(error);
+        }
         Err(ModelLoopControlOrchestrator::exhausted_error())
     }
 
     pub(crate) async fn fail_model_loop_task<R>(
         runtime: &R,
+        turn_context: &crate::session::cancellation::TurnExecutionContext,
         executing_task: TaskRecord,
         reason: &'static str,
         task_events: &mut Vec<TaskEventRecord>,
-    ) where
+    ) -> Result<()>
+    where
         R: ModelLoopControlRuntimePort + ?Sized,
     {
-        let _ = runtime
+        let previous_state = executing_task.lifecycle_state.as_str().to_owned();
+        let failed = runtime
             .transition_task_failed_with_runtime_effects(executing_task, reason, task_events)
-            .await;
+            .await?;
+        runtime
+            .persist_failed_turn_terminal(turn_context, &previous_state, &failed, reason)
+            .await
     }
 }
 

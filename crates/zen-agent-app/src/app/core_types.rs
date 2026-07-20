@@ -383,6 +383,7 @@ pub(crate) struct ExecuteToolCallInput {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovedToolContinuationInput {
+    pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub approval_request_id: Option<String>,
     pub session: SessionRecord,
     pub task: TaskRecord,
@@ -435,6 +436,7 @@ pub(crate) struct ApprovalResponseResolutionInput {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovalResponseResolution {
+    pub turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
     pub approval_request_id: String,
     pub tool_call_id: String,
     pub request_id: String,

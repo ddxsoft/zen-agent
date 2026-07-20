@@ -1168,6 +1168,14 @@ async fn failing_model_requested_tool_records_failed_completion() -> Result<()> 
     let output: serde_json::Value = serde_json::from_str(payload["output_json"].as_str().unwrap())?;
     assert_eq!(output["contract_kind"], "tool_failed");
     assert_eq!(output["not_executed"], false);
+    let follow_up = service
+        .session()
+        .submit_prompt(
+            started.session_id,
+            "continue after the failed tool turn".to_owned(),
+        )
+        .await?;
+    assert_eq!(follow_up.task_lifecycle_state, "COMPLETED");
     Ok(())
 }
 
