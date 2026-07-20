@@ -168,6 +168,9 @@ impl TurnExecutionContext {
             .compare_exchange(0, outcome.code(), Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
     }
+    pub(crate) fn has_terminal_winner(&self) -> bool {
+        self.entry.terminal_winner.load(Ordering::Acquire) != 0
+    }
     pub(crate) fn is_quiescent(&self) -> bool {
         self.entry.active_phases.load(Ordering::Acquire) == 0
     }

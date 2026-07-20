@@ -33,10 +33,11 @@ use crate::{
             },
         },
     },
-    session::api::SubmitPromptResult,
+    session::{api::SubmitPromptResult, cancellation::TurnExecutionContext},
 };
 
 pub(crate) struct ModelTurnLoopInput {
+    pub turn_context: TurnExecutionContext,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub messages: Vec<ModelMessage>,
@@ -78,6 +79,7 @@ impl ModelTurnLoopService {
         R: ModelTurnLoopRuntimePort + ?Sized,
     {
         let ModelTurnLoopInput {
+            turn_context,
             session,
             mut executing_task,
             mut messages,
@@ -88,6 +90,7 @@ impl ModelTurnLoopService {
         } = input;
 
         for turn_index in 0..MAX_MODEL_TOOL_TURNS {
+            turn_context.checkpoint()?;
             if turn_index > 0 {
                 let applied_reduction =
                     ModelLoopContextService::emit_repeated_model_loop_context_signal(
@@ -109,6 +112,7 @@ impl ModelTurnLoopService {
                     Some(ModelTurnLoopInitialCompletion::ModelCall { metadata, tools }) => {
                         Self::execute_model_completion_with_reactive_retry(
                             runtime,
+                            &turn_context,
                             &session,
                             &executing_task,
                             &messages,
@@ -122,6 +126,7 @@ impl ModelTurnLoopService {
                     None => {
                         Self::prepare_and_execute_model_completion(
                             runtime,
+                            &turn_context,
                             &session,
                             &executing_task,
                             &messages,
@@ -135,6 +140,7 @@ impl ModelTurnLoopService {
             } else {
                 Self::prepare_and_execute_model_completion(
                     runtime,
+                    &turn_context,
                     &session,
                     &executing_task,
                     &messages,
@@ -147,9 +153,11 @@ impl ModelTurnLoopService {
 
             match completion.outcome {
                 ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
+                    turn_context.checkpoint()?;
                     return ModelAssistantCompletionService::complete_final_assistant_model_turn(
                         runtime,
                         FinalAssistantCompletionInput::model_assistant(
+                            turn_context,
                             session.clone(),
                             executing_task,
                             assistant_message.content,
@@ -160,6 +168,7 @@ impl ModelTurnLoopService {
                     .await;
                 }
                 ChatCompletionOutcome::ToolCalls { tool_calls } => {
+                    turn_context.checkpoint()?;
                     match ModelToolCallOutcomeService::handle_model_tool_calls_outcome(
                         runtime,
                         ModelToolCallsOutcomeInput {
@@ -195,6 +204,7 @@ impl ModelTurnLoopService {
 
     async fn prepare_and_execute_model_completion<R>(
         runtime: &R,
+        turn_context: &TurnExecutionContext,
         session: &SessionRecord,
         executing_task: &TaskRecord,
         messages: &[ModelMessage],
@@ -218,6 +228,7 @@ impl ModelTurnLoopService {
         .await?;
         Self::execute_model_completion_with_reactive_retry(
             runtime,
+            turn_context,
             session,
             executing_task,
             messages,
@@ -231,6 +242,7 @@ impl ModelTurnLoopService {
 
     async fn execute_model_completion_with_reactive_retry<R>(
         runtime: &R,
+        turn_context: &TurnExecutionContext,
         session: &SessionRecord,
         executing_task: &TaskRecord,
         messages: &[ModelMessage],
@@ -245,6 +257,7 @@ impl ModelTurnLoopService {
         ModelCompletionRetryService::execute_model_completion_with_reactive_retry(
             runtime,
             ModelCompletionRetryInput {
+                turn_context: turn_context.clone(),
                 session: session.clone(),
                 executing_task: executing_task.clone(),
                 messages: messages.to_vec(),

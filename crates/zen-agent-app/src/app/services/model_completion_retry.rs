@@ -1,19 +1,23 @@
-use anyhow::{Error, Result};
+use anyhow::{anyhow, Error, Result};
 use async_trait::async_trait;
+use std::future::Future;
 use zen_agent_domain::{
     ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointId,
     CompactionCheckpointRecord, CompressionLayer, ModelMessage, NormalizedProviderError,
     ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId, SessionRecord,
     TaskEventRecord, TaskId, TaskRecord, ToolSpec,
 };
-use zen_agent_ports::ChatModelCapabilityMetadata;
+use zen_agent_ports::{ChatModelCapabilityMetadata, ExecutionCancellationSafety};
 
-use crate::session::workflow::{
-    compression::{
-        prepare_reactive_retry_compaction, CompactionSummarizerRequest,
-        PreparedReactiveRetryCompaction,
+use crate::session::{
+    cancellation::{TurnExecutionContext, TurnPhase},
+    workflow::{
+        compression::{
+            prepare_reactive_retry_compaction, CompactionSummarizerRequest,
+            PreparedReactiveRetryCompaction,
+        },
+        prompt_execution::PromptExecutionWorkflow,
     },
-    prompt_execution::PromptExecutionWorkflow,
 };
 
 pub(crate) struct ReactiveRetryLlmCompactionConfig {
@@ -25,6 +29,7 @@ pub(crate) struct ReactiveRetryLlmCompactionConfig {
 }
 
 pub(crate) struct ModelCompletionRetryInput {
+    pub turn_context: TurnExecutionContext,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub messages: Vec<ModelMessage>,
@@ -34,6 +39,8 @@ pub(crate) struct ModelCompletionRetryInput {
 
 #[async_trait]
 pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
+    fn model_cancellation_safety(&self) -> ExecutionCancellationSafety;
+
     async fn execute_model_completion_request(
         &self,
         session: &SessionRecord,
@@ -94,6 +101,7 @@ impl ModelCompletionRetryService {
         R: ModelCompletionRetryRuntimePort + ?Sized,
     {
         let ModelCompletionRetryInput {
+            turn_context,
             session,
             executing_task,
             messages,
@@ -104,18 +112,25 @@ impl ModelCompletionRetryService {
             messages: messages.clone(),
             tools: tools.clone(),
         };
-        match runtime
-            .execute_model_completion_request(
+        match await_model_completion(
+            &turn_context,
+            runtime.model_cancellation_safety(),
+            runtime.execute_model_completion_request(
                 &session,
                 &executing_task,
                 next_sequence_no,
                 &metadata,
                 request,
-            )
-            .await
+            ),
+        )
+        .await
         {
-            Ok(completion) => Ok(completion),
+            Ok(completion) => {
+                turn_context.checkpoint()?;
+                Ok(completion)
+            }
             Err(error) => {
+                turn_context.checkpoint()?;
                 let normalized = ModelCompletionRetryOrchestrator::normalize_provider_error(&error);
                 Self::record_provider_error_classified(
                     runtime,
@@ -151,6 +166,7 @@ impl ModelCompletionRetryService {
                     prepared_retry.prepared_payload.clone(),
                 )
                 .await?;
+                turn_context.checkpoint()?;
                 Self::record_retry_model_call_started(
                     runtime,
                     &session,
@@ -162,6 +178,7 @@ impl ModelCompletionRetryService {
 
                 Self::execute_retry_request(
                     runtime,
+                    &turn_context,
                     &session,
                     executing_task,
                     task_events,
@@ -177,6 +194,7 @@ impl ModelCompletionRetryService {
 
     async fn execute_retry_request<R>(
         runtime: &R,
+        turn_context: &TurnExecutionContext,
         session: &SessionRecord,
         executing_task: TaskRecord,
         task_events: &mut Vec<TaskEventRecord>,
@@ -192,17 +210,22 @@ impl ModelCompletionRetryService {
             messages: prepared_retry.retry_messages.clone(),
             tools,
         };
-        match runtime
-            .execute_model_completion_request(
+        turn_context.checkpoint()?;
+        match await_model_completion(
+            turn_context,
+            runtime.model_cancellation_safety(),
+            runtime.execute_model_completion_request(
                 session,
                 &executing_task,
                 next_sequence_no,
                 &metadata,
                 request,
-            )
-            .await
+            ),
+        )
+        .await
         {
             Ok(completion) => {
+                turn_context.checkpoint()?;
                 Self::record_reactive_retry_attempt(
                     runtime,
                     session,
@@ -213,6 +236,7 @@ impl ModelCompletionRetryService {
                 Ok(completion)
             }
             Err(retry_error) => {
+                turn_context.checkpoint()?;
                 let retry_normalized =
                     ModelCompletionRetryOrchestrator::normalize_provider_error(&retry_error);
                 Self::record_provider_error_classified(
@@ -379,6 +403,39 @@ impl ModelCompletionRetryService {
             .await?;
         prepared_retry.replace_summary_text(&deterministic_summary, &summary_text);
         Ok(())
+    }
+}
+
+async fn await_model_completion<F>(
+    context: &TurnExecutionContext,
+    safety: ExecutionCancellationSafety,
+    future: F,
+) -> Result<ChatCompletionResult>
+where
+    F: Future<Output = Result<ChatCompletionResult>>,
+{
+    context.checkpoint()?;
+    let _phase = context.enter_phase(TurnPhase::Model)?;
+    tokio::pin!(future);
+    match safety {
+        ExecutionCancellationSafety::Cooperative => tokio::select! {
+            biased;
+            _ = context.cancelled() => Err(anyhow!("turn.cancelled")),
+            result = &mut future => result,
+        },
+        ExecutionCancellationSafety::BoundedOnly { max_wait } => tokio::select! {
+            biased;
+            _ = context.cancelled() => tokio::time::timeout(max_wait, &mut future)
+                .await
+                .map_err(|_| anyhow!("turn.cancellation.quiescence_deadline_exceeded"))?,
+            result = &mut future => result,
+        },
+        ExecutionCancellationSafety::Unbounded => tokio::select! {
+            result = &mut future => result,
+            _ = context.cancelled() => {
+                std::future::pending::<Result<ChatCompletionResult>>().await
+            }
+        },
     }
 }
 

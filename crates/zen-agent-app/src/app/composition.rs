@@ -5130,14 +5130,15 @@ impl RuntimeArchitecture {
         approval_source: zen_agent_domain::ApprovalSource,
     ) -> anyhow::Result<SubmitPromptResult> {
         let turn_id = executing_task.turn_id.clone();
+        let turn_context = self
+            .turn_cancellations
+            .context(&session.session_id.0.to_string(), &executing_task.turn_id)?
+            .ok_or_else(|| anyhow!("turn.context_not_found"))?;
         let mut outcome = self
             .execute_tool_call(
                 self,
                 ExecuteToolCallInput {
-                    turn_context: self
-                        .turn_cancellations
-                        .context(&session.session_id.0.to_string(), &executing_task.turn_id)?
-                        .ok_or_else(|| anyhow!("turn.context_not_found"))?,
+                    turn_context: turn_context.clone(),
                     session: session.clone(),
                     task: executing_task,
                     tool_call: ModelToolCall {
@@ -5185,6 +5186,7 @@ impl RuntimeArchitecture {
                     ModelAssistantCompletionService::complete_final_assistant_model_turn(
                         self,
                         FinalAssistantCompletionInput::stub_tool_completion(
+                            turn_context,
                             session.clone(),
                             outcome.task,
                             format!("stub-tool: {}", outcome.tool_result_message.content),

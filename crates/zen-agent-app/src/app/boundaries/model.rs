@@ -219,6 +219,10 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
+    fn model_cancellation_safety(&self) -> zen_agent_ports::ExecutionCancellationSafety {
+        self.handles.chat_model.cancellation_safety()
+    }
+
     async fn execute_model_completion_request(
         &self,
         session: &SessionRecord,
@@ -336,6 +340,22 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
+    fn persist_foreground_terminal(
+        &self,
+        context: &crate::session::cancellation::TurnExecutionContext,
+        last_sequence_no: u64,
+    ) -> anyhow::Result<()> {
+        self.turn_cancellations
+            .persist_terminal(context, last_sequence_no)
+    }
+
+    fn quarantine_foreground_turn(
+        &self,
+        context: &crate::session::cancellation::TurnExecutionContext,
+    ) {
+        self.turn_cancellations.quarantine(context);
+    }
+
     fn model_supports_streaming(&self) -> bool {
         self.handles.chat_model.supports_streaming()
     }
@@ -1167,6 +1187,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         let completion = ModelCompletionRetryService::execute_model_completion_with_reactive_retry(
             self,
             ModelCompletionRetryInput {
+                turn_context: input.turn_context,
                 session: input.session,
                 executing_task: input.executing_task,
                 messages: input.messages,
@@ -1193,6 +1214,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         ModelTurnLoopService::execute_model_turn_loop(
             self,
             ModelTurnLoopInput {
+                turn_context: input.turn_context,
                 session: input.session,
                 executing_task: input.executing_task,
                 messages: input.messages,

@@ -7,10 +7,15 @@ use zen_agent_domain::{
 
 use crate::{
     app::core_types::ToolExecutionAppOutcome,
-    session::{api::SubmitPromptResult, workflow::prompt_execution::PromptExecutionWorkflow},
+    session::{
+        api::SubmitPromptResult,
+        cancellation::{TurnExecutionContext, TurnTerminalOutcome},
+        workflow::prompt_execution::PromptExecutionWorkflow,
+    },
 };
 
 pub(crate) struct FinalAssistantCompletionInput {
+    pub turn_context: TurnExecutionContext,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub assistant_text: String,
@@ -20,11 +25,13 @@ pub(crate) struct FinalAssistantCompletionInput {
 
 impl FinalAssistantCompletionInput {
     pub(crate) fn model_assistant(
+        turn_context: TurnExecutionContext,
         session: SessionRecord,
         executing_task: TaskRecord,
         assistant_text: String,
     ) -> Self {
         Self {
+            turn_context,
             session,
             executing_task,
             assistant_text,
@@ -34,11 +41,13 @@ impl FinalAssistantCompletionInput {
     }
 
     pub(crate) fn stub_tool_completion(
+        turn_context: TurnExecutionContext,
         session: SessionRecord,
         executing_task: TaskRecord,
         assistant_text: String,
     ) -> Self {
         Self {
+            turn_context,
             session,
             executing_task,
             assistant_text,
@@ -50,6 +59,14 @@ impl FinalAssistantCompletionInput {
 
 #[async_trait]
 pub(crate) trait ModelAssistantCompletionRuntimePort: Sync {
+    fn persist_foreground_terminal(
+        &self,
+        context: &TurnExecutionContext,
+        last_sequence_no: u64,
+    ) -> Result<()>;
+
+    fn quarantine_foreground_turn(&self, context: &TurnExecutionContext);
+
     fn model_supports_streaming(&self) -> bool;
 
     async fn append_assistant_completion_runtime_event(
@@ -109,14 +126,22 @@ impl ModelAssistantCompletionService {
     where
         R: ModelAssistantCompletionRuntimePort + ?Sized,
     {
+        input.turn_context.checkpoint()?;
+        if !input
+            .turn_context
+            .try_claim_terminal(TurnTerminalOutcome::Completed)
+        {
+            return Err(anyhow::anyhow!("turn.terminal_lost"));
+        }
         let FinalAssistantCompletionInput {
+            turn_context,
             session,
             executing_task,
             assistant_text,
             completion_reason,
             write_assistant_delta,
         } = input;
-        let outcome = Self::persist_final_assistant_turn(
+        let outcome = match Self::persist_final_assistant_turn(
             runtime,
             &session,
             executing_task,
@@ -126,7 +151,21 @@ impl ModelAssistantCompletionService {
             completion_reason,
             write_assistant_delta,
         )
-        .await?;
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                runtime.quarantine_foreground_turn(&turn_context);
+                return Err(error);
+            }
+        };
+        if let Err(error) = runtime.persist_foreground_terminal(
+            &turn_context,
+            (*next_sequence_no - 1).try_into().unwrap_or_default(),
+        ) {
+            runtime.quarantine_foreground_turn(&turn_context);
+            return Err(error);
+        }
         Ok(ModelAssistantCompletionOrchestrator::complete_submit_result(&session, outcome))
     }
 

@@ -7,6 +7,13 @@ use zen_agent_domain::{
 pub type ChatModelStream =
     std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<ChatModelStreamEvent>> + Send>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionCancellationSafety {
+    Cooperative,
+    BoundedOnly { max_wait: std::time::Duration },
+    Unbounded,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatModelCapabilityMetadata {
     pub provider: String,
@@ -59,6 +66,10 @@ pub trait ChatModelPort: Send + Sync {
 
     fn max_context_units(&self) -> Option<u32> {
         None
+    }
+
+    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Unbounded
     }
 
     fn capability_metadata(&self) -> ChatModelCapabilityMetadata {

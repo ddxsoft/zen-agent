@@ -315,9 +315,17 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         next_sequence_no: i64,
         task_events: &mut Vec<TaskEventRecord>,
     ) -> anyhow::Result<TaskRecord> {
+        let turn_context = self
+            .turn_cancellations
+            .context(
+                &replay.session.session_id.0.to_string(),
+                &replay.executing_task.turn_id,
+            )?
+            .ok_or_else(|| anyhow!("turn.context_not_found"))?;
         let continued = ModelTurnLoopService::execute_model_turn_loop(
             self,
             ModelTurnLoopInput {
+                turn_context,
                 session: replay.session,
                 executing_task: replay.executing_task,
                 messages: replay.messages,
@@ -345,9 +353,14 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         task_events: &mut Vec<TaskEventRecord>,
     ) -> anyhow::Result<ApprovedToolContinuationTaskOutcome> {
         let mut next_sequence_no = outcome.next_sequence_no;
+        let turn_context = self
+            .turn_cancellations
+            .context(&session.session_id.0.to_string(), &outcome.task.turn_id)?
+            .ok_or_else(|| anyhow!("turn.context_not_found"))?;
         let completed = ModelAssistantCompletionService::complete_final_assistant_model_turn(
             self,
             FinalAssistantCompletionInput::stub_tool_completion(
+                turn_context,
                 session,
                 outcome.task,
                 format!("stub-tool: {}", outcome.tool_result_message.content),

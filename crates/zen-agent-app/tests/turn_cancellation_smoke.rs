@@ -7,12 +7,13 @@ use std::sync::{
 use tokio::sync::Notify;
 use uuid::Uuid;
 use zen_agent_app::{
-    CancelTurnInput, RuntimeTestBuilder, SubmitPromptInput, SubmitPromptResult, ZenAgentApp,
+    CancelTurnInput, CancelTurnOutcome, RuntimeTestBuilder, SubmitPromptInput, SubmitPromptResult,
+    ZenAgentApp,
 };
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
 };
-use zen_agent_ports::ChatModelPort;
+use zen_agent_ports::{ChatModelPort, ExecutionCancellationSafety};
 
 #[derive(Clone, Default)]
 struct GatedModel {
@@ -28,6 +29,10 @@ impl ChatModelPort for GatedModel {
         self.entered.notify_one();
         self.release.notified().await;
         Ok(final_completion("released"))
+    }
+
+    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Cooperative
     }
 }
 
@@ -116,7 +121,7 @@ async fn invalid_turn_initialization_releases_registration() -> Result<()> {
 }
 
 #[tokio::test]
-async fn cancel_turn_signals_registered_foreground_turn() -> Result<()> {
+async fn cancel_during_model_wait_stops_without_completion_or_retry() -> Result<()> {
     let model = GatedModel::default();
     let app = RuntimeTestBuilder::sqlite()
         .build_app_with_chat_model(model.clone())
@@ -133,7 +138,7 @@ async fn cancel_turn_signals_registered_foreground_turn() -> Result<()> {
     let error = app
         .session()
         .cancel_turn(CancelTurnInput {
-            session_id: session.session_id,
+            session_id: session.session_id.clone(),
             turn_id,
             reason: "client requested cancellation".to_owned(),
             request_id: Uuid::new_v4().to_string(),
@@ -144,7 +149,58 @@ async fn cancel_turn_signals_registered_foreground_turn() -> Result<()> {
         error.to_string(),
         "session.cancel_turn.finalizer_unavailable"
     );
+    let submit_error = submit.await?.unwrap_err();
+    assert_eq!(submit_error.to_string(), "turn.cancelled");
+    assert_eq!(model.calls.load(Ordering::SeqCst), 1);
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "AssistantTurnCompleted"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn completion_wins_before_late_cancel() -> Result<()> {
+    let model = GatedModel::default();
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let session = app.session().start_session().await?;
+    let turn_id = Uuid::new_v4().to_string();
+    let submitted = tokio::spawn({
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        let turn_id = turn_id.clone();
+        async move { submit(&app, session_id, turn_id, "complete me").await }
+    });
+    model.entered.notified().await;
     model.release.notify_one();
-    submit.await??;
+    let completed = submitted.await??;
+    let cancel = app
+        .session()
+        .cancel_turn(CancelTurnInput {
+            session_id: session.session_id.clone(),
+            turn_id,
+            reason: "late cancellation".to_owned(),
+            request_id: Uuid::new_v4().to_string(),
+        })
+        .await?;
+    assert_eq!(cancel.outcome, CancelTurnOutcome::AlreadyTerminal);
+    assert_eq!(cancel.terminal_state.as_deref(), Some("COMPLETED"));
+    assert!(cancel.last_event_sequence > 0);
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+    assert!(events
+        .iter()
+        .any(|event| event.event_kind == "AssistantTurnCompleted"));
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "TurnCancelled"));
+    assert_eq!(completed.task_lifecycle_state, "COMPLETED");
     Ok(())
 }

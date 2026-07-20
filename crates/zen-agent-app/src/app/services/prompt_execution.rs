@@ -406,6 +406,7 @@ impl PromptExecutionEngine {
         };
         match &result {
             Ok(reply) if reply.task_lifecycle_state == "WAITING_APPROVAL" => {}
+            _ if turn_context.has_terminal_winner() => {}
             _ => executor.abandon_foreground_turn(&turn_context),
         }
         result

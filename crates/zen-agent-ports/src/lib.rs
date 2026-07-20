@@ -105,7 +105,9 @@ pub use channel_worker_lease::{
     ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult, ChannelWorkerLeasePort,
     ChannelWorkerLeaseTickRecordRequest,
 };
-pub use chat_model::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
+pub use chat_model::{
+    ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream, ExecutionCancellationSafety,
+};
 pub use coder_tools::{
     ApplyApprovedMutationRequest, CoderMutationPort, ParsePatchRequest, PatchParserPort,
     PreviewEditRequest, PreviewPatchRequest, ReadonlyGitPort, ReadonlyGitRequest,
