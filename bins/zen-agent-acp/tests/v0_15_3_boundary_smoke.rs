@@ -310,3 +310,36 @@ fn m3_operator_guide_has_a_service_first_new_thread_journey() {
         );
     }
 }
+
+#[test]
+fn m3_operator_guide_keeps_diagnostics_safe_and_client_status_honest() {
+    let contract = contract();
+    let guide = read_workspace(
+        contract["operatorDocumentation"]["operatorGuidePath"]
+            .as_str()
+            .expect("operator guide path"),
+    );
+
+    for section in ["diagnosticHeadings", "requiredDiagnostics", "clientStatus"] {
+        for value in contract["operatorDocumentation"][section]
+            .as_array()
+            .expect("operator documentation strings")
+        {
+            let marker = value.as_str().expect("operator documentation marker");
+            assert!(
+                guide.contains(marker),
+                "missing operator documentation: {marker}"
+            );
+        }
+    }
+    for value in contract["operatorDocumentation"]["forbiddenClaims"]
+        .as_array()
+        .expect("forbidden claims")
+    {
+        let claim = value.as_str().expect("forbidden claim");
+        assert!(
+            !guide.contains(claim),
+            "unsupported claim in operator guide: {claim}"
+        );
+    }
+}

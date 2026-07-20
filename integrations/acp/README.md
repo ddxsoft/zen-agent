@@ -65,3 +65,11 @@ or service auto-start settings to this configuration.
 Remove the zen-agent entry from Zed agent_servers and stop or uninstall
 zen-agent-acp. This leaves zen-agent-service data, the CLI, and the TUI
 unchanged.
+
+## Full operational documentation
+
+For the complete service-first workflow, diagnostics, support levels, and
+rollback boundary, read
+[the v0.15 ACP operator guide](../../docs/operations/2026-07-20-zen-agent-v0.15-acp-operator-guide.md).
+Registry publication is not part of this local example; see
+[Registry readiness](../../docs/operations/2026-07-20-zen-agent-v0.15-acp-registry-readiness.md).

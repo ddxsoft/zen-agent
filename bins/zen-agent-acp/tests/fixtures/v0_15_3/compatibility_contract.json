@@ -150,6 +150,36 @@
       "Add Custom Agent",
       "session/new.cwd",
       "streamed text"
+    ],
+    "diagnosticHeadings": [
+      "## Permission and cancellation",
+      "## Diagnostics and failure matrix"
+    ],
+    "requiredDiagnostics": [
+      "dev: open acp logs",
+      "acp.session.mcp_servers.unsupported",
+      "acp.session.additional_directories.unsupported",
+      "session.working_directory.must_be_absolute",
+      "acp.permission.timeout",
+      "session/cancel",
+      "ACP client requested cancellation"
+    ],
+    "clientStatus": [
+      "| Zed custom agent | Supported configuration target |",
+      "| Grok TUI | Experimental/Unverified |",
+      "| third-party VS Code ACP Client | Experimental/Unverified |",
+      "| Visual Studio | Unsupported/Deferred |",
+      "| JetBrains | Unsupported/Deferred |"
+    ],
+    "forbiddenClaims": [
+      "Registry published",
+      "Registry ready",
+      "native VS Code ACP supported",
+      "Visual Studio supported",
+      "JetBrains supported",
+      "service starts automatically",
+      "tools are auto-allowed",
+      "session/load supported"
     ]
   }
 }
