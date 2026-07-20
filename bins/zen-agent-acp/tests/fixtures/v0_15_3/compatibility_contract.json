@@ -42,5 +42,49 @@
       "bins/zen-agent-acp/tests/multi_turn_continuity_smoke.rs",
       "bins/zen-agent-acp/tests/compatibility_fixtures_smoke.rs"
     ]
+  },
+  "deferred": {
+    "methods": [
+      "session/load",
+      "session/list",
+      "session/resume",
+      "session/close",
+      "session/delete",
+      "$/cancel_request"
+    ],
+    "experimentalClients": [
+      "grok-tui",
+      "third-party-vscode-acp-client"
+    ],
+    "unsupportedClients": [
+      "visual-studio",
+      "jetbrains"
+    ],
+    "rejectionCodes": [
+      "acp.protocol_version.unsupported",
+      "acp.session.mcp_servers.unsupported",
+      "acp.session.additional_directories.unsupported",
+      "acp.content.type.unsupported"
+    ],
+    "forbiddenProductionMarkers": [
+      "LoadSessionRequest",
+      "ListSessionsRequest",
+      "ResumeSessionRequest",
+      "CloseSessionRequest",
+      "DeleteSessionRequest",
+      "SessionUpdate::Plan",
+      "UsageUpdate",
+      "PermissionOptionKind::AllowAlways",
+      "PermissionOptionKind::RejectAlways",
+      "interrupt_session(",
+      "acp_print_client_config",
+      "x.ai/"
+    ],
+    "forbiddenRegistryAssets": [
+      "integrations/acp/agent.json",
+      "integrations/acp/icon.svg",
+      "acp_registry/agent.json",
+      "acp_registry/icon.svg"
+    ]
   }
 }

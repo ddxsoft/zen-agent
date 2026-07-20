@@ -110,3 +110,82 @@ fn m1_supported_surface_matches_production_and_evidence() {
         );
     }
 }
+
+fn production_source() -> String {
+    fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).expect("read source directory") {
+            let path = entry.expect("read source entry").path();
+            if path.is_dir() {
+                collect(&path, files);
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+                files.push(path);
+            }
+        }
+    }
+
+    let mut files = Vec::new();
+    collect(&workspace_root().join("bins/zen-agent-acp/src"), &mut files);
+    files
+        .into_iter()
+        .map(|path| fs::read_to_string(path).expect("read ACP source"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn m1_deferred_scope_stays_fail_closed_and_uncertified() {
+    let contract = contract();
+    assert_eq!(
+        contract["deferred"]["methods"],
+        json!([
+            "session/load",
+            "session/list",
+            "session/resume",
+            "session/close",
+            "session/delete",
+            "$/cancel_request"
+        ])
+    );
+    assert_eq!(
+        contract["deferred"]["experimentalClients"],
+        json!(["grok-tui", "third-party-vscode-acp-client"])
+    );
+    assert_eq!(
+        contract["deferred"]["unsupportedClients"],
+        json!(["visual-studio", "jetbrains"])
+    );
+
+    let source = production_source();
+    for value in contract["deferred"]["forbiddenProductionMarkers"]
+        .as_array()
+        .expect("forbidden markers")
+    {
+        let marker = value.as_str().expect("forbidden marker");
+        assert!(!source.contains(marker), "scope leak: {marker}");
+    }
+
+    let rejected = [
+        read_workspace("bins/zen-agent-acp/src/methods/initialize.rs"),
+        read_workspace("bins/zen-agent-acp/src/methods/session_new.rs"),
+        read_workspace("bins/zen-agent-acp/src/map/content.rs"),
+    ]
+    .join("\n");
+    for value in contract["deferred"]["rejectionCodes"]
+        .as_array()
+        .expect("rejection codes")
+    {
+        let code = value.as_str().expect("rejection code");
+        assert!(rejected.contains(code), "missing rejection {code}");
+    }
+
+    for value in contract["deferred"]["forbiddenRegistryAssets"]
+        .as_array()
+        .expect("Registry assets")
+    {
+        let path = value.as_str().expect("Registry asset");
+        assert!(
+            !workspace_root().join(path).exists(),
+            "Registry asset exists: {path}"
+        );
+    }
+}
