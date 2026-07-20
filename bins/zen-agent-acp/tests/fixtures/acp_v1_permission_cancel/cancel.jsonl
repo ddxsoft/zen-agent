@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"session-fixture"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-fixture","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-fixture","status":"failed","content":[{"type":"content","content":{"type":"text","text":"tool execution cancelled"}}],"_meta":{"zen-agent/tool_failure_reason":"cancelled"}}}}
+{"jsonrpc":"2.0","id":"prompt-fixture","result":{"stopReason":"cancelled"}}

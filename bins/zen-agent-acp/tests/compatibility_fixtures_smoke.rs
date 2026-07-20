@@ -5,7 +5,10 @@ use std::{
 };
 
 use agent_client_protocol::schema::v1::{
-    PromptResponse, SessionId, SessionNotification, SessionUpdate, StopReason,
+    CancelNotification, PermissionOption, PermissionOptionKind, PromptResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, SessionId,
+    SessionNotification, SessionUpdate, StopReason, ToolCallStatus, ToolCallUpdate,
+    ToolCallUpdateFields,
 };
 use agent_client_protocol::ByteStreams;
 use async_trait::async_trait;
@@ -32,6 +35,11 @@ const GROK_TOOL_UPDATES: &str = include_str!("fixtures/grok_build_v0_10_4/tool_u
 const ACP_V1_TOOL_UPDATES: &str = include_str!("fixtures/acp_v1_tool_calls/tool_updates.jsonl");
 const ACP_V1_NOTIFICATION_ORDER: &str =
     include_str!("fixtures/acp_v1_tool_calls/notification_before_response.jsonl");
+const ACP_V1_PERMISSION_ALLOW: &str =
+    include_str!("fixtures/acp_v1_permission_cancel/permission_allow.jsonl");
+const ACP_V1_PERMISSION_REJECT: &str =
+    include_str!("fixtures/acp_v1_permission_cancel/permission_reject.jsonl");
+const ACP_V1_CANCEL: &str = include_str!("fixtures/acp_v1_permission_cancel/cancel.jsonl");
 
 fn jsonl_values(input: &str) -> Vec<Value> {
     input
@@ -45,6 +53,31 @@ fn mapped_tool(action: ProjectionAction) -> SessionUpdate {
     map_projection_action(action)
         .expect("valid official mapping")
         .expect("physical update")
+}
+
+fn permission_exchange(option_id: &str) -> Vec<Value> {
+    let request = RequestPermissionRequest::new(
+        "session-fixture",
+        ToolCallUpdate::new(
+            "call-fixture",
+            ToolCallUpdateFields::new().status(ToolCallStatus::Pending),
+        ),
+        vec![
+            PermissionOption::new("allow_once", "Allow once", PermissionOptionKind::AllowOnce),
+            PermissionOption::new(
+                "reject_once",
+                "Reject once",
+                PermissionOptionKind::RejectOnce,
+            ),
+        ],
+    );
+    let response = RequestPermissionResponse::new(RequestPermissionOutcome::Selected(
+        agent_client_protocol::schema::v1::SelectedPermissionOutcome::new(option_id.to_owned()),
+    ));
+    vec![
+        json!({"jsonrpc": "2.0", "id": "permission-fixture", "method": "session/request_permission", "params": request}),
+        json!({"jsonrpc": "2.0", "id": "permission-fixture", "result": response}),
+    ]
 }
 
 fn event(sequence_no: u64, event_type: &str, payload_json: String) -> RuntimeEventSnapshot {
@@ -277,6 +310,55 @@ fn acp_v1_tool_summary_limit_and_notification_order_are_stable() {
         vec![notification, response],
         jsonl_values(ACP_V1_NOTIFICATION_ORDER)
     );
+}
+
+#[test]
+fn acp_v1_permission_allow_and_reject_match_typed_wire() {
+    assert_eq!(
+        jsonl_values(ACP_V1_PERMISSION_ALLOW),
+        permission_exchange("allow_once")
+    );
+    assert_eq!(
+        jsonl_values(ACP_V1_PERMISSION_REJECT),
+        permission_exchange("reject_once")
+    );
+}
+
+#[test]
+fn acp_v1_cancel_is_notification_before_cancelled_response() {
+    let cancel = jsonl_values(ACP_V1_CANCEL);
+    let expected = vec![
+        json!({"jsonrpc": "2.0", "method": "session/cancel", "params": CancelNotification::new(SessionId::new("session-fixture"))}),
+        json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": SessionNotification::new(
+                SessionId::new("session-fixture"),
+                mapped_tool(ProjectionAction::EmitStatus {
+                    tool_call_id: "call-fixture".into(),
+                    status: ToolProjectionStatus::Failed,
+                    failure_reason: Some(ToolFailureReason::Cancelled),
+                    output_summary: Some("tool execution cancelled".into()),
+                }),
+            ),
+        }),
+        json!({"jsonrpc": "2.0", "id": "prompt-fixture", "result": PromptResponse::new(StopReason::Cancelled)}),
+    ];
+    assert_eq!(cancel, expected);
+    let serialized = serde_json::to_string(&cancel).unwrap();
+    for forbidden in [
+        "rawInput",
+        "rawOutput",
+        "credential",
+        "authorizationRoot",
+        "remember",
+        "always",
+    ] {
+        assert!(
+            !serialized.contains(forbidden),
+            "private field: {forbidden}"
+        );
+    }
 }
 
 #[test]
