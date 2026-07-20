@@ -239,5 +239,65 @@
       "authMethods implemented",
       "distribution available"
     ]
+  },
+  "adoptionQualification": {
+    "evidencePath": "docs/plans/v0.15.3/2026-07-20-zen-agent-v0.15.3-implementation-evidence.md",
+    "acpTargets": [
+      "initialize_smoke",
+      "session_new_smoke",
+      "prompt_stream_smoke",
+      "tool_event_mapping_smoke",
+      "tool_approval_projection_smoke",
+      "permission_runtime_smoke",
+      "cancel_runtime_smoke",
+      "cancel_race_smoke",
+      "multi_turn_continuity_smoke",
+      "compatibility_fixtures_smoke",
+      "local_client_config_smoke",
+      "v0_15_3_boundary_smoke"
+    ],
+    "affectedTargets": [
+      "zen-agent-domain::runtime_event_domain_smoke",
+      "zen-agent-app::turn_cancellation_smoke",
+      "zen-agent-app::tool_turn_loop_smoke",
+      "zen-agent-app::tool_approval_runtime_smoke",
+      "zen-agent-client::turn_correlation_smoke",
+      "zen-agent-service::grpc_smoke cancel_turn",
+      "zen-agent-service::grpc_smoke interrupt_session"
+    ],
+    "staticGates": [
+      "cargo fmt --all -- --check",
+      "cargo check -p zen-agent-domain -p zen-agent-app -p zen-agent-client -p zen-agent-service -p zen-agent-acp",
+      "cargo clippy -p zen-agent-acp --all-targets --no-deps -- -D warnings",
+      "git diff --check"
+    ],
+    "manualStatuses": [
+      "PASS",
+      "FAIL",
+      "NOT RUN"
+    ],
+    "optionalGates": [
+      "cargo test --workspace",
+      "cargo clippy --workspace --all-targets -- -D warnings"
+    ],
+    "requiredEvidenceHeadings": [
+      "# Zen Agent v0.15.3-M4 Implementation Evidence",
+      "## Scope and commit under test",
+      "## ACP focused verification",
+      "## Affected-package regression",
+      "## Static qualification",
+      "## Zed manual adoption status",
+      "## Release-owner optional gates",
+      "## Warnings, deviations, and limitations"
+    ],
+    "forbiddenEvidenceClaims": [
+      "Registry published",
+      "Registry ready",
+      "native VS Code ACP supported",
+      "Visual Studio supported",
+      "JetBrains supported",
+      "workspace-wide qualification PASS",
+      "Zed certified"
+    ]
   }
 }

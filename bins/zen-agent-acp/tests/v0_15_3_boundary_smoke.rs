@@ -400,3 +400,59 @@ fn m3_documentation_qualification_is_reproducible_and_scoped() {
         assert!(readme.contains(link), "missing M3 README link: {link}");
     }
 }
+
+#[test]
+fn m4_adoption_qualification_inventory_is_reproducible() {
+    let contract = contract();
+    let qualification = &contract["adoptionQualification"];
+
+    assert_eq!(
+        qualification["acpTargets"],
+        json!([
+            "initialize_smoke",
+            "session_new_smoke",
+            "prompt_stream_smoke",
+            "tool_event_mapping_smoke",
+            "tool_approval_projection_smoke",
+            "permission_runtime_smoke",
+            "cancel_runtime_smoke",
+            "cancel_race_smoke",
+            "multi_turn_continuity_smoke",
+            "compatibility_fixtures_smoke",
+            "local_client_config_smoke",
+            "v0_15_3_boundary_smoke"
+        ])
+    );
+    assert_eq!(
+        qualification["affectedTargets"],
+        json!([
+            "zen-agent-domain::runtime_event_domain_smoke",
+            "zen-agent-app::turn_cancellation_smoke",
+            "zen-agent-app::tool_turn_loop_smoke",
+            "zen-agent-app::tool_approval_runtime_smoke",
+            "zen-agent-client::turn_correlation_smoke",
+            "zen-agent-service::grpc_smoke cancel_turn",
+            "zen-agent-service::grpc_smoke interrupt_session"
+        ])
+    );
+    assert_eq!(
+        qualification["manualStatuses"],
+        json!(["PASS", "FAIL", "NOT RUN"])
+    );
+    assert_eq!(
+        qualification["optionalGates"],
+        json!([
+            "cargo test --workspace",
+            "cargo clippy --workspace --all-targets -- -D warnings"
+        ])
+    );
+    for value in qualification["acpTargets"].as_array().expect("ACP targets") {
+        let target = value.as_str().expect("ACP target");
+        assert!(
+            workspace_root()
+                .join(format!("bins/zen-agent-acp/tests/{target}.rs"))
+                .is_file(),
+            "missing ACP target: {target}"
+        );
+    }
+}
