@@ -1,27 +1,30 @@
 mod support;
 
-use std::{sync::Mutex, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use agent_client_protocol::schema::v1::{
-    ContentBlock, NewSessionRequest, PromptRequest, SessionId, SessionUpdate, StopReason,
-    TextContent,
+    ContentBlock, NewSessionRequest, PromptRequest, RequestPermissionRequest, SessionId,
+    SessionUpdate, StopReason, TextContent,
 };
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use tempfile::TempDir;
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::oneshot,
+    sync::{oneshot, Notify},
     time::sleep,
 };
 use zen_agent_acp::{
-    cancel::CancelTurnInput,
+    cancel::{handle_cancel_notification, CancelTurnInput},
     error::BridgeError,
     methods::{
         session_new::handle_session_new,
         session_prompt::{run_prompt_turn, AcpUpdatePort, WriteToken},
     },
-    permission::AcpPermissionPort,
+    permission::{AcpPermissionPort, PermissionResponseWaiter},
     session_runtime::{AcpSessionRegistry, AcpSessionState, SessionHealth},
     turn::TurnRuntimeConfig,
     zen_client::{
@@ -47,9 +50,10 @@ impl AcpUpdatePort for RecordingUpdates {
     }
 }
 
+#[derive(Clone)]
 struct RecordingTurns {
     inner: ZenGrpcTurnClient,
-    turn_ids: Mutex<Vec<String>>,
+    turn_ids: Arc<Mutex<Vec<String>>>,
 }
 
 #[async_trait]
@@ -137,7 +141,7 @@ impl ContinuityFixture {
             sessions,
             turns: RecordingTurns {
                 inner: ZenGrpcTurnClient::new(endpoint),
-                turn_ids: Mutex::new(Vec::new()),
+                turn_ids: Arc::new(Mutex::new(Vec::new())),
             },
             registry,
             acp_session_id: created.session_id.0.to_string(),
@@ -186,6 +190,53 @@ impl ContinuityFixture {
         })
     }
 
+    async fn run_cancelled_prompt(&self, request_id: &str, prompt: &str) -> Result<TurnEvidence> {
+        let before = self.turns.turn_ids.lock().expect("turn ids lock").len();
+        let permissions = Arc::new(BlockingPermission::default());
+        let updates = Arc::new(RecordingUpdates::default());
+        let task = tokio::spawn({
+            let registry = self.registry.clone();
+            let sessions = self.sessions.clone();
+            let turns = self.turns.clone();
+            let acp_session_id = self.acp_session_id.clone();
+            let permissions = Arc::clone(&permissions);
+            let updates = Arc::clone(&updates);
+            let request_id = request_id.to_owned();
+            let prompt = prompt.to_owned();
+            async move {
+                run_prompt_turn(
+                    request_id,
+                    PromptRequest::new(
+                        SessionId::new(acp_session_id),
+                        vec![ContentBlock::Text(TextContent::new(prompt))],
+                    ),
+                    &registry,
+                    &sessions,
+                    &turns,
+                    permissions.as_ref(),
+                    updates.as_ref(),
+                    TurnRuntimeConfig::new(Duration::from_secs(10)),
+                )
+                .await
+            }
+        });
+        permissions.entered.notified().await;
+        handle_cancel_notification(
+            &self.acp_session_id,
+            &self.registry,
+            &self.turns,
+            Duration::from_secs(2),
+        )
+        .await?;
+        let response = task.await??;
+        let turn_id = self.turns.turn_ids.lock().expect("turn ids lock")[before].clone();
+        Ok(TurnEvidence {
+            turn_id,
+            stop_reason: response.stop_reason,
+            cursor: self.session_state().await.cursor,
+        })
+    }
+
     async fn session_state(&self) -> AcpSessionState {
         self.registry
             .get_by_acp(&self.acp_session_id)
@@ -197,6 +248,22 @@ impl ContinuityFixture {
         self.shutdown.send(()).ok();
         self.server.await??;
         Ok(())
+    }
+}
+
+#[derive(Default)]
+struct BlockingPermission {
+    entered: Notify,
+}
+
+#[async_trait]
+impl AcpPermissionPort for BlockingPermission {
+    async fn send_permission_request(
+        &self,
+        _: RequestPermissionRequest,
+    ) -> Result<PermissionResponseWaiter, BridgeError> {
+        self.entered.notify_one();
+        Ok(PermissionResponseWaiter::new(std::future::pending()))
     }
 }
 
@@ -269,6 +336,24 @@ async fn reject_refusal_then_next_prompt_reuses_same_session() -> Result<()> {
         .await
         .pending_permissions
         .is_empty());
+    fixture.stop().await
+}
+
+#[tokio::test]
+async fn cancel_then_next_prompt_reuses_same_session() -> Result<()> {
+    let fixture = ContinuityFixture::start().await?;
+    let cancelled = fixture
+        .run_cancelled_prompt("cancel-1", "request approval to echo hello")
+        .await?;
+    let next = fixture.run_prompt("cancel-2", "hello after cancel").await?;
+
+    assert_eq!(cancelled.stop_reason, StopReason::Cancelled);
+    assert_eq!(next.stop_reason, StopReason::EndTurn);
+    assert_ne!(cancelled.turn_id, next.turn_id);
+    assert!(next.cursor > cancelled.cursor);
+    let state = fixture.session_state().await;
+    assert_eq!(state.health, SessionHealth::Ready);
+    assert!(state.in_flight.is_none());
     fixture.stop().await
 }
 

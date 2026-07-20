@@ -32,6 +32,7 @@ enum RaceCase {
     CancelThenRejectThenCancelled,
     CompletedToolThenCancel,
     StaleCancelEventThenCompletion,
+    LateCancelledEventAfterNextTurn,
 }
 
 struct RaceEvidence {
@@ -407,6 +408,19 @@ fn scenario(case: RaceCase) -> (Vec<RuntimeEventSnapshot>, bool, bool, bool) {
             false,
             false,
         ),
+        RaceCase::LateCancelledEventAfterNextTurn => (
+            vec![
+                event(
+                    7,
+                    "TurnCancelled",
+                    r#"{"session_id":"zen-1","turn_id":"old-turn","cancel_request_id":"old-cancel","terminal_outcome":"CANCELLED"}"#,
+                ),
+                event(8, "AssistantTurnCompleted", r#"{"turn_id":"TURN"}"#),
+            ],
+            false,
+            false,
+            false,
+        ),
     }
 }
 
@@ -476,6 +490,15 @@ async fn stale_cancel_event_does_not_poison_current_turn() {
     assert_eq!(evidence.stop_reason, StopReason::EndTurn);
     assert_eq!(evidence.terminal_state, TurnState::Completed);
     assert_eq!(evidence.cursor, 12);
+    assert_eq!(evidence.health, SessionHealth::Ready);
+}
+
+#[tokio::test]
+async fn late_cancelled_event_after_next_turn_is_duplicate_and_isolated() {
+    let evidence = execute_race(RaceCase::LateCancelledEventAfterNextTurn).await;
+    assert_eq!(evidence.stop_reason, StopReason::EndTurn);
+    assert_eq!(evidence.cursor, 8);
+    assert!(evidence.tool_updates.is_empty());
     assert_eq!(evidence.health, SessionHealth::Ready);
 }
 
