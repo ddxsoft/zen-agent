@@ -180,7 +180,26 @@
       "service starts automatically",
       "tools are auto-allowed",
       "session/load supported"
-    ]
+    ],
+    "qualification": {
+      "focusedTargets": [
+        "v0_15_3_boundary_smoke",
+        "local_client_config_smoke"
+      ],
+      "staticGates": [
+        "cargo fmt --all -- --check",
+        "git diff --check"
+      ],
+      "requiredFiles": [
+        "docs/operations/2026-07-20-zen-agent-v0.15-acp-operator-guide.md",
+        "docs/operations/2026-07-20-zen-agent-v0.15-acp-registry-readiness.md",
+        "integrations/acp/README.md"
+      ],
+      "requiredReadmeLinks": [
+        "../../docs/operations/2026-07-20-zen-agent-v0.15-acp-operator-guide.md",
+        "../../docs/operations/2026-07-20-zen-agent-v0.15-acp-registry-readiness.md"
+      ]
+    }
   },
   "registryReadiness": {
     "path": "docs/operations/2026-07-20-zen-agent-v0.15-acp-registry-readiness.md",

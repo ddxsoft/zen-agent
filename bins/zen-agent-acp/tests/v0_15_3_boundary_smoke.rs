@@ -359,8 +359,44 @@ fn m3_registry_readiness_is_a_gap_checklist_not_a_manifest() {
             );
         }
     }
-    for value in readiness["forbiddenClaims"].as_array().expect("readiness claims") {
+    for value in readiness["forbiddenClaims"]
+        .as_array()
+        .expect("readiness claims")
+    {
         let claim = value.as_str().expect("forbidden readiness claim");
         assert!(!document.contains(claim), "false Registry claim: {claim}");
+    }
+}
+
+#[test]
+fn m3_documentation_qualification_is_reproducible_and_scoped() {
+    let contract = contract();
+    let qualification = &contract["operatorDocumentation"]["qualification"];
+
+    assert_eq!(
+        qualification["focusedTargets"],
+        json!(["v0_15_3_boundary_smoke", "local_client_config_smoke"])
+    );
+    assert_eq!(
+        qualification["staticGates"],
+        json!(["cargo fmt --all -- --check", "git diff --check"])
+    );
+    for value in qualification["requiredFiles"]
+        .as_array()
+        .expect("M3 required files")
+    {
+        let path = value.as_str().expect("M3 required file");
+        assert!(
+            workspace_root().join(path).is_file(),
+            "missing M3 file: {path}"
+        );
+    }
+    let readme = read_workspace("integrations/acp/README.md");
+    for value in qualification["requiredReadmeLinks"]
+        .as_array()
+        .expect("M3 README links")
+    {
+        let link = value.as_str().expect("M3 README link");
+        assert!(readme.contains(link), "missing M3 README link: {link}");
     }
 }
