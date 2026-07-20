@@ -20,7 +20,7 @@ use crate::{
         AcpPermissionPort, PendingPermissionSnapshot, PermissionDecision, PermissionIdentity,
         PermissionLifecycle, PermissionSelection,
     },
-    session_runtime::AcpSessionRegistry,
+    session_runtime::{AcpSessionRegistry, TerminalClaim, TerminalClaimOutcome},
     tool_projection::ToolProjectionLedger,
     turn::{
         InFlightTurn, PreCorrelationBuffer, SequenceDecision, SequenceTracker, TurnRuntimeConfig,
@@ -261,27 +261,56 @@ async fn process_event(
                 record_projection_failure(acp_session_id, turn_id, &event, registry, &error).await;
                 return Err(error);
             }
-            let current = registry
-                .get_by_acp(acp_session_id)
-                .await
-                .and_then(|state| state.in_flight)
-                .map(|turn| turn.state)
-                .ok_or_else(|| {
-                    BridgeError::new(BridgeErrorKind::SessionConflict, "acp.turn.state_conflict")
-                })?;
-            if !matches!(
-                current,
-                TurnState::Streaming | TurnState::CancellingUnsupported
-            ) || !registry
-                .finish_turn(acp_session_id, current, TurnState::Completed)
+            match registry
+                .claim_terminal(acp_session_id, TerminalClaim::Completed)
                 .await?
             {
+                TerminalClaimOutcome::Won => {
+                    registry
+                        .finalize_terminal_delivery(acp_session_id, TurnState::Completed)
+                        .await?;
+                    Ok(Some(PromptResponse::new(StopReason::EndTurn)))
+                }
+                TerminalClaimOutcome::Lost(_) => Ok(None),
+            }
+        }
+        MappedZenEvent::TurnCancelled {
+            sequence,
+            session_id,
+            cancel_request_id,
+            ..
+        } => {
+            let session = registry
+                .get_by_acp(acp_session_id)
+                .await
+                .ok_or_else(state_conflict)?;
+            if session.zen_session_id != session_id {
                 return Err(BridgeError::new(
                     BridgeErrorKind::SessionConflict,
-                    "acp.turn.state_conflict",
+                    "acp.cancel.identity_mismatch",
                 ));
             }
-            Ok(Some(PromptResponse::new(StopReason::EndTurn)))
+            match registry
+                .claim_terminal(
+                    acp_session_id,
+                    TerminalClaim::Cancelled { cancel_request_id },
+                )
+                .await?
+            {
+                TerminalClaimOutcome::Won => {
+                    send_projection_actions_acked(
+                        acp_session_id,
+                        ledger.terminalize_cancelled(sequence),
+                        updates,
+                    )
+                    .await?;
+                    registry
+                        .finalize_terminal_delivery(acp_session_id, TurnState::Cancelled)
+                        .await?;
+                    Ok(Some(PromptResponse::new(StopReason::Cancelled)))
+                }
+                TerminalClaimOutcome::Lost(_) => Ok(None),
+            }
         }
         MappedZenEvent::ApprovalRequired {
             approval_request_id,
@@ -297,12 +326,10 @@ async fn process_event(
             let zen_session_id = session.zen_session_id.clone();
             let in_flight = session.in_flight.ok_or_else(state_conflict)?;
             let current = in_flight.state;
-            if !matches!(
-                current,
-                TurnState::Streaming | TurnState::CancellingUnsupported
-            ) || !registry
-                .transition_turn(acp_session_id, current, TurnState::AwaitingPermission)
-                .await?
+            if current != TurnState::Streaming
+                || !registry
+                    .transition_turn(acp_session_id, current, TurnState::AwaitingPermission)
+                    .await?
             {
                 return Err(state_conflict());
             }
@@ -590,6 +617,7 @@ fn projection_event_kind(event_kind: &str) -> &'static str {
         "ToolCallRequested" => "ToolCallRequested",
         "ToolCallStarted" => "ToolCallStarted",
         "ToolCallCompleted" => "ToolCallCompleted",
+        "TurnCancelled" => "TurnCancelled",
         _ => "Unknown",
     }
 }

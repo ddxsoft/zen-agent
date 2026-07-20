@@ -46,7 +46,6 @@ pub enum TurnState {
     DenyingApproval,
     CancelRequested,
     Cancelling,
-    CancellingUnsupported,
     Completed,
     Refused,
     Cancelled,

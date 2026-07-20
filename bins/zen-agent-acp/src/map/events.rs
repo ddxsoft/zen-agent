@@ -37,6 +37,12 @@ pub enum MappedZenEvent {
     Completed {
         sequence: u64,
     },
+    TurnCancelled {
+        sequence: u64,
+        session_id: String,
+        turn_id: String,
+        cancel_request_id: String,
+    },
     ToolCall(ToolProjectionEvent),
     Ignored {
         sequence: u64,
@@ -78,6 +84,18 @@ struct AssistantDeltaWire {
 struct AssistantTurnCompletedWire {
     #[serde(default)]
     turn_id: String,
+}
+
+#[derive(Deserialize)]
+struct TurnCancelledWire {
+    #[serde(default)]
+    session_id: String,
+    #[serde(default)]
+    turn_id: String,
+    #[serde(default)]
+    cancel_request_id: String,
+    #[serde(default)]
+    terminal_outcome: String,
 }
 
 #[derive(Deserialize)]
@@ -141,6 +159,29 @@ pub fn map_zen_event(
             }
             Ok(MappedZenEvent::Completed {
                 sequence: event.sequence_no,
+            })
+        }
+        "TurnCancelled" => {
+            let payload: TurnCancelledWire = decode(&event.payload_json)?;
+            if payload.session_id.is_empty()
+                || payload.session_id != event.session_id
+                || payload.turn_id.is_empty()
+                || payload.cancel_request_id.is_empty()
+                || payload.terminal_outcome != "CANCELLED"
+            {
+                return Err(BridgeError::new(
+                    BridgeErrorKind::Internal,
+                    "acp.event.invalid",
+                ));
+            }
+            if payload.turn_id != expected_turn_id {
+                return Ok(ignored(event, EventIgnoreReason::WrongTurn));
+            }
+            Ok(MappedZenEvent::TurnCancelled {
+                sequence: event.sequence_no,
+                session_id: payload.session_id,
+                turn_id: payload.turn_id,
+                cancel_request_id: payload.cancel_request_id,
             })
         }
         "ApprovalRequired" => {

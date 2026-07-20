@@ -290,3 +290,35 @@ fn approved_gate_stops_blocking_only_until_the_same_tool_resumes() {
         .unwrap();
     assert!(!ledger.all_terminal());
 }
+
+#[test]
+fn terminalize_cancelled_fails_only_nonterminal_tools_in_id_order() {
+    let mut ledger = ToolProjectionLedger::new("turn-1");
+    ledger
+        .observe(requested(1, "turn-1", "call-b", "shell"))
+        .unwrap();
+    ledger
+        .observe(started(2, "turn-1", "call-a", "shell"))
+        .unwrap();
+    ledger.observe(succeeded(3, "call-c", "done")).unwrap();
+
+    assert_eq!(
+        ledger.terminalize_cancelled(12),
+        vec![
+            ProjectionAction::EmitStatus {
+                tool_call_id: "call-a".into(),
+                status: ToolProjectionStatus::Failed,
+                failure_reason: Some(ToolFailureReason::Cancelled),
+                output_summary: Some("Tool call cancelled".into()),
+            },
+            ProjectionAction::EmitStatus {
+                tool_call_id: "call-b".into(),
+                status: ToolProjectionStatus::Failed,
+                failure_reason: Some(ToolFailureReason::Cancelled),
+                output_summary: Some("Tool call cancelled".into()),
+            },
+        ]
+    );
+    assert!(ledger.all_terminal());
+    assert_eq!(ledger.terminalize_cancelled(13), Vec::new());
+}

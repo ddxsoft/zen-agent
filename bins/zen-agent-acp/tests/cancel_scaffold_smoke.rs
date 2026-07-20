@@ -13,7 +13,7 @@ use tokio::sync::Notify;
 use zen_agent_acp::{
     error::BridgeError,
     methods::session_prompt::{run_prompt_turn, AcpUpdatePort, WriteToken},
-    session_runtime::{AcpSessionRegistry, AcpSessionState, SessionHealth},
+    session_runtime::{AcpSessionRegistry, AcpSessionState, CancelStartOutcome, SessionHealth},
     turn::{InFlightTurn, TurnRuntimeConfig, TurnState},
     zen_client::{ValidatedResourcePath, ZenEventWatcher, ZenSessionPort, ZenTurnPort},
 };
@@ -198,7 +198,10 @@ async fn cancel_during_submit_preserves_the_real_completed_outcome() {
     });
 
     ports.entered.notified().await;
-    assert!(registry.mark_cancel_unsupported("acp-1").await.unwrap());
+    assert!(matches!(
+        registry.begin_cancel("acp-1").await.unwrap(),
+        CancelStartOutcome::Dispatch(_)
+    ));
     ports.release.notify_one();
     let response = task.await.unwrap().unwrap();
     assert_eq!(response.stop_reason, StopReason::EndTurn);
@@ -208,7 +211,7 @@ async fn cancel_during_submit_preserves_the_real_completed_outcome() {
 }
 
 #[tokio::test]
-async fn cancel_does_not_overwrite_denying_approval_and_diagnostics_are_bounded() {
+async fn cancel_during_denial_owns_one_identity_and_moves_to_cancel_requested() {
     let registry = AcpSessionRegistry::new(1);
     registry.insert(session()).await.unwrap();
     registry
@@ -223,7 +226,14 @@ async fn cancel_does_not_overwrite_denying_approval_and_diagnostics_are_bounded(
         .transition_turn("acp-1", TurnState::Streaming, TurnState::DenyingApproval)
         .await
         .unwrap());
-    assert!(!registry.mark_cancel_unsupported("acp-1").await.unwrap());
+    let identity = match registry.begin_cancel("acp-1").await.unwrap() {
+        CancelStartOutcome::Dispatch(identity) => identity,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        registry.begin_cancel("acp-1").await.unwrap(),
+        CancelStartOutcome::Duplicate(identity)
+    );
     assert_eq!(
         registry
             .get_by_acp("acp-1")
@@ -232,8 +242,7 @@ async fn cancel_does_not_overwrite_denying_approval_and_diagnostics_are_bounded(
             .in_flight
             .unwrap()
             .state,
-        TurnState::DenyingApproval
+        TurnState::CancelRequested
     );
-    assert_eq!(registry.cancel_diagnostics().await.unsupported_count, 1);
 }
 mod support;

@@ -23,11 +23,6 @@ pub enum ConnectionHealth {
     Quarantined,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct CancelDiagnosticSnapshot {
-    pub unsupported_count: u64,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CancelStartOutcome {
     Dispatch(CancelIdentity),
@@ -111,7 +106,6 @@ struct RegistryState {
     acp_by_zen: HashMap<String, String>,
     health: ConnectionHealth,
     orphan: Option<OrphanedZenSession>,
-    cancel_diagnostics: CancelDiagnosticSnapshot,
     tool_projection_diagnostics: ToolProjectionDiagnosticSnapshot,
     permission_diagnostics: PermissionDiagnosticSnapshot,
     accepting: bool,
@@ -133,7 +127,6 @@ impl AcpSessionRegistry {
                 acp_by_zen: HashMap::new(),
                 health: ConnectionHealth::Healthy,
                 orphan: None,
-                cancel_diagnostics: CancelDiagnosticSnapshot::default(),
                 tool_projection_diagnostics: ToolProjectionDiagnosticSnapshot::default(),
                 permission_diagnostics: PermissionDiagnosticSnapshot::default(),
                 accepting: true,
@@ -346,8 +339,7 @@ impl AcpSessionRegistry {
                     cancel_request_id,
                 }))
             }
-            TurnState::CancellingUnsupported
-            | TurnState::Completed
+            TurnState::Completed
             | TurnState::Refused
             | TurnState::Cancelled
             | TurnState::Failed => Ok(CancelStartOutcome::NoActiveTurn),
@@ -451,27 +443,6 @@ impl AcpSessionRegistry {
         Ok(())
     }
 
-    pub async fn mark_cancel_unsupported(&self, acp_session_id: &str) -> Result<bool, BridgeError> {
-        let mut state = self.state.write().await;
-        state.cancel_diagnostics.unsupported_count =
-            state.cancel_diagnostics.unsupported_count.saturating_add(1);
-        let session = get_session_mut(&mut state, acp_session_id)?;
-        let Some(turn) = session.in_flight.as_mut() else {
-            return Ok(false);
-        };
-        match turn.state {
-            TurnState::Submitting | TurnState::Streaming => {
-                turn.state = TurnState::CancellingUnsupported;
-                Ok(true)
-            }
-            _ => Ok(false),
-        }
-    }
-
-    pub async fn cancel_diagnostics(&self) -> CancelDiagnosticSnapshot {
-        self.state.read().await.cancel_diagnostics
-    }
-
     pub async fn record_tool_projection_failure(
         &self,
         reason_code: &'static str,
@@ -536,9 +507,7 @@ impl AcpSessionRegistry {
                 turn.state = TurnState::Streaming;
                 Ok(TurnState::Streaming)
             }
-            TurnState::CancelRequested
-            | TurnState::Cancelling
-            | TurnState::CancellingUnsupported => Ok(turn.state),
+            TurnState::CancelRequested | TurnState::Cancelling => Ok(turn.state),
             _ => Err(BridgeError::new(
                 BridgeErrorKind::SessionConflict,
                 "acp.turn.state_conflict",
@@ -606,10 +575,7 @@ impl AcpSessionRegistry {
                 BridgeError::new(BridgeErrorKind::SessionNotFound, "acp.session.not_found")
             })?;
         if session.zen_session_id != pending.identity.zen_session_id
-            || !matches!(
-                pending.resume_state,
-                TurnState::Streaming | TurnState::CancellingUnsupported
-            )
+            || pending.resume_state != TurnState::Streaming
             || pending.lifecycle != PermissionLifecycle::Registered
             || pending.selected.is_some()
         {

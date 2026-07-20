@@ -198,6 +198,31 @@ impl ToolProjectionLedger {
         Ok(actions)
     }
 
+    pub fn terminalize_cancelled(&mut self, sequence: u64) -> Vec<ProjectionAction> {
+        let mut ids = self.entries.keys().cloned().collect::<Vec<_>>();
+        ids.sort();
+        let mut actions = Vec::new();
+        for id in ids {
+            let entry = self
+                .entries
+                .get_mut(&id)
+                .expect("key collected from ledger");
+            if matches!(entry.state, ToolProjectionState::Terminal(_)) {
+                continue;
+            }
+            let terminal = ToolTerminalProjection {
+                status: ToolProjectionStatus::Failed,
+                failure_reason: Some(ToolFailureReason::Cancelled),
+                output_summary: "Tool call cancelled".to_owned(),
+                diagnostic_reason: None,
+            };
+            entry.state = ToolProjectionState::Terminal(terminal.clone());
+            entry._last_sequence = sequence;
+            actions.push(terminal_action(&id, &terminal));
+        }
+        actions
+    }
+
     pub fn mark_approved_gate_nonblocking(&mut self, tool_call_id: &str) {
         if self.entries.contains_key(tool_call_id) {
             self.nonblocking_approval_gates

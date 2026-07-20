@@ -4,7 +4,8 @@ use tokio::sync::Barrier;
 use zen_agent_acp::{
     error::BridgeErrorKind,
     session_runtime::{
-        AcpSessionRegistry, AcpSessionState, PendingApprovalShutdown, SessionHealth,
+        AcpSessionRegistry, AcpSessionState, CancelStartOutcome, PendingApprovalShutdown,
+        SessionHealth, TerminalClaim, TerminalClaimOutcome,
     },
     turn::{InFlightTurn, TurnRuntimeConfig, TurnState},
 };
@@ -100,23 +101,21 @@ async fn transitions_cursor_cancel_and_terminal_are_compare_and_swap() {
         .unwrap());
     assert!(registry.advance_cursor("acp-1", 8).await.unwrap());
     assert!(!registry.advance_cursor("acp-1", 8).await.unwrap());
-    assert!(registry.mark_cancel_unsupported("acp-1").await.unwrap());
-    assert!(registry
-        .finish_turn(
-            "acp-1",
-            TurnState::CancellingUnsupported,
-            TurnState::Completed
-        )
+    assert!(matches!(
+        registry.begin_cancel("acp-1").await.unwrap(),
+        CancelStartOutcome::Dispatch(_)
+    ));
+    assert_eq!(
+        registry
+            .claim_terminal("acp-1", TerminalClaim::Completed)
+            .await
+            .unwrap(),
+        TerminalClaimOutcome::Won
+    );
+    registry
+        .finalize_terminal_delivery("acp-1", TurnState::Completed)
         .await
-        .unwrap());
-    assert!(!registry
-        .finish_turn(
-            "acp-1",
-            TurnState::CancellingUnsupported,
-            TurnState::Completed
-        )
-        .await
-        .unwrap());
+        .unwrap();
     let state = registry.get_by_acp("acp-1").await.unwrap();
     assert_eq!(state.health, SessionHealth::Ready);
     assert!(state.in_flight.is_none());

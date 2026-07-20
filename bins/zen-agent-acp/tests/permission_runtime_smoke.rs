@@ -201,7 +201,7 @@ async fn cleanup_has_one_owner_and_late_response_cannot_replace_it() {
 }
 
 #[tokio::test]
-async fn approved_resolution_restores_the_recorded_cancel_scaffold_state() {
+async fn accepted_cancel_prevents_approved_resolution_from_restoring_streaming() {
     let registry = ready_registry().await;
     registry
         .begin_turn(
@@ -219,10 +219,10 @@ async fn approved_resolution_restores_the_recorded_cancel_scaffold_state() {
         .transition_turn("acp-1", TurnState::Submitting, TurnState::Streaming)
         .await
         .unwrap();
-    assert!(registry.mark_cancel_unsupported("acp-1").await.unwrap());
-    let mut pending = pending_permission();
-    pending.resume_state = TurnState::CancellingUnsupported;
-    registry.register_pending_permission(pending).await.unwrap();
+    registry
+        .register_pending_permission(pending_permission())
+        .await
+        .unwrap();
     registry
         .mark_permission_request_written("acp-1")
         .await
@@ -241,28 +241,30 @@ async fn approved_resolution_restores_the_recorded_cancel_scaffold_state() {
     registry
         .transition_turn(
             "acp-1",
-            TurnState::CancellingUnsupported,
+            TurnState::Streaming,
             TurnState::SubmittingPermissionDecision,
         )
         .await
         .unwrap();
-    registry
+    assert!(matches!(
+        registry.begin_cancel("acp-1").await.unwrap(),
+        zen_agent_acp::session_runtime::CancelStartOutcome::Dispatch(_)
+    ));
+    let error = registry
         .mark_permission_resolution_confirmed("acp-1")
         .await
-        .unwrap();
+        .unwrap_err();
+    assert_eq!(error.public_code(), "acp.permission.state_conflict");
 
     let state = registry.get_by_acp("acp-1").await.unwrap();
-    assert_eq!(
-        state.in_flight.unwrap().state,
-        TurnState::CancellingUnsupported
-    );
+    assert_eq!(state.in_flight.unwrap().state, TurnState::CancelRequested);
     assert_eq!(
         registry
             .pending_permission("acp-1")
             .await
             .unwrap()
             .lifecycle,
-        PermissionLifecycle::ResolutionConfirmed
+        PermissionLifecycle::DecisionSubmitted
     );
 }
 

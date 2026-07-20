@@ -97,6 +97,29 @@ fn map_wrong_turn_isolated_but_missing_turn_and_malformed_fail_closed() {
 }
 
 #[test]
+fn matching_turn_cancelled_is_typed_and_wrong_turn_is_ignored() {
+    let payload = r#"{"session_id":"zen-1","task_id":"task-1","turn_id":"turn-1","cancel_request_id":"cancel-1","reason":"client","quiesced_at":"2026-07-20T00:00:00Z","last_tool_call_id":null,"terminal_outcome":"CANCELLED"}"#;
+    assert_eq!(
+        map_zen_event(&event(12, "TurnCancelled", payload), "turn-1").unwrap(),
+        MappedZenEvent::TurnCancelled {
+            sequence: 12,
+            session_id: "zen-1".into(),
+            turn_id: "turn-1".into(),
+            cancel_request_id: "cancel-1".into(),
+        }
+    );
+
+    let wrong = payload.replace("turn-1", "turn-2");
+    assert_eq!(
+        map_zen_event(&event(13, "TurnCancelled", &wrong), "turn-1").unwrap(),
+        MappedZenEvent::Ignored {
+            sequence: 13,
+            reason: EventIgnoreReason::WrongTurn,
+        }
+    );
+}
+
+#[test]
 fn sequence_accepts_contiguous_dedupes_and_rejects_gap() {
     let mut tracker = SequenceTracker::new(7);
     assert_eq!(tracker.observe(8).unwrap(), SequenceDecision::Accept);
