@@ -19,6 +19,7 @@ mod maintenance_job;
 mod managed_runtime;
 mod mcp;
 mod memory;
+mod model_reliability;
 mod policy;
 mod profile;
 mod provider_error;
@@ -216,6 +217,10 @@ pub use memory::{
     MemoryRuntimeState, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState,
     MemoryZeroMatchBucketRate, VectorCandidateReadiness,
 };
+pub use model_reliability::{
+    classify_recovery, deterministic_retry_delay_ms, ModelAttemptIdentity, ModelOutputEvidence,
+    ModelReliabilityPolicy, RecoveryDisposition,
+};
 pub use policy::{
     PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,
     PromptGuardVerdict, PromptGuardVerdictOutcome, ToolPolicyRequest,
@@ -234,14 +239,15 @@ pub use readiness::{ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessSt
 pub use runtime_event::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
-    AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
-    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, BudgetChargedPayload,
-    ChannelPromptEvidenceRecordedPayload, ContextSignalEmittedPayload,
-    DraftFollowUpResumeApprovalEscalatedPayload, DraftFollowUpResumeBlockedPayload,
-    DraftFollowUpResumeCreatedPayload, GatewayIngressReceivedPayload, MemoryRecallCitationPayload,
-    ModelCallCompletedPayload, ModelCallStartedPayload, PolicyDecisionRecordedPayload,
-    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
-    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload, AssistantTurnFailedPayload,
+    AssistantTurnInterruptedPayload, BackgroundJobCompletedPayload, BackgroundJobScheduledPayload,
+    BackgroundJobStartedPayload, BudgetChargedPayload, ChannelPromptEvidenceRecordedPayload,
+    ContextSignalEmittedPayload, DraftFollowUpResumeApprovalEscalatedPayload,
+    DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload,
+    GatewayIngressReceivedPayload, MemoryRecallCitationPayload, ModelCallCompletedPayload,
+    ModelCallStartedPayload, ModelFallbackSelectedPayload, ModelRetryScheduledPayload,
+    PolicyDecisionRecordedPayload, PromptGuardVerdictRecordedPayload, ProviderClientRebuiltPayload,
+    ProviderCostEstimatedPayload, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
     ReactiveRetryAttemptRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     SandboxProfileSelectedPayload, SessionInterruptedPayload, SessionResumedPayload,
     SkillContextAttachedPayload, SkillContextSkippedPayload, TaskStateChangedPayload,

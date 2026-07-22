@@ -727,6 +727,11 @@ fn assemble_replay_messages_with_trace_and_sections(
             | RuntimeEventKind::ContextSignalEmitted
             | RuntimeEventKind::TurnCancelled
             | RuntimeEventKind::ProviderErrorClassified
+            | RuntimeEventKind::ModelRetryScheduled
+            | RuntimeEventKind::ProviderClientRebuilt
+            | RuntimeEventKind::ModelFallbackSelected
+            | RuntimeEventKind::AssistantTurnInterrupted
+            | RuntimeEventKind::AssistantTurnFailed
             | RuntimeEventKind::ReactiveRetryAttemptRecorded => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =

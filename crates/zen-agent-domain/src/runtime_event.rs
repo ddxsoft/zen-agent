@@ -16,6 +16,11 @@ pub enum RuntimeEventKind {
     DraftFollowUpResumeBlocked,
     DraftFollowUpResumeApprovalEscalated,
     PromptGuardVerdictRecorded,
+    ModelRetryScheduled,
+    ProviderClientRebuilt,
+    ModelFallbackSelected,
+    AssistantTurnInterrupted,
+    AssistantTurnFailed,
     ModelCallStarted,
     ModelCallCompleted,
     AssistantDelta,
@@ -56,6 +61,11 @@ impl RuntimeEventKind {
             Self::UserPromptSubmitted => "UserPromptSubmitted",
             Self::ChannelPromptEvidenceRecorded => "ChannelPromptEvidenceRecorded",
             Self::DraftFollowUpResumeCreated => "DraftFollowUpResumeCreated",
+            Self::ModelRetryScheduled => "ModelRetryScheduled",
+            Self::ProviderClientRebuilt => "ProviderClientRebuilt",
+            Self::ModelFallbackSelected => "ModelFallbackSelected",
+            Self::AssistantTurnInterrupted => "AssistantTurnInterrupted",
+            Self::AssistantTurnFailed => "AssistantTurnFailed",
             Self::DraftFollowUpResumeBlocked => "DraftFollowUpResumeBlocked",
             Self::DraftFollowUpResumeApprovalEscalated => "DraftFollowUpResumeApprovalEscalated",
             Self::PromptGuardVerdictRecorded => "PromptGuardVerdictRecorded",
@@ -184,6 +194,16 @@ pub struct ModelCallStartedPayload {
     #[serde(default)]
     pub streaming_state: String,
     #[serde(default)]
+    pub model_call_id: String,
+    #[serde(default)]
+    pub attempt_id: String,
+    #[serde(default)]
+    pub attempt_no: u32,
+    #[serde(default)]
+    pub provider_generation: u32,
+    #[serde(default)]
+    pub is_fallback: bool,
+    #[serde(default)]
     pub streaming_unsupported_reason: Option<String>,
     #[serde(default)]
     pub tool_calls_state: String,
@@ -198,6 +218,58 @@ pub struct ModelCallCompletedPayload {
     pub task_id: String,
     pub outcome: String,
     pub output_text_len: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelRetryScheduledPayload {
+    pub task_id: String,
+    pub turn_id: String,
+    pub model_call_id: String,
+    pub next_attempt_no: u32,
+    pub delay_ms: u64,
+    pub category: String,
+    pub remaining_total_attempts: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderClientRebuiltPayload {
+    pub task_id: String,
+    pub model_call_id: String,
+    pub old_generation: u32,
+    pub new_generation: u32,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelFallbackSelectedPayload {
+    pub task_id: String,
+    pub model_call_id: String,
+    pub source_route: String,
+    pub destination_route: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantTurnInterruptedPayload {
+    pub task_id: String,
+    pub turn_id: String,
+    pub category: String,
+    pub display_message: String,
+    pub partial_text: String,
+    pub partial_output_preserved: bool,
+    pub recovery_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantTurnFailedPayload {
+    pub task_id: String,
+    pub turn_id: String,
+    pub category: String,
+    pub exhausted: bool,
+    pub recovery_path: String,
+    pub provider: String,
+    pub model: String,
+    pub display_message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -592,6 +664,16 @@ pub struct ProviderErrorClassifiedPayload {
     pub message: String,
     #[serde(default)]
     pub operator_note: String,
+    #[serde(default)]
+    pub attempt_id: String,
+    #[serde(default)]
+    pub retryable: bool,
+    #[serde(default)]
+    pub fallback_allowed: bool,
+    #[serde(default)]
+    pub visible_output_committed: bool,
+    #[serde(default)]
+    pub recovery_disposition: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

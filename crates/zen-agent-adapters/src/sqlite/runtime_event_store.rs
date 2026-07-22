@@ -143,6 +143,11 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "BackgroundJobCompleted" => Ok(RuntimeEventKind::BackgroundJobCompleted),
         "ProviderErrorClassified" => Ok(RuntimeEventKind::ProviderErrorClassified),
         "ReactiveRetryAttemptRecorded" => Ok(RuntimeEventKind::ReactiveRetryAttemptRecorded),
+        "ModelRetryScheduled" => Ok(RuntimeEventKind::ModelRetryScheduled),
+        "ProviderClientRebuilt" => Ok(RuntimeEventKind::ProviderClientRebuilt),
+        "ModelFallbackSelected" => Ok(RuntimeEventKind::ModelFallbackSelected),
+        "AssistantTurnInterrupted" => Ok(RuntimeEventKind::AssistantTurnInterrupted),
+        "AssistantTurnFailed" => Ok(RuntimeEventKind::AssistantTurnFailed),
         _ => Err(anyhow!("unknown event_kind: {value}")),
     }
 }

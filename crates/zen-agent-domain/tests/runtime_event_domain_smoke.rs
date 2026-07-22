@@ -130,6 +130,11 @@ fn assert_runtime_event_domain_smoke() {
         task_id: "task-1".to_owned(),
         provider: "stub".to_owned(),
         model: "stub".to_owned(),
+        model_call_id: String::new(),
+        attempt_id: String::new(),
+        attempt_no: 0,
+        provider_generation: 0,
+        is_fallback: false,
         streaming_state: String::new(),
         streaming_unsupported_reason: None,
         tool_calls_state: String::new(),
@@ -275,6 +280,11 @@ fn model_call_started_payload_carries_provider_metadata_snapshot() -> anyhow::Re
         task_id: "task-1".to_owned(),
         provider: "stub".to_owned(),
         model: "stub-alt".to_owned(),
+        model_call_id: "call-1".to_owned(),
+        attempt_id: "call-1:attempt:1:generation:0".to_owned(),
+        attempt_no: 1,
+        provider_generation: 0,
+        is_fallback: false,
         streaming_state: "supported".to_owned(),
         streaming_unsupported_reason: None,
         tool_calls_state: "unsupported".to_owned(),
@@ -447,6 +457,11 @@ fn provider_error_event_payload_classifies_operator_visible_error() {
         category: "auth_missing".to_owned(),
         message: "missing api key env value for OPENAI_API_KEY".to_owned(),
         operator_note: "Set the configured api_key_env before starting the service.".to_owned(),
+        attempt_id: String::new(),
+        retryable: false,
+        fallback_allowed: false,
+        visible_output_committed: false,
+        recovery_disposition: "fail".to_owned(),
     };
 
     assert_eq!(
@@ -472,6 +487,11 @@ fn normalized_provider_error_roundtrips_with_operator_note() -> anyhow::Result<(
         category: error.category.clone(),
         message: error.message.clone(),
         operator_note: error.operator_note.clone(),
+        attempt_id: String::new(),
+        retryable: true,
+        fallback_allowed: false,
+        visible_output_committed: false,
+        recovery_disposition: "retry_same_provider".to_owned(),
     };
     let encoded = serde_json::to_string(&payload)?;
     assert!(encoded.contains("\"operator_note\""));

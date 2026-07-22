@@ -161,6 +161,11 @@ impl PromptExecutionWorkflow {
             task_id,
             provider: metadata.provider.clone(),
             model: metadata.model.clone(),
+            model_call_id: String::new(),
+            attempt_id: String::new(),
+            attempt_no: 0,
+            provider_generation: 0,
+            is_fallback: false,
             streaming_state: metadata.streaming_state.clone(),
             streaming_unsupported_reason: metadata.streaming_unsupported_reason.clone(),
             tool_calls_state: metadata.tool_calls_state.clone(),
@@ -183,6 +188,11 @@ impl PromptExecutionWorkflow {
             category: error.category.clone(),
             message: error.message.clone(),
             operator_note: error.operator_note.clone(),
+            attempt_id: String::new(),
+            retryable: false,
+            fallback_allowed: false,
+            visible_output_committed: false,
+            recovery_disposition: String::new(),
         }
     }
 
