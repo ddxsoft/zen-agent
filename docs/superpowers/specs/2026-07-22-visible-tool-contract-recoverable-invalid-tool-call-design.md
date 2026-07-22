@@ -2,7 +2,9 @@
 
 > Date: 2026-07-22
 > Version: **v0.15.4**
-> Status: Approved for planning (pending implementation plan)
+> Status: Approved; implementation plan ready
+> Implementation plan: `docs/superpowers/plans/2026-07-22-v0.15.4-visible-tool-contract-recoverable-invalid-tool-call.md`
+> (mirror: `docs/plans/v0.15.4/2026-07-22-v0.15.4-visible-tool-contract-recoverable-invalid-tool-call.md`)
 > Baseline: v0.15.3 tag (`v0.15.3`) — ACP compatibility / Zed local packaging closed;
 > this patch does not reopen ACP Registry, auth, or editor packaging scope.
 > Problem: `zen chat` fails with `policy rejected tool: native` when the model
