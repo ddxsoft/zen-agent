@@ -27,6 +27,9 @@ impl ToolRuntimeOutcome {
     }
 }
 
+pub const UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET: u32 = 2;
+pub const VISIBLE_TOOL_NAME_LIST_CAP: usize = 64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToolRuntimeContractKind {
     ApprovalDenied,
@@ -34,6 +37,7 @@ pub enum ToolRuntimeContractKind {
     SandboxRejected,
     ToolFailed,
     ToolSucceeded,
+    UnknownOrInvisibleTool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +153,7 @@ impl ToolRuntimeContractKind {
             Self::SandboxRejected => "sandbox_rejected",
             Self::ToolFailed => "tool_failed",
             Self::ToolSucceeded => "tool_succeeded",
+            Self::UnknownOrInvisibleTool => "unknown_or_invisible_tool",
         }
     }
 }
@@ -214,6 +219,18 @@ impl ToolRuntimeMatrixRow {
             not_executed: false,
             task_terminal_state: "COMPLETED",
             assistant_continuation: "normal_with_partial_flag",
+        }
+    }
+
+    /// Documentation contract for recoverable unknown/invisible model tool names.
+    /// Not a runtime driver; do not align other Rejected rows to this shape.
+    pub fn unknown_or_invisible_tool() -> Self {
+        Self {
+            outcome: ToolRuntimeOutcome::Rejected,
+            contract_kind: ToolRuntimeContractKind::UnknownOrInvisibleTool,
+            not_executed: true,
+            task_terminal_state: "EXECUTING",
+            assistant_continuation: "tool_result_retry",
         }
     }
 }

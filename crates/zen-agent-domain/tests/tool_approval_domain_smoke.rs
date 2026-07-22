@@ -11,6 +11,7 @@ use zen_agent_domain::{
     ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId, TaskId, ToolBackend,
     ToolCallLifecycleState, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
     ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome, ToolSource,
+    UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET, VISIBLE_TOOL_NAME_LIST_CAP,
 };
 
 #[test]
@@ -203,6 +204,12 @@ fn tool_runtime_outcome_contract_names_are_stable() {
         ToolRuntimeContractKind::ToolSucceeded.as_str(),
         "tool_succeeded"
     );
+    assert_eq!(
+        ToolRuntimeContractKind::UnknownOrInvisibleTool.as_str(),
+        "unknown_or_invisible_tool"
+    );
+    assert_eq!(UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET, 2);
+    assert_eq!(VISIBLE_TOOL_NAME_LIST_CAP, 64);
 }
 
 #[test]
@@ -446,6 +453,16 @@ fn tool_runtime_matrix_rows_expose_operator_contract() {
     );
     assert!(!partial.not_executed);
     assert_eq!(partial.assistant_continuation, "normal_with_partial_flag");
+
+    let unknown = ToolRuntimeMatrixRow::unknown_or_invisible_tool();
+    assert_eq!(unknown.outcome, ToolRuntimeOutcome::Rejected);
+    assert_eq!(
+        unknown.contract_kind,
+        ToolRuntimeContractKind::UnknownOrInvisibleTool
+    );
+    assert!(unknown.not_executed);
+    assert_eq!(unknown.task_terminal_state, "EXECUTING");
+    assert_eq!(unknown.assistant_continuation, "tool_result_retry");
 }
 
 #[test]

@@ -309,7 +309,8 @@ pub use task_event::{
 pub use tool_call::{
     ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolOutputCompactionEvidence,
     ToolOutputCompactionRule, ToolOutputReductionTier, ToolRuntimeContractKind,
-    ToolRuntimeMatrixRow, ToolRuntimeOutcome,
+    ToolRuntimeMatrixRow, ToolRuntimeOutcome, UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET,
+    VISIBLE_TOOL_NAME_LIST_CAP,
 };
 pub use tool_registry::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, McpToolGrant,
