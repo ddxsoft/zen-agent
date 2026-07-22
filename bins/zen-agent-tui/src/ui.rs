@@ -11,7 +11,7 @@ use ratatui::{
     Terminal,
 };
 use std::io::{stdout, Stdout};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthChar;
 
 use crate::client::{
     AggregatedDiagnosticsSnapshot, ApprovalRequestSnapshot, AutonomyAuditEventSnapshot,
@@ -2129,8 +2129,10 @@ pub fn interactive_chat_transcript_max_scroll(
     let transcript = interactive_chat_transcript_text(state);
     let viewport_width = areas[1].width.saturating_sub(3) as usize;
     let viewport_height = areas[1].height.saturating_sub(2) as usize;
-    let line_count = wrapped_line_count(&transcript, viewport_width);
-    line_count.saturating_sub(viewport_height) as u16
+    visual_rows(&transcript, viewport_width)
+        .len()
+        .saturating_sub(viewport_height)
+        .min(u16::MAX as usize) as u16
 }
 
 pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
@@ -2159,9 +2161,11 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
     let transcript = interactive_chat_transcript_text(state);
     let transcript_viewport_width = areas[1].width.saturating_sub(3) as usize;
     let transcript_viewport_height = areas[1].height.saturating_sub(2) as usize;
-    let transcript_line_count = wrapped_line_count(&transcript, transcript_viewport_width);
-    let transcript_max_scroll =
-        transcript_line_count.saturating_sub(transcript_viewport_height) as u16;
+    let transcript_rows = visual_rows(&transcript, transcript_viewport_width);
+    let transcript_line_count = transcript_rows.len();
+    let transcript_max_scroll = transcript_line_count
+        .saturating_sub(transcript_viewport_height)
+        .min(u16::MAX as usize) as u16;
     let transcript_scroll = state.current_transcript_scroll(transcript_max_scroll);
     let runtime_event_lines = state
         .runtime_events
@@ -2201,7 +2205,7 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
     );
 
     frame.render_widget(
-        Paragraph::new(transcript)
+        Paragraph::new(transcript_rows.join("\n"))
             .wrap(Wrap { trim: false })
             .scroll((transcript_scroll, 0))
             .block(Block::default().title("Transcript").borders(Borders::ALL)),
@@ -2235,17 +2239,6 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
             .block(Block::default().title("Composer").borders(Borders::ALL)),
         areas[3],
     );
-}
-
-fn wrapped_line_count(text: &str, width: usize) -> usize {
-    let width = width.max(1);
-    text.lines()
-        .map(|line| {
-            let visual_width = UnicodeWidthStr::width(line);
-            visual_width.max(1).div_ceil(width)
-        })
-        .sum::<usize>()
-        .max(1)
 }
 
 pub fn visual_rows(text: &str, width: usize) -> Vec<String> {
@@ -2282,14 +2275,14 @@ pub fn visual_rows(text: &str, width: usize) -> Vec<String> {
 
 #[cfg(test)]
 mod visual_row_tests {
-    use super::{InteractiveChatState, TranscriptScrollPosition, visual_rows};
+    use super::{
+        interactive_chat_transcript_max_scroll, visual_rows, InteractiveChatState,
+        TranscriptScrollPosition,
+    };
 
     #[test]
     fn visual_rows_wrap_ascii_explicit_newlines_and_empty_lines() {
-        assert_eq!(
-            visual_rows("abcdef\n\nxy", 3),
-            vec!["abc", "def", "", "xy"]
-        );
+        assert_eq!(visual_rows("abcdef\n\nxy", 3), vec!["abc", "def", "", "xy"]);
         assert!(visual_rows("", 3).is_empty());
     }
 
@@ -2328,6 +2321,32 @@ mod visual_row_tests {
         state.scroll_transcript_down(10, 30);
         assert_eq!(state.current_transcript_scroll(30), 10);
         assert_eq!(state.current_transcript_scroll(50), 10);
+    }
+
+    #[test]
+    fn interactive_chat_max_scroll_counts_wrapped_cjk_and_newlines() {
+        let mut state = InteractiveChatState::for_session("session-1".to_owned());
+        state.transcript_lines = vec![(0..30)
+            .map(|index| format!("甲乙-{index:02}"))
+            .collect::<Vec<_>>()
+            .join("\n")];
+
+        let narrow = interactive_chat_transcript_max_scroll(
+            &state,
+            ratatui::layout::Size {
+                width: 24,
+                height: 30,
+            },
+        );
+        let wide = interactive_chat_transcript_max_scroll(
+            &state,
+            ratatui::layout::Size {
+                width: 100,
+                height: 30,
+            },
+        );
+        assert!(narrow >= wide);
+        assert!(wide > 0);
     }
 }
 

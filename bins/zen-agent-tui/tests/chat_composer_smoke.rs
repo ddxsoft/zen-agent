@@ -14,7 +14,11 @@ fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
     }
 }
 
-fn handle_key(state: &mut InteractiveChatState, code: KeyCode, modifiers: KeyModifiers) -> InteractiveKeyAction {
+fn handle_key(
+    state: &mut InteractiveChatState,
+    code: KeyCode,
+    modifiers: KeyModifiers,
+) -> InteractiveKeyAction {
     handle_interactive_key_event(state, key(code, modifiers), 0)
 }
 
