@@ -6,9 +6,12 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::{sleep, Duration};
 use uuid::Uuid;
-use zen_agent_tui::dashboard::chat_tab::{render_chat_tab_lines, ChatIntent, ChatTab};
+use zen_agent_tui::dashboard::chat_tab::{
+    render_chat_tab_lines, render_chat_tab_lines_with_context, ChatIntent, ChatTab,
+};
 use zen_agent_tui::dashboard::{
-    DashboardAction, DashboardPanels, DashboardState, DashboardTab, DashboardTabPanel,
+    DashboardAction, DashboardPanels, DashboardRenderContext, DashboardState, DashboardTab,
+    DashboardTabPanel,
 };
 use zen_agent_tui::{ui, InteractiveKeyAction};
 
@@ -19,6 +22,10 @@ fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
         kind: KeyEventKind::Press,
         state: KeyEventState::NONE,
     }
+}
+
+fn viewport(width: u16, height: u16) -> DashboardRenderContext {
+    DashboardRenderContext::new(width, height)
 }
 
 fn read(path: &str) -> String {
@@ -215,6 +222,109 @@ fn chat_tab_page_up_from_follow_bottom_moves_rendered_window() {
     assert!(scrolled.contains("line 20"));
     assert!(!scrolled.contains("line 30"));
     assert!(!scrolled.contains("line 01"));
+}
+
+#[test]
+fn dashboard_chat_scrolls_one_long_wrapped_message_by_visual_rows() {
+    let long = (1..=30)
+        .map(|index| format!("visual row {index:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
+    chat.transcript_lines = vec![format!("assistant: {long}")];
+    let mut panel = ChatTab::with_state(chat);
+    let context = viewport(80, 30);
+
+    let bottom =
+        render_chat_tab_lines_with_context(panel.state(), Some("session-1"), true, None, context)
+            .join("\n");
+    assert!(bottom.contains("visual row 30"));
+    assert!(!bottom.contains("visual row 01"));
+
+    panel.handle_key_with_context(key(KeyCode::PageUp, KeyModifiers::NONE), context);
+    let previous =
+        render_chat_tab_lines_with_context(panel.state(), Some("session-1"), true, None, context)
+            .join("\n");
+    assert!(previous.contains("visual row 09"));
+    assert!(!previous.contains("visual row 30"));
+
+    panel.handle_key_with_context(key(KeyCode::Home, KeyModifiers::NONE), context);
+    let top =
+        render_chat_tab_lines_with_context(panel.state(), Some("session-1"), true, None, context)
+            .join("\n");
+    assert!(top.contains("visual row 01"));
+
+    panel.handle_key_with_context(key(KeyCode::End, KeyModifiers::NONE), context);
+    let bottom =
+        render_chat_tab_lines_with_context(panel.state(), Some("session-1"), true, None, context)
+            .join("\n");
+    assert!(bottom.contains("visual row 30"));
+}
+
+#[test]
+fn dashboard_chat_resize_clamps_explicit_offset_to_live_visual_maximum() {
+    let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
+    chat.transcript_lines = vec!["x".repeat(300)];
+    chat.transcript_scroll_position = ui::TranscriptScrollPosition::Offset(5);
+
+    let wide_context = viewport(80, 30);
+    let narrow_context = viewport(20, 30);
+    assert!(!render_chat_tab_lines_with_context(
+        Some(&chat),
+        Some("session-1"),
+        true,
+        None,
+        wide_context,
+    )
+    .is_empty());
+    assert!(!render_chat_tab_lines_with_context(
+        Some(&chat),
+        Some("session-1"),
+        true,
+        None,
+        narrow_context,
+    )
+    .is_empty());
+
+    let wide_max = zen_agent_tui::dashboard::chat_tab::dashboard_chat_transcript_max_scroll(
+        &chat,
+        wide_context.width,
+    );
+    let narrow_max = zen_agent_tui::dashboard::chat_tab::dashboard_chat_transcript_max_scroll(
+        &chat,
+        narrow_context.width,
+    );
+    assert_eq!(chat.current_transcript_scroll(wide_max), wide_max.min(5));
+    assert_eq!(
+        chat.current_transcript_scroll(narrow_max),
+        narrow_max.min(5)
+    );
+    assert!(narrow_max > wide_max);
+}
+
+#[test]
+fn dashboard_chat_append_preserves_explicit_offset_and_follow_bottom() {
+    let context = viewport(80, 30);
+    let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
+    chat.transcript_lines = (1..=20).map(|index| format!("row {index:02}")).collect();
+    chat.scroll_transcript_top();
+
+    let before =
+        render_chat_tab_lines_with_context(Some(&chat), Some("session-1"), true, None, context);
+    chat.transcript_lines.push("row 21".to_owned());
+    let after =
+        render_chat_tab_lines_with_context(Some(&chat), Some("session-1"), true, None, context);
+    assert_eq!(
+        before.iter().position(|line| line == "row 01"),
+        after.iter().position(|line| line == "row 01")
+    );
+    assert!(!after.iter().any(|line| line == "row 21"));
+
+    chat.scroll_transcript_bottom();
+    chat.transcript_lines.push("row 22".to_owned());
+    let followed =
+        render_chat_tab_lines_with_context(Some(&chat), Some("session-1"), true, None, context);
+    assert!(followed.iter().any(|line| line == "row 22"));
 }
 
 #[test]

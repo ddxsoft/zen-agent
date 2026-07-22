@@ -106,12 +106,44 @@ pub enum TabAction {
     Status(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DashboardRenderContext {
+    pub width: u16,
+    pub height: u16,
+}
+
+impl DashboardRenderContext {
+    pub const fn new(width: u16, height: u16) -> Self {
+        Self { width, height }
+    }
+}
+
+impl Default for DashboardRenderContext {
+    fn default() -> Self {
+        Self::new(120, 30)
+    }
+}
+
 pub trait DashboardTabPanel {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
     fn tab(&self) -> DashboardTab;
     fn draw_lines(&self, state: &DashboardState) -> Vec<String>;
+    fn draw_lines_with_context(
+        &self,
+        state: &DashboardState,
+        _context: DashboardRenderContext,
+    ) -> Vec<String> {
+        self.draw_lines(state)
+    }
     fn handle_key(&mut self, _key: crossterm::event::KeyEvent) -> TabAction {
         TabAction::None
+    }
+    fn handle_key_with_context(
+        &mut self,
+        key: crossterm::event::KeyEvent,
+        _context: DashboardRenderContext,
+    ) -> TabAction {
+        self.handle_key(key)
     }
     fn on_focus(&mut self) {}
     fn on_blur(&mut self) {}
@@ -872,9 +904,13 @@ impl DashboardPanels {
         None
     }
 
-    fn draw_active_lines(&self, state: &DashboardState) -> Vec<String> {
+    fn draw_active_lines(
+        &self,
+        state: &DashboardState,
+        context: DashboardRenderContext,
+    ) -> Vec<String> {
         self.panel(state.active_tab)
-            .map(|panel| panel.draw_lines(state))
+            .map(|panel| panel.draw_lines_with_context(state, context))
             .unwrap_or_else(|| vec![format!("Active: {}", state.active_tab.title())])
     }
 }
@@ -940,6 +976,7 @@ pub fn render_dashboard_with_panels_to_string(
     width: u16,
     height: u16,
 ) -> String {
+    let context = DashboardRenderContext::new(width, height);
     let rule = "-".repeat(width.clamp(1, 120) as usize);
     let mut lines = Vec::new();
     lines.push("Zen Agent Dashboard".to_owned());
@@ -957,7 +994,7 @@ pub fn render_dashboard_with_panels_to_string(
             .join(" | "),
     );
     lines.push(rule.clone());
-    lines.extend(panels.draw_active_lines(state));
+    lines.extend(panels.draw_active_lines(state, context));
     lines.push(rule);
     lines.push(state.status_line.clone());
 
@@ -986,6 +1023,15 @@ pub fn handle_dashboard_key(
     panels: &mut DashboardPanels,
     key: crossterm::event::KeyEvent,
 ) -> DashboardAction {
+    handle_dashboard_key_with_context(state, panels, key, DashboardRenderContext::default())
+}
+
+pub fn handle_dashboard_key_with_context(
+    state: &mut DashboardState,
+    panels: &mut DashboardPanels,
+    key: crossterm::event::KeyEvent,
+    context: DashboardRenderContext,
+) -> DashboardAction {
     let previous_tab = state.active_tab;
     let action = keys::handle_global_key(state, key);
     match action {
@@ -1002,7 +1048,7 @@ pub fn handle_dashboard_key(
         }
         DashboardAction::None => {
             if let Some(panel) = panels.panel_mut(state.active_tab) {
-                if let TabAction::Status(status) = panel.handle_key(key) {
+                if let TabAction::Status(status) = panel.handle_key_with_context(key, context) {
                     state.status_line = status;
                 }
             }
@@ -2248,6 +2294,9 @@ pub async fn run_dashboard(
             drain_dashboard_data_events(&mut state, &mut panels, &mut refresh, &mut data_rx);
             schedule_dashboard_data_refresh(&state, &mut panels, &mut refresh, &data_tx);
 
+            let terminal_size = terminal.size()?;
+            let render_context =
+                DashboardRenderContext::new(terminal_size.width, terminal_size.height);
             terminal.draw(|frame| {
                 let area = frame.area();
                 let rendered = render_dashboard_with_panels_to_string(
@@ -2263,7 +2312,12 @@ pub async fn run_dashboard(
 
             if event::poll(Duration::from_millis(50))? {
                 match event::read()? {
-                    Event::Key(key) => match handle_dashboard_key(&mut state, &mut panels, key) {
+                    Event::Key(key) => match handle_dashboard_key_with_context(
+                        &mut state,
+                        &mut panels,
+                        key,
+                        render_context,
+                    ) {
                         DashboardAction::Quit => break,
                         DashboardAction::None
                         | DashboardAction::SwitchTab(_)

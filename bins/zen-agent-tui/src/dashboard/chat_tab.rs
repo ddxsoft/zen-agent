@@ -1,5 +1,5 @@
 use super::session_sidebar::{render_session_sidebar_lines, SessionSidebarState};
-use super::{DashboardState, DashboardTab, DashboardTabPanel, TabAction};
+use super::{DashboardRenderContext, DashboardState, DashboardTab, DashboardTabPanel, TabAction};
 use crate::{handle_interactive_key_event, ui, InteractiveKeyAction};
 use crossterm::event::KeyEvent;
 use std::time::{Duration, Instant};
@@ -296,15 +296,32 @@ impl DashboardTabPanel for ChatTab {
     }
 
     fn draw_lines(&self, _state: &DashboardState) -> Vec<String> {
-        render_chat_tab_lines(
+        self.draw_lines_with_context(_state, DashboardRenderContext::default())
+    }
+
+    fn draw_lines_with_context(
+        &self,
+        _state: &DashboardState,
+        context: DashboardRenderContext,
+    ) -> Vec<String> {
+        render_chat_tab_lines_with_context(
             self.state.as_ref(),
             self.session_id.as_deref(),
             self.focused,
             Some(&self.session_sidebar),
+            context,
         )
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> TabAction {
+        self.handle_key_with_context(key, DashboardRenderContext::default())
+    }
+
+    fn handle_key_with_context(
+        &mut self,
+        key: KeyEvent,
+        context: DashboardRenderContext,
+    ) -> TabAction {
         if key.code == crossterm::event::KeyCode::Char('e')
             && key
                 .modifiers
@@ -380,10 +397,7 @@ impl DashboardTabPanel for ChatTab {
             );
         };
 
-        let transcript_max_scroll = state
-            .transcript_lines
-            .len()
-            .saturating_sub(CHAT_TAB_TRANSCRIPT_VISIBLE_LINES) as u16;
+        let transcript_max_scroll = dashboard_chat_transcript_max_scroll(state, context.width);
         match handle_interactive_key_event(state, key, transcript_max_scroll) {
             InteractiveKeyAction::Noop => TabAction::None,
             InteractiveKeyAction::Exit => {
@@ -492,6 +506,22 @@ pub fn render_chat_tab_lines(
     focused: bool,
     sidebar: Option<&SessionSidebarState>,
 ) -> Vec<String> {
+    render_chat_tab_lines_with_context(
+        state,
+        session_id,
+        focused,
+        sidebar,
+        DashboardRenderContext::default(),
+    )
+}
+
+pub fn render_chat_tab_lines_with_context(
+    state: Option<&ui::InteractiveChatState>,
+    session_id: Option<&str>,
+    focused: bool,
+    sidebar: Option<&SessionSidebarState>,
+    context: DashboardRenderContext,
+) -> Vec<String> {
     let mut lines = vec![
         "Active: Chat".to_owned(),
         format!("watch: {}", if focused { "focused" } else { "paused" }),
@@ -546,19 +576,7 @@ pub fn render_chat_tab_lines(
             .unwrap_or_default()
     ));
     lines.push("Transcript".to_owned());
-    let transcript_window =
-        transcript_window(&state.transcript_lines, CHAT_TAB_TRANSCRIPT_VISIBLE_LINES, state);
-    lines.extend(
-        transcript_window
-            .into_iter()
-            .map(|line| redact_chat_frame_value(line)),
-    );
-    if !state.assistant_stream_text.is_empty() {
-        lines.push(format!(
-            "assistant(stream): {}",
-            redact_chat_frame_value(&state.assistant_stream_text)
-        ));
-    }
+    lines.extend(transcript_window(state, context.width));
     lines.push("Activity".to_owned());
     lines.extend(
         state
@@ -591,20 +609,41 @@ fn redact_chat_frame_value(value: &str) -> String {
     super::redact_dashboard_metadata(value)
 }
 
-fn transcript_window<'a>(
-    transcript_lines: &'a [String],
-    visible_lines: usize,
-    state: &ui::InteractiveChatState,
-) -> Vec<&'a str> {
-    if transcript_lines.is_empty() || visible_lines == 0 {
+fn dashboard_transcript_rows(state: &ui::InteractiveChatState, width: u16) -> Vec<String> {
+    let mut transcript = state
+        .transcript_lines
+        .iter()
+        .map(|line| redact_chat_frame_value(line))
+        .collect::<Vec<_>>();
+    if !state.assistant_stream_text.is_empty() {
+        transcript.push(format!(
+            "assistant(stream): {}",
+            redact_chat_frame_value(&state.assistant_stream_text)
+        ));
+    }
+    ui::visual_rows(&transcript.join("\n"), width.max(1) as usize)
+}
+
+pub fn dashboard_chat_transcript_max_scroll(state: &ui::InteractiveChatState, width: u16) -> u16 {
+    dashboard_transcript_rows(state, width)
+        .len()
+        .saturating_sub(CHAT_TAB_TRANSCRIPT_VISIBLE_LINES)
+        .min(u16::MAX as usize) as u16
+}
+
+fn transcript_window(state: &ui::InteractiveChatState, width: u16) -> Vec<String> {
+    let transcript_rows = dashboard_transcript_rows(state, width);
+    if transcript_rows.is_empty() {
         return Vec::new();
     }
-    let max_scroll = transcript_lines.len().saturating_sub(visible_lines) as u16;
+    let max_scroll = transcript_rows
+        .len()
+        .saturating_sub(CHAT_TAB_TRANSCRIPT_VISIBLE_LINES)
+        .min(u16::MAX as usize) as u16;
     let start = state.current_transcript_scroll(max_scroll) as usize;
-    transcript_lines
-        .iter()
+    transcript_rows
+        .into_iter()
         .skip(start)
-        .take(visible_lines)
-        .map(String::as_str)
+        .take(CHAT_TAB_TRANSCRIPT_VISIBLE_LINES)
         .collect()
 }
