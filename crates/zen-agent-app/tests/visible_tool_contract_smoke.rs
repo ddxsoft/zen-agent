@@ -87,6 +87,77 @@ async fn model_path_recovers_literal_native_tool_name_without_policy_reject() ->
     Ok(())
 }
 
+#[tokio::test]
+async fn exact_name_hardening_is_request_scoped() -> Result<()> {
+    let model = LiteralNativeThenRecoverChatModel::default();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let reply = service
+        .session()
+        .submit_prompt(started.session_id.clone(), "please call a tool".to_owned())
+        .await?;
+    assert_eq!(reply.assistant_text, "recovered after invalid tool name");
+
+    let requests = model.captured_requests();
+    assert!(requests.len() >= 2);
+    let first = &requests[0];
+    assert!(!first.tools.is_empty());
+    for tool in &first.tools {
+        assert!(
+            tool.description.contains("exact name"),
+            "missing exact-name hardening for {}: {}",
+            tool.name,
+            tool.description
+        );
+        assert!(
+            tool.description.contains(&tool.name),
+            "description should cite tool name {}: {}",
+            tool.name,
+            tool.description
+        );
+    }
+    let note_needle =
+        "Tool function names must match the provided tools list exactly";
+    let first_note_count = first
+        .messages
+        .iter()
+        .filter(|message| message.content.contains(note_needle))
+        .count();
+    assert_eq!(
+        first_note_count, 1,
+        "request-scoped note must appear exactly once on first complete"
+    );
+
+    let second = &requests[1];
+    let second_note_count = second
+        .messages
+        .iter()
+        .filter(|message| message.content.contains(note_needle))
+        .count();
+    assert_eq!(
+        second_note_count, 1,
+        "durable turn messages must not accumulate duplicate exact-name notes; got {}",
+        second_note_count
+    );
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    let durable_note_hits = events
+        .iter()
+        .filter(|event| event.payload_json.contains(note_needle))
+        .count();
+    assert_eq!(
+        durable_note_hits, 0,
+        "exact-name note must not land in durable runtime event payloads"
+    );
+    Ok(())
+}
+
 /// Operator `tool:` path keeps gate off (`visible_tool_names: None`).
 /// Full regression lives in `tool_approval_runtime_smoke` (`tool:unknown.tool`).
 #[tokio::test]
@@ -210,6 +281,13 @@ struct LiteralNativeThenRecoverChatModel {
 impl LiteralNativeThenRecoverChatModel {
     fn call_count(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
+    }
+
+    fn captured_requests(&self) -> Vec<ChatCompletionRequest> {
+        self.requests
+            .lock()
+            .expect("requests mutex")
+            .clone()
     }
 }
 

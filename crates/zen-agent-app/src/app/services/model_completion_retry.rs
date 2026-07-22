@@ -20,6 +20,42 @@ use crate::session::{
     },
 };
 
+pub(crate) const TOOL_USE_EXACT_NAME_NOTE: &str =
+    "Tool function names must match the provided tools list exactly. Do not call toolset labels or name prefixes.";
+
+fn apply_exact_tool_name_description(tool: &mut ToolSpec) {
+    let marker = "exact name";
+    if tool.description.contains(marker) {
+        return;
+    }
+    tool.description.push_str(&format!(
+        " Call this tool only with the exact name `{}`. Do not use prefixes or toolset labels as the tool name.",
+        tool.name
+    ));
+}
+
+fn build_model_completion_request(
+    messages: &[ModelMessage],
+    tools: &[ToolSpec],
+) -> ChatCompletionRequest {
+    let mut request_messages = messages.to_vec();
+    if !tools.is_empty()
+        && !request_messages
+            .iter()
+            .any(|message| message.content.contains(TOOL_USE_EXACT_NAME_NOTE))
+    {
+        request_messages.insert(0, ModelMessage::system(TOOL_USE_EXACT_NAME_NOTE));
+    }
+    let mut request_tools = tools.to_vec();
+    for tool in &mut request_tools {
+        apply_exact_tool_name_description(tool);
+    }
+    ChatCompletionRequest {
+        messages: request_messages,
+        tools: request_tools,
+    }
+}
+
 pub(crate) struct ReactiveRetryLlmCompactionConfig {
     pub enabled: bool,
     pub max_input_units: u32,
@@ -114,10 +150,7 @@ impl ModelCompletionRetryService {
             metadata,
             tools,
         } = input;
-        let request = ChatCompletionRequest {
-            messages: messages.clone(),
-            tools: tools.clone(),
-        };
+        let request = build_model_completion_request(&messages, &tools);
         match await_model_completion(
             &turn_context,
             runtime.model_cancellation_safety(),
@@ -216,10 +249,7 @@ impl ModelCompletionRetryService {
         R: ModelCompletionRetryRuntimePort + ?Sized,
     {
         let request_tools = tools.clone();
-        let request = ChatCompletionRequest {
-            messages: prepared_retry.retry_messages.clone(),
-            tools,
-        };
+        let request = build_model_completion_request(&prepared_retry.retry_messages, &tools);
         turn_context.checkpoint()?;
         match await_model_completion(
             turn_context,
