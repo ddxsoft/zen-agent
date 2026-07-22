@@ -524,6 +524,7 @@ impl PromptExecutionEngine {
                 next_sequence_no: attempt.next_sequence_no,
                 prompt_mode,
                 initial_completion: attempt.completion,
+                request_tools: attempt.request_tools,
                 approval_source,
             })
             .await

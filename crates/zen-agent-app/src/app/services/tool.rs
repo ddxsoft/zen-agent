@@ -15,7 +15,7 @@ use zen_agent_domain::{
     SandboxProfileSelectedPayload, TaskId, ToolCallCompletedPayload, ToolCallId,
     ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
     ToolPermissionLevel, ToolRuntimeContractKind, ToolRuntimeOutcome, ToolSource, ToolSpec,
-    WorkspaceId,
+    WorkspaceId, ModelToolCall, VISIBLE_TOOL_NAME_LIST_CAP,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, ExecutionCancellationSafety,
@@ -393,6 +393,27 @@ impl ToolService {
                 "model requested invalid tool call: missing tool name",
                 transitions,
             )));
+        }
+
+        if let Some(visible_tool_names) = input.visible_tool_names.as_ref() {
+            if !visible_tool_names
+                .iter()
+                .any(|name| name == &input.tool_call.tool_name)
+            {
+                let outcome = self
+                    .persist_unknown_or_invisible_tool_reject(
+                        input.turn_context.clone(),
+                        input.session.clone(),
+                        input.task.clone(),
+                        input.tool_call.clone(),
+                        input.sequence_start,
+                        visible_tool_names,
+                    )
+                    .await?;
+                return Ok(ToolCallExecutionOutcome::Completed(
+                    RegisteredToolCallAppOutcome::Executed(outcome),
+                ));
+            }
         }
 
         self.execute_registered_tool_request(
@@ -1014,6 +1035,7 @@ impl ToolService {
                 recommended_task_transition: Some(
                     TaskTransitionRecommendation::tool_execution_finished(),
                 ),
+                is_unknown_or_invisible_reject: false,
             },
         ))
     }
@@ -1123,6 +1145,123 @@ impl ToolService {
             &mut next_sequence_no,
         ));
         Ok(pending_task_transitions)
+    }
+
+    async fn persist_unknown_or_invisible_tool_reject(
+        &self,
+        turn_context: crate::session::cancellation::TurnExecutionContext,
+        session: zen_agent_domain::SessionRecord,
+        executing_task: zen_agent_domain::TaskRecord,
+        model_tool_call: ModelToolCall,
+        sequence_start: i64,
+        visible_tool_names: &[String],
+    ) -> Result<RegisteredToolExecutionOutcome> {
+        turn_context.checkpoint()?;
+        let provider_tool_call_id = model_tool_call.tool_call_id.clone();
+        let tool_call_id = registered_tool_call_id(Some(provider_tool_call_id.as_str()));
+        let now = OffsetDateTime::now_utc();
+        let mut stored_tool_call = self
+            .deps
+            .tool_calls
+            .create_tool_call(ToolCallRecord {
+                tool_call_id,
+                task_id: executing_task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                tool_name: model_tool_call.tool_name.clone(),
+                input_json: model_tool_call.arguments_json.clone(),
+                lifecycle_state: ToolCallLifecycleState::Requested,
+                output_json: None,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let mut next_sequence_no = sequence_start;
+        let pending_task_transitions =
+            vec![self.mark_tool_requested_without_runtime_event(executing_task.clone())];
+        self.deps
+            .journal
+            .append(
+                &session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ToolCallRequested,
+                serde_json::to_string(&ToolCallRequestedPayload {
+                    tool_call_id: stored_tool_call.tool_call_id.0.to_string(),
+                    task_id: executing_task.task_id.0.to_string(),
+                    turn_id: executing_task.turn_id.clone(),
+                    tool_name: stored_tool_call.tool_name.clone(),
+                })?,
+            )
+            .await?;
+
+        let output_json = build_unknown_or_invisible_tool_result_json(
+            &model_tool_call.tool_name,
+            visible_tool_names,
+        );
+        let message = format!(
+            "`{}` is not a visible tool for this turn",
+            model_tool_call.tool_name
+        );
+        let contract_output = tool_runtime_contract_output_json(
+            ToolRuntimeContractKind::UnknownOrInvisibleTool,
+            "unknown_or_invisible_tool",
+            message.clone(),
+            "not a visible tool",
+            true,
+        );
+        // Prefer model-facing payload with visible names; keep contract_kind markers.
+        let mut merged: serde_json::Value =
+            serde_json::from_str(&contract_output).unwrap_or_else(|_| serde_json::json!({}));
+        if let Ok(extra) = serde_json::from_str::<serde_json::Value>(&output_json) {
+            if let (Some(base), Some(more)) = (merged.as_object_mut(), extra.as_object()) {
+                for (key, value) in more {
+                    base.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        let output_json = merged.to_string();
+        stored_tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
+        stored_tool_call.output_json = Some(output_json.clone());
+        stored_tool_call.updated_at = OffsetDateTime::now_utc();
+        let failed_tool_call = self
+            .deps
+            .tool_calls
+            .update_tool_call(stored_tool_call)
+            .await?;
+        let output_projection_json = Some(tool_event_output_projection(&output_json));
+        self.deps
+            .journal
+            .append(
+                &session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ToolCallCompleted,
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
+                    task_id: executing_task.task_id.0.to_string(),
+                    turn_id: executing_task.turn_id.clone(),
+                    tool_name: failed_tool_call.tool_name.clone(),
+                    outcome: ToolRuntimeOutcome::Rejected.as_str().to_owned(),
+                    output_json: output_json.clone(),
+                    output_projection_json,
+                })?,
+            )
+            .await?;
+        if let Some(side_effects) = &self.deps.side_effects {
+            side_effects.on_post_tool_use().await;
+        }
+        Ok(RegisteredToolExecutionOutcome {
+            task: executing_task,
+            tool_result_message: ModelMessage::tool(
+                provider_tool_call_id,
+                Some(model_tool_call.tool_name),
+                output_json,
+            ),
+            next_sequence_no,
+            pending_task_transitions,
+            recommended_task_transition: Some(
+                TaskTransitionRecommendation::tool_execution_finished(),
+            ),
+            is_unknown_or_invisible_reject: true,
+        })
     }
 
     async fn append_non_executed_tool_outcome(
@@ -1373,6 +1512,31 @@ fn registered_tool_call_id(provider_tool_call_id: Option<&str>) -> ToolCallId {
             .and_then(|value| Uuid::parse_str(value).ok())
             .unwrap_or_else(Uuid::new_v4),
     )
+}
+
+fn build_unknown_or_invisible_tool_result_json(
+    requested_name: &str,
+    visible_tool_names: &[String],
+) -> String {
+    let (names, remainder) = if visible_tool_names.len() > VISIBLE_TOOL_NAME_LIST_CAP {
+        (
+            &visible_tool_names[..VISIBLE_TOOL_NAME_LIST_CAP],
+            visible_tool_names.len() - VISIBLE_TOOL_NAME_LIST_CAP,
+        )
+    } else {
+        (visible_tool_names, 0)
+    };
+    serde_json::json!({
+        "error": "unknown_or_invisible_tool",
+        "message": format!(
+            "`{requested_name}` is not a visible tool for this turn. Call a tool using an exact name from visible_tool_names. Do not use toolset labels or prefixes as tool names."
+        ),
+        "requested_tool_name": requested_name,
+        "visible_tool_names": names,
+        "visible_tool_names_remainder": remainder,
+        "contract_kind": "unknown_or_invisible_tool"
+    })
+    .to_string()
 }
 
 fn is_mcp_mutation_tool(tool: &ToolSpec) -> bool {

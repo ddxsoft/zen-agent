@@ -71,6 +71,7 @@ pub(crate) struct RegisteredToolExecutionOutcome {
     pub next_sequence_no: i64,
     pub pending_task_transitions: Vec<ToolTaskTransitionIntent>,
     pub recommended_task_transition: Option<TaskTransitionRecommendation>,
+    pub is_unknown_or_invisible_reject: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -342,6 +343,7 @@ pub(crate) struct PreparedModelCompletionAttempt {
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedModelCompletionAttemptResult {
     pub completion: ChatCompletionResult,
+    pub request_tools: Vec<zen_agent_domain::ToolSpec>,
     pub next_sequence_no: i64,
 }
 
@@ -354,6 +356,7 @@ pub(crate) struct PreparedModelCompletionContinuation {
     pub next_sequence_no: i64,
     pub prompt_mode: PromptExecutionMode,
     pub initial_completion: ChatCompletionResult,
+    pub request_tools: Vec<zen_agent_domain::ToolSpec>,
     pub approval_source: zen_agent_domain::ApprovalSource,
 }
 
@@ -379,6 +382,9 @@ pub(crate) struct ExecuteToolCallInput {
     pub sequence_start: i64,
     pub completion_mode: String,
     pub approval_source: zen_agent_domain::ApprovalSource,
+    /// `None` disables the visible-tool gate (operator `tool:` path).
+    /// `Some(names)` enables the gate against the completion's tools snapshot.
+    pub visible_tool_names: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone)]

@@ -23,6 +23,7 @@ pub(crate) struct ModelToolCallsOutcomeInput {
     pub prompt_mode: PromptExecutionMode,
     pub tool_calls: Vec<ModelToolCall>,
     pub approval_source: zen_agent_domain::ApprovalSource,
+    pub visible_tool_names: Option<Vec<String>>,
 }
 
 pub(crate) struct ModelToolCallsExecutionInput {
@@ -30,6 +31,7 @@ pub(crate) struct ModelToolCallsExecutionInput {
     pub executing_task: TaskRecord,
     pub tool_calls: Vec<ModelToolCall>,
     pub approval_source: zen_agent_domain::ApprovalSource,
+    pub visible_tool_names: Option<Vec<String>>,
 }
 
 pub(crate) enum ModelToolCallsFailFastDecision {
@@ -64,6 +66,7 @@ pub(crate) trait ModelToolCallRuntimePort: Sync {
         tool_call: ModelToolCall,
         next_sequence_no: i64,
         approval_source: zen_agent_domain::ApprovalSource,
+        visible_tool_names: Option<Vec<String>>,
     ) -> Result<RegisteredToolCallAppOutcome>;
 }
 
@@ -87,6 +90,7 @@ impl ModelToolCallOutcomeService {
             prompt_mode,
             tool_calls,
             approval_source,
+            visible_tool_names,
         } = input;
         Self::fail_fast_model_tool_calls_outcome(
             runtime,
@@ -107,6 +111,7 @@ impl ModelToolCallOutcomeService {
                 executing_task,
                 tool_calls,
                 approval_source,
+                visible_tool_names,
             },
             task_events,
             messages,
@@ -130,6 +135,7 @@ impl ModelToolCallOutcomeService {
             mut executing_task,
             tool_calls,
             approval_source,
+            visible_tool_names,
         } = input;
         messages.push(ModelMessage::assistant_tool_calls(tool_calls.clone()));
         for tool_call in tool_calls {
@@ -141,6 +147,7 @@ impl ModelToolCallOutcomeService {
                     tool_call,
                     *next_sequence_no,
                     approval_source,
+                    visible_tool_names.clone(),
                 )
                 .await?
             {

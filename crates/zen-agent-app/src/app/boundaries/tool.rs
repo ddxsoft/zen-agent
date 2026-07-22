@@ -67,6 +67,7 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
         tool_call: ModelToolCall,
         next_sequence_no: i64,
         approval_source: zen_agent_domain::ApprovalSource,
+        visible_tool_names: Option<Vec<String>>,
     ) -> anyhow::Result<RegisteredToolCallAppOutcome> {
         let turn_context = self
             .turn_cancellations
@@ -82,6 +83,7 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
                 sequence_start: next_sequence_no,
                 completion_mode: "model_turn_loop".to_owned(),
                 approval_source,
+                visible_tool_names,
             })
             .await?
         {

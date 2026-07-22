@@ -1194,7 +1194,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             .list_task_event_records(&input.executing_task.task_id)
             .await?;
         let mut next_sequence_no = input.next_sequence_no;
-        let completion = ModelCompletionRetryService::execute_model_completion_with_reactive_retry(
+        let completed = ModelCompletionRetryService::execute_model_completion_with_reactive_retry(
             self,
             ModelCompletionRetryInput {
                 turn_context: input.turn_context,
@@ -1209,7 +1209,8 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         )
         .await?;
         Ok(PreparedModelCompletionAttemptResult {
-            completion,
+            completion: completed.completion,
+            request_tools: completed.request_tools,
             next_sequence_no,
         })
     }
@@ -1230,9 +1231,10 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 messages: input.messages,
                 next_sequence_no: input.next_sequence_no,
                 prompt_mode: input.prompt_mode,
-                initial_completion: Some(ModelTurnLoopInitialCompletion::Completion(
-                    input.initial_completion,
-                )),
+                initial_completion: Some(ModelTurnLoopInitialCompletion::Completion {
+                    completion: input.initial_completion,
+                    request_tools: input.request_tools,
+                }),
                 approval_source: input.approval_source,
             },
             &mut task_events,

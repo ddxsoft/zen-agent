@@ -18,7 +18,7 @@ use crate::{
             },
             model_completion_retry::{
                 ModelCompletionRetryInput, ModelCompletionRetryRuntimePort,
-                ModelCompletionRetryService,
+                ModelCompletionRetryService, ModelCompletionWithTools,
             },
             model_loop_context::{
                 ModelLoopContextRuntimePort, ModelLoopContextService, ModelLoopContextSignalInput,
@@ -53,7 +53,10 @@ pub(crate) enum ModelTurnLoopInitialCompletion {
         metadata: ChatModelCapabilityMetadata,
         tools: Vec<ToolSpec>,
     },
-    Completion(ChatCompletionResult),
+    Completion {
+        completion: ChatCompletionResult,
+        request_tools: Vec<ToolSpec>,
+    },
 }
 
 pub(crate) trait ModelTurnLoopRuntimePort:
@@ -106,9 +109,18 @@ impl ModelTurnLoopService {
                 messages = applied_reduction.messages;
             }
 
-            let completion = if turn_index == 0 {
+            let ModelCompletionWithTools {
+                completion,
+                request_tools,
+            } = if turn_index == 0 {
                 match initial_completion.take() {
-                    Some(ModelTurnLoopInitialCompletion::Completion(completion)) => completion,
+                    Some(ModelTurnLoopInitialCompletion::Completion {
+                        completion,
+                        request_tools,
+                    }) => ModelCompletionWithTools {
+                        completion,
+                        request_tools,
+                    },
                     Some(ModelTurnLoopInitialCompletion::ModelCall { metadata, tools }) => {
                         Self::execute_model_completion_with_reactive_retry(
                             runtime,
@@ -150,6 +162,12 @@ impl ModelTurnLoopService {
                 )
                 .await?
             };
+            let visible_tool_names = Some(
+                request_tools
+                    .iter()
+                    .map(|tool| tool.name.clone())
+                    .collect::<Vec<_>>(),
+            );
 
             match completion.outcome {
                 ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
@@ -178,6 +196,7 @@ impl ModelTurnLoopService {
                             prompt_mode,
                             tool_calls,
                             approval_source,
+                            visible_tool_names,
                         },
                         task_events,
                         &mut messages,
@@ -215,7 +234,7 @@ impl ModelTurnLoopService {
         task_events: &mut Vec<TaskEventRecord>,
         next_sequence_no: &mut i64,
         prompt_mode: PromptExecutionMode,
-    ) -> Result<ChatCompletionResult>
+    ) -> Result<ModelCompletionWithTools>
     where
         R: ModelTurnLoopRuntimePort + ?Sized,
     {
@@ -254,7 +273,7 @@ impl ModelTurnLoopService {
         next_sequence_no: &mut i64,
         metadata: ChatModelCapabilityMetadata,
         tools: Vec<ToolSpec>,
-    ) -> Result<ChatCompletionResult>
+    ) -> Result<ModelCompletionWithTools>
     where
         R: ModelTurnLoopRuntimePort + ?Sized,
     {

@@ -37,6 +37,12 @@ pub(crate) struct ModelCompletionRetryInput {
     pub tools: Vec<ToolSpec>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ModelCompletionWithTools {
+    pub completion: ChatCompletionResult,
+    pub request_tools: Vec<ToolSpec>,
+}
+
 #[async_trait]
 pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
     fn model_cancellation_safety(&self) -> ExecutionCancellationSafety;
@@ -96,7 +102,7 @@ impl ModelCompletionRetryService {
         input: ModelCompletionRetryInput,
         task_events: &mut Vec<TaskEventRecord>,
         next_sequence_no: &mut i64,
-    ) -> Result<ChatCompletionResult>
+    ) -> Result<ModelCompletionWithTools>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
     {
@@ -127,7 +133,10 @@ impl ModelCompletionRetryService {
         {
             Ok(completion) => {
                 turn_context.checkpoint()?;
-                Ok(completion)
+                Ok(ModelCompletionWithTools {
+                    completion,
+                    request_tools: tools,
+                })
             }
             Err(error) => {
                 turn_context.checkpoint()?;
@@ -202,10 +211,11 @@ impl ModelCompletionRetryService {
         metadata: ChatModelCapabilityMetadata,
         tools: Vec<ToolSpec>,
         prepared_retry: PreparedReactiveRetryCompaction,
-    ) -> Result<ChatCompletionResult>
+    ) -> Result<ModelCompletionWithTools>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
     {
+        let request_tools = tools.clone();
         let request = ChatCompletionRequest {
             messages: prepared_retry.retry_messages.clone(),
             tools,
@@ -233,7 +243,10 @@ impl ModelCompletionRetryService {
                     prepared_retry.result_payload("succeeded"),
                 )
                 .await?;
-                Ok(completion)
+                Ok(ModelCompletionWithTools {
+                    completion,
+                    request_tools,
+                })
             }
             Err(retry_error) => {
                 turn_context.checkpoint()?;
