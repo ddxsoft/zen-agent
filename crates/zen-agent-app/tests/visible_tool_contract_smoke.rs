@@ -182,6 +182,31 @@ async fn operator_unknown_tool_still_policy_rejects() -> Result<()> {
     Ok(())
 }
 
+/// Visible registered tools that are truly policy-denied must keep policy semantics
+/// (not reclassified as `unknown_or_invisible_tool`). Covered in depth by
+/// `tool_approval_runtime_smoke` / `policy_budget_sandbox_runtime_smoke`.
+#[tokio::test]
+async fn visible_tool_policy_deny_keeps_policy_rejected_semantics() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let err = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            r#"tool:unknown.tool {"value":"hello"}"#.to_owned(),
+        )
+        .await
+        .expect_err("unknown operator tool remains policy-denied");
+
+    let message = err.to_string();
+    assert!(message.contains("policy rejected tool: unknown.tool"));
+    assert!(!message.contains("unknown_or_invisible_tool"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn budget_three_sequential_unknown_tool_names_fail_closed() -> Result<()> {
     let model = SequentialUnknownToolBudgetChatModel::default();

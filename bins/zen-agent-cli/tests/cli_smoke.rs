@@ -2719,6 +2719,12 @@ fn cli_formats_control_plane_errors_with_operator_category() {
 
     let context = zen_agent_cli::format_operator_error("context pressure exceeded");
     assert!(context.contains("category: context"));
+
+    let tool = zen_agent_cli::format_operator_error(
+        "RPC failed (Internal error): unknown_or_invisible_tool: `native` is not a visible tool",
+    );
+    assert!(tool.contains("category: tool"));
+    assert!(!tool.contains("category: unknown"));
 }
 
 #[test]
@@ -4142,6 +4148,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
     client
         .submit_prompt(SubmitPromptRequest {
             session_id,
+            turn_id: String::new(),
             prompt_text: prompt_text.to_owned(),
             skill_names: vec![],
         })
@@ -4162,6 +4169,7 @@ async fn submit_prompt_and_return_task(
     let reply = client
         .submit_prompt(SubmitPromptRequest {
             session_id,
+            turn_id: String::new(),
             prompt_text: prompt_text.to_owned(),
             skill_names: vec![],
         })

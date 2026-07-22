@@ -103,7 +103,11 @@ fn task_event_json_summary(event: &client::TaskEventSnapshot) -> String {
 }
 
 pub fn format_operator_error(message: &str) -> String {
-    let category = if message.contains("approval") {
+    let category = if message.contains("unknown_or_invisible_tool")
+        || message.contains("not a visible tool")
+    {
+        "tool"
+    } else if message.contains("approval") {
         "approval"
     } else if message.contains("context")
         || message.contains("compression")
