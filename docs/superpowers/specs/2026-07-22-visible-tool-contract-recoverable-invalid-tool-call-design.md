@@ -1,18 +1,22 @@
-# Visible Tool Contract And Recoverable Invalid Tool Call
+# Zen Agent v0.15.4 Visible Tool Contract And Recoverable Invalid Tool Call
 
 > Date: 2026-07-22
+> Version: **v0.15.4**
 > Status: Approved for planning (pending implementation plan)
+> Baseline: v0.15.3 tag (`v0.15.3`) — ACP compatibility / Zed local packaging closed;
+> this patch does not reopen ACP Registry, auth, or editor packaging scope.
 > Problem: `zen chat` fails with `policy rejected tool: native` when the model
 > truncates or invents a tool name (for example the `native.*` prefix) instead of
 > using a full visible tool name such as `native.fs.list`.
 
 ## 1. Goal
 
-Stop treating unknown or invisible model tool names as a fatal turn failure that
-bubbles as an opaque `category: unknown` RPC error. Enforce a **visible-tool
-name contract** before policy, return a non-executing tool result so the model
-can retry with a correct name, harden tool descriptions to reduce recurrence,
-and classify operator errors as `tool`.
+v0.15.4 is a focused post-v0.15.3 runtime/UX patch. Stop treating unknown or
+invisible model tool names as a fatal turn failure that bubbles as an opaque
+`category: unknown` RPC error. Enforce a **visible-tool name contract** before
+policy, return a non-executing tool result so the model can retry with a correct
+name, harden tool descriptions to reduce recurrence, and classify operator
+errors as `tool`.
 
 Success means:
 
@@ -270,15 +274,18 @@ app-level smoke over full workspace gates unless release owner requires more.
 - Automatic tool-name correction or fuzzy matching
 - Renaming the `native.*` tool catalog
 - Making all policy/sandbox failures recoverable
-- ACP / Registry / editor packaging changes
+- ACP / Registry / editor packaging changes (remain closed at v0.15.3)
 - New chat tool for listing MCP servers
+- Unrelated scheduler / skills / channel features
 - Workspace-wide PASS claims without explicit release-owner runs
+- Declaring v0.16.0 scope inside this patch
 
 ## 12. Implementation Handoff
 
-After this spec is accepted, create an implementation plan under
-`docs/superpowers/plans/` (or `docs/plans/`) via `writing-plans`, with red →
-green focused tests first, then:
+After this spec is accepted, create a **v0.15.4** implementation plan under
+`docs/superpowers/plans/` (and mirror under `docs/plans/v0.15.4/` if the repo
+keeps versioned plan trees), via `writing-plans`, with red → green focused tests
+first, then:
 
 1. Domain contract kind additive change
 2. Visible-set plumbing into tool execution
