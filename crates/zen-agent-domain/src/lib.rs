@@ -36,6 +36,7 @@ mod stewardship;
 mod task;
 mod task_event;
 mod tool_call;
+mod tool_name_projection;
 mod tool_registry;
 mod transcript;
 
@@ -312,6 +313,10 @@ pub use tool_call::{
     ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
     SUGGESTED_EXACT_NAME_LIST_CAP, UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET,
     VISIBLE_TOOL_NAME_LIST_CAP,
+};
+pub use tool_name_projection::{
+    EffectiveToolNamePolicy, ToolNameMapping, ToolNamePolicy, ToolNameProjectionSnapshot,
+    ToolNameResolution, ToolNameResolutionDisposition, PROVIDER_SAFE_TOOL_NAME_ALGORITHM_VERSION,
 };
 pub use tool_registry::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, McpToolGrant,
