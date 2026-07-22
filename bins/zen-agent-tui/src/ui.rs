@@ -2082,6 +2082,48 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
     );
 }
 
+pub fn interactive_chat_transcript_text(state: &InteractiveChatState) -> String {
+    if state.assistant_stream_text.is_empty() {
+        state.transcript_lines.join("\n")
+    } else if state.transcript_lines.is_empty() {
+        state.assistant_stream_text.clone()
+    } else {
+        format!(
+            "{}\nassistant(stream): {}",
+            state.transcript_lines.join("\n"),
+            state.assistant_stream_text
+        )
+    }
+}
+
+/// Max scroll offset for the interactive chat transcript viewport.
+/// `terminal_size` is the full terminal size; layout mirrors `draw_interactive_chat`.
+pub fn interactive_chat_transcript_max_scroll(
+    state: &InteractiveChatState,
+    terminal_size: ratatui::layout::Size,
+) -> u16 {
+    let area = ratatui::layout::Rect::new(0, 0, terminal_size.width, terminal_size.height);
+    let composer_line_count = state.composer.lines.len().saturating_add(2);
+    let composer_height = ((composer_line_count as u16) + 2).clamp(4, 8);
+    let header_height = if state.skill_warning_line.is_some() {
+        12
+    } else {
+        11
+    };
+    let areas = Layout::vertical([
+        Constraint::Length(header_height),
+        Constraint::Min(8),
+        Constraint::Length(7),
+        Constraint::Length(composer_height),
+    ])
+    .split(area);
+    let transcript = interactive_chat_transcript_text(state);
+    let viewport_width = areas[1].width.saturating_sub(3) as usize;
+    let viewport_height = areas[1].height.saturating_sub(2) as usize;
+    let line_count = wrapped_line_count(&transcript, viewport_width);
+    line_count.saturating_sub(viewport_height) as u16
+}
+
 pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
     let mut composer_lines = Vec::new();
     for (idx, line) in state.composer.lines.iter().enumerate() {
@@ -2105,17 +2147,7 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
     ])
     .split(frame.area());
 
-    let transcript = if state.assistant_stream_text.is_empty() {
-        state.transcript_lines.join("\n")
-    } else if state.transcript_lines.is_empty() {
-        state.assistant_stream_text.clone()
-    } else {
-        format!(
-            "{}\nassistant(stream): {}",
-            state.transcript_lines.join("\n"),
-            state.assistant_stream_text
-        )
-    };
+    let transcript = interactive_chat_transcript_text(state);
     let transcript_viewport_width = areas[1].width.saturating_sub(3) as usize;
     let transcript_viewport_height = areas[1].height.saturating_sub(2) as usize;
     let transcript_line_count = wrapped_line_count(&transcript, transcript_viewport_width);

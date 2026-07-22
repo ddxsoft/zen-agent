@@ -34,6 +34,7 @@ fn shared_interactive_key_contract_exposes_chat_actions() {
         zen_agent_tui::handle_interactive_key_event(
             &mut state,
             key(KeyCode::Char('a'), KeyModifiers::CONTROL),
+            0,
         ),
         InteractiveKeyAction::Approve
     );
@@ -41,6 +42,7 @@ fn shared_interactive_key_contract_exposes_chat_actions() {
         zen_agent_tui::handle_interactive_key_event(
             &mut state,
             key(KeyCode::Char('d'), KeyModifiers::CONTROL),
+            0,
         ),
         InteractiveKeyAction::Deny
     );
@@ -48,6 +50,7 @@ fn shared_interactive_key_contract_exposes_chat_actions() {
         zen_agent_tui::handle_interactive_key_event(
             &mut state,
             key(KeyCode::Char('i'), KeyModifiers::CONTROL),
+            0,
         ),
         InteractiveKeyAction::Interrupt
     );
@@ -55,6 +58,7 @@ fn shared_interactive_key_contract_exposes_chat_actions() {
         zen_agent_tui::handle_interactive_key_event(
             &mut state,
             key(KeyCode::Char('r'), KeyModifiers::CONTROL),
+            0,
         ),
         InteractiveKeyAction::Resume
     );
@@ -62,6 +66,7 @@ fn shared_interactive_key_contract_exposes_chat_actions() {
         zen_agent_tui::handle_interactive_key_event(
             &mut state,
             key(KeyCode::Char('x'), KeyModifiers::CONTROL),
+            0,
         ),
         InteractiveKeyAction::CancelLatestTask
     );
@@ -75,6 +80,7 @@ fn shared_interactive_key_contract_keeps_composer_characters_local() {
         zen_agent_tui::handle_interactive_key_event(
             &mut state,
             key(KeyCode::Char('/'), KeyModifiers::NONE),
+            0,
         ),
         InteractiveKeyAction::Noop
     );
@@ -100,6 +106,7 @@ fn chat_tab_render_preserves_trailing_blank_composer_line_after_alt_enter() {
         zen_agent_tui::handle_interactive_key_event(
             &mut chat,
             key(KeyCode::Enter, KeyModifiers::ALT),
+            0,
         ),
         InteractiveKeyAction::Noop
     );
@@ -184,6 +191,30 @@ fn chat_tab_transcript_scroll_changes_rendered_window() {
     assert!(rendered.contains("line 01"));
     assert!(rendered.contains("line 12"));
     assert!(!rendered.contains("line 20"));
+}
+
+#[test]
+fn chat_tab_page_up_from_follow_bottom_moves_rendered_window() {
+    let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
+    chat.transcript_lines = (1..=30).map(|index| format!("line {index:02}")).collect();
+    let mut panel = ChatTab::with_state(chat);
+
+    // Default follow-bottom shows the last 12 lines.
+    let bottom = render_chat_tab_lines(panel.state(), Some("session-1"), true, None).join("\n");
+    assert!(bottom.contains("line 19"));
+    assert!(bottom.contains("line 30"));
+    assert!(!bottom.contains("line 01"));
+
+    assert_eq!(
+        panel.handle_key(key(KeyCode::PageUp, KeyModifiers::NONE)),
+        zen_agent_tui::dashboard::TabAction::None
+    );
+    let scrolled = render_chat_tab_lines(panel.state(), Some("session-1"), true, None).join("\n");
+    // max_scroll=18, PageUp step=10 → start at 8 → lines 09..=20
+    assert!(scrolled.contains("line 09"));
+    assert!(scrolled.contains("line 20"));
+    assert!(!scrolled.contains("line 30"));
+    assert!(!scrolled.contains("line 01"));
 }
 
 #[test]

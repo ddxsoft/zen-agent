@@ -967,7 +967,11 @@ pub async fn run_interactive_chat_terminal(
             if event::poll(Duration::from_millis(50))? {
                 match event::read()? {
                     Event::Key(key) => {
-                        let action = handle_interactive_key_event(&mut state, key);
+                        let terminal_size = terminal.size()?;
+                        let transcript_max_scroll =
+                            ui::interactive_chat_transcript_max_scroll(&state, terminal_size);
+                        let action =
+                            handle_interactive_key_event(&mut state, key, transcript_max_scroll);
                         let should_refresh_snapshot = match action {
                             InteractiveKeyAction::Noop
                             | InteractiveKeyAction::Exit
@@ -1207,6 +1211,7 @@ fn trim_blank_lines_preview(text: &str) -> String {
 pub fn handle_interactive_key_event(
     state: &mut ui::InteractiveChatState,
     key: KeyEvent,
+    transcript_max_scroll: u16,
 ) -> InteractiveKeyAction {
     const TRANSCRIPT_PAGE_STEP: u16 = 10;
 
@@ -1217,12 +1222,13 @@ pub fn handle_interactive_key_event(
     match (key.code, key.modifiers) {
         (KeyCode::Esc, _) => InteractiveKeyAction::Exit,
         // Transcript scroll keeps PageUp/PageDown/Home/End.
+        // Callers must pass the real viewport max_scroll; u16::MAX breaks follow-bottom.
         (KeyCode::PageUp, _) => {
-            state.scroll_transcript_up(TRANSCRIPT_PAGE_STEP, u16::MAX);
+            state.scroll_transcript_up(TRANSCRIPT_PAGE_STEP, transcript_max_scroll);
             InteractiveKeyAction::Noop
         }
         (KeyCode::PageDown, _) => {
-            state.scroll_transcript_down(TRANSCRIPT_PAGE_STEP, u16::MAX);
+            state.scroll_transcript_down(TRANSCRIPT_PAGE_STEP, transcript_max_scroll);
             InteractiveKeyAction::Noop
         }
         (KeyCode::Home, _) => InteractiveKeyAction::TranscriptTop,
@@ -1275,7 +1281,7 @@ pub fn handle_interactive_key_event(
 }
 
 pub fn handle_interactive_key_event_for_test(state: &mut ui::InteractiveChatState, key: KeyEvent) {
-    let _ = handle_interactive_key_event(state, key);
+    let _ = handle_interactive_key_event(state, key, 0);
 }
 
 fn is_already_resolved_approval_error(error: &impl std::fmt::Display) -> bool {
@@ -1301,9 +1307,33 @@ mod tests {
                 kind: KeyEventKind::Press,
                 state: KeyEventState::NONE,
             },
+            0,
         );
 
         assert_eq!(action, InteractiveKeyAction::SubmitComposer);
+    }
+
+    #[test]
+    fn page_up_from_follow_bottom_moves_viewport_up_by_page() {
+        let mut state = ui::InteractiveChatState::for_session("session-1".to_owned());
+        assert_eq!(state.transcript_scroll_override, None);
+
+        let max_scroll = 20u16;
+        let action = handle_interactive_key_event(
+            &mut state,
+            KeyEvent {
+                code: KeyCode::PageUp,
+                modifiers: KeyModifiers::NONE,
+                kind: KeyEventKind::Press,
+                state: KeyEventState::NONE,
+            },
+            max_scroll,
+        );
+
+        assert_eq!(action, InteractiveKeyAction::Noop);
+        // Follow-bottom (None) + PageUp(10) must land at max_scroll - 10, not stay clamped at bottom.
+        assert_eq!(state.current_transcript_scroll(max_scroll), 10);
+        assert_eq!(state.transcript_scroll_override, Some(10));
     }
 
     #[test]
@@ -1319,6 +1349,7 @@ mod tests {
                 kind: KeyEventKind::Press,
                 state: KeyEventState::NONE,
             },
+            15,
         );
         assert_eq!(action, InteractiveKeyAction::Noop);
         assert_eq!(state.transcript_scroll_override, Some(5));
@@ -1331,8 +1362,11 @@ mod tests {
                 kind: KeyEventKind::Press,
                 state: KeyEventState::NONE,
             },
+            15,
         );
-        assert_eq!(state.transcript_scroll_override, Some(15));
+        // Landing on max_scroll restores follow-bottom.
+        assert_eq!(state.transcript_scroll_override, None);
+        assert_eq!(state.current_transcript_scroll(15), 15);
     }
 
     #[test]
@@ -1348,6 +1382,7 @@ mod tests {
                 kind: KeyEventKind::Press,
                 state: KeyEventState::NONE,
             },
+            12,
         );
         assert_eq!(state.transcript_scroll_override, Some(2));
 
@@ -1359,9 +1394,13 @@ mod tests {
                 kind: KeyEventKind::Press,
                 state: KeyEventState::NONE,
             },
+            12,
         );
-        assert_eq!(state.transcript_scroll_override, Some(12));
+        // Landing on max_scroll restores follow-bottom.
+        assert_eq!(state.transcript_scroll_override, None);
+        assert_eq!(state.current_transcript_scroll(12), 12);
 
+        state.transcript_scroll_override = Some(12);
         let action = handle_interactive_key_event(
             &mut state,
             KeyEvent {
@@ -1370,6 +1409,7 @@ mod tests {
                 kind: KeyEventKind::Press,
                 state: KeyEventState::NONE,
             },
+            12,
         );
         assert_eq!(action, InteractiveKeyAction::TranscriptTop);
         state.scroll_transcript_top();
@@ -1383,6 +1423,7 @@ mod tests {
                 kind: KeyEventKind::Press,
                 state: KeyEventState::NONE,
             },
+            12,
         );
         assert_eq!(action, InteractiveKeyAction::TranscriptBottom);
         state.scroll_transcript_bottom();
@@ -1403,6 +1444,7 @@ mod tests {
                 kind: KeyEventKind::Press,
                 state: KeyEventState::NONE,
             },
+            0,
         );
 
         assert_eq!(action, InteractiveKeyAction::SubmitComposer);

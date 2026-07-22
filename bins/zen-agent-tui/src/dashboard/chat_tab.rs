@@ -5,6 +5,7 @@ use crossterm::event::KeyEvent;
 use std::time::{Duration, Instant};
 
 const CHAT_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+pub(crate) const CHAT_TAB_TRANSCRIPT_VISIBLE_LINES: usize = 12;
 fn bounded_prompt_preview(prompt: &str) -> Option<String> {
     let trimmed = prompt.trim();
     if trimmed.is_empty() {
@@ -379,7 +380,11 @@ impl DashboardTabPanel for ChatTab {
             );
         };
 
-        match handle_interactive_key_event(state, key) {
+        let transcript_max_scroll = state
+            .transcript_lines
+            .len()
+            .saturating_sub(CHAT_TAB_TRANSCRIPT_VISIBLE_LINES) as u16;
+        match handle_interactive_key_event(state, key, transcript_max_scroll) {
             InteractiveKeyAction::Noop => TabAction::None,
             InteractiveKeyAction::Exit => {
                 TabAction::Status("Dashboard Chat ignores Esc; use Ctrl+Q to quit".to_owned())
@@ -541,7 +546,8 @@ pub fn render_chat_tab_lines(
             .unwrap_or_default()
     ));
     lines.push("Transcript".to_owned());
-    let transcript_window = transcript_window(&state.transcript_lines, 12, state);
+    let transcript_window =
+        transcript_window(&state.transcript_lines, CHAT_TAB_TRANSCRIPT_VISIBLE_LINES, state);
     lines.extend(
         transcript_window
             .into_iter()
@@ -571,7 +577,7 @@ pub fn render_chat_tab_lines(
         lines.push(format!("{prefix}{}", redact_chat_frame_value(line)));
     }
     lines.push(
-        "keys: Enter submit | Alt+Enter newline | Up/Down history | Ctrl+U clear | Ctrl+A approve | Ctrl+D deny"
+        "keys: Enter submit | Alt+Enter newline | Up/Down history | PageUp/PageDown/Home/End scroll | Ctrl+U clear | Ctrl+A approve | Ctrl+D deny"
             .to_owned(),
     );
     lines.push(format!(

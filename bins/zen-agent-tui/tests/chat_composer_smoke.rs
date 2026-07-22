@@ -14,6 +14,10 @@ fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
     }
 }
 
+fn handle_key(state: &mut InteractiveChatState, code: KeyCode, modifiers: KeyModifiers) -> InteractiveKeyAction {
+    handle_interactive_key_event(state, key(code, modifiers), 0)
+}
+
 fn read(path: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path))
         .unwrap_or_else(|err| panic!("failed to read {path}: {err}"))
@@ -22,11 +26,11 @@ fn read(path: &str) -> String {
 #[test]
 fn multiline_submit_preserves_newlines() {
     let mut state = InteractiveChatState::for_session("session-1".to_owned());
-    let _ = handle_interactive_key_event(&mut state, key(KeyCode::Char('a'), KeyModifiers::NONE));
-    let _ = handle_interactive_key_event(&mut state, key(KeyCode::Enter, KeyModifiers::ALT));
-    let _ = handle_interactive_key_event(&mut state, key(KeyCode::Char('b'), KeyModifiers::NONE));
+    let _ = handle_key(&mut state, KeyCode::Char('a'), KeyModifiers::NONE);
+    let _ = handle_key(&mut state, KeyCode::Enter, KeyModifiers::ALT);
+    let _ = handle_key(&mut state, KeyCode::Char('b'), KeyModifiers::NONE);
 
-    let action = handle_interactive_key_event(&mut state, key(KeyCode::Enter, KeyModifiers::NONE));
+    let action = handle_key(&mut state, KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(action, InteractiveKeyAction::SubmitComposer);
 
     let submitted = state
@@ -42,24 +46,23 @@ fn history_recall_cycles() {
     let mut state = InteractiveChatState::for_session("session-1".to_owned());
     for text in ["one", "two", "three"] {
         state.composer.insert_str(text);
-        let action =
-            handle_interactive_key_event(&mut state, key(KeyCode::Enter, KeyModifiers::NONE));
+        let action = handle_key(&mut state, KeyCode::Enter, KeyModifiers::NONE);
         assert_eq!(action, InteractiveKeyAction::SubmitComposer);
         let _ = state.composer.take_submit_text();
     }
 
-    let _ = handle_interactive_key_event(&mut state, key(KeyCode::Up, KeyModifiers::NONE));
+    let _ = handle_key(&mut state, KeyCode::Up, KeyModifiers::NONE);
     assert_eq!(state.composer.display_text(), "three");
-    let _ = handle_interactive_key_event(&mut state, key(KeyCode::Up, KeyModifiers::NONE));
+    let _ = handle_key(&mut state, KeyCode::Up, KeyModifiers::NONE);
     assert_eq!(state.composer.display_text(), "two");
-    let _ = handle_interactive_key_event(&mut state, key(KeyCode::Down, KeyModifiers::NONE));
+    let _ = handle_key(&mut state, KeyCode::Down, KeyModifiers::NONE);
     assert_eq!(state.composer.display_text(), "three");
 }
 
 #[test]
 fn empty_submit_is_ignored() {
     let mut state = InteractiveChatState::for_session("session-1".to_owned());
-    let action = handle_interactive_key_event(&mut state, key(KeyCode::Enter, KeyModifiers::NONE));
+    let action = handle_key(&mut state, KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(action, InteractiveKeyAction::Noop);
     assert_eq!(state.composer.history_len(), 0);
 }
@@ -102,8 +105,7 @@ fn history_capacity_defaults_to_fifty_and_is_memory_only() {
 fn approval_hotkeys_still_fire_with_composer_content() {
     let mut state = InteractiveChatState::for_session("session-1".to_owned());
     state.composer.insert_str("draft");
-    let action =
-        handle_interactive_key_event(&mut state, key(KeyCode::Char('a'), KeyModifiers::CONTROL));
+    let action = handle_key(&mut state, KeyCode::Char('a'), KeyModifiers::CONTROL);
     assert_eq!(action, InteractiveKeyAction::Approve);
     assert_eq!(state.composer.display_text(), "draft");
 }
@@ -112,8 +114,7 @@ fn approval_hotkeys_still_fire_with_composer_content() {
 fn ctrl_u_clears_composer_without_submit() {
     let mut state = InteractiveChatState::for_session("session-1".to_owned());
     state.composer.insert_str("draft\nline");
-    let action =
-        handle_interactive_key_event(&mut state, key(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    let action = handle_key(&mut state, KeyCode::Char('u'), KeyModifiers::CONTROL);
     assert_eq!(action, InteractiveKeyAction::Noop);
     assert!(state.composer.is_empty());
 }
@@ -122,7 +123,7 @@ fn ctrl_u_clears_composer_without_submit() {
 fn alt_enter_inserts_newline_without_submit() {
     let mut state = InteractiveChatState::for_session("session-1".to_owned());
     state.composer.insert_str("line1");
-    let action = handle_interactive_key_event(&mut state, key(KeyCode::Enter, KeyModifiers::ALT));
+    let action = handle_key(&mut state, KeyCode::Enter, KeyModifiers::ALT);
     assert_eq!(action, InteractiveKeyAction::Noop);
     assert_eq!(state.composer.display_text(), "line1\n");
 }
