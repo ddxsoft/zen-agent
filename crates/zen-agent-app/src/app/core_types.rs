@@ -344,6 +344,7 @@ pub(crate) struct PreparedModelCompletionAttempt {
 pub(crate) struct PreparedModelCompletionAttemptResult {
     pub completion: ChatCompletionResult,
     pub request_tools: Vec<zen_agent_domain::ToolSpec>,
+    pub tool_name_projection: zen_agent_domain::ToolNameProjectionSnapshot,
     pub next_sequence_no: i64,
 }
 
@@ -357,6 +358,7 @@ pub(crate) struct PreparedModelCompletionContinuation {
     pub prompt_mode: PromptExecutionMode,
     pub initial_completion: ChatCompletionResult,
     pub request_tools: Vec<zen_agent_domain::ToolSpec>,
+    pub tool_name_projection: zen_agent_domain::ToolNameProjectionSnapshot,
     pub approval_source: zen_agent_domain::ApprovalSource,
 }
 

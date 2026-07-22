@@ -15,6 +15,7 @@ pub(crate) mod model_tool_call;
 pub(crate) mod model_turn_loop;
 pub(crate) mod prompt_context;
 pub(crate) mod prompt_execution;
+pub(crate) mod provider_tool_names;
 pub(crate) mod readiness;
 pub(crate) mod session;
 pub(crate) mod stewardship;

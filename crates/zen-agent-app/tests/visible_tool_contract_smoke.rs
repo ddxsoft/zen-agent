@@ -5,8 +5,8 @@ use std::sync::{
     Arc, Mutex,
 };
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
-    ModelMessageRole, ModelToolCall,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, EffectiveToolNamePolicy,
+    ModelMessage, ModelMessageRole, ModelToolCall,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -386,8 +386,8 @@ impl ChatModelPort for LiteralNativeThenRecoverChatModel {
                 request
                     .tools
                     .iter()
-                    .any(|tool| tool.name == "native.fs.list" || tool.name == "native.echo"),
-                "visible tools should include native.fs.list or native.echo; got {:?}",
+                    .all(|tool| !tool.name.contains(".") && tool.name.contains("__")),
+                "provider-visible tools should use safe aliases; got {:?}",
                 request
                     .tools
                     .iter()
@@ -433,6 +433,10 @@ impl ChatModelPort for LiteralNativeThenRecoverChatModel {
         })
     }
 
+    fn tool_name_policy(&self) -> EffectiveToolNamePolicy {
+        EffectiveToolNamePolicy::ProviderSafeV1
+    }
+
     fn provider_label(&self) -> String {
         "test".to_owned()
     }
@@ -455,14 +459,14 @@ impl CorrectNativeEchoChatModel {
 
 #[async_trait]
 impl ChatModelPort for CorrectNativeEchoChatModel {
-    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
         let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
         if call_index == 0 {
             return Ok(ChatCompletionResult {
                 outcome: ChatCompletionOutcome::ToolCalls {
                     tool_calls: vec![ModelToolCall {
                         tool_call_id: "44444444-4444-4444-8444-444444444444".to_owned(),
-                        tool_name: "native.echo".to_owned(),
+                        tool_name: request.tools.first().unwrap().name.clone(),
                         arguments_json: serde_json::json!({ "text": "hello" }).to_string(),
                     }],
                 },
@@ -473,6 +477,10 @@ impl ChatModelPort for CorrectNativeEchoChatModel {
                 assistant_message: ModelMessage::assistant("echo path succeeded"),
             },
         })
+    }
+
+    fn tool_name_policy(&self) -> EffectiveToolNamePolicy {
+        EffectiveToolNamePolicy::ProviderSafeV1
     }
 
     fn provider_label(&self) -> String {
@@ -509,6 +517,10 @@ impl ChatModelPort for SequentialUnknownToolBudgetChatModel {
                 }],
             },
         })
+    }
+
+    fn tool_name_policy(&self) -> EffectiveToolNamePolicy {
+        EffectiveToolNamePolicy::ProviderSafeV1
     }
 
     fn provider_label(&self) -> String {
@@ -560,6 +572,10 @@ impl ChatModelPort for SameBatchUnknownToolBudgetChatModel {
                 ],
             },
         })
+    }
+
+    fn tool_name_policy(&self) -> EffectiveToolNamePolicy {
+        EffectiveToolNamePolicy::ProviderSafeV1
     }
 
     fn provider_label(&self) -> String {

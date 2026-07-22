@@ -1,7 +1,7 @@
 use anyhow::Result;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionResult, ModelMessage, SessionRecord, TaskEventRecord,
-    TaskRecord, ToolSpec,
+    TaskRecord, ToolNameProjectionSnapshot, ToolSpec,
 };
 use zen_agent_ports::ChatModelCapabilityMetadata;
 
@@ -56,6 +56,7 @@ pub(crate) enum ModelTurnLoopInitialCompletion {
     Completion {
         completion: ChatCompletionResult,
         request_tools: Vec<ToolSpec>,
+        tool_name_projection: ToolNameProjectionSnapshot,
     },
 }
 
@@ -113,14 +114,17 @@ impl ModelTurnLoopService {
             let ModelCompletionWithTools {
                 completion,
                 request_tools,
+                tool_name_projection: _tool_name_projection,
             } = if turn_index == 0 {
                 match initial_completion.take() {
                     Some(ModelTurnLoopInitialCompletion::Completion {
                         completion,
                         request_tools,
+                        tool_name_projection,
                     }) => ModelCompletionWithTools {
                         completion,
                         request_tools,
+                        tool_name_projection,
                     },
                     Some(ModelTurnLoopInitialCompletion::ModelCall { metadata, tools }) => {
                         Self::execute_model_completion_with_reactive_retry(

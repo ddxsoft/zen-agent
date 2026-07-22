@@ -3,11 +3,13 @@ use async_trait::async_trait;
 use std::future::Future;
 use zen_agent_domain::{
     ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointId,
-    CompactionCheckpointRecord, CompressionLayer, ModelMessage, NormalizedProviderError,
-    ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId, SessionRecord,
-    TaskEventRecord, TaskId, TaskRecord, ToolSpec,
+    CompactionCheckpointRecord, CompressionLayer, EffectiveToolNamePolicy, ModelMessage,
+    NormalizedProviderError, ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId,
+    SessionRecord, TaskEventRecord, TaskId, TaskRecord, ToolNameProjectionSnapshot, ToolSpec,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ExecutionCancellationSafety};
+
+use super::provider_tool_names::{decode_provider_tool_result, prepare_provider_tool_request};
 
 use crate::session::{
     cancellation::{TurnExecutionContext, TurnPhase},
@@ -23,19 +25,8 @@ use crate::session::{
 pub(crate) const TOOL_USE_EXACT_NAME_NOTE: &str =
     "Tool function names must match the provided tools list exactly. \
 Do not call toolset or namespace prefixes as tool names (example: do not call `native`; \
-call a full name such as `native.fs.list` if listed). Do not invent names. \
+call a full name such as `native_fs_list__<digest>` if listed). Do not invent names. \
 The runtime will not auto-rename tool calls.";
-
-fn apply_exact_tool_name_description(tool: &mut ToolSpec) {
-    let marker = "exact name";
-    if tool.description.contains(marker) {
-        return;
-    }
-    tool.description.push_str(&format!(
-        " Call this tool only with the exact name `{}`. Do not use prefixes or toolset labels as the tool name.",
-        tool.name
-    ));
-}
 
 fn build_model_completion_request(
     messages: &[ModelMessage],
@@ -49,13 +40,9 @@ fn build_model_completion_request(
     {
         request_messages.insert(0, ModelMessage::system(TOOL_USE_EXACT_NAME_NOTE));
     }
-    let mut request_tools = tools.to_vec();
-    for tool in &mut request_tools {
-        apply_exact_tool_name_description(tool);
-    }
     ChatCompletionRequest {
         messages: request_messages,
-        tools: request_tools,
+        tools: tools.to_vec(),
     }
 }
 
@@ -80,11 +67,14 @@ pub(crate) struct ModelCompletionRetryInput {
 pub(crate) struct ModelCompletionWithTools {
     pub completion: ChatCompletionResult,
     pub request_tools: Vec<ToolSpec>,
+    pub tool_name_projection: ToolNameProjectionSnapshot,
 }
 
 #[async_trait]
 pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
     fn model_cancellation_safety(&self) -> ExecutionCancellationSafety;
+
+    fn model_tool_name_policy(&self) -> EffectiveToolNamePolicy;
 
     async fn execute_model_completion_request(
         &self,
@@ -153,7 +143,12 @@ impl ModelCompletionRetryService {
             metadata,
             tools,
         } = input;
-        let request = build_model_completion_request(&messages, &tools);
+        let prepared_request = prepare_provider_tool_request(
+            build_model_completion_request(&messages, &tools),
+            runtime.model_tool_name_policy(),
+        )?;
+        let request_tools = prepared_request.canonical_tools;
+        let tool_name_projection = prepared_request.projection;
         match await_model_completion(
             &turn_context,
             runtime.model_cancellation_safety(),
@@ -162,7 +157,7 @@ impl ModelCompletionRetryService {
                 &executing_task,
                 next_sequence_no,
                 &metadata,
-                request,
+                prepared_request.request,
             ),
         )
         .await
@@ -170,8 +165,9 @@ impl ModelCompletionRetryService {
             Ok(completion) => {
                 turn_context.checkpoint()?;
                 Ok(ModelCompletionWithTools {
-                    completion,
-                    request_tools: tools,
+                    completion: decode_provider_tool_result(completion, &tool_name_projection),
+                    request_tools,
+                    tool_name_projection,
                 })
             }
             Err(error) => {
@@ -251,8 +247,12 @@ impl ModelCompletionRetryService {
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
     {
-        let request_tools = tools.clone();
-        let request = build_model_completion_request(&prepared_retry.retry_messages, &tools);
+        let prepared_request = prepare_provider_tool_request(
+            build_model_completion_request(&prepared_retry.retry_messages, &tools),
+            runtime.model_tool_name_policy(),
+        )?;
+        let request_tools = prepared_request.canonical_tools;
+        let tool_name_projection = prepared_request.projection;
         turn_context.checkpoint()?;
         match await_model_completion(
             turn_context,
@@ -262,7 +262,7 @@ impl ModelCompletionRetryService {
                 &executing_task,
                 next_sequence_no,
                 &metadata,
-                request,
+                prepared_request.request,
             ),
         )
         .await
@@ -277,8 +277,9 @@ impl ModelCompletionRetryService {
                 )
                 .await?;
                 Ok(ModelCompletionWithTools {
-                    completion,
+                    completion: decode_provider_tool_result(completion, &tool_name_projection),
                     request_tools,
+                    tool_name_projection,
                 })
             }
             Err(retry_error) => {

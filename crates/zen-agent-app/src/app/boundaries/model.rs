@@ -223,6 +223,10 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         self.handles.chat_model.cancellation_safety()
     }
 
+    fn model_tool_name_policy(&self) -> zen_agent_domain::EffectiveToolNamePolicy {
+        self.handles.chat_model.tool_name_policy()
+    }
+
     async fn execute_model_completion_request(
         &self,
         session: &SessionRecord,
@@ -1211,6 +1215,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         Ok(PreparedModelCompletionAttemptResult {
             completion: completed.completion,
             request_tools: completed.request_tools,
+            tool_name_projection: completed.tool_name_projection,
             next_sequence_no,
         })
     }
@@ -1234,6 +1239,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 initial_completion: Some(ModelTurnLoopInitialCompletion::Completion {
                     completion: input.initial_completion,
                     request_tools: input.request_tools,
+                    tool_name_projection: input.tool_name_projection,
                 }),
                 approval_source: input.approval_source,
             },
