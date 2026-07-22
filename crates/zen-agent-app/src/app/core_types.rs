@@ -387,6 +387,7 @@ pub(crate) struct ExecuteToolCallInput {
     /// `None` disables the visible-tool gate (operator `tool:` path).
     /// `Some(names)` enables the gate against the completion's tools snapshot.
     pub visible_tool_names: Option<Vec<String>>,
+    pub provider_callable_tool_names: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone)]

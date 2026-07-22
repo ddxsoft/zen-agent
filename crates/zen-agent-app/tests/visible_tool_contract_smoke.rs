@@ -54,11 +54,19 @@ async fn model_path_recovers_literal_native_tool_name_without_policy_reject() ->
         .filter_map(|value| value.as_str())
         .collect();
     assert!(
-        suggested_names
-            .iter()
-            .any(|name| *name == "native.echo" || name.starts_with("native.")),
-        "expected native.* suggestions, got {suggested_names:?}"
+        !suggested_names.is_empty()
+            && suggested_names
+                .iter()
+                .all(|name| name.contains("__") && !name.contains('.')),
+        "expected provider-safe suggestions, got {suggested_names:?}"
     );
+    let callable_names = payload["callable_tool_names"]
+        .as_array()
+        .expect("callable_tool_names");
+    assert!(callable_names.iter().all(|name| {
+        name.as_str()
+            .is_some_and(|name| name.contains("__") && !name.contains('.'))
+    }));
     assert!(
         payload.get("did_you_mean").is_none() || payload["did_you_mean"].is_null(),
         "default multi-tool registry must not set did_you_mean"

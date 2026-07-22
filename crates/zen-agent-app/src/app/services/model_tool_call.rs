@@ -26,6 +26,7 @@ pub(crate) struct ModelToolCallsOutcomeInput<'a> {
     pub tool_calls: Vec<ModelToolCall>,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub visible_tool_names: Option<Vec<String>>,
+    pub provider_callable_tool_names: Option<Vec<String>>,
     pub unknown_or_invisible_reject_count: &'a mut u32,
 }
 
@@ -36,6 +37,7 @@ pub(crate) struct ModelToolCallsExecutionInput<'a> {
     pub tool_calls: Vec<ModelToolCall>,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub visible_tool_names: Option<Vec<String>>,
+    pub provider_callable_tool_names: Option<Vec<String>>,
     pub unknown_or_invisible_reject_count: &'a mut u32,
 }
 
@@ -72,6 +74,7 @@ pub(crate) trait ModelToolCallRuntimePort: Sync {
         next_sequence_no: i64,
         approval_source: zen_agent_domain::ApprovalSource,
         visible_tool_names: Option<Vec<String>>,
+        provider_callable_tool_names: Option<Vec<String>>,
     ) -> Result<RegisteredToolCallAppOutcome>;
 }
 
@@ -96,6 +99,7 @@ impl ModelToolCallOutcomeService {
             tool_calls,
             approval_source,
             visible_tool_names,
+            provider_callable_tool_names,
             unknown_or_invisible_reject_count,
         } = input;
         Self::fail_fast_model_tool_calls_outcome(
@@ -119,6 +123,7 @@ impl ModelToolCallOutcomeService {
                 tool_calls,
                 approval_source,
                 visible_tool_names,
+                provider_callable_tool_names,
                 unknown_or_invisible_reject_count,
             },
             task_events,
@@ -145,6 +150,7 @@ impl ModelToolCallOutcomeService {
             tool_calls,
             approval_source,
             visible_tool_names,
+            provider_callable_tool_names,
             unknown_or_invisible_reject_count,
         } = input;
         messages.push(ModelMessage::assistant_tool_calls(tool_calls.clone()));
@@ -158,6 +164,7 @@ impl ModelToolCallOutcomeService {
                     *next_sequence_no,
                     approval_source,
                     visible_tool_names.clone(),
+                    provider_callable_tool_names.clone(),
                 )
                 .await?
             {

@@ -400,6 +400,10 @@ impl ToolService {
                 .iter()
                 .any(|name| name == &input.tool_call.tool_name)
             {
+                let provider_callable_tool_names = input
+                    .provider_callable_tool_names
+                    .as_deref()
+                    .unwrap_or(visible_tool_names);
                 let outcome = self
                     .persist_unknown_or_invisible_tool_reject(
                         input.turn_context.clone(),
@@ -408,6 +412,7 @@ impl ToolService {
                         input.tool_call.clone(),
                         input.sequence_start,
                         visible_tool_names,
+                        provider_callable_tool_names,
                     )
                     .await?;
                 return Ok(ToolCallExecutionOutcome::Completed(
@@ -1155,6 +1160,7 @@ impl ToolService {
         model_tool_call: ModelToolCall,
         sequence_start: i64,
         visible_tool_names: &[String],
+        provider_callable_tool_names: &[String],
     ) -> Result<RegisteredToolExecutionOutcome> {
         turn_context.checkpoint()?;
         let provider_tool_call_id = model_tool_call.tool_call_id.clone();
@@ -1196,6 +1202,7 @@ impl ToolService {
         let output_json = build_unknown_or_invisible_tool_result_json(
             &model_tool_call.tool_name,
             visible_tool_names,
+            provider_callable_tool_names,
         );
         let message = format!(
             "`{}` is not a visible tool for this turn",
@@ -1517,6 +1524,7 @@ fn registered_tool_call_id(provider_tool_call_id: Option<&str>) -> ToolCallId {
 fn build_unknown_or_invisible_tool_result_json(
     requested_name: &str,
     visible_tool_names: &[String],
+    provider_callable_tool_names: &[String],
 ) -> String {
     let (names, remainder) = if visible_tool_names.len() > VISIBLE_TOOL_NAME_LIST_CAP {
         (
@@ -1526,11 +1534,20 @@ fn build_unknown_or_invisible_tool_result_json(
     } else {
         (visible_tool_names, 0)
     };
+    let (callable_names, callable_remainder) =
+        if provider_callable_tool_names.len() > VISIBLE_TOOL_NAME_LIST_CAP {
+            (
+                &provider_callable_tool_names[..VISIBLE_TOOL_NAME_LIST_CAP],
+                provider_callable_tool_names.len() - VISIBLE_TOOL_NAME_LIST_CAP,
+            )
+        } else {
+            (provider_callable_tool_names, 0)
+        };
     let (suggested, suggested_remainder, did_you_mean) =
-        suggested_exact_tool_names(requested_name, visible_tool_names);
+        suggested_exact_tool_names(requested_name, provider_callable_tool_names);
 
     let mut message = format!(
-        "`{requested_name}` is not a visible tool for this turn. Call a tool using an exact name from visible_tool_names. Do not use toolset labels or prefixes as tool names."
+        "`{requested_name}` is not a visible tool for this turn. Call a tool using an exact name from callable_tool_names. Do not use toolset labels or prefixes as tool names."
     );
     if !suggested.is_empty() {
         message.push_str(" Prefer one of suggested_exact_names.");
@@ -1547,6 +1564,8 @@ fn build_unknown_or_invisible_tool_result_json(
         "requested_tool_name": requested_name,
         "visible_tool_names": names,
         "visible_tool_names_remainder": remainder,
+        "callable_tool_names": callable_names,
+        "callable_tool_names_remainder": callable_remainder,
         "suggested_exact_names": suggested,
         "suggested_exact_names_remainder": suggested_remainder,
         "contract_kind": "unknown_or_invisible_tool"

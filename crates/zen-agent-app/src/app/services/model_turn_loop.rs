@@ -114,7 +114,7 @@ impl ModelTurnLoopService {
             let ModelCompletionWithTools {
                 completion,
                 request_tools,
-                tool_name_projection: _tool_name_projection,
+                tool_name_projection,
             } = if turn_index == 0 {
                 match initial_completion.take() {
                     Some(ModelTurnLoopInitialCompletion::Completion {
@@ -173,6 +173,7 @@ impl ModelTurnLoopService {
                     .map(|tool| tool.name.clone())
                     .collect::<Vec<_>>(),
             );
+            let provider_callable_tool_names = Some(tool_name_projection.callable_wire_names());
 
             match completion.outcome {
                 ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
@@ -202,6 +203,7 @@ impl ModelTurnLoopService {
                             tool_calls,
                             approval_source,
                             visible_tool_names,
+                            provider_callable_tool_names,
                             unknown_or_invisible_reject_count:
                                 &mut unknown_or_invisible_reject_count,
                         },

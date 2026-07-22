@@ -5249,6 +5249,7 @@ impl RuntimeArchitecture {
                     completion_mode: "tool_prompt".to_owned(),
                     approval_source,
                     visible_tool_names: None,
+                    provider_callable_tool_names: None,
                 },
             )
             .await?;
