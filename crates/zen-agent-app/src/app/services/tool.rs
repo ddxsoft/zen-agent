@@ -15,7 +15,7 @@ use zen_agent_domain::{
     SandboxProfileSelectedPayload, TaskId, ToolCallCompletedPayload, ToolCallId,
     ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
     ToolPermissionLevel, ToolRuntimeContractKind, ToolRuntimeOutcome, ToolSource, ToolSpec,
-    WorkspaceId, VISIBLE_TOOL_NAME_LIST_CAP,
+    WorkspaceId, suggested_exact_tool_names, VISIBLE_TOOL_NAME_LIST_CAP,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, ExecutionCancellationSafety,
@@ -1526,17 +1526,35 @@ fn build_unknown_or_invisible_tool_result_json(
     } else {
         (visible_tool_names, 0)
     };
-    serde_json::json!({
+    let (suggested, suggested_remainder, did_you_mean) =
+        suggested_exact_tool_names(requested_name, visible_tool_names);
+
+    let mut message = format!(
+        "`{requested_name}` is not a visible tool for this turn. Call a tool using an exact name from visible_tool_names. Do not use toolset labels or prefixes as tool names."
+    );
+    if !suggested.is_empty() {
+        message.push_str(" Prefer one of suggested_exact_names.");
+    }
+    if did_you_mean.is_some() {
+        message.push_str(
+            " If did_you_mean is set, emit that exact name on the next tool call; the runtime will not auto-rename.",
+        );
+    }
+
+    let mut body = serde_json::json!({
         "error": "unknown_or_invisible_tool",
-        "message": format!(
-            "`{requested_name}` is not a visible tool for this turn. Call a tool using an exact name from visible_tool_names. Do not use toolset labels or prefixes as tool names."
-        ),
+        "message": message,
         "requested_tool_name": requested_name,
         "visible_tool_names": names,
         "visible_tool_names_remainder": remainder,
+        "suggested_exact_names": suggested,
+        "suggested_exact_names_remainder": suggested_remainder,
         "contract_kind": "unknown_or_invisible_tool"
-    })
-    .to_string()
+    });
+    if let Some(name) = did_you_mean {
+        body["did_you_mean"] = serde_json::Value::String(name);
+    }
+    body.to_string()
 }
 
 fn is_mcp_mutation_tool(tool: &ToolSpec) -> bool {

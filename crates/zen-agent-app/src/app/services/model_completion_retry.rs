@@ -21,7 +21,10 @@ use crate::session::{
 };
 
 pub(crate) const TOOL_USE_EXACT_NAME_NOTE: &str =
-    "Tool function names must match the provided tools list exactly. Do not call toolset labels or name prefixes.";
+    "Tool function names must match the provided tools list exactly. \
+Do not call toolset or namespace prefixes as tool names (example: do not call `native`; \
+call a full name such as `native.fs.list` if listed). Do not invent names. \
+The runtime will not auto-rename tool calls.";
 
 fn apply_exact_tool_name_description(tool: &mut ToolSpec) {
     let marker = "exact name";

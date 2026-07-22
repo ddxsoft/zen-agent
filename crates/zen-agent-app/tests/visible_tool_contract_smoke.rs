@@ -45,6 +45,29 @@ async fn model_path_recovers_literal_native_tool_name_without_policy_reject() ->
     let output = tool_calls[0].output_json.as_deref().expect("reject output");
     assert!(output.contains("unknown_or_invisible_tool"));
     assert!(output.contains("not a visible tool"));
+    let payload: serde_json::Value = serde_json::from_str(output)?;
+    let suggested = payload["suggested_exact_names"]
+        .as_array()
+        .expect("suggested_exact_names");
+    let suggested_names: Vec<&str> = suggested
+        .iter()
+        .filter_map(|value| value.as_str())
+        .collect();
+    assert!(
+        suggested_names
+            .iter()
+            .any(|name| *name == "native.echo" || name.starts_with("native.")),
+        "expected native.* suggestions, got {suggested_names:?}"
+    );
+    assert!(
+        payload.get("did_you_mean").is_none() || payload["did_you_mean"].is_null(),
+        "default multi-tool registry must not set did_you_mean"
+    );
+    assert!(
+        output.contains("Prefer one of suggested_exact_names")
+            || output.contains("will not auto-rename")
+            || output.contains("Do not use toolset")
+    );
 
     let events = service
         .session()
@@ -140,7 +163,7 @@ async fn exact_name_hardening_is_request_scoped() -> Result<()> {
             tool.description
         );
     }
-    let note_needle = "Tool function names must match the provided tools list exactly";
+    let note_needle = "Do not call toolset or namespace prefixes";
     let first_note_count = first
         .messages
         .iter()
@@ -148,7 +171,15 @@ async fn exact_name_hardening_is_request_scoped() -> Result<()> {
         .count();
     assert_eq!(
         first_note_count, 1,
-        "request-scoped note must appear exactly once on first complete"
+        "strengthened TOOL_USE_EXACT_NAME_NOTE must appear exactly once on first complete"
+    );
+    assert!(
+        first
+            .messages
+            .iter()
+            .any(|message| message.content.contains("native")
+                && message.content.contains("will not auto-rename")),
+        "note should forbid native prefix and deny auto-rename"
     );
 
     let second = &requests[1];
