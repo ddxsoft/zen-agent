@@ -1,9 +1,12 @@
 # Provider-Configurable Tool Wire-Name Projection
 
 > Date: 2026-07-22
-> Status: Approved design; awaiting written-spec review
+> Status: Approved
+> Version: **v0.15.5**
 > Scope: Root fix for provider-incompatible dotted tool names
 > Parent incident: Kimi-K2.5 repeatedly returned `native` for visible dotted tools such as `native.fs.list`
+> Implementation plan target: `docs/superpowers/plans/2026-07-22-v0.15.5-provider-tool-wire-name-projection.md`
+> Mirror target: `docs/plans/v0.15.5/2026-07-22-v0.15.5-provider-tool-wire-name-projection.md`
 
 ## 1. Goal
 
@@ -36,6 +39,7 @@ OpenAI-compatible function names permit letters, numbers, underscores, and dashe
 - No provider-specific tool catalog duplication.
 - No SQLite schema migration.
 - No changes to tool arguments, approval semantics, sandboxing, or budget charging.
+- No reopening of v0.15.4 behavior beyond the provider wire-name root fix; v0.15.5 builds on the shipped v0.15.4 recovery contract.
 
 ## 4. Considered Approaches
 
