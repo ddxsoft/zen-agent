@@ -548,6 +548,20 @@ zen stewardship schedule --help
 
 ## 8. 故障排查
 
+### 模型调用了 `native` 等不可见工具名（v0.15.4）
+
+现象：模型把 toolset/前缀（如 `native`）当成工具名调用。旧行为常表现为 `policy rejected tool: native` 且 CLI `category: unknown`。
+
+v0.15.4 起（model 路径）：
+
+1. 在策略之前按本轮可见工具名 gate；未知/不可见名记 `unknown_or_invisible_tool`，写入带可见名列表的 tool_result，并 Continue（每轮最多 2 次可恢复拒绝，含同批）。
+2. 第 3 次同轮拒绝 fail-closed。
+3. CLI `format_operator_error` 将该类映射为 `category: tool`。
+4. 操作员 `tool:` 路径 **不**启用该 gate；`tool:unknown.tool` 仍走 policy fail-closed。
+5. **不会**自动把 `native` 改名为 `native.fs.list`。
+
+证据：`docs/plans/v0.15.4/2026-07-22-zen-agent-v0.15.4-implementation-evidence.md`。
+
 ### 连接不到 service / channeld
 
 1. 确认 `zen-agent-service serve` 与 `zen-agent-channeld serve` 进程均在运行。

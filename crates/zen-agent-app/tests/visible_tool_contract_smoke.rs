@@ -22,15 +22,14 @@ async fn model_path_recovers_literal_native_tool_name_without_policy_reject() ->
 
     let reply = service
         .session()
-        .submit_prompt(
-            started.session_id.clone(),
-            "please call a tool".to_owned(),
-        )
+        .submit_prompt(started.session_id.clone(), "please call a tool".to_owned())
         .await?;
 
     assert_eq!(reply.assistant_text, "recovered after invalid tool name");
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
-    assert!(!reply.assistant_text.contains("policy rejected tool: native"));
+    assert!(!reply
+        .assistant_text
+        .contains("policy rejected tool: native"));
 
     let tool_calls = service
         .task()
@@ -40,14 +39,10 @@ async fn model_path_recovers_literal_native_tool_name_without_policy_reject() ->
     assert_eq!(tool_calls[0].tool_name, "native");
     assert_eq!(tool_calls[0].lifecycle_state, "FAILED");
     assert_eq!(
-        tool_calls[0].tool_call_id,
-        PROVIDER_TOOL_CALL_ID,
+        tool_calls[0].tool_call_id, PROVIDER_TOOL_CALL_ID,
         "journal/record should keep provider tool_call_id"
     );
-    let output = tool_calls[0]
-        .output_json
-        .as_deref()
-        .expect("reject output");
+    let output = tool_calls[0].output_json.as_deref().expect("reject output");
     assert!(output.contains("unknown_or_invisible_tool"));
     assert!(output.contains("not a visible tool"));
 
@@ -88,6 +83,32 @@ async fn model_path_recovers_literal_native_tool_name_without_policy_reject() ->
 }
 
 #[tokio::test]
+async fn correct_visible_tool_name_still_executes() -> Result<()> {
+    let model = CorrectNativeEchoChatModel::default();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let reply = service
+        .session()
+        .submit_prompt(started.session_id.clone(), "please echo hello".to_owned())
+        .await?;
+
+    assert_eq!(reply.assistant_text, "echo path succeeded");
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
+    assert_eq!(tool_calls.len(), 1);
+    assert_eq!(tool_calls[0].tool_name, "native.echo");
+    assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
+    assert_eq!(model.call_count(), 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn exact_name_hardening_is_request_scoped() -> Result<()> {
     let model = LiteralNativeThenRecoverChatModel::default();
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -119,8 +140,7 @@ async fn exact_name_hardening_is_request_scoped() -> Result<()> {
             tool.description
         );
     }
-    let note_needle =
-        "Tool function names must match the provided tools list exactly";
+    let note_needle = "Tool function names must match the provided tools list exactly";
     let first_note_count = first
         .messages
         .iter()
@@ -230,7 +250,11 @@ async fn budget_three_sequential_unknown_tool_names_fail_closed() -> Result<()> 
         message.contains("not a visible tool"),
         "error missing guidance: {message}"
     );
-    assert_eq!(model.call_count(), 3, "model should be called three times before fail-closed");
+    assert_eq!(
+        model.call_count(),
+        3,
+        "model should be called three times before fail-closed"
+    );
 
     let session = service
         .session()
@@ -309,10 +333,7 @@ impl LiteralNativeThenRecoverChatModel {
     }
 
     fn captured_requests(&self) -> Vec<ChatCompletionRequest> {
-        self.requests
-            .lock()
-            .expect("requests mutex")
-            .clone()
+        self.requests.lock().expect("requests mutex").clone()
     }
 }
 
@@ -387,6 +408,48 @@ impl ChatModelPort for LiteralNativeThenRecoverChatModel {
 
     fn model_label(&self) -> String {
         "visible-tool-contract".to_owned()
+    }
+}
+
+#[derive(Clone, Default)]
+struct CorrectNativeEchoChatModel {
+    calls: Arc<AtomicUsize>,
+}
+
+impl CorrectNativeEchoChatModel {
+    fn call_count(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for CorrectNativeEchoChatModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
+        if call_index == 0 {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "44444444-4444-4444-8444-444444444444".to_owned(),
+                        tool_name: "native.echo".to_owned(),
+                        arguments_json: serde_json::json!({ "text": "hello" }).to_string(),
+                    }],
+                },
+            });
+        }
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("echo path succeeded"),
+            },
+        })
+    }
+
+    fn provider_label(&self) -> String {
+        "test".to_owned()
+    }
+
+    fn model_label(&self) -> String {
+        "visible-tool-correct-name".to_owned()
     }
 }
 

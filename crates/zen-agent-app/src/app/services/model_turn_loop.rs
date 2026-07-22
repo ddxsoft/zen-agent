@@ -198,7 +198,8 @@ impl ModelTurnLoopService {
                             tool_calls,
                             approval_source,
                             visible_tool_names,
-                            unknown_or_invisible_reject_count: &mut unknown_or_invisible_reject_count,
+                            unknown_or_invisible_reject_count:
+                                &mut unknown_or_invisible_reject_count,
                         },
                         task_events,
                         &mut messages,

@@ -10,12 +10,12 @@ use zen_agent_adapters::build_mcp_mutation_preview;
 use zen_agent_domain::{
     ApprovalRequestId, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload,
     LocalEcosystemSnapshot, McpApprovalBinding, McpApprovalBindingDigest, McpApprovalBindingInput,
-    McpApprovalConsumeOutcome, McpServerId, McpToolRiskClass, ModelMessage, PersonalBudgetLimit,
-    PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
+    McpApprovalConsumeOutcome, McpServerId, McpToolRiskClass, ModelMessage, ModelToolCall,
+    PersonalBudgetLimit, PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
     SandboxProfileSelectedPayload, TaskId, ToolCallCompletedPayload, ToolCallId,
     ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
     ToolPermissionLevel, ToolRuntimeContractKind, ToolRuntimeOutcome, ToolSource, ToolSpec,
-    WorkspaceId, ModelToolCall, VISIBLE_TOOL_NAME_LIST_CAP,
+    WorkspaceId, VISIBLE_TOOL_NAME_LIST_CAP,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, ExecutionCancellationSafety,
