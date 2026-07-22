@@ -91,6 +91,7 @@ impl ModelTurnLoopService {
             mut initial_completion,
             approval_source,
         } = input;
+        let mut unknown_or_invisible_reject_count = 0u32;
 
         for turn_index in 0..MAX_MODEL_TOOL_TURNS {
             turn_context.checkpoint()?;
@@ -197,6 +198,7 @@ impl ModelTurnLoopService {
                             tool_calls,
                             approval_source,
                             visible_tool_names,
+                            unknown_or_invisible_reject_count: &mut unknown_or_invisible_reject_count,
                         },
                         task_events,
                         &mut messages,

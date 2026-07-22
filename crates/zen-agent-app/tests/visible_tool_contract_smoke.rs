@@ -111,6 +111,96 @@ async fn operator_unknown_tool_still_policy_rejects() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn budget_three_sequential_unknown_tool_names_fail_closed() -> Result<()> {
+    let model = SequentialUnknownToolBudgetChatModel::default();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let err = service
+        .session()
+        .submit_prompt(started.session_id.clone(), "please call tools".to_owned())
+        .await
+        .expect_err("third sequential unknown tool should fail-closed");
+
+    let message = err.to_string();
+    assert!(
+        message.contains("unknown_or_invisible_tool"),
+        "error missing contract marker: {message}"
+    );
+    assert!(
+        message.contains("not a visible tool"),
+        "error missing guidance: {message}"
+    );
+    assert_eq!(model.call_count(), 3, "model should be called three times before fail-closed");
+
+    let session = service
+        .session()
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session");
+    let task = service
+        .task()
+        .get_task(session.latest_task_id.expect("task id"))
+        .await?
+        .expect("task");
+    assert_eq!(task.lifecycle_state, "FAILED");
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(task.task_id.clone())
+        .await?;
+    assert_eq!(tool_calls.len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn budget_same_batch_third_unknown_tool_fails_without_continue() -> Result<()> {
+    let model = SameBatchUnknownToolBudgetChatModel::default();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+
+    let err = service
+        .session()
+        .submit_prompt(started.session_id.clone(), "please call tools".to_owned())
+        .await
+        .expect_err("same-batch third unknown tool should fail-closed");
+
+    let message = err.to_string();
+    assert!(message.contains("unknown_or_invisible_tool"));
+    assert!(message.contains("not a visible tool"));
+    assert_eq!(
+        model.call_count(),
+        1,
+        "must not Continue to another model call after same-batch budget breach"
+    );
+
+    let session = service
+        .session()
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session");
+    let task = service
+        .task()
+        .get_task(session.latest_task_id.expect("task id"))
+        .await?
+        .expect("task");
+    assert_eq!(task.lifecycle_state, "FAILED");
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(task.task_id.clone())
+        .await?;
+    assert_eq!(
+        tool_calls.len(),
+        3,
+        "all three same-batch rejects should be recorded before fail-closed"
+    );
+    Ok(())
+}
+
 #[derive(Clone, Default)]
 struct LiteralNativeThenRecoverChatModel {
     calls: Arc<AtomicUsize>,
@@ -194,5 +284,92 @@ impl ChatModelPort for LiteralNativeThenRecoverChatModel {
 
     fn model_label(&self) -> String {
         "visible-tool-contract".to_owned()
+    }
+}
+
+#[derive(Clone, Default)]
+struct SequentialUnknownToolBudgetChatModel {
+    calls: Arc<AtomicUsize>,
+}
+
+impl SequentialUnknownToolBudgetChatModel {
+    fn call_count(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for SequentialUnknownToolBudgetChatModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
+        let tool_call_id = format!("22222222-2222-4222-8222-22222222222{call_index}");
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::ToolCalls {
+                tool_calls: vec![ModelToolCall {
+                    tool_call_id,
+                    tool_name: format!("native-bad-{call_index}"),
+                    arguments_json: "{}".to_owned(),
+                }],
+            },
+        })
+    }
+
+    fn provider_label(&self) -> String {
+        "test".to_owned()
+    }
+
+    fn model_label(&self) -> String {
+        "visible-tool-budget-sequential".to_owned()
+    }
+}
+
+#[derive(Clone, Default)]
+struct SameBatchUnknownToolBudgetChatModel {
+    calls: Arc<AtomicUsize>,
+}
+
+impl SameBatchUnknownToolBudgetChatModel {
+    fn call_count(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for SameBatchUnknownToolBudgetChatModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(
+            call_index, 0,
+            "same-batch budget breach must not Continue to another model call"
+        );
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::ToolCalls {
+                tool_calls: vec![
+                    ModelToolCall {
+                        tool_call_id: "33333333-3333-4333-8333-333333333331".to_owned(),
+                        tool_name: "native-batch-1".to_owned(),
+                        arguments_json: "{}".to_owned(),
+                    },
+                    ModelToolCall {
+                        tool_call_id: "33333333-3333-4333-8333-333333333332".to_owned(),
+                        tool_name: "native-batch-2".to_owned(),
+                        arguments_json: "{}".to_owned(),
+                    },
+                    ModelToolCall {
+                        tool_call_id: "33333333-3333-4333-8333-333333333333".to_owned(),
+                        tool_name: "native-batch-3".to_owned(),
+                        arguments_json: "{}".to_owned(),
+                    },
+                ],
+            },
+        })
+    }
+
+    fn provider_label(&self) -> String {
+        "test".to_owned()
+    }
+
+    fn model_label(&self) -> String {
+        "visible-tool-budget-batch".to_owned()
     }
 }

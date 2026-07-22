@@ -1,6 +1,8 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use zen_agent_domain::{ModelMessage, ModelToolCall, SessionRecord, TaskRecord};
+use zen_agent_domain::{
+    ModelMessage, ModelToolCall, SessionRecord, TaskRecord, UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET,
+};
 
 use crate::{
     app::core_types::{
@@ -16,7 +18,7 @@ pub(crate) enum LegacyModelToolCallsOutcome {
     Complete(SubmitPromptResult),
 }
 
-pub(crate) struct ModelToolCallsOutcomeInput {
+pub(crate) struct ModelToolCallsOutcomeInput<'a> {
     pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
@@ -24,14 +26,17 @@ pub(crate) struct ModelToolCallsOutcomeInput {
     pub tool_calls: Vec<ModelToolCall>,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub visible_tool_names: Option<Vec<String>>,
+    pub unknown_or_invisible_reject_count: &'a mut u32,
 }
 
-pub(crate) struct ModelToolCallsExecutionInput {
+pub(crate) struct ModelToolCallsExecutionInput<'a> {
+    pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub tool_calls: Vec<ModelToolCall>,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub visible_tool_names: Option<Vec<String>>,
+    pub unknown_or_invisible_reject_count: &'a mut u32,
 }
 
 pub(crate) enum ModelToolCallsFailFastDecision {
@@ -75,7 +80,7 @@ pub(crate) struct ModelToolCallOutcomeService;
 impl ModelToolCallOutcomeService {
     pub(crate) async fn handle_model_tool_calls_outcome<R>(
         runtime: &R,
-        input: ModelToolCallsOutcomeInput,
+        input: ModelToolCallsOutcomeInput<'_>,
         task_events: &mut Vec<TaskEventRecord>,
         messages: &mut Vec<ModelMessage>,
         next_sequence_no: &mut i64,
@@ -91,6 +96,7 @@ impl ModelToolCallOutcomeService {
             tool_calls,
             approval_source,
             visible_tool_names,
+            unknown_or_invisible_reject_count,
         } = input;
         Self::fail_fast_model_tool_calls_outcome(
             runtime,
@@ -107,11 +113,13 @@ impl ModelToolCallOutcomeService {
         Self::execute_model_tool_calls_until_blocked(
             runtime,
             ModelToolCallsExecutionInput {
+                turn_context,
                 session,
                 executing_task,
                 tool_calls,
                 approval_source,
                 visible_tool_names,
+                unknown_or_invisible_reject_count,
             },
             task_events,
             messages,
@@ -122,7 +130,7 @@ impl ModelToolCallOutcomeService {
 
     async fn execute_model_tool_calls_until_blocked<R>(
         runtime: &R,
-        input: ModelToolCallsExecutionInput,
+        input: ModelToolCallsExecutionInput<'_>,
         task_events: &mut Vec<TaskEventRecord>,
         messages: &mut Vec<ModelMessage>,
         next_sequence_no: &mut i64,
@@ -131,11 +139,13 @@ impl ModelToolCallOutcomeService {
         R: ModelToolCallRuntimePort + ?Sized,
     {
         let ModelToolCallsExecutionInput {
+            turn_context,
             session,
             mut executing_task,
             tool_calls,
             approval_source,
             visible_tool_names,
+            unknown_or_invisible_reject_count,
         } = input;
         messages.push(ModelMessage::assistant_tool_calls(tool_calls.clone()));
         for tool_call in tool_calls {
@@ -152,6 +162,30 @@ impl ModelToolCallOutcomeService {
                 .await?
             {
                 RegisteredToolCallAppOutcome::Executed(outcome) => {
+                    if outcome.is_unknown_or_invisible_reject {
+                        *unknown_or_invisible_reject_count += 1;
+                        if *unknown_or_invisible_reject_count
+                            > UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET
+                        {
+                            const REASON: &str =
+                                "unknown_or_invisible_tool: not a visible tool (retry budget exceeded)";
+                            if !turn_context.try_claim_terminal(
+                                crate::session::cancellation::TurnTerminalOutcome::Failed,
+                            ) {
+                                return Err(anyhow!("turn.terminal_lost"));
+                            }
+                            runtime
+                                .fail_model_tool_calls_task(
+                                    &turn_context,
+                                    executing_task,
+                                    REASON,
+                                    task_events,
+                                )
+                                .await
+                                .inspect_err(|_| turn_context.quarantine())?;
+                            return Err(anyhow!(REASON));
+                        }
+                    }
                     ModelToolCallOutcomeOrchestrator::apply_executed_model_tool_call_outcome(
                         &mut executing_task,
                         messages,
