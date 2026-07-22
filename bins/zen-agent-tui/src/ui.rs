@@ -11,7 +11,7 @@ use ratatui::{
     Terminal,
 };
 use std::io::{stdout, Stdout};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::client::{
     AggregatedDiagnosticsSnapshot, ApprovalRequestSnapshot, AutonomyAuditEventSnapshot,
@@ -34,6 +34,13 @@ use crate::client::{
 };
 use crate::composer::ComposerState;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TranscriptScrollPosition {
+    #[default]
+    FollowBottom,
+    Offset(u16),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InteractiveChatState {
     pub session_id: String,
@@ -42,7 +49,7 @@ pub struct InteractiveChatState {
     pub skill_status_line: String,
     pub skill_warning_line: Option<String>,
     pub transcript_lines: Vec<String>,
-    pub transcript_scroll_override: Option<u16>,
+    pub transcript_scroll_position: TranscriptScrollPosition,
     pub assistant_stream_text: String,
     pub latest_task_id: Option<String>,
     pub latest_task_state: Option<String>,
@@ -80,7 +87,7 @@ impl InteractiveChatState {
             skill_status_line,
             skill_warning_line: None,
             transcript_lines: Vec::new(),
-            transcript_scroll_override: None,
+            transcript_scroll_position: TranscriptScrollPosition::FollowBottom,
             assistant_stream_text: String::new(),
             latest_task_id: None,
             latest_task_state: None,
@@ -438,31 +445,33 @@ impl InteractiveChatState {
 
     pub fn scroll_transcript_up(&mut self, lines: u16, max_scroll: u16) {
         let current = self.current_transcript_scroll(max_scroll);
-        self.transcript_scroll_override = Some(current.saturating_sub(lines));
+        self.transcript_scroll_position =
+            TranscriptScrollPosition::Offset(current.saturating_sub(lines));
     }
 
     pub fn scroll_transcript_down(&mut self, lines: u16, max_scroll: u16) {
         let current = self.current_transcript_scroll(max_scroll);
         let next = current.saturating_add(lines).min(max_scroll);
-        if next >= max_scroll {
-            self.transcript_scroll_override = None;
+        self.transcript_scroll_position = if next >= max_scroll {
+            TranscriptScrollPosition::FollowBottom
         } else {
-            self.transcript_scroll_override = Some(next);
-        }
+            TranscriptScrollPosition::Offset(next)
+        };
     }
 
     pub fn scroll_transcript_top(&mut self) {
-        self.transcript_scroll_override = Some(0);
+        self.transcript_scroll_position = TranscriptScrollPosition::Offset(0);
     }
 
     pub fn scroll_transcript_bottom(&mut self) {
-        self.transcript_scroll_override = None;
+        self.transcript_scroll_position = TranscriptScrollPosition::FollowBottom;
     }
 
     pub fn current_transcript_scroll(&self, max_scroll: u16) -> u16 {
-        self.transcript_scroll_override
-            .unwrap_or(max_scroll)
-            .min(max_scroll)
+        match self.transcript_scroll_position {
+            TranscriptScrollPosition::FollowBottom => max_scroll,
+            TranscriptScrollPosition::Offset(offset) => offset.min(max_scroll),
+        }
     }
 }
 
@@ -2237,6 +2246,89 @@ fn wrapped_line_count(text: &str, width: usize) -> usize {
         })
         .sum::<usize>()
         .max(1)
+}
+
+pub fn visual_rows(text: &str, width: usize) -> Vec<String> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let width = width.max(1);
+    let mut rows = Vec::new();
+
+    for logical_line in text.split('\n') {
+        if logical_line.is_empty() {
+            rows.push(String::new());
+            continue;
+        }
+
+        let mut row = String::new();
+        let mut row_width = 0usize;
+        for ch in logical_line.chars() {
+            let ch_width = UnicodeWidthChar::width(ch).unwrap_or(0);
+            if !row.is_empty() && ch_width > 0 && row_width.saturating_add(ch_width) > width {
+                rows.push(std::mem::take(&mut row));
+                row_width = 0;
+            }
+            row.push(ch);
+            row_width = row_width.saturating_add(ch_width);
+        }
+        if !row.is_empty() {
+            rows.push(row);
+        }
+    }
+
+    rows
+}
+
+#[cfg(test)]
+mod visual_row_tests {
+    use super::{InteractiveChatState, TranscriptScrollPosition, visual_rows};
+
+    #[test]
+    fn visual_rows_wrap_ascii_explicit_newlines_and_empty_lines() {
+        assert_eq!(
+            visual_rows("abcdef\n\nxy", 3),
+            vec!["abc", "def", "", "xy"]
+        );
+        assert!(visual_rows("", 3).is_empty());
+    }
+
+    #[test]
+    fn visual_rows_use_terminal_width_for_cjk() {
+        assert_eq!(visual_rows("甲乙丙", 4), vec!["甲乙", "丙"]);
+        assert_eq!(visual_rows("甲", 0), vec!["甲"]);
+    }
+
+    #[test]
+    fn transcript_scroll_position_preserves_offset_and_restores_follow_bottom() {
+        let mut state = InteractiveChatState::for_session("session-1".to_owned());
+        assert_eq!(
+            state.transcript_scroll_position,
+            TranscriptScrollPosition::FollowBottom
+        );
+
+        state.scroll_transcript_up(10, 30);
+        assert_eq!(
+            state.transcript_scroll_position,
+            TranscriptScrollPosition::Offset(20)
+        );
+
+        state.scroll_transcript_down(10, 30);
+        assert_eq!(
+            state.transcript_scroll_position,
+            TranscriptScrollPosition::FollowBottom
+        );
+        assert_eq!(state.current_transcript_scroll(30), 30);
+    }
+
+    #[test]
+    fn transcript_absolute_offset_does_not_move_when_content_grows() {
+        let mut state = InteractiveChatState::for_session("session-1".to_owned());
+        state.scroll_transcript_top();
+        state.scroll_transcript_down(10, 30);
+        assert_eq!(state.current_transcript_scroll(30), 10);
+        assert_eq!(state.current_transcript_scroll(50), 10);
+    }
 }
 
 pub fn render_chat_workflow_to_terminal(snapshot: &ChatWorkflowSnapshot) -> Result<()> {

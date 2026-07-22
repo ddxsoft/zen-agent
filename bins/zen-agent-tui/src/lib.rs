@@ -1316,7 +1316,10 @@ mod tests {
     #[test]
     fn page_up_from_follow_bottom_moves_viewport_up_by_page() {
         let mut state = ui::InteractiveChatState::for_session("session-1".to_owned());
-        assert_eq!(state.transcript_scroll_override, None);
+        assert_eq!(
+            state.transcript_scroll_position,
+            ui::TranscriptScrollPosition::FollowBottom
+        );
 
         let max_scroll = 20u16;
         let action = handle_interactive_key_event(
@@ -1333,13 +1336,16 @@ mod tests {
         assert_eq!(action, InteractiveKeyAction::Noop);
         // Follow-bottom (None) + PageUp(10) must land at max_scroll - 10, not stay clamped at bottom.
         assert_eq!(state.current_transcript_scroll(max_scroll), 10);
-        assert_eq!(state.transcript_scroll_override, Some(10));
+        assert_eq!(
+            state.transcript_scroll_position,
+            ui::TranscriptScrollPosition::Offset(10)
+        );
     }
 
     #[test]
     fn transcript_navigation_keys_adjust_scroll_offset() {
         let mut state = ui::InteractiveChatState::for_session("session-1".to_owned());
-        state.transcript_scroll_override = Some(15);
+        state.transcript_scroll_position = ui::TranscriptScrollPosition::Offset(15);
 
         let action = handle_interactive_key_event(
             &mut state,
@@ -1352,7 +1358,10 @@ mod tests {
             15,
         );
         assert_eq!(action, InteractiveKeyAction::Noop);
-        assert_eq!(state.transcript_scroll_override, Some(5));
+        assert_eq!(
+            state.transcript_scroll_position,
+            ui::TranscriptScrollPosition::Offset(5)
+        );
 
         let _ = handle_interactive_key_event(
             &mut state,
@@ -1365,14 +1374,17 @@ mod tests {
             15,
         );
         // Landing on max_scroll restores follow-bottom.
-        assert_eq!(state.transcript_scroll_override, None);
+        assert_eq!(
+            state.transcript_scroll_position,
+            ui::TranscriptScrollPosition::FollowBottom
+        );
         assert_eq!(state.current_transcript_scroll(15), 15);
     }
 
     #[test]
     fn transcript_navigation_page_and_boundary_keys_adjust_scroll_offset() {
         let mut state = ui::InteractiveChatState::for_session("session-1".to_owned());
-        state.transcript_scroll_override = Some(12);
+        state.transcript_scroll_position = ui::TranscriptScrollPosition::Offset(12);
 
         let _ = handle_interactive_key_event(
             &mut state,
@@ -1384,7 +1396,10 @@ mod tests {
             },
             12,
         );
-        assert_eq!(state.transcript_scroll_override, Some(2));
+        assert_eq!(
+            state.transcript_scroll_position,
+            ui::TranscriptScrollPosition::Offset(2)
+        );
 
         let _ = handle_interactive_key_event(
             &mut state,
@@ -1397,10 +1412,13 @@ mod tests {
             12,
         );
         // Landing on max_scroll restores follow-bottom.
-        assert_eq!(state.transcript_scroll_override, None);
+        assert_eq!(
+            state.transcript_scroll_position,
+            ui::TranscriptScrollPosition::FollowBottom
+        );
         assert_eq!(state.current_transcript_scroll(12), 12);
 
-        state.transcript_scroll_override = Some(12);
+        state.transcript_scroll_position = ui::TranscriptScrollPosition::Offset(12);
         let action = handle_interactive_key_event(
             &mut state,
             KeyEvent {
@@ -1413,7 +1431,10 @@ mod tests {
         );
         assert_eq!(action, InteractiveKeyAction::TranscriptTop);
         state.scroll_transcript_top();
-        assert_eq!(state.transcript_scroll_override, Some(0));
+        assert_eq!(
+            state.transcript_scroll_position,
+            ui::TranscriptScrollPosition::Offset(0)
+        );
 
         let action = handle_interactive_key_event(
             &mut state,
@@ -1427,14 +1448,17 @@ mod tests {
         );
         assert_eq!(action, InteractiveKeyAction::TranscriptBottom);
         state.scroll_transcript_bottom();
-        assert_eq!(state.transcript_scroll_override, None);
+        assert_eq!(
+            state.transcript_scroll_position,
+            ui::TranscriptScrollPosition::FollowBottom
+        );
     }
 
     #[test]
     fn submit_action_restores_transcript_auto_follow() {
         let mut state = ui::InteractiveChatState::for_session("session-1".to_owned());
         state.composer.insert_str("draft");
-        state.transcript_scroll_override = Some(7);
+        state.transcript_scroll_position = ui::TranscriptScrollPosition::Offset(7);
 
         let action = handle_interactive_key_event(
             &mut state,
@@ -1448,7 +1472,10 @@ mod tests {
         );
 
         assert_eq!(action, InteractiveKeyAction::SubmitComposer);
-        assert_eq!(state.transcript_scroll_override, None);
+        assert_eq!(
+            state.transcript_scroll_position,
+            ui::TranscriptScrollPosition::FollowBottom
+        );
     }
 
     #[test]
