@@ -1124,6 +1124,8 @@ pub struct ProviderRouteSummarySnapshot {
 pub struct ProviderStatusSnapshot {
     pub provider: String,
     pub api_format: String,
+    pub configured_tool_name_policy: String,
+    pub effective_tool_name_policy: String,
     pub provider_family: String,
     pub api_version: Option<String>,
     pub active_model: String,

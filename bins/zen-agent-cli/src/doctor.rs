@@ -2,7 +2,8 @@ use async_trait::async_trait;
 use serde::Serialize;
 use std::{env, fs, path::PathBuf};
 use zen_agent_client::{
-    ClientError, McpServerOperatorSnapshot, ReadinessSnapshot, DEFAULT_SERVICE_ENDPOINT,
+    ClientError, McpServerOperatorSnapshot, ProviderStatusSnapshot, ReadinessSnapshot,
+    DEFAULT_SERVICE_ENDPOINT,
 };
 use zen_agent_core::{load_client_profile_config, LocalProfileLayout};
 
@@ -124,6 +125,7 @@ pub struct DoctorOptions {
 pub trait DoctorBackend: Send + Sync {
     async fn probe(&self, endpoint: &str) -> Result<(), ClientError>;
     async fn readiness(&self, endpoint: &str) -> Result<ReadinessSnapshot, ClientError>;
+    async fn provider_status(&self, endpoint: &str) -> Result<ProviderStatusSnapshot, ClientError>;
     async fn mcp_servers(
         &self,
         endpoint: &str,
@@ -286,6 +288,36 @@ fn classify_readiness(snapshot: ReadinessSnapshot) -> DoctorCheckResult {
     }
 }
 
+fn classify_provider_tool_name_policy(
+    api_format: &str,
+    configured_policy: &str,
+    effective_policy: &str,
+) -> DoctorCheckResult {
+    let message = format!(
+        "tool-name policy configured={configured_policy}, effective={effective_policy}, algorithm=provider_safe_v1"
+    );
+    if matches!(api_format, "openai_compatible" | "anthropic_compatible")
+        && effective_policy == "passthrough"
+    {
+        DoctorCheckResult::warn(
+            "provider_tool_name_policy",
+            message,
+            "Set chat_model.tool_name_policy to auto and restart zen-agent-service.",
+        )
+    } else {
+        DoctorCheckResult::pass("provider_tool_name_policy", message)
+    }
+}
+
+#[doc(hidden)]
+pub fn classify_provider_tool_name_policy_for_test(
+    api_format: &str,
+    configured_policy: &str,
+    effective_policy: &str,
+) -> DoctorCheckResult {
+    classify_provider_tool_name_policy(api_format, configured_policy, effective_policy)
+}
+
 fn classify_mcp_servers(servers: Vec<McpServerOperatorSnapshot>) -> DoctorCheckResult {
     let enabled = servers
         .into_iter()
@@ -346,6 +378,10 @@ impl DoctorBackend for RealDoctorBackend {
         zen_agent_client::get_readiness(endpoint.to_owned(), Default::default()).await
     }
 
+    async fn provider_status(&self, endpoint: &str) -> Result<ProviderStatusSnapshot, ClientError> {
+        zen_agent_client::get_provider_status(endpoint.to_owned()).await
+    }
+
     async fn mcp_servers(
         &self,
         endpoint: &str,
@@ -363,7 +399,7 @@ pub async fn run_doctor_with_backend<B: DoctorBackend>(
     backend: &B,
 ) -> DoctorReport {
     let local = inspect_local_profile(&options);
-    let mut checks = Vec::with_capacity(5);
+    let mut checks = Vec::with_capacity(6);
 
     let Some(endpoint) = local.endpoint.as_deref() else {
         checks.push(DoctorCheckResult::skipped(
@@ -380,6 +416,10 @@ pub async fn run_doctor_with_backend<B: DoctorBackend>(
         ));
         checks.push(local.profile_check);
         checks.push(local.config_check);
+        checks.push(DoctorCheckResult::skipped(
+            "provider_tool_name_policy",
+            "service probe did not complete",
+        ));
         return DoctorReport::from_checks(checks, false);
     };
 
@@ -404,6 +444,10 @@ pub async fn run_doctor_with_backend<B: DoctorBackend>(
             ));
             checks.push(local.profile_check);
             checks.push(local.config_check);
+            checks.push(DoctorCheckResult::skipped(
+                "provider_tool_name_policy",
+                "service is unreachable",
+            ));
             return DoctorReport::from_checks(checks, true);
         }
         Err(error) => {
@@ -422,6 +466,10 @@ pub async fn run_doctor_with_backend<B: DoctorBackend>(
             ));
             checks.push(local.profile_check);
             checks.push(local.config_check);
+            checks.push(DoctorCheckResult::skipped(
+                "provider_tool_name_policy",
+                "service probe failed",
+            ));
             return DoctorReport::from_checks(checks, false);
         }
     }
@@ -455,5 +503,24 @@ pub async fn run_doctor_with_backend<B: DoctorBackend>(
 
     checks.push(local.profile_check);
     checks.push(local.config_check);
+    if stop_remote {
+        checks.push(DoctorCheckResult::skipped(
+            "provider_tool_name_policy",
+            "readiness failed; rerun with --continue to inspect provider policy",
+        ));
+    } else {
+        checks.push(match backend.provider_status(endpoint).await {
+            Ok(status) => classify_provider_tool_name_policy(
+                &status.api_format,
+                &status.configured_tool_name_policy,
+                &status.effective_tool_name_policy,
+            ),
+            Err(error) => DoctorCheckResult::fail(
+                "provider_tool_name_policy",
+                zen_agent_client::format_client_error(&error),
+                "Run zen provider status after restoring provider status access.",
+            ),
+        });
+    }
     DoctorReport::from_checks(checks, false)
 }

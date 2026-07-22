@@ -287,6 +287,8 @@ pub(crate) fn map_provider_status_snapshot(
     ProviderStatusSnapshot {
         provider: status.provider,
         api_format: status.api_format,
+        configured_tool_name_policy: status.configured_tool_name_policy,
+        effective_tool_name_policy: status.effective_tool_name_policy,
         provider_family: status.provider_family,
         api_version: status.api_version,
         active_model: status.active_model,
@@ -3105,6 +3107,8 @@ mod tests {
         let status = ProtoProviderStatusSnapshot {
             provider: "openai".to_owned(),
             active_model: "gpt-test".to_owned(),
+            configured_tool_name_policy: "auto".to_owned(),
+            effective_tool_name_policy: "provider_safe_v1".to_owned(),
             streaming: true,
             tool_calls: true,
             ..Default::default()
@@ -3114,6 +3118,8 @@ mod tests {
         assert_eq!(snapshot.active_model, "gpt-test");
         assert!(snapshot.streaming);
         assert!(snapshot.tool_calls);
+        assert_eq!(snapshot.configured_tool_name_policy, "auto");
+        assert_eq!(snapshot.effective_tool_name_policy, "provider_safe_v1");
     }
 
     #[test]

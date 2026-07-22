@@ -1,7 +1,7 @@
 # Provider-Configurable Tool Wire-Name Projection
 
 > Date: 2026-07-22
-> Status: Approved
+> Status: Implemented
 > Version: **v0.15.5**
 > Scope: Root fix for provider-incompatible dotted tool names
 > Parent incident: Kimi-K2.5 repeatedly returned `native` for visible dotted tools such as `native.fs.list`

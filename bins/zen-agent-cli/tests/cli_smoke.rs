@@ -3623,6 +3623,8 @@ fn cli_formats_provider_status_with_normalized_capability_metadata() {
             tool_calls_state: "unsupported".to_owned(),
             tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
             api_format: "stub".to_owned(),
+            configured_tool_name_policy: "auto".to_owned(),
+            effective_tool_name_policy: "passthrough".to_owned(),
             provider_family: "stub".to_owned(),
             api_version: None,
             runtime_implementation: "taiyi".to_owned(),
@@ -3644,6 +3646,8 @@ fn cli_formats_provider_status_with_normalized_capability_metadata() {
             latest_provider_error_message: String::new(),
         });
 
+    assert!(rendered.contains("configured_tool_name_policy: auto"));
+    assert!(rendered.contains("effective_tool_name_policy: passthrough"));
     assert!(rendered.contains("runtime_implementation: taiyi"));
     assert!(rendered.contains("active_route: anthropic/claude-3-5-sonnet-latest"));
     assert!(rendered.contains("fallback_routes: openai-compatible/gpt-4o-mini"));
@@ -3676,6 +3680,8 @@ fn cli_provider_status_formats_provider_family_and_api_version() {
             tool_calls_state: "supported".to_owned(),
             tool_calls_unsupported_reason: None,
             api_format: "anthropic_compatible".to_owned(),
+            configured_tool_name_policy: "passthrough".to_owned(),
+            effective_tool_name_policy: "passthrough".to_owned(),
             provider_family: "anthropic".to_owned(),
             api_version: Some("2023-06-01".to_owned()),
             runtime_implementation: "taiyi".to_owned(),
@@ -3694,6 +3700,9 @@ fn cli_provider_status_formats_provider_family_and_api_version() {
     assert!(rendered.contains("provider_family: anthropic"));
     assert!(rendered.contains("api_format: anthropic_compatible"));
     assert!(rendered.contains("api_version: 2023-06-01"));
+    assert!(rendered.contains(
+        "tool_name_policy_warning: passthrough tool names may be rejected by this provider"
+    ));
     assert!(!rendered.contains("sk-ant"));
 }
 

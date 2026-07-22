@@ -2376,6 +2376,8 @@ message ProviderStatusSnapshot {
   string latest_provider_fallback_summary = 25;
   string latest_provider_error_category = 26;
   string latest_provider_error_message = 27;
+  string configured_tool_name_policy = 28;
+  string effective_tool_name_policy = 29;
 }
 
 message ModelDescriptor {

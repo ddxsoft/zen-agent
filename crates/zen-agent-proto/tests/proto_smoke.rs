@@ -848,6 +848,8 @@ fn provider_check_proto_surface_carries_redacted_latest_evidence() {
     };
     let status = ProviderStatusSnapshot {
         api_format: "anthropic_compatible".to_owned(),
+        configured_tool_name_policy: "auto".to_owned(),
+        effective_tool_name_policy: "provider_safe_v1".to_owned(),
         provider_family: "anthropic".to_owned(),
         api_version: Some("2023-06-01".to_owned()),
         ..Default::default()
@@ -861,6 +863,8 @@ fn provider_check_proto_surface_carries_redacted_latest_evidence() {
     assert_eq!(profile.provider_family, "anthropic");
     assert_eq!(profile.endpoint_posture, "default_host");
     assert_eq!(status.api_format, "anthropic_compatible");
+    assert_eq!(status.configured_tool_name_policy, "auto");
+    assert_eq!(status.effective_tool_name_policy, "provider_safe_v1");
     assert_eq!(status.api_version.as_deref(), Some("2023-06-01"));
     assert!(!format!("{reply:?}").contains("sk-ant"));
 }
@@ -2151,6 +2155,8 @@ fn proto_exposes_m4_provider_control_contract() {
         tool_calls_state: "supported".to_owned(),
         tool_calls_unsupported_reason: None,
         api_format: "openai_compatible".to_owned(),
+        configured_tool_name_policy: "auto".to_owned(),
+        effective_tool_name_policy: "provider_safe_v1".to_owned(),
         provider_family: "openai_compatible".to_owned(),
         api_version: None,
         runtime_implementation: "taiyi".to_owned(),

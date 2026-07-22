@@ -8,8 +8,8 @@ use zen_agent_cli::doctor::{
 };
 use zen_agent_cli::doctor::{DoctorBackend, DoctorOptions};
 use zen_agent_client::{
-    ClientError, McpServerCheckEvidenceSnapshot, McpServerOperatorSnapshot, ReadinessSnapshot,
-    ReadinessSummarySnapshot,
+    ClientError, McpServerCheckEvidenceSnapshot, McpServerOperatorSnapshot, ProviderStatusSnapshot,
+    ReadinessSnapshot, ReadinessSummarySnapshot,
 };
 use zen_agent_core::LocalProfileLayout;
 
@@ -43,6 +43,19 @@ fn doctor_json_output_is_valid() -> anyhow::Result<()> {
     assert_eq!(value["checks"][0]["name"], "service_probe");
     assert_eq!(value["checks"][1]["status"], "warn");
     Ok(())
+}
+
+#[test]
+fn doctor_provider_policy_reports_algorithm_and_unsafe_passthrough() {
+    let check = zen_agent_cli::doctor::classify_provider_tool_name_policy_for_test(
+        "anthropic_compatible",
+        "passthrough",
+        "passthrough",
+    );
+    assert_eq!(check.status, DoctorCheckStatus::Warn);
+    assert!(check.message.contains("configured=passthrough"));
+    assert!(check.message.contains("effective=passthrough"));
+    assert!(check.message.contains("algorithm=provider_safe_v1"));
 }
 
 #[test]
@@ -112,6 +125,7 @@ struct ScriptedDoctorBackend {
     probe: Result<(), ClientError>,
     readiness: Result<ReadinessSnapshot, ClientError>,
     mcp: Result<Vec<McpServerOperatorSnapshot>, ClientError>,
+    provider: Result<ProviderStatusSnapshot, ClientError>,
     calls: Arc<Mutex<Vec<&'static str>>>,
 }
 
@@ -125,6 +139,14 @@ impl DoctorBackend for ScriptedDoctorBackend {
     async fn readiness(&self, _endpoint: &str) -> Result<ReadinessSnapshot, ClientError> {
         self.calls.lock().unwrap().push("readiness");
         self.readiness.clone()
+    }
+
+    async fn provider_status(
+        &self,
+        _endpoint: &str,
+    ) -> Result<ProviderStatusSnapshot, ClientError> {
+        self.calls.lock().unwrap().push("provider");
+        self.provider.clone()
     }
 
     async fn mcp_servers(
@@ -235,6 +257,40 @@ fn mcp_server(server_id: &str, runtime_state: &str) -> McpServerOperatorSnapshot
     }
 }
 
+fn provider_status() -> ProviderStatusSnapshot {
+    ProviderStatusSnapshot {
+        provider: "stub".to_owned(),
+        api_format: "stub".to_owned(),
+        configured_tool_name_policy: "auto".to_owned(),
+        effective_tool_name_policy: "passthrough".to_owned(),
+        provider_family: "stub".to_owned(),
+        api_version: None,
+        active_model: "stub-model".to_owned(),
+        base_url: None,
+        api_key_env: None,
+        timeout_secs: 30,
+        streaming: true,
+        tool_calls: true,
+        max_context_units: None,
+        unsupported_feature_reason: None,
+        streaming_state: "supported".to_owned(),
+        streaming_unsupported_reason: None,
+        tool_calls_state: "supported".to_owned(),
+        tool_calls_unsupported_reason: None,
+        runtime_implementation: "stub".to_owned(),
+        active_route_summary: "stub/stub-model".to_owned(),
+        fallback_routes: Vec::new(),
+        streaming_mode: "complete".to_owned(),
+        catalog_validation_state: "not_enforced".to_owned(),
+        rollback_hint: String::new(),
+        latest_provider_check_status: String::new(),
+        latest_provider_check_reason: String::new(),
+        latest_provider_fallback_summary: "none".to_owned(),
+        latest_provider_error_category: String::new(),
+        latest_provider_error_message: String::new(),
+    }
+}
+
 fn scripted_backend(
     probe: Result<(), ClientError>,
     readiness: ReadinessSnapshot,
@@ -244,6 +300,7 @@ fn scripted_backend(
         probe,
         readiness: Ok(readiness),
         mcp: Ok(mcp),
+        provider: Ok(provider_status()),
         calls: Arc::new(Mutex::new(Vec::new())),
     }
 }
@@ -283,7 +340,7 @@ async fn doctor_passes_when_service_healthy() -> anyhow::Result<()> {
     assert_eq!(report.exit_code, 0);
     assert_eq!(
         *backend.calls.lock().unwrap(),
-        ["probe", "readiness", "mcp"]
+        ["probe", "readiness", "mcp", "provider"]
     );
     Ok(())
 }
@@ -326,7 +383,7 @@ async fn readiness_failure_stops_mcp_unless_continue_is_set() -> anyhow::Result<
     let _ = run_scripted(profile, true, &continued).await;
     assert_eq!(
         *continued.calls.lock().unwrap(),
-        ["probe", "readiness", "mcp"]
+        ["probe", "readiness", "mcp", "provider"]
     );
     Ok(())
 }
@@ -420,7 +477,7 @@ async fn doctor_binary_passes_with_embedded_service() -> anyhow::Result<()> {
     assert!(output.stderr.is_empty());
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["ok"], true);
-    assert_eq!(value["checks"].as_array().map(Vec::len), Some(5));
+    assert_eq!(value["checks"].as_array().map(Vec::len), Some(6));
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())
 }
@@ -465,7 +522,12 @@ fn doctor_production_source_is_read_only() {
             "doctor contains forbidden capability: {forbidden}"
         );
     }
-    for required in ["probe_service", "get_readiness", "list_mcp_servers"] {
+    for required in [
+        "probe_service",
+        "get_readiness",
+        "get_provider_status",
+        "list_mcp_servers",
+    ] {
         assert!(source.contains(required), "doctor must reuse {required}");
     }
 }

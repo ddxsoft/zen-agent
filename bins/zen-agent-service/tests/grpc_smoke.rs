@@ -373,6 +373,8 @@ async fn grpc_provider_status_reports_runtime_closure_snapshot() -> Result<()> {
         .status
         .expect("provider status");
 
+    assert_eq!(status.configured_tool_name_policy, "auto");
+    assert_eq!(status.effective_tool_name_policy, "provider_safe_v1");
     assert_eq!(status.runtime_implementation, "taiyi");
     assert_eq!(
         status.rollback_hint,

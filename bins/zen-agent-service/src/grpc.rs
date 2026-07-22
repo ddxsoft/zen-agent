@@ -7031,6 +7031,8 @@ fn map_provider_status_snapshot(
         tool_calls_state: status.tool_calls_state,
         tool_calls_unsupported_reason: status.tool_calls_unsupported_reason,
         api_format: status.api_format,
+        configured_tool_name_policy: status.configured_tool_name_policy.as_str().to_owned(),
+        effective_tool_name_policy: status.effective_tool_name_policy.as_str().to_owned(),
         provider_family: status.provider_family.unwrap_or_default(),
         api_version: status.api_version,
         runtime_implementation,

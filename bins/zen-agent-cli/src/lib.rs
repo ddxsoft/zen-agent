@@ -852,6 +852,15 @@ pub fn format_skill_package_export(export: &client::SkillPackageExportSnapshot) 
 }
 
 pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> String {
+    let tool_name_policy_warning = if matches!(
+        snapshot.api_format.as_str(),
+        "openai_compatible" | "anthropic_compatible"
+    ) && snapshot.effective_tool_name_policy == "passthrough"
+    {
+        "passthrough tool names may be rejected by this provider"
+    } else {
+        ""
+    };
     let fallback_routes = if snapshot.fallback_routes.is_empty() {
         "none".to_owned()
     } else {
@@ -877,6 +886,9 @@ pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> Stri
             "provider: {provider}\n",
             "provider_family: {provider_family}\n",
             "api_format: {api_format}\n",
+            "configured_tool_name_policy: {configured_tool_name_policy}\n",
+            "effective_tool_name_policy: {effective_tool_name_policy}\n",
+            "tool_name_policy_warning: {tool_name_policy_warning}\n",
             "api_version: {api_version}\n",
             "active_model: {active_model}\n",
             "base_url: {base_url}\n",
@@ -903,6 +915,9 @@ pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> Stri
         provider = snapshot.provider,
         provider_family = snapshot.provider_family,
         api_format = snapshot.api_format,
+        configured_tool_name_policy = snapshot.configured_tool_name_policy,
+        effective_tool_name_policy = snapshot.effective_tool_name_policy,
+        tool_name_policy_warning = tool_name_policy_warning,
         api_version = snapshot.api_version.clone().unwrap_or_default(),
         active_model = snapshot.active_model,
         base_url = snapshot.base_url.clone().unwrap_or_default(),

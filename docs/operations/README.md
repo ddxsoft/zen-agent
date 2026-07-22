@@ -563,6 +563,21 @@ v0.15.4 起（model 路径）：
 
 证据：`docs/plans/v0.15.4/2026-07-22-zen-agent-v0.15.4-implementation-evidence.md`、`docs/plans/v0.15.4/2026-07-22-zen-agent-exact-name-feedback-hardening-evidence.md`。
 
+### Provider 工具名兼容策略（v0.15.5）
+
+`chat_model.tool_name_policy` 未配置时等同于 `auto`：
+
+- `openai_compatible` 和 `anthropic_compatible` 自动使用 `provider_safe_v1`，只改变发给 Provider 的工具名；Registry、授权、审计和执行仍使用原有 canonical 名（例如 `native.fs.list`）。
+- `stub` 在 `auto` 下保持 `passthrough`。
+- `zen provider status` 显示 `configured_tool_name_policy`、`effective_tool_name_policy`；`zen doctor` 显示策略和 `provider_safe_v1` 算法版本。
+- 若真实 Provider 显示 `effective_tool_name_policy: passthrough`，CLI/doctor 会给出兼容性警告。
+
+回滚时，在 profile 的 `chat_model` 中设置 `"tool_name_policy": "passthrough"` 并重启 `zen-agent-service`。该回滚可能重新暴露 Provider 对点号等字符的限制，不会重命名内部工具。
+
+可选 SiliconFlow/Kimi-K2.5 在线 canary 需要操作员显式提供凭据，可能产生费用，不属于离线验收门禁。不得把 API key、Authorization header、工具参数或原始 Provider 响应写入证据。
+
+证据：`docs/plans/v0.15.5/2026-07-22-zen-agent-v0.15.5-provider-tool-wire-name-projection-evidence.md`。
+
 ### 连接不到 service / channeld
 
 1. 确认 `zen-agent-service serve` 与 `zen-agent-channeld serve` 进程均在运行。
