@@ -930,3 +930,69 @@ fn channel_delivery_worker_lease_ttl_ms_is_not_truncated_to_seconds() {
     assert!(grpc.contains("time::Duration::milliseconds(lease_ttl_ms as i64)"));
     assert!(!grpc.contains("lease_ttl_ms / 1000"));
 }
+
+#[test]
+fn tool_name_policy_defaults_resolves_and_validates() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+
+    let stub = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    let stub_status = stub.chat_model.provider_status();
+    assert_eq!(stub_status.configured_tool_name_policy.as_str(), "auto");
+    assert_eq!(
+        stub_status.effective_tool_name_policy.as_str(),
+        "passthrough"
+    );
+
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50111",
+  "chat_model":{
+    "provider":"openai-compatible",
+    "base_url":"https://example.invalid/v1",
+    "model":"test-model",
+    "api_key_env":"TEST_API_KEY",
+    "tool_name_policy":"auto",
+    "models":[]
+  }
+}"#,
+    )?;
+    let openai = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    let openai_status = openai.chat_model.provider_status();
+    assert_eq!(openai_status.configured_tool_name_policy.as_str(), "auto");
+    assert_eq!(
+        openai_status.effective_tool_name_policy.as_str(),
+        "provider_safe_v1"
+    );
+
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50111",
+  "chat_model":{
+    "provider":"openai-compatible",
+    "base_url":"https://example.invalid/v1",
+    "model":"test-model",
+    "api_key_env":"TEST_API_KEY",
+    "tool_name_policy":"invalid",
+    "models":[]
+  }
+}"#,
+    )?;
+    let error =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+            .unwrap_err();
+    assert!(error.to_string().contains("unknown tool_name_policy"));
+    Ok(())
+}

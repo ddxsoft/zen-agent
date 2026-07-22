@@ -136,6 +136,7 @@ fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
             model: Some("gpt-4.1-mini".to_owned()),
             api_key_env: Some("ZEN_AGENT_REAL_API_KEY".to_owned()),
             timeout_secs: Some(45),
+            tool_name_policy: None,
             capabilities: None,
             models: Vec::new(),
         },
@@ -165,6 +166,7 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
             model: Some("qwen2.5-coder".to_owned()),
             api_key_env: Some("OPENAI_API_KEY".to_owned()),
             timeout_secs: Some(30),
+            tool_name_policy: None,
             capabilities: Some(zen_agent_core::ProviderCapabilityProfileConfig {
                 streaming: true,
                 tool_calls: true,
@@ -228,6 +230,7 @@ fn service_profile_round_trips_model_level_capability_reasons() -> Result<()> {
             model: Some("small-model".to_owned()),
             api_key_env: Some("OPENAI_API_KEY".to_owned()),
             timeout_secs: Some(30),
+            tool_name_policy: None,
             capabilities: Some(zen_agent_core::ProviderCapabilityProfileConfig {
                 streaming: true,
                 tool_calls: true,
@@ -311,6 +314,7 @@ fn service_profile_round_trips_unified_scheduler_block() -> Result<()> {
             model: None,
             api_key_env: None,
             timeout_secs: None,
+            tool_name_policy: None,
             capabilities: None,
             models: Vec::new(),
         },

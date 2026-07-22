@@ -3,7 +3,8 @@ use async_trait::async_trait;
 use tokio_stream::StreamExt;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    ModelMessage, ModelMessageRole, ModelToolCall, ToolInputSchema, ToolSpec,
+    EffectiveToolNamePolicy, ModelMessage, ModelMessageRole, ModelToolCall, ToolInputSchema,
+    ToolSpec,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -129,6 +130,10 @@ async fn chat_model_port_exposes_normalized_capability_metadata() -> Result<()> 
     assert_eq!(capabilities.streaming_state, "unknown");
     assert_eq!(capabilities.tool_calls_state, "supported");
     assert!(capabilities.max_context_units.is_none());
+    assert_eq!(
+        model.tool_name_policy(),
+        EffectiveToolNamePolicy::Passthrough
+    );
     Ok(())
 }
 

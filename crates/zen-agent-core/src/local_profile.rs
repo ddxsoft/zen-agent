@@ -224,6 +224,8 @@ pub struct ChatModelProfileConfig {
     pub api_key_env: Option<String>,
     pub timeout_secs: Option<u64>,
     #[serde(default)]
+    pub tool_name_policy: Option<String>,
+    #[serde(default)]
     pub capabilities: Option<ProviderCapabilityProfileConfig>,
     #[serde(default)]
     pub models: Vec<ModelProfileEntry>,
@@ -318,6 +320,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
                 model: None,
                 api_key_env: Some(DEFAULT_CHAT_MODEL_API_KEY_ENV.to_owned()),
                 timeout_secs: Some(DEFAULT_CHAT_MODEL_TIMEOUT_SECS),
+                tool_name_policy: None,
                 capabilities: Some(ProviderCapabilityProfileConfig {
                     streaming: true,
                     tool_calls: true,

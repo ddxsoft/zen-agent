@@ -12,8 +12,9 @@ use zen_agent_core::{
     SchedulerWorkerProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
-    summarize_channel_delivery_worker_holder, MemoryArchivistMode, MemoryArchivistPreset,
-    MemoryArchivistThresholds, MemoryArchivistTrigger, MemoryDepositionPolicy,
+    summarize_channel_delivery_worker_holder, EffectiveToolNamePolicy, MemoryArchivistMode,
+    MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
+    MemoryDepositionPolicy, ProviderApiFormat, ToolNamePolicy,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +113,8 @@ pub struct ResolvedModelEntry {
 pub struct ResolvedProviderStatus {
     pub provider: String,
     pub api_format: String,
+    pub configured_tool_name_policy: ToolNamePolicy,
+    pub effective_tool_name_policy: EffectiveToolNamePolicy,
     pub provider_family: Option<String>,
     pub api_version: Option<String>,
     pub active_model: String,
@@ -132,6 +135,8 @@ pub struct ResolvedProviderStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedChatModelConfig {
     Stub {
+        configured_tool_name_policy: ToolNamePolicy,
+        effective_tool_name_policy: EffectiveToolNamePolicy,
         capabilities: ResolvedProviderCapability,
         models: Vec<ResolvedModelEntry>,
     },
@@ -140,6 +145,8 @@ pub enum ResolvedChatModelConfig {
         model: String,
         api_key_env: String,
         timeout_secs: u64,
+        configured_tool_name_policy: ToolNamePolicy,
+        effective_tool_name_policy: EffectiveToolNamePolicy,
         capabilities: ResolvedProviderCapability,
         models: Vec<ResolvedModelEntry>,
     },
@@ -148,6 +155,8 @@ pub enum ResolvedChatModelConfig {
 impl ResolvedChatModelConfig {
     pub fn stub_default() -> Self {
         Self::Stub {
+            configured_tool_name_policy: ToolNamePolicy::Auto,
+            effective_tool_name_policy: EffectiveToolNamePolicy::Passthrough,
             capabilities: ResolvedProviderCapability {
                 streaming: true,
                 tool_calls: true,
@@ -176,19 +185,43 @@ impl ResolvedChatModelConfig {
         capabilities: ResolvedProviderCapability,
         models: Vec<ResolvedModelEntry>,
     ) -> Self {
+        Self::openai_compatible_with_policy(
+            base_url,
+            model,
+            api_key_env,
+            timeout_secs,
+            ToolNamePolicy::Auto,
+            capabilities,
+            models,
+        )
+    }
+
+    fn openai_compatible_with_policy(
+        base_url: String,
+        model: String,
+        api_key_env: String,
+        timeout_secs: u64,
+        configured_tool_name_policy: ToolNamePolicy,
+        capabilities: ResolvedProviderCapability,
+        models: Vec<ResolvedModelEntry>,
+    ) -> Self {
         Self::OpenAiCompatible {
             base_url,
             model,
             api_key_env,
             timeout_secs,
+            configured_tool_name_policy,
+            effective_tool_name_policy: configured_tool_name_policy
+                .resolve(ProviderApiFormat::OpenAiCompatible),
             capabilities,
             models,
         }
     }
-
     pub fn provider_status(&self) -> ResolvedProviderStatus {
         match self {
             Self::Stub {
+                configured_tool_name_policy,
+                effective_tool_name_policy,
                 capabilities,
                 models,
             } => {
@@ -200,6 +233,8 @@ impl ResolvedChatModelConfig {
                 ResolvedProviderStatus {
                     provider: "stub".to_owned(),
                     api_format: "stub".to_owned(),
+                    configured_tool_name_policy: *configured_tool_name_policy,
+                    effective_tool_name_policy: *effective_tool_name_policy,
                     provider_family: Some("stub".to_owned()),
                     api_version: None,
                     active_model,
@@ -253,6 +288,8 @@ impl ResolvedChatModelConfig {
                 model,
                 api_key_env,
                 timeout_secs,
+                configured_tool_name_policy,
+                effective_tool_name_policy,
                 capabilities,
                 models,
             } => {
@@ -260,6 +297,8 @@ impl ResolvedChatModelConfig {
                 ResolvedProviderStatus {
                     provider: "openai-compatible".to_owned(),
                     api_format: "openai_compatible".to_owned(),
+                    configured_tool_name_policy: *configured_tool_name_policy,
+                    effective_tool_name_policy: *effective_tool_name_policy,
                     provider_family: Some("openai".to_owned()),
                     api_version: None,
                     active_model: model.clone(),
@@ -1073,9 +1112,14 @@ fn resolve_chat_model_config(
         .ok()
         .or_else(|| profile.map(|config| config.provider.clone()))
         .unwrap_or_else(|| "stub".to_owned());
+    let configured_tool_name_policy = profile
+        .and_then(|config| config.tool_name_policy.as_deref())
+        .map(ToolNamePolicy::parse)
+        .transpose()?
+        .unwrap_or(ToolNamePolicy::Auto);
 
     match provider.as_str() {
-        "stub" => resolve_stub_chat_model_config(profile),
+        "stub" => resolve_stub_chat_model_config(profile, configured_tool_name_policy),
         "openai-compatible" => {
             let base_url = required_chat_model_field(
                 "base_url",
@@ -1103,11 +1147,12 @@ fn resolve_chat_model_config(
                 .unwrap_or(30);
             let (capabilities, models) =
                 resolve_openai_compatible_provider_state(profile, model.as_str())?;
-            Ok(ResolvedChatModelConfig::openai_compatible(
+            Ok(ResolvedChatModelConfig::openai_compatible_with_policy(
                 base_url,
                 model,
                 api_key_env,
                 timeout_secs,
+                configured_tool_name_policy,
                 capabilities,
                 models,
             ))
@@ -1118,6 +1163,7 @@ fn resolve_chat_model_config(
 
 fn resolve_stub_chat_model_config(
     profile: Option<&ChatModelProfileConfig>,
+    configured_tool_name_policy: ToolNamePolicy,
 ) -> Result<ResolvedChatModelConfig> {
     let capabilities = profile
         .and_then(|config| config.capabilities.as_ref())
@@ -1131,6 +1177,8 @@ fn resolve_stub_chat_model_config(
         });
     let models = resolve_models_from_profile(profile, "stub", &capabilities, "Stub")?;
     Ok(ResolvedChatModelConfig::Stub {
+        configured_tool_name_policy,
+        effective_tool_name_policy: configured_tool_name_policy.resolve(ProviderApiFormat::Stub),
         capabilities,
         models,
     })

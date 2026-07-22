@@ -48,8 +48,8 @@ use zen_agent_app::{
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ContextPolicySource, CredentialKind,
     CredentialReference, CredentialScope, DependencyManagerKind, DependencyPreparationDeclaration,
-    DependencyPreparationProposal, DependencyPreparationReviewDecision, ExternalSourceId,
-    ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
+    DependencyPreparationProposal, DependencyPreparationReviewDecision, EffectiveToolNamePolicy,
+    ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
     ExternalSourceTrustReadinessState, ManagedRuntimeConfig, ManagedRuntimeKind,
     MemoryImportanceRecord, MemoryImportanceSignal, MemoryImportanceTag,
     MemoryRecallCitationPayload, ModelMessage, NormalizedProviderError, ProviderApiFormat,
@@ -63,7 +63,8 @@ use zen_agent_domain::{
     SchedulerOperationResultCode as DomainSchedulerOperationResultCode,
     SchedulerRetryDisposition as DomainSchedulerRetryDisposition,
     SchedulerWorkKind as DomainSchedulerWorkKind, SchedulerWorkRef as DomainSchedulerWorkRef,
-    SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
+    SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolNamePolicy,
+    ToolPermissionLevel,
 };
 use zen_agent_llm_bridge::{
     config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
@@ -350,6 +351,13 @@ impl ChatModelPort for SwitchableChatModel {
             .map_err(|_| anyhow::anyhow!("switchable chat model lock poisoned"))?
             .clone();
         model.complete(request).await
+    }
+
+    fn tool_name_policy(&self) -> EffectiveToolNamePolicy {
+        self.status
+            .read()
+            .map(|status| status.effective_tool_name_policy)
+            .unwrap_or(EffectiveToolNamePolicy::Passthrough)
     }
 
     fn provider_label(&self) -> String {
@@ -6703,6 +6711,8 @@ fn resolved_status_from_provider_profile(profile: &ProviderProfile) -> ResolvedP
     ResolvedProviderStatus {
         provider: profile.provider.clone(),
         api_format: profile.api_format.as_str().to_owned(),
+        configured_tool_name_policy: ToolNamePolicy::Auto,
+        effective_tool_name_policy: ToolNamePolicy::Auto.resolve(profile.api_format),
         provider_family: Some(profile.provider_family().as_str().to_owned()),
         api_version: profile.api_version.clone(),
         active_model: profile.active_model.clone(),
@@ -10415,6 +10425,8 @@ mod taiyi_bridge_wiring_tests {
         let status = ResolvedProviderStatus {
             provider: "openai-compatible".to_owned(),
             api_format: "openai_compatible".to_owned(),
+            configured_tool_name_policy: ToolNamePolicy::Auto,
+            effective_tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
             provider_family: Some("openai".to_owned()),
             api_version: None,
             active_model: "gpt-test".to_owned(),

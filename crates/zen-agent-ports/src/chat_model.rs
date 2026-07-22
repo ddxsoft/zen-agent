@@ -2,6 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
+    EffectiveToolNamePolicy,
 };
 
 pub type ChatModelStream =
@@ -46,6 +47,10 @@ pub trait ChatModelPort: Send + Sync {
             finish_reason: Some("complete_fallback".to_owned()),
         }));
         Ok(Box::pin(tokio_stream::iter(events)))
+    }
+
+    fn tool_name_policy(&self) -> EffectiveToolNamePolicy {
+        EffectiveToolNamePolicy::Passthrough
     }
 
     fn provider_label(&self) -> String {
