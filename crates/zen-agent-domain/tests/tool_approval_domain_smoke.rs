@@ -1,8 +1,8 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSource,
-    CompactionCheckpointRecord, CompressionLayer, LlmCompactionAttemptId,
+    suggested_exact_tool_names, ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState,
+    ApprovalSource, CompactionCheckpointRecord, CompressionLayer, LlmCompactionAttemptId,
     LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerPolicy,
     LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
     LlmCompactionFallbackPolicy, LlmCompactionMode, LlmCompactionPolicy,
@@ -11,8 +11,8 @@ use zen_agent_domain::{
     ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId, TaskId, ToolBackend,
     ToolCallLifecycleState, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
     ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome, ToolSource,
-    suggested_exact_tool_names, SUGGESTED_EXACT_NAME_LIST_CAP,
-    UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET, VISIBLE_TOOL_NAME_LIST_CAP,
+    SUGGESTED_EXACT_NAME_LIST_CAP, UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET,
+    VISIBLE_TOOL_NAME_LIST_CAP,
 };
 
 #[test]

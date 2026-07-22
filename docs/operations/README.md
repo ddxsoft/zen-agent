@@ -555,12 +555,13 @@ zen stewardship schedule --help
 v0.15.4 起（model 路径）：
 
 1. 在策略之前按本轮可见工具名 gate；未知/不可见名记 `unknown_or_invisible_tool`，写入带可见名列表的 tool_result，并 Continue（每轮最多 2 次可恢复拒绝，含同批）。
-2. 第 3 次同轮拒绝 fail-closed。
+2. 第 3 次同轮拒绝 fail-closed；**预算保持 2**（未放宽）。
 3. CLI `format_operator_error` 将该类映射为 `category: tool`。
 4. 操作员 `tool:` 路径 **不**启用该 gate；`tool:unknown.tool` 仍走 policy fail-closed。
 5. **不会**自动把 `native` 改名为 `native.fs.list`。
+6. 可恢复拒绝的 tool_result 可含 `suggested_exact_names`（同前缀子集）以及可选 `did_you_mean`（仅当唯一候选时；**仅提示，不执行改名**）。请求级 system note 会明确禁止单独调用 `native` 等前缀。
 
-证据：`docs/plans/v0.15.4/2026-07-22-zen-agent-v0.15.4-implementation-evidence.md`。
+证据：`docs/plans/v0.15.4/2026-07-22-zen-agent-v0.15.4-implementation-evidence.md`、`docs/plans/v0.15.4/2026-07-22-zen-agent-exact-name-feedback-hardening-evidence.md`。
 
 ### 连接不到 service / channeld
 

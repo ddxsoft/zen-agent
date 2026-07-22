@@ -52,9 +52,7 @@ pub fn suggested_exact_tool_names(
     } else {
         None
     };
-    let remainder = filtered
-        .len()
-        .saturating_sub(SUGGESTED_EXACT_NAME_LIST_CAP) as u32;
+    let remainder = filtered.len().saturating_sub(SUGGESTED_EXACT_NAME_LIST_CAP) as u32;
     let capped = filtered
         .into_iter()
         .take(SUGGESTED_EXACT_NAME_LIST_CAP)

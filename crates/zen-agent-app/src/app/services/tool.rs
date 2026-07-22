@@ -8,14 +8,14 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::build_mcp_mutation_preview;
 use zen_agent_domain::{
-    ApprovalRequestId, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload,
-    LocalEcosystemSnapshot, McpApprovalBinding, McpApprovalBindingDigest, McpApprovalBindingInput,
-    McpApprovalConsumeOutcome, McpServerId, McpToolRiskClass, ModelMessage, ModelToolCall,
-    PersonalBudgetLimit, PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
-    SandboxProfileSelectedPayload, TaskId, ToolCallCompletedPayload, ToolCallId,
-    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
-    ToolPermissionLevel, ToolRuntimeContractKind, ToolRuntimeOutcome, ToolSource, ToolSpec,
-    WorkspaceId, suggested_exact_tool_names, VISIBLE_TOOL_NAME_LIST_CAP,
+    suggested_exact_tool_names, ApprovalRequestId, BudgetChargeId, BudgetChargeRecord,
+    BudgetChargedPayload, LocalEcosystemSnapshot, McpApprovalBinding, McpApprovalBindingDigest,
+    McpApprovalBindingInput, McpApprovalConsumeOutcome, McpServerId, McpToolRiskClass,
+    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecisionOutcome,
+    PolicyDecisionRecordedPayload, RuntimeEventKind, SandboxProfileSelectedPayload, TaskId,
+    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+    ToolCallRequestedPayload, ToolCallStartedPayload, ToolPermissionLevel, ToolRuntimeContractKind,
+    ToolRuntimeOutcome, ToolSource, ToolSpec, WorkspaceId, VISIBLE_TOOL_NAME_LIST_CAP,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, ExecutionCancellationSafety,
