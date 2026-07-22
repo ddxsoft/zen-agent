@@ -307,9 +307,10 @@ pub use task_event::{
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskTransitionedPayload,
 };
 pub use tool_call::{
-    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolOutputReductionTier, ToolRuntimeContractKind,
-    ToolRuntimeMatrixRow, ToolRuntimeOutcome, UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET,
+    suggested_exact_tool_names, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputReductionTier,
+    ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
+    SUGGESTED_EXACT_NAME_LIST_CAP, UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET,
     VISIBLE_TOOL_NAME_LIST_CAP,
 };
 pub use tool_registry::{

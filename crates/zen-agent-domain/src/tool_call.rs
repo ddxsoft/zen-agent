@@ -29,6 +29,38 @@ impl ToolRuntimeOutcome {
 
 pub const UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET: u32 = 2;
 pub const VISIBLE_TOOL_NAME_LIST_CAP: usize = 64;
+pub const SUGGESTED_EXACT_NAME_LIST_CAP: usize = 16;
+
+/// Returns `(capped_names, remainder, did_you_mean)`.
+/// `did_you_mean` is `Some` only when the uncapped filtered list has exactly one entry.
+pub fn suggested_exact_tool_names(
+    requested_name: &str,
+    visible_tool_names: &[String],
+) -> (Vec<String>, u32, Option<String>) {
+    let dotted = format!("{requested_name}.");
+    let underscored = format!("{requested_name}_");
+    let filtered: Vec<String> = visible_tool_names
+        .iter()
+        .filter(|name| {
+            name.as_str() != requested_name
+                && (name.starts_with(&dotted) || name.starts_with(&underscored))
+        })
+        .cloned()
+        .collect();
+    let did_you_mean = if filtered.len() == 1 {
+        filtered.first().cloned()
+    } else {
+        None
+    };
+    let remainder = filtered
+        .len()
+        .saturating_sub(SUGGESTED_EXACT_NAME_LIST_CAP) as u32;
+    let capped = filtered
+        .into_iter()
+        .take(SUGGESTED_EXACT_NAME_LIST_CAP)
+        .collect::<Vec<_>>();
+    (capped, remainder, did_you_mean)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToolRuntimeContractKind {

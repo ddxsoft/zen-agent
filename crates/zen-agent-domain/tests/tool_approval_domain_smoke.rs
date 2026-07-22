@@ -11,6 +11,7 @@ use zen_agent_domain::{
     ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId, TaskId, ToolBackend,
     ToolCallLifecycleState, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
     ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome, ToolSource,
+    suggested_exact_tool_names, SUGGESTED_EXACT_NAME_LIST_CAP,
     UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET, VISIBLE_TOOL_NAME_LIST_CAP,
 };
 
@@ -210,6 +211,44 @@ fn tool_runtime_outcome_contract_names_are_stable() {
     );
     assert_eq!(UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET, 2);
     assert_eq!(VISIBLE_TOOL_NAME_LIST_CAP, 64);
+    assert_eq!(SUGGESTED_EXACT_NAME_LIST_CAP, 16);
+}
+
+#[test]
+fn suggested_exact_tool_names_filters_prefix_matches_and_sets_did_you_mean() {
+    let visible = vec![
+        "native.echo".to_owned(),
+        "native.fs.list".to_owned(),
+        "memory.recall_on_demand".to_owned(),
+    ];
+    let (names, rem, did) = suggested_exact_tool_names("native", &visible);
+    assert_eq!(
+        names,
+        vec!["native.echo".to_owned(), "native.fs.list".to_owned()]
+    );
+    assert_eq!(rem, 0);
+    assert!(did.is_none());
+
+    let single = vec!["native.fs.list".to_owned()];
+    let (names, rem, did) = suggested_exact_tool_names("native", &single);
+    assert_eq!(names, vec!["native.fs.list".to_owned()]);
+    assert_eq!(rem, 0);
+    assert_eq!(did.as_deref(), Some("native.fs.list"));
+
+    let (names, _, did) = suggested_exact_tool_names("foo", &visible);
+    assert!(names.is_empty());
+    assert!(did.is_none());
+
+    let mixed = vec![
+        "native".to_owned(),
+        "native_fs_list".to_owned(),
+        "native.fs.read".to_owned(),
+    ];
+    let (names, _, _) = suggested_exact_tool_names("native", &mixed);
+    assert_eq!(
+        names,
+        vec!["native_fs_list".to_owned(), "native.fs.read".to_owned()]
+    );
 }
 
 #[test]
