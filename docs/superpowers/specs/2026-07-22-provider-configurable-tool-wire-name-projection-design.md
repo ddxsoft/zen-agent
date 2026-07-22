@@ -16,7 +16,7 @@ The runtime will retain canonical names such as `native.fs.list` in the registry
 
 Success means:
 
-1. OpenAI-compatible providers receive only function names that match their supported character and length constraints.
+1. OpenAI-compatible and Anthropic-compatible providers receive only tool names that match their shared character and length constraints.
 2. Known aliases are restored to canonical names before the visible-tool gate, policy, sandbox, budget, or executor sees them.
 3. The projection used to decode a response is the immutable projection paired with the request that produced that response.
 4. Unknown, truncated, stale, or malformed names remain non-executable and recover through the existing bounded invalid-tool path.
@@ -28,7 +28,7 @@ Two live `zen chat` sessions using `openai-compatible / Pro/moonshotai/Kimi-K2.5
 
 The local OpenAI-compatible adapter sends `ToolSpec.name` unchanged and reads `tool_call.function.name` unchanged. It performs no dot splitting or normalization. The invalid `native` name therefore arrived from the provider boundary rather than from local response parsing.
 
-OpenAI-compatible function names permit letters, numbers, underscores, and dashes, with a maximum length of 64. Canonical Zen Agent names use dots. Prompt hardening and retries cannot reliably repair a structural wire-contract mismatch.
+OpenAI-compatible function names and Anthropic-compatible tool names both require `^[A-Za-z0-9_-]{1,64}$` ([OpenAI API reference](https://platform.openai.com/docs/api-reference), [Anthropic tool definition reference](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)). Canonical Zen Agent names use dots, so neither real provider format can safely receive those canonical names unchanged. Prompt hardening and retries cannot reliably repair a structural wire-contract mismatch.
 
 ## 3. Non-Goals
 
@@ -64,7 +64,7 @@ Introduce a provider-boundary name projection with two concepts:
 ```text
 ToolNamePolicy
 |- Auto
-|- OpenAiSafeV1
+|- ProviderSafeV1
 `- Passthrough
 
 ToolNameProjectionSnapshot
@@ -125,15 +125,15 @@ Semantics:
 
 | Value | Behavior |
 | --- | --- |
-| `auto` | OpenAI-compatible uses `openai_safe_v1`; other provider formats use `passthrough` |
-| `openai_safe_v1` | Force safe alias projection |
+| `auto` | OpenAI-compatible and Anthropic-compatible use `provider_safe_v1`; Stub uses `passthrough` |
+| `provider_safe_v1` | Force portable safe alias projection |
 | `passthrough` | Send canonical names unchanged |
 
-Missing configuration is equivalent to `auto`. This makes the root fix active for existing OpenAI-compatible profiles without requiring configuration migration. `passthrough` is the explicit rollback mechanism for a provider verified to support canonical dotted names.
+Missing configuration is equivalent to `auto`. This makes the root fix active for existing OpenAI-compatible and Anthropic-compatible profiles without requiring configuration migration. `passthrough` is the explicit rollback mechanism for a provider verified to support canonical dotted names; using it with dotted names on either real provider format is outside the supported automatic compatibility contract and must produce an operator warning in status/doctor output.
 
-Provider format, not model-name string matching, selects the `auto` behavior. This avoids a growing model allowlist and keeps the policy stable when model catalogs change.
+Provider format, not model-name string matching, selects the `auto` behavior. The mapping is exhaustive: `OpenAiCompatible -> ProviderSafeV1`, `AnthropicCompatible -> ProviderSafeV1`, and `Stub -> Passthrough`. Any future real provider format must make an explicit capability decision rather than inheriting passthrough. This avoids a growing model allowlist and keeps the policy stable when model catalogs change.
 
-## 7. `openai_safe_v1` Encoding
+## 7. `provider_safe_v1` Encoding
 
 ### 7.1 Algorithm
 
@@ -161,18 +161,18 @@ The example digest is illustrative; tests must assert values produced by the imp
 - Encoding is deterministic across processes and requests.
 - Every request validates that all generated aliases are unique.
 - Any collision or invariant failure rejects the request before network I/O.
-- The version name `openai_safe_v1` is persisted in diagnostics so future algorithms can coexist explicitly.
+- The version name `provider_safe_v1` is persisted in diagnostics so future algorithms can coexist explicitly.
 
 The hash suffix is always present. A conditional suffix would create ambiguous compatibility behavior and make collision handling depend on the current tool set.
 
 ## 8. Request And Replay Projection
 
-Projection must cover all provider-visible occurrences of function names:
+Projection must cover all provider-visible occurrences of tool names before or after adapter-specific serialization:
 
-1. `tools[].function.name`: canonical to wire alias.
+1. Request tool definitions: canonical `ToolSpec.name` becomes the wire alias; adapters serialize it as OpenAI `tools[].function.name` or Anthropic `tools[].name`.
 2. Tool description exact-name suffix: reference the wire alias.
-3. Assistant `tool_calls[].function.name` during replay: canonical to the same deterministic wire alias.
-4. Model response `tool_calls[].function.name`: current alias to canonical.
+3. Assistant replay calls: canonical names become the same deterministic wire alias; adapters serialize them as OpenAI assistant `tool_calls[].function.name` or Anthropic assistant `tool_use.name`.
+4. Model response calls: adapters parse OpenAI `tool_calls[].function.name` or Anthropic `tool_use.name`, then the current alias resolves to canonical.
 
 Tool-result messages continue to correlate through `tool_call_id` and do not invent a function name.
 
@@ -271,8 +271,8 @@ Never record arguments, API keys, authorization headers, or raw unbounded respon
 - No rewrite of historical events or tool records.
 - No registry, grant, or policy migration.
 - Existing configuration defaults to `auto`.
-- OpenAI-compatible profiles begin using aliases after upgrade.
-- Other provider formats retain passthrough behavior under `auto`.
+- OpenAI-compatible and Anthropic-compatible profiles begin using aliases after upgrade.
+- Stub profiles retain passthrough behavior under `auto`.
 - Operators can set `passthrough` and restart the service for immediate behavioral rollback.
 
 The release notes must call out that provider-visible function names change while internal and operator-visible names remain stable.
@@ -292,14 +292,16 @@ The release notes must call out that provider-visible function names change whil
 ### 13.2 Configuration tests
 
 - Missing policy resolves to `auto`.
-- OpenAI-compatible plus `auto` resolves to `openai_safe_v1`.
-- Non-OpenAI provider plus `auto` resolves to `passthrough`.
-- Explicit `openai_safe_v1` and `passthrough` override defaults.
+- OpenAI-compatible plus `auto` resolves to `provider_safe_v1`.
+- Anthropic-compatible plus `auto` resolves to `provider_safe_v1`.
+- Stub plus `auto` resolves to `passthrough`.
+- Explicit `provider_safe_v1` and `passthrough` override defaults.
+- A new real provider format cannot compile into `auto` resolution without an explicit mapping.
 - Unknown configuration values fail validation with a bounded message.
 
 ### 13.3 Adapter and bridge tests
 
-- OpenAI-compatible requests contain only wire aliases.
+- OpenAI-compatible and Anthropic-compatible requests contain only wire aliases under `auto`.
 - Tool descriptions identify the exact wire alias.
 - Known response aliases decode to canonical names.
 - Exact visible canonical response names are accepted.
@@ -333,10 +335,11 @@ The canary may incur network cost and requires explicit operator credentials; it
 
 ## 14. Acceptance Checklist
 
-- [ ] Provider policy supports `auto`, `openai_safe_v1`, and `passthrough`.
+- [ ] Provider policy supports `auto`, `provider_safe_v1`, and `passthrough`.
 - [ ] Missing policy is backward-compatible and resolves to `auto`.
-- [ ] OpenAI-compatible requests never advertise dotted names under `auto`.
-- [ ] Alias output satisfies the fixed `openai_safe_v1` algorithm and length constraint.
+- [ ] OpenAI-compatible and Anthropic-compatible requests never advertise dotted names under `auto`.
+- [ ] Stub requests retain canonical names under `auto`.
+- [ ] Alias output satisfies the fixed `provider_safe_v1` algorithm and length constraint.
 - [ ] Response decoding uses the immutable snapshot paired with the request.
 - [ ] Known aliases become canonical names before authorization and execution.
 - [ ] Exact current canonical names remain compatible.
@@ -348,6 +351,7 @@ The canary may incur network cost and requires explicit operator credentials; it
 - [ ] Complete, streaming, and replay paths behave consistently.
 - [ ] No SQLite migration or historical rewrite is required.
 - [ ] `passthrough` provides a documented rollback.
+- [ ] Status/doctor warns when explicit `passthrough` is selected for OpenAI-compatible or Anthropic-compatible profiles.
 
 ## 15. Implementation Boundaries
 
@@ -355,7 +359,7 @@ Likely touch points include:
 
 - `crates/zen-agent-domain`: provider tool-name policy and projection value types or pure encoding primitives.
 - `crates/zen-agent-llm-bridge`: provider-format policy resolution and request/response projection shared by configured models.
-- `crates/zen-agent-adapters/src/llm/openai_compatible_chat_model.rs`: legacy adapter parity until that adapter is removed.
+- `crates/zen-agent-adapters/src/llm/openai_compatible_chat_model.rs` and `anthropic_compatible_chat_model.rs`: legacy adapter parity until those adapters are removed.
 - `crates/zen-agent-app/src/app/services/model_completion_retry.rs`: immutable projection pairing, request-scoped exact-name note, and replay plumbing.
 - `crates/zen-agent-app/src/app/services/model_tool_call.rs` and `tool.rs`: unresolved-name recovery feedback using wire aliases while preserving canonical execution.
 - `bins/zen-agent-service`: configuration parsing/default projection.
