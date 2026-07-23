@@ -83,6 +83,7 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
         next_sequence_no: &mut i64,
         metadata: &ChatModelCapabilityMetadata,
         request: ChatCompletionRequest,
+        tool_name_projection: &ToolNameProjectionSnapshot,
     ) -> Result<ChatCompletionResult>;
 
     async fn append_completion_retry_runtime_event(
@@ -158,6 +159,7 @@ impl ModelCompletionRetryService {
                 next_sequence_no,
                 &metadata,
                 prepared_request.request,
+                &tool_name_projection,
             ),
         )
         .await
@@ -263,6 +265,7 @@ impl ModelCompletionRetryService {
                 next_sequence_no,
                 &metadata,
                 prepared_request.request,
+                &tool_name_projection,
             ),
         )
         .await

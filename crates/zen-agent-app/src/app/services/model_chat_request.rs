@@ -3,9 +3,10 @@ use async_trait::async_trait;
 use tokio_stream::StreamExt;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    ModelMessage, ModelToolCall, RuntimeEventKind, SessionId,
+    ModelMessage, ModelOutputEvidence, ModelToolCall, NormalizedProviderError, RuntimeEventKind,
+    SessionId, ToolNameProjectionSnapshot, ToolNameResolutionDisposition,
 };
-use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream};
+use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream, ModelAttemptContext};
 
 use crate::{
     channel::workflow::stream::{ChannelStreamSupervisorOutcome, ChannelStreamSupervisorSession},
@@ -18,6 +19,35 @@ pub(crate) struct ModelChatRequestInput {
     pub turn_id: String,
     pub metadata: ChatModelCapabilityMetadata,
     pub request: ChatCompletionRequest,
+    pub attempt: ModelAttemptContext,
+    pub tool_name_projection: ToolNameProjectionSnapshot,
+}
+
+#[derive(Debug)]
+pub(crate) struct ModelChatAttemptFailure {
+    pub source: anyhow::Error,
+    pub evidence: ModelOutputEvidence,
+    pub partial_text: String,
+    pub completed_tool_calls: Vec<ModelToolCall>,
+}
+
+impl std::fmt::Display for ModelChatAttemptFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}; visible_text_units={}; completed_tool_calls={}; incomplete_tool_fragment={}",
+            self.source,
+            self.evidence.visible_text_units,
+            self.evidence.completed_tool_calls,
+            self.evidence.incomplete_tool_fragment
+        )
+    }
+}
+
+impl std::error::Error for ModelChatAttemptFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
 }
 
 #[async_trait]
@@ -29,8 +59,11 @@ pub(crate) trait ModelChatRequestRuntimePort: Sync {
         request: ChatCompletionRequest,
     ) -> Result<ChatCompletionResult>;
 
-    async fn stream_model_request(&self, request: ChatCompletionRequest)
-        -> Result<ChatModelStream>;
+    async fn stream_model_request(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> Result<ChatModelStream>;
 
     async fn record_stream_assistant_delta(
         &self,
@@ -93,6 +126,23 @@ pub(crate) trait ModelChatRequestEventRecorderPort: Sync {
 
 pub(crate) struct ModelChatRequestService;
 
+fn validated_completed_tool_call(
+    projection: &ToolNameProjectionSnapshot,
+    mut tool_call: ModelToolCall,
+) -> Option<ModelToolCall> {
+    if !serde_json::from_str::<serde_json::Value>(&tool_call.arguments_json)
+        .is_ok_and(|value| value.is_object())
+    {
+        return None;
+    }
+    let resolution = projection.resolve_returned_name(&tool_call.tool_name);
+    if resolution.disposition == ToolNameResolutionDisposition::Unresolved {
+        return None;
+    }
+    tool_call.tool_name = resolution.canonical_or_raw_name;
+    Some(tool_call)
+}
+
 impl ModelChatRequestService {
     pub(crate) async fn execute_chat_model_request<R>(
         runtime: &R,
@@ -109,11 +159,13 @@ impl ModelChatRequestService {
         let ModelChatRequestInput {
             session_id,
             task_id,
+            attempt,
             turn_id,
             metadata,
             request,
+            tool_name_projection,
         } = input;
-        let mut stream = runtime.stream_model_request(request).await?;
+        let mut stream = runtime.stream_model_request(request, &attempt).await?;
         let mut channel_stream_supervisor = runtime
             .begin_channel_stream_supervisor(&session_id, &task_id)
             .await?;
@@ -126,7 +178,18 @@ impl ModelChatRequestService {
         let mut active_tool_call_arguments = String::new();
 
         let stream_result: Result<()> = async {
-            while let Some(event) = stream.next().await {
+            loop {
+                let next_event = tokio::time::timeout(attempt.stream_idle_timeout, stream.next())
+                    .await
+                    .map_err(|_| {
+                        NormalizedProviderError::timeout(format!(
+                            "model stream idle timeout after {} ms",
+                            attempt.stream_idle_timeout.as_millis()
+                        ))
+                    })?;
+                let Some(event) = next_event else {
+                    break;
+                };
                 match event? {
                     ChatModelStreamEvent::MessageStarted => {}
                     ChatModelStreamEvent::AssistantTextDelta { delta } => {
@@ -141,11 +204,11 @@ impl ModelChatRequestService {
                                 text_delta_index,
                             )
                             .await?;
+                        text_delta_index += 1;
+                        assistant_text.push_str(&delta);
                         if let Some(supervisor) = channel_stream_supervisor.as_mut() {
                             supervisor.push_delta(delta.clone(), recorded_at).await?;
                         }
-                        text_delta_index += 1;
-                        assistant_text.push_str(&delta);
                     }
                     ChatModelStreamEvent::ThinkingDelta { delta } => {
                         runtime
@@ -174,19 +237,27 @@ impl ModelChatRequestService {
                             let tool_name = active_tool_call_name.take().ok_or_else(|| {
                                 anyhow!("streamed tool call ended without tool name")
                             })?;
-                            tool_calls.push(ModelToolCall {
-                                tool_call_id: id,
-                                tool_name,
-                                arguments_json: active_tool_call_arguments.clone(),
-                            });
+                            let arguments_json = active_tool_call_arguments.clone();
                             active_tool_call_id = None;
                             active_tool_call_arguments.clear();
+                            if let Some(tool_call) = validated_completed_tool_call(
+                                &tool_name_projection,
+                                ModelToolCall {
+                                    tool_call_id: id,
+                                    tool_name,
+                                    arguments_json,
+                                },
+                            ) {
+                                tool_calls.push(tool_call);
+                            }
                         }
                     }
                     ChatModelStreamEvent::ToolCallsReady {
                         tool_calls: ready_tool_calls,
                     } => {
-                        tool_calls.extend(ready_tool_calls);
+                        tool_calls.extend(ready_tool_calls.into_iter().filter_map(|tool_call| {
+                            validated_completed_tool_call(&tool_name_projection, tool_call)
+                        }));
                     }
                     ChatModelStreamEvent::Usage {
                         input_tokens,
@@ -215,7 +286,17 @@ impl ModelChatRequestService {
             if let Some(supervisor) = channel_stream_supervisor.take() {
                 let _ = runtime.abandon_channel_stream_supervisor(supervisor).await;
             }
-            return Err(error);
+            let failure = ModelChatAttemptFailure {
+                source: error,
+                evidence: ModelOutputEvidence {
+                    visible_text_units: assistant_text.chars().count(),
+                    completed_tool_calls: tool_calls.len(),
+                    incomplete_tool_fragment: active_tool_call_id.is_some(),
+                },
+                partial_text: assistant_text,
+                completed_tool_calls: tool_calls,
+            };
+            return Err(failure.into());
         }
 
         if let Some(supervisor) = channel_stream_supervisor.take() {

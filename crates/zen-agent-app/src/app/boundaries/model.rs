@@ -8,9 +8,11 @@ use zen_agent_domain::{
     CompactionCheckpointRecord, CompressionLayer, HookLifecycleEvent, ReductionInvocation,
     ReductionOutcome, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
     SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
+    ToolNameProjectionSnapshot, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
 };
-use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream, ContextProjectionStorePort};
+use zen_agent_ports::{
+    ChatModelCapabilityMetadata, ChatModelStream, ContextProjectionStorePort, ModelAttemptContext,
+};
 
 use crate::{
     app::{
@@ -98,8 +100,12 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
     async fn stream_model_request(
         &self,
         request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
     ) -> anyhow::Result<ChatModelStream> {
-        self.handles.chat_model.stream(request).await
+        self.handles
+            .chat_model
+            .stream_attempt(request, attempt)
+            .await
     }
 
     async fn record_stream_assistant_delta(
@@ -234,7 +240,17 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         next_sequence_no: &mut i64,
         metadata: &ChatModelCapabilityMetadata,
         request: ChatCompletionRequest,
+        tool_name_projection: &ToolNameProjectionSnapshot,
     ) -> anyhow::Result<ChatCompletionResult> {
+        let route = self.handles.chat_model.primary_route();
+        let attempt = ModelAttemptContext::for_route(
+            &executing_task.turn_id,
+            format!("{}:model-call", executing_task.turn_id),
+            1,
+            0,
+            None,
+            &route,
+        );
         ModelChatRequestService::execute_chat_model_request(
             self,
             ModelChatRequestInput {
@@ -243,6 +259,8 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                 turn_id: executing_task.turn_id.clone(),
                 metadata: metadata.clone(),
                 request,
+                attempt,
+                tool_name_projection: tool_name_projection.clone(),
             },
             next_sequence_no,
         )

@@ -256,6 +256,34 @@ impl ChatModelPort for PlannedStreamingChatModel {
 }
 
 #[derive(Clone)]
+struct FailingStreamingChatModel;
+
+#[async_trait]
+impl ChatModelPort for FailingStreamingChatModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        unreachable!("streaming path should be used")
+    }
+
+    async fn stream(&self, _request: ChatCompletionRequest) -> Result<ChatModelStream> {
+        Ok(Box::pin(tokio_stream::iter(vec![
+            Ok(ChatModelStreamEvent::MessageStarted),
+            Ok(ChatModelStreamEvent::AssistantTextDelta {
+                delta: "partial".to_owned(),
+            }),
+            Err(anyhow::anyhow!("stream reset after partial output")),
+        ])))
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        PlannedStreamingChatModel.capability_metadata()
+    }
+}
+
+#[derive(Clone)]
 struct GatedStreamingChatModel {
     stream: Arc<ScriptedStreamDelivery>,
 }
@@ -411,6 +439,37 @@ async fn task_completion_hook_sends_draft_before_model_stream_finishes() -> Resu
             "finalize:live stream".to_owned(),
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_completion_hook_abandons_draft_exactly_once_after_stream_failure() -> Result<()> {
+    let fixture = build_feishu_stream_fixture_with_failing_streaming_hook(
+        "hook-stream-failure",
+        supervisor_config(true, 1),
+    )
+    .await?;
+
+    fixture
+        .service
+        .channel()
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: "hook_stream_failure_msg".to_owned(),
+            external_thread_id: fixture.external_thread_id.clone(),
+            external_user_id: "ou_stream_user".to_owned(),
+            text: "fail after publishing a partial draft".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await
+        .expect_err("stream failure should fail channel task completion");
+
+    let calls = fixture.stream.recorded_calls();
+    assert_eq!(calls.iter().filter(|call| *call == "abandon").count(), 1);
+    assert!(!calls.iter().any(|call| call.starts_with("finalize:")));
     Ok(())
 }
 
@@ -1186,6 +1245,25 @@ async fn build_feishu_stream_fixture_with_gated_streaming_hook(
         .build_with_chat_model(GatedStreamingChatModel {
             stream: stream.clone(),
         })
+        .await?;
+    finish_feishu_stream_fixture_setup(name, true, stream, service, None).await
+}
+
+async fn build_feishu_stream_fixture_with_failing_streaming_hook(
+    name: &str,
+    stream_config: ChannelStreamSupervisorConfig,
+) -> Result<FeishuStreamFixture> {
+    let stream = Arc::new(ScriptedStreamDelivery::default());
+    let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
+        .with_feishu_stream_for_test(stream.clone());
+    let database_url = temp_sqlite_database_url(name);
+    let workspace_root = std::env::temp_dir().join(format!("zen-agent-{name}-workspace"));
+    let service = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .with_workspace_root(workspace_root)
+        .with_channel_transport_registry(Arc::new(registry))
+        .with_channel_streaming_config_for_test(stream_config)
+        .build_with_chat_model(FailingStreamingChatModel)
         .await?;
     finish_feishu_stream_fixture_setup(name, true, stream, service, None).await
 }
