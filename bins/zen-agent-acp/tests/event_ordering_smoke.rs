@@ -131,6 +131,48 @@ fn sequence_accepts_contiguous_dedupes_and_rejects_gap() {
 }
 
 #[test]
+fn recovery_progress_precedes_one_correlated_terminal_failure() {
+    let mut tracker = SequenceTracker::new(19);
+    let events = [
+        event(
+            20,
+            "ModelRetryScheduled",
+            r#"{"turn_id":"turn-1","next_attempt_no":2,"delay_ms":1000}"#,
+        ),
+        event(
+            21,
+            "AssistantTurnFailed",
+            r#"{"turn_id":"turn-1","category":"timeout","display_message":"Bearer secret","recovery_path":"retry_exhausted"}"#,
+        ),
+    ];
+    let mapped = events
+        .iter()
+        .map(|item| {
+            assert_eq!(
+                tracker.observe(item.sequence_no).unwrap(),
+                SequenceDecision::Accept
+            );
+            map_zen_event(item, "turn-1").unwrap()
+        })
+        .collect::<Vec<_>>();
+
+    assert!(matches!(
+        &mapped[0],
+        MappedZenEvent::RecoveryProgress { sequence: 20, .. }
+    ));
+    assert_eq!(
+        mapped[1],
+        MappedZenEvent::Failed {
+            sequence: 21,
+            category: "timeout".to_owned(),
+            message: "model request timed out".to_owned(),
+            recovery_path: "retry_exhausted".to_owned(),
+        }
+    );
+    assert!(!format!("{mapped:?}").contains("Bearer secret"));
+}
+
+#[test]
 fn prebuffer_is_fifo_and_enforces_both_bounds() {
     let first = event(8, "Other", "a");
     let second = event(9, "Other", "bb");

@@ -13,6 +13,78 @@ use anyhow::Result;
 use std::path::PathBuf;
 use tokio::time::{timeout, Duration};
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CliTerminalOutput {
+    pub category: String,
+    pub message: String,
+    pub partial_output_preserved: bool,
+    pub recovery_path: String,
+}
+
+pub fn model_recovery_progress(event: &client::RuntimeEventSnapshot) -> Option<String> {
+    let value = serde_json::from_str::<serde_json::Value>(&event.payload_json).ok()?;
+    match event.event_type.as_str() {
+        "ModelRetryScheduled" => Some(format!(
+            "retry {attempt}/{total} in {delay_ms}ms",
+            attempt = value.get("next_attempt_no")?.as_u64()?,
+            total = {
+                let attempt = value.get("next_attempt_no")?.as_u64()?;
+                let remaining = value
+                    .get("remaining_total_attempts")
+                    .and_then(|item| item.as_u64())
+                    .unwrap_or(0);
+                if remaining == 0 {
+                    attempt
+                } else {
+                    attempt.saturating_add(remaining).saturating_sub(1)
+                }
+            },
+            delay_ms = value.get("delay_ms")?.as_u64()?
+        )),
+        "ProviderClientRebuilt" => Some("provider client rebuilt".to_owned()),
+        "ModelFallbackSelected" => Some("fallback route selected".to_owned()),
+        _ => None,
+    }
+}
+
+pub fn model_terminal_output(event: &client::RuntimeEventSnapshot) -> Option<CliTerminalOutput> {
+    let value = serde_json::from_str::<serde_json::Value>(&event.payload_json).ok()?;
+    match event.event_type.as_str() {
+        "AssistantTurnFailed" | "AssistantTurnInterrupted" => {
+            let category = value
+                .get("category")
+                .and_then(|item| item.as_str())
+                .unwrap_or("unknown")
+                .to_owned();
+            Some(CliTerminalOutput {
+                message: safe_model_terminal_message(&category).to_owned(),
+                category,
+                partial_output_preserved: value
+                    .get("partial_output_preserved")
+                    .and_then(|item| item.as_bool())
+                    .unwrap_or(false),
+                recovery_path: value
+                    .get("recovery_path")
+                    .and_then(|item| item.as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn safe_model_terminal_message(category: &str) -> &'static str {
+    match category {
+        "timeout" => "model request timed out",
+        "rate_limited" => "model request was rate limited",
+        "unavailable" => "model service is temporarily unavailable",
+        "authentication" => "model authentication failed",
+        "invalid_request" => "model request was invalid",
+        _ => "model call failed",
+    }
+}
+
 pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
     let summary = runtime_event_summary(event);
     let replay = if event.replay_kind.is_empty() {
@@ -67,6 +139,20 @@ fn runtime_event_summary(event: &client::RuntimeEventSnapshot) -> String {
                 )
             })
             .unwrap_or_else(|| event.payload_json.clone()),
+        "ModelRetryScheduled" | "ProviderClientRebuilt" | "ModelFallbackSelected" => {
+            model_recovery_progress(event).unwrap_or_else(|| "model recovery update".to_owned())
+        }
+        "AssistantTurnFailed" | "AssistantTurnInterrupted" => model_terminal_output(event)
+            .map(|terminal| {
+                format!(
+                    "category={} message={} partial_output_preserved={} recovery_path={}",
+                    terminal.category,
+                    terminal.message,
+                    terminal.partial_output_preserved,
+                    terminal.recovery_path
+                )
+            })
+            .unwrap_or_else(|| "model terminal event".to_owned()),
         _ => event.payload_json.clone(),
     }
 }
@@ -5276,7 +5362,10 @@ pub async fn run_prompt_command_with_skills(
 
 fn is_terminal_prompt_event(event: &client::RuntimeEventSnapshot) -> bool {
     match event.event_type.as_str() {
-        "AssistantTurnCompleted" | "ApprovalRequired" => true,
+        "AssistantTurnCompleted"
+        | "AssistantTurnFailed"
+        | "AssistantTurnInterrupted"
+        | "ApprovalRequired" => true,
         "TaskStateChanged" => serde_json::from_str::<serde_json::Value>(&event.payload_json)
             .ok()
             .and_then(|value| {

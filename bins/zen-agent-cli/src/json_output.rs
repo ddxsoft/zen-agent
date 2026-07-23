@@ -31,3 +31,14 @@ pub fn error_envelope(code: &str, message: &str) -> Result<String> {
         serde_json::to_string_pretty(&error_value(code, message))?
     ))
 }
+
+pub fn terminal_value(terminal: &crate::CliTerminalOutput) -> Value {
+    serde_json::to_value(terminal).unwrap_or_else(|_| {
+        json!({
+            "category": "unknown",
+            "message": "model call failed",
+            "partial_output_preserved": false,
+            "recovery_path": ""
+        })
+    })
+}

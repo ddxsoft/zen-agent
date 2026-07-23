@@ -290,6 +290,76 @@ async fn process_event(
                 TerminalClaimOutcome::Lost(_) => Ok(None),
             }
         }
+        MappedZenEvent::RecoveryProgress { message, .. } => {
+            updates
+                .send_update_acked(
+                    acp_session_id,
+                    SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(message),
+                    ))),
+                )
+                .await?;
+            Ok(None)
+        }
+        MappedZenEvent::Failed { message, .. } => {
+            updates
+                .send_update_acked(
+                    acp_session_id,
+                    SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(message),
+                    ))),
+                )
+                .await?;
+            match registry
+                .claim_terminal(acp_session_id, TerminalClaim::Refused)
+                .await?
+            {
+                TerminalClaimOutcome::Won => {
+                    registry
+                        .finalize_terminal_delivery(acp_session_id, TurnState::Refused)
+                        .await?;
+                    Ok(Some(PromptResponse::new(StopReason::Refusal)))
+                }
+                TerminalClaimOutcome::Lost(_) => Ok(None),
+            }
+        }
+        MappedZenEvent::Interrupted {
+            message,
+            partial_text,
+            partial_output_preserved,
+            ..
+        } => {
+            if partial_output_preserved && !partial_text.is_empty() {
+                updates
+                    .send_update_acked(
+                        acp_session_id,
+                        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                            TextContent::new(partial_text),
+                        ))),
+                    )
+                    .await?;
+            }
+            updates
+                .send_update_acked(
+                    acp_session_id,
+                    SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(message),
+                    ))),
+                )
+                .await?;
+            match registry
+                .claim_terminal(acp_session_id, TerminalClaim::Refused)
+                .await?
+            {
+                TerminalClaimOutcome::Won => {
+                    registry
+                        .finalize_terminal_delivery(acp_session_id, TurnState::Refused)
+                        .await?;
+                    Ok(Some(PromptResponse::new(StopReason::Refusal)))
+                }
+                TerminalClaimOutcome::Lost(_) => Ok(None),
+            }
+        }
         MappedZenEvent::TurnCancelled {
             sequence,
             session_id,

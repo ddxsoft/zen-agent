@@ -2,9 +2,9 @@ use crate::app::contracts::ChannelDeliverySourceAuthorizationPort;
 use anyhow::{anyhow, Result};
 use std::sync::Arc;
 use zen_agent_domain::{
-    AssistantDeltaPayload, AssistantTurnCompletedPayload, ChannelKind,
-    ChannelPromptEvidenceRecordedPayload, ChannelState, RuntimeEventKind, RuntimeEventRecord,
-    SessionId, TaskId, TaskStateChangedPayload,
+    AssistantDeltaPayload, AssistantTurnCompletedPayload, AssistantTurnFailedPayload,
+    AssistantTurnInterruptedPayload, ChannelKind, ChannelPromptEvidenceRecordedPayload,
+    ChannelState, RuntimeEventKind, RuntimeEventRecord, SessionId, TaskId, TaskStateChangedPayload,
 };
 use zen_agent_domain::{
     Channel, ChannelDeliveryGovernanceDisposition, ChannelThreadBinding, DeliveryAttemptId,
@@ -521,7 +521,8 @@ pub(crate) async fn run_channel_stream_supervisor_with_source_authorization(
     registry: &dyn ChannelTransportRegistryPort,
     input: ChannelStreamSupervisorInput,
 ) -> Result<ChannelStreamSupervisorOutcome> {
-    let final_text = final_text_from_events(&input.events, &input.final_assistant_text)?;
+    let final_text =
+        final_text_from_events(&input.events, &input.final_assistant_text, &input.task_id)?;
     if final_text.trim().is_empty() {
         return Ok(ChannelStreamSupervisorOutcome {
             terminal_state: "skipped_empty_final_text".to_owned(),
@@ -740,15 +741,64 @@ fn assistant_deltas_for_task(
     Ok(deltas)
 }
 
-fn final_text_from_events(events: &[RuntimeEventRecord], fallback: &str) -> Result<String> {
+fn final_text_from_events(
+    events: &[RuntimeEventRecord],
+    fallback: &str,
+    task_id: &TaskId,
+) -> Result<String> {
+    let task_id = task_id.0.to_string();
     for event in events.iter().rev() {
-        if event.event_kind != RuntimeEventKind::AssistantTurnCompleted {
-            continue;
+        match event.event_kind {
+            RuntimeEventKind::AssistantTurnCompleted => {
+                let payload: AssistantTurnCompletedPayload =
+                    serde_json::from_str(&event.payload_json)?;
+                if payload.task_id.is_empty() || payload.task_id == task_id {
+                    return Ok(payload.assistant_text);
+                }
+            }
+            RuntimeEventKind::AssistantTurnFailed => {
+                let payload: AssistantTurnFailedPayload =
+                    serde_json::from_str(&event.payload_json)?;
+                if payload.task_id.is_empty() || payload.task_id == task_id {
+                    return Ok(safe_model_terminal_message(&payload.category).to_owned());
+                }
+            }
+            RuntimeEventKind::AssistantTurnInterrupted => {
+                let payload: AssistantTurnInterruptedPayload =
+                    serde_json::from_str(&event.payload_json)?;
+                if payload.task_id.is_empty() || payload.task_id == task_id {
+                    if payload.partial_output_preserved && !payload.partial_text.trim().is_empty() {
+                        return Ok(bounded_channel_terminal_text(&payload.partial_text));
+                    }
+                    return Ok(safe_model_terminal_message(&payload.category).to_owned());
+                }
+            }
+            _ => {}
         }
-        let payload: AssistantTurnCompletedPayload = serde_json::from_str(&event.payload_json)?;
-        return Ok(payload.assistant_text);
     }
     Ok(fallback.to_owned())
+}
+
+fn safe_model_terminal_message(category: &str) -> &'static str {
+    match category {
+        "timeout" => "The model request timed out. Please try again.",
+        "rate_limited" => "The model request was rate limited. Please try again later.",
+        "unavailable" => "The model service is temporarily unavailable. Please try again later.",
+        "authentication" => "The model service could not authenticate the request.",
+        "invalid_request" => "The model could not process this request.",
+        _ => "The model call failed. Please try again.",
+    }
+}
+
+fn bounded_channel_terminal_text(text: &str) -> String {
+    const MAX_CHARS: usize = 4_000;
+    let mut chars = text.chars();
+    let bounded = chars.by_ref().take(MAX_CHARS).collect::<String>();
+    if chars.next().is_some() {
+        format!("{bounded}\n[partial output truncated]")
+    } else {
+        bounded
+    }
 }
 
 fn has_interrupt_or_cancel(events: &[RuntimeEventRecord], task_id: &TaskId) -> bool {

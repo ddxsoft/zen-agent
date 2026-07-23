@@ -37,6 +37,25 @@ pub enum MappedZenEvent {
     Completed {
         sequence: u64,
     },
+    RecoveryProgress {
+        sequence: u64,
+        kind: String,
+        message: String,
+    },
+    Failed {
+        sequence: u64,
+        category: String,
+        message: String,
+        recovery_path: String,
+    },
+    Interrupted {
+        sequence: u64,
+        category: String,
+        message: String,
+        partial_text: String,
+        partial_output_preserved: bool,
+        recovery_path: String,
+    },
     TurnCancelled {
         sequence: u64,
         session_id: String,
@@ -84,6 +103,26 @@ struct AssistantDeltaWire {
 struct AssistantTurnCompletedWire {
     #[serde(default)]
     turn_id: String,
+}
+
+#[derive(Deserialize)]
+struct ModelRetryScheduledWire {
+    next_attempt_no: u32,
+    delay_ms: u64,
+}
+
+#[derive(Deserialize)]
+struct AssistantTerminalWire {
+    #[serde(default)]
+    turn_id: String,
+    #[serde(default)]
+    category: String,
+    #[serde(default)]
+    partial_text: String,
+    #[serde(default)]
+    partial_output_preserved: bool,
+    #[serde(default)]
+    recovery_path: String,
 }
 
 #[derive(Deserialize)]
@@ -159,6 +198,56 @@ pub fn map_zen_event(
             }
             Ok(MappedZenEvent::Completed {
                 sequence: event.sequence_no,
+            })
+        }
+        "ModelRetryScheduled" => {
+            let payload: ModelRetryScheduledWire = decode(&event.payload_json)?;
+            Ok(MappedZenEvent::RecoveryProgress {
+                sequence: event.sequence_no,
+                kind: "retry".to_owned(),
+                message: format!(
+                    "retry attempt {} in {}ms",
+                    payload.next_attempt_no, payload.delay_ms
+                ),
+            })
+        }
+        "ProviderClientRebuilt" => Ok(MappedZenEvent::RecoveryProgress {
+            sequence: event.sequence_no,
+            kind: "client_rebuilt".to_owned(),
+            message: "provider client rebuilt".to_owned(),
+        }),
+        "ModelFallbackSelected" => Ok(MappedZenEvent::RecoveryProgress {
+            sequence: event.sequence_no,
+            kind: "fallback_selected".to_owned(),
+            message: "fallback route selected".to_owned(),
+        }),
+        "AssistantTurnFailed" => {
+            let payload: AssistantTerminalWire = decode(&event.payload_json)?;
+            correlate(&payload.turn_id, expected_turn_id, event.sequence_no)?;
+            if payload.turn_id != expected_turn_id {
+                return Ok(ignored(event, EventIgnoreReason::WrongTurn));
+            }
+            Ok(MappedZenEvent::Failed {
+                sequence: event.sequence_no,
+                message: safe_terminal_message(&payload.category),
+                category: payload.category,
+                recovery_path: payload.recovery_path,
+            })
+        }
+        "AssistantTurnInterrupted" => {
+            let mut payload: AssistantTerminalWire = decode(&event.payload_json)?;
+            correlate(&payload.turn_id, expected_turn_id, event.sequence_no)?;
+            if payload.turn_id != expected_turn_id {
+                return Ok(ignored(event, EventIgnoreReason::WrongTurn));
+            }
+            payload.partial_text = bounded_partial_text(&payload.partial_text);
+            Ok(MappedZenEvent::Interrupted {
+                sequence: event.sequence_no,
+                message: "model call interrupted".to_owned(),
+                category: payload.category,
+                partial_text: payload.partial_text,
+                partial_output_preserved: payload.partial_output_preserved,
+                recovery_path: payload.recovery_path,
             })
         }
         "TurnCancelled" => {
@@ -272,6 +361,29 @@ pub fn map_zen_event(
         }
         _ => Ok(ignored(event, EventIgnoreReason::UnknownEvent)),
     }
+}
+
+fn bounded_partial_text(text: &str) -> String {
+    const MAX_CHARS: usize = 4_000;
+    let mut chars = text.chars();
+    let bounded = chars.by_ref().take(MAX_CHARS).collect::<String>();
+    if chars.next().is_some() {
+        format!("{bounded}\n[partial output truncated]")
+    } else {
+        bounded
+    }
+}
+
+fn safe_terminal_message(category: &str) -> String {
+    match category {
+        "timeout" => "model request timed out",
+        "rate_limited" => "model request was rate limited",
+        "unavailable" => "model service is temporarily unavailable",
+        "authentication" => "model authentication failed",
+        "invalid_request" => "model request was invalid",
+        _ => "model call failed",
+    }
+    .to_owned()
 }
 
 fn decode<T: for<'de> Deserialize<'de>>(payload: &str) -> Result<T, BridgeError> {

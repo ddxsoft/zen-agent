@@ -2661,6 +2661,48 @@ fn cli_formats_streaming_runtime_events_with_cursor_metadata() {
 }
 
 #[test]
+fn cli_model_reliability_projection_is_semantic_and_redacted() {
+    let retry = zen_agent_cli::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 1,
+        event_type: "ModelRetryScheduled".to_owned(),
+        payload_json: serde_json::json!({
+            "next_attempt_no": 2,
+            "delay_ms": 1000,
+            "remaining_total_attempts": 2,
+            "raw_error": "Bearer secret"
+        })
+        .to_string(),
+        recorded_at: String::new(),
+        requested_after_sequence_no: 0,
+        latest_sequence_no: 2,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    };
+    let progress = zen_agent_cli::format_runtime_event_line(&retry);
+    assert!(progress.contains("retry 2/3 in 1000ms"));
+    assert!(!progress.contains("Bearer secret"));
+
+    let mut failed = retry;
+    failed.sequence_no = 2;
+    failed.event_type = "AssistantTurnFailed".to_owned();
+    failed.payload_json = serde_json::json!({
+        "category": "timeout",
+        "display_message": "https://provider.internal Bearer secret",
+        "partial_output_preserved": false,
+        "recovery_path": "retry_exhausted"
+    })
+    .to_string();
+    let terminal = zen_agent_cli::model_terminal_output(&failed).expect("terminal output");
+    assert_eq!(terminal.category, "timeout");
+    assert_eq!(terminal.message, "model request timed out");
+    let json = zen_agent_cli::json_output::terminal_value(&terminal);
+    assert_eq!(json["category"], "timeout");
+    assert!(!json.to_string().contains("provider.internal"));
+    assert!(!json.to_string().contains("Bearer secret"));
+}
+
+#[test]
 fn cli_formats_streaming_provider_evidence_in_diagnostics() {
     let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
         latest_thinking_delta_count: Some(2),

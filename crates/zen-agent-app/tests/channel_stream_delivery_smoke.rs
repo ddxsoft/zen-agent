@@ -9,7 +9,8 @@ use zen_agent_app::{
     ChannelStreamSupervisorInput, RuntimeBuilder, RuntimeTestBuilder,
 };
 use zen_agent_domain::{
-    AssistantDeltaPayload, AssistantTurnCompletedPayload, ChannelDeliveryGovernancePolicy,
+    AssistantDeltaPayload, AssistantTurnCompletedPayload, AssistantTurnFailedPayload,
+    AssistantTurnInterruptedPayload, ChannelDeliveryGovernancePolicy,
     ChannelPromptEvidenceRecordedPayload, ChatCompletionOutcome, ChatCompletionRequest,
     ChatCompletionResult, ChatModelStreamEvent, FeishuCallbackEventMode,
     FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
@@ -1060,6 +1061,74 @@ async fn empty_final_text_skips_channel_delivery_with_redaction_safe_reason() ->
 }
 
 #[tokio::test]
+async fn model_reliability_failure_queues_one_safe_terminal_message() -> Result<()> {
+    let fixture = build_feishu_stream_fixture("model-reliability-failure", None).await?;
+    let task_id = TaskId(Uuid::new_v4());
+    let session_id = SessionId(Uuid::new_v4());
+    let outcome = fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id: task_id.clone(),
+            session_id: session_id.clone(),
+            evidence: fixture.channel_prompt_evidence(&task_id, "model-reliability-failure-msg"),
+            events: vec![assistant_failed_event(
+                session_id,
+                1,
+                &task_id,
+                "unavailable",
+                "provider.internal Bearer secret",
+            )],
+            final_assistant_text: "provider.internal Bearer secret".to_owned(),
+            config: supervisor_config(true, 1),
+        })
+        .await?;
+
+    assert_eq!(outcome.terminal_state, "stream_finalized");
+    let calls = fixture.stream.recorded_calls();
+    assert_eq!(calls.len(), 3);
+    let rendered = calls.join("\n");
+    assert!(rendered.contains("temporarily unavailable"));
+    assert!(!rendered.contains("provider.internal"));
+    assert!(!rendered.contains("Bearer secret"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn model_reliability_interruption_preserves_bounded_partial_output() -> Result<()> {
+    let fixture = build_feishu_stream_fixture("model-reliability-interrupted", None).await?;
+    let task_id = TaskId(Uuid::new_v4());
+    let session_id = SessionId(Uuid::new_v4());
+    let partial_text = "p".repeat(4_100);
+    let outcome = fixture
+        .service
+        .channel()
+        .run_channel_stream_supervisor(ChannelStreamSupervisorInput {
+            task_id: task_id.clone(),
+            session_id: session_id.clone(),
+            evidence: fixture
+                .channel_prompt_evidence(&task_id, "model-reliability-interrupted-msg"),
+            events: vec![assistant_interrupted_event(
+                session_id,
+                1,
+                &task_id,
+                &partial_text,
+            )],
+            final_assistant_text: String::new(),
+            config: supervisor_config(true, 1),
+        })
+        .await?;
+
+    assert_eq!(outcome.terminal_state, "stream_finalized");
+    let calls = fixture.stream.recorded_calls();
+    assert_eq!(calls.len(), 3);
+    let rendered = calls.join("\n");
+    assert!(rendered.contains("[partial output truncated]"));
+    assert!(!rendered.contains(&"p".repeat(4_001)));
+    Ok(())
+}
+
+#[tokio::test]
 async fn stream_handle_and_outcome_do_not_render_provider_secrets() -> Result<()> {
     let fixture = build_feishu_stream_fixture("stream-redaction", None).await?;
     fixture
@@ -1473,6 +1542,58 @@ fn assistant_completed_event(session_id: SessionId, seq: i64, text: &str) -> Run
             assistant_text: text.to_owned(),
         })
         .expect("assistant completed payload"),
+        recorded_at: OffsetDateTime::now_utc(),
+    }
+}
+
+fn assistant_failed_event(
+    session_id: SessionId,
+    seq: i64,
+    task_id: &TaskId,
+    category: &str,
+    display_message: &str,
+) -> RuntimeEventRecord {
+    RuntimeEventRecord {
+        event_id: RuntimeEventId(Uuid::new_v4()),
+        session_id,
+        sequence_no: seq,
+        event_kind: RuntimeEventKind::AssistantTurnFailed,
+        payload_json: serde_json::to_string(&AssistantTurnFailedPayload {
+            task_id: task_id.0.to_string(),
+            turn_id: String::new(),
+            category: category.to_owned(),
+            exhausted: true,
+            recovery_path: "retry".to_owned(),
+            provider: "provider.internal".to_owned(),
+            model: "secret-model".to_owned(),
+            display_message: display_message.to_owned(),
+        })
+        .expect("assistant failed payload"),
+        recorded_at: OffsetDateTime::now_utc(),
+    }
+}
+
+fn assistant_interrupted_event(
+    session_id: SessionId,
+    seq: i64,
+    task_id: &TaskId,
+    partial_text: &str,
+) -> RuntimeEventRecord {
+    RuntimeEventRecord {
+        event_id: RuntimeEventId(Uuid::new_v4()),
+        session_id,
+        sequence_no: seq,
+        event_kind: RuntimeEventKind::AssistantTurnInterrupted,
+        payload_json: serde_json::to_string(&AssistantTurnInterruptedPayload {
+            task_id: task_id.0.to_string(),
+            turn_id: String::new(),
+            category: "timeout".to_owned(),
+            display_message: "provider timeout: Bearer secret".to_owned(),
+            partial_text: partial_text.to_owned(),
+            partial_output_preserved: true,
+            recovery_path: "interrupted".to_owned(),
+        })
+        .expect("assistant interrupted payload"),
         recorded_at: OffsetDateTime::now_utc(),
     }
 }

@@ -457,6 +457,24 @@ where
                     wrote_output = true;
                 }
 
+                if let Some(progress) = crate::model_recovery_progress(&event) {
+                    stderr.write_all(format!("{progress}\n").as_bytes()).await?;
+                }
+
+                if let Some(terminal) = crate::model_terminal_output(&event) {
+                    if !saw_delta {
+                        if let Some(partial_text) = preserved_partial_text(&event) {
+                            stdout.write_all(partial_text.as_bytes()).await?;
+                        }
+                    }
+                    stderr
+                        .write_all(format!("{}\n", terminal.message).as_bytes())
+                        .await?;
+                    // A typed terminal event is authoritative. Do not fall back to
+                    // the reply body, which may contain an unredacted provider error.
+                    wrote_output = true;
+                }
+
                 if let Some(approval_request_id) = approval_request_id(&event) {
                     state.latest_approval_request_id = Some(approval_request_id.clone());
                     stderr
@@ -915,6 +933,36 @@ fn completed_assistant_text(event: &zen_agent_client::RuntimeEventSnapshot) -> O
     }
 
     json_field(&event.payload_json, "assistant_text")
+}
+
+fn preserved_partial_text(event: &zen_agent_client::RuntimeEventSnapshot) -> Option<String> {
+    if event.event_type != "AssistantTurnInterrupted" {
+        return None;
+    }
+    let value = serde_json::from_str::<serde_json::Value>(&event.payload_json).ok()?;
+    if !value
+        .get("partial_output_preserved")
+        .and_then(|item| item.as_bool())
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    value
+        .get("partial_text")
+        .and_then(|item| item.as_str())
+        .filter(|text| !text.is_empty())
+        .map(bounded_partial_text)
+}
+
+fn bounded_partial_text(text: &str) -> String {
+    const MAX_CHARS: usize = 4_000;
+    let mut chars = text.chars();
+    let bounded = chars.by_ref().take(MAX_CHARS).collect::<String>();
+    if chars.next().is_some() {
+        format!("{bounded}\n[partial output truncated]")
+    } else {
+        bounded
+    }
 }
 
 fn approval_request_id(event: &zen_agent_client::RuntimeEventSnapshot) -> Option<String> {
