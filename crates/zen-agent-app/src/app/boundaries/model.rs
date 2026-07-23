@@ -38,8 +38,8 @@ use crate::{
                 ModelChatRequestRuntimePort, ModelChatRequestService,
             },
             model_completion_retry::{
-                ModelCompletionRetryInput, ModelCompletionRetryRuntimePort,
-                ModelCompletionRetryService,
+                ModelCompletionReliabilityService, ModelCompletionRetryInput,
+                ModelCompletionRetryRuntimePort,
             },
             model_loop_context::ModelLoopContextRuntimePort,
             model_loop_control::ModelLoopControlRuntimePort,
@@ -93,8 +93,12 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
     async fn complete_model_request(
         &self,
         request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
     ) -> anyhow::Result<ChatCompletionResult> {
-        self.handles.chat_model.complete(request).await
+        self.handles
+            .chat_model
+            .complete_attempt(request, attempt)
+            .await
     }
 
     async fn stream_model_request(
@@ -233,6 +237,14 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         self.handles.chat_model.tool_name_policy()
     }
 
+    fn model_reliability_policy(&self) -> zen_agent_domain::ModelReliabilityPolicy {
+        self.handles.chat_model.reliability_policy()
+    }
+
+    fn model_primary_route(&self) -> zen_agent_ports::ModelRouteDescriptor {
+        self.handles.chat_model.primary_route()
+    }
+
     async fn execute_model_completion_request(
         &self,
         session: &SessionRecord,
@@ -241,16 +253,8 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         metadata: &ChatModelCapabilityMetadata,
         request: ChatCompletionRequest,
         tool_name_projection: &ToolNameProjectionSnapshot,
+        attempt: &ModelAttemptContext,
     ) -> anyhow::Result<ChatCompletionResult> {
-        let route = self.handles.chat_model.primary_route();
-        let attempt = ModelAttemptContext::for_route(
-            &executing_task.turn_id,
-            format!("{}:model-call", executing_task.turn_id),
-            1,
-            0,
-            None,
-            &route,
-        );
         ModelChatRequestService::execute_chat_model_request(
             self,
             ModelChatRequestInput {
@@ -259,12 +263,24 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                 turn_id: executing_task.turn_id.clone(),
                 metadata: metadata.clone(),
                 request,
-                attempt,
+                attempt: attempt.clone(),
                 tool_name_projection: tool_name_projection.clone(),
             },
             next_sequence_no,
         )
         .await
+    }
+
+    async fn sleep_model_retry(
+        &self,
+        turn_context: &crate::session::cancellation::TurnExecutionContext,
+        delay: std::time::Duration,
+    ) -> anyhow::Result<()> {
+        tokio::select! {
+            biased;
+            _ = turn_context.cancelled() => Err(anyhow!("turn.cancelled")),
+            _ = tokio::time::sleep(delay) => Ok(()),
+        }
     }
 
     async fn append_completion_retry_runtime_event(
@@ -1216,7 +1232,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             .list_task_event_records(&input.executing_task.task_id)
             .await?;
         let mut next_sequence_no = input.next_sequence_no;
-        let completed = ModelCompletionRetryService::execute_model_completion_with_reactive_retry(
+        let completed = ModelCompletionReliabilityService::execute(
             self,
             ModelCompletionRetryInput {
                 turn_context: input.turn_context,

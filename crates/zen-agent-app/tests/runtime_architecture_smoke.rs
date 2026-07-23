@@ -2589,7 +2589,7 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     }
     let retry_service = app_source("app/services/model_completion_retry.rs");
     let completion_retry_service_body = retry_service
-        .split("impl ModelCompletionRetryService")
+        .split("impl ModelCompletionReliabilityService")
         .nth(1)
         .and_then(|tail| tail.split("impl ModelCompletionRetryOrchestrator").next())
         .expect("model completion retry service body");
@@ -3882,7 +3882,7 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         "app services module should expose model completion retry service"
     );
     assert!(
-        retry_service.contains("pub(crate) struct ModelCompletionRetryService")
+        retry_service.contains("pub(crate) struct ModelCompletionReliabilityService")
             && retry_service.contains("pub(crate) struct ModelCompletionRetryInput")
             && retry_service.contains("pub(crate) trait ModelCompletionRetryRuntimePort")
             && retry_service.contains("pub(crate) struct ModelCompletionRetryOrchestrator"),
@@ -3895,8 +3895,7 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         .expect("model turn loop service body");
 
     assert!(
-        legacy_loop
-            .contains("ModelCompletionRetryService::execute_model_completion_with_reactive_retry"),
+        legacy_loop.contains("ModelCompletionReliabilityService::execute"),
         "legacy model loop should delegate model completion request/recovery to the retry service"
     );
     assert!(
@@ -3932,8 +3931,7 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         })
         .expect("model completion retry helper body");
     assert!(
-        helper_body
-            .contains("ModelCompletionRetryService::execute_model_completion_with_reactive_retry"),
+        helper_body.contains("ModelCompletionReliabilityService::execute"),
         "runtime model completion retry helper should delegate orchestration to the retry service"
     );
     for forbidden in [
@@ -3955,15 +3953,17 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
     }
 
     let service_body = retry_service
-        .split("impl ModelCompletionRetryService")
+        .split("impl ModelCompletionReliabilityService")
         .nth(1)
         .and_then(|tail| tail.split("impl ModelCompletionRetryOrchestrator").next())
         .expect("model completion retry service body");
     for required in [
-        "execute_model_completion_with_reactive_retry",
-        "ModelCompletionRetryInput {",
+        "pub(crate) async fn execute",
+        "ReliabilityAttemptState",
+        "classify_recovery",
+        "deterministic_retry_delay_ms",
         "execute_model_completion_request",
-        "record_provider_error_classified",
+        "record_attempt_provider_error_classified",
         "prepare_reactive_retry_compaction",
         "apply_reactive_retry_compaction",
         "run_reactive_retry_llm_compaction_summary",
@@ -3972,14 +3972,15 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         "reactive_retry_compaction_summarizer_request",
         "reactive_retry_stub_summarizer_output",
         "record_reactive_retry_attempt",
-        "record_retry_model_call_started",
+        "record_attempt_model_call_started",
+        "record_model_retry_scheduled",
+        "record_provider_client_rebuilt",
         "fail_model_completion_task",
         "PromptExecutionWorkflow::provider_error_classified_payload",
         "PromptExecutionWorkflow::model_call_started_payload",
         "RuntimeEventKind::ProviderErrorClassified",
         "RuntimeEventKind::ReactiveRetryAttemptRecorded",
         "ModelCompletionRetryOrchestrator::normalize_provider_error",
-        "ModelCompletionRetryOrchestrator::should_reactive_retry",
     ] {
         assert!(
             service_body.contains(required),
@@ -3993,7 +3994,6 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         .expect("model completion retry orchestrator body");
     for required in [
         "fn normalize_provider_error",
-        "fn should_reactive_retry",
         "prompt_too_long",
         "fn reactive_retry_deterministic_summary",
         "fn reactive_retry_compaction_summarizer_request",
@@ -4026,6 +4026,7 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         .expect("model completion retry runtime port impl body");
     for required in [
         "ModelChatRequestService::execute_chat_model_request",
+        "sleep_model_retry",
         "append_completion_retry_runtime_event",
         "transition_task_failed",
         "reload_task_events",
@@ -4145,8 +4146,8 @@ fn legacy_chat_model_request_delegates_streaming_state_machine() {
         .expect("model chat request runtime port impl body");
     for required in [
         "supports_streaming",
-        "chat_model.complete",
-        "chat_model.stream",
+        "complete_attempt",
+        "stream_attempt",
         "ModelChatRequestService::record_stream_assistant_delta",
         "ModelChatRequestService::record_stream_assistant_thinking_delta",
         "record_provider_usage_and_cost",
@@ -4208,7 +4209,7 @@ fn model_turn_loop_state_machine_is_owned_by_service() {
         "ModelTurnLoopInitialCompletion::Completion",
         "ModelTurnLoopInitialCompletion::ModelCall",
         "ModelCallStartService::prepare_model_call_start",
-        "ModelCompletionRetryService::execute_model_completion_with_reactive_retry",
+        "ModelCompletionReliabilityService::execute",
         "ChatCompletionOutcome::FinalAssistantMessage",
         "ModelAssistantCompletionService::complete_final_assistant_model_turn",
         "ChatCompletionOutcome::ToolCalls",
@@ -4244,7 +4245,7 @@ fn model_turn_loop_state_machine_is_owned_by_service() {
         .expect("model turn loop runtime port impl body");
     for forbidden in [
         "ModelCallStartService::prepare_model_call_start",
-        "ModelCompletionRetryService::execute_model_completion_with_reactive_retry",
+        "ModelCompletionReliabilityService::execute",
         "ModelAssistantCompletionService::complete_final_assistant_model_turn",
         "ModelToolCallOutcomeService::handle_model_tool_calls_outcome",
         "ModelLoopControlService::fail_exhausted_model_tool_loop",

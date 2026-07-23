@@ -2,15 +2,21 @@ use anyhow::{anyhow, Error, Result};
 use async_trait::async_trait;
 use std::future::Future;
 use zen_agent_domain::{
-    ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointId,
-    CompactionCheckpointRecord, CompressionLayer, EffectiveToolNamePolicy, ModelMessage,
-    NormalizedProviderError, ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId,
+    classify_recovery, deterministic_retry_delay_ms, ChatCompletionOutcome, ChatCompletionRequest,
+    ChatCompletionResult, CompactionCheckpointId, CompactionCheckpointRecord, CompressionLayer,
+    EffectiveToolNamePolicy, ModelMessage, ModelOutputEvidence, ModelReliabilityPolicy,
+    ModelRetryScheduledPayload, NormalizedProviderError, ProviderClientRebuiltPayload,
+    ReactiveRetryAttemptRecordedPayload, RecoveryDisposition, RuntimeEventKind, SessionId,
     SessionRecord, TaskEventRecord, TaskId, TaskRecord, ToolNameProjectionSnapshot, ToolSpec,
 };
-use zen_agent_ports::{ChatModelCapabilityMetadata, ExecutionCancellationSafety};
+use zen_agent_ports::{
+    ChatModelCapabilityMetadata, ExecutionCancellationSafety, ModelAttemptContext,
+    ModelRouteDescriptor,
+};
 
 use super::provider_tool_names::{decode_provider_tool_result, prepare_provider_tool_request};
 
+use crate::app::services::model_chat_request::ModelChatAttemptFailure;
 use crate::session::{
     cancellation::{TurnExecutionContext, TurnPhase},
     workflow::{
@@ -76,6 +82,10 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
 
     fn model_tool_name_policy(&self) -> EffectiveToolNamePolicy;
 
+    fn model_reliability_policy(&self) -> ModelReliabilityPolicy;
+
+    fn model_primary_route(&self) -> ModelRouteDescriptor;
+
     async fn execute_model_completion_request(
         &self,
         session: &SessionRecord,
@@ -84,7 +94,14 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
         metadata: &ChatModelCapabilityMetadata,
         request: ChatCompletionRequest,
         tool_name_projection: &ToolNameProjectionSnapshot,
+        attempt: &ModelAttemptContext,
     ) -> Result<ChatCompletionResult>;
+
+    async fn sleep_model_retry(
+        &self,
+        turn_context: &TurnExecutionContext,
+        delay: std::time::Duration,
+    ) -> Result<()>;
 
     async fn append_completion_retry_runtime_event(
         &self,
@@ -124,227 +141,342 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
     );
 }
 
-pub(crate) struct ModelCompletionRetryService;
+pub(crate) struct ModelCompletionReliabilityService;
 
-impl ModelCompletionRetryService {
-    pub(crate) async fn execute_model_completion_with_reactive_retry<R>(
+struct ReliabilityAttemptState {
+    model_call_id: String,
+    total_attempts: u32,
+    route_attempts: u32,
+    provider_generation: u32,
+    prompt_compaction_used: bool,
+}
+
+impl ReliabilityAttemptState {
+    fn primary(input: &ModelCompletionRetryInput, first_sequence_no: i64) -> Self {
+        Self {
+            model_call_id: format!(
+                "{}:model-call:{first_sequence_no}",
+                input.executing_task.turn_id
+            ),
+            total_attempts: 0,
+            route_attempts: 0,
+            provider_generation: 0,
+            prompt_compaction_used: false,
+        }
+    }
+
+    fn next_attempt(
+        &mut self,
+        input: &ModelCompletionRetryInput,
+        route: &ModelRouteDescriptor,
+    ) -> ModelAttemptContext {
+        self.total_attempts += 1;
+        self.route_attempts += 1;
+        ModelAttemptContext::for_route(
+            &input.executing_task.turn_id,
+            &self.model_call_id,
+            self.total_attempts,
+            self.provider_generation,
+            None,
+            route,
+        )
+    }
+}
+
+impl ModelCompletionReliabilityService {
+    pub(crate) async fn execute<R>(
         runtime: &R,
-        input: ModelCompletionRetryInput,
+        mut input: ModelCompletionRetryInput,
         task_events: &mut Vec<TaskEventRecord>,
         next_sequence_no: &mut i64,
     ) -> Result<ModelCompletionWithTools>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
     {
-        let ModelCompletionRetryInput {
-            turn_context,
-            session,
-            executing_task,
-            messages,
-            metadata,
-            tools,
-        } = input;
-        let prepared_request = prepare_provider_tool_request(
-            build_model_completion_request(&messages, &tools),
-            runtime.model_tool_name_policy(),
-        )?;
-        let request_tools = prepared_request.canonical_tools;
-        let tool_name_projection = prepared_request.projection;
-        match await_model_completion(
-            &turn_context,
-            runtime.model_cancellation_safety(),
-            runtime.execute_model_completion_request(
-                &session,
-                &executing_task,
+        let policy = runtime.model_reliability_policy();
+        let route = runtime.model_primary_route();
+        let mut state = ReliabilityAttemptState::primary(&input, *next_sequence_no);
+        let mut pending_compaction: Option<PreparedReactiveRetryCompaction> = None;
+
+        loop {
+            input.turn_context.checkpoint()?;
+            let attempt = state.next_attempt(&input, &route);
+            Self::record_attempt_model_call_started(
+                runtime,
+                &input.session,
+                &input.executing_task,
                 next_sequence_no,
-                &metadata,
-                prepared_request.request,
-                &tool_name_projection,
-            ),
-        )
-        .await
-        {
-            Ok(completion) => {
-                turn_context.checkpoint()?;
-                Ok(ModelCompletionWithTools {
-                    completion: decode_provider_tool_result(completion, &tool_name_projection),
-                    request_tools,
-                    tool_name_projection,
-                })
-            }
-            Err(error) => {
-                turn_context.checkpoint()?;
-                let normalized = ModelCompletionRetryOrchestrator::normalize_provider_error(&error);
-                Self::record_provider_error_classified(
-                    runtime,
-                    &session,
-                    &executing_task,
+                &input.metadata,
+                &attempt,
+            )
+            .await?;
+
+            let prepared_request = prepare_provider_tool_request(
+                build_model_completion_request(&input.messages, &input.tools),
+                runtime.model_tool_name_policy(),
+            )?;
+            let request_tools = prepared_request.canonical_tools;
+            let tool_name_projection = prepared_request.projection;
+            let result = await_model_completion(
+                &input.turn_context,
+                runtime.model_cancellation_safety(),
+                runtime.execute_model_completion_request(
+                    &input.session,
+                    &input.executing_task,
                     next_sequence_no,
-                    &metadata,
-                    &normalized,
-                )
-                .await?;
-                if !ModelCompletionRetryOrchestrator::should_reactive_retry(&normalized) {
-                    Self::fail_model_completion_task(runtime, executing_task, task_events).await;
-                    return Err(error);
+                    &input.metadata,
+                    prepared_request.request,
+                    &tool_name_projection,
+                    &attempt,
+                ),
+            )
+            .await;
+
+            match result {
+                Ok(completion) => {
+                    input.turn_context.checkpoint()?;
+                    if let Some(prepared) = pending_compaction.take() {
+                        Self::record_reactive_retry_attempt(
+                            runtime,
+                            &input.session,
+                            next_sequence_no,
+                            prepared.result_payload("succeeded"),
+                        )
+                        .await?;
+                    }
+                    return Ok(ModelCompletionWithTools {
+                        completion: decode_provider_tool_result(completion, &tool_name_projection),
+                        request_tools,
+                        tool_name_projection,
+                    });
                 }
-
-                let latest_checkpoint = runtime.latest_reactive_retry_checkpoint(&session).await;
-                let mut prepared_retry = Self::prepare_reactive_retry_compaction(
-                    &session,
-                    &executing_task,
-                    &normalized,
-                    latest_checkpoint.as_ref(),
-                    &messages,
-                )?;
-                Self::apply_reactive_retry_compaction(runtime, &session, &mut prepared_retry)
+                Err(error) => {
+                    input.turn_context.checkpoint()?;
+                    if let Some(prepared) = pending_compaction.take() {
+                        Self::record_reactive_retry_attempt(
+                            runtime,
+                            &input.session,
+                            next_sequence_no,
+                            prepared.result_payload("failed"),
+                        )
+                        .await?;
+                    }
+                    let normalized =
+                        ModelCompletionRetryOrchestrator::normalize_provider_error(&error);
+                    let evidence = error
+                        .downcast_ref::<ModelChatAttemptFailure>()
+                        .map(|failure| failure.evidence)
+                        .unwrap_or_else(ModelOutputEvidence::empty);
+                    let disposition = classify_recovery(
+                        &policy,
+                        &normalized,
+                        evidence,
+                        state.route_attempts,
+                        state.total_attempts,
+                    );
+                    Self::record_attempt_provider_error_classified(
+                        runtime,
+                        &input.session,
+                        &input.executing_task,
+                        next_sequence_no,
+                        &input.metadata,
+                        &normalized,
+                        &attempt,
+                        evidence,
+                        disposition,
+                        &policy,
+                    )
                     .await?;
-                runtime
-                    .store_reactive_retry_checkpoint(&prepared_retry)
-                    .await;
-                Self::record_reactive_retry_attempt(
-                    runtime,
-                    &session,
-                    next_sequence_no,
-                    prepared_retry.prepared_payload.clone(),
-                )
-                .await?;
-                turn_context.checkpoint()?;
-                Self::record_retry_model_call_started(
-                    runtime,
-                    &session,
-                    &executing_task,
-                    next_sequence_no,
-                    &metadata,
-                )
-                .await?;
 
-                Self::execute_retry_request(
-                    runtime,
-                    &turn_context,
-                    &session,
-                    executing_task,
-                    task_events,
-                    next_sequence_no,
-                    metadata,
-                    tools,
-                    prepared_retry,
-                )
-                .await
+                    match disposition {
+                        RecoveryDisposition::AcceptCompleteToolCalls => {
+                            let completed_tool_calls = error
+                                .downcast_ref::<ModelChatAttemptFailure>()
+                                .map(|failure| failure.completed_tool_calls.clone())
+                                .unwrap_or_default();
+                            return Ok(ModelCompletionWithTools {
+                                completion: ChatCompletionResult {
+                                    outcome: ChatCompletionOutcome::ToolCalls {
+                                        tool_calls: completed_tool_calls,
+                                    },
+                                },
+                                request_tools,
+                                tool_name_projection,
+                            });
+                        }
+                        RecoveryDisposition::CompactThenRetry if !state.prompt_compaction_used => {
+                            let latest_checkpoint = runtime
+                                .latest_reactive_retry_checkpoint(&input.session)
+                                .await;
+                            let mut prepared = Self::prepare_reactive_retry_compaction(
+                                &input.session,
+                                &input.executing_task,
+                                &normalized,
+                                latest_checkpoint.as_ref(),
+                                &input.messages,
+                            )?;
+                            Self::apply_reactive_retry_compaction(
+                                runtime,
+                                &input.session,
+                                &mut prepared,
+                            )
+                            .await?;
+                            runtime.store_reactive_retry_checkpoint(&prepared).await;
+                            Self::record_reactive_retry_attempt(
+                                runtime,
+                                &input.session,
+                                next_sequence_no,
+                                prepared.prepared_payload.clone(),
+                            )
+                            .await?;
+                            input.messages = prepared.retry_messages.clone();
+                            state.prompt_compaction_used = true;
+                            pending_compaction = Some(prepared);
+                            continue;
+                        }
+                        RecoveryDisposition::RetrySameProvider
+                        | RecoveryDisposition::RebuildThenRetry => {
+                            if disposition == RecoveryDisposition::RebuildThenRetry {
+                                let old_generation = state.provider_generation;
+                                state.provider_generation += 1;
+                                Self::record_provider_client_rebuilt(
+                                    runtime,
+                                    &input.session,
+                                    &input.executing_task,
+                                    next_sequence_no,
+                                    &state.model_call_id,
+                                    old_generation,
+                                    state.provider_generation,
+                                    &normalized.category,
+                                )
+                                .await?;
+                            }
+                            let delay_ms = deterministic_retry_delay_ms(
+                                &policy,
+                                &attempt.identity,
+                                normalized.retry_after_ms,
+                            );
+                            Self::record_model_retry_scheduled(
+                                runtime,
+                                &input.session,
+                                &input.executing_task,
+                                next_sequence_no,
+                                &state.model_call_id,
+                                state.total_attempts + 1,
+                                delay_ms,
+                                &normalized.category,
+                                policy
+                                    .max_total_attempts
+                                    .saturating_sub(state.total_attempts),
+                            )
+                            .await?;
+                            runtime
+                                .sleep_model_retry(
+                                    &input.turn_context,
+                                    std::time::Duration::from_millis(delay_ms),
+                                )
+                                .await?;
+                            continue;
+                        }
+                        _ => {
+                            Self::fail_model_completion_task(
+                                runtime,
+                                input.executing_task,
+                                task_events,
+                            )
+                            .await;
+                            return Err(error);
+                        }
+                    }
+                }
             }
         }
     }
 
-    async fn execute_retry_request<R>(
-        runtime: &R,
-        turn_context: &TurnExecutionContext,
-        session: &SessionRecord,
-        executing_task: TaskRecord,
-        task_events: &mut Vec<TaskEventRecord>,
-        next_sequence_no: &mut i64,
-        metadata: ChatModelCapabilityMetadata,
-        tools: Vec<ToolSpec>,
-        prepared_retry: PreparedReactiveRetryCompaction,
-    ) -> Result<ModelCompletionWithTools>
-    where
-        R: ModelCompletionRetryRuntimePort + ?Sized,
-    {
-        let prepared_request = prepare_provider_tool_request(
-            build_model_completion_request(&prepared_retry.retry_messages, &tools),
-            runtime.model_tool_name_policy(),
-        )?;
-        let request_tools = prepared_request.canonical_tools;
-        let tool_name_projection = prepared_request.projection;
-        turn_context.checkpoint()?;
-        match await_model_completion(
-            turn_context,
-            runtime.model_cancellation_safety(),
-            runtime.execute_model_completion_request(
-                session,
-                &executing_task,
-                next_sequence_no,
-                &metadata,
-                prepared_request.request,
-                &tool_name_projection,
-            ),
-        )
-        .await
-        {
-            Ok(completion) => {
-                turn_context.checkpoint()?;
-                Self::record_reactive_retry_attempt(
-                    runtime,
-                    session,
-                    next_sequence_no,
-                    prepared_retry.result_payload("succeeded"),
-                )
-                .await?;
-                Ok(ModelCompletionWithTools {
-                    completion: decode_provider_tool_result(completion, &tool_name_projection),
-                    request_tools,
-                    tool_name_projection,
-                })
-            }
-            Err(retry_error) => {
-                turn_context.checkpoint()?;
-                let retry_normalized =
-                    ModelCompletionRetryOrchestrator::normalize_provider_error(&retry_error);
-                Self::record_provider_error_classified(
-                    runtime,
-                    session,
-                    &executing_task,
-                    next_sequence_no,
-                    &metadata,
-                    &retry_normalized,
-                )
-                .await?;
-                Self::record_reactive_retry_attempt(
-                    runtime,
-                    session,
-                    next_sequence_no,
-                    prepared_retry.result_payload("failed"),
-                )
-                .await?;
-                Self::fail_model_completion_task(runtime, executing_task, task_events).await;
-                Err(retry_error)
-            }
-        }
-    }
-
-    pub(crate) async fn record_provider_error_classified<R>(
+    #[allow(clippy::too_many_arguments)]
+    async fn record_attempt_provider_error_classified<R>(
         runtime: &R,
         session: &SessionRecord,
         executing_task: &TaskRecord,
         next_sequence_no: &mut i64,
         metadata: &ChatModelCapabilityMetadata,
         normalized: &NormalizedProviderError,
+        attempt: &ModelAttemptContext,
+        evidence: ModelOutputEvidence,
+        disposition: RecoveryDisposition,
+        policy: &ModelReliabilityPolicy,
     ) -> Result<()>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
     {
+        let mut payload = PromptExecutionWorkflow::provider_error_classified_payload(
+            executing_task,
+            metadata.provider.clone(),
+            metadata.model.clone(),
+            normalized,
+        );
+        payload.attempt_id = attempt.identity.attempt_id.clone();
+        payload.retryable = matches!(
+            disposition,
+            RecoveryDisposition::RetrySameProvider
+                | RecoveryDisposition::RebuildThenRetry
+                | RecoveryDisposition::CompactThenRetry
+                | RecoveryDisposition::SelectFallback
+        );
+        payload.fallback_allowed = policy.fallback_enabled;
+        payload.visible_output_committed = evidence.visible_output_committed();
+        payload.recovery_disposition = format!("{disposition:?}");
         runtime
             .append_completion_retry_runtime_event(
                 &session.session_id,
                 next_sequence_no,
                 RuntimeEventKind::ProviderErrorClassified,
-                serde_json::to_string(
-                    &PromptExecutionWorkflow::provider_error_classified_payload(
-                        executing_task,
-                        metadata.provider.clone(),
-                        metadata.model.clone(),
-                        normalized,
-                    ),
-                )?,
+                serde_json::to_string(&payload)?,
             )
             .await
     }
 
-    pub(crate) async fn record_retry_model_call_started<R>(
+    async fn record_attempt_model_call_started<R>(
         runtime: &R,
         session: &SessionRecord,
         executing_task: &TaskRecord,
         next_sequence_no: &mut i64,
         metadata: &ChatModelCapabilityMetadata,
+        attempt: &ModelAttemptContext,
+    ) -> Result<()>
+    where
+        R: ModelCompletionRetryRuntimePort + ?Sized,
+    {
+        let mut payload = PromptExecutionWorkflow::model_call_started_payload(
+            executing_task.task_id.0.to_string(),
+            metadata,
+        );
+        payload.model_call_id = attempt.identity.model_call_id.clone();
+        payload.attempt_id = attempt.identity.attempt_id.clone();
+        payload.attempt_no = attempt.identity.attempt_no;
+        payload.provider_generation = attempt.provider_generation;
+        payload.is_fallback = attempt.fallback_route_index.is_some();
+        runtime
+            .append_completion_retry_runtime_event(
+                &session.session_id,
+                next_sequence_no,
+                RuntimeEventKind::ModelCallStarted,
+                serde_json::to_string(&payload)?,
+            )
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn record_model_retry_scheduled<R>(
+        runtime: &R,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+        model_call_id: &str,
+        next_attempt_no: u32,
+        delay_ms: u64,
+        category: &str,
+        remaining_total_attempts: u32,
     ) -> Result<()>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
@@ -353,11 +485,46 @@ impl ModelCompletionRetryService {
             .append_completion_retry_runtime_event(
                 &session.session_id,
                 next_sequence_no,
-                RuntimeEventKind::ModelCallStarted,
-                serde_json::to_string(&PromptExecutionWorkflow::model_call_started_payload(
-                    executing_task.task_id.0.to_string(),
-                    metadata,
-                ))?,
+                RuntimeEventKind::ModelRetryScheduled,
+                serde_json::to_string(&ModelRetryScheduledPayload {
+                    task_id: executing_task.task_id.0.to_string(),
+                    turn_id: executing_task.turn_id.clone(),
+                    model_call_id: model_call_id.to_owned(),
+                    next_attempt_no,
+                    delay_ms,
+                    category: category.to_owned(),
+                    remaining_total_attempts,
+                })?,
+            )
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn record_provider_client_rebuilt<R>(
+        runtime: &R,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+        model_call_id: &str,
+        old_generation: u32,
+        new_generation: u32,
+        reason: &str,
+    ) -> Result<()>
+    where
+        R: ModelCompletionRetryRuntimePort + ?Sized,
+    {
+        runtime
+            .append_completion_retry_runtime_event(
+                &session.session_id,
+                next_sequence_no,
+                RuntimeEventKind::ProviderClientRebuilt,
+                serde_json::to_string(&ProviderClientRebuiltPayload {
+                    task_id: executing_task.task_id.0.to_string(),
+                    model_call_id: model_call_id.to_owned(),
+                    old_generation,
+                    new_generation,
+                    reason: reason.to_owned(),
+                })?,
             )
             .await
     }
@@ -517,10 +684,6 @@ impl ModelCompletionRetryOrchestrator {
         } else {
             NormalizedProviderError::unknown(message)
         }
-    }
-
-    pub(crate) fn should_reactive_retry(normalized: &NormalizedProviderError) -> bool {
-        normalized.category == "prompt_too_long"
     }
 
     pub(crate) fn reactive_retry_deterministic_summary(

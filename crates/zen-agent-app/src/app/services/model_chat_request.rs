@@ -57,6 +57,7 @@ pub(crate) trait ModelChatRequestRuntimePort: Sync {
     async fn complete_model_request(
         &self,
         request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
     ) -> Result<ChatCompletionResult>;
 
     async fn stream_model_request(
@@ -153,7 +154,9 @@ impl ModelChatRequestService {
         R: ModelChatRequestRuntimePort,
     {
         if !runtime.model_supports_streaming() {
-            return runtime.complete_model_request(input.request).await;
+            return runtime
+                .complete_model_request(input.request, &input.attempt)
+                .await;
         }
 
         let ModelChatRequestInput {

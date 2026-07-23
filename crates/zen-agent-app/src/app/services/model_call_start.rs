@@ -66,14 +66,6 @@ impl ModelCallStartService {
             prompt_mode,
         } = input;
         let (metadata, model_supports_tools) = runtime.model_call_capabilities();
-        Self::record_model_call_started(
-            runtime,
-            &session,
-            &executing_task,
-            &metadata,
-            next_sequence_no,
-        )
-        .await?;
         let visible_tool_resolution = runtime
             .resolve_model_call_visible_tools(prompt_mode)
             .await?;
@@ -81,6 +73,14 @@ impl ModelCallStartService {
             &visible_tool_resolution,
             model_supports_tools,
         ) {
+            Self::record_model_call_started(
+                runtime,
+                &session,
+                &executing_task,
+                &metadata,
+                next_sequence_no,
+            )
+            .await?;
             let normalized = ModelCallStartOrchestrator::unsupported_tools_error(&metadata);
             Self::fail_unsupported_model_call_tools(
                 runtime,

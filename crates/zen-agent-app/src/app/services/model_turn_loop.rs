@@ -17,8 +17,8 @@ use crate::{
                 ModelCallStartInput, ModelCallStartRuntimePort, ModelCallStartService,
             },
             model_completion_retry::{
-                ModelCompletionRetryInput, ModelCompletionRetryRuntimePort,
-                ModelCompletionRetryService, ModelCompletionWithTools,
+                ModelCompletionReliabilityService, ModelCompletionRetryInput,
+                ModelCompletionRetryRuntimePort, ModelCompletionWithTools,
             },
             model_loop_context::{
                 ModelLoopContextRuntimePort, ModelLoopContextService, ModelLoopContextSignalInput,
@@ -286,7 +286,7 @@ impl ModelTurnLoopService {
     where
         R: ModelTurnLoopRuntimePort + ?Sized,
     {
-        ModelCompletionRetryService::execute_model_completion_with_reactive_retry(
+        ModelCompletionReliabilityService::execute(
             runtime,
             ModelCompletionRetryInput {
                 turn_context: turn_context.clone(),

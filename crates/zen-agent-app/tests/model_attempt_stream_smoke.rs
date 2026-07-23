@@ -92,8 +92,10 @@ impl ChatModelPort for UnknownCompletedToolFailureStreamModel {
     }
 }
 
-#[derive(Clone)]
-struct KnownReadyToolFailureStreamModel;
+#[derive(Clone, Default)]
+struct KnownReadyToolFailureStreamModel {
+    calls: Arc<Mutex<u32>>,
+}
 
 #[async_trait]
 impl ChatModelPort for KnownReadyToolFailureStreamModel {
@@ -102,6 +104,18 @@ impl ChatModelPort for KnownReadyToolFailureStreamModel {
     }
 
     async fn stream(&self, request: ChatCompletionRequest) -> Result<ChatModelStream> {
+        let mut calls = self.calls.lock().expect("calls lock");
+        *calls += 1;
+        if *calls > 1 {
+            return Ok(Box::pin(tokio_stream::iter(vec![
+                Ok(ChatModelStreamEvent::AssistantTextDelta {
+                    delta: "recovered".to_owned(),
+                }),
+                Ok(ChatModelStreamEvent::MessageEnded {
+                    finish_reason: Some("stop".to_owned()),
+                }),
+            ])));
+        }
         let tool_name = request
             .tools
             .first()
@@ -113,7 +127,7 @@ impl ChatModelPort for KnownReadyToolFailureStreamModel {
                 tool_calls: vec![zen_agent_domain::ModelToolCall {
                     tool_call_id: "call-known".to_owned(),
                     tool_name,
-                    arguments_json: "{}".to_owned(),
+                    arguments_json: serde_json::json!({ "text": "tool-ok" }).to_string(),
                 }],
             }),
             Err(anyhow::anyhow!("trailing reset")),
@@ -255,18 +269,26 @@ async fn completed_callable_tool_is_retained_when_stream_fails_afterward() -> Re
     );
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(database_url)
-        .build_app_with_chat_model(KnownReadyToolFailureStreamModel)
+        .build_app_with_chat_model(KnownReadyToolFailureStreamModel::default())
         .await?;
     let started = service.session().start_session().await?;
 
-    let error = service
+    let result = service
         .session()
-        .submit_prompt(started.session_id, "hello".to_owned())
-        .await
-        .expect_err("trailing stream error should fail the turn");
-    let rendered = error.to_string();
-    assert!(rendered.contains("completed_tool_calls=1"));
-    assert!(rendered.contains("incomplete_tool_fragment=false"));
+        .submit_prompt(started.session_id.clone(), "hello".to_owned())
+        .await?;
+    assert_eq!(result.assistant_text, "recovered");
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_kind == "ToolCallStarted")
+            .count(),
+        1
+    );
     Ok(())
 }
 
