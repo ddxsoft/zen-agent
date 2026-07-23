@@ -1,7 +1,7 @@
 # Zen Agent 操作指南
 
-> 当前产品版本：**v0.15.3**（ACP Compatibility、Zed Local Packaging、Operator Guide、Registry Readiness）
-> 最后更新：2026-07-21
+> 当前产品版本：**v0.15.6**（Model-Call Reliability Boundary）
+> 最后更新：2026-07-23
 
 本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.15 以 ACP 协议桥接与 Zed 本地采用为主线；CLI/TUI、Skills、Scheduler 等既有操作面仍适用。详细历史边界以各子版本 operator guide / known limitations 为准。
 
@@ -26,6 +26,7 @@
 
 | 版本 | 主题 | 文档 |
 | --- | --- | --- |
+| v0.15.6 | 有界模型调用恢复、显式终态与跨表面一致投影 | [design](../superpowers/specs/2026-07-22-v0.15.6-model-call-reliability-boundary-design.md) / [qualification evidence](../plans/v0.15.6/2026-07-22-zen-agent-v0.15.6-model-call-reliability-evidence.md) |
 | v0.15.3 | ACP 兼容契约冻结、Zed 本地打包、operator/Registry 边界、采用收口 | [operator guide](2026-07-20-zen-agent-v0.15-acp-operator-guide.md) / [registry readiness](2026-07-20-zen-agent-v0.15-acp-registry-readiness.md) / [release closure](../architecture/v0.15/v0.15.3/2026-07-21-zen-agent-v0.15.3-release-closure.md) |
 | v0.15.2 | 交互式权限、Turn 取消、同进程多轮连续性 | [design](../architecture/v0.15/v0.15.2/2026-07-19-zen-agent-v0.15.2-interactive-permission-turn-cancellation-design.md) / [release closure](../architecture/v0.15/v0.15.2/2026-07-20-zen-agent-v0.15.2-release-closure.md) |
 | v0.15.1 | Tool call 可视化与有界 ledger | [release closure](../architecture/v0.15/v0.15.1/2026-07-19-zen-agent-v0.15.1-release-closure.md) |
@@ -578,6 +579,65 @@ v0.15.4 起（model 路径）：
 
 证据：`docs/plans/v0.15.5/2026-07-22-zen-agent-v0.15.5-provider-tool-wire-name-projection-evidence.md`。
 
+### 模型调用可靠性（v0.15.6）
+
+可靠性策略位于 profile 的 `chat_model.reliability`。未配置时采用安全默认值：同一 Provider 最多 3 次、全路由最多 5 次，退避从 500ms 到 5000ms，在连续 2 次可恢复失败后重建请求级 Provider client。跨 Provider fallback **默认关闭**，仅配置 routes 不会启用它。
+
+```json
+{
+  "chat_model": {
+    "reliability": {
+      "transient_recovery_enabled": true,
+      "max_attempts_per_provider": 3,
+      "max_total_attempts": 5,
+      "base_delay_ms": 500,
+      "max_delay_ms": 5000,
+      "client_rebuild_after_failures": 2,
+      "fallback": {
+        "enabled": false,
+        "routes": []
+      }
+    }
+  }
+}
+```
+
+修改 `service.json` 后重启 `zen-agent-service` 生效。`timeout_secs` 是一次 Provider 请求的总超时；`stream_idle_timeout_secs` 是收到上一帧/增量后允许的最大静默时间，两者不要混用。模型级 timeout 覆盖 Provider 级 timeout。原有 `prompt_too_long` 单次压缩恢复仍保留并计入统一尝试预算。
+
+正常事件顺序为：
+
+```text
+ModelCallStarted
+ProviderErrorClassified
+[ModelRetryScheduled | ProviderClientRebuilt | ModelFallbackSelected]*
+[AssistantTurnCompleted | AssistantTurnInterrupted | AssistantTurnFailed]
+TaskStateChanged
+```
+
+每轮只有一个 assistant terminal event。诊断仅公开类别、尝试号、剩余预算、延迟、代次、恢复路径、fallback 是否启用及脱敏路由标签；不得记录 URL、API key、Authorization header 或原始 Provider body。CLI 将恢复进度写入 stderr，JSON/stdout 只保留最终结果；TUI 的 terminal 状态保持到下一次提交。
+
+回滚到 v0.15.5 的瞬态失败行为：
+
+```json
+{
+  "chat_model": {
+    "reliability": {
+      "transient_recovery_enabled": false,
+      "fallback": {
+        "enabled": false,
+        "routes": []
+      }
+    }
+  }
+}
+```
+
+重启 service 后生效。该回滚关闭 timeout/network/5xx 的重试、退避、client rebuild 和 fallback，但不关闭既有的 prompt-too-long 压缩恢复。事件与快照字段是可向后兼容的附加字段，**无需数据库回滚**。
+
+可选离线后 canary：保持 fallback false，通过受控代理注入两次可重试失败，核对尝试 1–3、阈值处 client generation rebuild、单一 assistant terminal event 以及 TUI/CLI 可见结果。跨 Provider canary 必须显式设置 `fallback.enabled=true`，同时提供凭据环境变量、操作员批准和费用确认；证据只记录脱敏类别与时间戳。
+
+证据：`docs/plans/v0.15.6/2026-07-22-zen-agent-v0.15.6-model-call-reliability-evidence.md`。
+
 ### 连接不到 service / channeld
 
 1. 确认 `zen-agent-service serve` 与 `zen-agent-channeld serve` 进程均在运行。
@@ -610,7 +670,7 @@ v0.15.4 起（model 路径）：
 
 ---
 
-## 9. 当前版本明确不支持 / 未声明（v0.15.3）
+## 9. 当前版本明确不支持 / 未声明（v0.15.6）
 
 摘自 [v0.15 ACP operator guide](2026-07-20-zen-agent-v0.15-acp-operator-guide.md)、[registry readiness](2026-07-20-zen-agent-v0.15-acp-registry-readiness.md) 与 [release closure](../architecture/v0.15/v0.15.3/2026-07-21-zen-agent-v0.15.3-release-closure.md)：
 
