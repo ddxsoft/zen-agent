@@ -107,6 +107,7 @@ pub use channel_worker_lease::{
 };
 pub use chat_model::{
     ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream, ExecutionCancellationSafety,
+    ModelAttemptContext, ModelRouteDescriptor,
 };
 pub use coder_tools::{
     ApplyApprovedMutationRequest, CoderMutationPort, ParsePatchRequest, PatchParserPort,

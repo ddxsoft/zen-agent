@@ -1,9 +1,97 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use std::time::Duration;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    EffectiveToolNamePolicy,
+    EffectiveToolNamePolicy, ModelAttemptIdentity, ModelReliabilityPolicy,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelRouteDescriptor {
+    pub route_id: String,
+    pub provider: String,
+    pub model: String,
+    pub supports_tools: bool,
+    pub supports_streaming: bool,
+    pub max_context_units: Option<u32>,
+    pub request_timeout: Duration,
+    pub stream_idle_timeout: Duration,
+}
+
+impl ModelRouteDescriptor {
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_provider_status(
+        route_id: impl Into<String>,
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        supports_tools: bool,
+        supports_streaming: bool,
+        max_context_units: Option<u32>,
+        request_timeout: Duration,
+        stream_idle_timeout: Duration,
+    ) -> Self {
+        Self {
+            route_id: route_id.into(),
+            provider: provider.into(),
+            model: model.into(),
+            supports_tools,
+            supports_streaming,
+            max_context_units,
+            request_timeout,
+            stream_idle_timeout,
+        }
+    }
+
+    pub fn from_metadata(metadata: ChatModelCapabilityMetadata) -> Self {
+        let supports_tools = metadata.tool_calls_state == "supported";
+        let supports_streaming = metadata.streaming_state == "supported";
+        Self::from_provider_status(
+            "primary",
+            metadata.provider,
+            metadata.model,
+            supports_tools,
+            supports_streaming,
+            metadata.max_context_units,
+            Duration::from_secs(30),
+            Duration::from_secs(30),
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelAttemptContext {
+    pub identity: ModelAttemptIdentity,
+    pub provider_generation: u32,
+    pub fallback_route_index: Option<usize>,
+    pub route: ModelRouteDescriptor,
+    pub request_timeout: Duration,
+    pub stream_idle_timeout: Duration,
+}
+
+impl ModelAttemptContext {
+    pub fn for_route(
+        turn_id: impl Into<String>,
+        model_call_id: impl Into<String>,
+        attempt_no: u32,
+        provider_generation: u32,
+        fallback_route_index: Option<usize>,
+        route: &ModelRouteDescriptor,
+    ) -> Self {
+        Self {
+            identity: ModelAttemptIdentity::new(
+                turn_id,
+                model_call_id,
+                attempt_no,
+                provider_generation,
+            ),
+            provider_generation,
+            fallback_route_index,
+            route: route.clone(),
+            request_timeout: route.request_timeout,
+            stream_idle_timeout: route.stream_idle_timeout,
+        }
+    }
+}
 
 pub type ChatModelStream =
     std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<ChatModelStreamEvent>> + Send>>;
@@ -29,6 +117,22 @@ pub struct ChatModelCapabilityMetadata {
 #[async_trait]
 pub trait ChatModelPort: Send + Sync {
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult>;
+
+    async fn complete_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        _attempt: &ModelAttemptContext,
+    ) -> Result<ChatCompletionResult> {
+        self.complete(request).await
+    }
+
+    async fn stream_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        _attempt: &ModelAttemptContext,
+    ) -> Result<ChatModelStream> {
+        self.stream(request).await
+    }
 
     async fn stream(&self, request: ChatCompletionRequest) -> Result<ChatModelStream> {
         let completion = self.complete(request).await?;
@@ -91,5 +195,17 @@ pub trait ChatModelPort: Send + Sync {
             tool_calls_unsupported_reason: None,
             max_context_units: self.max_context_units(),
         }
+    }
+
+    fn reliability_policy(&self) -> ModelReliabilityPolicy {
+        ModelReliabilityPolicy::default()
+    }
+
+    fn primary_route(&self) -> ModelRouteDescriptor {
+        ModelRouteDescriptor::from_metadata(self.capability_metadata())
+    }
+
+    fn fallback_routes(&self) -> Vec<ModelRouteDescriptor> {
+        Vec::new()
     }
 }

@@ -1,6 +1,7 @@
 use crate::approval_expiry::ApprovalExpirySupervisor;
 use crate::config::{
-    ResolvedChatModelConfig, ResolvedModelEntry, ResolvedProviderStatus, ResolvedServiceConfig,
+    ResolvedChatModelConfig, ResolvedModelEntry, ResolvedModelReliabilityConfig,
+    ResolvedProviderStatus, ResolvedServiceConfig,
 };
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -71,9 +72,10 @@ use zen_agent_llm_bridge::{
     model::{TaiyiChatModel, TaiyiChatModelMetadata},
 };
 use zen_agent_ports::{
-    ChatModelCapabilityMetadata, ChatModelPort, ExternalSourceTrustPolicyQuery,
-    ExternalSourceTrustPolicyStorePort, FeishuOutboundTransportPort, ProviderCheckStorePort,
-    ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
+    ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream, ExternalSourceTrustPolicyQuery,
+    ExternalSourceTrustPolicyStorePort, FeishuOutboundTransportPort, ModelAttemptContext,
+    ModelRouteDescriptor, ProviderCheckStorePort, ProviderProfileStorePort,
+    SwitchActiveModelRequest, SwitchActiveProfileRequest,
 };
 use zen_agent_proto::control::{
     approval_control_server::{ApprovalControl, ApprovalControlServer},
@@ -311,6 +313,44 @@ pub enum ConfiguredChatModel {
 pub struct SwitchableChatModel {
     inner: Arc<RwLock<ConfiguredChatModel>>,
     status: Arc<RwLock<ResolvedProviderStatus>>,
+    reliability: ResolvedModelReliabilityConfig,
+}
+
+impl SwitchableChatModel {
+    pub fn new(
+        inner: ConfiguredChatModel,
+        status: ResolvedProviderStatus,
+        reliability: ResolvedModelReliabilityConfig,
+    ) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(inner)),
+            status: Arc::new(RwLock::new(status)),
+            reliability,
+        }
+    }
+
+    fn model_for_attempt(&self, attempt: &ModelAttemptContext) -> Result<ConfiguredChatModel> {
+        if let Some(index) = attempt.fallback_route_index {
+            let status = self
+                .reliability
+                .fallback_routes
+                .get(index)
+                .ok_or_else(|| anyhow::anyhow!("unknown fallback route index {index}"))?;
+            return build_chat_model_from_provider_status(status);
+        }
+        if attempt.provider_generation > 0 {
+            let status = self
+                .status
+                .read()
+                .map_err(|_| anyhow::anyhow!("switchable chat model status lock poisoned"))?
+                .clone();
+            return build_chat_model_from_provider_status(&status);
+        }
+        self.inner
+            .read()
+            .map_err(|_| anyhow::anyhow!("switchable chat model lock poisoned"))
+            .map(|model| model.clone())
+    }
 }
 
 #[tonic::async_trait]
@@ -324,6 +364,18 @@ impl ChatModelPort for ConfiguredChatModel {
             Self::OpenAiCompatible(model) => model.complete(request).await,
             Self::AnthropicCompatible(model) => model.complete(request).await,
             Self::Taiyi(model) => model.complete(request).await,
+        }
+    }
+
+    async fn stream(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+    ) -> anyhow::Result<ChatModelStream> {
+        match self {
+            Self::Stub(model) => model.stream(request).await,
+            Self::OpenAiCompatible(model) => model.stream(request).await,
+            Self::AnthropicCompatible(model) => model.stream(request).await,
+            Self::Taiyi(model) => model.stream(request).await,
         }
     }
 }
@@ -351,6 +403,58 @@ impl ChatModelPort for SwitchableChatModel {
             .map_err(|_| anyhow::anyhow!("switchable chat model lock poisoned"))?
             .clone();
         model.complete(request).await
+    }
+
+    async fn complete_attempt(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> anyhow::Result<zen_agent_domain::ChatCompletionResult> {
+        let model = self.model_for_attempt(attempt)?;
+        tokio::time::timeout(attempt.request_timeout, model.complete(request))
+            .await
+            .map_err(|_| {
+                NormalizedProviderError::timeout(format!(
+                    "model request exceeded {} ms",
+                    attempt.request_timeout.as_millis()
+                ))
+            })?
+    }
+
+    async fn stream_attempt(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> anyhow::Result<ChatModelStream> {
+        let model = self.model_for_attempt(attempt)?;
+        tokio::time::timeout(attempt.request_timeout, model.stream(request))
+            .await
+            .map_err(|_| {
+                NormalizedProviderError::timeout(format!(
+                    "model stream establishment exceeded {} ms",
+                    attempt.request_timeout.as_millis()
+                ))
+            })?
+    }
+
+    fn reliability_policy(&self) -> zen_agent_domain::ModelReliabilityPolicy {
+        self.reliability.policy.clone()
+    }
+
+    fn primary_route(&self) -> ModelRouteDescriptor {
+        self.status
+            .read()
+            .map(|status| provider_status_route("primary", &status))
+            .unwrap_or_else(|_| default_configured_route())
+    }
+
+    fn fallback_routes(&self) -> Vec<ModelRouteDescriptor> {
+        self.reliability
+            .fallback_routes
+            .iter()
+            .enumerate()
+            .map(|(index, status)| provider_status_route(format!("fallback-{index}"), status))
+            .collect()
     }
 
     fn tool_name_policy(&self) -> EffectiveToolNamePolicy {
@@ -509,10 +613,11 @@ impl ControlPlaneGrpc {
         let provider_profiles = SqliteRuntimeStateStore::connect(&config.database_url).await?;
         seed_default_provider_profile(&provider_profiles, &initial_status).await?;
         seed_default_provider_trust_policy(&provider_profiles).await?;
-        let provider_state = SwitchableChatModel {
-            inner: Arc::new(RwLock::new(build_chat_model(&config.chat_model)?)),
-            status: Arc::new(RwLock::new(initial_status)),
-        };
+        let provider_state = SwitchableChatModel::new(
+            build_chat_model(&config.chat_model)?,
+            initial_status,
+            config.chat_model.reliability().clone(),
+        );
         let mcp_report = load_mcp_server_configs_from_dir(
             &config.workspace_root.join(".zen-agent").join("mcp"),
         )?;
@@ -6466,6 +6571,35 @@ async fn run_channel_delivery_tick_once(
             }
         }
     }
+}
+
+fn provider_status_route(
+    route_id: impl Into<String>,
+    status: &ResolvedProviderStatus,
+) -> ModelRouteDescriptor {
+    ModelRouteDescriptor::from_provider_status(
+        route_id,
+        status.provider.clone(),
+        status.active_model.clone(),
+        status.tool_calls,
+        status.streaming,
+        status.max_context_units,
+        StdDuration::from_secs(status.timeout_secs),
+        StdDuration::from_secs(status.stream_idle_timeout_secs),
+    )
+}
+
+fn default_configured_route() -> ModelRouteDescriptor {
+    ModelRouteDescriptor::from_provider_status(
+        "primary",
+        "configured",
+        "configured",
+        true,
+        false,
+        None,
+        StdDuration::from_secs(30),
+        StdDuration::from_secs(30),
+    )
 }
 
 fn build_chat_model(config: &ResolvedChatModelConfig) -> Result<ConfiguredChatModel> {

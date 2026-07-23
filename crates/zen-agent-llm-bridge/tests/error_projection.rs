@@ -94,7 +94,24 @@ fn bounds_and_redacts_diagnostics() {
     ));
 
     assert_eq!(normalized.category, "unknown_provider_error");
-    assert!(normalized.message.len() <= 240);
     assert!(!normalized.message.contains("sk-live-abc123"));
-    assert!(normalized.message.contains("[REDACTED]"));
+    assert!(!normalized.message.contains("provider returned secret"));
+    assert!(!normalized.message.contains(&"x".repeat(50)));
+}
+
+#[test]
+fn preserves_rate_limit_retry_after_without_exposing_provider_body() {
+    let normalized = llm_error_to_normalized(LlmError::provider(
+        LlmFailureKind::RateLimited {
+            retry_after_ms: Some(1_500),
+        },
+        Some("test".to_owned()),
+        Some("model".to_owned()),
+        Some(429),
+        Some("secret upstream response".to_owned()),
+        Some(1_500),
+    ));
+
+    assert_eq!(normalized.retry_after_ms, Some(1_500));
+    assert!(!normalized.message.contains("secret upstream response"));
 }

@@ -284,10 +284,11 @@ async fn openai_compatible_chat_model_classifies_http_and_schema_failures() -> R
     let http_normalized = http_err
         .downcast_ref::<NormalizedProviderError>()
         .expect("normalized http");
-    assert_eq!(http_normalized.category, "http_error");
+    assert_eq!(http_normalized.category, "http_502");
     assert!(http_err
         .to_string()
         .contains("provider returned http status 502"));
+    assert!(!http_normalized.message.contains("upstream down"));
 
     let schema_server = TestHttpServer::spawn(
         vec![HttpResponseSpec::json(
@@ -320,6 +321,38 @@ async fn openai_compatible_chat_model_classifies_http_and_schema_failures() -> R
     Ok(())
 }
 
+#[tokio::test]
+async fn openai_rate_limit_preserves_retry_after_without_exposing_body() -> Result<()> {
+    let server = TestHttpServer::spawn(
+        vec![
+            HttpResponseSpec::json(429, r#"{"error":"private quota detail"}"#)
+                .with_header("Retry-After", "2"),
+        ],
+        Arc::new(Mutex::new(Vec::new())),
+    )
+    .await?;
+    let model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+        server.base_url(),
+        "gpt-4.1-mini".to_owned(),
+        "test-key".to_owned(),
+        std::time::Duration::from_secs(5),
+    )?;
+    let error = model
+        .complete(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools: vec![],
+        })
+        .await
+        .expect_err("429 should fail");
+    let normalized = error
+        .downcast_ref::<NormalizedProviderError>()
+        .expect("normalized rate limit");
+
+    assert_eq!(normalized.category, "rate_limited");
+    assert_eq!(normalized.retry_after_ms, Some(2_000));
+    assert!(!normalized.message.contains("private quota detail"));
+    Ok(())
+}
 #[tokio::test]
 async fn openai_compatible_chat_model_classifies_timeout() -> Result<()> {
     let captured = Arc::new(Mutex::new(Vec::new()));
@@ -455,6 +488,7 @@ struct HttpResponseSpec {
     status_code: u16,
     body: String,
     delay: std::time::Duration,
+    headers: Vec<(String, String)>,
 }
 
 impl HttpResponseSpec {
@@ -463,6 +497,7 @@ impl HttpResponseSpec {
             status_code,
             body: body.to_owned(),
             delay: std::time::Duration::from_millis(0),
+            headers: Vec::new(),
         }
     }
 
@@ -471,7 +506,13 @@ impl HttpResponseSpec {
             status_code,
             body: body.to_owned(),
             delay,
+            headers: Vec::new(),
         }
+    }
+
+    fn with_header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_owned(), value.to_owned()));
+        self
     }
 }
 
@@ -558,10 +599,16 @@ impl TestHttpServer {
                     500 => "Internal Server Error",
                     _ => "Error",
                 };
+                let extra_headers = spec
+                    .headers
+                    .iter()
+                    .map(|(name, value)| format!("{name}: {value}\r\n"))
+                    .collect::<String>();
                 let response = format!(
-                    "HTTP/1.1 {} {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    "HTTP/1.1 {} {}\r\ncontent-type: application/json\r\n{}content-length: {}\r\nconnection: close\r\n\r\n{}",
                     spec.status_code,
                     status_text,
+                    extra_headers,
                     spec.body.len(),
                     spec.body
                 );

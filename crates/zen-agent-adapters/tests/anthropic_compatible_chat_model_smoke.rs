@@ -222,11 +222,7 @@ async fn anthropic_error_classifies_http_statuses_prompt_length_schema_and_timeo
             r#"{"error":{"message":"prompt is too long for this model"}}"#,
             "prompt_too_long",
         ),
-        (
-            502,
-            r#"{"error":{"message":"upstream down"}}"#,
-            "http_error",
-        ),
+        (502, r#"{"error":{"message":"upstream down"}}"#, "http_502"),
     ] {
         let server = TestHttpServer::spawn(
             vec![HttpResponseSpec::json(status, body)],
@@ -305,10 +301,32 @@ async fn anthropic_error_redacts_secret_and_truncates_large_error_body() -> Resu
         .expect_err("large provider error should fail");
     let normalized = normalized_provider_error(&error);
 
-    assert_eq!(normalized.category, "http_error");
-    assert!(normalized.message.len() < 8_192);
+    assert_eq!(normalized.category, "http_502");
+    assert!(!normalized.message.contains(&"x".repeat(50)));
     assert!(!normalized.message.contains("sk-ant-test-secret"));
     assert!(!normalized.message.contains("x-api-key"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn anthropic_rate_limit_preserves_retry_after_without_exposing_body() -> Result<()> {
+    let server = TestHttpServer::spawn(
+        vec![
+            HttpResponseSpec::json(429, r#"{"error":{"message":"private quota"}}"#)
+                .with_header("Retry-After", "3"),
+        ],
+        Arc::new(Mutex::new(Vec::new())),
+    )
+    .await?;
+    let error = anthropic_model(server.base_url())?
+        .complete(simple_request())
+        .await
+        .expect_err("429 should fail");
+    let normalized = normalized_provider_error(&error);
+
+    assert_eq!(normalized.category, "rate_limited");
+    assert_eq!(normalized.retry_after_ms, Some(3_000));
+    assert!(!normalized.message.contains("private quota"));
     Ok(())
 }
 
@@ -372,6 +390,7 @@ struct HttpResponseSpec {
     status_code: u16,
     body: String,
     delay: Duration,
+    headers: Vec<(String, String)>,
 }
 
 impl HttpResponseSpec {
@@ -380,6 +399,7 @@ impl HttpResponseSpec {
             status_code,
             body: body.to_owned(),
             delay: Duration::from_millis(0),
+            headers: Vec::new(),
         }
     }
 
@@ -388,6 +408,7 @@ impl HttpResponseSpec {
             status_code,
             body,
             delay: Duration::from_millis(0),
+            headers: Vec::new(),
         }
     }
 
@@ -396,7 +417,13 @@ impl HttpResponseSpec {
             status_code,
             body: body.to_owned(),
             delay,
+            headers: Vec::new(),
         }
+    }
+
+    fn with_header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_owned(), value.to_owned()));
+        self
     }
 }
 
@@ -477,10 +504,16 @@ impl TestHttpServer {
                     502 => "Bad Gateway",
                     _ => "Error",
                 };
+                let extra_headers = spec
+                    .headers
+                    .iter()
+                    .map(|(name, value)| format!("{name}: {value}\r\n"))
+                    .collect::<String>();
                 let response = format!(
-                    "HTTP/1.1 {} {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    "HTTP/1.1 {} {}\r\ncontent-type: application/json\r\n{}content-length: {}\r\nconnection: close\r\n\r\n{}",
                     spec.status_code,
                     status_text,
+                    extra_headers,
                     spec.body.len(),
                     spec.body
                 );

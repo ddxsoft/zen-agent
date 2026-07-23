@@ -5,6 +5,8 @@ use async_trait::async_trait;
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use time::format_description::well_known::Rfc2822;
+use time::OffsetDateTime;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelMessageRole, ModelToolCall, NormalizedProviderError, ToolInputField, ToolSpec,
@@ -73,23 +75,21 @@ impl ChatModelPort for OpenAiCompatibleChatModel {
             .map_err(classify_transport_error)?;
 
         let status = response.status();
-        let response_text = response.text().await.map_err(|error| {
-            NormalizedProviderError::http_error(format!(
-                "failed to read provider response body: {error}"
-            ))
-        })?;
+        let retry_after_ms = parse_retry_after(response.headers());
 
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
             return Err(NormalizedProviderError::auth_rejected(status.as_u16()).into());
         }
         if !status.is_success() {
-            return Err(NormalizedProviderError::http_error(format!(
-                "provider returned http status {} body {}",
-                status.as_u16(),
-                response_text
-            ))
-            .into());
+            return Err(
+                NormalizedProviderError::http_status(status.as_u16(), retry_after_ms).into(),
+            );
         }
+        let response_text = response.text().await.map_err(|error| {
+            NormalizedProviderError::http_error(format!(
+                "failed to read provider success response: {error}"
+            ))
+        })?;
 
         let decoded: OpenAiCompatibleResponse = serde_json::from_str(&response_text)
             .map_err(|error| NormalizedProviderError::schema_mismatch(error.to_string()))?;
@@ -138,6 +138,24 @@ fn classify_transport_error(error: reqwest::Error) -> anyhow::Error {
         NormalizedProviderError::timeout("provider request timed out").into()
     } else {
         NormalizedProviderError::http_error(format!("provider transport failure: {error}")).into()
+    }
+}
+
+fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    let value = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        return seconds.checked_mul(1_000);
+    }
+    let deadline = OffsetDateTime::parse(value, &Rfc2822).ok()?;
+    let remaining_ms = (deadline - OffsetDateTime::now_utc()).whole_milliseconds();
+    if remaining_ms <= 0 {
+        Some(0)
+    } else {
+        u64::try_from(remaining_ms).ok()
     }
 }
 

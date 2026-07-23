@@ -10,6 +10,7 @@ pub fn llm_error_to_normalized(error: LlmError) -> NormalizedProviderError {
             status,
             body_excerpt,
             source,
+            retry_after_ms,
             ..
         } => {
             let timeout_hint = source
@@ -21,6 +22,7 @@ pub fn llm_error_to_normalized(error: LlmError) -> NormalizedProviderError {
                 status,
                 body_excerpt.or_else(|| source.as_ref().map(ToString::to_string)),
                 timeout_hint,
+                retry_after_ms,
             )
         }
         LlmError::Unsupported { message } => {
@@ -37,6 +39,7 @@ fn provider_error_to_normalized(
     status: Option<u16>,
     body_excerpt: Option<String>,
     timeout_hint: bool,
+    retry_after_ms: Option<u64>,
 ) -> NormalizedProviderError {
     let diagnostic = body_excerpt.unwrap_or_else(|| format!("llm provider failure: {kind:?}"));
     let diagnostic = bound_and_redact(&diagnostic);
@@ -48,42 +51,59 @@ fn provider_error_to_normalized(
         LlmFailureKind::AuthRejected => {
             NormalizedProviderError::auth_rejected(status.unwrap_or(401))
         }
-        LlmFailureKind::RateLimited { .. } => {
-            NormalizedProviderError::rate_limited(status.unwrap_or(429))
-        }
+        LlmFailureKind::RateLimited {
+            retry_after_ms: kind_retry_after_ms,
+        } => NormalizedProviderError::http_status(
+            status.unwrap_or(429),
+            retry_after_ms.or(kind_retry_after_ms),
+        ),
         LlmFailureKind::QuotaExceeded => {
             NormalizedProviderError::rate_limited(status.unwrap_or(429))
         }
-        LlmFailureKind::ContextOverflow => NormalizedProviderError::prompt_too_long(diagnostic),
-        LlmFailureKind::SchemaMismatch => NormalizedProviderError::schema_mismatch(diagnostic),
+        LlmFailureKind::ContextOverflow => NormalizedProviderError::prompt_too_long(
+            "provider rejected request because prompt/context is too long",
+        ),
+        LlmFailureKind::SchemaMismatch => NormalizedProviderError::schema_mismatch(
+            "provider response did not match the expected schema",
+        ),
         LlmFailureKind::InvalidRequest | LlmFailureKind::NonRetryable
             if NormalizedProviderError::is_prompt_too_long_message(&diagnostic) =>
         {
-            NormalizedProviderError::prompt_too_long(diagnostic)
+            NormalizedProviderError::prompt_too_long(
+                "provider rejected request because prompt/context is too long",
+            )
         }
         LlmFailureKind::InvalidRequest | LlmFailureKind::NonRetryable
             if looks_like_schema_mismatch(&diagnostic) =>
         {
-            NormalizedProviderError::schema_mismatch(diagnostic)
+            NormalizedProviderError::schema_mismatch(
+                "provider response did not match the expected schema",
+            )
         }
         LlmFailureKind::NonRetryable
             if status.is_some_and(|status| (200..300).contains(&status)) =>
         {
-            NormalizedProviderError::schema_mismatch(diagnostic)
+            NormalizedProviderError::schema_mismatch(
+                "provider response did not match the expected schema",
+            )
         }
-        LlmFailureKind::UnsupportedFeature => {
-            NormalizedProviderError::unsupported_capability(diagnostic)
-        }
+        LlmFailureKind::UnsupportedFeature => NormalizedProviderError::unsupported_capability(
+            "configured provider does not support the requested capability",
+        ),
         LlmFailureKind::Transient | LlmFailureKind::ProviderOverloaded
             if timeout_hint || looks_like_timeout(&diagnostic) =>
         {
-            NormalizedProviderError::timeout(diagnostic)
+            NormalizedProviderError::timeout("provider request timed out")
         }
-        LlmFailureKind::Transient | LlmFailureKind::ProviderOverloaded => {
-            NormalizedProviderError::http_error(diagnostic)
+        LlmFailureKind::Transient | LlmFailureKind::ProviderOverloaded => status
+            .map(|status| NormalizedProviderError::http_status(status, retry_after_ms))
+            .unwrap_or_else(|| NormalizedProviderError::http_error("provider transport failure")),
+        LlmFailureKind::InvalidRequest => {
+            NormalizedProviderError::schema_mismatch("provider rejected an invalid request")
         }
-        LlmFailureKind::InvalidRequest => NormalizedProviderError::schema_mismatch(diagnostic),
-        LlmFailureKind::NonRetryable => NormalizedProviderError::unknown(diagnostic),
+        LlmFailureKind::NonRetryable => {
+            NormalizedProviderError::unknown("provider returned an unclassified failure")
+        }
     }
 }
 
