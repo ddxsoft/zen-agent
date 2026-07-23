@@ -1,11 +1,14 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelCallStartedPayload,
     ModelMessage, ModelReliabilityPolicy, ModelToolCall, NormalizedProviderError,
 };
-use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ModelAttemptContext};
+use zen_agent_ports::{
+    ChatModelCapabilityMetadata, ChatModelPort, ModelAttemptContext, ModelRouteDescriptor,
+};
 
 #[derive(Clone, Default)]
 struct RetryScriptModel {
@@ -26,6 +29,95 @@ struct PolicyScriptModel {
 struct PostToolRetryModel {
     attempts: Arc<Mutex<Vec<ModelAttemptContext>>>,
     calls: Arc<Mutex<u32>>,
+}
+
+#[derive(Clone)]
+struct FallbackScriptModel {
+    attempts: Arc<Mutex<Vec<ModelAttemptContext>>>,
+    fallback_tool_capabilities: Vec<bool>,
+    fallback_succeeds: bool,
+}
+
+impl FallbackScriptModel {
+    fn new(fallback_supports_tools: bool) -> Self {
+        Self {
+            attempts: Arc::new(Mutex::new(Vec::new())),
+            fallback_tool_capabilities: vec![fallback_supports_tools],
+            fallback_succeeds: true,
+        }
+    }
+
+    fn failing_fallback() -> Self {
+        Self {
+            fallback_succeeds: false,
+            ..Self::new(true)
+        }
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for FallbackScriptModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        unreachable!("attempt-aware completion should be used")
+    }
+
+    async fn complete_attempt(
+        &self,
+        _request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> Result<ChatCompletionResult> {
+        self.attempts
+            .lock()
+            .expect("attempts lock")
+            .push(attempt.clone());
+        if attempt.fallback_route_index.is_some() && self.fallback_succeeds {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant("fallback-ok"),
+                },
+            });
+        }
+        Err(NormalizedProviderError::timeout("primary timeout").into())
+    }
+
+    fn supports_streaming(&self) -> bool {
+        false
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        RetryScriptModel::default().capability_metadata()
+    }
+
+    fn reliability_policy(&self) -> ModelReliabilityPolicy {
+        ModelReliabilityPolicy {
+            transient_recovery_enabled: true,
+            max_attempts_per_provider: 3,
+            max_total_attempts: 5,
+            base_delay_ms: 0,
+            max_delay_ms: 0,
+            client_rebuild_after_failures: Some(2),
+            fallback_enabled: true,
+        }
+    }
+
+    fn fallback_routes(&self) -> Vec<ModelRouteDescriptor> {
+        self.fallback_tool_capabilities
+            .iter()
+            .enumerate()
+            .map(|(index, supports_tools)| {
+                ModelRouteDescriptor::from_provider_status(
+                    format!("fallback-{index}"),
+                    "fallback-test",
+                    format!("fallback-model-{index}"),
+                    *supports_tools,
+                    false,
+                    None,
+                    Duration::from_secs(1),
+                    Duration::from_secs(1),
+                )
+            })
+            .collect()
+    }
 }
 
 #[async_trait]
@@ -435,5 +527,113 @@ async fn retry_sequence_is_identical_after_a_successful_tool_result() -> Result<
     assert!(observed[1..]
         .windows(2)
         .all(|pair| pair[0].identity.model_call_id == pair[1].identity.model_call_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn fallback_selects_a_request_scoped_route_without_mutating_primary_metadata() -> Result<()> {
+    let model = FallbackScriptModel::new(true);
+    let attempts = model.attempts.clone();
+    let primary_before = model.capability_metadata();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+    let result = service
+        .session()
+        .submit_prompt(started.session_id.clone(), "hello".to_owned())
+        .await?;
+    assert_eq!(result.assistant_text, "fallback-ok");
+    assert_eq!(model.capability_metadata(), primary_before);
+    let observed = attempts.lock().expect("attempts lock").clone();
+    assert_eq!(observed.len(), 4);
+    assert_eq!(observed[3].fallback_route_index, Some(0));
+    assert_eq!(observed[3].route.route_id, "fallback-0");
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let selected = events
+        .iter()
+        .filter(|event| event.event_kind == "ModelFallbackSelected")
+        .collect::<Vec<_>>();
+    assert_eq!(selected.len(), 1);
+    assert!(selected[0].payload_json.contains("fallback-0"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn fallback_skips_a_route_that_cannot_serve_visible_tools() -> Result<()> {
+    let model = FallbackScriptModel::new(false);
+    let attempts = model.attempts.clone();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model)
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(started.session_id, "hello".to_owned())
+        .await
+        .expect_err("incompatible fallback must not run");
+    assert_eq!(attempts.lock().expect("attempts lock").len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn fallback_skips_an_incompatible_route_and_selects_the_next_compatible_route() -> Result<()>
+{
+    let mut model = FallbackScriptModel::new(false);
+    model.fallback_tool_capabilities.push(true);
+    let attempts = model.attempts.clone();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model)
+        .await?;
+    let started = service.session().start_session().await?;
+    let result = service
+        .session()
+        .submit_prompt(started.session_id.clone(), "hello".to_owned())
+        .await?;
+    assert_eq!(result.assistant_text, "fallback-ok");
+    let observed = attempts.lock().expect("attempts lock").clone();
+    assert_eq!(observed.len(), 4);
+    assert_eq!(observed[3].fallback_route_index, Some(1));
+    assert_eq!(observed[3].route.route_id, "fallback-1");
+    Ok(())
+}
+
+#[tokio::test]
+async fn failing_fallback_stops_after_two_route_attempts_at_the_five_attempt_total_ceiling(
+) -> Result<()> {
+    let model = FallbackScriptModel::failing_fallback();
+    let attempts = model.attempts.clone();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model)
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "hello".to_owned())
+        .await
+        .expect_err("total attempt budget must terminate a failing fallback");
+    let observed = attempts.lock().expect("attempts lock").clone();
+    assert_eq!(observed.len(), 5);
+    assert_eq!(
+        observed
+            .iter()
+            .filter(|attempt| attempt.fallback_route_index == Some(0))
+            .count(),
+        2
+    );
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_kind == "ModelFallbackSelected")
+            .count(),
+        1
+    );
     Ok(())
 }

@@ -17,8 +17,8 @@ use crate::{
                 ModelCallStartInput, ModelCallStartRuntimePort, ModelCallStartService,
             },
             model_completion_retry::{
-                ModelCompletionReliabilityService, ModelCompletionRetryInput,
-                ModelCompletionRetryRuntimePort, ModelCompletionWithTools,
+                AcceptedModelAttempt, ModelCompletionReliabilityService, ModelCompletionRetryInput,
+                ModelCompletionRetryRuntimePort,
             },
             model_loop_context::{
                 ModelLoopContextRuntimePort, ModelLoopContextService, ModelLoopContextSignalInput,
@@ -111,23 +111,15 @@ impl ModelTurnLoopService {
                 messages = applied_reduction.messages;
             }
 
-            let ModelCompletionWithTools {
-                completion,
-                request_tools,
-                tool_name_projection,
-            } = if turn_index == 0 {
+            let (completion, request_tools, tool_name_projection) = if turn_index == 0 {
                 match initial_completion.take() {
                     Some(ModelTurnLoopInitialCompletion::Completion {
                         completion,
                         request_tools,
                         tool_name_projection,
-                    }) => ModelCompletionWithTools {
-                        completion,
-                        request_tools,
-                        tool_name_projection,
-                    },
+                    }) => (completion, request_tools, tool_name_projection),
                     Some(ModelTurnLoopInitialCompletion::ModelCall { metadata, tools }) => {
-                        Self::execute_model_completion_with_reactive_retry(
+                        let accepted = Self::execute_model_completion_with_reactive_retry(
                             runtime,
                             &turn_context,
                             &session,
@@ -138,10 +130,15 @@ impl ModelTurnLoopService {
                             metadata,
                             tools,
                         )
-                        .await?
+                        .await?;
+                        (
+                            accepted.completion,
+                            accepted.request_tools,
+                            accepted.tool_name_projection,
+                        )
                     }
                     None => {
-                        Self::prepare_and_execute_model_completion(
+                        let accepted = Self::prepare_and_execute_model_completion(
                             runtime,
                             &turn_context,
                             &session,
@@ -151,11 +148,16 @@ impl ModelTurnLoopService {
                             &mut next_sequence_no,
                             prompt_mode,
                         )
-                        .await?
+                        .await?;
+                        (
+                            accepted.completion,
+                            accepted.request_tools,
+                            accepted.tool_name_projection,
+                        )
                     }
                 }
             } else {
-                Self::prepare_and_execute_model_completion(
+                let accepted = Self::prepare_and_execute_model_completion(
                     runtime,
                     &turn_context,
                     &session,
@@ -165,7 +167,12 @@ impl ModelTurnLoopService {
                     &mut next_sequence_no,
                     prompt_mode,
                 )
-                .await?
+                .await?;
+                (
+                    accepted.completion,
+                    accepted.request_tools,
+                    accepted.tool_name_projection,
+                )
             };
             let visible_tool_names = Some(
                 request_tools
@@ -243,7 +250,7 @@ impl ModelTurnLoopService {
         task_events: &mut Vec<TaskEventRecord>,
         next_sequence_no: &mut i64,
         prompt_mode: PromptExecutionMode,
-    ) -> Result<ModelCompletionWithTools>
+    ) -> Result<AcceptedModelAttempt>
     where
         R: ModelTurnLoopRuntimePort + ?Sized,
     {
@@ -282,7 +289,7 @@ impl ModelTurnLoopService {
         next_sequence_no: &mut i64,
         metadata: ChatModelCapabilityMetadata,
         tools: Vec<ToolSpec>,
-    ) -> Result<ModelCompletionWithTools>
+    ) -> Result<AcceptedModelAttempt>
     where
         R: ModelTurnLoopRuntimePort + ?Sized,
     {

@@ -4,10 +4,11 @@ use std::future::Future;
 use zen_agent_domain::{
     classify_recovery, deterministic_retry_delay_ms, ChatCompletionOutcome, ChatCompletionRequest,
     ChatCompletionResult, CompactionCheckpointId, CompactionCheckpointRecord, CompressionLayer,
-    EffectiveToolNamePolicy, ModelMessage, ModelOutputEvidence, ModelReliabilityPolicy,
-    ModelRetryScheduledPayload, NormalizedProviderError, ProviderClientRebuiltPayload,
-    ReactiveRetryAttemptRecordedPayload, RecoveryDisposition, RuntimeEventKind, SessionId,
-    SessionRecord, TaskEventRecord, TaskId, TaskRecord, ToolNameProjectionSnapshot, ToolSpec,
+    EffectiveToolNamePolicy, ModelAttemptIdentity, ModelFallbackSelectedPayload, ModelMessage,
+    ModelOutputEvidence, ModelReliabilityPolicy, ModelRetryScheduledPayload,
+    NormalizedProviderError, ProviderClientRebuiltPayload, ReactiveRetryAttemptRecordedPayload,
+    RecoveryDisposition, RuntimeEventKind, SessionId, SessionRecord, TaskEventRecord, TaskId,
+    TaskRecord, ToolNameProjectionSnapshot, ToolSpec,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ExecutionCancellationSafety, ModelAttemptContext,
@@ -70,10 +71,18 @@ pub(crate) struct ModelCompletionRetryInput {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ModelCompletionWithTools {
+pub(crate) struct AcceptedModelAttempt {
+    pub identity: ModelAttemptIdentity,
     pub completion: ChatCompletionResult,
     pub request_tools: Vec<ToolSpec>,
     pub tool_name_projection: ToolNameProjectionSnapshot,
+}
+
+fn accepts_result(active: &ModelAttemptIdentity, returned: &ModelAttemptIdentity) -> bool {
+    active.turn_id == returned.turn_id
+        && active.model_call_id == returned.model_call_id
+        && active.attempt_id == returned.attempt_id
+        && active.provider_generation == returned.provider_generation
 }
 
 #[async_trait]
@@ -85,6 +94,8 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
     fn model_reliability_policy(&self) -> ModelReliabilityPolicy;
 
     fn model_primary_route(&self) -> ModelRouteDescriptor;
+
+    fn model_fallback_routes(&self) -> Vec<ModelRouteDescriptor>;
 
     async fn execute_model_completion_request(
         &self,
@@ -148,6 +159,7 @@ struct ReliabilityAttemptState {
     total_attempts: u32,
     route_attempts: u32,
     provider_generation: u32,
+    fallback_route_index: Option<usize>,
     prompt_compaction_used: bool,
 }
 
@@ -161,6 +173,7 @@ impl ReliabilityAttemptState {
             total_attempts: 0,
             route_attempts: 0,
             provider_generation: 0,
+            fallback_route_index: None,
             prompt_compaction_used: false,
         }
     }
@@ -177,7 +190,7 @@ impl ReliabilityAttemptState {
             &self.model_call_id,
             self.total_attempts,
             self.provider_generation,
-            None,
+            self.fallback_route_index,
             route,
         )
     }
@@ -189,12 +202,14 @@ impl ModelCompletionReliabilityService {
         mut input: ModelCompletionRetryInput,
         task_events: &mut Vec<TaskEventRecord>,
         next_sequence_no: &mut i64,
-    ) -> Result<ModelCompletionWithTools>
+    ) -> Result<AcceptedModelAttempt>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
     {
         let policy = runtime.model_reliability_policy();
-        let route = runtime.model_primary_route();
+        let primary_route = runtime.model_primary_route();
+        let fallback_routes = runtime.model_fallback_routes();
+        let mut route = primary_route.clone();
         let mut state = ReliabilityAttemptState::primary(&input, *next_sequence_no);
         let mut pending_compaction: Option<PreparedReactiveRetryCompaction> = None;
 
@@ -235,6 +250,15 @@ impl ModelCompletionReliabilityService {
             match result {
                 Ok(completion) => {
                     input.turn_context.checkpoint()?;
+                    let accepted = AcceptedModelAttempt {
+                        identity: attempt.identity.clone(),
+                        completion: decode_provider_tool_result(completion, &tool_name_projection),
+                        request_tools,
+                        tool_name_projection,
+                    };
+                    if !accepts_result(&attempt.identity, &accepted.identity) {
+                        continue;
+                    }
                     if let Some(prepared) = pending_compaction.take() {
                         Self::record_reactive_retry_attempt(
                             runtime,
@@ -244,11 +268,7 @@ impl ModelCompletionReliabilityService {
                         )
                         .await?;
                     }
-                    return Ok(ModelCompletionWithTools {
-                        completion: decode_provider_tool_result(completion, &tool_name_projection),
-                        request_tools,
-                        tool_name_projection,
-                    });
+                    return Ok(accepted);
                 }
                 Err(error) => {
                     input.turn_context.checkpoint()?;
@@ -279,7 +299,6 @@ impl ModelCompletionReliabilityService {
                         &input.session,
                         &input.executing_task,
                         next_sequence_no,
-                        &input.metadata,
                         &normalized,
                         &attempt,
                         evidence,
@@ -294,7 +313,8 @@ impl ModelCompletionReliabilityService {
                                 .downcast_ref::<ModelChatAttemptFailure>()
                                 .map(|failure| failure.completed_tool_calls.clone())
                                 .unwrap_or_default();
-                            return Ok(ModelCompletionWithTools {
+                            let accepted = AcceptedModelAttempt {
+                                identity: attempt.identity.clone(),
                                 completion: ChatCompletionResult {
                                     outcome: ChatCompletionOutcome::ToolCalls {
                                         tool_calls: completed_tool_calls,
@@ -302,7 +322,11 @@ impl ModelCompletionReliabilityService {
                                 },
                                 request_tools,
                                 tool_name_projection,
-                            });
+                            };
+                            if accepts_result(&attempt.identity, &accepted.identity) {
+                                return Ok(accepted);
+                            }
+                            continue;
                         }
                         RecoveryDisposition::CompactThenRetry if !state.prompt_compaction_used => {
                             let latest_checkpoint = runtime
@@ -378,6 +402,44 @@ impl ModelCompletionReliabilityService {
                                 .await?;
                             continue;
                         }
+                        RecoveryDisposition::SelectFallback => {
+                            let next_index = state
+                                .fallback_route_index
+                                .map_or(0, |index| index.saturating_add(1));
+                            let Some((selected_index, selected_route)) =
+                                fallback_routes.iter().enumerate().skip(next_index).find(
+                                    |(_, candidate)| {
+                                        (input.tools.is_empty() || candidate.supports_tools)
+                                            && (!primary_route.supports_streaming
+                                                || candidate.supports_streaming)
+                                    },
+                                )
+                            else {
+                                Self::fail_model_completion_task(
+                                    runtime,
+                                    input.executing_task,
+                                    task_events,
+                                )
+                                .await;
+                                return Err(error);
+                            };
+                            Self::record_model_fallback_selected(
+                                runtime,
+                                &input.session,
+                                &input.executing_task,
+                                next_sequence_no,
+                                &state.model_call_id,
+                                &route.route_id,
+                                &selected_route.route_id,
+                                &normalized.category,
+                            )
+                            .await?;
+                            state.provider_generation += 1;
+                            state.route_attempts = 0;
+                            state.fallback_route_index = Some(selected_index);
+                            route = selected_route.clone();
+                            continue;
+                        }
                         _ => {
                             Self::fail_model_completion_task(
                                 runtime,
@@ -399,7 +461,6 @@ impl ModelCompletionReliabilityService {
         session: &SessionRecord,
         executing_task: &TaskRecord,
         next_sequence_no: &mut i64,
-        metadata: &ChatModelCapabilityMetadata,
         normalized: &NormalizedProviderError,
         attempt: &ModelAttemptContext,
         evidence: ModelOutputEvidence,
@@ -411,8 +472,8 @@ impl ModelCompletionReliabilityService {
     {
         let mut payload = PromptExecutionWorkflow::provider_error_classified_payload(
             executing_task,
-            metadata.provider.clone(),
-            metadata.model.clone(),
+            attempt.route.provider.clone(),
+            attempt.route.model.clone(),
             normalized,
         );
         payload.attempt_id = attempt.identity.attempt_id.clone();
@@ -451,6 +512,19 @@ impl ModelCompletionReliabilityService {
             executing_task.task_id.0.to_string(),
             metadata,
         );
+        payload.provider = attempt.route.provider.clone();
+        payload.model = attempt.route.model.clone();
+        payload.streaming_state = if attempt.route.supports_streaming {
+            "supported".to_owned()
+        } else {
+            "unsupported".to_owned()
+        };
+        payload.tool_calls_state = if attempt.route.supports_tools {
+            "supported".to_owned()
+        } else {
+            "unsupported".to_owned()
+        };
+        payload.max_context_units = attempt.route.max_context_units;
         payload.model_call_id = attempt.identity.model_call_id.clone();
         payload.attempt_id = attempt.identity.attempt_id.clone();
         payload.attempt_no = attempt.identity.attempt_no;
@@ -523,6 +597,36 @@ impl ModelCompletionReliabilityService {
                     model_call_id: model_call_id.to_owned(),
                     old_generation,
                     new_generation,
+                    reason: reason.to_owned(),
+                })?,
+            )
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn record_model_fallback_selected<R>(
+        runtime: &R,
+        session: &SessionRecord,
+        executing_task: &TaskRecord,
+        next_sequence_no: &mut i64,
+        model_call_id: &str,
+        source_route: &str,
+        destination_route: &str,
+        reason: &str,
+    ) -> Result<()>
+    where
+        R: ModelCompletionRetryRuntimePort + ?Sized,
+    {
+        runtime
+            .append_completion_retry_runtime_event(
+                &session.session_id,
+                next_sequence_no,
+                RuntimeEventKind::ModelFallbackSelected,
+                serde_json::to_string(&ModelFallbackSelectedPayload {
+                    task_id: executing_task.task_id.0.to_string(),
+                    model_call_id: model_call_id.to_owned(),
+                    source_route: source_route.to_owned(),
+                    destination_route: destination_route.to_owned(),
                     reason: reason.to_owned(),
                 })?,
             )

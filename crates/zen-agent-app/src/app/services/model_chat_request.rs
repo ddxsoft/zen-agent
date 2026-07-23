@@ -153,7 +153,7 @@ impl ModelChatRequestService {
     where
         R: ModelChatRequestRuntimePort,
     {
-        if !runtime.model_supports_streaming() {
+        if !input.attempt.route.supports_streaming || !runtime.model_supports_streaming() {
             return runtime
                 .complete_model_request(input.request, &input.attempt)
                 .await;

@@ -12,7 +12,8 @@ use zen_agent_app::{
     ZenAgentApp,
 };
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage, ModelToolCall,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+    ModelReliabilityPolicy, ModelToolCall, NormalizedProviderError,
 };
 use zen_agent_ports::{
     ChatModelPort, ExecutionCancellationSafety, ToolExecutionRequest, ToolExecutionResult,
@@ -24,6 +25,37 @@ struct GatedModel {
     entered: Arc<Notify>,
     release: Arc<Notify>,
     calls: Arc<AtomicUsize>,
+}
+
+#[derive(Clone, Default)]
+struct ReliabilityBackoffModel {
+    entered: Arc<Notify>,
+    calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl ChatModelPort for ReliabilityBackoffModel {
+    async fn complete(&self, _: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.entered.notify_one();
+        Err(NormalizedProviderError::timeout("retry backoff fixture").into())
+    }
+
+    fn reliability_policy(&self) -> ModelReliabilityPolicy {
+        ModelReliabilityPolicy {
+            transient_recovery_enabled: true,
+            max_attempts_per_provider: 3,
+            max_total_attempts: 5,
+            base_delay_ms: 10_000,
+            max_delay_ms: 10_000,
+            client_rebuild_after_failures: Some(2),
+            fallback_enabled: true,
+        }
+    }
+
+    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Cooperative
+    }
 }
 
 #[derive(Clone, Default)]
@@ -327,6 +359,57 @@ async fn cancel_during_model_wait_stops_without_completion_or_retry() -> Result<
     assert!(!events
         .iter()
         .any(|event| event.event_kind == "AssistantTurnCompleted"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn model_reliability_cancel_during_backoff_starts_no_later_attempt() -> Result<()> {
+    let model = ReliabilityBackoffModel::default();
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let session = app.session().start_session().await?;
+    let turn_id = Uuid::new_v4().to_string();
+    let submitted = tokio::spawn({
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        let turn_id = turn_id.clone();
+        async move { submit(&app, session_id, turn_id, "cancel retry backoff").await }
+    });
+    model.entered.notified().await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let events = app
+                .session()
+                .list_runtime_events_after(session.session_id.clone(), 0)
+                .await
+                .expect("retry events");
+            if events
+                .iter()
+                .any(|event| event.event_kind == "ModelRetryScheduled")
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("retry backoff should be entered");
+    cancel_signal(&app, &session.session_id, &turn_id).await?;
+    assert_eq!(submitted.await?.unwrap_err().to_string(), "turn.cancelled");
+    assert_eq!(model.calls.load(Ordering::SeqCst), 1);
+
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+    let cancelled = events
+        .iter()
+        .position(|event| event.event_kind == "TurnCancelled")
+        .expect("turn cancelled event");
+    assert!(!events[cancelled + 1..]
+        .iter()
+        .any(|event| event.event_kind == "ModelCallStarted"));
     Ok(())
 }
 

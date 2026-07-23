@@ -245,6 +245,10 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         self.handles.chat_model.primary_route()
     }
 
+    fn model_fallback_routes(&self) -> Vec<zen_agent_ports::ModelRouteDescriptor> {
+        self.handles.chat_model.fallback_routes()
+    }
+
     async fn execute_model_completion_request(
         &self,
         session: &SessionRecord,
