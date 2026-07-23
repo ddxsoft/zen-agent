@@ -5560,6 +5560,42 @@ async fn grpc_session_diagnostics_returns_budget_and_recent_runtime_events() -> 
 }
 
 #[tokio::test]
+async fn grpc_model_reliability_diagnostics_projects_typed_journal() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(endpoint.clone(), session_id.clone(), "hello reliability").await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let reply = diagnostics
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id,
+            after_sequence_no: u64::MAX,
+            limit: 1,
+        })
+        .await?
+        .into_inner();
+
+    let reliability = reply.model_reliability.expect("model reliability snapshot");
+    assert!(reliability.transient_recovery_enabled);
+    assert_eq!(reliability.max_attempts_per_provider, 3);
+    assert_eq!(reliability.max_total_attempts, 5);
+    assert!(!reliability.fallback_enabled);
+    assert!(reliability.active_attempt_id.is_empty());
+    assert_eq!(reliability.recovery_path, "completed");
+
+    let terminal = reply
+        .assistant_terminal
+        .expect("assistant terminal snapshot");
+    assert_eq!(terminal.category, "completed");
+    assert!(terminal.display_message.is_empty());
+    assert!(!terminal.partial_output_preserved);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;

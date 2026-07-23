@@ -47,15 +47,17 @@ use zen_agent_app::{
     SubmitChannelPairingRequest, ZenAgentApp,
 };
 use zen_agent_domain::{
+    AssistantTurnCompletedPayload, AssistantTurnFailedPayload, AssistantTurnInterruptedPayload,
     ChatCompletionOutcome, ChatCompletionRequest, ContextPolicySource, CredentialKind,
     CredentialReference, CredentialScope, DependencyManagerKind, DependencyPreparationDeclaration,
     DependencyPreparationProposal, DependencyPreparationReviewDecision, EffectiveToolNamePolicy,
     ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
     ExternalSourceTrustReadinessState, ManagedRuntimeConfig, ManagedRuntimeKind,
     MemoryImportanceRecord, MemoryImportanceSignal, MemoryImportanceTag,
-    MemoryRecallCitationPayload, ModelMessage, NormalizedProviderError, ProviderApiFormat,
-    ProviderAuthSource, ProviderModelDescriptor, ProviderProfile, ProviderProfileId,
-    ProviderProfileName, ProviderProfileReadinessState,
+    MemoryRecallCitationPayload, ModelCallStartedPayload, ModelFallbackSelectedPayload,
+    ModelMessage, ModelReliabilityPolicy, ModelRetryScheduledPayload, NormalizedProviderError,
+    ProviderApiFormat, ProviderAuthSource, ProviderClientRebuiltPayload, ProviderModelDescriptor,
+    ProviderProfile, ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
     ReductionMetricsRollup as DomainReductionMetricsRollup, RuntimeBootstrapEvidence,
     RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode,
     RuntimeCacheManifestStatus, RuntimeCachePruneProposal, RuntimeCacheVerificationState,
@@ -65,7 +67,7 @@ use zen_agent_domain::{
     SchedulerRetryDisposition as DomainSchedulerRetryDisposition,
     SchedulerWorkKind as DomainSchedulerWorkKind, SchedulerWorkRef as DomainSchedulerWorkRef,
     SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolNamePolicy,
-    ToolPermissionLevel,
+    ToolPermissionLevel, TurnCancelledPayload,
 };
 use zen_agent_llm_bridge::{
     config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
@@ -100,7 +102,8 @@ use zen_agent_proto::control::{
     ApplyMcpRegistryDraftReply, ApplyMcpRegistryDraftRequest, ApplyRuntimeCacheCleanupReply,
     ApplyRuntimeCacheCleanupRequest, ApprovalRequestSnapshot, ApproveChannelBindingReply,
     ApproveChannelBindingRequest, ApproveRemoteRegistryReviewRequest, ApproveScheduleIntentReply,
-    ApproveScheduleIntentRequest, AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
+    ApproveScheduleIntentRequest, AssistantTerminalSnapshot,
+    AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
     BootstrapManagedRuntimeReply, BootstrapManagedRuntimeRequest, BudgetUsageSnapshot,
@@ -207,12 +210,13 @@ use zen_agent_proto::control::{
     MemoryQualitySnapshot as ProtoMemoryQualitySnapshot, MemoryQualityZeroMatchBucketRateSnapshot,
     MemoryRecallCitationSnapshot,
     MemoryRecallToolDiagnosticsSnapshot as ProtoMemoryRecallToolDiagnosticsSnapshot,
-    ModelDescriptor, OverrideMemoryImportanceReply, OverrideMemoryImportanceRequest,
-    PauseRecurringTriggerReply, PauseRecurringTriggerRequest, PollChannelTransportReply,
-    PollChannelTransportRequest, PreviewScheduleReply, PreviewScheduleRequest,
-    ProfileFactSnapshot as ProtoProfileFactSnapshot, ProviderCheckEvidenceSnapshot,
-    ProviderProfileSnapshot as ProtoProviderProfileSnapshot, ProviderRouteSummary,
-    ProviderStatusSnapshot, ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
+    ModelDescriptor, ModelReliabilitySnapshot, OverrideMemoryImportanceReply,
+    OverrideMemoryImportanceRequest, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
+    PollChannelTransportReply, PollChannelTransportRequest, PreviewScheduleReply,
+    PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
+    ProviderRouteSummary, ProviderStatusSnapshot,
+    ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
     RebindChannelThreadRequest, RecallMemoryOnDemandReply, RecallMemoryOnDemandRequest,
@@ -5440,12 +5444,30 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             .app
             .session()
             .inspect_session(
-                request.session_id,
+                request.session_id.clone(),
                 request.after_sequence_no as i64,
                 request.limit as usize,
             )
             .await
             .map_err(map_app_service_error)?;
+        const RELIABILITY_EVENT_TAIL_LIMIT: usize = 4_096;
+        let reliability_after = snapshot
+            .latest_runtime_sequence_no
+            .saturating_sub(RELIABILITY_EVENT_TAIL_LIMIT as i64);
+        let reliability_events = self
+            .app
+            .session()
+            .list_runtime_events_after_bounded(
+                request.session_id,
+                reliability_after,
+                RELIABILITY_EVENT_TAIL_LIMIT,
+            )
+            .await
+            .map_err(map_app_service_error)?;
+        let (model_reliability, assistant_terminal) = project_model_reliability_snapshots(
+            &self.provider_state.reliability.policy,
+            reliability_events.as_slice(),
+        );
 
         Ok(tonic::Response::new(GetSessionDiagnosticsReply {
             session: Some(map_session_snapshot(snapshot.session)),
@@ -5717,6 +5739,8 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             memory_recall_tool: snapshot
                 .memory_recall_tool
                 .map(map_memory_recall_tool_diagnostics_snapshot),
+            model_reliability: Some(model_reliability),
+            assistant_terminal,
         }))
     }
 
@@ -10513,6 +10537,220 @@ fn map_runtime_event_snapshot(
         event_type: event.event_kind,
         payload_json: event.payload_json,
         recorded_at: event.recorded_at,
+    }
+}
+
+fn project_model_reliability_snapshots(
+    policy: &ModelReliabilityPolicy,
+    events: &[zen_agent_app::RuntimeEventDeltaSnapshot],
+) -> (ModelReliabilitySnapshot, Option<AssistantTerminalSnapshot>) {
+    let mut reliability = ModelReliabilitySnapshot {
+        transient_recovery_enabled: policy.transient_recovery_enabled,
+        max_attempts_per_provider: policy.max_attempts_per_provider,
+        max_total_attempts: policy.max_total_attempts,
+        base_delay_ms: policy.base_delay_ms,
+        max_delay_ms: policy.max_delay_ms,
+        client_rebuild_after_failures: policy.client_rebuild_after_failures,
+        fallback_enabled: policy.fallback_enabled,
+        active_attempt_id: String::new(),
+        provider_generation: 0,
+        recovery_path: String::new(),
+    };
+    let mut terminal = None;
+
+    for event in events {
+        match event.event_kind.as_str() {
+            "ModelCallStarted" => {
+                if let Ok(payload) =
+                    serde_json::from_str::<ModelCallStartedPayload>(&event.payload_json)
+                {
+                    reliability.active_attempt_id = payload.attempt_id;
+                    reliability.provider_generation = payload.provider_generation;
+                    reliability.recovery_path.clear();
+                    terminal = None;
+                }
+            }
+            "ModelRetryScheduled" => {
+                if serde_json::from_str::<ModelRetryScheduledPayload>(&event.payload_json).is_ok() {
+                    reliability.recovery_path = "retry_scheduled".to_owned();
+                }
+            }
+            "ProviderClientRebuilt" => {
+                if let Ok(payload) =
+                    serde_json::from_str::<ProviderClientRebuiltPayload>(&event.payload_json)
+                {
+                    reliability.provider_generation = payload.new_generation;
+                    reliability.recovery_path = "client_rebuilt".to_owned();
+                }
+            }
+            "ModelFallbackSelected" => {
+                if serde_json::from_str::<ModelFallbackSelectedPayload>(&event.payload_json).is_ok()
+                {
+                    reliability.recovery_path = "fallback_selected".to_owned();
+                }
+            }
+            "AssistantTurnCompleted" => {
+                if serde_json::from_str::<AssistantTurnCompletedPayload>(&event.payload_json)
+                    .is_ok()
+                {
+                    reliability.active_attempt_id.clear();
+                    reliability.recovery_path = "completed".to_owned();
+                    terminal = Some(AssistantTerminalSnapshot {
+                        category: "completed".to_owned(),
+                        display_message: String::new(),
+                        partial_output_preserved: false,
+                    });
+                }
+            }
+            "AssistantTurnInterrupted" => {
+                if let Ok(payload) =
+                    serde_json::from_str::<AssistantTurnInterruptedPayload>(&event.payload_json)
+                {
+                    reliability.active_attempt_id.clear();
+                    reliability.recovery_path = payload.recovery_path;
+                    terminal = Some(AssistantTerminalSnapshot {
+                        category: payload.category,
+                        display_message: payload.display_message,
+                        partial_output_preserved: payload.partial_output_preserved,
+                    });
+                }
+            }
+            "AssistantTurnFailed" => {
+                if let Ok(payload) =
+                    serde_json::from_str::<AssistantTurnFailedPayload>(&event.payload_json)
+                {
+                    reliability.active_attempt_id.clear();
+                    reliability.recovery_path = payload.recovery_path;
+                    terminal = Some(AssistantTerminalSnapshot {
+                        category: payload.category,
+                        display_message: payload.display_message,
+                        partial_output_preserved: false,
+                    });
+                }
+            }
+            "TurnCancelled" => {
+                if let Ok(payload) =
+                    serde_json::from_str::<TurnCancelledPayload>(&event.payload_json)
+                {
+                    reliability.active_attempt_id.clear();
+                    reliability.recovery_path = "cancelled".to_owned();
+                    terminal = Some(AssistantTerminalSnapshot {
+                        category: "cancelled".to_owned(),
+                        display_message: payload.reason,
+                        partial_output_preserved: false,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    (reliability, terminal)
+}
+
+#[cfg(test)]
+mod model_reliability_projection_tests {
+    use super::*;
+
+    macro_rules! event {
+        ($sequence_no:expr, $event_kind:expr, $payload:expr $(,)?) => {
+            zen_agent_app::RuntimeEventDeltaSnapshot {
+                sequence_no: $sequence_no,
+                event_kind: $event_kind.to_owned(),
+                payload_json: serde_json::to_string(&$payload).expect("serialize event payload"),
+                recorded_at: String::new(),
+            }
+        };
+    }
+
+    #[test]
+    fn model_reliability_projection_respects_retry_rebuild_retry_failed_order() {
+        let events = vec![
+            event!(
+                1,
+                "ModelCallStarted",
+                ModelCallStartedPayload {
+                    task_id: "task-1".to_owned(),
+                    provider: "provider-a".to_owned(),
+                    model: "model-a".to_owned(),
+                    streaming_state: String::new(),
+                    model_call_id: "call-1".to_owned(),
+                    attempt_id: "attempt-1".to_owned(),
+                    attempt_no: 1,
+                    provider_generation: 0,
+                    is_fallback: false,
+                    streaming_unsupported_reason: None,
+                    tool_calls_state: String::new(),
+                    tool_calls_unsupported_reason: None,
+                    max_context_units: None,
+                },
+            ),
+            event!(
+                2,
+                "ModelRetryScheduled",
+                ModelRetryScheduledPayload {
+                    task_id: "task-1".to_owned(),
+                    turn_id: "turn-1".to_owned(),
+                    model_call_id: "call-1".to_owned(),
+                    next_attempt_no: 2,
+                    delay_ms: 500,
+                    category: "timeout".to_owned(),
+                    remaining_total_attempts: 3,
+                },
+            ),
+            event!(
+                3,
+                "ProviderClientRebuilt",
+                ProviderClientRebuiltPayload {
+                    task_id: "task-1".to_owned(),
+                    model_call_id: "call-1".to_owned(),
+                    old_generation: 0,
+                    new_generation: 1,
+                    reason: "timeout".to_owned(),
+                },
+            ),
+            event!(
+                4,
+                "ModelRetryScheduled",
+                ModelRetryScheduledPayload {
+                    task_id: "task-1".to_owned(),
+                    turn_id: "turn-1".to_owned(),
+                    model_call_id: "call-1".to_owned(),
+                    next_attempt_no: 3,
+                    delay_ms: 1_000,
+                    category: "unavailable".to_owned(),
+                    remaining_total_attempts: 2,
+                },
+            ),
+            event!(
+                5,
+                "AssistantTurnFailed",
+                AssistantTurnFailedPayload {
+                    task_id: "task-1".to_owned(),
+                    turn_id: "turn-1".to_owned(),
+                    category: "unavailable".to_owned(),
+                    exhausted: true,
+                    recovery_path: "retry_exhausted".to_owned(),
+                    provider: "provider-a".to_owned(),
+                    model: "model-a".to_owned(),
+                    display_message: "The model is temporarily unavailable.".to_owned(),
+                },
+            ),
+        ];
+
+        let (reliability, terminal) =
+            project_model_reliability_snapshots(&ModelReliabilityPolicy::default(), &events);
+
+        assert_eq!(reliability.provider_generation, 1);
+        assert!(reliability.active_attempt_id.is_empty());
+        assert_eq!(reliability.recovery_path, "retry_exhausted");
+        let terminal = terminal.expect("failed terminal snapshot");
+        assert_eq!(terminal.category, "unavailable");
+        assert_eq!(
+            terminal.display_message,
+            "The model is temporarily unavailable."
+        );
+        assert!(!terminal.partial_output_preserved);
     }
 }
 

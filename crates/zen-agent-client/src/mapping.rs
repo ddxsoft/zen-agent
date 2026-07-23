@@ -3395,3 +3395,57 @@ fn map_skill_authoring_would_require_snapshot(
         reason: SkillAuthoringReasonCode::from_wire(evidence.reason),
     }
 }
+
+pub(crate) fn map_model_reliability_snapshot(
+    snapshot: zen_agent_proto::control::ModelReliabilitySnapshot,
+) -> ModelReliabilitySnapshot {
+    ModelReliabilitySnapshot {
+        transient_recovery_enabled: snapshot.transient_recovery_enabled,
+        max_attempts_per_provider: snapshot.max_attempts_per_provider,
+        max_total_attempts: snapshot.max_total_attempts,
+        base_delay_ms: snapshot.base_delay_ms,
+        max_delay_ms: snapshot.max_delay_ms,
+        client_rebuild_after_failures: snapshot.client_rebuild_after_failures,
+        fallback_enabled: snapshot.fallback_enabled,
+        active_attempt_id: non_empty(snapshot.active_attempt_id),
+        provider_generation: snapshot.provider_generation,
+        recovery_path: non_empty(snapshot.recovery_path),
+    }
+}
+
+pub(crate) fn map_assistant_terminal_snapshot(
+    snapshot: zen_agent_proto::control::AssistantTerminalSnapshot,
+) -> AssistantTerminalSnapshot {
+    AssistantTerminalSnapshot {
+        category: snapshot.category,
+        display_message: snapshot.display_message,
+        partial_output_preserved: snapshot.partial_output_preserved,
+    }
+}
+
+#[cfg(test)]
+mod reliability_tests {
+    use super::*;
+
+    #[test]
+    fn model_reliability_mapping_normalizes_empty_optional_strings() {
+        let mapped =
+            map_model_reliability_snapshot(zen_agent_proto::control::ModelReliabilitySnapshot {
+                transient_recovery_enabled: true,
+                max_attempts_per_provider: 3,
+                max_total_attempts: 5,
+                base_delay_ms: 100,
+                max_delay_ms: 2_000,
+                client_rebuild_after_failures: None,
+                fallback_enabled: false,
+                active_attempt_id: String::new(),
+                provider_generation: 2,
+                recovery_path: String::new(),
+            });
+
+        assert_eq!(mapped.active_attempt_id, None);
+        assert_eq!(mapped.recovery_path, None);
+        assert_eq!(mapped.client_rebuild_after_failures, None);
+        assert_eq!(mapped.provider_generation, 2);
+    }
+}

@@ -2497,6 +2497,25 @@ message GetSessionDiagnosticsRequest {
   uint32 limit = 3;
 }
 
+message ModelReliabilitySnapshot {
+  bool transient_recovery_enabled = 1;
+  uint32 max_attempts_per_provider = 2;
+  uint32 max_total_attempts = 3;
+  uint64 base_delay_ms = 4;
+  uint64 max_delay_ms = 5;
+  optional uint32 client_rebuild_after_failures = 6;
+  bool fallback_enabled = 7;
+  string active_attempt_id = 8;
+  uint32 provider_generation = 9;
+  string recovery_path = 10;
+}
+
+message AssistantTerminalSnapshot {
+  string category = 1;
+  string display_message = 2;
+  bool partial_output_preserved = 3;
+}
+
 message GetSessionDiagnosticsReply {
   optional GetSessionReply session = 1;
   optional TaskSnapshot latest_task = 2;
@@ -2635,6 +2654,8 @@ message GetSessionDiagnosticsReply {
   uint32 context_effective_units_after = 135;
   string reduction_apply_mode = 136;
   string reduction_apply_degraded_reason = 137;
+  optional ModelReliabilitySnapshot model_reliability = 138;
+  optional AssistantTerminalSnapshot assistant_terminal = 139;
 }
 
 message MemoryRecallCitationSnapshot {

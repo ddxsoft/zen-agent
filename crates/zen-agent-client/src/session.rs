@@ -2,9 +2,10 @@ use std::path::PathBuf;
 
 use crate::error::ClientError;
 use crate::mapping::{
-    map_approval_snapshot, map_background_job_snapshot, map_budget_usage_snapshot,
-    map_local_ecosystem_snapshot, map_memory_deposition_diagnostics_snapshot,
-    map_memory_recall_citation_snapshot, map_memory_recall_tool_diagnostics_snapshot,
+    map_approval_snapshot, map_assistant_terminal_snapshot, map_background_job_snapshot,
+    map_budget_usage_snapshot, map_local_ecosystem_snapshot,
+    map_memory_deposition_diagnostics_snapshot, map_memory_recall_citation_snapshot,
+    map_memory_recall_tool_diagnostics_snapshot, map_model_reliability_snapshot,
     map_runtime_event_delta_snapshot, map_session_list_item, map_session_snapshot,
     map_task_snapshot, map_tool_diagnostics_snapshot,
 };
@@ -309,6 +310,10 @@ pub async fn get_session_diagnostics(
         context_effective_units_after: non_zero(reply.context_effective_units_after),
         reduction_apply_mode: non_empty(reply.reduction_apply_mode),
         reduction_apply_degraded_reason: non_empty(reply.reduction_apply_degraded_reason),
+        model_reliability: reply.model_reliability.map(map_model_reliability_snapshot),
+        assistant_terminal: reply
+            .assistant_terminal
+            .map(map_assistant_terminal_snapshot),
         memory_recall_state: non_empty(reply.memory_recall_state),
         memory_recall_count: non_zero(reply.memory_recall_count),
         latest_memory_recall_summary: non_empty(reply.latest_memory_recall_summary),

@@ -78,6 +78,36 @@ fn proto_contains_memory_importance_review_surface() {
 }
 
 #[test]
+fn proto_exposes_additive_model_reliability_snapshots() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+
+    for declaration in [
+        "message ModelReliabilitySnapshot {",
+        "bool transient_recovery_enabled = 1;",
+        "uint32 max_attempts_per_provider = 2;",
+        "uint32 max_total_attempts = 3;",
+        "uint64 base_delay_ms = 4;",
+        "uint64 max_delay_ms = 5;",
+        "optional uint32 client_rebuild_after_failures = 6;",
+        "bool fallback_enabled = 7;",
+        "string active_attempt_id = 8;",
+        "uint32 provider_generation = 9;",
+        "string recovery_path = 10;",
+        "message AssistantTerminalSnapshot {",
+        "string category = 1;",
+        "string display_message = 2;",
+        "bool partial_output_preserved = 3;",
+        "optional ModelReliabilitySnapshot model_reliability = 138;",
+        "optional AssistantTerminalSnapshot assistant_terminal = 139;",
+    ] {
+        assert!(
+            proto.contains(declaration),
+            "missing additive reliability declaration: {declaration}"
+        );
+    }
+}
+
+#[test]
 fn session_workspace_fields_are_additive_and_default_empty() {
     let start = StartSessionRequest::default();
     assert_eq!(start.working_directory, "");
@@ -2826,6 +2856,7 @@ fn proto_exposes_m5_approval_safety_contract() {
         decision: "approve".to_owned(),
         note: "ok".to_owned(),
         remember_for_profile: true,
+        ..Default::default()
     };
 
     assert_eq!(approval.estimated_tool_units, 3);

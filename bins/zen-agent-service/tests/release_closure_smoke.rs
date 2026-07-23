@@ -5696,3 +5696,53 @@ fn v0_14_0_boundary_audit_freezes_scheduler_authority_privacy_and_false_claims()
         );
     }
 }
+
+#[test]
+fn v0_15_6_model_reliability_api_is_additive_typed_and_secret_free() {
+    let proto = read_workspace_file("crates/zen-agent-proto/proto/zen_agent/control_plane.proto");
+    let grpc = read_workspace_file("bins/zen-agent-service/src/grpc.rs");
+    let client = read_workspace_file("crates/zen-agent-client/src/mapping.rs");
+
+    let reliability_proto = proto
+        .split_once("message ModelReliabilitySnapshot {")
+        .and_then(|(_, tail)| tail.split_once("\n}"))
+        .map(|(block, _)| block)
+        .expect("ModelReliabilitySnapshot block");
+    let terminal_proto = proto
+        .split_once("message AssistantTerminalSnapshot {")
+        .and_then(|(_, tail)| tail.split_once("\n}"))
+        .map(|(block, _)| block)
+        .expect("AssistantTerminalSnapshot block");
+
+    for required in [
+        "optional ModelReliabilitySnapshot model_reliability = 138;",
+        "optional AssistantTerminalSnapshot assistant_terminal = 139;",
+        "ModelCallStartedPayload",
+        "ModelRetryScheduledPayload",
+        "ProviderClientRebuiltPayload",
+        "AssistantTurnFailedPayload",
+        "map_model_reliability_snapshot",
+        "non_empty(snapshot.active_attempt_id)",
+        "non_empty(snapshot.recovery_path)",
+    ] {
+        assert!(
+            proto.contains(required) || grpc.contains(required) || client.contains(required),
+            "missing v0.15.6 reliability API evidence: {required}"
+        );
+    }
+
+    let public_snapshots = format!("{reliability_proto}\n{terminal_proto}");
+    for forbidden in [
+        "api_key",
+        "credential",
+        "provider_response",
+        "request_body",
+        "response_body",
+        "payload_json",
+    ] {
+        assert!(
+            !public_snapshots.contains(forbidden),
+            "model reliability snapshot exposes protected provider data: {forbidden}"
+        );
+    }
+}

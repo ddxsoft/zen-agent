@@ -423,6 +423,27 @@ pub struct BackgroundJobSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelReliabilitySnapshot {
+    pub transient_recovery_enabled: bool,
+    pub max_attempts_per_provider: u32,
+    pub max_total_attempts: u32,
+    pub base_delay_ms: u64,
+    pub max_delay_ms: u64,
+    pub client_rebuild_after_failures: Option<u32>,
+    pub fallback_enabled: bool,
+    pub active_attempt_id: Option<String>,
+    pub provider_generation: u32,
+    pub recovery_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssistantTerminalSnapshot {
+    pub category: String,
+    pub display_message: String,
+    pub partial_output_preserved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionDiagnosticsSnapshot {
     pub session: SessionSnapshot,
     pub latest_task: Option<TaskSnapshot>,
@@ -443,6 +464,8 @@ pub struct SessionDiagnosticsSnapshot {
     pub context_effective_units_after: Option<u32>,
     pub reduction_apply_mode: Option<String>,
     pub reduction_apply_degraded_reason: Option<String>,
+    pub model_reliability: Option<ModelReliabilitySnapshot>,
+    pub assistant_terminal: Option<AssistantTerminalSnapshot>,
     pub memory_recall_state: Option<String>,
     pub memory_recall_count: Option<u32>,
     pub latest_memory_recall_summary: Option<String>,
@@ -681,6 +704,8 @@ impl SessionDiagnosticsSnapshot {
             context_effective_units_after: None,
             reduction_apply_mode: None,
             reduction_apply_degraded_reason: None,
+            model_reliability: None,
+            assistant_terminal: None,
             memory_recall_state: None,
             memory_recall_count: None,
             latest_memory_recall_summary: None,
