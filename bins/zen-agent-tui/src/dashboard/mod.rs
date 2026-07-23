@@ -775,6 +775,7 @@ impl DashboardPanels {
         let Some(prompt_text) = state.composer.take_submit_text() else {
             return Err(anyhow::anyhow!("Dashboard Chat composer is empty"));
         };
+        state.begin_user_submit();
         let driver = crate::client::ChatSessionDriver::new("", state.session_id.clone())
             .with_active_skills(state.active_skills.to_vec());
         let command = driver.submit_command(prompt_text);
@@ -2086,9 +2087,7 @@ pub fn drain_dashboard_data_events(
                     let _ = panels.mark_chat_watch_in_flight(false);
                     continue;
                 }
-                if panels.apply_chat_runtime_events(batch.events) && event_count > 0 {
-                    state.status_line = format!("Chat events applied: {event_count}");
-                }
+                let _ = panels.apply_chat_runtime_events(batch.events);
                 if let Some(notice) = notice {
                     if refresh.last_chat_stream_fallback_session_id.as_deref()
                         != Some(session_id.as_str())

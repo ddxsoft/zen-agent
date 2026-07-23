@@ -156,6 +156,56 @@ fn chat_tab_with_state_renders_transcript_activity_and_composer() {
 }
 
 #[test]
+fn sticky_terminal_status_resets_only_when_user_submits_again() {
+    let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
+    chat.apply_runtime_event(&reliability_event(
+        1,
+        "AssistantTurnFailed",
+        serde_json::json!({
+            "task_id": "task-1",
+            "turn_id": "turn-1",
+            "category": "timeout",
+            "exhausted": true,
+            "recovery_path": "retry_exhausted",
+            "provider": "provider-a",
+            "model": "model-a",
+            "display_message": "请求超时"
+        }),
+    ));
+    chat.apply_runtime_event(&reliability_event(
+        2,
+        "TaskStateChanged",
+        serde_json::json!({
+            "task_id": "task-1",
+            "from_state": "EXECUTING",
+            "to_state": "FAILED"
+        }),
+    ));
+    assert_eq!(chat.status_line, "模型调用失败：请求超时");
+
+    chat.begin_user_submit();
+    assert_ne!(chat.status_line, "模型调用失败：请求超时");
+}
+
+fn reliability_event(
+    sequence_no: u64,
+    event_type: &str,
+    payload: serde_json::Value,
+) -> zen_agent_tui::client::RuntimeEventSnapshot {
+    zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no,
+        event_type: event_type.to_owned(),
+        payload_json: payload.to_string(),
+        recorded_at: "2026-07-22T00:00:00Z".to_owned(),
+        requested_after_sequence_no: sequence_no.saturating_sub(1),
+        latest_sequence_no: sequence_no,
+        replay_kind: "watch".to_owned(),
+        stream_terminal: false,
+    }
+}
+
+#[test]
 fn chat_snapshot_refresh_preserves_local_composer_text() {
     let mut panels = DashboardPanels::operator_m3(Some("session-1".to_owned()));
     panels.set_chat_snapshot(chat_workflow_snapshot(

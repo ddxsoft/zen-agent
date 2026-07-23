@@ -366,6 +366,7 @@ pub async fn run_interactive_chat_script_with_skills_for_test(
                     state.skill_status_line = outcome.message;
                     continue;
                 }
+                state.begin_user_submit();
                 client::ChatSessionDriver::new(endpoint.clone(), session_id.clone())
                     .with_active_skills(state.active_skills.to_vec())
                     .submit_prompt(prompt_text)
@@ -1059,6 +1060,7 @@ pub async fn run_interactive_chat_terminal(
                                         state.skill_status_line = outcome.message;
                                         continue;
                                     }
+                                    state.begin_user_submit();
                                     client::ChatSessionDriver::new(
                                         endpoint.clone(),
                                         session_id.clone(),

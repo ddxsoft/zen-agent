@@ -7,6 +7,7 @@ use zen_agent_tui::dashboard::{
     drain_dashboard_data_events, DashboardDataEvent, DashboardPanels, DashboardRefreshState,
     DashboardState, DashboardTab,
 };
+use zen_agent_tui::ui;
 
 #[test]
 fn dashboard_stream_batch_updates_current_chat_session() {
@@ -35,7 +36,138 @@ fn dashboard_stream_batch_updates_current_chat_session() {
     let rendered =
         zen_agent_tui::dashboard::render_dashboard_with_panels_to_string(&state, &panels, 120, 40);
     assert!(rendered.contains("hello stream"));
-    assert_eq!(state.status_line, "Chat events applied: 1");
+    assert!(!rendered.contains("Chat events applied:"));
+}
+
+#[test]
+fn reliability_status_prioritizes_retry_and_keeps_terminal_over_unrelated_events() {
+    let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
+    chat.apply_runtime_event(&typed_runtime_event(
+        "session-1",
+        1,
+        "ModelRetryScheduled",
+        serde_json::json!({
+            "task_id": "task-1",
+            "turn_id": "turn-1",
+            "model_call_id": "call-1",
+            "next_attempt_no": 2,
+            "delay_ms": 1_000,
+            "category": "timeout",
+            "remaining_total_attempts": 2
+        }),
+    ));
+    assert_eq!(chat.status_line, "模型暂时不可用，1.0 秒后重试（2/3）");
+
+    chat.apply_runtime_event(&typed_runtime_event(
+        "session-1",
+        2,
+        "ToolCallStarted",
+        serde_json::json!({ "tool_name": "native.fs.list" }),
+    ));
+    assert_eq!(chat.status_line, "模型暂时不可用，1.0 秒后重试（2/3）");
+
+    chat.apply_runtime_event(&typed_runtime_event(
+        "session-1",
+        3,
+        "ProviderClientRebuilt",
+        serde_json::json!({
+            "task_id": "task-1",
+            "model_call_id": "call-1",
+            "old_generation": 0,
+            "new_generation": 1,
+            "reason": "timeout"
+        }),
+    ));
+    assert_eq!(chat.status_line, "模型连接已重建，正在重试");
+
+    chat.apply_runtime_event(&typed_runtime_event(
+        "session-1",
+        4,
+        "ApprovalRequired",
+        serde_json::json!({
+            "task_id": "task-1",
+            "approval_request_id": "approval-1",
+            "requested_action": "continue"
+        }),
+    ));
+    assert_eq!(chat.status_line, "等待操作批准");
+
+    chat.apply_runtime_event(&typed_runtime_event(
+        "session-1",
+        5,
+        "ApprovalResolved",
+        serde_json::json!({
+            "approval_request_id": "approval-1",
+            "decision": "approve"
+        }),
+    ));
+    chat.apply_runtime_event(&typed_runtime_event(
+        "session-1",
+        6,
+        "ModelFallbackSelected",
+        serde_json::json!({
+            "task_id": "task-1",
+            "model_call_id": "call-1",
+            "source_route": "provider-a/model-a",
+            "destination_route": "provider-b/model-b",
+            "reason": "unavailable"
+        }),
+    ));
+    assert_eq!(chat.status_line, "已切换备用模型，正在重试");
+
+    chat.apply_runtime_event(&typed_runtime_event(
+        "session-1",
+        7,
+        "AssistantTurnFailed",
+        serde_json::json!({
+            "task_id": "task-1",
+            "turn_id": "turn-1",
+            "category": "timeout",
+            "exhausted": true,
+            "recovery_path": "retry_exhausted",
+            "provider": "provider-a",
+            "model": "model-a",
+            "display_message": "请求超时"
+        }),
+    ));
+    assert_eq!(chat.status_line, "模型调用失败：请求超时");
+
+    chat.apply_runtime_event(&typed_runtime_event(
+        "session-1",
+        8,
+        "ProviderUsageRecorded",
+        serde_json::json!({}),
+    ));
+    assert_eq!(chat.status_line, "模型调用失败：请求超时");
+    assert!(chat
+        .latest_tool_activity
+        .iter()
+        .any(|line| line.contains("第 2/3 次尝试")));
+}
+
+#[test]
+fn reliability_status_preserves_partial_output_on_interruption() {
+    let mut chat = ui::InteractiveChatState::for_session("session-1".to_owned());
+    chat.apply_runtime_event(&typed_runtime_event(
+        "session-1",
+        1,
+        "AssistantTurnInterrupted",
+        serde_json::json!({
+            "task_id": "task-1",
+            "turn_id": "turn-1",
+            "category": "stream_interrupted",
+            "display_message": "raw provider https://provider.internal",
+            "partial_text": "已经生成的安全内容",
+            "partial_output_preserved": true,
+            "recovery_path": "partial_output_preserved"
+        }),
+    ));
+
+    assert_eq!(chat.status_line, "模型调用已中断（已保留部分输出）");
+    assert!(chat
+        .transcript_lines
+        .contains(&"assistant(partial): 已经生成的安全内容".to_owned()));
+    assert!(!chat.status_line.contains("provider.internal"));
 }
 
 #[test]
@@ -235,6 +367,25 @@ fn runtime_event(
         event_type: "UserPromptSubmitted".to_owned(),
         payload_json: serde_json::json!({ "prompt_text": prompt_text }).to_string(),
         recorded_at: "2026-07-09T00:00:00Z".to_owned(),
+        requested_after_sequence_no: sequence_no.saturating_sub(1),
+        latest_sequence_no: sequence_no,
+        replay_kind: "watch".to_owned(),
+        stream_terminal: false,
+    }
+}
+
+fn typed_runtime_event(
+    session_id: &str,
+    sequence_no: u64,
+    event_type: &str,
+    payload: serde_json::Value,
+) -> zen_agent_tui::client::RuntimeEventSnapshot {
+    zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: session_id.to_owned(),
+        sequence_no,
+        event_type: event_type.to_owned(),
+        payload_json: payload.to_string(),
+        recorded_at: "2026-07-22T00:00:00Z".to_owned(),
         requested_after_sequence_no: sequence_no.saturating_sub(1),
         latest_sequence_no: sequence_no,
         replay_kind: "watch".to_owned(),

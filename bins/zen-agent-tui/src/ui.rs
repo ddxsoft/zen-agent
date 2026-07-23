@@ -41,6 +41,17 @@ pub enum TranscriptScrollPosition {
     Offset(u16),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum ChatStatusPriority {
+    #[default]
+    GenericActivity,
+    ToolActivity,
+    Retry,
+    RebuildOrFallback,
+    Approval,
+    Terminal,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InteractiveChatState {
     pub session_id: String,
@@ -69,6 +80,8 @@ pub struct InteractiveChatState {
     pub max_tool_units: u32,
     pub latest_sequence_no: u64,
     pub status_line: String,
+    status_priority: ChatStatusPriority,
+    status_sticky_until_submit: bool,
     pub runtime_events: Vec<RuntimeEventSnapshot>,
 }
 
@@ -107,6 +120,8 @@ impl InteractiveChatState {
             max_tool_units: 0,
             latest_sequence_no: 0,
             status_line: String::new(),
+            status_priority: ChatStatusPriority::GenericActivity,
+            status_sticky_until_submit: false,
             runtime_events: Vec::new(),
         }
     }
@@ -115,18 +130,54 @@ impl InteractiveChatState {
         self.skill_status_line = crate::client::format_skill_status(self.active_skills.as_slice());
     }
 
+    pub fn begin_user_submit(&mut self) {
+        self.status_line = "正在提交请求…".to_owned();
+        self.status_priority = ChatStatusPriority::GenericActivity;
+        self.status_sticky_until_submit = false;
+    }
+
+    fn apply_status_if_higher(
+        &mut self,
+        text: impl Into<String>,
+        priority: ChatStatusPriority,
+        sticky_until_submit: bool,
+    ) {
+        if self.status_sticky_until_submit && priority < ChatStatusPriority::Terminal {
+            return;
+        }
+        if self.status_line.is_empty() || priority >= self.status_priority {
+            self.status_line = text.into();
+            self.status_priority = priority;
+            self.status_sticky_until_submit = sticky_until_submit;
+        }
+    }
+
+    fn push_semantic_activity(&mut self, line: impl Into<String>) {
+        const MAX_ACTIVITY_LINES: usize = 16;
+        self.latest_tool_activity.push(line.into());
+        if self.latest_tool_activity.len() > MAX_ACTIVITY_LINES {
+            let overflow = self.latest_tool_activity.len() - MAX_ACTIVITY_LINES;
+            self.latest_tool_activity.drain(..overflow);
+        }
+    }
+
     pub fn apply_runtime_event(&mut self, event: &RuntimeEventSnapshot) {
         self.latest_sequence_no = event.latest_sequence_no.max(event.sequence_no);
         self.runtime_events.push(event.clone());
 
         let parsed = serde_json::from_str::<serde_json::Value>(&event.payload_json);
         let Ok(value) = parsed else {
-            self.status_line = format!("event payload parse degraded: {}", event.event_type);
+            self.apply_status_if_higher(
+                format!("event payload parse degraded: {}", event.event_type),
+                ChatStatusPriority::GenericActivity,
+                false,
+            );
             return;
         };
 
         match event.event_type.as_str() {
             "UserPromptSubmitted" => {
+                self.begin_user_submit();
                 if let Some(prompt_text) = value.get("prompt_text").and_then(|text| text.as_str()) {
                     let line = format!("user: {prompt_text}");
                     if !self
@@ -142,8 +193,11 @@ impl InteractiveChatState {
                 if let Some(delta_text) = value.get("delta_text").and_then(|text| text.as_str()) {
                     self.assistant_stream_text.push_str(delta_text);
                 } else {
-                    self.status_line =
-                        format!("event payload parse degraded: {}", event.event_type);
+                    self.apply_status_if_higher(
+                        format!("event payload parse degraded: {}", event.event_type),
+                        ChatStatusPriority::GenericActivity,
+                        false,
+                    );
                 }
             }
             "AssistantTurnCompleted" => {
@@ -160,9 +214,13 @@ impl InteractiveChatState {
                         self.transcript_lines.push(line);
                     }
                     self.assistant_stream_text.clear();
+                    self.apply_status_if_higher("模型调用完成", ChatStatusPriority::Terminal, true);
                 } else {
-                    self.status_line =
-                        format!("event payload parse degraded: {}", event.event_type);
+                    self.apply_status_if_higher(
+                        format!("event payload parse degraded: {}", event.event_type),
+                        ChatStatusPriority::GenericActivity,
+                        false,
+                    );
                 }
             }
             "TaskStateChanged" => {
@@ -230,20 +288,29 @@ impl InteractiveChatState {
                 {
                     self.transcript_lines.push(pending_line);
                 }
+                self.apply_status_if_higher("等待操作批准", ChatStatusPriority::Approval, false);
             }
             "SessionInterrupted" => {
                 let reason = value
                     .get("reason")
                     .and_then(|text| text.as_str())
                     .unwrap_or("operator request");
-                self.status_line = format!("session interrupted: {reason}");
+                self.apply_status_if_higher(
+                    format!("session interrupted: {reason}"),
+                    ChatStatusPriority::Terminal,
+                    true,
+                );
             }
             "SessionResumed" => {
                 let resumed_from = value
                     .get("resumed_from")
                     .and_then(|text| text.as_str())
                     .unwrap_or("INTERRUPTED");
-                self.status_line = format!("session resumed from {resumed_from}");
+                self.apply_status_if_higher(
+                    format!("session resumed from {resumed_from}"),
+                    ChatStatusPriority::Terminal,
+                    true,
+                );
             }
             "ApprovalResolved" => {
                 clear_pending_approval_lines(&mut self.transcript_lines);
@@ -255,6 +322,10 @@ impl InteractiveChatState {
                     .get("decision")
                     .and_then(|text| text.as_str())
                     .map(str::to_owned);
+                if !self.status_sticky_until_submit {
+                    self.status_line = "批准已处理，继续执行".to_owned();
+                    self.status_priority = ChatStatusPriority::GenericActivity;
+                }
             }
             "ToolCallCompleted" => {
                 if let Some(tool_name) = value.get("tool_name").and_then(|text| text.as_str()) {
@@ -271,23 +342,132 @@ impl InteractiveChatState {
                         .and_then(|value| value.get("contract_kind"))
                         .and_then(|text| text.as_str())
                         .unwrap_or("");
-                    self.latest_tool_activity.push(format!(
+                    self.push_semantic_activity(format!(
                         "{} {tool_name} {outcome} {contract}",
                         event.event_type
                     ));
+                    self.apply_status_if_higher(
+                        format!("工具执行完成：{tool_name}"),
+                        ChatStatusPriority::ToolActivity,
+                        false,
+                    );
                 } else {
-                    self.status_line =
-                        format!("event payload parse degraded: {}", event.event_type);
+                    self.apply_status_if_higher(
+                        format!("event payload parse degraded: {}", event.event_type),
+                        ChatStatusPriority::GenericActivity,
+                        false,
+                    );
                 }
             }
             "ToolCallRequested" | "ToolCallStarted" => {
                 if let Some(tool_name) = value.get("tool_name").and_then(|text| text.as_str()) {
-                    self.latest_tool_activity
-                        .push(format!("{} {}", event.event_type, tool_name));
+                    self.push_semantic_activity(format!("{} {}", event.event_type, tool_name));
+                    self.apply_status_if_higher(
+                        format!("正在执行工具：{tool_name}"),
+                        ChatStatusPriority::ToolActivity,
+                        false,
+                    );
                 } else {
-                    self.status_line =
-                        format!("event payload parse degraded: {}", event.event_type);
+                    self.apply_status_if_higher(
+                        format!("event payload parse degraded: {}", event.event_type),
+                        ChatStatusPriority::GenericActivity,
+                        false,
+                    );
                 }
+            }
+            "ModelRetryScheduled" => {
+                let attempt = value
+                    .get("next_attempt_no")
+                    .and_then(|item| item.as_u64())
+                    .unwrap_or(0);
+                let remaining = value
+                    .get("remaining_total_attempts")
+                    .and_then(|item| item.as_u64())
+                    .unwrap_or(0);
+                let total = if remaining == 0 {
+                    attempt
+                } else {
+                    attempt.saturating_add(remaining).saturating_sub(1)
+                };
+                let delay_ms = value
+                    .get("delay_ms")
+                    .and_then(|item| item.as_u64())
+                    .unwrap_or(0);
+                let delay_seconds = delay_ms as f64 / 1_000.0;
+                self.push_semantic_activity(format!(
+                    "模型恢复：第 {attempt}/{total} 次尝试将在 {delay_ms}ms 后开始"
+                ));
+                self.apply_status_if_higher(
+                    format!("模型暂时不可用，{delay_seconds:.1} 秒后重试（{attempt}/{total}）"),
+                    ChatStatusPriority::Retry,
+                    false,
+                );
+            }
+            "ProviderClientRebuilt" => {
+                let generation = value
+                    .get("new_generation")
+                    .and_then(|item| item.as_u64())
+                    .unwrap_or(0);
+                self.push_semantic_activity(format!("模型连接已重建（代次 {generation}）"));
+                self.apply_status_if_higher(
+                    "模型连接已重建，正在重试",
+                    ChatStatusPriority::RebuildOrFallback,
+                    false,
+                );
+            }
+            "ModelFallbackSelected" => {
+                self.push_semantic_activity("已选择备用模型线路");
+                self.apply_status_if_higher(
+                    "已切换备用模型，正在重试",
+                    ChatStatusPriority::RebuildOrFallback,
+                    false,
+                );
+            }
+            "AssistantTurnInterrupted" => {
+                let partial_output_preserved = value
+                    .get("partial_output_preserved")
+                    .and_then(|item| item.as_bool())
+                    .unwrap_or(false);
+                if partial_output_preserved {
+                    if let Some(partial_text) =
+                        value.get("partial_text").and_then(|item| item.as_str())
+                    {
+                        let line = format!("assistant(partial): {partial_text}");
+                        if !partial_text.is_empty()
+                            && !self.transcript_lines.iter().any(|item| item == &line)
+                        {
+                            self.transcript_lines.push(line);
+                        }
+                    }
+                }
+                let suffix = if partial_output_preserved {
+                    "（已保留部分输出）"
+                } else {
+                    ""
+                };
+                self.push_semantic_activity("模型调用已中断");
+                self.apply_status_if_higher(
+                    format!("模型调用已中断{suffix}"),
+                    ChatStatusPriority::Terminal,
+                    true,
+                );
+            }
+            "AssistantTurnFailed" => {
+                let category = value
+                    .get("category")
+                    .and_then(|item| item.as_str())
+                    .unwrap_or("");
+                let display_message = safe_model_failure_message(category);
+                self.push_semantic_activity(format!("模型调用失败：{display_message}"));
+                self.apply_status_if_higher(
+                    format!("模型调用失败：{display_message}"),
+                    ChatStatusPriority::Terminal,
+                    true,
+                );
+            }
+            "TurnCancelled" => {
+                self.push_semantic_activity("模型调用已取消");
+                self.apply_status_if_higher("模型调用已取消", ChatStatusPriority::Terminal, true);
             }
             "ContextSignalEmitted" => {
                 let pressure = value
@@ -4129,6 +4309,19 @@ fn describe_pending_approval(value: &serde_json::Value) -> String {
         return format!("waiting for approval to run `{command}`");
     }
     format!("waiting for approval to proceed with {action}")
+}
+
+fn safe_model_failure_message(category: &str) -> &'static str {
+    match category {
+        "timeout" => "请求超时",
+        "rate_limited" => "请求过于频繁",
+        "unavailable" => "模型服务暂时不可用",
+        "authentication" => "模型认证失败",
+        "invalid_request" => "模型请求无效",
+        "content_filtered" => "内容未通过模型安全检查",
+        "cancelled" => "请求已取消",
+        _ => "模型服务暂时不可用",
+    }
 }
 
 fn clear_pending_approval_lines(transcript_lines: &mut Vec<String>) {

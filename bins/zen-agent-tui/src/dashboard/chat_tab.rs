@@ -423,6 +423,7 @@ impl DashboardTabPanel for ChatTab {
                         return TabAction::Status(message);
                     }
                     self.recent_prompt_preview = bounded_prompt_preview(&prompt_text);
+                    state.begin_user_submit();
                     let driver =
                         crate::client::ChatSessionDriver::new("", state.session_id.clone())
                             .with_active_skills(state.active_skills.to_vec());

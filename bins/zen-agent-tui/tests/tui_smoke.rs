@@ -2695,6 +2695,8 @@ fn tui_provider_status_smoke() {
     let snapshot = zen_agent_tui::client::ProviderStatusSnapshot {
         provider: "openai-compatible".to_owned(),
         api_format: "openai_compatible".to_owned(),
+        configured_tool_name_policy: "passthrough".to_owned(),
+        effective_tool_name_policy: "passthrough".to_owned(),
         provider_family: "openai_compatible".to_owned(),
         api_version: None,
         active_model: "qwen2.5-coder".to_owned(),
@@ -2868,6 +2870,8 @@ fn tui_renders_provider_status_with_normalized_capability_metadata() {
         &zen_agent_tui::client::ProviderStatusSnapshot {
             provider: "stub".to_owned(),
             api_format: "stub".to_owned(),
+            configured_tool_name_policy: "passthrough".to_owned(),
+            effective_tool_name_policy: "passthrough".to_owned(),
             provider_family: "stub".to_owned(),
             api_version: None,
             active_model: "stub-alt".to_owned(),
@@ -3620,6 +3624,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
             session_id,
             prompt_text: prompt_text.to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?;
     Ok(())
@@ -3658,6 +3663,7 @@ async fn submit_prompt_and_return_task(
             session_id,
             prompt_text: prompt_text.to_owned(),
             skill_names: vec![],
+            turn_id: String::new(),
         })
         .await?
         .into_inner();
