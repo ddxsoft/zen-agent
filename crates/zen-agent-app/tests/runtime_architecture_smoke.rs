@@ -3975,7 +3975,8 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         "record_attempt_model_call_started",
         "record_model_retry_scheduled",
         "record_provider_client_rebuilt",
-        "fail_model_completion_task",
+        "converge_failed_model_completion",
+        "persist_failed_model_completion",
         "PromptExecutionWorkflow::provider_error_classified_payload",
         "PromptExecutionWorkflow::model_call_started_payload",
         "RuntimeEventKind::ProviderErrorClassified",
@@ -5840,7 +5841,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("memory".to_owned(), 10),
             ("prompt_context".to_owned(), 5),
             ("learning".to_owned(), 11),
-            ("channel".to_owned(), 10),
+            ("channel".to_owned(), 12),
             ("stewardship".to_owned(), 9),
             ("autonomy".to_owned(), 2),
         ]
