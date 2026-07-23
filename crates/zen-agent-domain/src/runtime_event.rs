@@ -251,24 +251,39 @@ pub struct ModelFallbackSelectedPayload {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssistantTurnInterruptedPayload {
+    #[serde(default)]
     pub task_id: String,
+    #[serde(default)]
     pub turn_id: String,
+    #[serde(default)]
     pub category: String,
+    #[serde(default)]
     pub display_message: String,
+    #[serde(default)]
     pub partial_text: String,
+    #[serde(default)]
     pub partial_output_preserved: bool,
+    #[serde(default)]
     pub recovery_path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssistantTurnFailedPayload {
+    #[serde(default)]
     pub task_id: String,
+    #[serde(default)]
     pub turn_id: String,
+    #[serde(default)]
     pub category: String,
+    #[serde(default)]
     pub exhausted: bool,
+    #[serde(default)]
     pub recovery_path: String,
+    #[serde(default)]
     pub provider: String,
+    #[serde(default)]
     pub model: String,
+    #[serde(default)]
     pub display_message: String,
 }
 

@@ -2,13 +2,14 @@ use anyhow::{anyhow, Error, Result};
 use async_trait::async_trait;
 use std::future::Future;
 use zen_agent_domain::{
-    classify_recovery, deterministic_retry_delay_ms, ChatCompletionOutcome, ChatCompletionRequest,
+    classify_recovery, deterministic_retry_delay_ms, AssistantTurnFailedPayload,
+    AssistantTurnInterruptedPayload, ChatCompletionOutcome, ChatCompletionRequest,
     ChatCompletionResult, CompactionCheckpointId, CompactionCheckpointRecord, CompressionLayer,
     EffectiveToolNamePolicy, ModelAttemptIdentity, ModelFallbackSelectedPayload, ModelMessage,
     ModelOutputEvidence, ModelReliabilityPolicy, ModelRetryScheduledPayload,
     NormalizedProviderError, ProviderClientRebuiltPayload, ReactiveRetryAttemptRecordedPayload,
     RecoveryDisposition, RuntimeEventKind, SessionId, SessionRecord, TaskEventRecord, TaskId,
-    TaskRecord, ToolNameProjectionSnapshot, ToolSpec,
+    TaskRecord, TaskStateChangedPayload, ToolNameProjectionSnapshot, ToolSpec,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ExecutionCancellationSafety, ModelAttemptContext,
@@ -17,9 +18,10 @@ use zen_agent_ports::{
 
 use super::provider_tool_names::{decode_provider_tool_result, prepare_provider_tool_request};
 
+use crate::app::services::model_assistant_completion::AssistantTerminalOutcome;
 use crate::app::services::model_chat_request::ModelChatAttemptFailure;
 use crate::session::{
-    cancellation::{TurnExecutionContext, TurnPhase},
+    cancellation::{TurnExecutionContext, TurnPhase, TurnTerminalOutcome},
     workflow::{
         compression::{
             prepare_reactive_retry_compaction, CompactionSummarizerRequest,
@@ -34,6 +36,16 @@ pub(crate) const TOOL_USE_EXACT_NAME_NOTE: &str =
 Do not call toolset or namespace prefixes as tool names (example: do not call `native`; \
 call a full name such as `native_fs_list__<digest>` if listed). Do not invent names. \
 The runtime will not auto-rename tool calls.";
+
+fn bounded_model_failure_message(category: &str) -> &'static str {
+    match category {
+        "timeout" => "模型请求超时",
+        "rate_limited" => "模型服务请求过于频繁",
+        "auth" | "unauthorized" | "forbidden" => "模型服务认证失败",
+        "prompt_too_long" => "模型上下文长度超出限制",
+        _ => "模型调用失败",
+    }
+}
 
 fn build_model_completion_request(
     messages: &[ModelMessage],
@@ -129,6 +141,14 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
     ) -> Result<Option<TaskRecord>>;
 
     async fn reload_task_events(&self, task_id: &TaskId) -> Result<Vec<TaskEventRecord>>;
+
+    fn persist_completion_retry_terminal(
+        &self,
+        turn_context: &TurnExecutionContext,
+        last_sequence_no: u64,
+    ) -> Result<()>;
+
+    fn quarantine_completion_retry_turn(&self, turn_context: &TurnExecutionContext);
 
     async fn latest_reactive_retry_checkpoint(
         &self,
@@ -415,12 +435,20 @@ impl ModelCompletionReliabilityService {
                                     },
                                 )
                             else {
-                                Self::fail_model_completion_task(
+                                Self::converge_failed_model_completion(
                                     runtime,
-                                    input.executing_task,
+                                    &input,
+                                    next_sequence_no,
                                     task_events,
+                                    &normalized,
+                                    &attempt,
+                                    disposition,
+                                    evidence,
+                                    error.downcast_ref::<ModelChatAttemptFailure>(),
+                                    state.total_attempts,
+                                    &policy,
                                 )
-                                .await;
+                                .await?;
                                 return Err(error);
                             };
                             Self::record_model_fallback_selected(
@@ -441,12 +469,20 @@ impl ModelCompletionReliabilityService {
                             continue;
                         }
                         _ => {
-                            Self::fail_model_completion_task(
+                            Self::converge_failed_model_completion(
                                 runtime,
-                                input.executing_task,
+                                &input,
+                                next_sequence_no,
                                 task_events,
+                                &normalized,
+                                &attempt,
+                                disposition,
+                                evidence,
+                                error.downcast_ref::<ModelChatAttemptFailure>(),
+                                state.total_attempts,
+                                &policy,
                             )
-                            .await;
+                            .await?;
                             return Err(error);
                         }
                     }
@@ -652,21 +688,134 @@ impl ModelCompletionReliabilityService {
             .await
     }
 
-    pub(crate) async fn fail_model_completion_task<R>(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn converge_failed_model_completion<R>(
         runtime: &R,
-        executing_task: TaskRecord,
+        input: &ModelCompletionRetryInput,
+        next_sequence_no: &mut i64,
         task_events: &mut Vec<TaskEventRecord>,
-    ) where
+        normalized: &NormalizedProviderError,
+        attempt: &ModelAttemptContext,
+        disposition: RecoveryDisposition,
+        evidence: ModelOutputEvidence,
+        stream_failure: Option<&ModelChatAttemptFailure>,
+        total_attempts: u32,
+        policy: &ModelReliabilityPolicy,
+    ) -> Result<()>
+    where
         R: ModelCompletionRetryRuntimePort + ?Sized,
     {
-        if let Ok(Some(updated)) = runtime
-            .transition_task_failed(executing_task, "model completion failed")
-            .await
+        if !input
+            .turn_context
+            .try_claim_terminal(TurnTerminalOutcome::Failed)
         {
-            if let Ok(updated_events) = runtime.reload_task_events(&updated.task_id).await {
-                *task_events = updated_events;
-            }
+            return Err(anyhow!("turn.terminal_lost"));
         }
+        let result = Self::persist_failed_model_completion(
+            runtime,
+            input,
+            next_sequence_no,
+            task_events,
+            normalized,
+            attempt,
+            disposition,
+            evidence,
+            stream_failure,
+            total_attempts,
+            policy,
+        )
+        .await;
+        if result.is_err() {
+            runtime.quarantine_completion_retry_turn(&input.turn_context);
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn persist_failed_model_completion<R>(
+        runtime: &R,
+        input: &ModelCompletionRetryInput,
+        next_sequence_no: &mut i64,
+        task_events: &mut Vec<TaskEventRecord>,
+        normalized: &NormalizedProviderError,
+        attempt: &ModelAttemptContext,
+        disposition: RecoveryDisposition,
+        evidence: ModelOutputEvidence,
+        stream_failure: Option<&ModelChatAttemptFailure>,
+        total_attempts: u32,
+        policy: &ModelReliabilityPolicy,
+    ) -> Result<()>
+    where
+        R: ModelCompletionRetryRuntimePort + ?Sized,
+    {
+        let recovery_path = if disposition == RecoveryDisposition::InterruptPreservingPartial {
+            "partial_output_preserved"
+        } else if attempt.fallback_route_index.is_some() {
+            "fallback_exhausted"
+        } else if total_attempts > 1 {
+            "retry_exhausted"
+        } else {
+            "fail_fast"
+        };
+        let display_message = bounded_model_failure_message(&normalized.category);
+        let terminal = if disposition == RecoveryDisposition::InterruptPreservingPartial {
+            AssistantTerminalOutcome::Interrupted(AssistantTurnInterruptedPayload {
+                task_id: input.executing_task.task_id.0.to_string(),
+                turn_id: input.executing_task.turn_id.clone(),
+                category: normalized.category.clone(),
+                display_message: display_message.to_owned(),
+                partial_text: stream_failure
+                    .map(|failure| failure.partial_text.clone())
+                    .unwrap_or_default(),
+                partial_output_preserved: evidence.visible_output_committed(),
+                recovery_path: recovery_path.to_owned(),
+            })
+        } else {
+            AssistantTerminalOutcome::Failed(AssistantTurnFailedPayload {
+                task_id: input.executing_task.task_id.0.to_string(),
+                turn_id: input.executing_task.turn_id.clone(),
+                category: normalized.category.clone(),
+                exhausted: total_attempts >= policy.max_total_attempts
+                    || total_attempts >= policy.max_attempts_per_provider,
+                recovery_path: recovery_path.to_owned(),
+                provider: attempt.route.provider.clone(),
+                model: attempt.route.model.clone(),
+                display_message: display_message.to_owned(),
+            })
+        };
+        let (terminal_kind, terminal_payload) = terminal.into_runtime_event()?;
+        runtime
+            .append_completion_retry_runtime_event(
+                &input.session.session_id,
+                next_sequence_no,
+                terminal_kind,
+                terminal_payload,
+            )
+            .await?;
+
+        let previous_state = input.executing_task.lifecycle_state.as_str().to_owned();
+        let updated = runtime
+            .transition_task_failed(input.executing_task.clone(), "model completion failed")
+            .await?
+            .ok_or_else(|| anyhow!("model completion task transition missing"))?;
+        runtime
+            .append_completion_retry_runtime_event(
+                &input.session.session_id,
+                next_sequence_no,
+                RuntimeEventKind::TaskStateChanged,
+                serde_json::to_string(&TaskStateChangedPayload {
+                    task_id: updated.task_id.0.to_string(),
+                    from_state: previous_state,
+                    to_state: updated.lifecycle_state.as_str().to_owned(),
+                    reason: "model completion failed".to_owned(),
+                })?,
+            )
+            .await?;
+        *task_events = runtime.reload_task_events(&updated.task_id).await?;
+        runtime.persist_completion_retry_terminal(
+            &input.turn_context,
+            (*next_sequence_no - 1).try_into().unwrap_or_default(),
+        )
     }
 
     fn prepare_reactive_retry_compaction(

@@ -2,10 +2,11 @@ use anyhow::Result;
 use time::OffsetDateTime;
 use zen_agent_core::{compress_transcript_for_context, ContextCompressionPolicy};
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, CompactionCheckpointRecord, CompressionTriggerReason,
-    ProjectionLifecycleSource, RuntimeEventKind, RuntimeEventRecord,
-    SessionContextProjectionRecord, SessionId, ToolCallCompletedPayload, TranscriptItem,
-    TranscriptItemRole, UserPromptSubmittedPayload,
+    AssistantTurnCompletedPayload, AssistantTurnFailedPayload, AssistantTurnInterruptedPayload,
+    CompactionCheckpointRecord, CompressionTriggerReason, ProjectionLifecycleSource,
+    RuntimeEventKind, RuntimeEventRecord, SessionContextProjectionRecord, SessionId,
+    ToolCallCompletedPayload, TranscriptItem, TranscriptItemRole, TurnCancelledPayload,
+    UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort};
 
@@ -29,6 +30,84 @@ pub struct SessionPromptContext {
     pub source_last_sequence_no: Option<i64>,
     pub source_event_count: usize,
     pub compression_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssistantTerminalProjection {
+    pub category: String,
+    pub display_message: String,
+    pub partial_text: String,
+    pub partial_output_preserved: bool,
+    pub recovery_path: String,
+}
+
+pub fn project_assistant_terminal(
+    events: &[RuntimeEventRecord],
+) -> Result<Option<AssistantTerminalProjection>> {
+    let Some(event) = events.iter().rev().find(|event| {
+        matches!(
+            event.event_kind,
+            RuntimeEventKind::AssistantTurnCompleted
+                | RuntimeEventKind::AssistantTurnInterrupted
+                | RuntimeEventKind::AssistantTurnFailed
+                | RuntimeEventKind::TurnCancelled
+        )
+    }) else {
+        return Ok(None);
+    };
+    let projection = match event.event_kind {
+        RuntimeEventKind::AssistantTurnCompleted => {
+            let payload: AssistantTurnCompletedPayload = serde_json::from_str(&event.payload_json)?;
+            AssistantTerminalProjection {
+                category: "completed".to_owned(),
+                display_message: String::new(),
+                partial_text: payload.assistant_text,
+                partial_output_preserved: false,
+                recovery_path: "completed".to_owned(),
+            }
+        }
+        RuntimeEventKind::AssistantTurnInterrupted => {
+            let payload: AssistantTurnInterruptedPayload =
+                serde_json::from_str(&event.payload_json)?;
+            AssistantTerminalProjection {
+                category: if payload.category.is_empty() {
+                    "interrupted".to_owned()
+                } else {
+                    payload.category
+                },
+                display_message: payload.display_message,
+                partial_text: payload.partial_text,
+                partial_output_preserved: payload.partial_output_preserved,
+                recovery_path: payload.recovery_path,
+            }
+        }
+        RuntimeEventKind::AssistantTurnFailed => {
+            let payload: AssistantTurnFailedPayload = serde_json::from_str(&event.payload_json)?;
+            AssistantTerminalProjection {
+                category: if payload.category.is_empty() {
+                    "failed".to_owned()
+                } else {
+                    payload.category
+                },
+                display_message: payload.display_message,
+                partial_text: String::new(),
+                partial_output_preserved: false,
+                recovery_path: payload.recovery_path,
+            }
+        }
+        RuntimeEventKind::TurnCancelled => {
+            let payload: TurnCancelledPayload = serde_json::from_str(&event.payload_json)?;
+            AssistantTerminalProjection {
+                category: "cancelled".to_owned(),
+                display_message: payload.reason,
+                partial_text: String::new(),
+                partial_output_preserved: false,
+                recovery_path: "cancelled".to_owned(),
+            }
+        }
+        _ => unreachable!("terminal event filter is exhaustive"),
+    };
+    Ok(Some(projection))
 }
 
 pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<TranscriptItem>> {
@@ -71,7 +150,6 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::ModelRetryScheduled
             | RuntimeEventKind::ProviderClientRebuilt
             | RuntimeEventKind::ModelFallbackSelected
-            | RuntimeEventKind::AssistantTurnInterrupted
             | RuntimeEventKind::AssistantTurnFailed
             | RuntimeEventKind::ReactiveRetryAttemptRecorded => {}
             RuntimeEventKind::UserPromptSubmitted => {
@@ -95,6 +173,19 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
                     source_event_type: event.event_kind.as_str().to_owned(),
                     recorded_at: event.recorded_at,
                 });
+            }
+            RuntimeEventKind::AssistantTurnInterrupted => {
+                let payload: AssistantTurnInterruptedPayload =
+                    serde_json::from_str(&event.payload_json)?;
+                if payload.partial_output_preserved && !payload.partial_text.is_empty() {
+                    items.push(TranscriptItem {
+                        sequence_no: event.sequence_no,
+                        role: TranscriptItemRole::Assistant,
+                        text: payload.partial_text,
+                        source_event_type: event.event_kind.as_str().to_owned(),
+                        recorded_at: event.recorded_at,
+                    });
+                }
             }
             RuntimeEventKind::ToolCallCompleted | RuntimeEventKind::ToolCallFailed => {
                 let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;

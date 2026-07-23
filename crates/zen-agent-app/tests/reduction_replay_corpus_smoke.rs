@@ -3,8 +3,9 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::Path;
 use zen_agent_domain::{
-    ContextGuardState, ContextReductionPolicy, ModelMessage, ReductionApplyMode,
-    ReductionInvocation, ReductionOutcome, SessionId, ToolCallCompletedPayload,
+    AssistantTurnInterruptedPayload, ContextGuardState, ContextReductionPolicy, ModelMessage,
+    ReductionApplyMode, ReductionInvocation, ReductionOutcome, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SessionId, ToolCallCompletedPayload,
 };
 
 const MANIFEST_PATH: &str = concat!(
@@ -40,6 +41,50 @@ struct ReplayCorpusRunMetrics {
     context_exhausted: bool,
     replay_skip: bool,
     truth_event_seed: Vec<TruthEventDigest>,
+}
+
+#[test]
+fn reliability_interrupted_terminal_replays_category_and_partial_marker() -> Result<()> {
+    let session_id = SessionId(uuid::Uuid::new_v4());
+    let event = RuntimeEventRecord {
+        event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+        session_id,
+        sequence_no: 1,
+        event_kind: RuntimeEventKind::AssistantTurnInterrupted,
+        payload_json: serde_json::to_string(&AssistantTurnInterruptedPayload {
+            task_id: "task-1".to_owned(),
+            turn_id: "turn-1".to_owned(),
+            category: "timeout".to_owned(),
+            display_message: "模型请求超时".to_owned(),
+            partial_text: "partial".to_owned(),
+            partial_output_preserved: true,
+            recovery_path: "partial_output_preserved".to_owned(),
+        })?,
+        recorded_at: time::OffsetDateTime::from_unix_timestamp(1_700_000_000)?,
+    };
+    let projection =
+        zen_agent_app::project_assistant_terminal(&[event])?.expect("terminal projection");
+    assert_eq!(projection.category, "timeout");
+    assert_eq!(projection.partial_text, "partial");
+    assert!(projection.partial_output_preserved);
+    Ok(())
+}
+
+#[test]
+fn reliability_old_failed_payload_without_new_fields_still_replays() -> Result<()> {
+    let event = RuntimeEventRecord {
+        event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+        session_id: SessionId(uuid::Uuid::new_v4()),
+        sequence_no: 1,
+        event_kind: RuntimeEventKind::AssistantTurnFailed,
+        payload_json: "{}".to_owned(),
+        recorded_at: time::OffsetDateTime::from_unix_timestamp(1_700_000_000)?,
+    };
+    let projection =
+        zen_agent_app::project_assistant_terminal(&[event])?.expect("terminal projection");
+    assert_eq!(projection.category, "failed");
+    assert!(!projection.partial_output_preserved);
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Ord, PartialOrd)]

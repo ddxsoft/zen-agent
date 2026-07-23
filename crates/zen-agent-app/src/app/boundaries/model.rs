@@ -313,6 +313,21 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         self.handles.task_events.list_task_events(task_id).await
     }
 
+    fn persist_completion_retry_terminal(
+        &self,
+        turn_context: &crate::session::cancellation::TurnExecutionContext,
+        last_sequence_no: u64,
+    ) -> anyhow::Result<()> {
+        turn_context.persist_terminal(last_sequence_no)
+    }
+
+    fn quarantine_completion_retry_turn(
+        &self,
+        turn_context: &crate::session::cancellation::TurnExecutionContext,
+    ) {
+        turn_context.quarantine();
+    }
+
     async fn latest_reactive_retry_checkpoint(
         &self,
         session: &SessionRecord,

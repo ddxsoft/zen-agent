@@ -1,8 +1,9 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
+    AssistantTurnCompletedPayload, AssistantTurnFailedPayload, AssistantTurnInterruptedPayload,
     RuntimeEventKind, SessionId, SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState,
-    TaskRecord,
+    TaskRecord, TurnCancelledPayload,
 };
 
 use crate::{
@@ -116,6 +117,36 @@ pub(crate) trait ModelAssistantCompletionRuntimePort: Sync {
 
 pub(crate) struct ModelAssistantCompletionService;
 
+pub(crate) enum AssistantTerminalOutcome {
+    Completed(AssistantTurnCompletedPayload),
+    Interrupted(AssistantTurnInterruptedPayload),
+    Failed(AssistantTurnFailedPayload),
+    Cancelled(TurnCancelledPayload),
+}
+
+impl AssistantTerminalOutcome {
+    pub(crate) fn into_runtime_event(self) -> Result<(RuntimeEventKind, String)> {
+        match self {
+            Self::Completed(payload) => Ok((
+                RuntimeEventKind::AssistantTurnCompleted,
+                serde_json::to_string(&payload)?,
+            )),
+            Self::Interrupted(payload) => Ok((
+                RuntimeEventKind::AssistantTurnInterrupted,
+                serde_json::to_string(&payload)?,
+            )),
+            Self::Failed(payload) => Ok((
+                RuntimeEventKind::AssistantTurnFailed,
+                serde_json::to_string(&payload)?,
+            )),
+            Self::Cancelled(payload) => Ok((
+                RuntimeEventKind::TurnCancelled,
+                serde_json::to_string(&payload)?,
+            )),
+        }
+    }
+}
+
 impl ModelAssistantCompletionService {
     pub(crate) async fn complete_final_assistant_model_turn<R>(
         runtime: &R,
@@ -213,15 +244,19 @@ impl ModelAssistantCompletionService {
                 ))?,
             )
             .await?;
+        let (terminal_kind, terminal_payload) = AssistantTerminalOutcome::Completed(
+            PromptExecutionWorkflow::assistant_turn_completed_payload(
+                &executing_task,
+                assistant_text.clone(),
+            ),
+        )
+        .into_runtime_event()?;
         runtime
             .append_assistant_completion_runtime_event(
                 &session.session_id,
                 next_sequence_no,
-                RuntimeEventKind::AssistantTurnCompleted,
-                serde_json::to_string(&PromptExecutionWorkflow::assistant_turn_completed_payload(
-                    &executing_task,
-                    assistant_text.clone(),
-                ))?,
+                terminal_kind,
+                terminal_payload,
             )
             .await?;
         runtime.observe_assistant_turn_completed_hook().await;

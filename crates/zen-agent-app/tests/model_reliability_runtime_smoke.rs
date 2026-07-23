@@ -491,6 +491,57 @@ async fn retry_exhaustion_stops_at_the_total_attempt_budget() -> Result<()> {
 }
 
 #[tokio::test]
+async fn terminal_retry_exhaustion_emits_one_failed_event_before_task_state() -> Result<()> {
+    let policy = ModelReliabilityPolicy {
+        transient_recovery_enabled: true,
+        max_attempts_per_provider: 2,
+        max_total_attempts: 2,
+        base_delay_ms: 0,
+        max_delay_ms: 0,
+        client_rebuild_after_failures: None,
+        fallback_enabled: false,
+    };
+    let model = PolicyScriptModel::new(
+        None,
+        NormalizedProviderError::timeout("scripted timeout"),
+        policy,
+    );
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model)
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "hello".to_owned())
+        .await
+        .expect_err("exhausted retries must fail");
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let terminal = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.event_kind.as_str(),
+                "AssistantTurnCompleted"
+                    | "AssistantTurnInterrupted"
+                    | "AssistantTurnFailed"
+                    | "TurnCancelled"
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(terminal.len(), 1);
+    assert_eq!(terminal[0].event_kind, "AssistantTurnFailed");
+    let terminal_index = events
+        .iter()
+        .position(|event| event.event_kind == "AssistantTurnFailed")
+        .expect("failed terminal event");
+    assert_eq!(events[terminal_index + 1].event_kind, "TaskStateChanged");
+    Ok(())
+}
+
+#[tokio::test]
 async fn retry_sequence_is_identical_after_a_successful_tool_result() -> Result<()> {
     let model = PostToolRetryModel::default();
     let attempts = model.attempts.clone();

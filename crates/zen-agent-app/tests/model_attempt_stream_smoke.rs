@@ -225,6 +225,19 @@ async fn stream_failure_reports_committed_text_and_incomplete_tool_fragment() ->
     assert!(!events
         .iter()
         .any(|event| event.event_kind == "ToolCallStarted"));
+    let interrupted = events
+        .iter()
+        .find(|event| event.event_kind == "AssistantTurnInterrupted")
+        .expect("interrupted terminal event");
+    let payload: zen_agent_domain::AssistantTurnInterruptedPayload =
+        serde_json::from_str(&interrupted.payload_json)?;
+    assert_eq!(payload.partial_text, "答");
+    assert!(payload.partial_output_preserved);
+    let interrupted_index = events
+        .iter()
+        .position(|event| event.event_kind == "AssistantTurnInterrupted")
+        .expect("interrupted index");
+    assert_eq!(events[interrupted_index + 1].event_kind, "TaskStateChanged");
     Ok(())
 }
 
