@@ -136,6 +136,8 @@ fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
             model: Some("gpt-4.1-mini".to_owned()),
             api_key_env: Some("ZEN_AGENT_REAL_API_KEY".to_owned()),
             timeout_secs: Some(45),
+            stream_idle_timeout_secs: None,
+            reliability: None,
             tool_name_policy: None,
             capabilities: None,
             models: Vec::new(),
@@ -166,6 +168,8 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
             model: Some("qwen2.5-coder".to_owned()),
             api_key_env: Some("OPENAI_API_KEY".to_owned()),
             timeout_secs: Some(30),
+            stream_idle_timeout_secs: None,
+            reliability: None,
             tool_name_policy: None,
             capabilities: Some(zen_agent_core::ProviderCapabilityProfileConfig {
                 streaming: true,
@@ -180,6 +184,8 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
                     max_context_units: Some(32_000),
                     supports_tools: true,
                     supports_streaming: true,
+                    timeout_secs: None,
+                    stream_idle_timeout_secs: None,
                     tool_calls_unsupported_reason: None,
                     streaming_unsupported_reason: None,
                 },
@@ -189,6 +195,8 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
                     max_context_units: Some(8_000),
                     supports_tools: false,
                     supports_streaming: false,
+                    timeout_secs: None,
+                    stream_idle_timeout_secs: None,
                     tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
                     streaming_unsupported_reason: Some("model_unsupported".to_owned()),
                 },
@@ -230,6 +238,8 @@ fn service_profile_round_trips_model_level_capability_reasons() -> Result<()> {
             model: Some("small-model".to_owned()),
             api_key_env: Some("OPENAI_API_KEY".to_owned()),
             timeout_secs: Some(30),
+            stream_idle_timeout_secs: None,
+            reliability: None,
             tool_name_policy: None,
             capabilities: Some(zen_agent_core::ProviderCapabilityProfileConfig {
                 streaming: true,
@@ -243,6 +253,8 @@ fn service_profile_round_trips_model_level_capability_reasons() -> Result<()> {
                 max_context_units: Some(4_000),
                 supports_tools: false,
                 supports_streaming: true,
+                timeout_secs: None,
+                stream_idle_timeout_secs: None,
                 tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
                 streaming_unsupported_reason: None,
             }],
@@ -314,6 +326,8 @@ fn service_profile_round_trips_unified_scheduler_block() -> Result<()> {
             model: None,
             api_key_env: None,
             timeout_secs: None,
+            stream_idle_timeout_secs: None,
+            reliability: None,
             tool_name_policy: None,
             capabilities: None,
             models: Vec::new(),
@@ -332,5 +346,60 @@ fn service_profile_round_trips_unified_scheduler_block() -> Result<()> {
             .batch_limit,
         Some(4)
     );
+    Ok(())
+}
+
+#[test]
+fn chat_model_reliability_profile_roundtrips_nullable_rebuild_and_route_timeouts() -> Result<()> {
+    let profile: zen_agent_core::ChatModelProfileConfig = serde_json::from_str(
+        r#"{
+      "provider":"openai-compatible",
+      "base_url":"https://primary.invalid/v1",
+      "model":"primary-model",
+      "api_key_env":"PRIMARY_API_KEY",
+      "timeout_secs":30,
+      "stream_idle_timeout_secs":11,
+      "reliability": {
+        "transient_recovery_enabled":true,
+        "max_attempts_per_provider":3,
+        "max_total_attempts":5,
+        "base_delay_ms":500,
+        "max_delay_ms":5000,
+        "client_rebuild_after_failures":null,
+        "fallback": {
+          "enabled":true,
+          "routes":[{
+            "provider":"openai-compatible",
+            "base_url":"https://fallback.invalid/v1",
+            "model":"fallback-model",
+            "api_key_env":"FALLBACK_API_KEY",
+            "timeout_secs":13,
+            "stream_idle_timeout_secs":7
+          }]
+        }
+      },
+      "models":[{
+        "model":"primary-model",
+        "display_name":"Primary",
+        "max_context_units":8000,
+        "supports_tools":true,
+        "supports_streaming":true,
+        "timeout_secs":17,
+        "stream_idle_timeout_secs":5
+      }]
+    }"#,
+    )?;
+
+    let reliability = profile.reliability.as_ref().expect("reliability");
+    assert_eq!(reliability.client_rebuild_after_failures, None);
+    assert!(reliability.fallback.enabled);
+    assert_eq!(reliability.fallback.routes.len(), 1);
+    assert_eq!(
+        reliability.fallback.routes[0].api_key_env,
+        "FALLBACK_API_KEY"
+    );
+    assert_eq!(profile.stream_idle_timeout_secs, Some(11));
+    assert_eq!(profile.models[0].timeout_secs, Some(17));
+    assert_eq!(profile.models[0].stream_idle_timeout_secs, Some(5));
     Ok(())
 }

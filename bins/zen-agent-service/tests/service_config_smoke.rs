@@ -996,3 +996,190 @@ fn tool_name_policy_defaults_resolves_and_validates() -> anyhow::Result<()> {
     assert!(error.to_string().contains("unknown tool_name_policy"));
     Ok(())
 }
+
+#[test]
+fn model_reliability_defaults_are_bounded_and_fallback_is_off() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+      "bind_address":"127.0.0.1:50051",
+      "chat_model":{"provider":"stub"}
+    }"#,
+    )?;
+
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    let reliability = config.chat_model.reliability();
+    assert!(reliability.policy.transient_recovery_enabled);
+    assert!(!reliability.policy.fallback_enabled);
+    assert_eq!(reliability.policy.max_attempts_per_provider, 3);
+    assert_eq!(reliability.policy.max_total_attempts, 5);
+    assert_eq!(reliability.policy.client_rebuild_after_failures, Some(2));
+    assert!(reliability.fallback_routes.is_empty());
+    Ok(())
+}
+
+#[test]
+fn model_reliability_resolves_model_timeouts_and_explicit_fallback() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+      "bind_address":"127.0.0.1:50051",
+      "chat_model":{
+        "provider":"openai-compatible",
+        "base_url":"https://primary.invalid/v1",
+        "model":"primary-model",
+        "api_key_env":"PRIMARY_API_KEY",
+        "timeout_secs":41,
+        "stream_idle_timeout_secs":17,
+        "reliability":{
+          "fallback":{"enabled":true,"routes":[{
+            "provider":"openai-compatible",
+            "base_url":"https://fallback.invalid/v1",
+            "model":"fallback-model",
+            "api_key_env":"FALLBACK_API_KEY",
+            "timeout_secs":13,
+            "stream_idle_timeout_secs":7
+          }]}
+        },
+        "models":[{
+          "model":"primary-model","display_name":"Primary","max_context_units":8000,
+          "supports_tools":true,"supports_streaming":true,
+          "timeout_secs":23,"stream_idle_timeout_secs":11
+        }]
+      }
+    }"#,
+    )?;
+
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    let reliability = config.chat_model.reliability();
+    assert!(reliability.policy.fallback_enabled);
+    assert_eq!(reliability.request_timeout_secs, 23);
+    assert_eq!(reliability.stream_idle_timeout_secs, 11);
+    assert_eq!(reliability.fallback_routes.len(), 1);
+    assert_eq!(
+        reliability.fallback_routes[0].active_model,
+        "fallback-model"
+    );
+    assert_eq!(reliability.fallback_routes[0].timeout_secs, 13);
+    assert_eq!(reliability.fallback_routes[0].stream_idle_timeout_secs, 7);
+    assert_eq!(
+        reliability.fallback_routes[0].api_key_env.as_deref(),
+        Some("FALLBACK_API_KEY")
+    );
+    Ok(())
+}
+
+#[test]
+fn model_reliability_rejects_unsafe_or_unbounded_profiles_before_provider_build(
+) -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let cases = [
+        (
+            r#""max_attempts_per_provider":0"#,
+            "max_attempts_per_provider must be in 1..=5",
+        ),
+        (
+            r#""max_attempts_per_provider":6"#,
+            "max_attempts_per_provider must be in 1..=5",
+        ),
+        (
+            r#""max_total_attempts":0"#,
+            "max_total_attempts must be in 1..=10",
+        ),
+        (
+            r#""max_total_attempts":11"#,
+            "max_total_attempts must be in 1..=10",
+        ),
+        (
+            r#""max_attempts_per_provider":4,"max_total_attempts":3"#,
+            "max_total_attempts must be greater than or equal",
+        ),
+        (
+            r#""base_delay_ms":49"#,
+            "base_delay_ms must be in 50..=60000",
+        ),
+        (
+            r#""base_delay_ms":70000"#,
+            "base_delay_ms must be in 50..=60000",
+        ),
+        (
+            r#""base_delay_ms":500,"max_delay_ms":499"#,
+            "max_delay_ms must be greater than or equal",
+        ),
+        (
+            r#""max_delay_ms":60001"#,
+            "max_delay_ms must not exceed 60000",
+        ),
+        (
+            r#""client_rebuild_after_failures":0"#,
+            "client_rebuild_after_failures must be greater than 0",
+        ),
+        (
+            r#""max_attempts_per_provider":3,"client_rebuild_after_failures":3"#,
+            "client_rebuild_after_failures must be less than max_attempts_per_provider",
+        ),
+        (
+            r#""transient_recovery_enabled":false,"fallback":{"enabled":true,"routes":[{"provider":"stub","model":"stub-2","api_key_env":"IGNORED"}]}"#,
+            "fallback cannot be enabled when transient recovery is disabled",
+        ),
+        (
+            r#""fallback":{"enabled":true,"routes":[]}"#,
+            "fallback.enabled requires at least one route",
+        ),
+        (
+            r#""fallback":{"enabled":false,"routes":[
+              {"provider":"stub","model":"a","api_key_env":"A"},{"provider":"stub","model":"b","api_key_env":"B"},
+              {"provider":"stub","model":"c","api_key_env":"C"},{"provider":"stub","model":"d","api_key_env":"D"}
+            ]}"#,
+            "fallback routes must contain at most 3 entries",
+        ),
+    ];
+
+    for (index, (reliability, expected)) in cases.into_iter().enumerate() {
+        let temp = tempfile::tempdir()?;
+        let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+        let json = format!(
+            r#"{{
+          "bind_address":"127.0.0.1:50051",
+          "chat_model":{{"provider":"stub","reliability":{{{reliability}}}}}
+        }}"#
+        );
+        std::fs::write(&layout.service_config_path, json)?;
+        let error =
+            zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+                .expect_err(&format!("case {index} should fail"));
+        assert!(
+            error.to_string().contains(expected),
+            "case {index}: {error:#}"
+        );
+    }
+
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+      "bind_address":"127.0.0.1:50051",
+      "chat_model":{"provider":"stub","reliability":{"fallback":{"enabled":true,"routes":[{
+        "provider":"openai-compatible","model":"fallback","api_key_env":"FALLBACK_KEY",
+        "api_key":"literal-secret"
+      }]}}}
+    }"#,
+    )?;
+    let error =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+            .expect_err("inline api key must fail");
+    assert!(error.to_string().contains("api_key"));
+    Ok(())
+}

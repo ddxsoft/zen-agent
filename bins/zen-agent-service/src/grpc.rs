@@ -6722,6 +6722,7 @@ fn resolved_status_from_provider_profile(profile: &ProviderProfile) -> ResolvedP
             .as_ref()
             .map(|credential_ref| credential_ref.as_str().to_owned()),
         timeout_secs: 30,
+        stream_idle_timeout_secs: 30,
         streaming: active
             .map(|model| model.supports_streaming)
             .unwrap_or(profile.streaming_state == "supported"),
@@ -6858,6 +6859,8 @@ fn resolved_model_entry_from_provider_descriptor(
         max_context_units: entry.max_context_units,
         supports_tools: entry.supports_tools,
         supports_streaming: entry.supports_streaming,
+        timeout_secs: None,
+        stream_idle_timeout_secs: None,
         tool_calls_state: entry.tool_calls_state.clone(),
         tool_calls_unsupported_reason: entry.tool_calls_unsupported_reason.clone(),
         streaming_state: entry.streaming_state.clone(),
@@ -10434,6 +10437,7 @@ mod taiyi_bridge_wiring_tests {
             active_model: "gpt-test".to_owned(),
             base_url: Some("https://api.example.test/v1".to_owned()),
             api_key_env: Some("ZEN_AGENT_TEST_OPENAI_API_KEY".to_owned()),
+            stream_idle_timeout_secs: 30,
             timeout_secs: 30,
             streaming: false,
             tool_calls: true,
@@ -10448,6 +10452,8 @@ mod taiyi_bridge_wiring_tests {
                 display_name: "GPT Test".to_owned(),
                 max_context_units: Some(128_000),
                 supports_tools: true,
+                timeout_secs: None,
+                stream_idle_timeout_secs: None,
                 supports_streaming: false,
                 tool_calls_state: "supported".to_owned(),
                 tool_calls_unsupported_reason: None,

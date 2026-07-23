@@ -7,14 +7,15 @@ use uuid::Uuid;
 use zen_agent_core::{
     load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
     ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig, ChatModelProfileConfig,
-    LocalProfileLayout, MemoryDepositionProfileConfig, ModelProfileEntry,
-    ProviderCapabilityProfileConfig, SchedulerProfileConfig, SchedulerRetryProfileConfig,
-    SchedulerWorkerProfileConfig, UnsupportedCapabilityReason,
+    ChatModelReliabilityProfileConfig, FallbackRouteProfileConfig, LocalProfileLayout,
+    MemoryDepositionProfileConfig, ModelProfileEntry, ProviderCapabilityProfileConfig,
+    SchedulerProfileConfig, SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig,
+    UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
     summarize_channel_delivery_worker_holder, EffectiveToolNamePolicy, MemoryArchivistMode,
     MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
-    MemoryDepositionPolicy, ProviderApiFormat, ToolNamePolicy,
+    MemoryDepositionPolicy, ModelReliabilityPolicy, ProviderApiFormat, ToolNamePolicy,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +104,8 @@ pub struct ResolvedModelEntry {
     pub max_context_units: Option<u32>,
     pub supports_tools: bool,
     pub supports_streaming: bool,
+    pub timeout_secs: Option<u64>,
+    pub stream_idle_timeout_secs: Option<u64>,
     pub tool_calls_state: String,
     pub tool_calls_unsupported_reason: Option<String>,
     pub streaming_state: String,
@@ -121,6 +124,7 @@ pub struct ResolvedProviderStatus {
     pub base_url: Option<String>,
     pub api_key_env: Option<String>,
     pub timeout_secs: u64,
+    pub stream_idle_timeout_secs: u64,
     pub streaming: bool,
     pub tool_calls: bool,
     pub streaming_state: String,
@@ -133,12 +137,32 @@ pub struct ResolvedProviderStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedModelReliabilityConfig {
+    pub policy: ModelReliabilityPolicy,
+    pub request_timeout_secs: u64,
+    pub stream_idle_timeout_secs: u64,
+    pub fallback_routes: Vec<ResolvedProviderStatus>,
+}
+
+impl Default for ResolvedModelReliabilityConfig {
+    fn default() -> Self {
+        Self {
+            policy: ModelReliabilityPolicy::default(),
+            request_timeout_secs: 30,
+            stream_idle_timeout_secs: 30,
+            fallback_routes: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedChatModelConfig {
     Stub {
         configured_tool_name_policy: ToolNamePolicy,
         effective_tool_name_policy: EffectiveToolNamePolicy,
         capabilities: ResolvedProviderCapability,
         models: Vec<ResolvedModelEntry>,
+        reliability: ResolvedModelReliabilityConfig,
     },
     OpenAiCompatible {
         base_url: String,
@@ -149,6 +173,7 @@ pub enum ResolvedChatModelConfig {
         effective_tool_name_policy: EffectiveToolNamePolicy,
         capabilities: ResolvedProviderCapability,
         models: Vec<ResolvedModelEntry>,
+        reliability: ResolvedModelReliabilityConfig,
     },
 }
 
@@ -169,11 +194,14 @@ impl ResolvedChatModelConfig {
                 max_context_units: Some(8_000),
                 supports_tools: true,
                 supports_streaming: true,
+                timeout_secs: None,
+                stream_idle_timeout_secs: None,
                 tool_calls_state: support_state(true),
                 tool_calls_unsupported_reason: None,
                 streaming_state: support_state(true),
                 streaming_unsupported_reason: None,
             }],
+            reliability: ResolvedModelReliabilityConfig::default(),
         }
     }
 
@@ -215,6 +243,11 @@ impl ResolvedChatModelConfig {
                 .resolve(ProviderApiFormat::OpenAiCompatible),
             capabilities,
             models,
+            reliability: ResolvedModelReliabilityConfig {
+                request_timeout_secs: timeout_secs,
+                stream_idle_timeout_secs: timeout_secs,
+                ..ResolvedModelReliabilityConfig::default()
+            },
         }
     }
     pub fn provider_status(&self) -> ResolvedProviderStatus {
@@ -224,6 +257,7 @@ impl ResolvedChatModelConfig {
                 effective_tool_name_policy,
                 capabilities,
                 models,
+                reliability,
             } => {
                 let active_entry = models.first().cloned();
                 let active_model = active_entry
@@ -240,7 +274,8 @@ impl ResolvedChatModelConfig {
                     active_model,
                     base_url: None,
                     api_key_env: None,
-                    timeout_secs: 30,
+                    timeout_secs: reliability.request_timeout_secs,
+                    stream_idle_timeout_secs: reliability.stream_idle_timeout_secs,
                     streaming: active_entry
                         .as_ref()
                         .map(|entry| entry.supports_streaming)
@@ -287,11 +322,12 @@ impl ResolvedChatModelConfig {
                 base_url,
                 model,
                 api_key_env,
-                timeout_secs,
+                timeout_secs: _,
                 configured_tool_name_policy,
                 effective_tool_name_policy,
                 capabilities,
                 models,
+                reliability,
             } => {
                 let active_entry = models.iter().find(|entry| entry.model == *model);
                 ResolvedProviderStatus {
@@ -304,7 +340,8 @@ impl ResolvedChatModelConfig {
                     active_model: model.clone(),
                     base_url: Some(base_url.clone()),
                     api_key_env: Some(api_key_env.clone()),
-                    timeout_secs: *timeout_secs,
+                    timeout_secs: reliability.request_timeout_secs,
+                    stream_idle_timeout_secs: reliability.stream_idle_timeout_secs,
                     streaming: active_entry
                         .map(|entry| entry.supports_streaming)
                         .unwrap_or(capabilities.streaming),
@@ -339,6 +376,14 @@ impl ResolvedChatModelConfig {
                     unsupported_feature_reason: capabilities.unsupported_feature_reason.clone(),
                     models: models.clone(),
                 }
+            }
+        }
+    }
+
+    pub fn reliability(&self) -> &ResolvedModelReliabilityConfig {
+        match self {
+            Self::Stub { reliability, .. } | Self::OpenAiCompatible { reliability, .. } => {
+                reliability
             }
         }
     }
@@ -1108,6 +1153,8 @@ fn parse_bool(name: &str, raw: &str) -> Result<bool> {
 fn resolve_chat_model_config(
     profile: Option<&ChatModelProfileConfig>,
 ) -> Result<ResolvedChatModelConfig> {
+    validate_model_reliability_profile(profile.and_then(|value| value.reliability.as_ref()))?;
+
     let provider = env::var("ZEN_AGENT_MODEL_PROVIDER")
         .ok()
         .or_else(|| profile.map(|config| config.provider.clone()))
@@ -1147,15 +1194,26 @@ fn resolve_chat_model_config(
                 .unwrap_or(30);
             let (capabilities, models) =
                 resolve_openai_compatible_provider_state(profile, model.as_str())?;
-            Ok(ResolvedChatModelConfig::openai_compatible_with_policy(
+            let reliability = resolve_model_reliability_config(
+                profile,
+                model.as_str(),
+                timeout_secs,
+                configured_tool_name_policy,
+                &capabilities,
+                &models,
+            )?;
+            Ok(ResolvedChatModelConfig::OpenAiCompatible {
                 base_url,
                 model,
                 api_key_env,
                 timeout_secs,
                 configured_tool_name_policy,
+                effective_tool_name_policy: configured_tool_name_policy
+                    .resolve(ProviderApiFormat::OpenAiCompatible),
                 capabilities,
                 models,
-            ))
+                reliability,
+            })
         }
         _ => Err(anyhow!("unsupported chat model provider `{provider}`")),
     }
@@ -1176,12 +1234,214 @@ fn resolve_stub_chat_model_config(
             unsupported_feature_reason: None,
         });
     let models = resolve_models_from_profile(profile, "stub", &capabilities, "Stub")?;
+    let reliability = resolve_model_reliability_config(
+        profile,
+        "stub",
+        profile.and_then(|value| value.timeout_secs).unwrap_or(30),
+        configured_tool_name_policy,
+        &capabilities,
+        &models,
+    )?;
     Ok(ResolvedChatModelConfig::Stub {
         configured_tool_name_policy,
         effective_tool_name_policy: configured_tool_name_policy.resolve(ProviderApiFormat::Stub),
         capabilities,
         models,
+        reliability,
     })
+}
+
+fn validate_model_reliability_profile(
+    config: Option<&ChatModelReliabilityProfileConfig>,
+) -> Result<()> {
+    let defaults = ModelReliabilityPolicy::default();
+    let Some(config) = config else {
+        return Ok(());
+    };
+    let per_provider = config
+        .max_attempts_per_provider
+        .unwrap_or(defaults.max_attempts_per_provider);
+    let total = config
+        .max_total_attempts
+        .unwrap_or(defaults.max_total_attempts);
+    let base = config.base_delay_ms.unwrap_or(defaults.base_delay_ms);
+    let max = config.max_delay_ms.unwrap_or(defaults.max_delay_ms);
+    let recovery = config
+        .transient_recovery_enabled
+        .unwrap_or(defaults.transient_recovery_enabled);
+
+    if !(1..=5).contains(&per_provider) {
+        return Err(anyhow!("max_attempts_per_provider must be in 1..=5"));
+    }
+    if !(1..=10).contains(&total) {
+        return Err(anyhow!("max_total_attempts must be in 1..=10"));
+    }
+    if total < per_provider {
+        return Err(anyhow!(
+            "max_total_attempts must be greater than or equal to max_attempts_per_provider"
+        ));
+    }
+    if !(50..=60_000).contains(&base) {
+        return Err(anyhow!("base_delay_ms must be in 50..=60000"));
+    }
+    if max > 60_000 {
+        return Err(anyhow!("max_delay_ms must not exceed 60000"));
+    }
+    if max < base {
+        return Err(anyhow!(
+            "max_delay_ms must be greater than or equal to base_delay_ms"
+        ));
+    }
+    if let Some(threshold) = config.client_rebuild_after_failures {
+        if threshold == 0 {
+            return Err(anyhow!(
+                "client_rebuild_after_failures must be greater than 0"
+            ));
+        }
+        if threshold >= per_provider {
+            return Err(anyhow!(
+                "client_rebuild_after_failures must be less than max_attempts_per_provider"
+            ));
+        }
+    }
+    if config.fallback.routes.len() > 3 {
+        return Err(anyhow!("fallback routes must contain at most 3 entries"));
+    }
+    if config.fallback.enabled && config.fallback.routes.is_empty() {
+        return Err(anyhow!("fallback.enabled requires at least one route"));
+    }
+    if config.fallback.enabled && !recovery {
+        return Err(anyhow!(
+            "fallback cannot be enabled when transient recovery is disabled"
+        ));
+    }
+    for route in &config.fallback.routes {
+        if route.provider.trim().is_empty()
+            || route.model.trim().is_empty()
+            || route.api_key_env.trim().is_empty()
+        {
+            return Err(anyhow!(
+                "fallback route provider, model, and api_key_env must be non-empty"
+            ));
+        }
+        if matches!(route.timeout_secs, Some(0))
+            || matches!(route.stream_idle_timeout_secs, Some(0))
+        {
+            return Err(anyhow!("fallback route timeouts must be greater than 0"));
+        }
+    }
+    Ok(())
+}
+
+fn resolve_model_reliability_config(
+    profile: Option<&ChatModelProfileConfig>,
+    active_model: &str,
+    request_timeout_default: u64,
+    tool_name_policy: ToolNamePolicy,
+    capabilities: &ResolvedProviderCapability,
+    models: &[ResolvedModelEntry],
+) -> Result<ResolvedModelReliabilityConfig> {
+    let defaults = ModelReliabilityPolicy::default();
+    let configured = profile.and_then(|value| value.reliability.as_ref());
+    let policy = ModelReliabilityPolicy {
+        transient_recovery_enabled: configured
+            .and_then(|value| value.transient_recovery_enabled)
+            .unwrap_or(defaults.transient_recovery_enabled),
+        max_attempts_per_provider: configured
+            .and_then(|value| value.max_attempts_per_provider)
+            .unwrap_or(defaults.max_attempts_per_provider),
+        max_total_attempts: configured
+            .and_then(|value| value.max_total_attempts)
+            .unwrap_or(defaults.max_total_attempts),
+        base_delay_ms: configured
+            .and_then(|value| value.base_delay_ms)
+            .unwrap_or(defaults.base_delay_ms),
+        max_delay_ms: configured
+            .and_then(|value| value.max_delay_ms)
+            .unwrap_or(defaults.max_delay_ms),
+        client_rebuild_after_failures: configured
+            .map(|value| value.client_rebuild_after_failures)
+            .unwrap_or(defaults.client_rebuild_after_failures),
+        fallback_enabled: configured
+            .map(|value| value.fallback.enabled)
+            .unwrap_or(false),
+    };
+    let active_entry = models.iter().find(|entry| entry.model == active_model);
+    let request_timeout_secs = active_entry
+        .and_then(|entry| entry.timeout_secs)
+        .or_else(|| profile.and_then(|value| value.timeout_secs))
+        .unwrap_or(request_timeout_default);
+    let stream_idle_timeout_secs = active_entry
+        .and_then(|entry| entry.stream_idle_timeout_secs)
+        .or_else(|| profile.and_then(|value| value.stream_idle_timeout_secs))
+        .unwrap_or(request_timeout_secs);
+    let fallback_routes = configured
+        .map(|value| value.fallback.routes.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|route| resolve_fallback_status(route, tool_name_policy, capabilities))
+        .collect();
+    Ok(ResolvedModelReliabilityConfig {
+        policy,
+        request_timeout_secs,
+        stream_idle_timeout_secs,
+        fallback_routes,
+    })
+}
+
+fn resolve_fallback_status(
+    route: &FallbackRouteProfileConfig,
+    tool_name_policy: ToolNamePolicy,
+    capabilities: &ResolvedProviderCapability,
+) -> ResolvedProviderStatus {
+    let api_format = match route.provider.as_str() {
+        "stub" => ProviderApiFormat::Stub,
+        "anthropic-compatible" => ProviderApiFormat::AnthropicCompatible,
+        _ => ProviderApiFormat::OpenAiCompatible,
+    };
+    let timeout_secs = route.timeout_secs.unwrap_or(30);
+    let stream_idle_timeout_secs = route.stream_idle_timeout_secs.unwrap_or(timeout_secs);
+    let model = ResolvedModelEntry {
+        model: route.model.clone(),
+        display_name: route.model.clone(),
+        max_context_units: capabilities.max_context_units,
+        supports_tools: capabilities.tool_calls,
+        supports_streaming: capabilities.streaming,
+        timeout_secs: route.timeout_secs,
+        stream_idle_timeout_secs: route.stream_idle_timeout_secs,
+        tool_calls_state: support_state(capabilities.tool_calls),
+        tool_calls_unsupported_reason: unsupported_reason_from_capability(
+            capabilities.tool_calls,
+            capabilities.unsupported_feature_reason.clone(),
+        ),
+        streaming_state: support_state(capabilities.streaming),
+        streaming_unsupported_reason: unsupported_reason_from_capability(
+            capabilities.streaming,
+            capabilities.unsupported_feature_reason.clone(),
+        ),
+    };
+    ResolvedProviderStatus {
+        provider: route.provider.clone(),
+        api_format: api_format.as_str().to_owned(),
+        configured_tool_name_policy: tool_name_policy,
+        effective_tool_name_policy: tool_name_policy.resolve(api_format),
+        provider_family: Some(route.provider.clone()),
+        api_version: None,
+        active_model: route.model.clone(),
+        base_url: route.base_url.clone(),
+        api_key_env: Some(route.api_key_env.clone()),
+        timeout_secs,
+        stream_idle_timeout_secs,
+        streaming: capabilities.streaming,
+        tool_calls: capabilities.tool_calls,
+        streaming_state: support_state(capabilities.streaming),
+        streaming_unsupported_reason: model.streaming_unsupported_reason.clone(),
+        tool_calls_state: support_state(capabilities.tool_calls),
+        tool_calls_unsupported_reason: model.tool_calls_unsupported_reason.clone(),
+        max_context_units: capabilities.max_context_units,
+        unsupported_feature_reason: capabilities.unsupported_feature_reason.clone(),
+        models: vec![model],
+    }
 }
 
 fn resolve_openai_compatible_provider_state(
@@ -1221,6 +1481,8 @@ fn resolve_openai_compatible_provider_state(
             max_context_units: capabilities.max_context_units,
             supports_tools: capabilities.tool_calls,
             supports_streaming: capabilities.streaming,
+            timeout_secs: None,
+            stream_idle_timeout_secs: None,
             tool_calls_state: support_state(capabilities.tool_calls),
             tool_calls_unsupported_reason: unsupported_reason_from_capability(
                 capabilities.tool_calls,
@@ -1282,6 +1544,8 @@ fn resolve_models_from_profile(
             max_context_units: capabilities.max_context_units.or(Some(8_000)),
             supports_tools: capabilities.tool_calls,
             supports_streaming: capabilities.streaming,
+            timeout_secs: None,
+            stream_idle_timeout_secs: None,
             tool_calls_state: support_state(capabilities.tool_calls),
             tool_calls_unsupported_reason: unsupported_reason_from_capability(
                 capabilities.tool_calls,
@@ -1375,6 +1639,8 @@ fn resolve_model_entry_from_profile(entry: &ModelProfileEntry) -> Result<Resolve
         max_context_units: entry.max_context_units,
         supports_tools: entry.supports_tools,
         supports_streaming: entry.supports_streaming,
+        timeout_secs: entry.timeout_secs,
+        stream_idle_timeout_secs: entry.stream_idle_timeout_secs,
         tool_calls_state: support_state(entry.supports_tools),
         tool_calls_unsupported_reason: unsupported_reason_from_model(
             entry.supports_tools,

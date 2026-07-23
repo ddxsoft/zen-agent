@@ -211,6 +211,10 @@ pub struct ModelProfileEntry {
     pub supports_tools: bool,
     pub supports_streaming: bool,
     #[serde(default)]
+    pub timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub stream_idle_timeout_secs: Option<u64>,
+    #[serde(default)]
     pub tool_calls_unsupported_reason: Option<String>,
     #[serde(default)]
     pub streaming_unsupported_reason: Option<String>,
@@ -223,6 +227,10 @@ pub struct ChatModelProfileConfig {
     pub model: Option<String>,
     pub api_key_env: Option<String>,
     pub timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub stream_idle_timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub reliability: Option<ChatModelReliabilityProfileConfig>,
     #[serde(default)]
     pub tool_name_policy: Option<String>,
     #[serde(default)]
@@ -320,6 +328,8 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
                 model: None,
                 api_key_env: Some(DEFAULT_CHAT_MODEL_API_KEY_ENV.to_owned()),
                 timeout_secs: Some(DEFAULT_CHAT_MODEL_TIMEOUT_SECS),
+                stream_idle_timeout_secs: Some(DEFAULT_CHAT_MODEL_TIMEOUT_SECS),
+                reliability: None,
                 tool_name_policy: None,
                 capabilities: Some(ProviderCapabilityProfileConfig {
                     streaming: true,
@@ -333,6 +343,8 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
                     max_context_units: Some(8_000),
                     supports_tools: true,
                     supports_streaming: true,
+                    timeout_secs: None,
+                    stream_idle_timeout_secs: None,
                     tool_calls_unsupported_reason: None,
                     streaming_unsupported_reason: None,
                 }],
@@ -384,4 +396,40 @@ where
     }
 
     Ok(Some(serde_json::from_str(&raw)?))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ChatModelReliabilityProfileConfig {
+    pub transient_recovery_enabled: Option<bool>,
+    pub max_attempts_per_provider: Option<u32>,
+    pub max_total_attempts: Option<u32>,
+    pub base_delay_ms: Option<u64>,
+    pub max_delay_ms: Option<u64>,
+    #[serde(default = "default_client_rebuild_after_failures")]
+    pub client_rebuild_after_failures: Option<u32>,
+    #[serde(default)]
+    pub fallback: FallbackProfileConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct FallbackProfileConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub routes: Vec<FallbackRouteProfileConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FallbackRouteProfileConfig {
+    pub provider: String,
+    pub base_url: Option<String>,
+    pub model: String,
+    pub api_key_env: String,
+    pub timeout_secs: Option<u64>,
+    pub stream_idle_timeout_secs: Option<u64>,
+}
+
+fn default_client_rebuild_after_failures() -> Option<u32> {
+    Some(2)
 }
