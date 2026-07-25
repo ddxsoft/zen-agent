@@ -189,7 +189,9 @@ fn task_event_json_summary(event: &client::TaskEventSnapshot) -> String {
 }
 
 pub fn format_operator_error(message: &str) -> String {
-    let category = if message.contains("unknown_or_invisible_tool")
+    let category = if message.contains("prompt.turn_busy") {
+        "turn"
+    } else if message.contains("unknown_or_invisible_tool")
         || message.contains("not a visible tool")
     {
         "tool"
@@ -211,7 +213,13 @@ pub fn format_operator_error(message: &str) -> String {
     } else {
         "unknown"
     };
-    format!("category: {category}\nerror: {message}\n")
+    if category == "turn" {
+        format!(
+            "category: {category}\nerror: {message}\nhint: zen interrupt-session <session_id>\n"
+        )
+    } else {
+        format!("category: {category}\nerror: {message}\n")
+    }
 }
 
 pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> String {

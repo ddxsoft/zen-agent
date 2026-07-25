@@ -2770,6 +2770,16 @@ fn cli_formats_control_plane_errors_with_operator_category() {
 }
 
 #[test]
+fn format_operator_error_maps_turn_busy() {
+    let rendered = zen_agent_cli::format_operator_error(
+        "RPC failed (Internal error): prompt.turn_busy",
+    );
+    assert!(rendered.contains("category: turn"), "{rendered}");
+    assert!(rendered.contains("prompt.turn_busy"), "{rendered}");
+    assert!(rendered.contains("zen interrupt-session"), "{rendered}");
+}
+
+#[test]
 fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
     let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
         latest_context_pressure_state: Some("WARN".to_owned()),
