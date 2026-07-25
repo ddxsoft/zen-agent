@@ -7,7 +7,7 @@ use rustyline::DefaultEditor;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use zen_agent_client::chat_session::{
     format_skill_status, parse_skill_directive, ActiveSkillSet, ChatEventLoopConfig, ChatEventMode,
-    ChatSessionDriver,
+    ChatSessionDriver, SkillDirectiveParseResult,
 };
 
 const STREAM_CATCH_UP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -852,11 +852,14 @@ where
         ChatSlashCommand::Skill(raw_directive) => {
             state.pending_skill_feedback = None;
             let message = match parse_skill_directive(&raw_directive) {
-                Some(directive) => {
+                SkillDirectiveParseResult::Directive(directive) => {
                     let outcome = state.active_skills.apply_directive(directive);
                     outcome.message
                 }
-                None => format_skill_status(state.active_skills.as_slice()),
+                SkillDirectiveParseResult::InvalidUsage(message) => message,
+                SkillDirectiveParseResult::NotADirective => {
+                    format_skill_status(state.active_skills.as_slice())
+                }
             };
             stderr.write_all(format!("{message}\n").as_bytes()).await?;
             stderr.flush().await?;

@@ -413,14 +413,22 @@ impl DashboardTabPanel for ChatTab {
             }
             InteractiveKeyAction::SubmitComposer => match state.composer.take_submit_text() {
                 Some(prompt_text) => {
-                    if let Some(directive) = crate::client::parse_skill_directive(&prompt_text) {
-                        let message = {
-                            let outcome = state.active_skills.apply_directive(directive);
-                            state.skill_status_line = outcome.message.clone();
-                            outcome.message
-                        };
-                        self.refresh_skill_warning();
-                        return TabAction::Status(message);
+                    match crate::client::parse_skill_directive(&prompt_text) {
+                        crate::client::SkillDirectiveParseResult::Directive(directive) => {
+                            let message = {
+                                let outcome = state.active_skills.apply_directive(directive);
+                                state.skill_status_line = outcome.message.clone();
+                                outcome.message
+                            };
+                            self.refresh_skill_warning();
+                            return TabAction::Status(message);
+                        }
+                        crate::client::SkillDirectiveParseResult::InvalidUsage(message) => {
+                            state.skill_status_line = message.clone();
+                            self.refresh_skill_warning();
+                            return TabAction::Status(message);
+                        }
+                        crate::client::SkillDirectiveParseResult::NotADirective => {}
                     }
                     self.recent_prompt_preview = bounded_prompt_preview(&prompt_text);
                     state.begin_user_submit();

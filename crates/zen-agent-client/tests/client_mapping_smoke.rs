@@ -64,7 +64,7 @@ fn session_module_reexports_session_rpc_functions() {
 
 #[test]
 fn chat_session_module_reexports_driver_and_skill_helpers() {
-    let _: fn(&str) -> Option<zen_agent_client::SkillDirective> =
+    let _: fn(&str) -> zen_agent_client::SkillDirectiveParseResult =
         zen_agent_client::parse_skill_directive;
     let driver = zen_agent_client::ChatSessionDriver::new("http://127.0.0.1:50051", "session-1");
     assert_eq!(driver.session_id(), "session-1");

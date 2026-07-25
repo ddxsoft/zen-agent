@@ -36,6 +36,7 @@ pub use chat_session::{
     format_skill_status, parse_skill_directive, ActiveSkillSet, ChatEventLoopBatch,
     ChatEventLoopConfig, ChatEventLoopNotice, ChatEventMode, ChatEventWatcher, ChatSessionDriver,
     ChatSubmitPromptCommand, SkillDirective, SkillDirectiveAction, SkillDirectiveOutcome,
+    SkillDirectiveParseResult,
 };
 pub use compatibility::*;
 pub use config::{
