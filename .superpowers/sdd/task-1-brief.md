@@ -1,114 +1,71 @@
-### Task 1: RPC Connect Helper And Shared Utils
+### Task 1: Classify `prompt.turn_busy` as `category: turn`
 
 **Files:**
-- Create: `crates/zen-agent-client/src/connect.rs`
-- Create: `crates/zen-agent-client/src/util.rs`
-- Modify: `crates/zen-agent-client/src/error.rs`
-- Modify: `crates/zen-agent-client/src/lib.rs`
-- Test: `crates/zen-agent-client/tests/client_connect_smoke.rs`
+- Modify: `bins/zen-agent-cli/src/lib.rs` (`format_operator_error`)
+- Test: `bins/zen-agent-cli/tests/cli_smoke.rs` (near existing `format_operator_error` tests ~2757)
 
 **Interfaces:**
-- Consumes: M1 `validate_endpoint`, `ClientError`, `ZenAgentClient::connect`.
-- Produces:
-  - `pub async fn connect_channel(endpoint: &str) -> Result<tonic::transport::Channel, ClientError>`
-  - `pub fn map_status(status: tonic::Status) -> ClientError`
-  - `pub fn non_empty(value: String) -> Option<String>`（及 `non_zero`, `non_zero_i64`，从 CLI `client.rs:7592-7614` 迁入）
+- Consumes: `format_operator_error(message: &str) -> String`
+- Produces: when message contains `prompt.turn_busy`, output starts with `category: turn` and includes hint text `zen interrupt-session`
 
-- [ ] **Step 1: 写失败 connect helper 测试**
+- [ ] **Step 1: Write the failing test**
 
-Create `crates/zen-agent-client/tests/client_connect_smoke.rs`:
+In `cli_smoke.rs`, add:
 
 ```rust
 #[test]
-fn map_status_produces_rpc_failed() {
-    let status = tonic::Status::invalid_argument("bad input");
-    let err = zen_agent_client::connect::map_status(status);
-    assert!(matches!(
-        err,
-        zen_agent_client::ClientError::RpcFailed { .. }
-    ));
-}
-
-#[tokio::test]
-async fn connect_channel_rejects_empty_endpoint() {
-    let err = zen_agent_client::connect::connect_channel("").await.unwrap_err();
-    assert!(matches!(
-        err,
-        zen_agent_client::ClientError::InvalidEndpoint { .. }
-    ));
+fn format_operator_error_maps_turn_busy() {
+    let rendered = zen_agent_cli::format_operator_error(
+        "RPC failed (Internal error): prompt.turn_busy",
+    );
+    assert!(rendered.contains("category: turn"), "{rendered}");
+    assert!(rendered.contains("prompt.turn_busy"), "{rendered}");
+    assert!(rendered.contains("zen interrupt-session"), "{rendered}");
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
-
-Run:
+- [ ] **Step 2: Run test to verify it fails**
 
 ```powershell
-cargo test -p zen-agent-client --test client_connect_smoke -- --list
-cargo test -p zen-agent-client --test client_connect_smoke -q
+Remove-Item Env:\CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+$env:CARGO_TARGET_DIR = 'E:\taiyi-soft\zen-agent\target'
+cargo test -p zen-agent-cli --test cli_smoke format_operator_error_maps_turn_busy -q
 ```
 
-Expected: FAIL（模块不存在）。
+Expected: FAIL (category still `unknown` or `runtime`; no interrupt hint).
 
-- [ ] **Step 3: 实现 connect.rs 与 util.rs**
+- [ ] **Step 3: Minimal implementation**
 
-Create `crates/zen-agent-client/src/connect.rs`:
+In `format_operator_error`, **before** the `approval` / generic branches, add:
 
 ```rust
-use crate::error::{validate_endpoint, ClientError};
-use tonic::transport::Channel;
+} else if message.contains("prompt.turn_busy") {
+    "turn"
+```
 
-pub async fn connect_channel(endpoint: &str) -> Result<Channel, ClientError> {
-    validate_endpoint(endpoint)?;
-    let endpoint_owned = endpoint.to_owned();
-    tonic::transport::Endpoint::from_shared(endpoint_owned.clone())
-        .map_err(|err| ClientError::InvalidEndpoint {
-            endpoint: endpoint_owned.clone(),
-            reason: err.to_string(),
-        })?
-        .connect()
-        .await
-        .map_err(|_| ClientError::Unreachable {
-            endpoint: endpoint_owned,
-        })
-}
+Then append the hint into the returned string when category is `turn`, e.g.:
 
-pub fn map_status(status: tonic::Status) -> ClientError {
-    ClientError::RpcFailed {
-        code: status.code().to_string(),
-        message: status.message().to_owned(),
-    }
+```rust
+if category == "turn" {
+    format!(
+        "category: {category}\nerror: {message}\nhint: zen interrupt-session <session_id>\n"
+    )
+} else {
+    format!("category: {category}\nerror: {message}\n")
 }
 ```
 
-Create `crates/zen-agent-client/src/util.rs`（从 CLI `client.rs:7592-7614` 复制三个 fn，签名不变）。
+Keep other categories unchanged. Order matters: check `prompt.turn_busy` before `message.contains("approval")` is irrelevant; check before `"task" || "session"` so busy is not swallowed as `runtime` only if those substrings appear—prefer an early dedicated `prompt.turn_busy` arm at the top of the if-chain.
 
-Modify `crates/zen-agent-client/src/lib.rs`:
+- [ ] **Step 4: Run test to verify it passes**
 
-```rust
-pub mod connect;
-pub mod util;
-
-pub use connect::{connect_channel, map_status};
-pub use util::{non_empty, non_zero, non_zero_i64};
-```
-
-- [ ] **Step 4: 运行测试 + check**
-
-Run:
-
-```powershell
-cargo test -p zen-agent-client --test client_connect_smoke -q
-cargo check -p zen-agent-client --all-targets
-```
-
-Expected: PASS。
+Same cargo command as Step 2. Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```powershell
-git add crates/zen-agent-client
-git commit -m "feat(client): add connect_channel helper and shared util"
+git add bins/zen-agent-cli/src/lib.rs bins/zen-agent-cli/tests/cli_smoke.rs
+git commit -m "fix(cli): classify prompt.turn_busy as category turn"
 ```
 
 ---
