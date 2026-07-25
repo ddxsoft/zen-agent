@@ -440,6 +440,15 @@ impl TurnCancellationRegistry {
             .active_by_session
             .remove(&context.entry.key.session_id);
     }
+
+    /// Drop any in-memory active turn for `session_id` so a later `register` can proceed.
+    /// Used by operator `InterruptSession` when a turn lock was left behind.
+    pub(crate) fn clear_session(&self, session_id: &str) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(key) = state.active_by_session.remove(session_id) {
+            state.active_by_turn.remove(&key);
+        }
+    }
     pub(crate) fn complete_cancel(
         &self,
         context: &TurnExecutionContext,
@@ -533,6 +542,17 @@ mod tests {
         assert_eq!(first.turn_id(), turn_id(1));
         let error = registry.register(key(2), task_id(2)).unwrap_err();
         assert_eq!(error.to_string(), "prompt.turn_busy");
+    }
+
+    #[test]
+    fn clear_session_allows_register_after_turn_busy() {
+        let registry = TurnCancellationRegistry::new(2);
+        let _first = registry.register(key(1), task_id(1)).unwrap();
+        let error = registry.register(key(2), task_id(2)).unwrap_err();
+        assert_eq!(error.to_string(), "prompt.turn_busy");
+        registry.clear_session(&session_id(1));
+        let second = registry.register(key(3), task_id(3)).unwrap();
+        assert_eq!(second.turn_id(), turn_id(3));
     }
 
     #[tokio::test]
