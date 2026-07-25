@@ -25,7 +25,6 @@ use crate::{
             },
             model_loop_control::{
                 ModelLoopControlRuntimePort, ModelLoopControlService, ModelLoopExhaustedInput,
-                MAX_MODEL_TOOL_TURNS,
             },
             model_tool_call::{
                 LegacyModelToolCallsOutcome, ModelToolCallOutcomeService, ModelToolCallRuntimePort,
@@ -45,6 +44,7 @@ pub(crate) struct ModelTurnLoopInput {
     pub prompt_mode: PromptExecutionMode,
     pub initial_completion: Option<ModelTurnLoopInitialCompletion>,
     pub approval_source: zen_agent_domain::ApprovalSource,
+    pub max_model_tool_turns: usize,
 }
 
 #[allow(dead_code)]
@@ -91,10 +91,12 @@ impl ModelTurnLoopService {
             prompt_mode,
             mut initial_completion,
             approval_source,
+            max_model_tool_turns,
         } = input;
         let mut unknown_or_invisible_reject_count = 0u32;
+        let max_model_tool_turns = max_model_tool_turns.max(1);
 
-        for turn_index in 0..MAX_MODEL_TOOL_TURNS {
+        for turn_index in 0..max_model_tool_turns {
             turn_context.checkpoint()?;
             if turn_index > 0 {
                 let applied_reduction =
@@ -234,6 +236,7 @@ impl ModelTurnLoopService {
             ModelLoopExhaustedInput {
                 turn_context,
                 executing_task,
+                max_model_tool_turns,
             },
             task_events,
         )

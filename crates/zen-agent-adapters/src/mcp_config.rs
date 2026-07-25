@@ -33,6 +33,7 @@ pub struct McpServerConfig {
     pub allowed_tool_names: Vec<String>,
     pub allowed_resource_uri_prefixes: Vec<String>,
     pub read_only: bool,
+    pub operator_attest_read_only: bool,
     pub oauth_registration: Option<McpOAuthRegistrationConfig>,
 }
 
@@ -99,6 +100,7 @@ struct RawMcpServerConfig {
     allowed_tool_names: Option<Vec<String>>,
     allowed_resource_uri_prefixes: Option<Vec<String>>,
     read_only: Option<bool>,
+    operator_attest_read_only: Option<bool>,
     oauth: Option<RawMcpOAuthRegistrationConfig>,
 }
 
@@ -175,6 +177,16 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
     let transport = McpTransport::parse(&raw.transport)?;
     if raw.read_only != Some(true) {
         return Err(anyhow!("mcp read_only must be true"));
+    }
+    let operator_attest_read_only = raw.operator_attest_read_only.unwrap_or(false);
+    let allowed_tool_names = raw.allowed_tool_names.unwrap_or_default();
+    if operator_attest_read_only
+        && (allowed_tool_names.is_empty()
+            || allowed_tool_names.iter().all(|name| name.trim().is_empty()))
+    {
+        return Err(anyhow!(
+            "mcp operator_attest_read_only requires non-empty allowed_tool_names"
+        ));
     }
     let timeout_secs = raw.timeout_secs.unwrap_or(8);
     if timeout_secs == 0 || timeout_secs > 60 {
@@ -288,9 +300,10 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         allow_localhost: raw.allow_localhost.unwrap_or(false),
         startup_policy: raw.startup_policy.unwrap_or_else(|| "manual".to_owned()),
         allowed_tool_name_prefixes: raw.allowed_tool_name_prefixes.unwrap_or_default(),
-        allowed_tool_names: raw.allowed_tool_names.unwrap_or_default(),
+        allowed_tool_names,
         allowed_resource_uri_prefixes: raw.allowed_resource_uri_prefixes.unwrap_or_default(),
         read_only: raw.read_only.unwrap_or(false),
+        operator_attest_read_only,
         oauth_registration,
     })
 }
@@ -435,6 +448,8 @@ fn classify_config_error(message: &str) -> &'static str {
         "mcp.transport.endpoint.invalid"
     } else if message.contains("credential refs") {
         "mcp.transport.credential_ref_missing"
+    } else if message.contains("operator_attest_read_only requires") {
+        "mcp.config.attest_requires_allowlist"
     } else if message.contains("read_only") {
         "mcp.config.read_only_required"
     } else if message.contains("runtime") {

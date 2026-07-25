@@ -623,6 +623,8 @@ fn mcp_server(
         config_digest: format!("sha256:{server_id}"),
         startup_policy: "manual".to_owned(),
         read_only: true,
+        operator_attest_read_only: false,
+        read_only_source: "none".to_owned(),
         credential_refs: vec!["tenant_access_token=hidden".to_owned()],
         trust_state: "trusted".to_owned(),
         allowed_tool_name_prefixes: vec![format!("mcp.{server_id}.")],

@@ -353,6 +353,61 @@ async fn mcp_stdio_real_session_lists_reads_and_invokes() -> Result<()> {
 }
 
 #[tokio::test]
+async fn mcp_stdio_resources_method_not_found_returns_empty_catalog() -> Result<()> {
+    let client = McpStdioClient::new(vec![McpStdioServerConfig {
+        server_id: "no_resources".to_owned(),
+        command: env!("CARGO_BIN_EXE_mcp_stdio_fixture").to_owned(),
+        args: vec!["--no-resources".to_owned()],
+        working_dir: None,
+        timeout_secs: 5,
+        runtime_kind: None,
+        script_entrypoint: None,
+        runtime_resolution: None,
+        env_keys: Vec::new(),
+    }]);
+    assert_eq!(
+        client
+            .initialize(McpInitializeRequest {
+                server_id: "no_resources".to_owned()
+            })
+            .await?
+            .state,
+        "ready"
+    );
+    assert_eq!(
+        client
+            .list_tools(McpListToolsRequest {
+                server_id: "no_resources".to_owned()
+            })
+            .await?[0]
+            .name,
+        "search_docs"
+    );
+    assert!(client
+        .list_resources(McpListResourcesRequest {
+            server_id: "no_resources".to_owned()
+        })
+        .await?
+        .is_empty());
+    assert_eq!(
+        client.connection_status("no_resources").await?.state,
+        "ready"
+    );
+    assert!(client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "no_resources".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: "{}".to_owned(),
+            max_result_bytes: 1024
+        })
+        .await?
+        .output_json
+        .contains("fixture result"));
+    client.close("no_resources").await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn mcp_stdio_missing_declared_env_is_redacted_and_degraded() -> Result<()> {
     let client = McpStdioClient::new(vec![McpStdioServerConfig {
         server_id: "missing_env".to_owned(),

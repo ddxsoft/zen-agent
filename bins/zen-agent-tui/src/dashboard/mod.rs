@@ -2269,6 +2269,7 @@ pub async fn run_dashboard(
         }
     }
 
+    let session_id = resolve_dashboard_session_id(endpoint.clone(), session_id).await;
     let mut state = DashboardState::new(endpoint, initial_tab, session_id.clone())
         .with_chat_event_mode(chat_event_mode);
     let mut panels = DashboardPanels::operator_m5(session_id.clone(), skill_names);
@@ -2406,5 +2407,18 @@ pub fn resolve_launch_mode(
     match view {
         Some(view) => LaunchMode::Legacy(view),
         None => LaunchMode::Dashboard(tab.map(Into::into).unwrap_or(DashboardTab::Status)),
+    }
+}
+
+async fn resolve_dashboard_session_id(
+    endpoint: String,
+    explicit_session_id: Option<String>,
+) -> Option<String> {
+    if let Some(session_id) = explicit_session_id.filter(|value| !value.trim().is_empty()) {
+        return Some(session_id);
+    }
+    match crate::client::list_sessions(endpoint, 1, None).await {
+        Ok(listed) => listed.items.into_iter().next().map(|item| item.session_id),
+        Err(_) => None,
     }
 }

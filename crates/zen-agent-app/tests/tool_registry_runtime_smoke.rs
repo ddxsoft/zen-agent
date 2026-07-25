@@ -12,6 +12,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::McpToolDescriptor;
 use zen_agent_ports::ToolSpecQuery;
+use zen_agent_adapters::McpStdioClient;
 
 #[tokio::test]
 async fn mcp_registry_discover_creates_only_verified_candidate() -> Result<()> {
@@ -870,6 +871,90 @@ async fn mcp_snapshot_projects_exact_allowlisted_current_tools() -> Result<()> {
 }
 
 #[tokio::test]
+async fn mcp_operator_attest_makes_missing_readonly_hint_model_visible() -> Result<()> {
+    let client = McpStdioClient::fake_for_test(
+        "tavily",
+        vec![McpToolDescriptor {
+            name: "tavily_search".to_owned(),
+            description: "Search".to_owned(),
+            input_schema_json: r#"{"type":"object"}"#.to_owned(),
+            read_only: false,
+        }],
+        Vec::new(),
+    );
+    let catalog = zen_agent_app::McpOperatorConfigCatalogInput {
+        configs: vec![zen_agent_app::McpOperatorConfigInput {
+            server_id: "tavily".to_owned(),
+            display_name: "Tavily".to_owned(),
+            enabled: true,
+            transport: "stdio".to_owned(),
+            command: Some("npx.cmd".to_owned()),
+            runtime_kind: None,
+            script_entrypoint: None,
+            runtime_resolution: None,
+            endpoint_url: None,
+            args: Vec::new(),
+            working_dir: None,
+            env_keys: Vec::new(),
+            credential_ref: None,
+            header_ref_names: Vec::new(),
+            credential_env_keys: Vec::new(),
+            timeout_secs: 10,
+            connect_timeout_secs: 10,
+            request_timeout_secs: 10,
+            max_response_bytes: 65536,
+            allow_localhost: false,
+            startup_policy: "manual".to_owned(),
+            allowed_tool_name_prefixes: Vec::new(),
+            allowed_tool_names: vec!["tavily_search".to_owned()],
+            allowed_resource_uri_prefixes: Vec::new(),
+            read_only: true,
+            operator_attest_read_only: true,
+            trust_state: Some("trusted".to_owned()),
+            oauth_registration: None,
+        }],
+        errors: Vec::new(),
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(std::env::temp_dir().join(format!(
+            "zen-agent-mcp-attest-{}",
+            uuid::Uuid::new_v4()
+        )))
+        .build_mcp_operator_with_config(
+            std::sync::Arc::new(client),
+            catalog,
+            vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000841",
+                "mcp.tavily",
+            )?],
+        )
+        .await?;
+
+    service
+        .diagnostics()
+        .check_mcp_server_for_operator("tavily")
+        .await?;
+
+    let visible = service.list_visible_tools_for_model().await?;
+    let tool = visible
+        .iter()
+        .find(|tool| tool.name == "mcp.tavily.tavily_search")
+        .expect("attested mcp tool should be model-visible");
+    assert_eq!(tool.permission_level, ToolPermissionLevel::Read);
+
+    let inspected = service
+        .extensions()
+        .inspect_mcp_server_for_operator("tavily".to_owned())
+        .await?;
+    assert!(inspected.operator_attest_read_only);
+    assert_eq!(
+        inspected.read_only_source.as_deref(),
+        Some("operator_attested")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn mcp_catalog_projects_mutation_tools_as_hidden_until_granted() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(std::env::temp_dir().join(format!(
@@ -1086,6 +1171,7 @@ fn mutation_mcp_operator_catalog(
             allowed_tool_names: vec!["apply_patch".to_owned()],
             allowed_resource_uri_prefixes: Vec::new(),
             read_only: false,
+            operator_attest_read_only: false,
             trust_state: Some("trusted".to_owned()),
             oauth_registration: None,
         }],
@@ -1123,6 +1209,7 @@ fn sse_read_only_mcp_operator_catalog(
             allowed_tool_names: vec!["search_docs_0".to_owned(), "write_docs".to_owned()],
             allowed_resource_uri_prefixes: Vec::new(),
             read_only: true,
+            operator_attest_read_only: false,
             trust_state: Some("trusted".to_owned()),
             oauth_registration: None,
         }],

@@ -138,16 +138,37 @@ pub(crate) fn build_session_snapshot(
     latest_approval: Option<&ApprovalRequestRecord>,
     latest_background_job: Option<&BackgroundJobRecord>,
 ) -> SessionRuntimeSnapshot {
+    build_session_snapshot_from_summary(
+        session,
+        &zen_agent_ports::SessionRuntimeEventSummary {
+            event_count: events.len(),
+            last_sequence_no: events.last().map(|event| event.sequence_no),
+            last_event_kind: events
+                .last()
+                .map(|event| event.event_kind.as_str().to_owned()),
+            last_recorded_at: events.last().map(|event| event.recorded_at),
+        },
+        latest_task,
+        latest_approval,
+        latest_background_job,
+    )
+}
+
+pub(crate) fn build_session_snapshot_from_summary(
+    session: &SessionRecord,
+    summary: &zen_agent_ports::SessionRuntimeEventSummary,
+    latest_task: Option<&TaskRecord>,
+    latest_approval: Option<&ApprovalRequestRecord>,
+    latest_background_job: Option<&BackgroundJobRecord>,
+) -> SessionRuntimeSnapshot {
     SessionRuntimeSnapshot {
         session_id: session.session_id.0.to_string(),
         lifecycle_state: session.lifecycle_state.as_str().to_owned(),
         workspace_id: session.workspace_id.clone(),
         authorization_root: session.authorization_root.clone(),
         working_directory: session.working_directory.clone(),
-        runtime_event_count: events.len(),
-        last_event_type: events
-            .last()
-            .map(|event| event.event_kind.as_str().to_owned()),
+        runtime_event_count: summary.event_count,
+        last_event_type: summary.last_event_kind.clone(),
         latest_task_id: latest_task.map(|task| task.task_id.0.to_string()),
         latest_task_lifecycle_state: latest_task
             .map(|task| task.lifecycle_state.as_str().to_owned()),

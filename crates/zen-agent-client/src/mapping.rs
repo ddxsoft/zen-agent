@@ -1205,6 +1205,8 @@ pub(crate) fn map_mcp_server_operator_snapshot(
         config_digest: snapshot.config_digest,
         startup_policy: snapshot.startup_policy,
         read_only: snapshot.read_only,
+        operator_attest_read_only: snapshot.operator_attest_read_only,
+        read_only_source: snapshot.read_only_source,
         credential_refs: snapshot.credential_refs,
         trust_state: snapshot.trust_state,
         allowed_tool_name_prefixes: snapshot.allowed_tool_name_prefixes,

@@ -1303,6 +1303,23 @@ impl ExtensionService {
             .as_ref()
             .and_then(|authorization| authorization.next_action.clone())
             .unwrap_or_else(|| mcp_operator_next_action(config, enabled, &reason_code));
+        let catalog = self
+            .current_mcp_catalog_snapshot_for_operator(&config.server_id)
+            .await
+            .ok()
+            .flatten();
+        let read_only_source = catalog
+            .as_ref()
+            .map(|snapshot| {
+                crate::mcp::catalog_projection::read_only_source_label(config, &snapshot.tools)
+            })
+            .unwrap_or_else(|| {
+                if config.operator_attest_read_only {
+                    "operator_attested".to_owned()
+                } else {
+                    "none".to_owned()
+                }
+            });
         Ok(McpServerOperatorSnapshot {
             server_id: config.server_id.clone(),
             display_name: config.display_name.clone(),
@@ -1319,6 +1336,8 @@ impl ExtensionService {
             config_digest: digest_mcp_config(config),
             startup_policy: config.startup_policy.clone(),
             read_only: config.read_only,
+            operator_attest_read_only: config.operator_attest_read_only,
+            read_only_source: Some(read_only_source),
             credential_refs: if config.transport == "stdio" {
                 config.env_keys.clone()
             } else {
@@ -1444,6 +1463,7 @@ impl ExtensionService {
             allowed_tool_names: config.allowed_tool_names.clone(),
             allowed_resource_uri_prefixes: config.allowed_resource_uri_prefixes.clone(),
             read_only: config.read_only,
+            operator_attest_read_only: config.operator_attest_read_only,
             trust_state: None,
             oauth_registration,
         };
@@ -2930,6 +2950,7 @@ fn mcp_operator_config_from_registry_draft(
         allowed_tool_names,
         allowed_resource_uri_prefixes: vec![],
         read_only: true,
+        operator_attest_read_only: false,
         trust_state: None,
         oauth_registration: None,
     })

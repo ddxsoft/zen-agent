@@ -240,6 +240,7 @@ mod tests {
             allowed_tool_names: vec!["search_docs".to_owned()],
             allowed_resource_uri_prefixes: vec![],
             read_only: true,
+            operator_attest_read_only: false,
             trust_state: None,
             oauth_registration: None,
         };
@@ -298,6 +299,7 @@ mod tests {
             allowed_tool_names: vec!["search_docs".to_owned()],
             allowed_resource_uri_prefixes: vec![],
             read_only: true,
+            operator_attest_read_only: false,
             trust_state: None,
             oauth_registration: None,
         };

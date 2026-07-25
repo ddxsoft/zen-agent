@@ -130,6 +130,7 @@ fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
         channel_delivery_ticker: None,
         channel_streaming: None,
         memory_deposition: None,
+        max_model_tool_turns: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
             base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
@@ -162,6 +163,7 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
         channel_delivery_ticker: None,
         channel_streaming: None,
         memory_deposition: None,
+        max_model_tool_turns: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
             base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
@@ -232,6 +234,7 @@ fn service_profile_round_trips_model_level_capability_reasons() -> Result<()> {
         channel_delivery_ticker: None,
         channel_streaming: None,
         memory_deposition: None,
+        max_model_tool_turns: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
             base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
@@ -320,6 +323,7 @@ fn service_profile_round_trips_unified_scheduler_block() -> Result<()> {
         channel_delivery_ticker: None,
         channel_streaming: None,
         memory_deposition: None,
+        max_model_tool_turns: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "stub".to_owned(),
             base_url: None,

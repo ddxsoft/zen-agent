@@ -341,6 +341,10 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
                 prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
                 initial_completion: None,
                 approval_source: replay.approval_source,
+                max_model_tool_turns: self
+                    .options()
+                    .max_model_tool_turns
+                    .unwrap_or(crate::app::services::model_loop_control::MAX_MODEL_TOOL_TURNS),
             },
             task_events,
         )

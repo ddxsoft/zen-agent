@@ -190,7 +190,7 @@ pub use remote_registry::{
     RemoteRegistryRefreshOutcome, RemoteRegistryRefreshRequest, RemoteRegistryRefreshStatus,
     RemoteRegistryReviewQuery, RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery,
 };
-pub use runtime_event_store::RuntimeEventStorePort;
+pub use runtime_event_store::{RuntimeEventStorePort, SessionRuntimeEventSummary};
 pub use runtime_resolver::{
     RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeCacheCleanupApplyRequest,
     RuntimeCacheLifecycleInspectRequest, RuntimeCacheLifecycleListRequest,

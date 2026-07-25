@@ -2892,6 +2892,7 @@ fn pilot_config(server_id: &str, tool_name: &str) -> McpOperatorConfigInput {
         allowed_tool_names: vec![tool_name.to_owned()],
         allowed_resource_uri_prefixes: vec![],
         read_only: true,
+        operator_attest_read_only: false,
         trust_state: None,
         oauth_registration: None,
     }
@@ -2924,6 +2925,7 @@ fn oauth_http_operator_config(server_id: &str, client_id: &str) -> McpOperatorCo
         allowed_tool_names: vec!["search_docs_0".to_owned()],
         allowed_resource_uri_prefixes: vec!["https://mcp.example.test/resources/".to_owned()],
         read_only: true,
+        operator_attest_read_only: false,
         trust_state: None,
         oauth_registration: Some(zen_agent_app::McpOperatorOAuthRegistrationSummary {
             issuer: "https://issuer.example".to_owned(),
@@ -2963,6 +2965,7 @@ fn sse_operator_config(server_id: &str, allowed_tool_names: Vec<String>) -> McpO
         allowed_tool_names,
         allowed_resource_uri_prefixes: vec!["https://mcp.example.test/resources/".to_owned()],
         read_only: true,
+        operator_attest_read_only: false,
         trust_state: None,
         oauth_registration: None,
     }

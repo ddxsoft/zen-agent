@@ -90,6 +90,12 @@ impl McpStdioSession {
         if response.get("id") != Some(&serde_json::json!(id)) {
             return Err(anyhow!("mcp.operator.transport.protocol_invalid"));
         }
+        if let Some(error) = response.get("error") {
+            if error.get("code").and_then(|value| value.as_i64()) == Some(-32601) {
+                return Err(anyhow!("mcp.operator.transport.method_not_found"));
+            }
+            return Err(anyhow!("mcp.operator.transport.protocol_invalid"));
+        }
         response
             .get("result")
             .cloned()

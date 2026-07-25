@@ -893,6 +893,80 @@ fn tui_chat_snapshot_does_not_drop_locally_observed_assistant_output() {
 }
 
 #[test]
+fn tui_chat_snapshot_replaces_transcript_when_switching_sessions() {
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+    state.transcript_lines = vec![
+        "user: marker-from-session-1".to_owned(),
+        "assistant: stay only on session-1".to_owned(),
+    ];
+    state.assistant_stream_text = "stale stream from session-1".to_owned();
+
+    let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: session_snapshot("session-2", "IDLE", "AssistantTurnCompleted"),
+        transcript: transcript_snapshot(
+            "session-2",
+            vec![
+                ("user", "marker-from-session-2"),
+                ("assistant", "fresh reply for session-2"),
+            ],
+        ),
+        latest_task: Some(task_snapshot("task-2", "COMPLETED")),
+        latest_approval: None,
+        budget_usage: budget_snapshot("session-2"),
+        runtime_events: vec![],
+        latest_context_pressure_state: None,
+        latest_context_used_units: None,
+        latest_context_max_units: None,
+        memory_recall_state: None,
+        memory_recall_count: None,
+        latest_memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
+        memory_write_state: None,
+        recovery_projection_state: None,
+        latest_compression_summary: None,
+        latest_provider_error_category: None,
+        latest_provider_error_message: None,
+        latest_provider_error_provider: None,
+        latest_provider_error_model: None,
+        latest_provider_error_note: None,
+        active_provider: None,
+        active_model: None,
+        active_streaming_state: None,
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: None,
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: None,
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
+        latest_failure_chain: None,
+        latest_stuck_reason: None,
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
+        profile_context_state: None,
+        profile_context_count: None,
+    };
+
+    state.apply_chat_snapshot(&snapshot);
+
+    assert_eq!(state.session_id, "session-2");
+    assert_eq!(
+        state.transcript_lines,
+        vec![
+            "user: marker-from-session-2".to_owned(),
+            "assistant: fresh reply for session-2".to_owned(),
+        ]
+    );
+    assert!(state.assistant_stream_text.is_empty());
+    assert!(!state
+        .transcript_lines
+        .iter()
+        .any(|line| line.contains("marker-from-session-1")));
+}
+
+#[test]
 fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
     let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
         latest_tool_name: "native.fs.write".to_owned(),

@@ -615,3 +615,55 @@ read_only = true
     assert_eq!(report.disabled_count, 1);
     Ok(())
 }
+
+#[test]
+fn mcp_config_accepts_operator_attest_read_only_with_allowlist() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("tavily.toml"),
+        r#"
+server_id = "tavily"
+enabled = true
+transport = "stdio"
+command = "npx.cmd"
+args = ["-y", "tavily-mcp@latest"]
+read_only = true
+operator_attest_read_only = true
+allowed_tool_names = ["tavily_search"]
+"#,
+    )?;
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.configs.len(), 1);
+    assert_eq!(report.configs[0].operator_attest_read_only, true);
+    Ok(())
+}
+
+#[test]
+fn mcp_config_rejects_operator_attest_without_allowlist() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("bad.toml"),
+        r#"
+server_id = "bad"
+enabled = true
+transport = "stdio"
+command = "npx.cmd"
+read_only = true
+operator_attest_read_only = true
+allowed_tool_names = []
+"#,
+    )?;
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+    assert!(report.configs.is_empty());
+    assert_eq!(report.errors.len(), 1);
+    assert_eq!(
+        report.errors[0].reason_code,
+        "mcp.config.attest_requires_allowlist"
+    );
+    Ok(())
+}

@@ -37,6 +37,7 @@ pub struct ResolvedServiceConfig {
     pub channel_delivery_worker_holder_id: String,
     pub channel_streaming: ResolvedChannelStreamingConfig,
     pub memory_deposition_policy: MemoryDepositionPolicy,
+    pub max_model_tool_turns: usize,
     pub chat_model: ResolvedChatModelConfig,
 }
 
@@ -493,6 +494,19 @@ pub fn default_channel_stream_edit_failure_threshold() -> u32 {
     2
 }
 
+/// Default Chat model↔tool loop bound when `service.json` omits `max_model_tool_turns`.
+pub fn default_max_model_tool_turns() -> usize {
+    8
+}
+
+fn resolve_max_model_tool_turns(configured: Option<usize>) -> Result<usize> {
+    let value = configured.unwrap_or_else(default_max_model_tool_turns);
+    if !(1..=64).contains(&value) {
+        return Err(anyhow!("max_model_tool_turns must be in 1..=64"));
+    }
+    Ok(value)
+}
+
 pub fn resolve_service_config(
     explicit_bind_address: Option<SocketAddr>,
     explicit_database_url: Option<String>,
@@ -596,6 +610,11 @@ pub fn resolve_service_config(
             .as_ref()
             .and_then(|config| config.memory_deposition.as_ref()),
     )?;
+    let max_model_tool_turns = resolve_max_model_tool_turns(
+        profile
+            .as_ref()
+            .and_then(|config| config.max_model_tool_turns),
+    )?;
 
     Ok(ResolvedServiceConfig {
         bind_address,
@@ -614,6 +633,7 @@ pub fn resolve_service_config(
         channel_delivery_worker_holder_id,
         channel_streaming,
         memory_deposition_policy,
+        max_model_tool_turns,
         chat_model,
     })
 }

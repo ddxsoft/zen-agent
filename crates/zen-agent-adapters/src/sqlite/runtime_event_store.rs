@@ -52,6 +52,44 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
         rows.into_iter().map(map_event_row).collect()
     }
 
+    async fn summarize_session_events(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<zen_agent_ports::SessionRuntimeEventSummary> {
+        let row = sqlx::query(
+            r#"
+            SELECT
+                (SELECT COUNT(*) FROM runtime_events WHERE session_id = ?1) AS event_count,
+                sequence_no,
+                event_kind,
+                recorded_at
+            FROM runtime_events
+            WHERE session_id = ?1
+            ORDER BY sequence_no DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(session_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some(row) = row else {
+            return Ok(zen_agent_ports::SessionRuntimeEventSummary {
+                event_count: 0,
+                last_sequence_no: None,
+                last_event_kind: None,
+                last_recorded_at: None,
+            });
+        };
+
+        Ok(zen_agent_ports::SessionRuntimeEventSummary {
+            event_count: row.get::<i64, _>("event_count") as usize,
+            last_sequence_no: Some(row.get("sequence_no")),
+            last_event_kind: Some(row.get::<String, _>("event_kind")),
+            last_recorded_at: Some(parse_timestamp(row.get::<&str, _>("recorded_at"))?),
+        })
+    }
+
     async fn list_session_events_after(
         &self,
         session_id: &SessionId,
@@ -82,6 +120,34 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
         .fetch_all(&self.pool)
         .await?;
 
+        rows.into_iter().map(map_event_row).collect()
+    }
+
+    async fn list_session_events_by_kinds(
+        &self,
+        session_id: &SessionId,
+        event_kinds: &[&str],
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        if event_kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = (1..=event_kinds.len())
+            .map(|index| format!("?{}", index + 1))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            r#"
+            SELECT event_id, session_id, sequence_no, event_kind, payload_json, recorded_at
+            FROM runtime_events
+            WHERE session_id = ?1 AND event_kind IN ({placeholders})
+            ORDER BY sequence_no ASC
+            "#
+        );
+        let mut query = sqlx::query(&sql).bind(session_id.0.to_string());
+        for kind in event_kinds {
+            query = query.bind(*kind);
+        }
+        let rows = query.fetch_all(&self.pool).await?;
         rows.into_iter().map(map_event_row).collect()
     }
 }

@@ -3300,6 +3300,8 @@ pub fn format_mcp_server_inspect(server: &client::McpServerOperatorSnapshot) -> 
             "  state: {state}\n",
             "  reason: {reason}\n",
             "  trust: {trust}\n",
+            "  operator_attest_read_only: {operator_attest_read_only}\n",
+            "  read_only_source: {read_only_source}\n",
             "  runtime: {runtime}\n",
             "  credential refs: {credential_refs}\n",
             "  latest check: {latest_check}\n",
@@ -3316,6 +3318,8 @@ pub fn format_mcp_server_inspect(server: &client::McpServerOperatorSnapshot) -> 
         state = server.runtime_state,
         reason = empty_as_none(&server.reason_code),
         trust = empty_as_none(&server.trust_state),
+        operator_attest_read_only = server.operator_attest_read_only,
+        read_only_source = empty_as_none(&server.read_only_source),
         runtime = format_runtime_evidence_fields(
             &server.runtime_kind,
             &server.runtime_source,

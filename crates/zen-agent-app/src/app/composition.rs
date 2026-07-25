@@ -222,6 +222,7 @@ pub(crate) struct RuntimeOptions {
         Option<crate::app::services::memory::HybridRecallTriageEvidenceInput>,
     pub channel_streaming: crate::channel::workflow::stream::ChannelStreamSupervisorConfig,
     pub channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
+    pub max_model_tool_turns: Option<usize>,
 }
 impl std::fmt::Debug for RuntimeOptions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

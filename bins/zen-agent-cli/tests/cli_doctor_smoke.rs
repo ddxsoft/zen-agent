@@ -203,6 +203,8 @@ fn mcp_server(server_id: &str, runtime_state: &str) -> McpServerOperatorSnapshot
         config_digest: "sha256:fixture".to_owned(),
         startup_policy: "on_demand".to_owned(),
         read_only: true,
+        operator_attest_read_only: false,
+        read_only_source: "none".to_owned(),
         credential_refs: Vec::new(),
         trust_state: "trusted".to_owned(),
         allowed_tool_name_prefixes: Vec::new(),

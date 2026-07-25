@@ -2,11 +2,12 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use zen_agent_domain::{TaskEventRecord, TaskRecord};
 
-pub(crate) const MAX_MODEL_TOOL_TURNS: usize = 4;
+pub(crate) const MAX_MODEL_TOOL_TURNS: usize = 8;
 
 pub(crate) struct ModelLoopExhaustedInput {
     pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub executing_task: TaskRecord,
+    pub max_model_tool_turns: usize,
 }
 
 #[async_trait]
@@ -41,6 +42,7 @@ impl ModelLoopControlService {
         let ModelLoopExhaustedInput {
             turn_context,
             executing_task,
+            max_model_tool_turns,
         } = input;
         if !turn_context
             .try_claim_terminal(crate::session::cancellation::TurnTerminalOutcome::Failed)
@@ -55,7 +57,9 @@ impl ModelLoopControlService {
             turn_context.quarantine();
             return Err(error);
         }
-        Err(ModelLoopControlOrchestrator::exhausted_error())
+        Err(ModelLoopControlOrchestrator::exhausted_error(
+            max_model_tool_turns,
+        ))
     }
 
     pub(crate) async fn fail_model_loop_task<R>(
@@ -85,7 +89,12 @@ impl ModelLoopControlOrchestrator {
         "model tool loop exhausted"
     }
 
-    pub(crate) fn exhausted_error() -> anyhow::Error {
-        anyhow!("model tool loop exhausted after {MAX_MODEL_TOOL_TURNS} iterations")
+    pub(crate) fn exhausted_error(max_model_tool_turns: usize) -> anyhow::Error {
+        let max_model_tool_turns = if max_model_tool_turns == 0 {
+            MAX_MODEL_TOOL_TURNS
+        } else {
+            max_model_tool_turns
+        };
+        anyhow!("model tool loop exhausted after {max_model_tool_turns} iterations")
     }
 }

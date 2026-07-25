@@ -4205,7 +4205,7 @@ fn model_turn_loop_state_machine_is_owned_by_service() {
         .nth(1)
         .expect("model turn loop service body");
     for required in [
-        "for turn_index in 0..MAX_MODEL_TOOL_TURNS",
+        "for turn_index in 0..max_model_tool_turns",
         "ModelLoopContextService::emit_repeated_model_loop_context_signal",
         "ModelTurnLoopInitialCompletion::Completion",
         "ModelTurnLoopInitialCompletion::ModelCall",

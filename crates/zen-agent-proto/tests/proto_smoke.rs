@@ -651,6 +651,8 @@ fn proto_exposes_mcp_operator_workflow_contract() {
         config_digest: "sha256:docs".to_owned(),
         startup_policy: "manual".to_owned(),
         read_only: true,
+        operator_attest_read_only: false,
+        read_only_source: "none".to_owned(),
         credential_refs: vec!["DOCS_TOKEN".to_owned()],
         trust_state: "trusted".to_owned(),
         allowed_tool_name_prefixes: vec!["mcp.docs.".to_owned()],

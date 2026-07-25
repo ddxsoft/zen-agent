@@ -31,11 +31,15 @@ pub(crate) fn project_snapshot_tools_for_config(
         .filter(|tool| {
             allowed.contains(tool.name.as_str()) && (tool.read_only || allow_mutation_projection)
         })
-        .map(|tool| McpToolDescriptor {
-            name: tool.name.clone(),
-            description: tool.description.clone(),
-            input_schema_json: tool.input_schema_json.clone(),
-            read_only: tool.read_only,
+        .map(|tool| {
+            let effective_read_only =
+                tool.read_only || (config.operator_attest_read_only && config.read_only);
+            McpToolDescriptor {
+                name: tool.name.clone(),
+                description: tool.description.clone(),
+                input_schema_json: tool.input_schema_json.clone(),
+                read_only: effective_read_only,
+            }
         })
         .collect::<Vec<_>>();
     if tools.is_empty() {
@@ -53,6 +57,35 @@ pub(crate) fn project_snapshot_tools_for_config(
         resources: Vec::new(),
     })?;
     Ok(catalog.source.tools)
+}
+
+pub(crate) fn read_only_source_label(
+    config: &McpOperatorConfigInput,
+    snapshot_tools: &[zen_agent_domain::McpCatalogSanitizedToolDescriptor],
+) -> String {
+    let allowed = config
+        .allowed_tool_names
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    let relevant = snapshot_tools
+        .iter()
+        .filter(|tool| allowed.contains(tool.name.as_str()))
+        .collect::<Vec<_>>();
+    if relevant.is_empty() {
+        return "none".to_owned();
+    }
+    let remote_hint_count = relevant.iter().filter(|tool| tool.read_only).count();
+    let missing_hint_count = relevant.len() - remote_hint_count;
+    if missing_hint_count == 0 {
+        "remote_hint".to_owned()
+    } else if remote_hint_count == 0 && config.operator_attest_read_only {
+        "operator_attested".to_owned()
+    } else if config.operator_attest_read_only {
+        "mixed".to_owned()
+    } else {
+        "none".to_owned()
+    }
 }
 
 pub(crate) fn resolve_snapshot_projection_conflicts(
@@ -93,6 +126,99 @@ pub(crate) fn resolve_snapshot_projection_conflicts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zen_agent_domain::{ToolAvailability, ToolPermissionLevel, ToolScope};
+
+    fn base_config(server_id: &str) -> McpOperatorConfigInput {
+        McpOperatorConfigInput {
+            server_id: server_id.to_owned(),
+            display_name: server_id.to_owned(),
+            enabled: true,
+            transport: "stdio".to_owned(),
+            command: None,
+            runtime_kind: None,
+            script_entrypoint: None,
+            runtime_resolution: None,
+            endpoint_url: None,
+            args: vec![],
+            working_dir: None,
+            env_keys: vec![],
+            credential_ref: None,
+            header_ref_names: vec![],
+            credential_env_keys: vec![],
+            timeout_secs: 1,
+            connect_timeout_secs: 1,
+            request_timeout_secs: 1,
+            max_response_bytes: 1024,
+            allow_localhost: false,
+            startup_policy: "manual".to_owned(),
+            allowed_tool_name_prefixes: vec![],
+            allowed_tool_names: vec!["tavily_search".to_owned()],
+            allowed_resource_uri_prefixes: vec![],
+            read_only: true,
+            operator_attest_read_only: false,
+            trust_state: None,
+            oauth_registration: None,
+        }
+    }
+
+    fn sanitized_tool(name: &str, read_only: bool) -> zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+        zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+            name: name.to_owned(),
+            description: "tool".to_owned(),
+            input_schema_json: r#"{"type":"object"}"#.to_owned(),
+            read_only,
+        }
+    }
+
+    #[test]
+    fn attest_projects_allowlisted_tool_missing_remote_hint_as_read_only() {
+        let mut config = base_config("tavily");
+        config.operator_attest_read_only = true;
+        let tools = project_snapshot_tools_for_config(
+            &config,
+            &[sanitized_tool("tavily_search", false)],
+            Some("trusted"),
+        )
+        .expect("project");
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name == "mcp.tavily.tavily_search")
+            .expect("projected");
+        assert_eq!(tool.permission_level, ToolPermissionLevel::Read);
+        assert_eq!(tool.scope, ToolScope::ModelVisible);
+        assert_eq!(tool.availability, ToolAvailability::Available);
+    }
+
+    #[test]
+    fn without_attest_missing_remote_hint_stays_internal_disabled() {
+        let config = base_config("tavily");
+        let tools = project_snapshot_tools_for_config(
+            &config,
+            &[sanitized_tool("tavily_search", false)],
+            Some("trusted"),
+        )
+        .expect("project");
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name == "mcp.tavily.tavily_search")
+            .expect("registered");
+        assert_eq!(tool.scope, ToolScope::InternalOnly);
+        assert_eq!(tool.availability, ToolAvailability::Disabled);
+    }
+
+    #[test]
+    fn read_only_source_label_reports_operator_attested_when_hints_missing() {
+        let mut config = base_config("tavily");
+        config.operator_attest_read_only = true;
+        assert_eq!(
+            read_only_source_label(&config, &[sanitized_tool("tavily_search", false)]),
+            "operator_attested"
+        );
+        assert_eq!(
+            read_only_source_label(&config, &[sanitized_tool("tavily_search", true)]),
+            "remote_hint"
+        );
+    }
 
     #[test]
     fn exact_allowlist_required_for_projection() -> Result<()> {
@@ -122,6 +248,7 @@ mod tests {
             allowed_tool_names: vec!["search_docs".to_owned()],
             allowed_resource_uri_prefixes: vec![],
             read_only: true,
+            operator_attest_read_only: false,
             trust_state: None,
             oauth_registration: None,
         };

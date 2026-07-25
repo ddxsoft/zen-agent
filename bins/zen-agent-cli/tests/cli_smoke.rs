@@ -628,6 +628,8 @@ fn cli_formats_mcp_operator_list_and_inspect() {
         config_digest: "sha256:tavily".to_owned(),
         startup_policy: "manual".to_owned(),
         read_only: true,
+        operator_attest_read_only: false,
+        read_only_source: "none".to_owned(),
         credential_refs: vec!["TAVILY_API_KEY".to_owned()],
         trust_state: "trusted".to_owned(),
         allowed_tool_name_prefixes: vec!["mcp.tavily.".to_owned()],

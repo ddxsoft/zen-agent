@@ -42,7 +42,7 @@ use crate::{
                 ModelCompletionRetryRuntimePort,
             },
             model_loop_context::ModelLoopContextRuntimePort,
-            model_loop_control::ModelLoopControlRuntimePort,
+            model_loop_control::{ModelLoopControlRuntimePort, MAX_MODEL_TOOL_TURNS},
             model_turn_loop::{
                 ModelTurnLoopInitialCompletion, ModelTurnLoopInput, ModelTurnLoopRuntimePort,
                 ModelTurnLoopService,
@@ -1295,6 +1295,10 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                     tool_name_projection: input.tool_name_projection,
                 }),
                 approval_source: input.approval_source,
+                max_model_tool_turns: self
+                    .options()
+                    .max_model_tool_turns
+                    .unwrap_or(MAX_MODEL_TOOL_TURNS),
             },
             &mut task_events,
         )

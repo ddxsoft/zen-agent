@@ -60,6 +60,13 @@ impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
         ))
     }
 
+    async fn summarize_session_events(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<zen_agent_ports::SessionRuntimeEventSummary> {
+        self.inner.summarize_session_events(session_id).await
+    }
+
     async fn list_session_events_after(
         &self,
         session_id: &SessionId,
@@ -78,6 +85,16 @@ impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
     ) -> Result<Vec<RuntimeEventRecord>> {
         self.inner
             .list_session_events_after_bounded(session_id, after_sequence_no, limit)
+            .await
+    }
+
+    async fn list_session_events_by_kinds(
+        &self,
+        session_id: &SessionId,
+        event_kinds: &[&str],
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        self.inner
+            .list_session_events_by_kinds(session_id, event_kinds)
             .await
     }
 }

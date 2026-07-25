@@ -238,6 +238,10 @@ async fn switch_session_reloads_transcript() -> anyhow::Result<()> {
         !rendered.contains(&format!("session={}", first.session_id)),
         "chat header should not keep first session after switch"
     );
+    assert!(
+        !rendered.contains("marker-from-first-session"),
+        "switching sessions must not keep prior session transcript lines: {rendered}"
+    );
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

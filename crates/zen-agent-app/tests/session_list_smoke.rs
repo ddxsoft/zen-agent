@@ -1,4 +1,9 @@
 use anyhow::Result;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_domain::{RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId};
+use zen_agent_ports::RuntimeEventStorePort;
 
 #[tokio::test]
 async fn app_session_list_returns_recent_service_owned_items() -> Result<()> {
@@ -22,6 +27,42 @@ async fn app_session_list_returns_recent_service_owned_items() -> Result<()> {
     );
     assert!(!listed.items[0].last_activity_at.is_empty());
     assert_eq!(listed.items[0].title_summary, "SessionStarted");
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_session_list_summarizes_dense_runtime_history() -> Result<()> {
+    let database_url = temp_sqlite_database_url("app-session-list-dense");
+    let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_database_url(&database_url)
+        .build()
+        .await?;
+    let started = app.session().start_session().await?;
+    let session_id = SessionId(Uuid::parse_str(&started.session_id)?);
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    for sequence_no in 2..=2_500 {
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no,
+                event_kind: RuntimeEventKind::AssistantDelta,
+                payload_json: r#"{"delta_text":"x"}"#.to_owned(),
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+    }
+
+    let listed = app.session().list_sessions(10, None).await?;
+
+    assert_eq!(listed.items.len(), 1);
+    assert_eq!(listed.items[0].session_id, started.session_id);
+    assert_eq!(listed.items[0].runtime_event_count, 2_500);
+    assert_eq!(
+        listed.items[0].last_event_type.as_deref(),
+        Some("AssistantDelta")
+    );
+    assert_eq!(listed.items[0].title_summary, "AssistantDelta");
     Ok(())
 }
 

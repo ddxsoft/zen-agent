@@ -666,6 +666,7 @@ impl ControlPlaneGrpc {
                     allowed_tool_names: mcp.allowed_tool_names.clone(),
                     allowed_resource_uri_prefixes: mcp.allowed_resource_uri_prefixes.clone(),
                     read_only: mcp.read_only,
+                    operator_attest_read_only: mcp.operator_attest_read_only,
                     trust_state: None,
                     oauth_registration: mcp.oauth_registration.as_ref().map(|oauth| {
                         McpOperatorOAuthRegistrationSummary {
@@ -771,6 +772,7 @@ impl ControlPlaneGrpc {
             .with_database_url(&config.database_url)
             .with_workspace_root(config.workspace_root.clone())
             .with_memory_deposition_policy(config.memory_deposition_policy.clone())
+            .with_max_model_tool_turns(config.max_model_tool_turns)
             .with_credential_pool(credential_pool)
             .with_mcp_client(mcp_client)
             .with_mcp_operator_store(Arc::new(provider_profiles.clone()))
@@ -10135,6 +10137,8 @@ fn map_mcp_server_operator_snapshot(
         config_digest: snapshot.config_digest,
         startup_policy: snapshot.startup_policy,
         read_only: snapshot.read_only,
+        operator_attest_read_only: snapshot.operator_attest_read_only,
+        read_only_source: snapshot.read_only_source.unwrap_or_default(),
         credential_refs: snapshot.credential_refs,
         trust_state: snapshot.trust_state.unwrap_or_default(),
         allowed_tool_name_prefixes: snapshot.allowed_tool_name_prefixes,

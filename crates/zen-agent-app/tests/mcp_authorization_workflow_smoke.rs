@@ -1522,6 +1522,7 @@ fn non_oauth_operator_config() -> McpOperatorConfigInput {
         allowed_tool_names: vec![],
         allowed_resource_uri_prefixes: vec!["https://mcp.example.test/resources/".to_owned()],
         read_only: true,
+        operator_attest_read_only: false,
         trust_state: None,
         oauth_registration: None,
     }

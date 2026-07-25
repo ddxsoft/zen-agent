@@ -38,6 +38,7 @@ pub struct McpOperatorConfigInput {
     pub allowed_tool_names: Vec<String>,
     pub allowed_resource_uri_prefixes: Vec<String>,
     pub read_only: bool,
+    pub operator_attest_read_only: bool,
     pub trust_state: Option<String>,
     pub oauth_registration: Option<McpOperatorOAuthRegistrationSummary>,
 }
@@ -77,6 +78,8 @@ pub(crate) fn snapshot_for_invalid_mcp_config(
         config_digest: digest_invalid_mcp_config(error),
         startup_policy: "never".to_owned(),
         read_only: true,
+        operator_attest_read_only: false,
+        read_only_source: Some("none".to_owned()),
         credential_refs: vec![],
         trust_state: None,
         allowed_tool_name_prefixes: vec![],
@@ -118,6 +121,7 @@ pub(crate) fn digest_mcp_config(config: &McpOperatorConfigInput) -> String {
         "allowed_tool_names": config.allowed_tool_names,
         "allowed_resource_uri_prefixes": config.allowed_resource_uri_prefixes,
         "read_only": config.read_only,
+        "operator_attest_read_only": config.operator_attest_read_only,
         "trust_state": config.trust_state,
         "oauth_registration": config.oauth_registration,
     });
@@ -287,4 +291,51 @@ pub(crate) fn error_message(error: Option<anyhow::Error>) -> String {
     error
         .map(|error| error.to_string())
         .unwrap_or_else(|| "ok".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_operator_config() -> McpOperatorConfigInput {
+        McpOperatorConfigInput {
+            server_id: "tavily".to_owned(),
+            display_name: "Tavily".to_owned(),
+            enabled: true,
+            transport: "stdio".to_owned(),
+            command: Some("npx.cmd".to_owned()),
+            runtime_kind: None,
+            script_entrypoint: None,
+            runtime_resolution: None,
+            endpoint_url: None,
+            args: vec![],
+            working_dir: None,
+            env_keys: vec![],
+            credential_ref: None,
+            header_ref_names: vec![],
+            credential_env_keys: vec![],
+            timeout_secs: 30,
+            connect_timeout_secs: 8,
+            request_timeout_secs: 30,
+            max_response_bytes: 1_048_576,
+            allow_localhost: false,
+            startup_policy: "manual".to_owned(),
+            allowed_tool_name_prefixes: vec![],
+            allowed_tool_names: vec!["tavily_search".to_owned()],
+            allowed_resource_uri_prefixes: vec![],
+            read_only: true,
+            operator_attest_read_only: false,
+            trust_state: None,
+            oauth_registration: None,
+        }
+    }
+
+    #[test]
+    fn digest_mcp_config_changes_when_operator_attest_toggles() {
+        let mut config = sample_operator_config();
+        let d1 = digest_mcp_config(&config);
+        config.operator_attest_read_only = true;
+        let d2 = digest_mcp_config(&config);
+        assert_ne!(d1, d2);
+    }
 }

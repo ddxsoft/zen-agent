@@ -90,6 +90,9 @@ pub struct ServiceProfileConfig {
     pub channel_streaming: Option<ChannelStreamingProfileConfig>,
     #[serde(default)]
     pub memory_deposition: Option<MemoryDepositionProfileConfig>,
+    /// Max model↔tool iterations per Chat turn. Omit to use the runtime default (8).
+    #[serde(default)]
+    pub max_model_tool_turns: Option<usize>,
     pub chat_model: ChatModelProfileConfig,
 }
 
@@ -322,6 +325,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             channel_delivery_ticker: None,
             channel_streaming: None,
             memory_deposition: None,
+            max_model_tool_turns: None,
             chat_model: ChatModelProfileConfig {
                 provider: DEFAULT_CHAT_MODEL_PROVIDER.to_owned(),
                 base_url: None,

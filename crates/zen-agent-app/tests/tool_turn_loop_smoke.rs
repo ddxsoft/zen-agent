@@ -1212,7 +1212,8 @@ async fn model_tool_loop_exhaustion_fails_task_after_max_turns() -> Result<()> {
         .await?;
 
     assert_eq!(task.lifecycle_state, "FAILED");
-    assert_eq!(tool_calls.len(), 4);
+    assert_eq!(tool_calls.len(), 8);
+    assert!(err.to_string().contains("after 8 iterations"));
     assert!(tool_calls
         .iter()
         .all(|call| call.lifecycle_state == "SUCCEEDED"));

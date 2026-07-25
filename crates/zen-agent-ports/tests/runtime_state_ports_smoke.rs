@@ -61,6 +61,21 @@ impl RuntimeEventStorePort for NoopStore {
         }])
     }
 
+    async fn summarize_session_events(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<zen_agent_ports::SessionRuntimeEventSummary> {
+        let events = self.list_session_events(session_id).await?;
+        Ok(zen_agent_ports::SessionRuntimeEventSummary {
+            event_count: events.len(),
+            last_sequence_no: events.last().map(|event| event.sequence_no),
+            last_event_kind: events
+                .last()
+                .map(|event| event.event_kind.as_str().to_owned()),
+            last_recorded_at: events.last().map(|event| event.recorded_at),
+        })
+    }
+
     async fn list_session_events_after(
         &self,
         session_id: &SessionId,
@@ -92,6 +107,19 @@ impl RuntimeEventStorePort for NoopStore {
             .await?;
         events.truncate(limit);
         Ok(events)
+    }
+
+    async fn list_session_events_by_kinds(
+        &self,
+        session_id: &SessionId,
+        event_kinds: &[&str],
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        Ok(self
+            .list_session_events(session_id)
+            .await?
+            .into_iter()
+            .filter(|event| event_kinds.iter().any(|kind| *kind == event.event_kind.as_str()))
+            .collect())
     }
 }
 

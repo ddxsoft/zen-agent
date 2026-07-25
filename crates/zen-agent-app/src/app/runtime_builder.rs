@@ -72,6 +72,7 @@ pub struct RuntimeDependencyConfig {
     context_reduction_policy: Option<ContextReductionPolicy>,
     channel_streaming: Option<crate::channel::workflow::stream::ChannelStreamSupervisorConfig>,
     channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
+    max_model_tool_turns: Option<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -100,6 +101,11 @@ impl RuntimeBuilder {
 
     pub fn with_session_tool_budget(mut self, max_tool_units: u32) -> Self {
         self.config.session_tool_budget = Some(max_tool_units);
+        self
+    }
+
+    pub fn with_max_model_tool_turns(mut self, max_model_tool_turns: usize) -> Self {
+        self.config.max_model_tool_turns = Some(max_model_tool_turns);
         self
     }
 
@@ -453,6 +459,7 @@ impl RuntimeBuilder {
             context_reduction_policy: self.config.context_reduction_policy.unwrap_or_default(),
             channel_streaming: self.config.channel_streaming.unwrap_or_default(),
             channel_transport_registry: self.config.channel_transport_registry,
+            max_model_tool_turns: self.config.max_model_tool_turns,
             ..RuntimeOptions::default()
         }
     }

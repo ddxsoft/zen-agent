@@ -1438,6 +1438,7 @@ fn mcp_operator_fixture_catalog() -> crate::McpOperatorConfigCatalogInput {
             allowed_tool_names: vec!["search_docs".to_owned()],
             allowed_resource_uri_prefixes: vec!["mcp://docs/".to_owned()],
             read_only: true,
+            operator_attest_read_only: false,
             trust_state: Some("trusted".to_owned()),
             oauth_registration: None,
         }],

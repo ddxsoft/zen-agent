@@ -43,6 +43,7 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
             edit_failure_threshold: config::default_channel_stream_edit_failure_threshold(),
         },
         memory_deposition_policy: Default::default(),
+        max_model_tool_turns: config::default_max_model_tool_turns(),
         chat_model: ResolvedChatModelConfig::stub_default(),
     })
     .await
@@ -107,6 +108,7 @@ where
                 edit_failure_threshold: config::default_channel_stream_edit_failure_threshold(),
             },
             memory_deposition_policy: Default::default(),
+            max_model_tool_turns: config::default_max_model_tool_turns(),
             chat_model: ResolvedChatModelConfig::stub_default(),
         },
         shutdown,
@@ -168,6 +170,7 @@ where
                 edit_failure_threshold: config::default_channel_stream_edit_failure_threshold(),
             },
             memory_deposition_policy: Default::default(),
+            max_model_tool_turns: config::default_max_model_tool_turns(),
             chat_model: ResolvedChatModelConfig::stub_default(),
         },
         shutdown,

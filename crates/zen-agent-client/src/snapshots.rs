@@ -1016,6 +1016,8 @@ pub struct McpServerOperatorSnapshot {
     pub config_digest: String,
     pub startup_policy: String,
     pub read_only: bool,
+    pub operator_attest_read_only: bool,
+    pub read_only_source: String,
     pub credential_refs: Vec<String>,
     pub trust_state: String,
     pub allowed_tool_name_prefixes: Vec<String>,

@@ -123,6 +123,7 @@ pub async fn build_http_mcp_operator_service_for_test(
                     "https://mcp.example.test/resources/".to_owned()
                 ],
                 read_only: true,
+                operator_attest_read_only: false,
                 trust_state: None,
                 oauth_registration: None,
             }],
@@ -178,6 +179,7 @@ pub async fn build_sse_mcp_operator_service_for_test(
                     "https://mcp.example.test/resources/".to_owned()
                 ],
                 read_only: true,
+                operator_attest_read_only: false,
                 trust_state: None,
                 oauth_registration: None,
             }],
@@ -239,6 +241,7 @@ pub async fn build_runtime_mcp_operator_service_for_test(
                 allowed_tool_names: vec!["search_docs_0".to_owned()],
                 allowed_resource_uri_prefixes: vec!["mcp://runtime_docs/".to_owned()],
                 read_only: true,
+                operator_attest_read_only: false,
                 trust_state: None,
                 oauth_registration: None,
             }],

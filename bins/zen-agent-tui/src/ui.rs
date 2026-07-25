@@ -501,8 +501,17 @@ impl InteractiveChatState {
     }
 
     pub fn apply_chat_snapshot(&mut self, snapshot: &ChatWorkflowSnapshot) {
-        let existing_transcript_lines = self.transcript_lines.clone();
-        let existing_assistant_stream_text = self.assistant_stream_text.clone();
+        let same_session = self.session_id == snapshot.session.session_id;
+        let existing_transcript_lines = if same_session {
+            self.transcript_lines.clone()
+        } else {
+            Vec::new()
+        };
+        let existing_assistant_stream_text = if same_session {
+            self.assistant_stream_text.clone()
+        } else {
+            String::new()
+        };
         self.session_id = snapshot.session.session_id.clone();
         self.transcript_lines = snapshot
             .transcript

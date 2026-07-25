@@ -26,9 +26,9 @@ use crate::{
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput},
         snapshot::{
-            build_session_snapshot, RuntimeEventDeltaSnapshot, SessionListItemSnapshot,
-            SessionListSnapshot, SessionRuntimeSnapshot, SessionTranscriptItemSnapshot,
-            SessionTranscriptSnapshot,
+            build_session_snapshot, build_session_snapshot_from_summary, RuntimeEventDeltaSnapshot,
+            SessionListItemSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
+            SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
         },
         workflow::{replay::project_transcript, resume_interrupt::build_interrupt_snapshot},
     },
@@ -224,10 +224,10 @@ impl SessionService {
         let Some(session) = self.deps.sessions.get_session(&session_id).await? else {
             return Ok(None);
         };
-        let events = self
+        let summary = self
             .deps
             .runtime_events
-            .list_session_events(&session_id)
+            .summarize_session_events(&session_id)
             .await?;
         let latest_task = self
             .deps
@@ -244,9 +244,9 @@ impl SessionService {
             .background_jobs
             .get_latest_background_job_for_session(&session_id)
             .await?;
-        Ok(Some(build_session_snapshot(
+        Ok(Some(build_session_snapshot_from_summary(
             &session,
-            &events,
+            &summary,
             latest_task.as_ref(),
             latest_approval.as_ref(),
             latest_background_job.as_ref(),
@@ -335,7 +335,21 @@ impl SessionService {
         let events = self
             .deps
             .runtime_events
-            .list_session_events(&session_id)
+            .list_session_events_by_kinds(
+                &session_id,
+                &[
+                    "UserPromptSubmitted",
+                    "AssistantTurnCompleted",
+                    "AssistantTurnInterrupted",
+                    "ToolCallCompleted",
+                    "ToolCallFailed",
+                ],
+            )
+            .await?;
+        let summary = self
+            .deps
+            .runtime_events
+            .summarize_session_events(&session_id)
             .await?;
         let items = project_transcript(&events)?
             .into_iter()
@@ -354,10 +368,8 @@ impl SessionService {
         Ok(SessionTranscriptSnapshot {
             session_id: session.session_id.0.to_string(),
             items,
-            runtime_event_count: events.len(),
-            last_event_type: events
-                .last()
-                .map(|event| event.event_kind.as_str().to_owned()),
+            runtime_event_count: summary.event_count,
+            last_event_type: summary.last_event_kind,
         })
     }
 
@@ -380,24 +392,23 @@ impl SessionService {
             .await?;
         let mut items = Vec::with_capacity(sessions.len());
         for session in sessions {
-            let events = self
+            let summary = self
                 .deps
                 .runtime_events
-                .list_session_events(&session.session_id)
+                .summarize_session_events(&session.session_id)
                 .await?;
-            let latest_event = events.last();
-            let last_activity_at = latest_event
-                .map(|event| event.recorded_at)
+            let last_activity_at = summary
+                .last_recorded_at
                 .unwrap_or(session.updated_at)
                 .format(&time::format_description::well_known::Rfc3339)?;
-            let last_event_type = latest_event.map(|event| event.event_kind.as_str().to_owned());
+            let last_event_type = summary.last_event_kind.clone();
             items.push(SessionListItemSnapshot {
                 session_id: session.session_id.0.to_string(),
                 lifecycle_state: session.lifecycle_state.as_str().to_owned(),
                 workspace_id: session.workspace_id,
                 authorization_root: session.authorization_root,
                 working_directory: session.working_directory,
-                runtime_event_count: events.len(),
+                runtime_event_count: summary.event_count,
                 title_summary: last_event_type
                     .clone()
                     .unwrap_or_else(|| "new session".to_owned()),

@@ -1709,6 +1709,8 @@ message McpServerOperatorSnapshot {
   optional string authorization_reason_code = 26;
   optional string authorization_expiry = 27;
   optional string authorization_redaction_marker = 28;
+  bool operator_attest_read_only = 29;
+  string read_only_source = 30;
 }
 
 message ListMcpServersRequest {}

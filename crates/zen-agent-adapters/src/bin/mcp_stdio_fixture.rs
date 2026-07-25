@@ -4,6 +4,7 @@ fn main() {
     let invalid_response = std::env::args().any(|arg| arg == "--invalid-response");
     let delay = std::env::args().any(|arg| arg == "--delay");
     let require_token = std::env::args().any(|arg| arg == "--require-token");
+    let no_resources = std::env::args().any(|arg| arg == "--no-resources");
     if require_token && std::env::var("MCP_FIXTURE_TOKEN").as_deref() != Ok("fixture-secret") {
         return;
     }
@@ -31,6 +32,12 @@ fn main() {
             }
             "tools/list" if initialized => {
                 serde_json::json!({"tools":[{"name":"search_docs","description":"fixture","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]})
+            }
+            "resources/list" if initialized && no_resources => {
+                write_json(
+                    serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
+                );
+                continue;
             }
             "resources/list" if initialized => {
                 serde_json::json!({"resources":[{"uri":"fixture://readme","name":"Readme","mimeType":"text/plain"}]})

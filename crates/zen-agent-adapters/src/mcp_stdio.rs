@@ -314,6 +314,13 @@ impl McpClientPort for McpStdioClient {
         };
         match result {
             Ok(value) => crate::mcp_protocol::map_mcp_resources_list_result(value),
+            Err(error)
+                if error
+                    .to_string()
+                    .contains("mcp.operator.transport.method_not_found") =>
+            {
+                Ok(Vec::new())
+            }
             Err(error) => {
                 self.invalidate_session(request.server_id).await;
                 Err(error)

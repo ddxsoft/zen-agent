@@ -1626,6 +1626,7 @@ fn mutation_mcp_operator_catalog(
             allowed_tool_names: vec!["apply_patch".to_owned()],
             allowed_resource_uri_prefixes: Vec::new(),
             read_only: false,
+            operator_attest_read_only: false,
             trust_state: Some("trusted".to_owned()),
             oauth_registration: None,
         }],

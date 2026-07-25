@@ -1605,6 +1605,10 @@ pub struct McpServerOperatorSnapshot {
     pub config_digest: String,
     pub startup_policy: String,
     pub read_only: bool,
+    #[serde(default)]
+    pub operator_attest_read_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only_source: Option<String>,
     pub credential_refs: Vec<String>,
     pub trust_state: Option<String>,
     pub allowed_tool_name_prefixes: Vec<String>,

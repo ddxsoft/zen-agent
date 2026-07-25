@@ -10,6 +10,8 @@ Supported pilot identities are Tavily (`tavily-search`) and Brave (`brave_web_se
 
 Create one `.zen-agent/mcp/<server>.toml` configuration. Keep credentials as references only: use `[[credentials]]` for named credential sources, `env_keys`, `credential_ref`, `credential_env_keys`, and `[[header_bindings]]` for HTTP header injection. These fields may name a secret source but must never contain a secret value. Use an exact `allowed_tool_names` list and `read_only = true`. Prefix-only allowlists (`allowed_tool_name_prefixes`) are not model-visible authorization.
 
+Optional: set `operator_attest_read_only = true` when the remote server omits `annotations.readOnlyHint` but you explicitly attest allowlisted tools as read-only for model projection. This is a local admission control, not proof of remote side-effect freedom. Changing the flag invalidates the current catalog snapshot; run `zen mcp check <server-id>` again. Inspect shows `operator_attest_read_only` and `read_only_source` (`remote_hint` / `operator_attested` / `mixed` / `none`).
+
 For stdio, trust requires `transport=stdio`, MCP credential scope, read permission, `allow_local_process=true`, `secret_injection_mode=env_reference_only`, and redacted diagnostics. HTTP additionally requires `allow_network_egress=true`.
 
 Use the operator-provided next action, or upsert trust explicitly:
