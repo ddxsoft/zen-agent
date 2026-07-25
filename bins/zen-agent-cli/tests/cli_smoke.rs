@@ -2780,6 +2780,29 @@ fn format_operator_error_maps_turn_busy() {
 }
 
 #[test]
+fn format_approval_output_includes_next_pending_when_waiting() {
+    let snapshot = zen_agent_cli::client::ApprovalResponseSnapshot {
+        approval_request_id: "a1".into(),
+        approval_state: "APPROVED".into(),
+        task_id: "t1".into(),
+        task_lifecycle_state: "WAITING_APPROVAL".into(),
+        session_id: "s1".into(),
+        turn_id: "u1".into(),
+        tool_call_id: "c1".into(),
+        request_id: "r1".into(),
+    };
+    let out = zen_agent_cli::format_approval_command_output(
+        &snapshot,
+        Some(("a2", Some("where pandoc"))),
+    );
+    assert!(out.contains("approval_request_id: a1"), "{out}");
+    assert!(out.contains("task_id: t1"), "{out}");
+    assert!(out.contains("next_approval_request_id: a2"), "{out}");
+    assert!(out.contains("next_command: where pandoc"), "{out}");
+    assert!(out.contains("task_id is not an approval id"), "{out}");
+}
+
+#[test]
 fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
     let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
         latest_context_pressure_state: Some("WARN".to_owned()),
