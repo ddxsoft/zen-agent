@@ -948,22 +948,15 @@ where
         )
         .await?;
 
-    let next = load_pending_approval(&state.endpoint, &state.session_id)
-        .await?
-        .and_then(|(id, command)| {
-            if id == snapshot.approval_request_id {
-                None
-            } else {
-                Some((id, command))
-            }
-        });
-    let refresh = match next.as_ref() {
-        Some((id, command)) => refresh_approval_cursor(
-            &mut state.latest_approval_request_id,
-            Some((id.as_str(), command.as_deref())),
-        ),
-        None => refresh_approval_cursor(&mut state.latest_approval_request_id, None),
+    let pending = match load_pending_approval(&state.endpoint, &state.session_id).await {
+        Ok(pending) => Ok(pending),
+        Err(error) => Err(error.to_string()),
     };
+    let refresh = apply_approval_refresh_after_respond(
+        &mut state.latest_approval_request_id,
+        &snapshot.approval_request_id,
+        pending,
+    );
     if !refresh.is_empty() {
         stderr.write_all(refresh.as_bytes()).await?;
     }
@@ -987,6 +980,25 @@ pub fn refresh_approval_cursor(
         _ => {
             *latest = None;
             String::new()
+        }
+    }
+}
+
+/// After a successful approve/deny, refresh the local cursor from a pending-approval fetch.
+/// Fetch failures must not fail the slash command: clear the cursor and emit a warning.
+pub fn apply_approval_refresh_after_respond(
+    latest: &mut Option<String>,
+    approved_request_id: &str,
+    pending: Result<Option<(String, Option<String>)>, String>,
+) -> String {
+    match pending {
+        Ok(Some((id, command))) if id != approved_request_id => {
+            refresh_approval_cursor(latest, Some((id.as_str(), command.as_deref())))
+        }
+        Ok(_) => refresh_approval_cursor(latest, None),
+        Err(error) => {
+            *latest = None;
+            format!("warning: could not refresh next approval ({error})\n")
         }
     }
 }
@@ -1095,7 +1107,9 @@ fn json_field(payload_json: &str, field: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_oneshot_approval_hint, refresh_approval_cursor};
+    use super::{
+        apply_approval_refresh_after_respond, format_oneshot_approval_hint, refresh_approval_cursor,
+    };
 
     #[test]
     fn refresh_approval_cursor_keeps_next_pending() {
@@ -1123,5 +1137,32 @@ mod tests {
         let hint = format_oneshot_approval_hint("apr-1", "sess-1");
         assert!(hint.contains("zen approve apr-1"));
         assert!(hint.contains("zen chat --session-id sess-1"));
+    }
+
+    #[test]
+    fn post_approve_refresh_fetch_error_clears_cursor_with_warning() {
+        let mut latest = Some("approved-id".to_owned());
+        let message = apply_approval_refresh_after_respond(
+            &mut latest,
+            "approved-id",
+            Err("diagnostics unavailable".to_owned()),
+        );
+        assert!(latest.is_none());
+        assert!(message.contains("warning:"));
+        assert!(message.contains("diagnostics unavailable"));
+        assert!(!message.contains("next_approval_request_id"));
+    }
+
+    #[test]
+    fn post_approve_refresh_applies_next_pending() {
+        let mut latest = Some("approved-id".to_owned());
+        let message = apply_approval_refresh_after_respond(
+            &mut latest,
+            "approved-id",
+            Ok(Some(("next-id".to_owned(), Some("where pandoc".to_owned())))),
+        );
+        assert_eq!(latest.as_deref(), Some("next-id"));
+        assert!(message.contains("next_approval_request_id: next-id"));
+        assert!(message.contains("next_command: where pandoc"));
     }
 }

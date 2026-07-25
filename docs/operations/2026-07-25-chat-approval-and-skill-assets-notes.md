@@ -37,6 +37,8 @@ zen interrupt-session <session_id>
 
 Then resume or submit again as needed. Prefer interrupt over starting a duplicate session when the busy lock is stale after external approve / reconnect.
 
+**Follow-up (not in this slice):** approval-continuation / terminal turn paths should also clear `TurnCancellationRegistry.active_by_session` so operators are less likely to need an explicit interrupt after multi-step approve.
+
 ## Skill packages vs skill-assets
 
 Profile layout:
