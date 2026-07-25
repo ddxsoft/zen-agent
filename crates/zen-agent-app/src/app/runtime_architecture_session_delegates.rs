@@ -13,6 +13,7 @@ impl RuntimeArchitecture {
         &self,
         session_id: String,
     ) -> anyhow::Result<InterruptSessionResult> {
+        self.turn_cancellations.clear_session(&session_id);
         self.coordinator.interrupt_session(session_id).await
     }
 

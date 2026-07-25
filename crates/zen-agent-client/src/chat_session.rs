@@ -24,6 +24,16 @@ pub struct SkillDirective {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillDirectiveParseResult {
+    NotADirective,
+    Directive(SkillDirective),
+    InvalidUsage(String),
+}
+
+const SKILL_DIRECTIVE_USAGE: &str =
+    "usage: /skill <name> (or /skill -<name>); put the prompt on the next line";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillDirectiveOutcome {
     pub changed: bool,
     pub active_skills: Vec<String>,
@@ -177,30 +187,42 @@ impl ActiveSkillSet {
     }
 }
 
-pub fn parse_skill_directive(input: &str) -> Option<SkillDirective> {
+pub fn parse_skill_directive(input: &str) -> SkillDirectiveParseResult {
     let trimmed = input.trim();
     if trimmed == "/skill" {
-        return Some(SkillDirective {
+        return SkillDirectiveParseResult::Directive(SkillDirective {
             action: SkillDirectiveAction::List,
             name: None,
         });
     }
-    let rest = trimmed.strip_prefix("/skill ")?;
-    let name = normalize_skill_name(rest);
+    let Some(rest) = trimmed.strip_prefix("/skill ") else {
+        return SkillDirectiveParseResult::NotADirective;
+    };
+    let tokens: Vec<&str> = rest.split_whitespace().collect();
+    if tokens.is_empty() {
+        return SkillDirectiveParseResult::Directive(SkillDirective {
+            action: SkillDirectiveAction::List,
+            name: None,
+        });
+    }
+    if tokens.len() > 1 {
+        return SkillDirectiveParseResult::InvalidUsage(SKILL_DIRECTIVE_USAGE.to_owned());
+    }
+    let name = normalize_skill_name(tokens[0]);
     if name.is_empty() {
-        return Some(SkillDirective {
+        return SkillDirectiveParseResult::Directive(SkillDirective {
             action: SkillDirectiveAction::List,
             name: None,
         });
     }
     if let Some(remove) = name.strip_prefix('-') {
         let remove = normalize_skill_name(remove);
-        return Some(SkillDirective {
+        return SkillDirectiveParseResult::Directive(SkillDirective {
             action: SkillDirectiveAction::Remove,
             name: (!remove.is_empty()).then_some(remove),
         });
     }
-    Some(SkillDirective {
+    SkillDirectiveParseResult::Directive(SkillDirective {
         action: SkillDirectiveAction::Add,
         name: Some(name),
     })

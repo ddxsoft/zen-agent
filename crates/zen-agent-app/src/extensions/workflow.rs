@@ -313,10 +313,10 @@ pub(crate) fn build_skill_package_summary_snapshot(
     let readiness_state = readiness_state(&package);
     let linked_file_counts = linked_file_readiness_counts(&package);
     let reason_code = summary_reason_code(&package, &state, &readiness_state, linked_file_counts);
-    let attach_decision = if reason_code == SkillPackageReadinessReasonCode::Ready.as_str() {
-        "attachable".to_owned()
-    } else {
+    let attach_decision = if state.runtime_state == "disabled" || !package.is_attachable {
         "skipped".to_owned()
+    } else {
+        "attachable".to_owned()
     };
     let authoring_counts = authoring_counts(authoring_diagnostics.as_ref());
     SkillPackageSummarySnapshot {
@@ -361,10 +361,10 @@ pub(crate) fn build_skill_package_inspect_snapshot(
     let readiness_state = readiness_state(&package);
     let linked_file_counts = linked_file_readiness_counts(&package);
     let reason_code = summary_reason_code(&package, &state, &readiness_state, linked_file_counts);
-    let attach_decision = if reason_code == SkillPackageReadinessReasonCode::Ready.as_str() {
-        "attachable".to_owned()
-    } else {
+    let attach_decision = if state.runtime_state == "disabled" || !package.is_attachable {
         "skipped".to_owned()
+    } else {
+        "attachable".to_owned()
     };
     SkillPackageInspectSnapshot {
         name: package.metadata.name,

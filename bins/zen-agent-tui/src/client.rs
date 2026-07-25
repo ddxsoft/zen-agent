@@ -28,7 +28,7 @@ pub use zen_agent_client::{
     explain_skill_catalog, format_skill_status, list_skill_catalog, list_skill_packages,
     parse_skill_directive, preview_skill_daily_plan, ActiveSkillSet, ChatSessionDriver,
     ChatSubmitPromptCommand, PreviewSkillDailyPlanRequest, SkillDirective, SkillDirectiveAction,
-    SkillDirectiveOutcome,
+    SkillDirectiveOutcome, SkillDirectiveParseResult,
 };
 pub use zen_agent_client::{
     ChatEventLoopBatch, ChatEventLoopConfig, ChatEventLoopNotice, ChatEventMode,

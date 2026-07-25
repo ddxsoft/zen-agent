@@ -361,10 +361,17 @@ pub async fn run_interactive_chat_script_with_skills_for_test(
                 let Some(prompt_text) = state.composer.take_submit_text() else {
                     continue;
                 };
-                if let Some(directive) = client::parse_skill_directive(&prompt_text) {
-                    let outcome = state.active_skills.apply_directive(directive);
-                    state.skill_status_line = outcome.message;
-                    continue;
+                match client::parse_skill_directive(&prompt_text) {
+                    client::SkillDirectiveParseResult::Directive(directive) => {
+                        let outcome = state.active_skills.apply_directive(directive);
+                        state.skill_status_line = outcome.message;
+                        continue;
+                    }
+                    client::SkillDirectiveParseResult::InvalidUsage(message) => {
+                        state.skill_status_line = message;
+                        continue;
+                    }
+                    client::SkillDirectiveParseResult::NotADirective => {}
                 }
                 state.begin_user_submit();
                 client::ChatSessionDriver::new(endpoint.clone(), session_id.clone())
@@ -1052,13 +1059,22 @@ pub async fn run_interactive_chat_terminal(
                             }
                             InteractiveKeyAction::SubmitComposer => {
                                 if let Some(prompt_text) = state.composer.take_submit_text() {
-                                    if let Some(directive) =
-                                        client::parse_skill_directive(&prompt_text)
-                                    {
-                                        let outcome =
-                                            state.active_skills.apply_directive(directive);
-                                        state.skill_status_line = outcome.message;
-                                        continue;
+                                    match client::parse_skill_directive(&prompt_text) {
+                                        client::SkillDirectiveParseResult::Directive(
+                                            directive,
+                                        ) => {
+                                            let outcome =
+                                                state.active_skills.apply_directive(directive);
+                                            state.skill_status_line = outcome.message;
+                                            continue;
+                                        }
+                                        client::SkillDirectiveParseResult::InvalidUsage(
+                                            message,
+                                        ) => {
+                                            state.skill_status_line = message;
+                                            continue;
+                                        }
+                                        client::SkillDirectiveParseResult::NotADirective => {}
                                     }
                                     state.begin_user_submit();
                                     client::ChatSessionDriver::new(

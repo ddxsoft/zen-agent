@@ -419,6 +419,44 @@ Blocked.
 }
 
 #[tokio::test]
+async fn warn_script_package_summary_and_inspect_mark_attachable() -> Result<()> {
+    let fixture = SkillPackageFixture::new("warn-attachable")?;
+    fixture.write_skill(
+        "scripted",
+        r#"---
+name: skill.warn-attachable
+description: Script warning package should still attach.
+version: 1.0.0
+category: test
+---
+Script body.
+"#,
+    )?;
+    fixture.write_file("scripted/scripts/setup.ps1", "Write-Host setup")?;
+    let service = fixture.build_service().await?;
+
+    let listed = service.extensions().list_skill_packages().await?;
+    let summary = listed
+        .iter()
+        .find(|package| package.name == "skill.warn-attachable")
+        .expect("listed warn package");
+    assert_eq!(summary.scan_verdict, "Warn");
+    assert!(summary.is_attachable);
+    assert_eq!(summary.reason_code, "skill.package.script_warning");
+    assert_eq!(summary.attach_decision, "attachable");
+
+    let inspected = service
+        .extensions()
+        .inspect_skill_package("skill.warn-attachable".to_owned())
+        .await?;
+    assert_eq!(inspected.scan_verdict, "Warn");
+    assert!(inspected.is_attachable);
+    assert_eq!(inspected.reason_code, "skill.package.script_warning");
+    assert_eq!(inspected.attach_decision, "attachable");
+    Ok(())
+}
+
+#[tokio::test]
 async fn extensions_service_projects_skill_authoring_summary_counts() -> Result<()> {
     let fixture = SkillPackageFixture::new("authoring-summary")?;
     fixture.write_skill(

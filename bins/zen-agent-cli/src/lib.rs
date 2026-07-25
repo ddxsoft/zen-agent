@@ -189,7 +189,9 @@ fn task_event_json_summary(event: &client::TaskEventSnapshot) -> String {
 }
 
 pub fn format_operator_error(message: &str) -> String {
-    let category = if message.contains("unknown_or_invisible_tool")
+    let category = if message.contains("prompt.turn_busy") {
+        "turn"
+    } else if message.contains("unknown_or_invisible_tool")
         || message.contains("not a visible tool")
     {
         "tool"
@@ -211,7 +213,41 @@ pub fn format_operator_error(message: &str) -> String {
     } else {
         "unknown"
     };
-    format!("category: {category}\nerror: {message}\n")
+    if category == "turn" {
+        format!(
+            "category: {category}\nerror: {message}\nhint: zen interrupt-session <session_id>\n"
+        )
+    } else {
+        format!("category: {category}\nerror: {message}\n")
+    }
+}
+
+pub fn format_approval_command_output(
+    snapshot: &client::ApprovalResponseSnapshot,
+    next_pending: Option<(&str, Option<&str>)>,
+) -> String {
+    let mut out = format!(
+        concat!(
+            "approval_request_id: {approval_request_id}\n",
+            "approval_state: {approval_state}\n",
+            "task_id: {task_id}\n",
+            "task_state: {task_state}\n"
+        ),
+        approval_request_id = snapshot.approval_request_id,
+        approval_state = snapshot.approval_state,
+        task_id = snapshot.task_id,
+        task_state = snapshot.task_lifecycle_state,
+    );
+    if let Some((next_id, next_command)) = next_pending {
+        out.push_str(&format!("next_approval_request_id: {next_id}\n"));
+        if let Some(command) = next_command.filter(|value| !value.trim().is_empty()) {
+            out.push_str(&format!("next_command: {command}\n"));
+        }
+        out.push_str(
+            "hint: task_id is not an approval id; use next_approval_request_id with zen approve\n",
+        );
+    }
+    out
 }
 
 pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> String {
@@ -5503,24 +5539,43 @@ async fn run_approval_command(
     remember_for_profile: bool,
 ) -> Result<String> {
     let snapshot = client::respond_approval(
-        endpoint,
+        endpoint.clone(),
         approval_request_id,
         decision,
         note,
         remember_for_profile,
     )
     .await?;
-    Ok(format!(
-        concat!(
-            "approval_request_id: {approval_request_id}\n",
-            "approval_state: {approval_state}\n",
-            "task_id: {task_id}\n",
-            "task_state: {task_state}\n"
-        ),
-        approval_request_id = snapshot.approval_request_id,
-        approval_state = snapshot.approval_state,
-        task_id = snapshot.task_id,
-        task_state = snapshot.task_lifecycle_state,
+
+    let next_pending = if snapshot
+        .task_lifecycle_state
+        .eq_ignore_ascii_case("WAITING_APPROVAL")
+    {
+        match client::get_session_diagnostics(endpoint, snapshot.session_id.clone(), 0, 8).await {
+            Ok(diagnostics) => diagnostics.latest_approval.and_then(|approval| {
+                if approval.approval_state.eq_ignore_ascii_case("PENDING")
+                    && !approval.approval_request_id.trim().is_empty()
+                    && approval.approval_request_id != snapshot.approval_request_id
+                {
+                    Some((
+                        approval.approval_request_id,
+                        approval.command.filter(|value| !value.trim().is_empty()),
+                    ))
+                } else {
+                    None
+                }
+            }),
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+
+    Ok(format_approval_command_output(
+        &snapshot,
+        next_pending
+            .as_ref()
+            .map(|(id, command)| (id.as_str(), command.as_deref())),
     ))
 }
 

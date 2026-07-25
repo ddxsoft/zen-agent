@@ -1,6 +1,6 @@
 use zen_agent_client::chat_session::{
     format_skill_status, parse_skill_directive, ActiveSkillSet, ChatEventLoopConfig, ChatEventMode,
-    ChatSessionDriver, SkillDirective, SkillDirectiveAction,
+    ChatSessionDriver, SkillDirective, SkillDirectiveAction, SkillDirectiveParseResult,
 };
 
 #[tokio::test]
@@ -57,8 +57,10 @@ fn active_skill_set_trims_dedupes_and_preserves_order() {
 
 #[test]
 fn skill_directive_adds_and_removes_names() {
-    let add =
-        parse_skill_directive("/skill skill.safe-execution").expect("add directive should parse");
+    let add = match parse_skill_directive("/skill skill.safe-execution") {
+        SkillDirectiveParseResult::Directive(directive) => directive,
+        other => panic!("add directive should parse, got {other:?}"),
+    };
     assert_eq!(
         add,
         SkillDirective {
@@ -67,8 +69,10 @@ fn skill_directive_adds_and_removes_names() {
         }
     );
 
-    let remove = parse_skill_directive(" /skill -skill.safe-execution ")
-        .expect("remove directive should parse");
+    let remove = match parse_skill_directive(" /skill -skill.safe-execution ") {
+        SkillDirectiveParseResult::Directive(directive) => directive,
+        other => panic!("remove directive should parse, got {other:?}"),
+    };
     assert_eq!(remove.action, SkillDirectiveAction::Remove);
     assert_eq!(remove.name.as_deref(), Some("skill.safe-execution"));
 
@@ -84,7 +88,10 @@ fn skill_directive_adds_and_removes_names() {
 
 #[test]
 fn bare_skill_directive_lists_without_changing() {
-    let directive = parse_skill_directive("/skill").expect("bare directive should parse");
+    let directive = match parse_skill_directive("/skill") {
+        SkillDirectiveParseResult::Directive(directive) => directive,
+        other => panic!("bare directive should parse, got {other:?}"),
+    };
     assert_eq!(directive.action, SkillDirectiveAction::List);
     assert_eq!(directive.name, None);
 
@@ -99,7 +106,10 @@ fn bare_skill_directive_lists_without_changing() {
 
 #[test]
 fn skill_remove_with_empty_name_is_noop() {
-    let directive = parse_skill_directive("/skill -").expect("dash-only should parse");
+    let directive = match parse_skill_directive("/skill -") {
+        SkillDirectiveParseResult::Directive(directive) => directive,
+        other => panic!("dash-only should parse, got {other:?}"),
+    };
     assert_eq!(directive.action, SkillDirectiveAction::Remove);
     assert_eq!(directive.name, None);
 
@@ -111,8 +121,46 @@ fn skill_remove_with_empty_name_is_noop() {
 
 #[test]
 fn normal_prompt_is_not_skill_directive() {
-    assert!(parse_skill_directive("please use /skill in text").is_none());
-    assert!(parse_skill_directive("/skills skill.safe-execution").is_none());
+    assert_eq!(
+        parse_skill_directive("please use /skill in text"),
+        SkillDirectiveParseResult::NotADirective
+    );
+    assert_eq!(
+        parse_skill_directive("/skills skill.safe-execution"),
+        SkillDirectiveParseResult::NotADirective
+    );
+}
+
+#[test]
+fn parse_skill_directive_rejects_prompt_tail() {
+    let parsed = parse_skill_directive("/skill docx \"convert this\"");
+    assert!(
+        matches!(
+            parsed,
+            SkillDirectiveParseResult::InvalidUsage(ref message)
+                if message.contains("usage:") && message.contains("/skill")
+        ),
+        "unexpected parse result: {parsed:?}"
+    );
+
+    let mut skills = ActiveSkillSet::default();
+    if let SkillDirectiveParseResult::Directive(directive) =
+        parse_skill_directive("/skill docx convert please")
+    {
+        skills.apply_directive(directive);
+    }
+    assert!(
+        skills.as_slice().is_empty(),
+        "prompt-tail /skill must not add a skill name"
+    );
+
+    assert_eq!(
+        parse_skill_directive("/skill docx"),
+        SkillDirectiveParseResult::Directive(SkillDirective {
+            action: SkillDirectiveAction::Add,
+            name: Some("docx".to_owned()),
+        })
+    );
 }
 
 #[test]

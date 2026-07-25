@@ -7,7 +7,7 @@ use rustyline::DefaultEditor;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use zen_agent_client::chat_session::{
     format_skill_status, parse_skill_directive, ActiveSkillSet, ChatEventLoopConfig, ChatEventMode,
-    ChatSessionDriver,
+    ChatSessionDriver, SkillDirectiveParseResult,
 };
 
 const STREAM_CATCH_UP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -482,6 +482,15 @@ where
                             format!("approval_request_id: {approval_request_id}\n").as_bytes(),
                         )
                         .await?;
+                    stderr
+                        .write_all(
+                            format_oneshot_approval_hint(
+                                &approval_request_id,
+                                &state.session_id,
+                            )
+                            .as_bytes(),
+                        )
+                        .await?;
                 }
 
                 if !saw_delta {
@@ -843,11 +852,14 @@ where
         ChatSlashCommand::Skill(raw_directive) => {
             state.pending_skill_feedback = None;
             let message = match parse_skill_directive(&raw_directive) {
-                Some(directive) => {
+                SkillDirectiveParseResult::Directive(directive) => {
                     let outcome = state.active_skills.apply_directive(directive);
                     outcome.message
                 }
-                None => format_skill_status(state.active_skills.as_slice()),
+                SkillDirectiveParseResult::InvalidUsage(message) => message,
+                SkillDirectiveParseResult::NotADirective => {
+                    format_skill_status(state.active_skills.as_slice())
+                }
             };
             stderr.write_all(format!("{message}\n").as_bytes()).await?;
             stderr.flush().await?;
@@ -872,10 +884,31 @@ async fn respond_to_latest_approval<E>(
 where
     E: AsyncWrite + Unpin,
 {
-    let Some(approval_request_id) = state.latest_approval_request_id.clone() else {
-        stderr.write_all(b"no pending approval\n").await?;
-        stderr.flush().await?;
-        return Ok(());
+    let (approval_request_id, note) = match (
+        state.latest_approval_request_id.clone(),
+        note,
+    ) {
+        (Some(id), note) => {
+            // If the operator passed a UUID-shaped argument, treat it as an explicit id.
+            if let Some(candidate) = note.as_ref().filter(|value| looks_like_approval_id(value)) {
+                (candidate.clone(), None)
+            } else {
+                (id, note)
+            }
+        }
+        (None, Some(candidate)) if looks_like_approval_id(&candidate) => (candidate, None),
+        (None, note) => {
+            if let Some(pending) =
+                load_pending_approval(&state.endpoint, &state.session_id).await?
+            {
+                state.latest_approval_request_id = Some(pending.0.clone());
+                (pending.0, note)
+            } else {
+                stderr.write_all(b"no pending approval\n").await?;
+                stderr.flush().await?;
+                return Ok(());
+            }
+        }
     };
 
     let decision = if approve { "approve" } else { "deny" };
@@ -896,7 +929,6 @@ where
     )
     .await
     .context("respond approval")?;
-    state.latest_approval_request_id = None;
 
     stderr
         .write_all(
@@ -915,8 +947,97 @@ where
             .as_bytes(),
         )
         .await?;
+
+    let pending = match load_pending_approval(&state.endpoint, &state.session_id).await {
+        Ok(pending) => Ok(pending),
+        Err(error) => Err(error.to_string()),
+    };
+    let refresh = apply_approval_refresh_after_respond(
+        &mut state.latest_approval_request_id,
+        &snapshot.approval_request_id,
+        pending,
+    );
+    if !refresh.is_empty() {
+        stderr.write_all(refresh.as_bytes()).await?;
+    }
     stderr.flush().await?;
     Ok(())
+}
+
+pub fn refresh_approval_cursor(
+    latest: &mut Option<String>,
+    next_pending: Option<(&str, Option<&str>)>,
+) -> String {
+    match next_pending {
+        Some((id, command)) if !id.trim().is_empty() => {
+            *latest = Some(id.to_owned());
+            let mut message = format!("next_approval_request_id: {id}\n");
+            if let Some(command) = command.filter(|value| !value.trim().is_empty()) {
+                message.push_str(&format!("next_command: {command}\n"));
+            }
+            message
+        }
+        _ => {
+            *latest = None;
+            String::new()
+        }
+    }
+}
+
+/// After a successful approve/deny, refresh the local cursor from a pending-approval fetch.
+/// Fetch failures must not fail the slash command: clear the cursor and emit a warning.
+pub fn apply_approval_refresh_after_respond(
+    latest: &mut Option<String>,
+    approved_request_id: &str,
+    pending: Result<Option<(String, Option<String>)>, String>,
+) -> String {
+    match pending {
+        Ok(Some((id, command))) if id != approved_request_id => {
+            refresh_approval_cursor(latest, Some((id.as_str(), command.as_deref())))
+        }
+        Ok(_) => refresh_approval_cursor(latest, None),
+        Err(error) => {
+            *latest = None;
+            format!("warning: could not refresh next approval ({error})\n")
+        }
+    }
+}
+
+pub fn format_oneshot_approval_hint(approval_request_id: &str, session_id: &str) -> String {
+    format!(
+        "next: zen approve {approval_request_id}\nor:  zen chat --session-id {session_id}\n"
+    )
+}
+
+fn looks_like_approval_id(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.len() >= 32 && trimmed.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
+}
+
+async fn load_pending_approval(
+    endpoint: &str,
+    session_id: &str,
+) -> Result<Option<(String, Option<String>)>> {
+    let diagnostics = zen_agent_client::get_session_diagnostics(
+        endpoint.to_owned(),
+        session_id.to_owned(),
+        0,
+        8,
+    )
+    .await
+    .context("fetch session diagnostics for pending approval")?;
+    Ok(diagnostics.latest_approval.and_then(|approval| {
+        if approval.approval_state.eq_ignore_ascii_case("PENDING")
+            && !approval.approval_request_id.trim().is_empty()
+        {
+            Some((
+                approval.approval_request_id,
+                approval.command.filter(|value| !value.trim().is_empty()),
+            ))
+        } else {
+            None
+        }
+    }))
 }
 
 fn assistant_delta_text(event: &zen_agent_client::RuntimeEventSnapshot) -> Option<String> {
@@ -982,4 +1103,66 @@ fn json_field(payload_json: &str, field: &str) -> Option<String> {
                 .and_then(|value| value.as_str())
                 .map(str::to_owned)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        apply_approval_refresh_after_respond, format_oneshot_approval_hint, refresh_approval_cursor,
+    };
+
+    #[test]
+    fn refresh_approval_cursor_keeps_next_pending() {
+        let mut latest = Some("old".to_owned());
+        let message = refresh_approval_cursor(
+            &mut latest,
+            Some(("new-id", Some("pandoc --version"))),
+        );
+        assert_eq!(latest.as_deref(), Some("new-id"));
+        assert!(message.contains("next_approval_request_id: new-id"));
+        assert!(message.contains("next_command: pandoc --version"));
+    }
+
+    #[test]
+    fn refresh_approval_cursor_clears_when_none() {
+        let mut latest = Some("old".to_owned());
+        let message = refresh_approval_cursor(&mut latest, None);
+        assert!(latest.is_none());
+        assert!(message.is_empty());
+        assert!(!message.contains("next_approval_request_id"));
+    }
+
+    #[test]
+    fn oneshot_approval_hint_mentions_approve_and_session() {
+        let hint = format_oneshot_approval_hint("apr-1", "sess-1");
+        assert!(hint.contains("zen approve apr-1"));
+        assert!(hint.contains("zen chat --session-id sess-1"));
+    }
+
+    #[test]
+    fn post_approve_refresh_fetch_error_clears_cursor_with_warning() {
+        let mut latest = Some("approved-id".to_owned());
+        let message = apply_approval_refresh_after_respond(
+            &mut latest,
+            "approved-id",
+            Err("diagnostics unavailable".to_owned()),
+        );
+        assert!(latest.is_none());
+        assert!(message.contains("warning:"));
+        assert!(message.contains("diagnostics unavailable"));
+        assert!(!message.contains("next_approval_request_id"));
+    }
+
+    #[test]
+    fn post_approve_refresh_applies_next_pending() {
+        let mut latest = Some("approved-id".to_owned());
+        let message = apply_approval_refresh_after_respond(
+            &mut latest,
+            "approved-id",
+            Ok(Some(("next-id".to_owned(), Some("where pandoc".to_owned())))),
+        );
+        assert_eq!(latest.as_deref(), Some("next-id"));
+        assert!(message.contains("next_approval_request_id: next-id"));
+        assert!(message.contains("next_command: where pandoc"));
+    }
 }
