@@ -482,6 +482,15 @@ where
                             format!("approval_request_id: {approval_request_id}\n").as_bytes(),
                         )
                         .await?;
+                    stderr
+                        .write_all(
+                            format_oneshot_approval_hint(
+                                &approval_request_id,
+                                &state.session_id,
+                            )
+                            .as_bytes(),
+                        )
+                        .await?;
                 }
 
                 if !saw_delta {
@@ -979,6 +988,12 @@ pub fn refresh_approval_cursor(
     }
 }
 
+pub fn format_oneshot_approval_hint(approval_request_id: &str, session_id: &str) -> String {
+    format!(
+        "next: zen approve {approval_request_id}\nor:  zen chat --session-id {session_id}\n"
+    )
+}
+
 fn looks_like_approval_id(value: &str) -> bool {
     let trimmed = value.trim();
     trimmed.len() >= 32 && trimmed.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
@@ -1077,7 +1092,7 @@ fn json_field(payload_json: &str, field: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::refresh_approval_cursor;
+    use super::{format_oneshot_approval_hint, refresh_approval_cursor};
 
     #[test]
     fn refresh_approval_cursor_keeps_next_pending() {
@@ -1098,5 +1113,12 @@ mod tests {
         assert!(latest.is_none());
         assert!(message.is_empty());
         assert!(!message.contains("next_approval_request_id"));
+    }
+
+    #[test]
+    fn oneshot_approval_hint_mentions_approve_and_session() {
+        let hint = format_oneshot_approval_hint("apr-1", "sess-1");
+        assert!(hint.contains("zen approve apr-1"));
+        assert!(hint.contains("zen chat --session-id sess-1"));
     }
 }
