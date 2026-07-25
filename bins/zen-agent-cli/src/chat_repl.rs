@@ -872,10 +872,31 @@ async fn respond_to_latest_approval<E>(
 where
     E: AsyncWrite + Unpin,
 {
-    let Some(approval_request_id) = state.latest_approval_request_id.clone() else {
-        stderr.write_all(b"no pending approval\n").await?;
-        stderr.flush().await?;
-        return Ok(());
+    let (approval_request_id, note) = match (
+        state.latest_approval_request_id.clone(),
+        note,
+    ) {
+        (Some(id), note) => {
+            // If the operator passed a UUID-shaped argument, treat it as an explicit id.
+            if let Some(candidate) = note.as_ref().filter(|value| looks_like_approval_id(value)) {
+                (candidate.clone(), None)
+            } else {
+                (id, note)
+            }
+        }
+        (None, Some(candidate)) if looks_like_approval_id(&candidate) => (candidate, None),
+        (None, note) => {
+            if let Some(pending) =
+                load_pending_approval(&state.endpoint, &state.session_id).await?
+            {
+                state.latest_approval_request_id = Some(pending.0.clone());
+                (pending.0, note)
+            } else {
+                stderr.write_all(b"no pending approval\n").await?;
+                stderr.flush().await?;
+                return Ok(());
+            }
+        }
     };
 
     let decision = if approve { "approve" } else { "deny" };
@@ -896,7 +917,6 @@ where
     )
     .await
     .context("respond approval")?;
-    state.latest_approval_request_id = None;
 
     stderr
         .write_all(
@@ -915,8 +935,79 @@ where
             .as_bytes(),
         )
         .await?;
+
+    let next = load_pending_approval(&state.endpoint, &state.session_id)
+        .await?
+        .and_then(|(id, command)| {
+            if id == snapshot.approval_request_id {
+                None
+            } else {
+                Some((id, command))
+            }
+        });
+    let refresh = match next.as_ref() {
+        Some((id, command)) => refresh_approval_cursor(
+            &mut state.latest_approval_request_id,
+            Some((id.as_str(), command.as_deref())),
+        ),
+        None => refresh_approval_cursor(&mut state.latest_approval_request_id, None),
+    };
+    if !refresh.is_empty() {
+        stderr.write_all(refresh.as_bytes()).await?;
+    }
     stderr.flush().await?;
     Ok(())
+}
+
+pub fn refresh_approval_cursor(
+    latest: &mut Option<String>,
+    next_pending: Option<(&str, Option<&str>)>,
+) -> String {
+    match next_pending {
+        Some((id, command)) if !id.trim().is_empty() => {
+            *latest = Some(id.to_owned());
+            let mut message = format!("next_approval_request_id: {id}\n");
+            if let Some(command) = command.filter(|value| !value.trim().is_empty()) {
+                message.push_str(&format!("next_command: {command}\n"));
+            }
+            message
+        }
+        _ => {
+            *latest = None;
+            String::new()
+        }
+    }
+}
+
+fn looks_like_approval_id(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.len() >= 32 && trimmed.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
+}
+
+async fn load_pending_approval(
+    endpoint: &str,
+    session_id: &str,
+) -> Result<Option<(String, Option<String>)>> {
+    let diagnostics = zen_agent_client::get_session_diagnostics(
+        endpoint.to_owned(),
+        session_id.to_owned(),
+        0,
+        8,
+    )
+    .await
+    .context("fetch session diagnostics for pending approval")?;
+    Ok(diagnostics.latest_approval.and_then(|approval| {
+        if approval.approval_state.eq_ignore_ascii_case("PENDING")
+            && !approval.approval_request_id.trim().is_empty()
+        {
+            Some((
+                approval.approval_request_id,
+                approval.command.filter(|value| !value.trim().is_empty()),
+            ))
+        } else {
+            None
+        }
+    }))
 }
 
 fn assistant_delta_text(event: &zen_agent_client::RuntimeEventSnapshot) -> Option<String> {
@@ -982,4 +1073,30 @@ fn json_field(payload_json: &str, field: &str) -> Option<String> {
                 .and_then(|value| value.as_str())
                 .map(str::to_owned)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refresh_approval_cursor;
+
+    #[test]
+    fn refresh_approval_cursor_keeps_next_pending() {
+        let mut latest = Some("old".to_owned());
+        let message = refresh_approval_cursor(
+            &mut latest,
+            Some(("new-id", Some("pandoc --version"))),
+        );
+        assert_eq!(latest.as_deref(), Some("new-id"));
+        assert!(message.contains("next_approval_request_id: new-id"));
+        assert!(message.contains("next_command: pandoc --version"));
+    }
+
+    #[test]
+    fn refresh_approval_cursor_clears_when_none() {
+        let mut latest = Some("old".to_owned());
+        let message = refresh_approval_cursor(&mut latest, None);
+        assert!(latest.is_none());
+        assert!(message.is_empty());
+        assert!(!message.contains("next_approval_request_id"));
+    }
 }
