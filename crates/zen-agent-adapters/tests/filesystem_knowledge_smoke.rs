@@ -270,6 +270,164 @@ async fn filesystem_discovery_filters_secrets_formats_and_bounds() -> Result<()>
     Ok(())
 }
 
+#[tokio::test]
+async fn filesystem_extracts_stable_relative_citations_and_digest() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let backend_root = authorization.path().join("docs");
+    copy_tree(&fixture_root(), &backend_root)?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", backend_root.clone())?,
+        authorization.path().to_path_buf(),
+    )?;
+
+    let first = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "retrieves cited workspace evidence",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    let hit = first.hits.first().expect("fixture must produce one hit");
+    assert_eq!(hit.citation.reference.backend_id.as_str(), "docs");
+    assert!(hit.citation.reference.source_id.as_str().starts_with("fs-"));
+    assert!(hit
+        .citation
+        .reference
+        .document_id
+        .as_str()
+        .starts_with("doc-"));
+    assert_eq!(
+        hit.citation
+            .reference
+            .chunk_id
+            .as_ref()
+            .expect("chunk reference")
+            .as_str(),
+        "chunk-0001"
+    );
+    assert_eq!(hit.citation.title.as_str(), "Workspace Knowledge");
+    let uri = hit
+        .citation
+        .reference
+        .uri
+        .as_ref()
+        .expect("knowledge URI")
+        .as_str();
+    assert!(uri.starts_with("knowledge://docs/"));
+    assert!(!uri.contains(authorization.path().to_string_lossy().as_ref()));
+
+    let digest_lf = hit
+        .citation
+        .reference
+        .content_digest
+        .clone()
+        .expect("content digest");
+    std::fs::write(
+        backend_root.join("README.md"),
+        "# Workspace Knowledge\r\n\r\nZen Agent retrieves cited workspace evidence.\r\n",
+    )?;
+    let second = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "retrieves cited workspace evidence",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    assert_eq!(
+        second.hits[0].citation.reference.content_digest.as_ref(),
+        Some(&digest_lf)
+    );
+
+    let notes = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "Plain notes",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    assert_eq!(notes.hits[0].citation.title.as_str(), "notes");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_document_identity_survives_mtime_and_content_change() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let backend_root = authorization.path().join("docs");
+    std::fs::create_dir_all(&backend_root)?;
+    let document_path = backend_root.join("identity.md");
+    std::fs::write(&document_path, "# Identity\n\nstable identity version one")?;
+    let first_mtime =
+        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&document_path)?
+        .set_times(std::fs::FileTimes::new().set_modified(first_mtime))?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", backend_root)?,
+        authorization.path().to_path_buf(),
+    )?;
+    let search = |text: &str| {
+        trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            text,
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )
+    };
+
+    let first = retriever.search(search("stable identity")?).await?;
+    let first_hit = &first.hits[0];
+    let first_document_id = first_hit.citation.reference.document_id.clone();
+    let first_digest = first_hit
+        .citation
+        .reference
+        .content_digest
+        .clone()
+        .expect("digest");
+    assert_eq!(
+        first_hit.freshness.updated_at,
+        Some(OffsetDateTime::from(first_mtime))
+    );
+
+    let second_mtime = first_mtime + std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(&document_path)?
+        .set_times(std::fs::FileTimes::new().set_modified(second_mtime))?;
+    let mtime_only = retriever.search(search("stable identity")?).await?;
+    assert_eq!(
+        mtime_only.hits[0].citation.reference.document_id,
+        first_document_id
+    );
+    assert_eq!(
+        mtime_only.hits[0]
+            .citation
+            .reference
+            .content_digest
+            .as_ref(),
+        Some(&first_digest)
+    );
+
+    std::fs::write(&document_path, "# Identity\n\nstable identity version two")?;
+    let changed = retriever.search(search("stable identity")?).await?;
+    assert_eq!(
+        changed.hits[0].citation.reference.document_id,
+        first_document_id
+    );
+    assert_ne!(
+        changed.hits[0].citation.reference.content_digest.as_ref(),
+        Some(&first_digest)
+    );
+    let rendered = format!("{changed:?}");
+    assert!(!rendered.contains(authorization.path().to_string_lossy().as_ref()));
+
+    Ok(())
+}
+
 #[cfg(unix)]
 fn create_file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)

@@ -11,7 +11,10 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::KnowledgeRetrieverPort;
 
-use super::filesystem_scan::discover_files;
+use super::{
+    filesystem_rank::rank_filesystem_chunks,
+    filesystem_scan::{discover_files, extract_chunks, TokioFilesystemContentReader},
+};
 
 const CONFIGURATION_REJECTED: &str = "filesystem knowledge backend configuration rejected";
 const SCOPE_REJECTED: &str = "filesystem knowledge scope rejected";
@@ -110,33 +113,6 @@ fn timeout_result() -> Result<KnowledgeSearchResult> {
     )
 }
 
-fn discovery_only_result(omitted: bool, truncated: bool) -> Result<KnowledgeSearchResult> {
-    let (state, reason_code, message) = if omitted {
-        (
-            KnowledgeSearchState::Degraded,
-            KnowledgeReasonCode::SearchDegraded,
-            Some(KnowledgeReasonMessage::new(SCAN_OMITTED)?),
-        )
-    } else {
-        (
-            KnowledgeSearchState::ZeroMatch,
-            KnowledgeReasonCode::SearchZeroMatch,
-            None,
-        )
-    };
-    KnowledgeSearchResult::new(
-        Vec::new(),
-        KnowledgeSearchDiagnostics {
-            state,
-            reason_code,
-            message,
-            candidate_count: 0,
-            returned_count: 0,
-            truncated,
-        },
-    )
-}
-
 #[async_trait]
 impl KnowledgeRetrieverPort for FilesystemKnowledgeRetriever {
     async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities> {
@@ -151,10 +127,51 @@ impl KnowledgeRetrieverPort for FilesystemKnowledgeRetriever {
         let report =
             discover_files(&self.authorization_root, &self.backend_root, query.deadline).await;
         if report.timed_out {
-            timeout_result()
-        } else {
-            discovery_only_result(report.omission_count > 0, report.truncated)
+            return timeout_result();
         }
+        let extraction = extract_chunks(
+            self.descriptor.backend_id.as_str(),
+            &report,
+            query.deadline,
+            &TokioFilesystemContentReader,
+        )
+        .await;
+        if extraction.timed_out {
+            return timeout_result();
+        }
+        let ranked = rank_filesystem_chunks(&self.descriptor, extraction.chunks, &query);
+        let omitted = report.omission_count > 0 || extraction.omission_count > 0;
+        let (state, reason_code, message) = if omitted {
+            (
+                KnowledgeSearchState::Degraded,
+                KnowledgeReasonCode::SearchDegraded,
+                Some(KnowledgeReasonMessage::new(SCAN_OMITTED)?),
+            )
+        } else if ranked.hits.is_empty() {
+            (
+                KnowledgeSearchState::ZeroMatch,
+                KnowledgeReasonCode::SearchZeroMatch,
+                None,
+            )
+        } else {
+            (
+                KnowledgeSearchState::Ready,
+                KnowledgeReasonCode::SearchReady,
+                None,
+            )
+        };
+        let returned_count = ranked.hits.len();
+        KnowledgeSearchResult::new(
+            ranked.hits,
+            KnowledgeSearchDiagnostics {
+                state,
+                reason_code,
+                message,
+                candidate_count: ranked.candidate_count,
+                returned_count,
+                truncated: report.truncated || extraction.truncated || ranked.truncated,
+            },
+        )
     }
 
     async fn fetch(&self, _reference: KnowledgeReference) -> Result<Option<KnowledgeDocument>> {

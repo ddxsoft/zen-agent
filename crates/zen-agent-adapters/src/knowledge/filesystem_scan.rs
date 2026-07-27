@@ -1,6 +1,15 @@
-use std::path::{Path, PathBuf};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
 
+use async_trait::async_trait;
+use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
+use zen_agent_domain::{
+    KnowledgeChunkId, KnowledgeContentDigest, KnowledgeDocumentId, KnowledgeExcerpt,
+    KnowledgeSourceId, KnowledgeTitle, KnowledgeUri,
+};
 
 pub(super) const MAX_FILESYSTEM_SCAN_ENTRIES: usize = 1_024;
 pub(super) const MAX_FILESYSTEM_DIRECTORY_ENTRIES: usize = 512;
@@ -26,6 +35,53 @@ pub(super) struct FilesystemDiscoveryReport {
     pub omission_count: usize,
     pub truncated: bool,
     pub timed_out: bool,
+}
+
+#[derive(Debug)]
+pub(super) struct FilesystemChunk {
+    pub relative_path: String,
+    pub source_id: KnowledgeSourceId,
+    pub document_id: KnowledgeDocumentId,
+    pub chunk_id: KnowledgeChunkId,
+    pub chunk_ordinal: usize,
+    pub title: KnowledgeTitle,
+    pub excerpt: KnowledgeExcerpt,
+    pub uri: KnowledgeUri,
+    pub digest: KnowledgeContentDigest,
+    pub updated_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct FilesystemExtractionReport {
+    pub chunks: Vec<FilesystemChunk>,
+    pub omission_count: usize,
+    pub truncated: bool,
+    pub timed_out: bool,
+}
+
+impl FilesystemExtractionReport {
+    fn omit(&mut self) {
+        self.omission_count = self.omission_count.saturating_add(1).min(1_024);
+        self.truncated = true;
+    }
+}
+
+#[async_trait]
+pub(super) trait FilesystemContentReader: Send + Sync {
+    async fn read_bounded(&self, path: &Path, maximum_bytes: usize) -> std::io::Result<Vec<u8>>;
+}
+
+pub(super) struct TokioFilesystemContentReader;
+
+#[async_trait]
+impl FilesystemContentReader for TokioFilesystemContentReader {
+    async fn read_bounded(&self, path: &Path, maximum_bytes: usize) -> std::io::Result<Vec<u8>> {
+        let file = std::fs::File::open(path)?;
+        let mut bytes = Vec::with_capacity(maximum_bytes.min(8_192));
+        file.take((maximum_bytes + 1) as u64)
+            .read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
 }
 
 impl FilesystemDiscoveryReport {
@@ -184,6 +240,231 @@ pub(super) async fn discover_files(
         .files
         .sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
     report
+}
+
+pub(super) async fn extract_chunks(
+    backend_id: &str,
+    discovery: &FilesystemDiscoveryReport,
+    deadline: OffsetDateTime,
+    reader: &dyn FilesystemContentReader,
+) -> FilesystemExtractionReport {
+    let mut report = FilesystemExtractionReport::default();
+    for file in &discovery.files {
+        if expired(deadline) {
+            report.timed_out = true;
+            return report;
+        }
+        let bytes = match reader
+            .read_bounded(&file.canonical_path, MAX_FILESYSTEM_FILE_BYTES)
+            .await
+        {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                report.omit();
+                continue;
+            }
+        };
+        if bytes.len() > MAX_FILESYSTEM_FILE_BYTES || bytes.len() != file.byte_len {
+            report.omit();
+            continue;
+        }
+        let content = match normalize_content(bytes) {
+            Some(content) => content,
+            None => {
+                report.omit();
+                continue;
+            }
+        };
+        let title = match document_title(&file.relative_path, &content) {
+            Some(title) => title,
+            None => {
+                report.omit();
+                continue;
+            }
+        };
+        let digest = match KnowledgeContentDigest::new(sha256_hex(content.as_bytes())) {
+            Ok(digest) => digest,
+            Err(_) => {
+                report.omit();
+                continue;
+            }
+        };
+        let identity_hash = sha256_hex(file.relative_path.as_bytes());
+        let source_id = KnowledgeSourceId::new(format!("fs-{}", &identity_hash[..32]))
+            .expect("SHA-256 source id is valid");
+        let document_id = KnowledgeDocumentId::new(format!("doc-{}", &identity_hash[..32]))
+            .expect("SHA-256 document id is valid");
+        let paragraphs = split_document_chunks(&file.relative_path, &content);
+        if paragraphs.is_empty() {
+            report.omit();
+            continue;
+        }
+        let updated_at = file.modified.map(OffsetDateTime::from);
+        for (index, paragraph) in paragraphs.into_iter().enumerate() {
+            if index >= MAX_FILESYSTEM_CHUNKS_PER_FILE
+                || report.chunks.len() >= MAX_FILESYSTEM_TOTAL_CHUNKS
+            {
+                report.omit();
+                break;
+            }
+            let ordinal = index + 1;
+            let chunk_id = KnowledgeChunkId::new(format!("chunk-{ordinal:04}"))
+                .expect("bounded chunk id is valid");
+            let uri = match KnowledgeUri::new(format!(
+                "knowledge://{backend_id}/{}#chunk-{ordinal:04}",
+                percent_encode_relative_path(&file.relative_path)
+            )) {
+                Ok(uri) => uri,
+                Err(_) => {
+                    report.omit();
+                    continue;
+                }
+            };
+            let excerpt = match KnowledgeExcerpt::new(paragraph) {
+                Ok(excerpt) => excerpt,
+                Err(_) => {
+                    report.omit();
+                    continue;
+                }
+            };
+            report.chunks.push(FilesystemChunk {
+                relative_path: file.relative_path.clone(),
+                source_id: source_id.clone(),
+                document_id: document_id.clone(),
+                chunk_id,
+                chunk_ordinal: ordinal,
+                title: title.clone(),
+                excerpt,
+                uri,
+                digest: digest.clone(),
+                updated_at,
+            });
+        }
+    }
+    report
+}
+
+pub(super) fn normalize_content(bytes: Vec<u8>) -> Option<String> {
+    let content = String::from_utf8(bytes).ok()?;
+    let content = content.replace("\r\n", "\n").replace('\r', "\n");
+    if content
+        .chars()
+        .any(|character| character.is_control() && !matches!(character, '\n' | '\t'))
+        || content.trim().is_empty()
+    {
+        return None;
+    }
+    Some(content)
+}
+
+pub(super) fn document_title(relative_path: &str, content: &str) -> Option<KnowledgeTitle> {
+    let markdown = Path::new(relative_path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(extension.to_ascii_lowercase().as_str(), "md" | "markdown")
+        });
+    let title = if markdown {
+        content.lines().find_map(atx_heading).unwrap_or_else(|| {
+            Path::new(relative_path)
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("document")
+        })
+    } else {
+        Path::new(relative_path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("document")
+    };
+    KnowledgeTitle::new(truncate_utf8(title.trim(), 512)).ok()
+}
+
+fn atx_heading(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    let marker_count = trimmed
+        .chars()
+        .take_while(|character| *character == '#')
+        .count();
+    if !(1..=6).contains(&marker_count) {
+        return None;
+    }
+    trimmed
+        .get(marker_count..)?
+        .strip_prefix(' ')
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+}
+
+fn split_document_chunks(relative_path: &str, content: &str) -> Vec<String> {
+    let markdown = Path::new(relative_path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(extension.to_ascii_lowercase().as_str(), "md" | "markdown")
+        });
+    let body = if markdown {
+        let mut lines = content.lines();
+        match lines.next() {
+            Some(first) if atx_heading(first).is_some() => lines.collect::<Vec<_>>().join("\n"),
+            _ => content.to_owned(),
+        }
+    } else {
+        content.to_owned()
+    };
+    let mut chunks = Vec::new();
+    for paragraph in body
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        let mut remaining = paragraph;
+        while !remaining.is_empty() {
+            let split = utf8_prefix_len(remaining, MAX_FILESYSTEM_EXCERPT_BYTES);
+            let (part, rest) = remaining.split_at(split);
+            chunks.push(part.to_owned());
+            remaining = rest.trim_start();
+        }
+    }
+    chunks
+}
+
+fn utf8_prefix_len(value: &str, maximum: usize) -> usize {
+    if value.len() <= maximum {
+        return value.len();
+    }
+    let mut split = maximum;
+    while !value.is_char_boundary(split) {
+        split -= 1;
+    }
+    split
+}
+
+fn truncate_utf8(value: &str, maximum: usize) -> String {
+    value[..utf8_prefix_len(value, maximum)].to_owned()
+}
+
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut output = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write;
+        write!(&mut output, "{byte:02x}").expect("write to string");
+    }
+    output
+}
+
+pub(super) fn percent_encode_relative_path(relative_path: &str) -> String {
+    let mut output = String::with_capacity(relative_path.len());
+    for byte in relative_path.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            output.push(char::from(byte));
+        } else {
+            use std::fmt::Write;
+            write!(&mut output, "%{byte:02X}").expect("write to string");
+        }
+    }
+    output
 }
 
 fn expired(deadline: OffsetDateTime) -> bool {

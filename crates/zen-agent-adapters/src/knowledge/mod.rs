@@ -1,4 +1,5 @@
 mod filesystem;
+mod filesystem_rank;
 mod filesystem_scan;
 mod registry;
 
