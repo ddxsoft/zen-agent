@@ -72,6 +72,31 @@ knowledge_identifier!(KnowledgeDocumentId, "knowledge document id");
 knowledge_identifier!(KnowledgeChunkId, "knowledge chunk id");
 knowledge_identifier!(KnowledgeContentDigest, "knowledge content digest");
 
+macro_rules! knowledge_bounded_text {
+    ($name:ident, $label:literal, $maximum:expr) => {
+        #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn new(value: impl Into<String>) -> Result<Self> {
+                let value = value.into();
+                validate_bounded_visible_text(&value, $label, $maximum)?;
+                Ok(Self(value))
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(&self.0)
+            }
+        }
+    };
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct KnowledgeQueryText(String);
 
@@ -79,6 +104,54 @@ impl KnowledgeQueryText {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         validate_bounded_visible_text(&value, "knowledge query text", MAX_KNOWLEDGE_QUERY_BYTES)?;
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+knowledge_bounded_text!(KnowledgeTitle, "knowledge title", MAX_KNOWLEDGE_TITLE_BYTES);
+knowledge_bounded_text!(KnowledgeUri, "knowledge URI", MAX_KNOWLEDGE_URI_BYTES);
+knowledge_bounded_text!(
+    KnowledgeExcerpt,
+    "knowledge excerpt",
+    MAX_KNOWLEDGE_EXCERPT_BYTES
+);
+knowledge_bounded_text!(
+    KnowledgeContentType,
+    "knowledge content type",
+    MAX_KNOWLEDGE_CONTENT_TYPE_BYTES
+);
+knowledge_bounded_text!(
+    KnowledgeReasonMessage,
+    "knowledge reason message",
+    MAX_KNOWLEDGE_REASON_MESSAGE_BYTES
+);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct KnowledgeDocumentContent(String);
+
+impl KnowledgeDocumentContent {
+    pub fn new(value: impl Into<String>) -> Result<Self> {
+        let value = value.into();
+        if value.trim().is_empty() {
+            return Err(anyhow!("knowledge document content must not be empty"));
+        }
+        if value.len() > MAX_KNOWLEDGE_DOCUMENT_BYTES {
+            return Err(anyhow!(
+                "knowledge document content exceeds {MAX_KNOWLEDGE_DOCUMENT_BYTES} bytes"
+            ));
+        }
+        if value
+            .chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+        {
+            return Err(anyhow!(
+                "knowledge document content contains unsupported control characters"
+            ));
+        }
         Ok(Self(value))
     }
 
@@ -243,6 +316,145 @@ pub enum KnowledgeReasonCode {
     SearchZeroMatch,
     SearchDegraded,
     SearchReady,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeReference {
+    pub backend_id: KnowledgeBackendId,
+    pub source_id: KnowledgeSourceId,
+    pub document_id: KnowledgeDocumentId,
+    pub chunk_id: Option<KnowledgeChunkId>,
+    pub uri: Option<KnowledgeUri>,
+    pub content_digest: Option<KnowledgeContentDigest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeCitation {
+    pub reference: KnowledgeReference,
+    pub title: KnowledgeTitle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeRelevance {
+    pub backend_rank: u32,
+    pub score_millis: Option<u16>,
+}
+
+impl KnowledgeRelevance {
+    pub fn new(backend_rank: u32, score_millis: Option<u16>) -> Result<Self> {
+        if backend_rank == 0 {
+            return Err(anyhow!("knowledge backend rank must be at least 1"));
+        }
+        if score_millis.is_some_and(|score| score > 1_000) {
+            return Err(anyhow!(
+                "knowledge relevance score_millis must not exceed 1000"
+            ));
+        }
+        Ok(Self {
+            backend_rank,
+            score_millis,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeFreshness {
+    pub updated_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeHit {
+    pub citation: KnowledgeCitation,
+    pub excerpt: KnowledgeExcerpt,
+    pub relevance: KnowledgeRelevance,
+    pub freshness: KnowledgeFreshness,
+    pub metadata: KnowledgeMetadata,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeDocument {
+    pub citation: KnowledgeCitation,
+    pub content: KnowledgeDocumentContent,
+    pub content_type: Option<KnowledgeContentType>,
+    pub freshness: KnowledgeFreshness,
+    pub metadata: KnowledgeMetadata,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KnowledgeSearchState {
+    Ready,
+    ZeroMatch,
+    Degraded,
+    Blocked,
+    Timeout,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeSearchDiagnostics {
+    pub state: KnowledgeSearchState,
+    pub reason_code: KnowledgeReasonCode,
+    pub message: Option<KnowledgeReasonMessage>,
+    pub candidate_count: usize,
+    pub returned_count: usize,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeSearchResult {
+    pub hits: Vec<KnowledgeHit>,
+    pub diagnostics: KnowledgeSearchDiagnostics,
+}
+
+impl KnowledgeSearchResult {
+    pub fn new(hits: Vec<KnowledgeHit>, diagnostics: KnowledgeSearchDiagnostics) -> Result<Self> {
+        if hits.len() > MAX_KNOWLEDGE_TOP_K {
+            return Err(anyhow!(
+                "knowledge search result exceeds {MAX_KNOWLEDGE_TOP_K} hits"
+            ));
+        }
+        if diagnostics.returned_count != hits.len() {
+            return Err(anyhow!(
+                "knowledge search returned_count must equal the hit count"
+            ));
+        }
+        if diagnostics.candidate_count < diagnostics.returned_count {
+            return Err(anyhow!(
+                "knowledge search candidate_count must not be less than returned_count"
+            ));
+        }
+
+        let state_is_valid = match diagnostics.state {
+            KnowledgeSearchState::Ready => {
+                diagnostics.reason_code == KnowledgeReasonCode::SearchReady
+            }
+            KnowledgeSearchState::ZeroMatch => {
+                hits.is_empty()
+                    && diagnostics.returned_count == 0
+                    && diagnostics.reason_code == KnowledgeReasonCode::SearchZeroMatch
+            }
+            KnowledgeSearchState::Degraded => {
+                diagnostics.reason_code == KnowledgeReasonCode::SearchDegraded
+            }
+            KnowledgeSearchState::Timeout => {
+                diagnostics.reason_code == KnowledgeReasonCode::BackendTimeout
+            }
+            KnowledgeSearchState::Blocked => matches!(
+                diagnostics.reason_code,
+                KnowledgeReasonCode::BackendDisabled
+                    | KnowledgeReasonCode::BackendNotFound
+                    | KnowledgeReasonCode::BackendCredentialMissing
+                    | KnowledgeReasonCode::BackendTrustBlocked
+                    | KnowledgeReasonCode::BackendFailed
+            ),
+        };
+        if !state_is_valid {
+            return Err(anyhow!(
+                "knowledge search state and reason code are inconsistent"
+            ));
+        }
+
+        Ok(Self { hits, diagnostics })
+    }
 }
 
 impl KnowledgeReasonCode {

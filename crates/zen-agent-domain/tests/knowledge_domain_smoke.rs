@@ -1,10 +1,15 @@
 use zen_agent_domain::knowledge::{
-    KnowledgeBackendId, KnowledgeChunkId, KnowledgeContentDigest, KnowledgeDocumentId,
-    KnowledgeMetadata, KnowledgeQuery, KnowledgeQueryText, KnowledgeReasonCode,
-    KnowledgeRequestOrigin, KnowledgeRequestScope, KnowledgeSourceId,
-    MAX_KNOWLEDGE_ALLOWED_BACKENDS, MAX_KNOWLEDGE_BACKEND_FILTERS, MAX_KNOWLEDGE_ID_BYTES,
-    MAX_KNOWLEDGE_METADATA_ENTRIES, MAX_KNOWLEDGE_QUERY_BYTES, MAX_KNOWLEDGE_SOURCE_FILTERS,
-    MAX_KNOWLEDGE_TOKEN_BUDGET, MAX_KNOWLEDGE_TOP_K,
+    KnowledgeBackendId, KnowledgeChunkId, KnowledgeCitation, KnowledgeContentDigest,
+    KnowledgeContentType, KnowledgeDocument, KnowledgeDocumentContent, KnowledgeDocumentId,
+    KnowledgeExcerpt, KnowledgeFreshness, KnowledgeHit, KnowledgeMetadata, KnowledgeQuery,
+    KnowledgeQueryText, KnowledgeReasonCode, KnowledgeReasonMessage, KnowledgeReference,
+    KnowledgeRelevance, KnowledgeRequestOrigin, KnowledgeRequestScope, KnowledgeSearchDiagnostics,
+    KnowledgeSearchResult, KnowledgeSearchState, KnowledgeSourceId, KnowledgeTitle, KnowledgeUri,
+    MAX_KNOWLEDGE_ALLOWED_BACKENDS, MAX_KNOWLEDGE_BACKEND_FILTERS,
+    MAX_KNOWLEDGE_CONTENT_TYPE_BYTES, MAX_KNOWLEDGE_DOCUMENT_BYTES, MAX_KNOWLEDGE_EXCERPT_BYTES,
+    MAX_KNOWLEDGE_ID_BYTES, MAX_KNOWLEDGE_METADATA_ENTRIES, MAX_KNOWLEDGE_QUERY_BYTES,
+    MAX_KNOWLEDGE_REASON_MESSAGE_BYTES, MAX_KNOWLEDGE_SOURCE_FILTERS, MAX_KNOWLEDGE_TITLE_BYTES,
+    MAX_KNOWLEDGE_TOKEN_BUDGET, MAX_KNOWLEDGE_TOP_K, MAX_KNOWLEDGE_URI_BYTES,
 };
 use zen_agent_domain::{SessionId, WorkspaceId};
 
@@ -227,4 +232,195 @@ fn knowledge_reason_code_strings_are_stable_and_unknown_is_safe() {
         KnowledgeReasonCode::from_code_lossy("vendor.secret.raw_error"),
         KnowledgeReasonCode::BackendFailed
     );
+}
+
+fn sample_reference() -> anyhow::Result<KnowledgeReference> {
+    Ok(KnowledgeReference {
+        backend_id: KnowledgeBackendId::new("docs")?,
+        source_id: KnowledgeSourceId::new("handbook")?,
+        document_id: KnowledgeDocumentId::new("architecture.md")?,
+        chunk_id: Some(KnowledgeChunkId::new("knowledge")?),
+        uri: Some(KnowledgeUri::new("https://example.test/architecture")?),
+        content_digest: Some(KnowledgeContentDigest::new("a".repeat(64))?),
+    })
+}
+
+#[test]
+fn selected_hit_always_contains_a_bounded_citation() -> anyhow::Result<()> {
+    let citation = KnowledgeCitation {
+        reference: sample_reference()?,
+        title: KnowledgeTitle::new("Architecture guide")?,
+    };
+    let hit = KnowledgeHit {
+        citation: citation.clone(),
+        excerpt: KnowledgeExcerpt::new("Knowledge is external reference material.")?,
+        relevance: KnowledgeRelevance::new(1, Some(900))?,
+        freshness: KnowledgeFreshness { updated_at: None },
+        metadata: KnowledgeMetadata::empty(),
+    };
+    let document = KnowledgeDocument {
+        citation,
+        content: KnowledgeDocumentContent::new("# Architecture")?,
+        content_type: Some(KnowledgeContentType::new("text/markdown")?),
+        freshness: KnowledgeFreshness { updated_at: None },
+        metadata: KnowledgeMetadata::empty(),
+    };
+
+    assert_eq!(hit.citation.reference.backend_id.as_str(), "docs");
+    assert_eq!(hit.relevance.score_millis, Some(900));
+    assert_eq!(
+        document.citation.reference.document_id.as_str(),
+        "architecture.md"
+    );
+    assert!(KnowledgeRelevance::new(0, None).is_err());
+    assert!(KnowledgeRelevance::new(1, Some(1_001)).is_err());
+
+    assert!(KnowledgeTitle::new("x".repeat(MAX_KNOWLEDGE_TITLE_BYTES + 1)).is_err());
+    assert!(KnowledgeUri::new("x".repeat(MAX_KNOWLEDGE_URI_BYTES + 1)).is_err());
+    assert!(KnowledgeExcerpt::new("x".repeat(MAX_KNOWLEDGE_EXCERPT_BYTES + 1)).is_err());
+    assert!(KnowledgeDocumentContent::new("x".repeat(MAX_KNOWLEDGE_DOCUMENT_BYTES + 1)).is_err());
+    assert!(KnowledgeContentType::new("x".repeat(MAX_KNOWLEDGE_CONTENT_TYPE_BYTES + 1)).is_err());
+    assert!(
+        KnowledgeReasonMessage::new("x".repeat(MAX_KNOWLEDGE_REASON_MESSAGE_BYTES + 1)).is_err()
+    );
+    Ok(())
+}
+
+fn sample_hit() -> anyhow::Result<KnowledgeHit> {
+    Ok(KnowledgeHit {
+        citation: KnowledgeCitation {
+            reference: sample_reference()?,
+            title: KnowledgeTitle::new("Architecture guide")?,
+        },
+        excerpt: KnowledgeExcerpt::new("Knowledge is external reference material.")?,
+        relevance: KnowledgeRelevance::new(1, Some(900))?,
+        freshness: KnowledgeFreshness { updated_at: None },
+        metadata: KnowledgeMetadata::empty(),
+    })
+}
+
+fn diagnostics(
+    state: KnowledgeSearchState,
+    reason_code: KnowledgeReasonCode,
+    candidate_count: usize,
+    returned_count: usize,
+) -> KnowledgeSearchDiagnostics {
+    KnowledgeSearchDiagnostics {
+        state,
+        reason_code,
+        message: None,
+        candidate_count,
+        returned_count,
+        truncated: false,
+    }
+}
+
+#[test]
+fn knowledge_search_result_rejects_inconsistent_diagnostics() -> anyhow::Result<()> {
+    let hit = sample_hit()?;
+    assert!(KnowledgeSearchResult::new(
+        vec![hit.clone()],
+        diagnostics(
+            KnowledgeSearchState::Ready,
+            KnowledgeReasonCode::SearchReady,
+            1,
+            1,
+        ),
+    )
+    .is_ok());
+    assert!(KnowledgeSearchResult::new(
+        Vec::new(),
+        diagnostics(
+            KnowledgeSearchState::ZeroMatch,
+            KnowledgeReasonCode::SearchZeroMatch,
+            0,
+            0,
+        ),
+    )
+    .is_ok());
+    assert!(KnowledgeSearchResult::new(
+        vec![hit.clone()],
+        diagnostics(
+            KnowledgeSearchState::Ready,
+            KnowledgeReasonCode::SearchReady,
+            1,
+            0,
+        ),
+    )
+    .is_err());
+    assert!(KnowledgeSearchResult::new(
+        vec![hit.clone()],
+        diagnostics(
+            KnowledgeSearchState::ZeroMatch,
+            KnowledgeReasonCode::SearchZeroMatch,
+            1,
+            1,
+        ),
+    )
+    .is_err());
+    assert!(KnowledgeSearchResult::new(
+        vec![hit.clone()],
+        diagnostics(
+            KnowledgeSearchState::Timeout,
+            KnowledgeReasonCode::SearchDegraded,
+            1,
+            1,
+        ),
+    )
+    .is_err());
+    assert!(KnowledgeSearchResult::new(
+        vec![hit.clone()],
+        diagnostics(
+            KnowledgeSearchState::Blocked,
+            KnowledgeReasonCode::BackendTrustBlocked,
+            1,
+            1,
+        ),
+    )
+    .is_ok());
+    assert!(KnowledgeSearchResult::new(
+        vec![hit.clone()],
+        diagnostics(
+            KnowledgeSearchState::Blocked,
+            KnowledgeReasonCode::SearchReady,
+            1,
+            1,
+        ),
+    )
+    .is_err());
+    assert!(KnowledgeSearchResult::new(
+        vec![hit; MAX_KNOWLEDGE_TOP_K + 1],
+        diagnostics(
+            KnowledgeSearchState::Ready,
+            KnowledgeReasonCode::SearchReady,
+            MAX_KNOWLEDGE_TOP_K + 1,
+            MAX_KNOWLEDGE_TOP_K + 1,
+        ),
+    )
+    .is_err());
+    Ok(())
+}
+
+#[test]
+fn knowledge_result_serialization_exposes_only_bounded_public_fields() -> anyhow::Result<()> {
+    let hit = sample_hit()?;
+    let result = KnowledgeSearchResult::new(
+        vec![hit],
+        diagnostics(
+            KnowledgeSearchState::Ready,
+            KnowledgeReasonCode::SearchReady,
+            1,
+            1,
+        ),
+    )?;
+    let json = serde_json::to_string(&result)?;
+    let debug = format!("{result:?}");
+
+    assert!(json.contains("\"citation\""));
+    assert!(json.contains("\"reference\""));
+    for forbidden in ["credential_value", "raw_response", "vendor_client"] {
+        assert!(!json.contains(forbidden));
+        assert!(!debug.contains(forbidden));
+    }
+    Ok(())
 }
