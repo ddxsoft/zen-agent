@@ -7,6 +7,7 @@ mod extensions;
 mod external_source_trust;
 mod hook;
 mod learning;
+mod knowledge;
 mod mcp;
 mod memory;
 mod provider_check;
@@ -155,6 +156,12 @@ pub use learning::skill_effectiveness::{
     SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind, SkillFeedbackDiagnostics,
     SkillFeedbackFailureCategory, SkillFeedbackOperation, TerminalOutcomeFact,
     SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
+};
+pub use knowledge::{
+    KnowledgeAggregateDiagnostics, KnowledgeBackendDiagnostic, KnowledgeCoordinator,
+    KnowledgeCoordinatorError, KnowledgeCoordinatorErrorKind, KnowledgeCoordinatorRequest,
+    KnowledgeCoordinatorResult, KnowledgeHitPolicy, KnowledgeHitPolicyDecision,
+    KnowledgeLatencyBucket, KnowledgeTrustTier,
 };
 pub use scheduler::{
     SchedulerCancelRequest, SchedulerHealthReason, SchedulerHealthState, SchedulerLeaseState,
