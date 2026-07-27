@@ -673,6 +673,144 @@ async fn filesystem_retriever_composes_with_m2_registry_ports() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn filesystem_fetch_returns_bounded_document_for_issued_reference() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let backend_root = authorization.path().join("docs");
+    copy_tree(&fixture_root(), &backend_root)?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", backend_root)?,
+        authorization.path().to_path_buf(),
+    )?;
+    let search = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "workspace evidence",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    let reference = search.hits[0].citation.reference.clone();
+    let document = retriever
+        .fetch(reference.clone())
+        .await?
+        .expect("issued reference should fetch");
+    assert_eq!(document.citation.reference, reference);
+    assert!(document
+        .content
+        .as_str()
+        .contains("Zen Agent retrieves cited workspace evidence."));
+    assert!(document.content.as_str().len() <= zen_agent_domain::MAX_KNOWLEDGE_DOCUMENT_BYTES);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_fetch_rejects_forged_foreign_and_stale_references() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let backend_root = authorization.path().join("docs");
+    copy_tree(&fixture_root(), &backend_root)?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", backend_root.clone())?,
+        authorization.path().to_path_buf(),
+    )?;
+    let search = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "workspace evidence",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    let issued = search.hits[0].citation.reference.clone();
+
+    let mut forged = Vec::new();
+    let mut foreign_backend = issued.clone();
+    foreign_backend.backend_id = KnowledgeBackendId::new("foreign")?;
+    forged.push(foreign_backend);
+    let mut source = issued.clone();
+    source.source_id = KnowledgeSourceId::new("fs-forged")?;
+    forged.push(source);
+    let mut document = issued.clone();
+    document.document_id = zen_agent_domain::KnowledgeDocumentId::new("doc-forged")?;
+    forged.push(document);
+    let mut prefix = issued.clone();
+    prefix.uri = Some(KnowledgeUri::new(
+        "knowledge://foreign/README.md#chunk-0001",
+    )?);
+    forged.push(prefix);
+    let mut traversal = issued.clone();
+    traversal.uri = Some(KnowledgeUri::new(
+        "knowledge://docs/../outside.md#chunk-0001",
+    )?);
+    forged.push(traversal);
+    let mut digest = issued.clone();
+    digest.content_digest = Some(zen_agent_domain::KnowledgeContentDigest::new(
+        "0".repeat(64),
+    )?);
+    forged.push(digest);
+
+    for reference in forged {
+        assert!(retriever.fetch(reference).await?.is_none());
+    }
+
+    std::fs::write(
+        backend_root.join("README.md"),
+        "# Workspace Knowledge\n\ncontent changed after citation",
+    )?;
+    assert!(retriever.fetch(issued).await?.is_none());
+    let rendered = format!("{search:?}");
+    assert!(!rendered.contains(authorization.path().to_string_lossy().as_ref()));
+    assert!(!rendered.contains("content changed after citation"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_unreadable_invalid_and_oversized_files_are_redacted() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let backend_root = authorization.path().join("docs");
+    copy_tree(&fixture_root(), &backend_root)?;
+    std::fs::write(backend_root.join("invalid.txt"), [0xff, 0xfe, 0xfd])?;
+    std::fs::write(backend_root.join("oversized.md"), vec![b'z'; 65_536 + 1])?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", backend_root)?,
+        authorization.path().to_path_buf(),
+    )?;
+    let result = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "workspace evidence",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    assert!(result
+        .hits
+        .iter()
+        .any(|hit| hit.metadata.as_map()["relative_path"] == "README.md"));
+    assert_eq!(result.diagnostics.state, KnowledgeSearchState::Degraded);
+    assert_eq!(
+        result.diagnostics.reason_code,
+        KnowledgeReasonCode::SearchDegraded
+    );
+    assert!(result.diagnostics.truncated);
+    assert_eq!(
+        result
+            .diagnostics
+            .message
+            .as_ref()
+            .map(|message| message.as_str()),
+        Some("filesystem knowledge scan omitted entries")
+    );
+    let rendered = format!("{result:?}");
+    assert!(!rendered.contains("invalid.txt"));
+    assert!(!rendered.contains("oversized.md"));
+    assert!(!rendered.contains(authorization.path().to_string_lossy().as_ref()));
+
+    Ok(())
+}
+
 #[cfg(unix)]
 fn create_file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)

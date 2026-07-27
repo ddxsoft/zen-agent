@@ -1,19 +1,25 @@
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
     KnowledgeAdapterKind, KnowledgeBackendCapabilities, KnowledgeBackendDescriptor,
-    KnowledgeBackendLocation, KnowledgeBackendSourceScope, KnowledgeDocument, KnowledgeQuery,
+    KnowledgeBackendLocation, KnowledgeBackendSourceScope, KnowledgeCitation,
+    KnowledgeContentDigest, KnowledgeContentType, KnowledgeDocument, KnowledgeDocumentContent,
+    KnowledgeDocumentId, KnowledgeFreshness, KnowledgeMetadata, KnowledgeQuery,
     KnowledgeReasonCode, KnowledgeReasonMessage, KnowledgeReference, KnowledgeSearchDiagnostics,
-    KnowledgeSearchResult, KnowledgeSearchState,
+    KnowledgeSearchResult, KnowledgeSearchState, KnowledgeSourceId,
 };
 use zen_agent_ports::KnowledgeRetrieverPort;
 
 use super::{
     filesystem_rank::rank_filesystem_chunks,
-    filesystem_scan::{discover_files, extract_chunks, TokioFilesystemContentReader},
+    filesystem_scan::{
+        allowed_extension, discover_files, document_title, excluded_relative_path, extract_chunks,
+        metadata_is_reparse_point, normalize_content, percent_encode_relative_path, sha256_hex,
+        FilesystemContentReader, TokioFilesystemContentReader, MAX_FILESYSTEM_FILE_BYTES,
+    },
 };
 
 const CONFIGURATION_REJECTED: &str = "filesystem knowledge backend configuration rejected";
@@ -88,6 +94,102 @@ impl FilesystemKnowledgeRetriever {
             return Err(scope_error());
         }
         Ok(())
+    }
+
+    async fn fetch_validated(&self, reference: &KnowledgeReference) -> Option<KnowledgeDocument> {
+        if reference.backend_id != self.descriptor.backend_id {
+            return None;
+        }
+        let chunk_id = reference.chunk_id.as_ref()?;
+        let uri = reference.uri.as_ref()?;
+        let prefix = format!("knowledge://{}/", self.descriptor.backend_id);
+        let encoded = uri.as_str().strip_prefix(&prefix)?;
+        let (encoded_path, fragment) = encoded.rsplit_once('#')?;
+        if fragment != chunk_id.as_str() {
+            return None;
+        }
+        let relative = percent_decode_relative_path(encoded_path)?;
+        if !allowed_extension(&relative) || excluded_relative_path(&relative) {
+            return None;
+        }
+        let relative_path = Path::new(&relative);
+        if relative_path.is_absolute()
+            || relative_path.components().any(|component| {
+                matches!(
+                    component,
+                    Component::Prefix(_)
+                        | Component::RootDir
+                        | Component::ParentDir
+                        | Component::CurDir
+                )
+            })
+        {
+            return None;
+        }
+        let joined = self.backend_root.join(relative_path);
+        let metadata = std::fs::symlink_metadata(&joined).ok()?;
+        if !metadata.is_file()
+            || metadata.file_type().is_symlink()
+            || metadata_is_reparse_point(&metadata)
+            || metadata.len() > MAX_FILESYSTEM_FILE_BYTES as u64
+        {
+            return None;
+        }
+        let canonical = std::fs::canonicalize(&joined).ok()?;
+        if !canonical.starts_with(&self.authorization_root)
+            || !canonical.starts_with(&self.backend_root)
+        {
+            return None;
+        }
+        let bytes = TokioFilesystemContentReader
+            .read_bounded(&canonical, MAX_FILESYSTEM_FILE_BYTES)
+            .await
+            .ok()?;
+        if bytes.len() > MAX_FILESYSTEM_FILE_BYTES || bytes.len() as u64 != metadata.len() {
+            return None;
+        }
+        let content = normalize_content(bytes)?;
+        let identity_hash = sha256_hex(relative.as_bytes());
+        let source_id = KnowledgeSourceId::new(format!("fs-{}", &identity_hash[..32])).ok()?;
+        let document_id = KnowledgeDocumentId::new(format!("doc-{}", &identity_hash[..32])).ok()?;
+        let digest = KnowledgeContentDigest::new(sha256_hex(content.as_bytes())).ok()?;
+        let expected_uri = format!(
+            "knowledge://{}/{}#{}",
+            self.descriptor.backend_id,
+            percent_encode_relative_path(&relative),
+            chunk_id
+        );
+        if reference.source_id != source_id
+            || reference.document_id != document_id
+            || reference.content_digest.as_ref() != Some(&digest)
+            || uri.as_str() != expected_uri
+        {
+            return None;
+        }
+        let title = document_title(&relative, &content)?;
+        let content_type = Path::new(&relative)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .and_then(|extension| {
+                KnowledgeContentType::new(if extension.eq_ignore_ascii_case("txt") {
+                    "text/plain; charset=utf-8"
+                } else {
+                    "text/markdown; charset=utf-8"
+                })
+                .ok()
+            });
+        Some(KnowledgeDocument {
+            citation: KnowledgeCitation {
+                reference: reference.clone(),
+                title,
+            },
+            content: KnowledgeDocumentContent::new(content).ok()?,
+            content_type,
+            freshness: KnowledgeFreshness {
+                updated_at: metadata.modified().ok().map(OffsetDateTime::from),
+            },
+            metadata: KnowledgeMetadata::try_from_iter([("relative_path", relative)]).ok()?,
+        })
     }
 }
 
@@ -174,7 +276,46 @@ impl KnowledgeRetrieverPort for FilesystemKnowledgeRetriever {
         )
     }
 
-    async fn fetch(&self, _reference: KnowledgeReference) -> Result<Option<KnowledgeDocument>> {
-        Ok(None)
+    async fn fetch(&self, reference: KnowledgeReference) -> Result<Option<KnowledgeDocument>> {
+        Ok(self.fetch_validated(&reference).await)
+    }
+}
+
+fn percent_decode_relative_path(encoded: &str) -> Option<String> {
+    if encoded.is_empty() || encoded.contains('\\') || encoded.as_bytes().contains(&0) {
+        return None;
+    }
+    let bytes = encoded.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let high = hex_value(*bytes.get(index + 1)?)?;
+            let low = hex_value(*bytes.get(index + 2)?)?;
+            decoded.push(high * 16 + low);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    let decoded = String::from_utf8(decoded).ok()?;
+    if decoded.contains('\\')
+        || decoded.contains('\0')
+        || decoded.split('/').any(|component| {
+            component.is_empty() || matches!(component, "." | "..") || component.contains(':')
+        })
+    {
+        return None;
+    }
+    Some(decoded)
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }

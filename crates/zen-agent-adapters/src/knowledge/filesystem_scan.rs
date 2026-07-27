@@ -480,7 +480,7 @@ fn normalize_relative(root: &Path, path: &Path) -> Option<String> {
     Some(parts.join("/"))
 }
 
-fn allowed_extension(relative: &str) -> bool {
+pub(super) fn allowed_extension(relative: &str) -> bool {
     Path::new(relative)
         .extension()
         .and_then(|extension| extension.to_str())
@@ -492,7 +492,7 @@ fn allowed_extension(relative: &str) -> bool {
         })
 }
 
-fn excluded_relative_path(relative: &str) -> bool {
+pub(super) fn excluded_relative_path(relative: &str) -> bool {
     relative
         .split('/')
         .any(|component| component.starts_with('.') || secret_name(component))
@@ -515,14 +515,14 @@ fn secret_name(name: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn metadata_is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+pub(super) fn metadata_is_reparse_point(metadata: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
 
     is_reparse_attribute(metadata.file_attributes())
 }
 
 #[cfg(not(windows))]
-fn metadata_is_reparse_point(_metadata: &std::fs::Metadata) -> bool {
+pub(super) fn metadata_is_reparse_point(_metadata: &std::fs::Metadata) -> bool {
     false
 }
 
@@ -537,6 +537,59 @@ mod tests {
     fn filesystem_scan_rejects_windows_reparse_attribute() {
         assert!(super::is_reparse_attribute(0x400));
         assert!(!super::is_reparse_attribute(0x20));
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use std::path::Path;
+
+    use async_trait::async_trait;
+    use time::{Duration, OffsetDateTime};
+
+    use super::{
+        extract_chunks, FilesystemContentReader, FilesystemDiscoveredFile,
+        FilesystemDiscoveryReport,
+    };
+
+    struct PermissionDeniedReader;
+
+    #[async_trait]
+    impl FilesystemContentReader for PermissionDeniedReader {
+        async fn read_bounded(
+            &self,
+            _path: &Path,
+            _maximum_bytes: usize,
+        ) -> std::io::Result<Vec<u8>> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "private raw denial",
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn filesystem_scan_redacts_reader_permission_denial() {
+        let discovery = FilesystemDiscoveryReport {
+            files: vec![FilesystemDiscoveredFile {
+                canonical_path: std::path::PathBuf::from("private.md"),
+                relative_path: "private.md".to_owned(),
+                byte_len: 7,
+                modified: None,
+            }],
+            ..FilesystemDiscoveryReport::default()
+        };
+        let report = extract_chunks(
+            "docs",
+            &discovery,
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+            &PermissionDeniedReader,
+        )
+        .await;
+        assert!(report.chunks.is_empty());
+        assert_eq!(report.omission_count, 1);
+        assert!(report.truncated);
+        assert!(!format!("{report:?}").contains("private raw denial"));
     }
 }
 
