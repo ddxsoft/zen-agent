@@ -1,17 +1,21 @@
 use zen_agent_domain::knowledge::{
-    KnowledgeBackendId, KnowledgeChunkId, KnowledgeCitation, KnowledgeContentDigest,
-    KnowledgeContentType, KnowledgeDocument, KnowledgeDocumentContent, KnowledgeDocumentId,
-    KnowledgeExcerpt, KnowledgeFreshness, KnowledgeHit, KnowledgeMetadata, KnowledgeQuery,
-    KnowledgeQueryText, KnowledgeReasonCode, KnowledgeReasonMessage, KnowledgeReference,
-    KnowledgeRelevance, KnowledgeRequestOrigin, KnowledgeRequestScope, KnowledgeSearchDiagnostics,
-    KnowledgeSearchResult, KnowledgeSearchState, KnowledgeSourceId, KnowledgeTitle, KnowledgeUri,
+    KnowledgeAdapterKind, KnowledgeBackendAccessPolicy, KnowledgeBackendCapabilities,
+    KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendLocation,
+    KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeChunkId, KnowledgeCitation,
+    KnowledgeContentDigest, KnowledgeContentType, KnowledgeDocument, KnowledgeDocumentContent,
+    KnowledgeDocumentId, KnowledgeExcerpt, KnowledgeFreshness, KnowledgeHit, KnowledgeMetadata,
+    KnowledgePromptRetrievalPolicy, KnowledgeQuery, KnowledgeQueryText, KnowledgeReasonCode,
+    KnowledgeReasonMessage, KnowledgeReference, KnowledgeRelevance, KnowledgeRequestOrigin,
+    KnowledgeRequestScope, KnowledgeSearchDiagnostics, KnowledgeSearchResult, KnowledgeSearchState,
+    KnowledgeSourceId, KnowledgeStaticValidationError, KnowledgeTitle, KnowledgeUri,
     MAX_KNOWLEDGE_ALLOWED_BACKENDS, MAX_KNOWLEDGE_BACKEND_FILTERS,
-    MAX_KNOWLEDGE_CONTENT_TYPE_BYTES, MAX_KNOWLEDGE_DOCUMENT_BYTES, MAX_KNOWLEDGE_EXCERPT_BYTES,
-    MAX_KNOWLEDGE_ID_BYTES, MAX_KNOWLEDGE_METADATA_ENTRIES, MAX_KNOWLEDGE_QUERY_BYTES,
-    MAX_KNOWLEDGE_REASON_MESSAGE_BYTES, MAX_KNOWLEDGE_SOURCE_FILTERS, MAX_KNOWLEDGE_TITLE_BYTES,
-    MAX_KNOWLEDGE_TOKEN_BUDGET, MAX_KNOWLEDGE_TOP_K, MAX_KNOWLEDGE_URI_BYTES,
+    MAX_KNOWLEDGE_CONTENT_TYPE_BYTES, MAX_KNOWLEDGE_CREDENTIAL_REFS, MAX_KNOWLEDGE_DOCUMENT_BYTES,
+    MAX_KNOWLEDGE_EXCERPT_BYTES, MAX_KNOWLEDGE_ID_BYTES, MAX_KNOWLEDGE_METADATA_ENTRIES,
+    MAX_KNOWLEDGE_QUERY_BYTES, MAX_KNOWLEDGE_REASON_MESSAGE_BYTES, MAX_KNOWLEDGE_RESULT_BYTES,
+    MAX_KNOWLEDGE_SOURCE_FILTERS, MAX_KNOWLEDGE_TITLE_BYTES, MAX_KNOWLEDGE_TOKEN_BUDGET,
+    MAX_KNOWLEDGE_TOP_K, MAX_KNOWLEDGE_URI_BYTES,
 };
-use zen_agent_domain::{SessionId, WorkspaceId};
+use zen_agent_domain::{CredentialReference, ExternalSourceTrustPolicyId, SessionId, WorkspaceId};
 
 #[test]
 fn knowledge_identity_and_metadata_are_bounded() {
@@ -423,4 +427,213 @@ fn knowledge_result_serialization_exposes_only_bounded_public_fields() -> anyhow
         assert!(!debug.contains(forbidden));
     }
     Ok(())
+}
+
+#[test]
+fn knowledge_capabilities_are_static_bounded_data() -> anyhow::Result<()> {
+    let capabilities = KnowledgeBackendCapabilities::new(
+        true,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        MAX_KNOWLEDGE_QUERY_BYTES,
+        MAX_KNOWLEDGE_TOP_K,
+        MAX_KNOWLEDGE_TOP_K,
+        MAX_KNOWLEDGE_RESULT_BYTES,
+    )?;
+    assert!(capabilities.keyword);
+    assert!(capabilities.citations);
+    assert!(!capabilities.vector);
+
+    assert!(KnowledgeBackendCapabilities::new(
+        true, false, false, false, false, false, true, 0, 1, 1, 1,
+    )
+    .is_err());
+    assert!(KnowledgeBackendCapabilities::new(
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        MAX_KNOWLEDGE_QUERY_BYTES,
+        MAX_KNOWLEDGE_TOP_K + 1,
+        MAX_KNOWLEDGE_TOP_K,
+        MAX_KNOWLEDGE_RESULT_BYTES,
+    )
+    .is_err());
+    assert!(KnowledgeBackendCapabilities::new(
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        MAX_KNOWLEDGE_QUERY_BYTES,
+        MAX_KNOWLEDGE_TOP_K,
+        MAX_KNOWLEDGE_TOP_K,
+        MAX_KNOWLEDGE_RESULT_BYTES + 1,
+    )
+    .is_err());
+    Ok(())
+}
+
+fn sample_capabilities() -> anyhow::Result<KnowledgeBackendCapabilities> {
+    KnowledgeBackendCapabilities::new(
+        true,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        MAX_KNOWLEDGE_QUERY_BYTES,
+        MAX_KNOWLEDGE_TOP_K,
+        MAX_KNOWLEDGE_TOP_K,
+        MAX_KNOWLEDGE_RESULT_BYTES,
+    )
+}
+
+#[test]
+fn knowledge_descriptor_carries_policy_references_and_static_capabilities() -> anyhow::Result<()> {
+    let default_policy = KnowledgeBackendPolicy::default();
+    assert!(default_policy.enabled);
+    assert!(!default_policy.required);
+    assert_eq!(
+        default_policy.prompt_retrieval,
+        KnowledgePromptRetrievalPolicy::Disabled
+    );
+
+    let credential_ref = CredentialReference::new("docs-api")?;
+    let descriptor = KnowledgeBackendDescriptor::new(
+        KnowledgeBackendId::new("docs")?,
+        KnowledgeTitle::new("Documentation")?,
+        KnowledgeAdapterKind::new("filesystem")?,
+        KnowledgeBackendPolicy {
+            enabled: true,
+            required: true,
+            prompt_retrieval: KnowledgePromptRetrievalPolicy::Automatic,
+        },
+        KnowledgeBackendLocation::FilesystemRoot(std::env::current_dir()?),
+        KnowledgeBackendSourceScope::Workspace,
+        vec![credential_ref.clone()],
+        Some(ExternalSourceTrustPolicyId::new_for_test(
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        )?),
+        KnowledgeBackendAccessPolicy {
+            allow_network: false,
+            allow_local_process: false,
+        },
+        sample_capabilities()?,
+    )?;
+
+    assert!(descriptor.policy.required);
+    assert_eq!(descriptor.adapter_kind.as_str(), "filesystem");
+    assert_eq!(descriptor.credential_refs, vec![credential_ref.clone()]);
+    assert!(!descriptor.access_policy.allow_network);
+    assert!(matches!(
+        descriptor.source_scope,
+        KnowledgeBackendSourceScope::Workspace
+    ));
+
+    assert!(KnowledgeBackendDescriptor::new(
+        KnowledgeBackendId::new("docs")?,
+        KnowledgeTitle::new("Documentation")?,
+        KnowledgeAdapterKind::new("remote")?,
+        KnowledgeBackendPolicy::default(),
+        KnowledgeBackendLocation::Endpoint(KnowledgeUri::new("https://example.test/search")?),
+        KnowledgeBackendSourceScope::Profile,
+        vec![credential_ref.clone(), credential_ref],
+        None,
+        KnowledgeBackendAccessPolicy {
+            allow_network: true,
+            allow_local_process: false,
+        },
+        sample_capabilities()?,
+    )
+    .is_err());
+
+    let too_many_refs = (0..=MAX_KNOWLEDGE_CREDENTIAL_REFS)
+        .map(|index| CredentialReference::new(format!("credential-{index}")))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    assert!(KnowledgeBackendDescriptor::new(
+        KnowledgeBackendId::new("docs")?,
+        KnowledgeTitle::new("Documentation")?,
+        KnowledgeAdapterKind::new("remote")?,
+        KnowledgeBackendPolicy::default(),
+        KnowledgeBackendLocation::Endpoint(KnowledgeUri::new("https://example.test/search")?),
+        KnowledgeBackendSourceScope::Profile,
+        too_many_refs,
+        None,
+        KnowledgeBackendAccessPolicy {
+            allow_network: true,
+            allow_local_process: false,
+        },
+        sample_capabilities()?,
+    )
+    .is_err());
+
+    let error = KnowledgeStaticValidationError {
+        backend_id: Some(KnowledgeBackendId::new("docs")?),
+        reason_code: KnowledgeReasonCode::BackendInvalidConfig,
+        message: KnowledgeReasonMessage::new("invalid descriptor")?,
+    };
+    assert_eq!(
+        error.reason_code.as_str(),
+        "knowledge.backend.invalid_config"
+    );
+    Ok(())
+}
+
+#[test]
+fn knowledge_request_scope_is_not_wire_deserializable() {
+    let source = include_str!("../src/knowledge.rs");
+    let start = source
+        .find("pub struct KnowledgeRequestScope")
+        .expect("scope declaration");
+    let declaration_start = source[..start]
+        .rfind("#[derive")
+        .expect("scope derive declaration");
+    let declaration_end = source[start..]
+        .find("\n}\n")
+        .map(|offset| start + offset + 3)
+        .expect("scope declaration end");
+    let declaration = &source[declaration_start..declaration_end];
+
+    assert!(declaration.contains("Serialize"));
+    assert!(!declaration.contains("Deserialize"));
+    for field in [
+        "workspace_id",
+        "authorization_root",
+        "session_id",
+        "origin",
+        "allowed_backend_ids",
+    ] {
+        assert!(declaration.contains(field));
+        assert!(!declaration.contains(&format!("pub {field}")));
+    }
+}
+
+#[test]
+fn knowledge_capability_surface_contains_no_health_or_management_fields() {
+    let source = include_str!("../src/knowledge.rs");
+    let start = source
+        .find("pub struct KnowledgeBackendCapabilities")
+        .expect("capability declaration");
+    let end = source[start..]
+        .find("\n}\n")
+        .map(|offset| start + offset + 3)
+        .expect("capability declaration end");
+    let declaration = &source[start..end];
+
+    for forbidden in [
+        "healthy:", "ready:", "admin:", "ingest:", "delete:", "rebuild:",
+    ] {
+        assert!(!declaration.contains(forbidden));
+    }
 }

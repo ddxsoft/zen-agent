@@ -8,7 +8,7 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::{SessionId, WorkspaceId};
+use crate::{CredentialReference, ExternalSourceTrustPolicyId, SessionId, WorkspaceId};
 
 pub const MAX_KNOWLEDGE_ID_BYTES: usize = 128;
 pub const MAX_KNOWLEDGE_QUERY_BYTES: usize = 4_096;
@@ -71,6 +71,7 @@ knowledge_identifier!(KnowledgeSourceId, "knowledge source id");
 knowledge_identifier!(KnowledgeDocumentId, "knowledge document id");
 knowledge_identifier!(KnowledgeChunkId, "knowledge chunk id");
 knowledge_identifier!(KnowledgeContentDigest, "knowledge content digest");
+knowledge_identifier!(KnowledgeAdapterKind, "knowledge adapter kind");
 
 macro_rules! knowledge_bounded_text {
     ($name:ident, $label:literal, $maximum:expr) => {
@@ -403,6 +404,183 @@ pub struct KnowledgeSearchDiagnostics {
 pub struct KnowledgeSearchResult {
     pub hits: Vec<KnowledgeHit>,
     pub diagnostics: KnowledgeSearchDiagnostics,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeBackendCapabilities {
+    pub keyword: bool,
+    pub vector: bool,
+    pub hybrid: bool,
+    pub metadata_filter: bool,
+    pub fetch: bool,
+    pub freshness: bool,
+    pub citations: bool,
+    pub max_query_bytes: usize,
+    pub max_top_k: usize,
+    pub max_result_count: usize,
+    pub max_result_bytes: usize,
+}
+
+impl KnowledgeBackendCapabilities {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        keyword: bool,
+        vector: bool,
+        hybrid: bool,
+        metadata_filter: bool,
+        fetch: bool,
+        freshness: bool,
+        citations: bool,
+        max_query_bytes: usize,
+        max_top_k: usize,
+        max_result_count: usize,
+        max_result_bytes: usize,
+    ) -> Result<Self> {
+        if !(1..=MAX_KNOWLEDGE_QUERY_BYTES).contains(&max_query_bytes) {
+            return Err(anyhow!(
+                "knowledge capability max_query_bytes must be between 1 and {MAX_KNOWLEDGE_QUERY_BYTES}"
+            ));
+        }
+        if !(1..=MAX_KNOWLEDGE_TOP_K).contains(&max_top_k) {
+            return Err(anyhow!(
+                "knowledge capability max_top_k must be between 1 and {MAX_KNOWLEDGE_TOP_K}"
+            ));
+        }
+        if !(1..=MAX_KNOWLEDGE_TOP_K).contains(&max_result_count) {
+            return Err(anyhow!(
+                "knowledge capability max_result_count must be between 1 and {MAX_KNOWLEDGE_TOP_K}"
+            ));
+        }
+        if !(1..=MAX_KNOWLEDGE_RESULT_BYTES).contains(&max_result_bytes) {
+            return Err(anyhow!(
+                "knowledge capability max_result_bytes must be between 1 and {MAX_KNOWLEDGE_RESULT_BYTES}"
+            ));
+        }
+        Ok(Self {
+            keyword,
+            vector,
+            hybrid,
+            metadata_filter,
+            fetch,
+            freshness,
+            citations,
+            max_query_bytes,
+            max_top_k,
+            max_result_count,
+            max_result_bytes,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KnowledgePromptRetrievalPolicy {
+    Disabled,
+    Automatic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeBackendPolicy {
+    pub enabled: bool,
+    pub required: bool,
+    pub prompt_retrieval: KnowledgePromptRetrievalPolicy,
+}
+
+impl Default for KnowledgeBackendPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            required: false,
+            prompt_retrieval: KnowledgePromptRetrievalPolicy::Disabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KnowledgeBackendSourceScope {
+    Profile,
+    Workspace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KnowledgeBackendLocation {
+    FilesystemRoot(PathBuf),
+    Endpoint(KnowledgeUri),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeBackendAccessPolicy {
+    pub allow_network: bool,
+    pub allow_local_process: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeBackendDescriptor {
+    pub backend_id: KnowledgeBackendId,
+    pub display_name: KnowledgeTitle,
+    pub adapter_kind: KnowledgeAdapterKind,
+    pub policy: KnowledgeBackendPolicy,
+    pub location: KnowledgeBackendLocation,
+    pub source_scope: KnowledgeBackendSourceScope,
+    pub credential_refs: Vec<CredentialReference>,
+    pub trust_policy_id: Option<ExternalSourceTrustPolicyId>,
+    pub access_policy: KnowledgeBackendAccessPolicy,
+    pub capabilities: KnowledgeBackendCapabilities,
+}
+
+impl KnowledgeBackendDescriptor {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        backend_id: KnowledgeBackendId,
+        display_name: KnowledgeTitle,
+        adapter_kind: KnowledgeAdapterKind,
+        policy: KnowledgeBackendPolicy,
+        location: KnowledgeBackendLocation,
+        source_scope: KnowledgeBackendSourceScope,
+        credential_refs: Vec<CredentialReference>,
+        trust_policy_id: Option<ExternalSourceTrustPolicyId>,
+        access_policy: KnowledgeBackendAccessPolicy,
+        capabilities: KnowledgeBackendCapabilities,
+    ) -> Result<Self> {
+        if credential_refs.len() > MAX_KNOWLEDGE_CREDENTIAL_REFS {
+            return Err(anyhow!(
+                "knowledge backend descriptor exceeds {MAX_KNOWLEDGE_CREDENTIAL_REFS} credential references"
+            ));
+        }
+        let unique_refs = credential_refs
+            .iter()
+            .map(CredentialReference::as_str)
+            .collect::<BTreeSet<_>>();
+        if unique_refs.len() != credential_refs.len() {
+            return Err(anyhow!(
+                "knowledge backend descriptor contains duplicate credential references"
+            ));
+        }
+        if matches!(&location, KnowledgeBackendLocation::FilesystemRoot(root) if !root.is_absolute())
+        {
+            return Err(anyhow!(
+                "knowledge backend filesystem root must be absolute"
+            ));
+        }
+        Ok(Self {
+            backend_id,
+            display_name,
+            adapter_kind,
+            policy,
+            location,
+            source_scope,
+            credential_refs,
+            trust_policy_id,
+            access_policy,
+            capabilities,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeStaticValidationError {
+    pub backend_id: Option<KnowledgeBackendId>,
+    pub reason_code: KnowledgeReasonCode,
+    pub message: KnowledgeReasonMessage,
 }
 
 impl KnowledgeSearchResult {
