@@ -79,7 +79,8 @@ pub use extensions::{
 };
 #[cfg(feature = "full")]
 pub use knowledge::{
-    EmptyKnowledgeBackendRegistry, KnowledgeBackendRegistration, StaticKnowledgeBackendRegistry,
+    filesystem_knowledge_capabilities, EmptyKnowledgeBackendRegistry,
+    FilesystemKnowledgeRetriever, KnowledgeBackendRegistration, StaticKnowledgeBackendRegistry,
 };
 #[cfg(feature = "full")]
 pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};
