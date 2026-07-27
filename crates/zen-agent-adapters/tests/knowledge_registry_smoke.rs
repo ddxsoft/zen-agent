@@ -3,7 +3,10 @@ use std::{path::PathBuf, sync::Arc};
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_adapters::EmptyKnowledgeBackendRegistry;
-use zen_agent_adapters::{KnowledgeBackendRegistration, StaticKnowledgeBackendRegistry};
+use zen_agent_adapters::{
+    filesystem_knowledge_capabilities, filesystem_knowledge_registration,
+    KnowledgeBackendRegistration, StaticKnowledgeBackendRegistry,
+};
 use zen_agent_domain::{
     KnowledgeAdapterKind, KnowledgeBackendAccessPolicy, KnowledgeBackendCapabilities,
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendLocation,
@@ -76,6 +79,28 @@ fn descriptor(backend_id: &str, enabled: bool, required: bool) -> KnowledgeBacke
         .unwrap(),
     )
     .unwrap()
+}
+
+fn filesystem_descriptor(backend_id: &str, root: PathBuf) -> Result<KnowledgeBackendDescriptor> {
+    KnowledgeBackendDescriptor::new(
+        KnowledgeBackendId::new(backend_id)?,
+        KnowledgeTitle::new(format!("{backend_id} filesystem"))?,
+        KnowledgeAdapterKind::new("filesystem")?,
+        KnowledgeBackendPolicy {
+            enabled: true,
+            required: false,
+            prompt_retrieval: KnowledgePromptRetrievalPolicy::Disabled,
+        },
+        KnowledgeBackendLocation::FilesystemRoot(root),
+        KnowledgeBackendSourceScope::Workspace,
+        Vec::new(),
+        None,
+        KnowledgeBackendAccessPolicy {
+            allow_network: false,
+            allow_local_process: false,
+        },
+        filesystem_knowledge_capabilities(),
+    )
 }
 
 fn registration(descriptor: KnowledgeBackendDescriptor) -> KnowledgeBackendRegistration {
@@ -205,4 +230,60 @@ async fn duplicate_ids_are_rejected_with_scope_bounded_evidence() {
     let hidden_errors = registry.static_validation_errors(&hidden).await.unwrap();
     assert_eq!(hidden_errors.len(), 1);
     assert!(hidden_errors[0].backend_id.is_none());
+}
+
+#[tokio::test]
+async fn filesystem_registration_preserves_invalid_backend_evidence() -> Result<()> {
+    let authorization = tempfile::TempDir::new()?;
+    let outside = tempfile::TempDir::new()?;
+    let valid_root = authorization.path().join("docs");
+    std::fs::create_dir_all(&valid_root)?;
+    let valid = filesystem_knowledge_registration(
+        filesystem_descriptor("docs", valid_root)?,
+        authorization.path().to_path_buf(),
+    )
+    .expect("valid filesystem registration");
+    let invalid = match filesystem_knowledge_registration(
+        filesystem_descriptor("outside", outside.path().to_path_buf())?,
+        authorization.path().to_path_buf(),
+    ) {
+        Ok(_) => panic!("outside root must be rejected"),
+        Err(error) => error,
+    };
+    let registry = StaticKnowledgeBackendRegistry::new(vec![valid], vec![invalid]);
+    let scope = KnowledgeRequestScope::from_trusted_context(
+        WorkspaceId("workspace".to_owned()),
+        authorization.path().to_path_buf(),
+        None,
+        KnowledgeRequestOrigin::Operator,
+        [
+            KnowledgeBackendId::new("docs")?,
+            KnowledgeBackendId::new("outside")?,
+        ],
+    )?;
+
+    assert!(matches!(
+        registry
+            .resolve_retriever(&scope, &KnowledgeBackendId::new("docs")?)
+            .await?,
+        KnowledgeRetrieverLookup::Found(_)
+    ));
+    assert!(matches!(
+        registry
+            .resolve_retriever(&scope, &KnowledgeBackendId::new("outside")?)
+            .await?,
+        KnowledgeRetrieverLookup::NotFound { .. }
+    ));
+    let errors = registry.static_validation_errors(&scope).await?;
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].reason_code,
+        KnowledgeReasonCode::BackendInvalidConfig
+    );
+    assert_eq!(
+        errors[0].message.as_str(),
+        "filesystem knowledge backend configuration rejected"
+    );
+
+    Ok(())
 }

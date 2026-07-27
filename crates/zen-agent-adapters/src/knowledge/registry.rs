@@ -11,6 +11,8 @@ use zen_agent_ports::{
     KnowledgeRetrieverPort,
 };
 
+use super::filesystem::FilesystemKnowledgeRetriever;
+
 #[derive(Clone)]
 pub struct KnowledgeBackendRegistration {
     pub descriptor: KnowledgeBackendDescriptor,
@@ -23,6 +25,27 @@ pub struct EmptyKnowledgeBackendRegistry;
 pub struct StaticKnowledgeBackendRegistry {
     entries: BTreeMap<KnowledgeBackendId, KnowledgeBackendRegistration>,
     validation_errors: Vec<KnowledgeStaticValidationError>,
+}
+
+pub fn filesystem_knowledge_registration(
+    descriptor: KnowledgeBackendDescriptor,
+    authorization_root: std::path::PathBuf,
+) -> std::result::Result<KnowledgeBackendRegistration, KnowledgeStaticValidationError> {
+    let backend_id = descriptor.backend_id.clone();
+    match FilesystemKnowledgeRetriever::new(descriptor.clone(), authorization_root) {
+        Ok(retriever) => Ok(KnowledgeBackendRegistration {
+            descriptor,
+            retriever: Arc::new(retriever),
+        }),
+        Err(_) => Err(KnowledgeStaticValidationError {
+            backend_id: Some(backend_id),
+            reason_code: KnowledgeReasonCode::BackendInvalidConfig,
+            message: KnowledgeReasonMessage::new(
+                "filesystem knowledge backend configuration rejected",
+            )
+            .expect("static bounded message"),
+        }),
+    }
 }
 
 impl StaticKnowledgeBackendRegistry {

@@ -7,7 +7,9 @@ use anyhow::Result;
 use tempfile::TempDir;
 use time::{Duration, OffsetDateTime};
 use zen_agent_adapters::{filesystem_knowledge_capabilities, FilesystemKnowledgeRetriever};
-use zen_agent_adapters::{KnowledgeBackendRegistration, StaticKnowledgeBackendRegistry};
+use zen_agent_adapters::{
+    filesystem_knowledge_registration, KnowledgeBackendRegistration, StaticKnowledgeBackendRegistry,
+};
 use zen_agent_domain::{
     KnowledgeAdapterKind, KnowledgeBackendAccessPolicy, KnowledgeBackendCapabilities,
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendLocation,
@@ -809,6 +811,120 @@ async fn filesystem_unreadable_invalid_and_oversized_files_are_redacted() -> Res
     assert!(!rendered.contains(authorization.path().to_string_lossy().as_ref()));
 
     Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_registration_is_no_io_and_preserves_registry_semantics() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let backend_root = authorization.path().join("docs");
+    copy_tree(&fixture_root(), &backend_root)?;
+    let descriptor = filesystem_descriptor("docs", backend_root.clone())?;
+    assert_eq!(descriptor.capabilities, filesystem_knowledge_capabilities());
+    assert!(descriptor.capabilities.keyword);
+    assert!(descriptor.capabilities.fetch);
+    assert!(!descriptor.capabilities.vector);
+    assert!(!descriptor.capabilities.hybrid);
+    assert!(!descriptor.capabilities.metadata_filter);
+    let registration =
+        filesystem_knowledge_registration(descriptor.clone(), authorization.path().to_path_buf())
+            .expect("valid registration");
+    let registry = StaticKnowledgeBackendRegistry::new(vec![registration], Vec::new());
+    let scope = trusted_scope(authorization.path().to_path_buf(), "docs")?;
+    std::fs::rename(&backend_root, authorization.path().join("renamed"))?;
+    assert_eq!(registry.list_descriptors(&scope).await?.len(), 1);
+    assert!(matches!(
+        registry
+            .inspect_descriptor(&scope, &KnowledgeBackendId::new("docs")?)
+            .await?,
+        zen_agent_ports::KnowledgeDescriptorLookup::Found(_)
+    ));
+    assert!(matches!(
+        registry
+            .resolve_retriever(&scope, &KnowledgeBackendId::new("docs")?)
+            .await?,
+        KnowledgeRetrieverLookup::Found(_)
+    ));
+
+    let disabled_root = authorization.path().join("disabled");
+    std::fs::create_dir_all(&disabled_root)?;
+    let mut disabled = filesystem_descriptor("disabled", disabled_root)?;
+    disabled.policy.enabled = false;
+    let disabled_registration =
+        filesystem_knowledge_registration(disabled, authorization.path().to_path_buf())
+            .expect("disabled descriptor remains statically valid");
+    let disabled_registry =
+        StaticKnowledgeBackendRegistry::new(vec![disabled_registration], Vec::new());
+    let disabled_scope = trusted_scope(authorization.path().to_path_buf(), "disabled")?;
+    assert!(matches!(
+        disabled_registry
+            .resolve_retriever(&disabled_scope, &KnowledgeBackendId::new("disabled")?)
+            .await?,
+        KnowledgeRetrieverLookup::NotFound { .. }
+    ));
+
+    let duplicate_root = authorization.path().join("duplicate");
+    std::fs::create_dir_all(&duplicate_root)?;
+    let duplicate_descriptor = filesystem_descriptor("duplicate", duplicate_root)?;
+    let first = filesystem_knowledge_registration(
+        duplicate_descriptor.clone(),
+        authorization.path().to_path_buf(),
+    )
+    .expect("first duplicate registration");
+    let second =
+        filesystem_knowledge_registration(duplicate_descriptor, authorization.path().to_path_buf())
+            .expect("second duplicate registration");
+    let duplicate_registry = StaticKnowledgeBackendRegistry::new(vec![first, second], Vec::new());
+    let duplicate_scope = trusted_scope(authorization.path().to_path_buf(), "duplicate")?;
+    assert!(matches!(
+        duplicate_registry
+            .resolve_retriever(&duplicate_scope, &KnowledgeBackendId::new("duplicate")?)
+            .await?,
+        KnowledgeRetrieverLookup::NotFound { .. }
+    ));
+    assert_eq!(
+        duplicate_registry
+            .static_validation_errors(&duplicate_scope)
+            .await?
+            .len(),
+        1
+    );
+
+    Ok(())
+}
+
+#[test]
+fn filesystem_public_boundary_excludes_admin_vector_memory_and_process_surfaces() {
+    let knowledge_sources = [
+        include_str!("../src/knowledge/filesystem.rs"),
+        include_str!("../src/knowledge/filesystem_scan.rs"),
+        include_str!("../src/knowledge/filesystem_rank.rs"),
+        include_str!("../src/knowledge/registry.rs"),
+        include_str!("../src/knowledge/mod.rs"),
+    ]
+    .join("\n");
+    for forbidden in [
+        "KnowledgeAdminPort",
+        "pub async fn ingest",
+        "pub async fn rebuild_index",
+        "pub async fn delete_document",
+        "MemoryStorePort",
+        "MemoryVectorIndexPort",
+        "embedding_vector",
+        "query_vector",
+        "credential_value",
+        "std::process::Command",
+        "spawn_blocking",
+    ] {
+        assert!(
+            !knowledge_sources.contains(forbidden),
+            "forbidden knowledge boundary token: {forbidden}"
+        );
+    }
+    let public_module = include_str!("../src/knowledge/mod.rs");
+    assert!(!public_module.contains("pub use filesystem_scan"));
+    assert!(!public_module.contains("pub use filesystem_rank"));
+    let coordinator = include_str!("../../zen-agent-app/src/knowledge/coordinator.rs");
+    assert!(!coordinator.contains("FilesystemKnowledge"));
 }
 
 #[cfg(unix)]
