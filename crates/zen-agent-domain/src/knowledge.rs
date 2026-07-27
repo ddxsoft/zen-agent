@@ -1,0 +1,371 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{anyhow, Result};
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+use crate::{SessionId, WorkspaceId};
+
+pub const MAX_KNOWLEDGE_ID_BYTES: usize = 128;
+pub const MAX_KNOWLEDGE_QUERY_BYTES: usize = 4_096;
+pub const MAX_KNOWLEDGE_TOP_K: usize = 50;
+pub const MAX_KNOWLEDGE_TOKEN_BUDGET: usize = 32_768;
+pub const MAX_KNOWLEDGE_BACKEND_FILTERS: usize = 32;
+pub const MAX_KNOWLEDGE_SOURCE_FILTERS: usize = 32;
+pub const MAX_KNOWLEDGE_ALLOWED_BACKENDS: usize = 64;
+pub const MAX_KNOWLEDGE_CREDENTIAL_REFS: usize = 16;
+pub const MAX_KNOWLEDGE_METADATA_ENTRIES: usize = 32;
+pub const MAX_KNOWLEDGE_METADATA_KEY_BYTES: usize = 64;
+pub const MAX_KNOWLEDGE_METADATA_VALUE_BYTES: usize = 512;
+pub const MAX_KNOWLEDGE_TITLE_BYTES: usize = 512;
+pub const MAX_KNOWLEDGE_URI_BYTES: usize = 2_048;
+pub const MAX_KNOWLEDGE_EXCERPT_BYTES: usize = 16_384;
+pub const MAX_KNOWLEDGE_RESULT_BYTES: usize = 262_144;
+pub const MAX_KNOWLEDGE_DOCUMENT_BYTES: usize = 65_536;
+pub const MAX_KNOWLEDGE_CONTENT_TYPE_BYTES: usize = 128;
+pub const MAX_KNOWLEDGE_REASON_MESSAGE_BYTES: usize = 512;
+
+fn validate_identifier(value: String, label: &str) -> Result<String> {
+    if value.is_empty()
+        || value.len() > MAX_KNOWLEDGE_ID_BYTES
+        || !value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+    {
+        return Err(anyhow!(
+            "{label} must be 1-{MAX_KNOWLEDGE_ID_BYTES} ASCII alnum, dash, underscore, or dot characters"
+        ));
+    }
+    Ok(value)
+}
+
+macro_rules! knowledge_identifier {
+    ($name:ident, $label:literal) => {
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn new(value: impl Into<String>) -> Result<Self> {
+                Ok(Self(validate_identifier(value.into(), $label)?))
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(&self.0)
+            }
+        }
+    };
+}
+
+knowledge_identifier!(KnowledgeBackendId, "knowledge backend id");
+knowledge_identifier!(KnowledgeSourceId, "knowledge source id");
+knowledge_identifier!(KnowledgeDocumentId, "knowledge document id");
+knowledge_identifier!(KnowledgeChunkId, "knowledge chunk id");
+knowledge_identifier!(KnowledgeContentDigest, "knowledge content digest");
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct KnowledgeQueryText(String);
+
+impl KnowledgeQueryText {
+    pub fn new(value: impl Into<String>) -> Result<Self> {
+        let value = value.into();
+        validate_bounded_visible_text(&value, "knowledge query text", MAX_KNOWLEDGE_QUERY_BYTES)?;
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct KnowledgeMetadata(BTreeMap<String, String>);
+
+impl KnowledgeMetadata {
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    pub fn try_from_iter<K, V, I>(entries: I) -> Result<Self>
+    where
+        K: Into<String>,
+        V: Into<String>,
+        I: IntoIterator<Item = (K, V)>,
+    {
+        let mut values = BTreeMap::new();
+        for (key, value) in entries {
+            if values.len() >= MAX_KNOWLEDGE_METADATA_ENTRIES {
+                return Err(anyhow!(
+                    "knowledge metadata exceeds {MAX_KNOWLEDGE_METADATA_ENTRIES} entries"
+                ));
+            }
+            let key = key.into();
+            let value = value.into();
+            validate_bounded_visible_text(
+                &key,
+                "knowledge metadata key",
+                MAX_KNOWLEDGE_METADATA_KEY_BYTES,
+            )?;
+            validate_bounded_visible_text(
+                &value,
+                "knowledge metadata value",
+                MAX_KNOWLEDGE_METADATA_VALUE_BYTES,
+            )?;
+            if values.insert(key, value).is_some() {
+                return Err(anyhow!("knowledge metadata contains a duplicate key"));
+            }
+        }
+        Ok(Self(values))
+    }
+
+    pub fn as_map(&self) -> &BTreeMap<String, String> {
+        &self.0
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KnowledgeRequestOrigin {
+    Prompt,
+    Operator,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KnowledgeRequestScope {
+    workspace_id: WorkspaceId,
+    authorization_root: PathBuf,
+    session_id: Option<SessionId>,
+    origin: KnowledgeRequestOrigin,
+    allowed_backend_ids: BTreeSet<KnowledgeBackendId>,
+}
+
+impl KnowledgeRequestScope {
+    pub fn from_trusted_context(
+        workspace_id: WorkspaceId,
+        authorization_root: PathBuf,
+        session_id: Option<SessionId>,
+        origin: KnowledgeRequestOrigin,
+        allowed_backend_ids: impl IntoIterator<Item = KnowledgeBackendId>,
+    ) -> Result<Self> {
+        if workspace_id.0.trim().is_empty() {
+            return Err(anyhow!("knowledge request workspace id must not be empty"));
+        }
+        if !authorization_root.is_absolute() {
+            return Err(anyhow!(
+                "knowledge request authorization root must be absolute"
+            ));
+        }
+
+        let mut allowed = BTreeSet::new();
+        for backend_id in allowed_backend_ids {
+            if allowed.len() >= MAX_KNOWLEDGE_ALLOWED_BACKENDS {
+                return Err(anyhow!(
+                    "knowledge request scope exceeds {MAX_KNOWLEDGE_ALLOWED_BACKENDS} allowed backends"
+                ));
+            }
+            if !allowed.insert(backend_id) {
+                return Err(anyhow!(
+                    "knowledge request scope contains duplicate backend ids"
+                ));
+            }
+        }
+
+        Ok(Self {
+            workspace_id,
+            authorization_root,
+            session_id,
+            origin,
+            allowed_backend_ids: allowed,
+        })
+    }
+
+    pub fn workspace_id(&self) -> &WorkspaceId {
+        &self.workspace_id
+    }
+
+    pub fn authorization_root(&self) -> &Path {
+        &self.authorization_root
+    }
+
+    pub fn session_id(&self) -> Option<&SessionId> {
+        self.session_id.as_ref()
+    }
+
+    pub fn origin(&self) -> KnowledgeRequestOrigin {
+        self.origin
+    }
+
+    pub fn allowed_backend_ids(&self) -> &BTreeSet<KnowledgeBackendId> {
+        &self.allowed_backend_ids
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KnowledgeQuery {
+    pub scope: KnowledgeRequestScope,
+    pub text: KnowledgeQueryText,
+    pub backend_ids: Vec<KnowledgeBackendId>,
+    pub source_ids: Vec<KnowledgeSourceId>,
+    pub metadata_filter: KnowledgeMetadata,
+    pub top_k: usize,
+    pub token_budget: usize,
+    pub deadline: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum KnowledgeReasonCode {
+    BackendNoneConfigured,
+    BackendInvalidConfig,
+    BackendDisabled,
+    BackendNotFound,
+    BackendCredentialMissing,
+    BackendTrustBlocked,
+    BackendTimeout,
+    BackendResponseLimitExceeded,
+    BackendCheckReady,
+    BackendFailed,
+    SearchZeroMatch,
+    SearchDegraded,
+    SearchReady,
+}
+
+impl KnowledgeReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::BackendNoneConfigured => "knowledge.backend.none_configured",
+            Self::BackendInvalidConfig => "knowledge.backend.invalid_config",
+            Self::BackendDisabled => "knowledge.backend.disabled",
+            Self::BackendNotFound => "knowledge.backend.not_found",
+            Self::BackendCredentialMissing => "knowledge.backend.credential_missing",
+            Self::BackendTrustBlocked => "knowledge.backend.trust_blocked",
+            Self::BackendTimeout => "knowledge.backend.timeout",
+            Self::BackendResponseLimitExceeded => "knowledge.backend.response_limit_exceeded",
+            Self::BackendCheckReady => "knowledge.backend.check_ready",
+            Self::BackendFailed => "knowledge.backend.failed",
+            Self::SearchZeroMatch => "knowledge.search.zero_match",
+            Self::SearchDegraded => "knowledge.search.degraded",
+            Self::SearchReady => "knowledge.search.ready",
+        }
+    }
+
+    pub fn from_code_lossy(value: &str) -> Self {
+        match value {
+            "knowledge.backend.none_configured" => Self::BackendNoneConfigured,
+            "knowledge.backend.invalid_config" => Self::BackendInvalidConfig,
+            "knowledge.backend.disabled" => Self::BackendDisabled,
+            "knowledge.backend.not_found" => Self::BackendNotFound,
+            "knowledge.backend.credential_missing" => Self::BackendCredentialMissing,
+            "knowledge.backend.trust_blocked" => Self::BackendTrustBlocked,
+            "knowledge.backend.timeout" => Self::BackendTimeout,
+            "knowledge.backend.response_limit_exceeded" => Self::BackendResponseLimitExceeded,
+            "knowledge.backend.check_ready" => Self::BackendCheckReady,
+            "knowledge.search.zero_match" => Self::SearchZeroMatch,
+            "knowledge.search.degraded" => Self::SearchDegraded,
+            "knowledge.search.ready" => Self::SearchReady,
+            _ => Self::BackendFailed,
+        }
+    }
+}
+
+impl KnowledgeQuery {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        scope: KnowledgeRequestScope,
+        text: KnowledgeQueryText,
+        backend_ids: Vec<KnowledgeBackendId>,
+        source_ids: Vec<KnowledgeSourceId>,
+        metadata_filter: KnowledgeMetadata,
+        top_k: usize,
+        token_budget: usize,
+        deadline: OffsetDateTime,
+    ) -> Result<Self> {
+        validate_filter_count(
+            "knowledge backend filter",
+            backend_ids.len(),
+            MAX_KNOWLEDGE_BACKEND_FILTERS,
+        )?;
+        validate_filter_count(
+            "knowledge source filter",
+            source_ids.len(),
+            MAX_KNOWLEDGE_SOURCE_FILTERS,
+        )?;
+        ensure_unique("knowledge backend filter", &backend_ids)?;
+        ensure_unique("knowledge source filter", &source_ids)?;
+        if backend_ids
+            .iter()
+            .any(|backend_id| !scope.allowed_backend_ids.contains(backend_id))
+        {
+            return Err(anyhow!(
+                "knowledge backend filter exceeds the request scope allowlist"
+            ));
+        }
+        if !(1..=MAX_KNOWLEDGE_TOP_K).contains(&top_k) {
+            return Err(anyhow!(
+                "knowledge top_k must be between 1 and {MAX_KNOWLEDGE_TOP_K}"
+            ));
+        }
+        if !(1..=MAX_KNOWLEDGE_TOKEN_BUDGET).contains(&token_budget) {
+            return Err(anyhow!(
+                "knowledge token budget must be between 1 and {MAX_KNOWLEDGE_TOKEN_BUDGET}"
+            ));
+        }
+
+        Ok(Self {
+            scope,
+            text,
+            backend_ids,
+            source_ids,
+            metadata_filter,
+            top_k,
+            token_budget,
+            deadline,
+        })
+    }
+}
+
+fn validate_filter_count(label: &str, count: usize, maximum: usize) -> Result<()> {
+    if count > maximum {
+        return Err(anyhow!("{label} exceeds {maximum} entries"));
+    }
+    Ok(())
+}
+
+fn ensure_unique<T>(label: &str, values: &[T]) -> Result<()>
+where
+    T: Ord + Clone,
+{
+    let unique = values.iter().cloned().collect::<BTreeSet<_>>();
+    if unique.len() != values.len() {
+        return Err(anyhow!("{label} contains duplicates"));
+    }
+    Ok(())
+}
+
+fn validate_bounded_visible_text(value: &str, label: &str, max_bytes: usize) -> Result<()> {
+    if value.trim().is_empty() {
+        return Err(anyhow!("{label} must not be empty"));
+    }
+    if value.len() > max_bytes {
+        return Err(anyhow!("{label} exceeds {max_bytes} bytes"));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(anyhow!("{label} contains control characters"));
+    }
+    Ok(())
+}

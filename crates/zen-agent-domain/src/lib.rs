@@ -13,6 +13,7 @@ mod extensions;
 mod external_source_trust;
 mod gateway;
 mod hook;
+pub mod knowledge;
 mod learning;
 mod llm;
 mod maintenance_job;
