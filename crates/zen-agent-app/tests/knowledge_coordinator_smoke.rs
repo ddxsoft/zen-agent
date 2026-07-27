@@ -17,12 +17,13 @@ use zen_agent_app::{
 use zen_agent_domain::{
     KnowledgeAdapterKind, KnowledgeBackendAccessPolicy, KnowledgeBackendCapabilities,
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendLocation,
-    KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeCitation, KnowledgeDocument,
-    KnowledgeDocumentId, KnowledgeExcerpt, KnowledgeFreshness, KnowledgeHit, KnowledgeMetadata,
-    KnowledgePromptRetrievalPolicy, KnowledgeQuery, KnowledgeQueryText, KnowledgeReasonCode,
-    KnowledgeReference, KnowledgeRelevance, KnowledgeRequestOrigin, KnowledgeRequestScope,
-    KnowledgeSearchDiagnostics, KnowledgeSearchResult, KnowledgeSearchState, KnowledgeSourceId,
-    KnowledgeTitle, KnowledgeUri, WorkspaceId,
+    KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeChunkId, KnowledgeCitation,
+    KnowledgeContentDigest, KnowledgeDocument, KnowledgeDocumentId, KnowledgeExcerpt,
+    KnowledgeFreshness, KnowledgeHit, KnowledgeMetadata, KnowledgePromptRetrievalPolicy,
+    KnowledgeQuery, KnowledgeQueryText, KnowledgeReasonCode, KnowledgeReference,
+    KnowledgeRelevance, KnowledgeRequestOrigin, KnowledgeRequestScope, KnowledgeSearchDiagnostics,
+    KnowledgeSearchResult, KnowledgeSearchState, KnowledgeSourceId, KnowledgeTitle, KnowledgeUri,
+    WorkspaceId,
 };
 use zen_agent_ports::KnowledgeRetrieverPort;
 
@@ -111,6 +112,29 @@ impl KnowledgeHitPolicy for AllowTrusted {
     }
 }
 
+struct MetadataPolicy;
+
+impl KnowledgeHitPolicy for MetadataPolicy {
+    fn evaluate(
+        &self,
+        _descriptor: &KnowledgeBackendDescriptor,
+        hit: &KnowledgeHit,
+    ) -> KnowledgeHitPolicyDecision {
+        let metadata = hit.metadata.as_map();
+        if metadata.get("blocked").is_some_and(|value| value == "true") {
+            return KnowledgeHitPolicyDecision::Block {
+                reason_code: KnowledgeReasonCode::BackendTrustBlocked,
+            };
+        }
+        let trust_tier = match metadata.get("trust").map(String::as_str) {
+            Some("trusted") => KnowledgeTrustTier::Trusted,
+            Some("reviewed") => KnowledgeTrustTier::Reviewed,
+            _ => KnowledgeTrustTier::Unverified,
+        };
+        KnowledgeHitPolicyDecision::Allow { trust_tier }
+    }
+}
+
 fn backend_id(value: &str) -> KnowledgeBackendId {
     KnowledgeBackendId::new(value).unwrap()
 }
@@ -192,6 +216,15 @@ fn result(state: KnowledgeSearchState, hits: Vec<KnowledgeHit>) -> KnowledgeSear
 }
 
 fn query(allowed: &[&str], selected: &[&str], top_k: usize) -> KnowledgeQuery {
+    query_with_budget(allowed, selected, top_k, 1_024)
+}
+
+fn query_with_budget(
+    allowed: &[&str],
+    selected: &[&str],
+    top_k: usize,
+    token_budget: usize,
+) -> KnowledgeQuery {
     let scope = KnowledgeRequestScope::from_trusted_context(
         WorkspaceId("workspace".to_owned()),
         PathBuf::from(env!("CARGO_MANIFEST_DIR")),
@@ -207,7 +240,7 @@ fn query(allowed: &[&str], selected: &[&str], top_k: usize) -> KnowledgeQuery {
         Vec::new(),
         KnowledgeMetadata::empty(),
         top_k,
-        1_024,
+        token_budget,
         OffsetDateTime::now_utc() + Duration::seconds(30),
     )
     .unwrap()
@@ -242,6 +275,52 @@ fn coordinator_from_registrations(
         )),
         Arc::new(AllowTrusted),
     )
+}
+
+fn coordinator_with_policy(
+    registrations: Vec<KnowledgeBackendRegistration>,
+    policy: Arc<dyn KnowledgeHitPolicy>,
+) -> KnowledgeCoordinator {
+    KnowledgeCoordinator::new(
+        Arc::new(StaticKnowledgeBackendRegistry::new(
+            registrations,
+            Vec::new(),
+        )),
+        policy,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ranked_hit(
+    backend: &str,
+    source: &str,
+    document: &str,
+    chunk: Option<&str>,
+    uri: Option<&str>,
+    digest: Option<&str>,
+    rank: u32,
+    score: u16,
+    updated_at: Option<OffsetDateTime>,
+    metadata: &[(&str, &str)],
+    excerpt: &str,
+) -> KnowledgeHit {
+    KnowledgeHit {
+        citation: KnowledgeCitation {
+            reference: KnowledgeReference {
+                backend_id: backend_id(backend),
+                source_id: KnowledgeSourceId::new(source).unwrap(),
+                document_id: KnowledgeDocumentId::new(document).unwrap(),
+                chunk_id: chunk.map(|value| KnowledgeChunkId::new(value).unwrap()),
+                uri: uri.map(|value| KnowledgeUri::new(value).unwrap()),
+                content_digest: digest.map(|value| KnowledgeContentDigest::new(value).unwrap()),
+            },
+            title: KnowledgeTitle::new(format!("Document {document}")).unwrap(),
+        },
+        excerpt: KnowledgeExcerpt::new(excerpt).unwrap(),
+        relevance: KnowledgeRelevance::new(rank, Some(score)).unwrap(),
+        freshness: KnowledgeFreshness { updated_at },
+        metadata: KnowledgeMetadata::try_from_iter(metadata.iter().copied()).unwrap(),
+    }
 }
 
 #[tokio::test]
@@ -499,4 +578,255 @@ async fn coordinator_deadline_aborts_and_drains_pending_work() {
     assert_eq!(active.load(Ordering::SeqCst), 0);
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
     assert!(!completed_after_sleep.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn ranking_is_deterministic_and_ignores_cross_backend_raw_score() {
+    let ranking_at = OffsetDateTime::now_utc() + Duration::seconds(30);
+    let candidates = vec![
+        ranked_hit(
+            "docs",
+            "source",
+            "reviewed",
+            None,
+            None,
+            None,
+            1,
+            1_000,
+            Some(ranking_at - Duration::days(10)),
+            &[("trust", "reviewed"), ("match_kind", "keyword")],
+            "reviewed",
+        ),
+        ranked_hit(
+            "docs",
+            "source",
+            "trusted",
+            None,
+            None,
+            None,
+            1,
+            1,
+            Some(ranking_at - Duration::days(300)),
+            &[("trust", "trusted")],
+            "trusted",
+        ),
+        ranked_hit(
+            "docs",
+            "source",
+            "exact",
+            None,
+            None,
+            None,
+            1,
+            999,
+            Some(ranking_at - Duration::days(20)),
+            &[("trust", "reviewed"), ("match_kind", "exact")],
+            "exact",
+        ),
+    ];
+    let execute = |mut hits: Vec<KnowledgeHit>| {
+        let coordinator = coordinator_with_policy(
+            vec![KnowledgeBackendRegistration {
+                descriptor: descriptor("docs", true, false),
+                retriever: Arc::new(FixedRetriever {
+                    result: result(KnowledgeSearchState::Ready, {
+                        hits.shrink_to_fit();
+                        hits
+                    }),
+                }),
+            }],
+            Arc::new(MetadataPolicy),
+        );
+        async move {
+            coordinator
+                .search(KnowledgeCoordinatorRequest {
+                    query: query(&["docs"], &[], 5),
+                })
+                .await
+                .unwrap()
+                .hits
+                .into_iter()
+                .map(|hit| hit.citation.reference.document_id.as_str().to_owned())
+                .collect::<Vec<_>>()
+        }
+    };
+    let forward = execute(candidates.clone()).await;
+    let reverse = execute(candidates.into_iter().rev().collect()).await;
+    assert_eq!(forward, reverse);
+    assert_eq!(forward, vec!["trusted", "exact", "reviewed"]);
+}
+
+#[tokio::test]
+async fn dedupe_uses_uri_identity_and_digest() {
+    let candidates = vec![
+        ranked_hit(
+            "docs",
+            "source",
+            "uri-winner",
+            None,
+            Some("HTTPS://Docs.Example/a/#fragment"),
+            None,
+            1,
+            500,
+            None,
+            &[],
+            "one",
+        ),
+        ranked_hit(
+            "docs",
+            "source",
+            "uri-loser",
+            None,
+            Some("https://docs.example/a"),
+            None,
+            2,
+            500,
+            None,
+            &[],
+            "two",
+        ),
+        ranked_hit(
+            "docs",
+            "source",
+            "same-document",
+            Some("chunk-a"),
+            None,
+            None,
+            3,
+            500,
+            None,
+            &[],
+            "three",
+        ),
+        ranked_hit(
+            "docs",
+            "source",
+            "same-document",
+            Some("chunk-b"),
+            None,
+            None,
+            4,
+            500,
+            None,
+            &[],
+            "four",
+        ),
+        ranked_hit(
+            "docs",
+            "source",
+            "digest-winner",
+            None,
+            None,
+            Some("same-digest"),
+            5,
+            500,
+            None,
+            &[],
+            "five",
+        ),
+        ranked_hit(
+            "docs",
+            "other",
+            "digest-loser",
+            None,
+            None,
+            Some("same-digest"),
+            6,
+            500,
+            None,
+            &[],
+            "six",
+        ),
+    ];
+    let coordinator = coordinator_with_policy(
+        vec![KnowledgeBackendRegistration {
+            descriptor: descriptor("docs", true, false),
+            retriever: Arc::new(FixedRetriever {
+                result: result(KnowledgeSearchState::Ready, candidates),
+            }),
+        }],
+        Arc::new(MetadataPolicy),
+    );
+    let outcome = coordinator
+        .search(KnowledgeCoordinatorRequest {
+            query: query(&["docs"], &[], 10),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome
+            .hits
+            .iter()
+            .map(|hit| hit.citation.reference.document_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["uri-winner", "same-document", "digest-winner"]
+    );
+    assert_eq!(outcome.diagnostics.deduplicated_count, 3);
+}
+
+#[tokio::test]
+async fn policy_and_total_budgets_preserve_citations() {
+    let candidates = vec![
+        ranked_hit(
+            "docs",
+            "source",
+            "blocked",
+            None,
+            None,
+            None,
+            1,
+            500,
+            None,
+            &[("blocked", "true")],
+            "blocked",
+        ),
+        ranked_hit(
+            "docs",
+            "source",
+            "too-large",
+            None,
+            None,
+            None,
+            2,
+            500,
+            None,
+            &[("trust", "trusted")],
+            "this excerpt is intentionally too large for the tiny token budget",
+        ),
+        ranked_hit(
+            "docs",
+            "source",
+            "fits",
+            None,
+            None,
+            None,
+            3,
+            500,
+            None,
+            &[("trust", "reviewed")],
+            "ok",
+        ),
+    ];
+    let coordinator = coordinator_with_policy(
+        vec![KnowledgeBackendRegistration {
+            descriptor: descriptor("docs", true, false),
+            retriever: Arc::new(FixedRetriever {
+                result: result(KnowledgeSearchState::Ready, candidates),
+            }),
+        }],
+        Arc::new(MetadataPolicy),
+    );
+    let outcome = coordinator
+        .search(KnowledgeCoordinatorRequest {
+            query: query_with_budget(&["docs"], &[], 3, 8),
+        })
+        .await
+        .unwrap();
+    assert_eq!(outcome.hits.len(), 1);
+    assert_eq!(
+        outcome.hits[0].citation.reference.document_id.as_str(),
+        "fits"
+    );
+    assert_eq!(outcome.diagnostics.citation_count, 1);
+    assert!(outcome.diagnostics.truncated);
 }
