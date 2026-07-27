@@ -11,6 +11,8 @@ mod extensions;
 #[cfg(feature = "full")]
 mod llm;
 #[cfg(feature = "full")]
+mod knowledge;
+#[cfg(feature = "full")]
 mod managed_runtime;
 #[cfg(feature = "full")]
 mod mcp_auth;
@@ -77,6 +79,11 @@ pub use extensions::{
 };
 #[cfg(feature = "full")]
 pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};
+#[cfg(feature = "full")]
+pub use knowledge::{
+    EmptyKnowledgeBackendRegistry, KnowledgeBackendRegistration,
+    StaticKnowledgeBackendRegistry,
+};
 #[cfg(feature = "full")]
 pub use managed_runtime::{
     LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle, LocalRuntimeResolver,
