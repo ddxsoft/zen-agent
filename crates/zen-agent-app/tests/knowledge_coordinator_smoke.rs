@@ -1,4 +1,10 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    },
+};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -37,6 +43,38 @@ impl KnowledgeRetrieverPort for FailingRetriever {
         Err(anyhow::anyhow!(
             "secret-token raw vendor response credential_value"
         ))
+    }
+
+    async fn fetch(&self, _reference: KnowledgeReference) -> Result<Option<KnowledgeDocument>> {
+        Ok(None)
+    }
+}
+
+struct SleepingRetriever {
+    active: Arc<AtomicUsize>,
+    completed_after_sleep: Arc<AtomicBool>,
+}
+
+struct ActiveGuard(Arc<AtomicUsize>);
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl KnowledgeRetrieverPort for SleepingRetriever {
+    async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities> {
+        Ok(capabilities())
+    }
+
+    async fn search(&self, _query: KnowledgeQuery) -> Result<KnowledgeSearchResult> {
+        self.active.fetch_add(1, Ordering::SeqCst);
+        let _guard = ActiveGuard(Arc::clone(&self.active));
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        self.completed_after_sleep.store(true, Ordering::SeqCst);
+        Ok(result(KnowledgeSearchState::ZeroMatch, Vec::new()))
     }
 
     async fn fetch(&self, _reference: KnowledgeReference) -> Result<Option<KnowledgeDocument>> {
@@ -194,6 +232,18 @@ fn coordinator(
     )
 }
 
+fn coordinator_from_registrations(
+    registrations: Vec<KnowledgeBackendRegistration>,
+) -> KnowledgeCoordinator {
+    KnowledgeCoordinator::new(
+        Arc::new(StaticKnowledgeBackendRegistry::new(
+            registrations,
+            Vec::new(),
+        )),
+        Arc::new(AllowTrusted),
+    )
+}
+
 #[tokio::test]
 async fn coordinator_distinguishes_ready_and_zero_match() {
     let ready = coordinator(vec![(
@@ -311,4 +361,142 @@ async fn coordinator_rejects_invalid_selection_and_redacts_failures() {
         limited.diagnostics.backend_diagnostics[0].reason_code,
         KnowledgeReasonCode::BackendResponseLimitExceeded
     );
+}
+
+#[tokio::test]
+async fn optional_backend_failure_preserves_other_ready_hits() {
+    let coordinator = coordinator_from_registrations(vec![
+        KnowledgeBackendRegistration {
+            descriptor: descriptor("ready", true, false),
+            retriever: Arc::new(FixedRetriever {
+                result: result(KnowledgeSearchState::Ready, vec![hit("ready", "winner")]),
+            }),
+        },
+        KnowledgeBackendRegistration {
+            descriptor: descriptor("zero", true, false),
+            retriever: Arc::new(FixedRetriever {
+                result: result(KnowledgeSearchState::ZeroMatch, Vec::new()),
+            }),
+        },
+        KnowledgeBackendRegistration {
+            descriptor: descriptor("failed", true, false),
+            retriever: Arc::new(FailingRetriever),
+        },
+    ]);
+    let outcome = coordinator
+        .search(KnowledgeCoordinatorRequest {
+            query: query(&["failed", "ready", "zero"], &[], 5),
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(outcome.hits.len(), 1);
+    assert_eq!(
+        outcome.hits[0].citation.reference.backend_id.as_str(),
+        "ready"
+    );
+    assert_eq!(outcome.diagnostics.state, KnowledgeSearchState::Degraded);
+    assert_eq!(
+        outcome.diagnostics.reason_code,
+        KnowledgeReasonCode::SearchDegraded
+    );
+    assert_eq!(outcome.diagnostics.ready_backend_count, 1);
+    assert_eq!(outcome.diagnostics.zero_match_backend_count, 1);
+    assert_eq!(outcome.diagnostics.degraded_backend_count, 1);
+}
+
+#[tokio::test]
+async fn selected_required_failure_is_fail_closed() {
+    for failed_state in [None, Some(KnowledgeSearchState::Degraded)] {
+        let required_retriever: Arc<dyn KnowledgeRetrieverPort> = match failed_state {
+            None => Arc::new(FailingRetriever),
+            Some(state) => Arc::new(FixedRetriever {
+                result: result(state, Vec::new()),
+            }),
+        };
+        let coordinator = coordinator_from_registrations(vec![
+            KnowledgeBackendRegistration {
+                descriptor: descriptor("optional", true, false),
+                retriever: Arc::new(FixedRetriever {
+                    result: result(KnowledgeSearchState::Ready, vec![hit("optional", "kept")]),
+                }),
+            },
+            KnowledgeBackendRegistration {
+                descriptor: descriptor("required", true, true),
+                retriever: required_retriever,
+            },
+        ]);
+        let error = coordinator
+            .search(KnowledgeCoordinatorRequest {
+                query: query(&["optional", "required"], &[], 5),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.kind,
+            KnowledgeCoordinatorErrorKind::RequiredBackendFailed
+        );
+        assert_eq!(error.backend_id.as_ref().unwrap().as_str(), "required");
+    }
+
+    let coordinator = coordinator_from_registrations(vec![
+        KnowledgeBackendRegistration {
+            descriptor: descriptor("optional", true, false),
+            retriever: Arc::new(FixedRetriever {
+                result: result(KnowledgeSearchState::Ready, vec![hit("optional", "kept")]),
+            }),
+        },
+        KnowledgeBackendRegistration {
+            descriptor: descriptor("required", true, true),
+            retriever: Arc::new(FailingRetriever),
+        },
+    ]);
+    let outcome = coordinator
+        .search(KnowledgeCoordinatorRequest {
+            query: query(&["optional", "required"], &["optional"], 5),
+        })
+        .await
+        .unwrap();
+    assert_eq!(outcome.hits.len(), 1);
+    assert_eq!(outcome.diagnostics.state, KnowledgeSearchState::Ready);
+}
+
+#[tokio::test(start_paused = true)]
+async fn coordinator_deadline_aborts_and_drains_pending_work() {
+    let active = Arc::new(AtomicUsize::new(0));
+    let completed_after_sleep = Arc::new(AtomicBool::new(false));
+    let coordinator = coordinator_from_registrations(vec![
+        KnowledgeBackendRegistration {
+            descriptor: descriptor("ready", true, false),
+            retriever: Arc::new(FixedRetriever {
+                result: result(KnowledgeSearchState::Ready, vec![hit("ready", "winner")]),
+            }),
+        },
+        KnowledgeBackendRegistration {
+            descriptor: descriptor("slow", true, false),
+            retriever: Arc::new(SleepingRetriever {
+                active: Arc::clone(&active),
+                completed_after_sleep: Arc::clone(&completed_after_sleep),
+            }),
+        },
+    ]);
+    let mut request_query = query(&["ready", "slow"], &[], 5);
+    request_query.deadline = OffsetDateTime::now_utc() + Duration::seconds(5);
+    let task = tokio::spawn(async move {
+        coordinator
+            .search(KnowledgeCoordinatorRequest {
+                query: request_query,
+            })
+            .await
+    });
+    tokio::task::yield_now().await;
+    assert_eq!(active.load(Ordering::SeqCst), 1);
+    tokio::time::advance(std::time::Duration::from_secs(5)).await;
+    let outcome = task.await.unwrap().unwrap();
+
+    assert_eq!(outcome.hits.len(), 1);
+    assert_eq!(outcome.diagnostics.timeout_backend_count, 1);
+    assert_eq!(active.load(Ordering::SeqCst), 0);
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    assert!(!completed_after_sleep.load(Ordering::SeqCst));
 }

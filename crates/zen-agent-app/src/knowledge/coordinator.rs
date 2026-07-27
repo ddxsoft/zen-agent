@@ -1,12 +1,18 @@
-use std::{fmt, sync::Arc, time::Instant};
+use std::{
+    collections::BTreeSet,
+    fmt,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use serde::Serialize;
 use zen_agent_domain::{
-    KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeQuery, KnowledgeReasonCode,
-    KnowledgeSearchResult, KnowledgeSearchState,
+    KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeHit, KnowledgeQuery,
+    KnowledgeReasonCode, KnowledgeSearchResult, KnowledgeSearchState,
 };
 use zen_agent_ports::{
     KnowledgeBackendRegistryPort, KnowledgeDescriptorLookup, KnowledgeRetrieverLookup,
+    KnowledgeRetrieverPort,
 };
 
 use super::{
@@ -23,7 +29,7 @@ pub struct KnowledgeCoordinatorRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct KnowledgeCoordinatorResult {
-    pub hits: Vec<zen_agent_domain::KnowledgeHit>,
+    pub hits: Vec<KnowledgeHit>,
     pub diagnostics: KnowledgeAggregateDiagnostics,
 }
 
@@ -62,6 +68,21 @@ pub struct KnowledgeCoordinator {
     hit_policy: Arc<dyn KnowledgeHitPolicy>,
 }
 
+struct ResolvedBackend {
+    descriptor: KnowledgeBackendDescriptor,
+    retriever: Arc<dyn KnowledgeRetrieverPort>,
+    query: KnowledgeQuery,
+}
+
+struct BackendOutcome {
+    descriptor: KnowledgeBackendDescriptor,
+    state: KnowledgeSearchState,
+    reason_code: KnowledgeReasonCode,
+    hits: Vec<KnowledgeHit>,
+    candidate_count: usize,
+    elapsed: Duration,
+}
+
 impl KnowledgeCoordinator {
     pub fn new(
         registry: Arc<dyn KnowledgeBackendRegistryPort>,
@@ -82,20 +103,12 @@ impl KnowledgeCoordinator {
             .registry
             .list_descriptors(&request.query.scope)
             .await
-            .map_err(|_| KnowledgeCoordinatorError {
-                kind: KnowledgeCoordinatorErrorKind::RegistryUnavailable,
-                backend_id: None,
-                reason_code: KnowledgeReasonCode::BackendFailed,
-            })?;
+            .map_err(|_| registry_error())?;
         let enabled = self
             .registry
             .resolve_workspace_descriptors(&request.query.scope)
             .await
-            .map_err(|_| KnowledgeCoordinatorError {
-                kind: KnowledgeCoordinatorErrorKind::RegistryUnavailable,
-                backend_id: None,
-                reason_code: KnowledgeReasonCode::BackendFailed,
-            })?;
+            .map_err(|_| registry_error())?;
         let selected = self.select_descriptors(&request.query, enabled).await?;
         if selected.is_empty() {
             return Ok(KnowledgeCoordinatorResult {
@@ -107,199 +120,85 @@ impl KnowledgeCoordinator {
             });
         }
 
-        let backend_count = selected.len();
-        let per_backend_top_k = request.query.top_k.div_ceil(backend_count).max(1);
-        let per_backend_token_budget = request.query.token_budget.div_ceil(backend_count).max(1);
-        let mut candidates = Vec::new();
-        let mut backend_diagnostics = Vec::new();
-        let mut had_failure = false;
+        let resolved = self.resolve_backends(&request.query, selected).await?;
+        let mut pending = resolved
+            .iter()
+            .map(|backend| backend.descriptor.backend_id.clone())
+            .collect::<BTreeSet<_>>();
+        let mut tasks = tokio::task::JoinSet::new();
+        for backend in resolved {
+            tasks.spawn(run_backend(backend));
+        }
 
-        for descriptor in selected {
-            let backend_started = Instant::now();
-            let top_k = per_backend_top_k
-                .min(descriptor.capabilities.max_top_k)
-                .min(descriptor.capabilities.max_result_count);
-            let sub_query = KnowledgeQuery::new(
-                request.query.scope.clone(),
-                request.query.text.clone(),
-                vec![descriptor.backend_id.clone()],
-                request.query.source_ids.clone(),
-                request.query.metadata_filter.clone(),
-                top_k,
-                per_backend_token_budget,
-                request.query.deadline,
-            )
-            .map_err(|_| KnowledgeCoordinatorError {
-                kind: KnowledgeCoordinatorErrorKind::SelectionRejected,
-                backend_id: Some(descriptor.backend_id.clone()),
-                reason_code: KnowledgeReasonCode::BackendInvalidConfig,
-            })?;
-            let retriever = match self
-                .registry
-                .resolve_retriever(&request.query.scope, &descriptor.backend_id)
-                .await
-            {
-                Ok(KnowledgeRetrieverLookup::Found(retriever)) => retriever,
-                _ => {
-                    if descriptor.policy.required {
-                        return Err(required_error(
-                            &descriptor,
-                            KnowledgeReasonCode::BackendNotFound,
-                        ));
-                    }
-                    had_failure = true;
-                    backend_diagnostics.push(failed_diagnostic(
-                        &descriptor,
-                        KnowledgeReasonCode::BackendNotFound,
-                        backend_started.elapsed(),
-                    ));
-                    continue;
-                }
-            };
-            let outcome = retriever.search(sub_query).await;
-            match outcome {
-                Ok(result) => {
-                    let classification = validate_response(&descriptor, top_k, &result);
-                    if let Err(reason_code) = classification {
-                        if descriptor.policy.required {
-                            return Err(required_error(&descriptor, reason_code));
-                        }
-                        had_failure = true;
-                        backend_diagnostics.push(failed_diagnostic(
-                            &descriptor,
-                            reason_code,
-                            backend_started.elapsed(),
-                        ));
-                        continue;
-                    }
-                    match result.diagnostics.state {
-                        KnowledgeSearchState::Ready | KnowledgeSearchState::ZeroMatch => {
-                            let count = result.hits.len();
-                            candidates.extend(result.hits.into_iter().map(|hit| {
-                                KnowledgeCandidate {
-                                    descriptor: descriptor.clone(),
-                                    hit,
-                                }
-                            }));
-                            backend_diagnostics.push(KnowledgeBackendDiagnostic {
-                                backend_id: descriptor.backend_id.clone(),
-                                state: result.diagnostics.state,
-                                reason_code: result.diagnostics.reason_code,
-                                candidate_count: count,
-                                selected_count: 0,
-                                latency_bucket: KnowledgeLatencyBucket::from_duration(
-                                    backend_started.elapsed(),
-                                ),
-                            });
-                        }
-                        state => {
-                            let reason_code = result.diagnostics.reason_code;
-                            if descriptor.policy.required {
-                                return Err(required_error(&descriptor, reason_code));
+        let remaining = (request.query.deadline - time::OffsetDateTime::now_utc())
+            .try_into()
+            .unwrap_or(Duration::ZERO);
+        let deadline = tokio::time::Instant::now() + remaining;
+        let mut outcomes = Vec::new();
+        let mut required_failure = None;
+        while !tasks.is_empty() {
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline), if !pending.is_empty() => {
+                    for backend_id in &pending {
+                        if let Some(descriptor) = configured
+                            .iter()
+                            .find(|descriptor| &descriptor.backend_id == backend_id)
+                        {
+                            if descriptor.policy.required && required_failure.is_none() {
+                                required_failure = Some(required_error(
+                                    descriptor,
+                                    KnowledgeReasonCode::BackendTimeout,
+                                ));
                             }
-                            had_failure = true;
-                            backend_diagnostics.push(KnowledgeBackendDiagnostic {
-                                backend_id: descriptor.backend_id.clone(),
-                                state,
-                                reason_code,
+                            outcomes.push(BackendOutcome {
+                                descriptor: descriptor.clone(),
+                                state: KnowledgeSearchState::Timeout,
+                                reason_code: KnowledgeReasonCode::BackendTimeout,
+                                hits: Vec::new(),
                                 candidate_count: 0,
-                                selected_count: 0,
-                                latency_bucket: KnowledgeLatencyBucket::from_duration(
-                                    backend_started.elapsed(),
-                                ),
+                                elapsed: remaining,
                             });
                         }
                     }
+                    tasks.abort_all();
+                    while tasks.join_next().await.is_some() {}
+                    pending.clear();
                 }
-                Err(error) => {
-                    let reason_code = classify_error(&error);
-                    if descriptor.policy.required {
-                        return Err(required_error(&descriptor, reason_code));
+                joined = tasks.join_next() => {
+                    let Some(joined) = joined else {
+                        break;
+                    };
+                    if let Ok(outcome) = joined {
+                        pending.remove(&outcome.descriptor.backend_id);
+                        if outcome.descriptor.policy.required
+                            && is_backend_failure(outcome.state)
+                            && required_failure.is_none()
+                        {
+                            required_failure =
+                                Some(required_error(&outcome.descriptor, outcome.reason_code));
+                            tasks.abort_all();
+                            while tasks.join_next().await.is_some() {}
+                            pending.clear();
+                        }
+                        outcomes.push(outcome);
                     }
-                    had_failure = true;
-                    backend_diagnostics.push(failed_diagnostic(
-                        &descriptor,
-                        reason_code,
-                        backend_started.elapsed(),
-                    ));
                 }
             }
+            if required_failure.is_some() {
+                break;
+            }
+        }
+        if let Some(error) = required_failure {
+            return Err(error);
         }
 
-        let selection = select_knowledge_candidates(
-            candidates,
+        Ok(fold_outcomes(
+            configured.len(),
+            outcomes,
             self.hit_policy.as_ref(),
-            request.query.deadline,
-            request.query.top_k,
-            request.query.token_budget,
-        );
-        for diagnostic in &mut backend_diagnostics {
-            diagnostic.selected_count = selection
-                .selected_counts
-                .get(&diagnostic.backend_id)
-                .copied()
-                .unwrap_or(0);
-        }
-        backend_diagnostics.sort_by(|left, right| left.backend_id.cmp(&right.backend_id));
-        let selected_backend_count = backend_diagnostics.len();
-        let ready_backend_count = backend_diagnostics
-            .iter()
-            .filter(|item| item.state == KnowledgeSearchState::Ready)
-            .count();
-        let zero_match_backend_count = backend_diagnostics
-            .iter()
-            .filter(|item| item.state == KnowledgeSearchState::ZeroMatch)
-            .count();
-        let degraded_backend_count = backend_diagnostics
-            .iter()
-            .filter(|item| {
-                matches!(
-                    item.state,
-                    KnowledgeSearchState::Degraded | KnowledgeSearchState::Blocked
-                )
-            })
-            .count();
-        let timeout_backend_count = backend_diagnostics
-            .iter()
-            .filter(|item| item.state == KnowledgeSearchState::Timeout)
-            .count();
-        let (state, reason_code) = if had_failure || !selection.blocked.is_empty() {
-            (
-                KnowledgeSearchState::Degraded,
-                KnowledgeReasonCode::SearchDegraded,
-            )
-        } else if selection.hits.is_empty() {
-            (
-                KnowledgeSearchState::ZeroMatch,
-                KnowledgeReasonCode::SearchZeroMatch,
-            )
-        } else {
-            (
-                KnowledgeSearchState::Ready,
-                KnowledgeReasonCode::SearchReady,
-            )
-        };
-        let selected_hit_count = selection.hits.len();
-        Ok(KnowledgeCoordinatorResult {
-            hits: selection.hits,
-            diagnostics: KnowledgeAggregateDiagnostics {
-                state,
-                reason_code,
-                configured_backend_count: configured.len(),
-                selected_backend_count,
-                ready_backend_count,
-                zero_match_backend_count,
-                degraded_backend_count,
-                timeout_backend_count,
-                candidate_count: selection.candidate_count,
-                deduplicated_count: selection.deduplicated_count,
-                selected_hit_count,
-                citation_count: selected_hit_count,
-                latency_bucket: KnowledgeLatencyBucket::from_duration(started.elapsed()),
-                backend_diagnostics,
-                truncated: selection.truncated,
-            },
-        })
+            &request.query,
+            started.elapsed(),
+        ))
     }
 
     async fn select_descriptors(
@@ -338,6 +237,186 @@ impl KnowledgeCoordinator {
         selected.sort_by(|left, right| left.backend_id.cmp(&right.backend_id));
         Ok(selected)
     }
+
+    async fn resolve_backends(
+        &self,
+        query: &KnowledgeQuery,
+        selected: Vec<KnowledgeBackendDescriptor>,
+    ) -> Result<Vec<ResolvedBackend>, KnowledgeCoordinatorError> {
+        let backend_count = selected.len();
+        let allocated_top_k = query.top_k.div_ceil(backend_count).max(1);
+        let allocated_tokens = query.token_budget.div_ceil(backend_count).max(1);
+        let mut resolved = Vec::with_capacity(backend_count);
+        for descriptor in selected {
+            let retriever = match self
+                .registry
+                .resolve_retriever(&query.scope, &descriptor.backend_id)
+                .await
+                .map_err(|_| registry_error())?
+            {
+                KnowledgeRetrieverLookup::Found(retriever) => retriever,
+                KnowledgeRetrieverLookup::NotFound { reason_code, .. } => {
+                    if descriptor.policy.required {
+                        return Err(required_error(&descriptor, reason_code));
+                    }
+                    continue;
+                }
+            };
+            let top_k = allocated_top_k
+                .min(descriptor.capabilities.max_top_k)
+                .min(descriptor.capabilities.max_result_count);
+            let sub_query = KnowledgeQuery::new(
+                query.scope.clone(),
+                query.text.clone(),
+                vec![descriptor.backend_id.clone()],
+                query.source_ids.clone(),
+                query.metadata_filter.clone(),
+                top_k,
+                allocated_tokens,
+                query.deadline,
+            )
+            .map_err(|_| KnowledgeCoordinatorError {
+                kind: KnowledgeCoordinatorErrorKind::SelectionRejected,
+                backend_id: Some(descriptor.backend_id.clone()),
+                reason_code: KnowledgeReasonCode::BackendInvalidConfig,
+            })?;
+            resolved.push(ResolvedBackend {
+                descriptor,
+                retriever,
+                query: sub_query,
+            });
+        }
+        Ok(resolved)
+    }
+}
+
+async fn run_backend(backend: ResolvedBackend) -> BackendOutcome {
+    let started = Instant::now();
+    let descriptor = backend.descriptor;
+    let top_k = backend.query.top_k;
+    match backend.retriever.search(backend.query).await {
+        Ok(result) => {
+            if let Err(reason_code) = validate_response(&descriptor, top_k, &result) {
+                return failed_outcome(descriptor, reason_code, started.elapsed());
+            }
+            let state = result.diagnostics.state;
+            let reason_code = result.diagnostics.reason_code;
+            let retain_hits = matches!(
+                state,
+                KnowledgeSearchState::Ready
+                    | KnowledgeSearchState::ZeroMatch
+                    | KnowledgeSearchState::Degraded
+            );
+            let candidate_count = if retain_hits { result.hits.len() } else { 0 };
+            BackendOutcome {
+                descriptor,
+                state,
+                reason_code,
+                hits: if retain_hits { result.hits } else { Vec::new() },
+                candidate_count,
+                elapsed: started.elapsed(),
+            }
+        }
+        Err(error) => failed_outcome(descriptor, classify_error(&error), started.elapsed()),
+    }
+}
+
+fn fold_outcomes(
+    configured_backend_count: usize,
+    outcomes: Vec<BackendOutcome>,
+    policy: &dyn KnowledgeHitPolicy,
+    query: &KnowledgeQuery,
+    elapsed: Duration,
+) -> KnowledgeCoordinatorResult {
+    let had_failure = outcomes
+        .iter()
+        .any(|outcome| is_backend_failure(outcome.state));
+    let mut backend_diagnostics = outcomes
+        .iter()
+        .map(|outcome| KnowledgeBackendDiagnostic {
+            backend_id: outcome.descriptor.backend_id.clone(),
+            state: outcome.state,
+            reason_code: outcome.reason_code,
+            candidate_count: outcome.candidate_count,
+            selected_count: 0,
+            latency_bucket: KnowledgeLatencyBucket::from_duration(outcome.elapsed),
+        })
+        .collect::<Vec<_>>();
+    let candidates = outcomes
+        .into_iter()
+        .flat_map(|outcome| {
+            let descriptor = outcome.descriptor;
+            outcome.hits.into_iter().map(move |hit| KnowledgeCandidate {
+                descriptor: descriptor.clone(),
+                hit,
+            })
+        })
+        .collect();
+    let selection = select_knowledge_candidates(
+        candidates,
+        policy,
+        query.deadline,
+        query.top_k,
+        query.token_budget,
+    );
+    for diagnostic in &mut backend_diagnostics {
+        diagnostic.selected_count = selection
+            .selected_counts
+            .get(&diagnostic.backend_id)
+            .copied()
+            .unwrap_or(0);
+    }
+    backend_diagnostics.sort_by(|left, right| left.backend_id.cmp(&right.backend_id));
+    let ready_backend_count = count_state(&backend_diagnostics, KnowledgeSearchState::Ready);
+    let zero_match_backend_count =
+        count_state(&backend_diagnostics, KnowledgeSearchState::ZeroMatch);
+    let degraded_backend_count = backend_diagnostics
+        .iter()
+        .filter(|item| {
+            matches!(
+                item.state,
+                KnowledgeSearchState::Degraded | KnowledgeSearchState::Blocked
+            )
+        })
+        .count();
+    let timeout_backend_count = count_state(&backend_diagnostics, KnowledgeSearchState::Timeout);
+    let (state, reason_code) = if had_failure || !selection.blocked.is_empty() {
+        (
+            KnowledgeSearchState::Degraded,
+            KnowledgeReasonCode::SearchDegraded,
+        )
+    } else if selection.hits.is_empty() {
+        (
+            KnowledgeSearchState::ZeroMatch,
+            KnowledgeReasonCode::SearchZeroMatch,
+        )
+    } else {
+        (
+            KnowledgeSearchState::Ready,
+            KnowledgeReasonCode::SearchReady,
+        )
+    };
+    let selected_hit_count = selection.hits.len();
+    KnowledgeCoordinatorResult {
+        hits: selection.hits,
+        diagnostics: KnowledgeAggregateDiagnostics {
+            state,
+            reason_code,
+            configured_backend_count,
+            selected_backend_count: backend_diagnostics.len(),
+            ready_backend_count,
+            zero_match_backend_count,
+            degraded_backend_count,
+            timeout_backend_count,
+            candidate_count: selection.candidate_count,
+            deduplicated_count: selection.deduplicated_count,
+            selected_hit_count,
+            citation_count: selected_hit_count,
+            latency_bucket: KnowledgeLatencyBucket::from_duration(elapsed),
+            backend_diagnostics,
+            truncated: selection.truncated,
+        },
+    }
 }
 
 fn validate_response(
@@ -374,23 +453,46 @@ fn classify_error(error: &anyhow::Error) -> KnowledgeReasonCode {
     }
 }
 
-fn failed_diagnostic(
-    descriptor: &KnowledgeBackendDescriptor,
+fn failed_outcome(
+    descriptor: KnowledgeBackendDescriptor,
     reason_code: KnowledgeReasonCode,
-    elapsed: std::time::Duration,
-) -> KnowledgeBackendDiagnostic {
-    let state = if reason_code == KnowledgeReasonCode::BackendTimeout {
-        KnowledgeSearchState::Timeout
-    } else {
-        KnowledgeSearchState::Degraded
-    };
-    KnowledgeBackendDiagnostic {
-        backend_id: descriptor.backend_id.clone(),
-        state,
+    elapsed: Duration,
+) -> BackendOutcome {
+    BackendOutcome {
+        descriptor,
+        state: if reason_code == KnowledgeReasonCode::BackendTimeout {
+            KnowledgeSearchState::Timeout
+        } else {
+            KnowledgeSearchState::Degraded
+        },
         reason_code,
+        hits: Vec::new(),
         candidate_count: 0,
-        selected_count: 0,
-        latency_bucket: KnowledgeLatencyBucket::from_duration(elapsed),
+        elapsed,
+    }
+}
+
+fn is_backend_failure(state: KnowledgeSearchState) -> bool {
+    matches!(
+        state,
+        KnowledgeSearchState::Degraded
+            | KnowledgeSearchState::Blocked
+            | KnowledgeSearchState::Timeout
+    )
+}
+
+fn count_state(diagnostics: &[KnowledgeBackendDiagnostic], state: KnowledgeSearchState) -> usize {
+    diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.state == state)
+        .count()
+}
+
+fn registry_error() -> KnowledgeCoordinatorError {
+    KnowledgeCoordinatorError {
+        kind: KnowledgeCoordinatorErrorKind::RegistryUnavailable,
+        backend_id: None,
+        reason_code: KnowledgeReasonCode::BackendFailed,
     }
 }
 
