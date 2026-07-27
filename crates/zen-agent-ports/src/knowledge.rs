@@ -1,0 +1,65 @@
+use std::sync::Arc;
+
+use anyhow::Result;
+use async_trait::async_trait;
+use zen_agent_domain::knowledge::{
+    KnowledgeBackendCapabilities, KnowledgeBackendDescriptor, KnowledgeBackendId,
+    KnowledgeDocument, KnowledgeQuery, KnowledgeReasonCode, KnowledgeReference,
+    KnowledgeRequestScope, KnowledgeSearchResult, KnowledgeStaticValidationError,
+};
+
+#[async_trait]
+pub trait KnowledgeRetrieverPort: Send + Sync {
+    async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities>;
+
+    async fn search(&self, query: KnowledgeQuery) -> Result<KnowledgeSearchResult>;
+
+    async fn fetch(&self, reference: KnowledgeReference) -> Result<Option<KnowledgeDocument>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KnowledgeDescriptorLookup {
+    Found(KnowledgeBackendDescriptor),
+    NotFound {
+        backend_id: KnowledgeBackendId,
+        reason_code: KnowledgeReasonCode,
+    },
+}
+
+pub enum KnowledgeRetrieverLookup {
+    Found(Arc<dyn KnowledgeRetrieverPort>),
+    NotFound {
+        backend_id: KnowledgeBackendId,
+        reason_code: KnowledgeReasonCode,
+    },
+}
+
+#[async_trait]
+pub trait KnowledgeBackendRegistryPort: Send + Sync {
+    async fn list_descriptors(
+        &self,
+        scope: &KnowledgeRequestScope,
+    ) -> Result<Vec<KnowledgeBackendDescriptor>>;
+
+    async fn inspect_descriptor(
+        &self,
+        scope: &KnowledgeRequestScope,
+        backend_id: &KnowledgeBackendId,
+    ) -> Result<KnowledgeDescriptorLookup>;
+
+    async fn resolve_workspace_descriptors(
+        &self,
+        scope: &KnowledgeRequestScope,
+    ) -> Result<Vec<KnowledgeBackendDescriptor>>;
+
+    async fn resolve_retriever(
+        &self,
+        scope: &KnowledgeRequestScope,
+        backend_id: &KnowledgeBackendId,
+    ) -> Result<KnowledgeRetrieverLookup>;
+
+    async fn static_validation_errors(
+        &self,
+        scope: &KnowledgeRequestScope,
+    ) -> Result<Vec<KnowledgeStaticValidationError>>;
+}

@@ -25,6 +25,7 @@ mod feishu_callback;
 mod feishu_delivery;
 mod gateway_binding_store;
 mod hook_registry;
+pub mod knowledge;
 mod learning_store;
 mod maintenance_job_store;
 mod mcp_authorization;
