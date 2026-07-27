@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::knowledge::{
+use zen_agent_domain::WorkspaceId;
+use zen_agent_domain::{
     KnowledgeAdapterKind, KnowledgeBackendAccessPolicy, KnowledgeBackendCapabilities,
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendLocation,
     KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeCitation, KnowledgeDocument,
@@ -13,8 +14,7 @@ use zen_agent_domain::knowledge::{
     KnowledgeSourceId, KnowledgeStaticValidationError, KnowledgeTitle, MAX_KNOWLEDGE_QUERY_BYTES,
     MAX_KNOWLEDGE_RESULT_BYTES, MAX_KNOWLEDGE_TOP_K,
 };
-use zen_agent_domain::WorkspaceId;
-use zen_agent_ports::knowledge::{
+use zen_agent_ports::{
     KnowledgeBackendRegistryPort, KnowledgeDescriptorLookup, KnowledgeRetrieverLookup,
     KnowledgeRetrieverPort,
 };
@@ -335,4 +335,27 @@ fn knowledge_port_trait_shapes_are_frozen() {
         assert!(!registry.contains(&format!("async fn {forbidden_method}")));
     }
     assert!(!source.contains("zen_agent_domain::memory"));
+}
+
+#[test]
+fn knowledge_public_surface_has_no_admin_or_vector_payload() {
+    let domain = include_str!("../../zen-agent-domain/src/knowledge.rs");
+    let ports = include_str!("../src/knowledge.rs");
+    let public_contract = format!("{domain}\n{ports}");
+    let forbidden = [
+        "KnowledgeAdminPort",
+        "MemoryId",
+        "MemoryRecord",
+        "MemoryRecallQuery",
+        "embedding_vector",
+        "query_vector",
+        "credential_value",
+    ];
+
+    for token in forbidden {
+        assert!(
+            !public_contract.contains(token),
+            "Knowledge public contract contains forbidden token: {token}"
+        );
+    }
 }

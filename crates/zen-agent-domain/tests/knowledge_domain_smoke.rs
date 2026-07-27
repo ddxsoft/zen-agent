@@ -1,4 +1,5 @@
-use zen_agent_domain::knowledge::{
+use zen_agent_domain::{CredentialReference, ExternalSourceTrustPolicyId, SessionId, WorkspaceId};
+use zen_agent_domain::{
     KnowledgeAdapterKind, KnowledgeBackendAccessPolicy, KnowledgeBackendCapabilities,
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendLocation,
     KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeChunkId, KnowledgeCitation,
@@ -15,7 +16,6 @@ use zen_agent_domain::knowledge::{
     MAX_KNOWLEDGE_SOURCE_FILTERS, MAX_KNOWLEDGE_TITLE_BYTES, MAX_KNOWLEDGE_TOKEN_BUDGET,
     MAX_KNOWLEDGE_TOP_K, MAX_KNOWLEDGE_URI_BYTES,
 };
-use zen_agent_domain::{CredentialReference, ExternalSourceTrustPolicyId, SessionId, WorkspaceId};
 
 #[test]
 fn knowledge_identity_and_metadata_are_bounded() {
@@ -399,6 +399,29 @@ fn knowledge_search_result_rejects_inconsistent_diagnostics() -> anyhow::Result<
             KnowledgeReasonCode::SearchReady,
             MAX_KNOWLEDGE_TOP_K + 1,
             MAX_KNOWLEDGE_TOP_K + 1,
+        ),
+    )
+    .is_err());
+
+    let large_hit = KnowledgeHit {
+        citation: KnowledgeCitation {
+            reference: sample_reference()?,
+            title: KnowledgeTitle::new("Large result")?,
+        },
+        excerpt: KnowledgeExcerpt::new("x".repeat(MAX_KNOWLEDGE_EXCERPT_BYTES))?,
+        relevance: KnowledgeRelevance::new(1, None)?,
+        freshness: KnowledgeFreshness { updated_at: None },
+        metadata: KnowledgeMetadata::empty(),
+    };
+    let large_hit_count = (MAX_KNOWLEDGE_RESULT_BYTES / MAX_KNOWLEDGE_EXCERPT_BYTES) + 1;
+    assert!(large_hit_count <= MAX_KNOWLEDGE_TOP_K);
+    assert!(KnowledgeSearchResult::new(
+        vec![large_hit; large_hit_count],
+        diagnostics(
+            KnowledgeSearchState::Ready,
+            KnowledgeReasonCode::SearchReady,
+            large_hit_count,
+            large_hit_count,
         ),
     )
     .is_err());

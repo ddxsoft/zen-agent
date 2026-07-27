@@ -372,6 +372,38 @@ pub struct KnowledgeHit {
     pub metadata: KnowledgeMetadata,
 }
 
+impl KnowledgeHit {
+    fn estimated_payload_bytes(&self) -> usize {
+        let reference = &self.citation.reference;
+        let identity_bytes = reference.backend_id.as_str().len()
+            + reference.source_id.as_str().len()
+            + reference.document_id.as_str().len()
+            + reference
+                .chunk_id
+                .as_ref()
+                .map_or(0, |value| value.as_str().len())
+            + reference
+                .uri
+                .as_ref()
+                .map_or(0, |value| value.as_str().len())
+            + reference
+                .content_digest
+                .as_ref()
+                .map_or(0, |value| value.as_str().len());
+        let metadata_bytes = self
+            .metadata
+            .as_map()
+            .iter()
+            .fold(0usize, |total, (key, value)| {
+                total.saturating_add(key.len()).saturating_add(value.len())
+            });
+        identity_bytes
+            .saturating_add(self.citation.title.as_str().len())
+            .saturating_add(self.excerpt.as_str().len())
+            .saturating_add(metadata_bytes)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnowledgeDocument {
     pub citation: KnowledgeCitation,
@@ -588,6 +620,14 @@ impl KnowledgeSearchResult {
         if hits.len() > MAX_KNOWLEDGE_TOP_K {
             return Err(anyhow!(
                 "knowledge search result exceeds {MAX_KNOWLEDGE_TOP_K} hits"
+            ));
+        }
+        let estimated_result_bytes = hits.iter().fold(0usize, |total, hit| {
+            total.saturating_add(hit.estimated_payload_bytes())
+        });
+        if estimated_result_bytes > MAX_KNOWLEDGE_RESULT_BYTES {
+            return Err(anyhow!(
+                "knowledge search result exceeds {MAX_KNOWLEDGE_RESULT_BYTES} bytes"
             ));
         }
         if diagnostics.returned_count != hits.len() {

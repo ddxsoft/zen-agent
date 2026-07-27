@@ -13,7 +13,7 @@ mod extensions;
 mod external_source_trust;
 mod gateway;
 mod hook;
-pub mod knowledge;
+mod knowledge;
 mod learning;
 mod llm;
 mod maintenance_job;
@@ -41,6 +41,25 @@ mod tool_call;
 mod tool_name_projection;
 mod tool_registry;
 mod transcript;
+
+pub use knowledge::{
+    KnowledgeAdapterKind, KnowledgeBackendAccessPolicy, KnowledgeBackendCapabilities,
+    KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendLocation,
+    KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeChunkId, KnowledgeCitation,
+    KnowledgeContentDigest, KnowledgeContentType, KnowledgeDocument, KnowledgeDocumentContent,
+    KnowledgeDocumentId, KnowledgeExcerpt, KnowledgeFreshness, KnowledgeHit, KnowledgeMetadata,
+    KnowledgePromptRetrievalPolicy, KnowledgeQuery, KnowledgeQueryText, KnowledgeReasonCode,
+    KnowledgeReasonMessage, KnowledgeReference, KnowledgeRelevance, KnowledgeRequestOrigin,
+    KnowledgeRequestScope, KnowledgeSearchDiagnostics, KnowledgeSearchResult, KnowledgeSearchState,
+    KnowledgeSourceId, KnowledgeStaticValidationError, KnowledgeTitle, KnowledgeUri,
+    MAX_KNOWLEDGE_ALLOWED_BACKENDS, MAX_KNOWLEDGE_BACKEND_FILTERS,
+    MAX_KNOWLEDGE_CONTENT_TYPE_BYTES, MAX_KNOWLEDGE_CREDENTIAL_REFS, MAX_KNOWLEDGE_DOCUMENT_BYTES,
+    MAX_KNOWLEDGE_EXCERPT_BYTES, MAX_KNOWLEDGE_ID_BYTES, MAX_KNOWLEDGE_METADATA_ENTRIES,
+    MAX_KNOWLEDGE_METADATA_KEY_BYTES, MAX_KNOWLEDGE_METADATA_VALUE_BYTES,
+    MAX_KNOWLEDGE_QUERY_BYTES, MAX_KNOWLEDGE_REASON_MESSAGE_BYTES, MAX_KNOWLEDGE_RESULT_BYTES,
+    MAX_KNOWLEDGE_SOURCE_FILTERS, MAX_KNOWLEDGE_TITLE_BYTES, MAX_KNOWLEDGE_TOKEN_BUDGET,
+    MAX_KNOWLEDGE_TOP_K, MAX_KNOWLEDGE_URI_BYTES,
+};
 
 pub use approval::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,

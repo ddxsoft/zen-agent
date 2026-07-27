@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::knowledge::{
+use zen_agent_domain::{
     KnowledgeBackendCapabilities, KnowledgeBackendDescriptor, KnowledgeBackendId,
     KnowledgeDocument, KnowledgeQuery, KnowledgeReasonCode, KnowledgeReference,
     KnowledgeRequestScope, KnowledgeSearchResult, KnowledgeStaticValidationError,
