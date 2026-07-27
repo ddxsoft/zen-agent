@@ -6,8 +6,8 @@ pub mod ecosystem;
 mod extensions;
 mod external_source_trust;
 mod hook;
-mod learning;
 mod knowledge;
+mod learning;
 mod mcp;
 mod memory;
 mod provider_check;
@@ -148,6 +148,12 @@ pub use extensions::skill_daily_plan_projection::{
 pub use extensions::skill_daily_plan_service::{
     focused_plan_from_catalog, recommended_plan_from_snapshot, SkillDailyPlanError,
 };
+pub use knowledge::{
+    KnowledgeAggregateDiagnostics, KnowledgeBackendDiagnostic, KnowledgeCoordinator,
+    KnowledgeCoordinatorError, KnowledgeCoordinatorErrorKind, KnowledgeCoordinatorRequest,
+    KnowledgeCoordinatorResult, KnowledgeHitPolicy, KnowledgeHitPolicyDecision,
+    KnowledgeLatencyBucket, KnowledgeTrustTier,
+};
 pub use learning::skill_effectiveness::{
     AttachmentDecisionFact, AttributedSkill, AutomaticRecordingDisposition,
     ExplicitSkillFeedbackChoice, ExplicitSkillFeedbackError, ExplicitSkillFeedbackRequest,
@@ -156,12 +162,6 @@ pub use learning::skill_effectiveness::{
     SkillFeedbackDiagnostic, SkillFeedbackDiagnosticKind, SkillFeedbackDiagnostics,
     SkillFeedbackFailureCategory, SkillFeedbackOperation, TerminalOutcomeFact,
     SKILL_FEEDBACK_DIAGNOSTIC_CAPACITY,
-};
-pub use knowledge::{
-    KnowledgeAggregateDiagnostics, KnowledgeBackendDiagnostic, KnowledgeCoordinator,
-    KnowledgeCoordinatorError, KnowledgeCoordinatorErrorKind, KnowledgeCoordinatorRequest,
-    KnowledgeCoordinatorResult, KnowledgeHitPolicy, KnowledgeHitPolicyDecision,
-    KnowledgeLatencyBucket, KnowledgeTrustTier,
 };
 pub use scheduler::{
     SchedulerCancelRequest, SchedulerHealthReason, SchedulerHealthState, SchedulerLeaseState,

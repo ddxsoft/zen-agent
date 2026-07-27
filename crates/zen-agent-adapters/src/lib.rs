@@ -9,9 +9,9 @@ mod dependency_preparation;
 #[cfg(feature = "full")]
 mod extensions;
 #[cfg(feature = "full")]
-mod llm;
-#[cfg(feature = "full")]
 mod knowledge;
+#[cfg(feature = "full")]
+mod llm;
 #[cfg(feature = "full")]
 mod managed_runtime;
 #[cfg(feature = "full")]
@@ -78,12 +78,11 @@ pub use extensions::{
     WorkspaceSkillTargetPolicy, WorkspaceSkillTargetPolicyError,
 };
 #[cfg(feature = "full")]
-pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};
-#[cfg(feature = "full")]
 pub use knowledge::{
-    EmptyKnowledgeBackendRegistry, KnowledgeBackendRegistration,
-    StaticKnowledgeBackendRegistry,
+    EmptyKnowledgeBackendRegistry, KnowledgeBackendRegistration, StaticKnowledgeBackendRegistry,
 };
+#[cfg(feature = "full")]
+pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};
 #[cfg(feature = "full")]
 pub use managed_runtime::{
     LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle, LocalRuntimeResolver,

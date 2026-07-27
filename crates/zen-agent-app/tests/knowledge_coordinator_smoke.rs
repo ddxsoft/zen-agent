@@ -10,6 +10,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use time::{Duration, OffsetDateTime};
 use zen_agent_adapters::{KnowledgeBackendRegistration, StaticKnowledgeBackendRegistry};
+use zen_agent_app::KnowledgeLatencyBucket;
 use zen_agent_app::{
     KnowledgeCoordinator, KnowledgeCoordinatorErrorKind, KnowledgeCoordinatorRequest,
     KnowledgeHitPolicy, KnowledgeHitPolicyDecision, KnowledgeTrustTier,
@@ -54,6 +55,27 @@ impl KnowledgeRetrieverPort for FailingRetriever {
 struct SleepingRetriever {
     active: Arc<AtomicUsize>,
     completed_after_sleep: Arc<AtomicBool>,
+}
+
+struct DelayedRetriever {
+    delay: std::time::Duration,
+    result: KnowledgeSearchResult,
+}
+
+#[async_trait]
+impl KnowledgeRetrieverPort for DelayedRetriever {
+    async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities> {
+        Ok(capabilities())
+    }
+
+    async fn search(&self, _query: KnowledgeQuery) -> Result<KnowledgeSearchResult> {
+        tokio::time::sleep(self.delay).await;
+        Ok(self.result.clone())
+    }
+
+    async fn fetch(&self, _reference: KnowledgeReference) -> Result<Option<KnowledgeDocument>> {
+        Ok(None)
+    }
 }
 
 struct ActiveGuard(Arc<AtomicUsize>);
@@ -829,4 +851,108 @@ async fn policy_and_total_budgets_preserve_citations() {
     );
     assert_eq!(outcome.diagnostics.citation_count, 1);
     assert!(outcome.diagnostics.truncated);
+}
+
+#[tokio::test(start_paused = true)]
+async fn aggregate_diagnostics_are_bounded_and_explainable() {
+    let coordinator = coordinator_from_registrations(vec![
+        KnowledgeBackendRegistration {
+            descriptor: descriptor("ready", true, false),
+            retriever: Arc::new(DelayedRetriever {
+                delay: std::time::Duration::from_millis(20),
+                result: result(KnowledgeSearchState::Ready, vec![hit("ready", "selected")]),
+            }),
+        },
+        KnowledgeBackendRegistration {
+            descriptor: descriptor("zero", true, false),
+            retriever: Arc::new(DelayedRetriever {
+                delay: std::time::Duration::from_millis(20),
+                result: result(KnowledgeSearchState::ZeroMatch, Vec::new()),
+            }),
+        },
+        KnowledgeBackendRegistration {
+            descriptor: descriptor("failed", true, false),
+            retriever: Arc::new(FailingRetriever),
+        },
+    ]);
+    let task = tokio::spawn(async move {
+        coordinator
+            .search(KnowledgeCoordinatorRequest {
+                query: query(&["failed", "ready", "zero"], &[], 5),
+            })
+            .await
+    });
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_millis(20)).await;
+    let outcome = task.await.unwrap().unwrap();
+    let diagnostics = outcome.diagnostics;
+
+    assert_eq!(diagnostics.configured_backend_count, 3);
+    assert_eq!(diagnostics.selected_backend_count, 3);
+    assert_eq!(diagnostics.ready_backend_count, 1);
+    assert_eq!(diagnostics.zero_match_backend_count, 1);
+    assert_eq!(diagnostics.degraded_backend_count, 1);
+    assert_eq!(diagnostics.timeout_backend_count, 0);
+    assert_eq!(diagnostics.candidate_count, 1);
+    assert_eq!(diagnostics.deduplicated_count, 0);
+    assert_eq!(diagnostics.selected_hit_count, 1);
+    assert_eq!(diagnostics.citation_count, 1);
+    assert_eq!(
+        diagnostics.latency_bucket,
+        KnowledgeLatencyBucket::Under50Ms
+    );
+    assert_eq!(
+        diagnostics
+            .backend_diagnostics
+            .iter()
+            .map(|item| item.backend_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["failed", "ready", "zero"]
+    );
+    assert_eq!(
+        diagnostics.backend_diagnostics[1].latency_bucket,
+        KnowledgeLatencyBucket::Under50Ms
+    );
+}
+
+#[tokio::test]
+async fn coordinator_outputs_are_redacted_and_serialization_is_bounded() {
+    let coordinator = coordinator(vec![(
+        descriptor("docs", true, false),
+        result(KnowledgeSearchState::Ready, vec![hit("docs", "safe")]),
+    )]);
+    let outcome = coordinator
+        .search(KnowledgeCoordinatorRequest {
+            query: query(&["docs"], &[], 5),
+        })
+        .await
+        .unwrap();
+    let rendered = format!("{} {outcome:?}", serde_json::to_string(&outcome).unwrap());
+    for forbidden in [
+        "query_vector",
+        "embedding_vector",
+        "credential_value",
+        "raw vendor response",
+        "secret-token",
+        "document_content",
+        "query_text",
+    ] {
+        assert!(!rendered.contains(forbidden));
+    }
+    assert!(rendered.contains("SearchReady"));
+}
+
+#[test]
+fn coordinator_depends_on_ports_not_concrete_adapters() {
+    let source = include_str!("../src/knowledge/coordinator.rs");
+    assert!(source.contains("KnowledgeBackendRegistryPort"));
+    for forbidden in [
+        "zen_agent_adapters",
+        "FilesystemKnowledge",
+        "profile_config",
+        "proto::",
+        "zen-agent-cli",
+    ] {
+        assert!(!source.contains(forbidden));
+    }
 }

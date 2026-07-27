@@ -1,11 +1,7 @@
-use std::{
-    collections::BTreeSet,
-    fmt,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeSet, fmt, sync::Arc, time::Duration};
 
 use serde::Serialize;
+use tokio::time::Instant;
 use zen_agent_domain::{
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeHit, KnowledgeQuery,
     KnowledgeReasonCode, KnowledgeSearchResult, KnowledgeSearchState,
