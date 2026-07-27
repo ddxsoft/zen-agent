@@ -1,9 +1,13 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::Result;
 use tempfile::TempDir;
 use time::{Duration, OffsetDateTime};
 use zen_agent_adapters::{filesystem_knowledge_capabilities, FilesystemKnowledgeRetriever};
+use zen_agent_adapters::{KnowledgeBackendRegistration, StaticKnowledgeBackendRegistry};
 use zen_agent_domain::{
     KnowledgeAdapterKind, KnowledgeBackendAccessPolicy, KnowledgeBackendCapabilities,
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendLocation,
@@ -12,7 +16,9 @@ use zen_agent_domain::{
     KnowledgeRequestOrigin, KnowledgeRequestScope, KnowledgeSearchState, KnowledgeSourceId,
     KnowledgeTitle, KnowledgeUri, WorkspaceId,
 };
-use zen_agent_ports::KnowledgeRetrieverPort;
+use zen_agent_ports::{
+    KnowledgeBackendRegistryPort, KnowledgeRetrieverLookup, KnowledgeRetrieverPort,
+};
 
 fn copy_tree(source: &Path, target: &Path) -> Result<()> {
     std::fs::create_dir_all(target)?;
@@ -83,6 +89,16 @@ fn trusted_query(
         10,
         4_096,
         deadline,
+    )
+}
+
+fn trusted_scope(authorization_root: PathBuf, backend_id: &str) -> Result<KnowledgeRequestScope> {
+    KnowledgeRequestScope::from_trusted_context(
+        WorkspaceId("workspace".to_owned()),
+        authorization_root,
+        None,
+        KnowledgeRequestOrigin::Operator,
+        [KnowledgeBackendId::new(backend_id)?],
     )
 }
 
@@ -424,6 +440,235 @@ async fn filesystem_document_identity_survives_mtime_and_content_change() -> Res
     );
     let rendered = format!("{changed:?}");
     assert!(!rendered.contains(authorization.path().to_string_lossy().as_ref()));
+
+    Ok(())
+}
+
+fn write_ranking_fixture(root: &Path, reverse: bool) -> Result<()> {
+    let mut files = vec![
+        ("exact-title.md", "# alpha beta gamma\n\nunrelated"),
+        ("exact-body.md", "# Exact Body\n\nalpha beta gamma"),
+        ("multi-term.md", "# Multi Term\n\nalpha beta"),
+        ("repeated-term.md", "# Repeated Term\n\nalpha alpha alpha"),
+        ("ties/a.md", "# Tie A\n\nalpha"),
+        ("ties/b.md", "# Tie B\n\nalpha"),
+    ];
+    if reverse {
+        files.reverse();
+    }
+    for (relative, content) in files {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().expect("fixture parent"))?;
+        std::fs::write(path, content)?;
+    }
+    Ok(())
+}
+
+fn hit_identities(result: &zen_agent_domain::KnowledgeSearchResult) -> Vec<(String, String)> {
+    result
+        .hits
+        .iter()
+        .map(|hit| {
+            (
+                hit.metadata.as_map()["relative_path"].clone(),
+                hit.citation
+                    .reference
+                    .chunk_id
+                    .as_ref()
+                    .expect("ranked chunk id")
+                    .as_str()
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn filesystem_keyword_ranking_is_deterministic() -> Result<()> {
+    let first_authorization = TempDir::new()?;
+    let second_authorization = TempDir::new()?;
+    let first_root = first_authorization.path().join("docs");
+    let second_root = second_authorization.path().join("docs");
+    write_ranking_fixture(&first_root, false)?;
+    write_ranking_fixture(&second_root, true)?;
+    let first_retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", first_root)?,
+        first_authorization.path().to_path_buf(),
+    )?;
+    let second_retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", second_root)?,
+        second_authorization.path().to_path_buf(),
+    )?;
+
+    let first = first_retriever
+        .search(trusted_query(
+            first_authorization.path().to_path_buf(),
+            "docs",
+            "alpha beta gamma",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    let second = second_retriever
+        .search(trusted_query(
+            second_authorization.path().to_path_buf(),
+            "docs",
+            "alpha beta gamma",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    assert_eq!(
+        hit_identities(&first),
+        vec![
+            ("exact-title.md".to_owned(), "chunk-0001".to_owned()),
+            ("exact-body.md".to_owned(), "chunk-0001".to_owned()),
+            ("multi-term.md".to_owned(), "chunk-0001".to_owned()),
+            ("repeated-term.md".to_owned(), "chunk-0001".to_owned()),
+            ("ties/a.md".to_owned(), "chunk-0001".to_owned()),
+            ("ties/b.md".to_owned(), "chunk-0001".to_owned()),
+        ]
+    );
+    assert_eq!(hit_identities(&first), hit_identities(&second));
+    assert!(first
+        .hits
+        .iter()
+        .all(|hit| hit.relevance.score_millis.is_none()));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_source_filter_top_k_and_zero_match_are_bounded() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let backend_root = authorization.path().join("docs");
+    write_ranking_fixture(&backend_root, false)?;
+    let retriever = FilesystemKnowledgeRetriever::new(
+        filesystem_descriptor("docs", backend_root)?,
+        authorization.path().to_path_buf(),
+    )?;
+    let deadline = OffsetDateTime::now_utc() + Duration::minutes(1);
+    let all = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "alpha",
+            deadline,
+        )?)
+        .await?;
+    assert_eq!(all.hits.len(), 6);
+
+    let selected_source = all.hits[0].citation.reference.source_id.clone();
+    let mut filtered_query = trusted_query(
+        authorization.path().to_path_buf(),
+        "docs",
+        "alpha",
+        deadline,
+    )?;
+    filtered_query.source_ids = vec![selected_source.clone()];
+    let filtered = retriever.search(filtered_query).await?;
+    assert!(!filtered.hits.is_empty());
+    assert!(filtered
+        .hits
+        .iter()
+        .all(|hit| hit.citation.reference.source_id == selected_source));
+
+    let mut unknown_query = trusted_query(
+        authorization.path().to_path_buf(),
+        "docs",
+        "alpha",
+        deadline,
+    )?;
+    unknown_query.source_ids = vec![KnowledgeSourceId::new("fs-unknown")?];
+    let unknown = retriever.search(unknown_query).await?;
+    assert!(unknown.hits.is_empty());
+    assert_eq!(unknown.diagnostics.state, KnowledgeSearchState::ZeroMatch);
+    assert_eq!(
+        unknown.diagnostics.reason_code,
+        KnowledgeReasonCode::SearchZeroMatch
+    );
+
+    let mut top_one = trusted_query(
+        authorization.path().to_path_buf(),
+        "docs",
+        "alpha beta gamma",
+        deadline,
+    )?;
+    top_one.top_k = 1;
+    let top_one = retriever.search(top_one).await?;
+    assert_eq!(top_one.hits.len(), 1);
+    assert_eq!(
+        top_one.hits[0].metadata.as_map()["relative_path"],
+        "exact-title.md"
+    );
+    assert!(top_one.diagnostics.truncated);
+
+    let zero = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "no-such-keyword",
+            deadline,
+        )?)
+        .await?;
+    assert!(zero.hits.is_empty());
+    assert_eq!(zero.diagnostics.state, KnowledgeSearchState::ZeroMatch);
+    assert_eq!(
+        zero.diagnostics.reason_code,
+        KnowledgeReasonCode::SearchZeroMatch
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_retriever_composes_with_m2_registry_ports() -> Result<()> {
+    let authorization = TempDir::new()?;
+    let backend_root = authorization.path().join("docs");
+    copy_tree(&fixture_root(), &backend_root)?;
+    let descriptor = filesystem_descriptor("docs", backend_root)?;
+    let registration = KnowledgeBackendRegistration {
+        descriptor: descriptor.clone(),
+        retriever: Arc::new(FilesystemKnowledgeRetriever::new(
+            descriptor,
+            authorization.path().to_path_buf(),
+        )?),
+    };
+    let registry: Arc<dyn KnowledgeBackendRegistryPort> = Arc::new(
+        StaticKnowledgeBackendRegistry::new(vec![registration], Vec::new()),
+    );
+    let scope = trusted_scope(authorization.path().to_path_buf(), "docs")?;
+    assert_eq!(registry.list_descriptors(&scope).await?.len(), 1);
+    assert!(matches!(
+        registry
+            .inspect_descriptor(&scope, &KnowledgeBackendId::new("docs")?)
+            .await?,
+        zen_agent_ports::KnowledgeDescriptorLookup::Found(_)
+    ));
+    let retriever = match registry
+        .resolve_retriever(&scope, &KnowledgeBackendId::new("docs")?)
+        .await?
+    {
+        KnowledgeRetrieverLookup::Found(retriever) => retriever,
+        KnowledgeRetrieverLookup::NotFound { .. } => panic!("filesystem retriever must resolve"),
+    };
+    let hit = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "workspace evidence",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    assert!(!hit.hits.is_empty());
+    assert!(hit.hits[0].citation.reference.uri.is_some());
+    let zero = retriever
+        .search(trusted_query(
+            authorization.path().to_path_buf(),
+            "docs",
+            "no-such-keyword",
+            OffsetDateTime::now_utc() + Duration::minutes(1),
+        )?)
+        .await?;
+    assert_eq!(zero.diagnostics.state, KnowledgeSearchState::ZeroMatch);
 
     Ok(())
 }
