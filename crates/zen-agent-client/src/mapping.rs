@@ -1854,6 +1854,222 @@ pub(crate) fn map_readiness_snapshot(snapshot: ProtoReadinessSnapshot) -> Readin
     }
 }
 
+pub(crate) fn map_knowledge_source_snapshot(
+    source: zen_agent_proto::control::KnowledgeConfigSourceSnapshot,
+) -> crate::snapshots::KnowledgeSourceSnapshot {
+    crate::snapshots::KnowledgeSourceSnapshot {
+        backend_id: source.backend_id,
+        source_scope: source.source_scope,
+        source_label: source.source_label,
+        state: source.state,
+        final_source: source.final_source,
+        shadowed_sources: source.shadowed_sources,
+        enabled: source.enabled,
+        required: source.required,
+        prompt_retrieval: source.prompt_retrieval,
+        reason_code: source.reason_code,
+    }
+}
+
+pub(crate) fn map_knowledge_check_snapshot(
+    check: zen_agent_proto::control::KnowledgeCheckEvidenceSnapshot,
+) -> Result<crate::snapshots::KnowledgeCheckSnapshot, crate::ClientError> {
+    if check.backend_id.trim().is_empty() {
+        return Err(invalid_knowledge_response("missing check backend_id"));
+    }
+    let state = match zen_agent_proto::control::KnowledgeCheckStateValue::try_from(check.state) {
+        Ok(zen_agent_proto::control::KnowledgeCheckStateValue::KnowledgeCheckStateUnspecified) => {
+            "unspecified".to_owned()
+        }
+        Ok(zen_agent_proto::control::KnowledgeCheckStateValue::KnowledgeCheckStateReady) => {
+            "ready".to_owned()
+        }
+        Ok(zen_agent_proto::control::KnowledgeCheckStateValue::KnowledgeCheckStateDegraded) => {
+            "degraded".to_owned()
+        }
+        Ok(zen_agent_proto::control::KnowledgeCheckStateValue::KnowledgeCheckStateBlocked) => {
+            "blocked".to_owned()
+        }
+        Err(_) => format!("unknown({})", check.state),
+    };
+    Ok(crate::snapshots::KnowledgeCheckSnapshot {
+        backend_id: check.backend_id,
+        state,
+        reason_code: check.reason_code,
+        inspected_count: check.inspected_count,
+        readable_count: check.readable_count,
+        failure_count: check.failure_count,
+        latency_bucket: check.latency_bucket,
+        checked_at: check.checked_at,
+    })
+}
+
+pub(crate) fn map_knowledge_backend_snapshot(
+    backend: zen_agent_proto::control::KnowledgeBackendSnapshot,
+) -> Result<crate::snapshots::KnowledgeBackendSnapshot, crate::ClientError> {
+    if backend.backend_id.trim().is_empty() {
+        return Err(invalid_knowledge_response("missing backend_id"));
+    }
+    let policy = backend
+        .policy
+        .ok_or_else(|| invalid_knowledge_response("missing backend policy"))?;
+    let capabilities = backend
+        .capabilities
+        .ok_or_else(|| invalid_knowledge_response("missing backend capabilities"))?;
+    Ok(crate::snapshots::KnowledgeBackendSnapshot {
+        backend_id: backend.backend_id,
+        display_name: backend.display_name,
+        adapter_kind: backend.adapter_kind,
+        enabled: policy.enabled,
+        required: policy.required,
+        prompt_retrieval: policy.prompt_retrieval,
+        source_scope: backend.source_scope,
+        location_label: backend.location_label,
+        allow_network: backend.allow_network,
+        allow_local_process: backend.allow_local_process,
+        capabilities: crate::snapshots::KnowledgeCapabilitiesSnapshot {
+            keyword: capabilities.keyword,
+            vector: capabilities.vector,
+            hybrid: capabilities.hybrid,
+            metadata_filter: capabilities.metadata_filter,
+            fetch: capabilities.fetch,
+            freshness: capabilities.freshness,
+            citations: capabilities.citations,
+            max_query_bytes: capabilities.max_query_bytes,
+            max_top_k: capabilities.max_top_k,
+            max_result_count: capabilities.max_result_count,
+            max_result_bytes: capabilities.max_result_bytes,
+        },
+        source: backend.source.map(map_knowledge_source_snapshot),
+        latest_check: backend
+            .latest_check
+            .map(map_knowledge_check_snapshot)
+            .transpose()?,
+    })
+}
+
+pub(crate) fn map_knowledge_list_snapshot(
+    reply: zen_agent_proto::control::ListKnowledgeBackendsReply,
+) -> Result<crate::snapshots::KnowledgeListSnapshot, crate::ClientError> {
+    Ok(crate::snapshots::KnowledgeListSnapshot {
+        backends: reply
+            .backends
+            .into_iter()
+            .map(map_knowledge_backend_snapshot)
+            .collect::<Result<_, _>>()?,
+        sources: reply
+            .sources
+            .into_iter()
+            .map(map_knowledge_source_snapshot)
+            .collect(),
+        invalid_sources: reply
+            .invalid_sources
+            .into_iter()
+            .map(map_knowledge_source_snapshot)
+            .collect(),
+        validation_errors: reply
+            .validation_errors
+            .into_iter()
+            .map(|error| crate::snapshots::KnowledgeValidationSnapshot {
+                backend_id: error.backend_id,
+                reason_code: error.reason_code,
+                message: error.message,
+            })
+            .collect(),
+    })
+}
+
+pub(crate) fn map_knowledge_hit_snapshot(
+    hit: zen_agent_proto::control::KnowledgeHitSnapshot,
+) -> Result<crate::snapshots::KnowledgeHitSnapshot, crate::ClientError> {
+    let citation = hit
+        .citation
+        .ok_or_else(|| invalid_knowledge_response("missing knowledge citation"))?;
+    if citation.title.trim().is_empty() {
+        return Err(invalid_knowledge_response("empty knowledge citation title"));
+    }
+    let reference = citation
+        .reference
+        .ok_or_else(|| invalid_knowledge_response("missing knowledge reference"))?;
+    if reference.backend_id.trim().is_empty()
+        || reference.source_id.trim().is_empty()
+        || reference.document_id.trim().is_empty()
+    {
+        return Err(invalid_knowledge_response(
+            "missing knowledge reference identity",
+        ));
+    }
+    Ok(crate::snapshots::KnowledgeHitSnapshot {
+        citation: crate::snapshots::KnowledgeCitationSnapshot {
+            reference: crate::snapshots::KnowledgeReferenceSnapshot {
+                backend_id: reference.backend_id,
+                source_id: reference.source_id,
+                document_id: reference.document_id,
+                chunk_id: reference.chunk_id,
+                uri: reference.uri,
+                content_digest: reference.content_digest,
+            },
+            title: citation.title,
+        },
+        excerpt: hit.excerpt,
+        backend_rank: hit.backend_rank,
+        score_millis: hit.score_millis,
+        updated_at: hit.updated_at,
+        metadata: hit.metadata.into_iter().collect(),
+    })
+}
+
+pub(crate) fn map_knowledge_search_snapshot(
+    reply: zen_agent_proto::control::SearchKnowledgeReply,
+) -> Result<crate::snapshots::KnowledgeSearchSnapshot, crate::ClientError> {
+    let diagnostics = reply
+        .diagnostics
+        .ok_or_else(|| invalid_knowledge_response("missing knowledge search diagnostics"))?;
+    Ok(crate::snapshots::KnowledgeSearchSnapshot {
+        hits: reply
+            .hits
+            .into_iter()
+            .map(map_knowledge_hit_snapshot)
+            .collect::<Result<_, _>>()?,
+        diagnostics: crate::snapshots::KnowledgeSearchDiagnosticsSnapshot {
+            state: diagnostics.state,
+            reason_code: diagnostics.reason_code,
+            configured_backend_count: diagnostics.configured_backend_count,
+            selected_backend_count: diagnostics.selected_backend_count,
+            ready_backend_count: diagnostics.ready_backend_count,
+            zero_match_backend_count: diagnostics.zero_match_backend_count,
+            degraded_backend_count: diagnostics.degraded_backend_count,
+            timeout_backend_count: diagnostics.timeout_backend_count,
+            candidate_count: diagnostics.candidate_count,
+            deduplicated_count: diagnostics.deduplicated_count,
+            selected_hit_count: diagnostics.selected_hit_count,
+            citation_count: diagnostics.citation_count,
+            latency_bucket: diagnostics.latency_bucket,
+            backend_diagnostics: diagnostics
+                .backend_diagnostics
+                .into_iter()
+                .map(
+                    |item| crate::snapshots::KnowledgeBackendDiagnosticSnapshot {
+                        backend_id: item.backend_id,
+                        state: item.state,
+                        reason_code: item.reason_code,
+                        candidate_count: item.candidate_count,
+                        selected_count: item.selected_count,
+                        latency_bucket: item.latency_bucket,
+                    },
+                )
+                .collect(),
+            truncated: diagnostics.truncated,
+        },
+    })
+}
+
+fn invalid_knowledge_response(message: &str) -> crate::ClientError {
+    crate::ClientError::InvalidResponse {
+        message: message.to_owned(),
+    }
+}
+
 pub(crate) fn map_readiness_check_snapshot(
     check: ProtoReadinessCheckSnapshot,
 ) -> ReadinessCheckSnapshot {

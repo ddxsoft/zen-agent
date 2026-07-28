@@ -2960,6 +2960,140 @@ pub struct ChannelTraceListItemSnapshot {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KnowledgeCapabilitiesSnapshot {
+    pub keyword: bool,
+    pub vector: bool,
+    pub hybrid: bool,
+    pub metadata_filter: bool,
+    pub fetch: bool,
+    pub freshness: bool,
+    pub citations: bool,
+    pub max_query_bytes: u32,
+    pub max_top_k: u32,
+    pub max_result_count: u32,
+    pub max_result_bytes: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KnowledgeSourceSnapshot {
+    pub backend_id: Option<String>,
+    pub source_scope: String,
+    pub source_label: String,
+    pub state: String,
+    pub final_source: bool,
+    pub shadowed_sources: Vec<String>,
+    pub enabled: Option<bool>,
+    pub required: Option<bool>,
+    pub prompt_retrieval: Option<String>,
+    pub reason_code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KnowledgeCheckSnapshot {
+    pub backend_id: String,
+    pub state: String,
+    pub reason_code: String,
+    pub inspected_count: u32,
+    pub readable_count: u32,
+    pub failure_count: u32,
+    pub latency_bucket: String,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KnowledgeBackendSnapshot {
+    pub backend_id: String,
+    pub display_name: String,
+    pub adapter_kind: String,
+    pub enabled: bool,
+    pub required: bool,
+    pub prompt_retrieval: String,
+    pub source_scope: String,
+    pub location_label: String,
+    pub allow_network: bool,
+    pub allow_local_process: bool,
+    pub capabilities: KnowledgeCapabilitiesSnapshot,
+    pub source: Option<KnowledgeSourceSnapshot>,
+    pub latest_check: Option<KnowledgeCheckSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KnowledgeValidationSnapshot {
+    pub backend_id: Option<String>,
+    pub reason_code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KnowledgeListSnapshot {
+    pub backends: Vec<KnowledgeBackendSnapshot>,
+    pub sources: Vec<KnowledgeSourceSnapshot>,
+    pub invalid_sources: Vec<KnowledgeSourceSnapshot>,
+    pub validation_errors: Vec<KnowledgeValidationSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KnowledgeReferenceSnapshot {
+    pub backend_id: String,
+    pub source_id: String,
+    pub document_id: String,
+    pub chunk_id: Option<String>,
+    pub uri: Option<String>,
+    pub content_digest: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KnowledgeCitationSnapshot {
+    pub reference: KnowledgeReferenceSnapshot,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KnowledgeHitSnapshot {
+    pub citation: KnowledgeCitationSnapshot,
+    pub excerpt: String,
+    pub backend_rank: u32,
+    pub score_millis: Option<u32>,
+    pub updated_at: Option<String>,
+    pub metadata: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KnowledgeBackendDiagnosticSnapshot {
+    pub backend_id: String,
+    pub state: String,
+    pub reason_code: String,
+    pub candidate_count: u32,
+    pub selected_count: u32,
+    pub latency_bucket: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KnowledgeSearchDiagnosticsSnapshot {
+    pub state: String,
+    pub reason_code: String,
+    pub configured_backend_count: u32,
+    pub selected_backend_count: u32,
+    pub ready_backend_count: u32,
+    pub zero_match_backend_count: u32,
+    pub degraded_backend_count: u32,
+    pub timeout_backend_count: u32,
+    pub candidate_count: u32,
+    pub deduplicated_count: u32,
+    pub selected_hit_count: u32,
+    pub citation_count: u32,
+    pub latency_bucket: String,
+    pub backend_diagnostics: Vec<KnowledgeBackendDiagnosticSnapshot>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KnowledgeSearchSnapshot {
+    pub hits: Vec<KnowledgeHitSnapshot>,
+    pub diagnostics: KnowledgeSearchDiagnosticsSnapshot,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelBindingStatusSnapshot {
     pub identity_binding: Option<ChannelIdentityBindingSnapshot>,
