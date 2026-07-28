@@ -5,6 +5,7 @@ use zen_agent_domain::{
 };
 
 use crate::{
+    app::services::knowledge::KnowledgePromptOutcome,
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     session::workflow::{
         prompt_sections::PromptSectionSnapshot,
@@ -23,6 +24,7 @@ pub struct PromptContextSnapshot {
     pub workspace_id: String,
     pub session_prompt_context: SessionPromptContext,
     pub(crate) memories: Vec<MemoryRecord>,
+    pub(crate) knowledge: KnowledgePromptOutcome,
     pub(crate) working_memories: Vec<MemoryRecord>,
     pub working_memory_state: String,
     pub working_memory_selected_count: Option<u32>,
@@ -75,6 +77,7 @@ pub(crate) struct PromptContextBuildInput<'a> {
     pub working_directory: &'a std::path::Path,
     pub prompt_context: SessionPromptContext,
     pub memories: Vec<MemoryRecord>,
+    pub knowledge: KnowledgePromptOutcome,
     pub working_memories: Vec<MemoryRecord>,
     pub working_memory_state: String,
     pub working_memory_selected_count: Option<u32>,
@@ -133,6 +136,7 @@ pub(crate) fn build_prompt_context_snapshot(
             &input.tool_rule_memories,
             &input.working_memories,
             &input.memories,
+            &input.knowledge.projection.rendered,
             &input.memory_evidence_chunks,
             &input.profile_facts,
             &input.skill_blocks,
@@ -190,6 +194,7 @@ pub(crate) fn build_prompt_context_snapshot(
         workspace_id: input.workspace_id.to_owned(),
         session_prompt_context: prompt_context,
         memories: input.memories,
+        knowledge: input.knowledge,
         working_memories: input.working_memories,
         working_memory_state: input.working_memory_state,
         working_memory_selected_count: input.working_memory_selected_count,

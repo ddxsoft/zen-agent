@@ -1061,26 +1061,105 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             &input.prompt_context.replay_events,
             input.prompt_context.through_sequence_no,
         );
-        let prompt_context_snapshot = self
-            .build_prompt_context_snapshot_from_loaded_context(
-                &input.session,
-                input.prompt_context.clone(),
-                &input.prompt_text,
-                &input.skill_resolution,
-                input.channel_evidence_snapshot.clone(),
-                pressure_input,
-            )
-            .await?;
+        let prompt_context_future = self.build_prompt_context_snapshot_from_loaded_context(
+            &input.session,
+            input.prompt_context.clone(),
+            &input.prompt_text,
+            &input.skill_resolution,
+            input.channel_evidence_snapshot.clone(),
+            pressure_input,
+        );
+        let prompt_context_snapshot = tokio::select! {
+            biased;
+            _ = input.turn_context.cancelled() => return Err(anyhow!("turn.cancelled")),
+            result = prompt_context_future => result?,
+        };
         let crate::session::context_service::PromptContextSnapshot {
             messages,
             prompt_trace,
+            knowledge,
             ..
         } = prompt_context_snapshot;
         Ok(PreparedModelPromptContext {
             inline: input,
             messages,
             prompt_trace,
+            knowledge,
         })
+    }
+
+    async fn emit_knowledge_retrieval_signal(
+        &self,
+        input: &PreparedModelPromptContext,
+        next_sequence_no: &mut i64,
+    ) -> anyhow::Result<()> {
+        let Some(payload) = input.knowledge.to_runtime_payload() else {
+            return Ok(());
+        };
+        self.append_runtime_event(
+            &input.inline.session.session_id,
+            next_sequence_no,
+            RuntimeEventKind::KnowledgeRetrievalCompleted,
+            serde_json::to_string(&payload)?,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn abort_model_prompt_if_knowledge_blocked(
+        &self,
+        input: &PreparedModelPromptContext,
+        next_sequence_no: &mut i64,
+    ) -> anyhow::Result<Option<SubmitPromptResult>> {
+        if input.knowledge.required_blocker.is_none() {
+            return Ok(None);
+        }
+        let previous_state = input
+            .inline
+            .executing_task
+            .lifecycle_state
+            .as_str()
+            .to_owned();
+        let reason = "knowledge.required_backend_unavailable";
+        let mut task_events = Vec::new();
+        let failed_task = self
+            .transition_task_record_with_runtime_effects(
+                input.inline.executing_task.clone(),
+                TaskLifecycleState::Failed,
+                reason,
+                &mut task_events,
+            )
+            .await?;
+        self.append_task_state_changed_event(
+            &input.inline.session.session_id,
+            next_sequence_no,
+            &failed_task.task_id,
+            &previous_state,
+            failed_task.lifecycle_state.as_str(),
+            reason,
+        )
+        .await?;
+        self.fire_task_outcome_watch_triggers(
+            &failed_task.task_id,
+            &failed_task.lifecycle_state,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await?;
+        Ok(Some(SubmitPromptResult {
+            session_id: input.inline.session.session_id.0.to_string(),
+            turn_id: failed_task.turn_id.clone(),
+            lifecycle_state: input.inline.session.lifecycle_state.as_str().to_owned(),
+            workspace_id: input.inline.session.workspace_id.clone(),
+            assistant_text: String::new(),
+            runtime_event_count: (*next_sequence_no - 1) as usize,
+            last_event_type: Some(RuntimeEventKind::TaskStateChanged.as_str().to_owned()),
+            task_id: failed_task.task_id.0.to_string(),
+            task_lifecycle_state: failed_task.lifecycle_state.as_str().to_owned(),
+            approval_request_id: None,
+            approval_request_state: None,
+            background_job_id: None,
+            background_job_state: None,
+        }))
     }
 
     async fn emit_model_context_signal(

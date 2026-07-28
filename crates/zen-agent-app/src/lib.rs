@@ -23,12 +23,13 @@ mod task;
 use std::path::PathBuf;
 use zen_agent_adapters::StaticCompatibilityCatalog;
 use zen_agent_core::bootstrap_workspace;
+pub use zen_agent_domain::KnowledgeRetrievalCompletedPayload;
 use zen_agent_domain::WorkspaceId;
 
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use app::runtime::ZenAgentApp;
-pub use app::runtime_builder::{RuntimeBuilder, RuntimeDependencyConfig};
+pub use app::runtime_builder::{RuntimeBuilder, RuntimeDependencyConfig, RuntimeKnowledgeDeps};
 pub use app::services::memory::{
     build_hybrid_recall_gate_decision as build_hybrid_recall_gate_decision_for_test,
     HybridRecallGateDecision, HybridRecallGateInput, HybridRecallTriageEvidenceInput,

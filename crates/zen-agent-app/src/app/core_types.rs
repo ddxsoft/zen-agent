@@ -309,6 +309,7 @@ pub(crate) struct PreparedModelPromptContext {
     pub inline: PreparedInlinePromptSubmit,
     pub messages: Vec<ModelMessage>,
     pub prompt_trace: PromptAssemblyTrace,
+    pub knowledge: crate::app::services::knowledge::KnowledgePromptOutcome,
 }
 
 #[derive(Debug, Clone)]
@@ -523,4 +524,5 @@ pub(crate) struct PromptContextSourceData {
     pub memory_recall_vector_candidate_count: Option<u32>,
     pub memory_recall_hybrid_selected_count: Option<u32>,
     pub memory_recall_index_state: Option<String>,
+    pub knowledge: crate::app::services::knowledge::KnowledgePromptOutcome,
 }

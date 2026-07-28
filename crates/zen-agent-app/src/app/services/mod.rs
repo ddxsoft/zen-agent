@@ -3,6 +3,7 @@ pub(crate) mod autonomy;
 pub(crate) mod channel;
 pub(crate) mod diagnostics;
 pub(crate) mod extensions;
+pub(crate) mod knowledge;
 pub(crate) mod learning;
 pub(crate) mod memory;
 pub(crate) mod model_assistant_completion;

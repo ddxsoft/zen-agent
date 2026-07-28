@@ -20,6 +20,7 @@ pub(crate) enum PromptSectionKind {
     Workspace,
     ToolRules,
     Memory,
+    Knowledge,
     Profile,
     Skill,
     SkillIndex,
@@ -73,6 +74,7 @@ pub(crate) struct PromptSourceSectionBuildInput<'a> {
     pub tool_rule_memories: &'a [MemoryRecord],
     pub working_memories: &'a [MemoryRecord],
     pub memories: &'a [MemoryRecord],
+    pub knowledge_context: &'a str,
     pub memory_evidence_chunks: &'a [MemoryEvidenceChunk],
     pub profile_facts: &'a [ProfileFact],
     pub skill_blocks: &'a [SkillContextBlock],
@@ -209,6 +211,7 @@ impl PromptSectionKind {
             Self::Workspace => "workspace",
             Self::ToolRules => "tool_rules",
             Self::Memory => "memory",
+            Self::Knowledge => "knowledge",
             Self::Profile => "profile",
             Self::Skill => "skill",
             Self::SkillIndex => "skill_index",
@@ -227,7 +230,7 @@ impl PromptSectionKind {
             Self::Compression | Self::Checkpoint | Self::Recovery | Self::ToolRules => {
                 ContextSectionPriority::High
             }
-            Self::Memory | Self::Profile | Self::Skill | Self::SkillIndex => {
+            Self::Memory | Self::Knowledge | Self::Profile | Self::Skill | Self::SkillIndex => {
                 ContextSectionPriority::Medium
             }
             Self::MemoryEvidence | Self::ChannelEvidence => ContextSectionPriority::Low,
@@ -245,6 +248,7 @@ impl PromptSectionKind {
             Self::Compression
             | Self::Checkpoint
             | Self::Recovery
+            | Self::Knowledge
             | Self::SkillIndex
             | Self::ChannelEvidence => ContextSectionBudgetSource::ReleaseDefault,
         }
@@ -308,7 +312,7 @@ impl PromptSectionEvidenceClass {
 pub(crate) fn build_prompt_source_sections(
     input: PromptSourceSectionBuildInput<'_>,
 ) -> Vec<PromptSection> {
-    vec![
+    let mut sections = vec![
         PromptSection {
             kind: PromptSectionKind::Workspace,
             evidence_class: PromptSectionEvidenceClass::Instruction,
@@ -322,13 +326,28 @@ pub(crate) fn build_prompt_source_sections(
             PromptSectionKind::ToolRules,
             render_tool_rule_context(input.tool_rule_memories),
         ),
-        source_record_section(
+    ];
+    let working_memory = render_working_memory_context(input.working_memories);
+    let committed_memory = render_memory_context(input.memories);
+    if input.knowledge_context.is_empty() {
+        sections.push(source_record_section(
             PromptSectionKind::Memory,
-            render_working_memory_context(input.working_memories),
-        ),
-        source_record_section(
+            working_memory,
+        ));
+        sections.push(source_record_section(
             PromptSectionKind::Memory,
-            render_memory_context(input.memories),
+            committed_memory,
+        ));
+    } else if !working_memory.is_empty() || !committed_memory.is_empty() {
+        sections.push(source_record_section(
+            PromptSectionKind::Memory,
+            format!("\n\n[Relevant Memory]{working_memory}{committed_memory}"),
+        ));
+    }
+    sections.extend([
+        source_record_section(
+            PromptSectionKind::Knowledge,
+            input.knowledge_context.to_owned(),
         ),
         source_record_section(
             PromptSectionKind::Profile,
@@ -350,7 +369,8 @@ pub(crate) fn build_prompt_source_sections(
             PromptSectionKind::MemoryEvidence,
             render_memory_evidence_summary(input.memory_evidence_chunks),
         ),
-    ]
+    ]);
+    sections
 }
 
 pub(crate) fn build_prompt_projection_sections(
@@ -662,6 +682,7 @@ fn prompt_section_kind_for_test(kind: &str) -> PromptSectionKind {
         "workspace" => PromptSectionKind::Workspace,
         "tool_rules" => PromptSectionKind::ToolRules,
         "memory" => PromptSectionKind::Memory,
+        "knowledge" => PromptSectionKind::Knowledge,
         "profile" => PromptSectionKind::Profile,
         "skill" => PromptSectionKind::Skill,
         "skill_index" => PromptSectionKind::SkillIndex,

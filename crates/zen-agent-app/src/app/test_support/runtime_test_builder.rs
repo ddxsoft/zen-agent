@@ -16,7 +16,7 @@ use crate::{
         runtime_builder::build_sqlite_runtime_architecture_with_tooling,
     },
     memory::workflow::retrieval::RecordingChatModel,
-    RuntimeBuilder, ZenAgentApp,
+    RuntimeBuilder, RuntimeKnowledgeDeps, ZenAgentApp,
 };
 use zen_agent_ports::{
     ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, McpClientPort, McpToolGrantStorePort,
@@ -39,6 +39,7 @@ pub struct RuntimeTestBuilder {
     pub(crate) credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub(crate) faulty_memory_quality_rollup: bool,
     pub(crate) explicit_production_reduction_orchestrator_for_test: bool,
+    pub(crate) knowledge: Option<RuntimeKnowledgeDeps>,
 }
 
 pub struct MemoryAwareZenAgentApp {
@@ -160,6 +161,11 @@ impl RuntimeTestBuilder {
         self
     }
 
+    pub fn with_knowledge_deps(mut self, deps: RuntimeKnowledgeDeps) -> Self {
+        self.knowledge = Some(deps);
+        self
+    }
+
     pub async fn build(self) -> Result<RuntimeTestContext> {
         let session_tool_budget = self.session_tool_budget;
         let memory_deposition_policy = self.memory_deposition_policy.clone();
@@ -167,6 +173,7 @@ impl RuntimeTestBuilder {
         let context_reduction_policy = self.context_reduction_policy.clone();
         let channel_transport_registry = self.channel_transport_registry.clone();
         let credential_pool = self.credential_pool.clone();
+        let knowledge = self.knowledge.clone();
         if self.explicit_production_reduction_orchestrator_for_test {
             crate::session::reduction::assert_production_orchestrator_constructible_for_test();
         }
@@ -191,6 +198,9 @@ impl RuntimeTestBuilder {
         }
         if let Some(registry) = channel_transport_registry {
             builder = builder.with_channel_transport_registry(registry);
+        }
+        if let Some(deps) = knowledge {
+            builder = builder.with_knowledge_deps(deps);
         }
         let app = builder.build().await?;
         Ok(RuntimeTestContext {
@@ -232,6 +242,7 @@ impl RuntimeTestBuilder {
         let context_reduction_policy = self.context_reduction_policy.clone();
         let channel_transport_registry = self.channel_transport_registry.clone();
         let credential_pool = self.credential_pool.clone();
+        let knowledge = self.knowledge.clone();
         if self.explicit_production_reduction_orchestrator_for_test {
             crate::session::reduction::assert_production_orchestrator_constructible_for_test();
         }
@@ -256,6 +267,9 @@ impl RuntimeTestBuilder {
         }
         if let Some(registry) = channel_transport_registry {
             builder = builder.with_channel_transport_registry(registry);
+        }
+        if let Some(deps) = knowledge {
+            builder = builder.with_knowledge_deps(deps);
         }
         let app = builder.build_with_chat_model(chat_model).await?;
         Ok(RuntimeTestContext {

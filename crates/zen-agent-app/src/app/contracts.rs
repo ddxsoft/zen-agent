@@ -1056,6 +1056,18 @@ pub(crate) trait PromptSubmitExecutor: ModelCallStartRuntimePort + Sync {
         next_sequence_no: &mut i64,
     ) -> Result<()>;
 
+    async fn emit_knowledge_retrieval_signal(
+        &self,
+        input: &PreparedModelPromptContext,
+        next_sequence_no: &mut i64,
+    ) -> Result<()>;
+
+    async fn abort_model_prompt_if_knowledge_blocked(
+        &self,
+        input: &PreparedModelPromptContext,
+        next_sequence_no: &mut i64,
+    ) -> Result<Option<SubmitPromptResult>>;
+
     async fn abort_model_prompt_if_context_exhausted(
         &self,
         input: &PreparedModelPromptContext,

@@ -175,6 +175,7 @@ pub fn assemble_turn_messages_with_trace(
         &[],
         &[],
         memories,
+        "",
         memory_evidence_chunks,
         profile_facts,
         skill_blocks,
@@ -202,6 +203,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     tool_rule_memories: &[MemoryRecord],
     working_memories: &[MemoryRecord],
     memories: &[MemoryRecord],
+    knowledge_context: &str,
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
@@ -229,6 +231,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
         tool_rule_memories,
         working_memories,
         memories,
+        knowledge_context,
         memory_evidence_chunks,
         profile_facts,
         skill_blocks,
@@ -524,6 +527,7 @@ pub fn assemble_replay_messages_with_trace(
         &[],
         &[],
         memories,
+        "",
         memory_evidence_chunks,
         profile_facts,
         skill_blocks,
@@ -576,6 +580,7 @@ pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
         &[],
         &[],
         memories,
+        "",
         memory_evidence_chunks,
         profile_facts,
         skill_blocks,
@@ -605,6 +610,7 @@ fn assemble_replay_messages_with_trace_and_sections(
     tool_rule_memories: &[MemoryRecord],
     working_memories: &[MemoryRecord],
     memories: &[MemoryRecord],
+    knowledge_context: &str,
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
@@ -634,6 +640,7 @@ fn assemble_replay_messages_with_trace_and_sections(
         tool_rule_memories,
         working_memories,
         memories,
+        knowledge_context,
         memory_evidence_chunks,
         profile_facts,
         skill_blocks,
@@ -732,7 +739,8 @@ fn assemble_replay_messages_with_trace_and_sections(
             | RuntimeEventKind::ModelFallbackSelected
             | RuntimeEventKind::AssistantTurnInterrupted
             | RuntimeEventKind::AssistantTurnFailed
-            | RuntimeEventKind::ReactiveRetryAttemptRecorded => {}
+            | RuntimeEventKind::ReactiveRetryAttemptRecorded
+            | RuntimeEventKind::KnowledgeRetrievalCompleted => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;

@@ -451,6 +451,15 @@ impl PromptExecutionEngine {
         let prepared = executor.prepare_model_prompt(inline).await?;
         let mut next_sequence_no = prepared.inline.next_sequence_no;
         executor
+            .emit_knowledge_retrieval_signal(&prepared, &mut next_sequence_no)
+            .await?;
+        if let Some(result) = executor
+            .abort_model_prompt_if_knowledge_blocked(&prepared, &mut next_sequence_no)
+            .await?
+        {
+            return Ok(result);
+        }
+        executor
             .emit_model_context_signal(&prepared, &mut next_sequence_no)
             .await?;
         if let Some(result) = executor

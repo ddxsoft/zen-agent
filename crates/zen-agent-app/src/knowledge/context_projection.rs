@@ -1,0 +1,176 @@
+use zen_agent_domain::{KnowledgeCitation, KnowledgeHit};
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct KnowledgeContextProjection {
+    pub rendered: String,
+    pub selected_hit_count: usize,
+    pub citation_count: usize,
+    pub rendered_bytes: usize,
+    pub guard_blocked_count: usize,
+    pub truncated: bool,
+}
+
+pub(crate) fn project_guarded_knowledge_hits(
+    hits: &[KnowledgeHit],
+    maximum_rendered_bytes: usize,
+) -> KnowledgeContextProjection {
+    if hits.is_empty() || maximum_rendered_bytes == 0 {
+        return KnowledgeContextProjection::default();
+    }
+
+    let mut rendered = String::from("\n\n[Retrieved Knowledge]\n");
+    let mut selected_hit_count = 0;
+    let mut truncated = false;
+    for hit in hits {
+        let citation = render_citation(&hit.citation);
+        let prefix = format!("- {}\n", hit.citation.title.as_str());
+        let suffix = format!("  [source: {citation}]\n");
+        let quote_prefix_bytes = "  > \n".len();
+        let required = prefix
+            .len()
+            .saturating_add(suffix.len())
+            .saturating_add(quote_prefix_bytes);
+        let remaining = maximum_rendered_bytes.saturating_sub(rendered.len());
+        if remaining < required {
+            truncated = true;
+            break;
+        }
+        let excerpt_budget = remaining.saturating_sub(prefix.len() + suffix.len());
+        let quoted = quote_excerpt(hit.excerpt.as_str(), excerpt_budget);
+        if quoted.is_empty() {
+            truncated = true;
+            break;
+        }
+        if quoted.len() < quote_excerpt(hit.excerpt.as_str(), usize::MAX).len() {
+            truncated = true;
+        }
+        rendered.push_str(&prefix);
+        rendered.push_str(&quoted);
+        rendered.push_str(&suffix);
+        selected_hit_count += 1;
+    }
+    if selected_hit_count == 0 {
+        return KnowledgeContextProjection {
+            truncated,
+            ..KnowledgeContextProjection::default()
+        };
+    }
+    KnowledgeContextProjection {
+        rendered_bytes: rendered.len(),
+        rendered,
+        selected_hit_count,
+        citation_count: selected_hit_count,
+        guard_blocked_count: 0,
+        truncated,
+    }
+}
+
+fn render_citation(citation: &KnowledgeCitation) -> String {
+    let reference = &citation.reference;
+    if let Some(uri) = reference.uri.as_ref() {
+        return uri.as_str().to_owned();
+    }
+    let mut value = format!(
+        "knowledge://{}/{}/{}",
+        reference.backend_id, reference.source_id, reference.document_id
+    );
+    if let Some(chunk_id) = reference.chunk_id.as_ref() {
+        value.push('#');
+        value.push_str(chunk_id.as_str());
+    }
+    value
+}
+
+fn quote_excerpt(excerpt: &str, maximum_bytes: usize) -> String {
+    if maximum_bytes < "  > \n".len() {
+        return String::new();
+    }
+    let full = excerpt
+        .lines()
+        .map(|line| format!("  > {line}\n"))
+        .collect::<String>();
+    if full.len() <= maximum_bytes {
+        return full;
+    }
+    let prefix = "  > ";
+    let suffix = "…\n";
+    if maximum_bytes <= prefix.len() + suffix.len() {
+        return String::new();
+    }
+    let limit = maximum_bytes - prefix.len() - suffix.len();
+    let mut end = limit.min(excerpt.len());
+    while !excerpt.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{prefix}{}{suffix}", excerpt[..end].trim_end())
+}
+
+#[cfg(test)]
+mod tests {
+    use time::OffsetDateTime;
+    use zen_agent_domain::{
+        KnowledgeBackendId, KnowledgeCitation, KnowledgeDocumentId, KnowledgeExcerpt,
+        KnowledgeFreshness, KnowledgeHit, KnowledgeMetadata, KnowledgeReference,
+        KnowledgeRelevance, KnowledgeSourceId, KnowledgeTitle, KnowledgeUri,
+    };
+
+    use super::project_guarded_knowledge_hits;
+
+    fn hit(excerpt: &str, uri: Option<&str>) -> KnowledgeHit {
+        KnowledgeHit {
+            citation: KnowledgeCitation {
+                reference: KnowledgeReference {
+                    backend_id: KnowledgeBackendId::new("docs").unwrap(),
+                    source_id: KnowledgeSourceId::new("guide").unwrap(),
+                    document_id: KnowledgeDocumentId::new("setup").unwrap(),
+                    chunk_id: None,
+                    uri: uri.map(|value| KnowledgeUri::new(value).unwrap()),
+                    content_digest: None,
+                },
+                title: KnowledgeTitle::new("Guide").unwrap(),
+            },
+            excerpt: KnowledgeExcerpt::new(excerpt).unwrap(),
+            relevance: KnowledgeRelevance::new(1, Some(900)).unwrap(),
+            freshness: KnowledgeFreshness {
+                updated_at: Some(OffsetDateTime::UNIX_EPOCH),
+            },
+            metadata: KnowledgeMetadata::empty(),
+        }
+    }
+
+    #[test]
+    fn projection_quotes_text_and_preserves_uri_citation() {
+        let projection = project_guarded_knowledge_hits(
+            &[hit(
+                "external evidence",
+                Some("knowledge://docs/guide/setup"),
+            )],
+            4096,
+        );
+        assert!(projection.rendered.contains("  > external evidence"));
+        assert!(projection
+            .rendered
+            .contains("[source: knowledge://docs/guide/setup]"));
+        assert_eq!(projection.citation_count, 1);
+    }
+
+    #[test]
+    fn projection_uses_identity_fallback_and_utf8_safe_truncation() {
+        let projection = project_guarded_knowledge_hits(&[hit("知识知识知识知识", None)], 92);
+        assert!(projection
+            .rendered
+            .contains("[source: knowledge://docs/guide/setup]"));
+        assert!(projection
+            .rendered
+            .is_char_boundary(projection.rendered.len()));
+        assert!(projection.truncated);
+    }
+
+    #[test]
+    fn projection_omits_whole_hit_when_citation_cannot_fit() {
+        let projection = project_guarded_knowledge_hits(&[hit("evidence", None)], 24);
+        assert!(projection.rendered.is_empty());
+        assert_eq!(projection.selected_hit_count, 0);
+        assert!(projection.truncated);
+    }
+}

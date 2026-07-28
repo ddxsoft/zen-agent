@@ -17,6 +17,7 @@ use zen_agent_ports::{
 use crate::app::{
     contracts::PromptContextSources,
     core_types::{PromptContextSourceData, PromptContextSourceRequest},
+    services::knowledge::{KnowledgePromptOutcome, KnowledgeService},
     services::memory::{
         build_hybrid_recall_gate_decision, fetch_workspace_memory_quality_snapshot,
         HybridRecallGateInput, HybridRecallTriageEvidenceInput,
@@ -44,6 +45,7 @@ pub(crate) struct PromptContextServiceDeps {
     pub skill_registry: Arc<dyn SkillRegistryStorePort>,
     pub vector_index: Option<Arc<dyn MemoryVectorIndexPort>>,
     pub hybrid_triage_evidence: Option<HybridRecallTriageEvidenceInput>,
+    pub knowledge: Option<Arc<KnowledgeService>>,
 }
 
 #[derive(Clone)]
@@ -173,7 +175,21 @@ impl PromptContextSources for PromptContextService {
             )),
             now: OffsetDateTime::now_utc(),
         };
-        let mut memory_recall = match self.recall_memories_for_prompt(recall_query).await {
+        let knowledge = self.deps.knowledge.clone();
+        let knowledge_session_id = session_id.clone();
+        let knowledge_prompt_text = input.prompt_text.clone();
+        let (memory_recall_result, knowledge_result) =
+            tokio::join!(self.recall_memories_for_prompt(recall_query), async move {
+                match knowledge {
+                    Some(service) => {
+                        service
+                            .search_prompt_automatic(knowledge_session_id, knowledge_prompt_text)
+                            .await
+                    }
+                    None => Ok(Default::default()),
+                }
+            });
+        let mut memory_recall = match memory_recall_result {
             Ok(outcome) => {
                 let (outcome, note_override) = self
                     .apply_importance_to_prompt_recall(
@@ -305,6 +321,11 @@ impl PromptContextSources for PromptContextService {
                 .memory_recall_vector_candidate_count,
             memory_recall_hybrid_selected_count: memory_recall.memory_recall_hybrid_selected_count,
             memory_recall_index_state: memory_recall.memory_recall_index_state,
+            knowledge: knowledge_result.unwrap_or_else(|error| KnowledgePromptOutcome {
+                attempted: true,
+                failure_reason_code: Some(error.reason_code),
+                ..KnowledgePromptOutcome::default()
+            }),
             ..PromptContextSourceData::default()
         })
     }
@@ -1308,6 +1329,7 @@ mod tests {
                 .unwrap_or_else(|| Arc::new(FakeSkillRegistryStore::default())),
             vector_index: None,
             hybrid_triage_evidence: None,
+            knowledge: None,
         })
     }
 

@@ -29,6 +29,7 @@ pub enum RuntimeEventKind {
     ProviderCostEstimated,
     TaskStateChanged,
     ContextSignalEmitted,
+    KnowledgeRetrievalCompleted,
     AssistantTurnCompleted,
     TurnCancelled,
     SessionInterrupted,
@@ -77,6 +78,7 @@ impl RuntimeEventKind {
             Self::ProviderCostEstimated => "ProviderCostEstimated",
             Self::TaskStateChanged => "TaskStateChanged",
             Self::ContextSignalEmitted => "ContextSignalEmitted",
+            Self::KnowledgeRetrievalCompleted => "KnowledgeRetrievalCompleted",
             Self::AssistantTurnCompleted => "AssistantTurnCompleted",
             Self::TurnCancelled => "TurnCancelled",
             Self::SessionInterrupted => "SessionInterrupted",
@@ -102,6 +104,24 @@ impl RuntimeEventKind {
             Self::ReactiveRetryAttemptRecorded => "ReactiveRetryAttemptRecorded",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeRetrievalCompletedPayload {
+    pub selected_backend_ids: Vec<String>,
+    pub state: String,
+    pub reason_codes: Vec<String>,
+    pub ready_backend_count: u32,
+    pub zero_match_backend_count: u32,
+    pub degraded_backend_count: u32,
+    pub blocked_backend_count: u32,
+    pub timeout_backend_count: u32,
+    pub candidate_count: u32,
+    pub selected_hit_count: u32,
+    pub citation_count: u32,
+    pub latency_bucket: String,
+    pub token_budget: u32,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -712,4 +732,36 @@ pub struct RuntimeEventRecord {
     pub event_kind: RuntimeEventKind,
     pub payload_json: String,
     pub recorded_at: OffsetDateTime,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{KnowledgeRetrievalCompletedPayload, RuntimeEventKind};
+
+    #[test]
+    fn knowledge_retrieval_event_name_and_payload_round_trip() {
+        assert_eq!(
+            RuntimeEventKind::KnowledgeRetrievalCompleted.as_str(),
+            "KnowledgeRetrievalCompleted"
+        );
+        let payload = KnowledgeRetrievalCompletedPayload {
+            selected_backend_ids: vec!["docs".to_owned()],
+            state: "ready".to_owned(),
+            reason_codes: vec!["search_ready".to_owned()],
+            ready_backend_count: 1,
+            zero_match_backend_count: 0,
+            degraded_backend_count: 0,
+            blocked_backend_count: 0,
+            timeout_backend_count: 0,
+            candidate_count: 2,
+            selected_hit_count: 1,
+            citation_count: 1,
+            latency_bucket: "under_10_ms".to_owned(),
+            token_budget: 1024,
+            truncated: false,
+        };
+        let encoded = serde_json::to_string(&payload).unwrap();
+        let decoded: KnowledgeRetrievalCompletedPayload = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, payload);
+    }
 }

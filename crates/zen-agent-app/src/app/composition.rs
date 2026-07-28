@@ -22,6 +22,7 @@ use crate::{
             },
             diagnostics::{DiagnosticsService, DiagnosticsServiceDeps},
             extensions::{ExtensionService, ExtensionServiceDeps},
+            knowledge::{KnowledgeService, KnowledgeServiceDeps},
             learning::{LearningService, LearningServiceDeps},
             memory::{MemoryService, MemoryServiceDeps},
             model_assistant_completion::{
@@ -223,6 +224,7 @@ pub(crate) struct RuntimeOptions {
     pub channel_streaming: crate::channel::workflow::stream::ChannelStreamSupervisorConfig,
     pub channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     pub max_model_tool_turns: Option<usize>,
+    pub knowledge: Option<crate::RuntimeKnowledgeDeps>,
 }
 impl std::fmt::Debug for RuntimeOptions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -244,6 +246,7 @@ pub struct RuntimeOptionsSnapshot {
     pub hybrid_recall_enabled: bool,
     pub remote_embedding_enabled: bool,
     pub memory_deposition_enabled: bool,
+    pub knowledge_configured: bool,
 }
 impl RuntimeOptions {
     pub(crate) fn snapshot(&self) -> RuntimeOptionsSnapshot {
@@ -258,6 +261,7 @@ impl RuntimeOptions {
             hybrid_recall_enabled: self.context_budget_policy.hybrid_recall_enabled,
             remote_embedding_enabled: self.context_budget_policy.remote_embedding_enabled,
             memory_deposition_enabled: self.memory_deposition_policy.enabled,
+            knowledge_configured: self.knowledge.is_some(),
         }
     }
 }
@@ -426,6 +430,7 @@ pub(crate) struct RuntimeServices {
     pub tool: Arc<ToolService>,
     pub prompt_execution: Arc<PromptExecutionEngine>,
     pub memory: Arc<MemoryService>,
+    pub knowledge: Arc<KnowledgeService>,
     pub prompt_context: Arc<PromptContextService>,
     pub learning: Arc<LearningService>,
     pub channel: Arc<ChannelService>,
@@ -563,6 +568,17 @@ impl RuntimeServices {
             approvals: handles.approvals.clone(),
             background_jobs: handles.background_jobs.clone(),
         }));
+        let knowledge_deps = options
+            .knowledge
+            .clone()
+            .unwrap_or_else(crate::RuntimeKnowledgeDeps::empty);
+        let knowledge = Arc::new(KnowledgeService::new(KnowledgeServiceDeps {
+            sessions: session.clone(),
+            registry: knowledge_deps.registry,
+            coordinator: knowledge_deps.coordinator,
+            prompt_guard: handles.prompt_guard.clone(),
+            allowed_backend_ids: knowledge_deps.allowed_backend_ids,
+        }));
         let prompt_context = Arc::new(PromptContextService::new_with_policy(
             PromptContextServiceDeps {
                 memories: handles.memories.clone(),
@@ -572,6 +588,7 @@ impl RuntimeServices {
                 skill_registry: handles.skill_registry.clone(),
                 vector_index: handles.memory_vector_index.clone(),
                 hybrid_triage_evidence: options.hybrid_recall_triage_evidence.clone(),
+                knowledge: Some(knowledge.clone()),
             },
             options.context_budget_policy.clone(),
         ));
@@ -773,6 +790,7 @@ impl RuntimeServices {
             tool,
             prompt_execution,
             memory,
+            knowledge,
             prompt_context,
             learning,
             channel,
@@ -798,6 +816,7 @@ impl RuntimeServices {
             self.tool.service_name(),
             self.prompt_execution.service_name(),
             self.memory.service_name(),
+            self.knowledge.service_name(),
             self.prompt_context.service_name(),
             self.learning.service_name(),
             self.channel.service_name(),
@@ -820,6 +839,7 @@ impl RuntimeServices {
                 self.prompt_execution.dependency_count(),
             ),
             ("memory".to_owned(), self.memory.dependency_count()),
+            ("knowledge".to_owned(), self.knowledge.dependency_count()),
             (
                 "prompt_context".to_owned(),
                 self.prompt_context.dependency_count(),
@@ -4969,6 +4989,7 @@ impl RuntimeArchitecture {
         let memory_recall_hybrid_selected_count =
             prompt_context_sources.memory_recall_hybrid_selected_count;
         let memory_recall_index_state = prompt_context_sources.memory_recall_index_state;
+        let knowledge = prompt_context_sources.knowledge;
         let profile_facts = prompt_context_sources.profile_facts;
         let skill_blocks = if skill_blocks.is_empty() {
             prompt_context_sources.skill_blocks
@@ -5024,6 +5045,7 @@ impl RuntimeArchitecture {
                 working_directory: &session.working_directory,
                 prompt_context,
                 memories,
+                knowledge,
                 working_memories,
                 working_memory_state,
                 working_memory_selected_count,

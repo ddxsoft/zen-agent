@@ -1,14 +1,19 @@
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use zen_agent_adapters::{
-    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor,
+    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, EmptyKnowledgeBackendRegistry,
     McpPkceLoopbackCallbackListenerFactory, NativeAndLegacyToolExecutor, SqliteRuntimeStateStore,
     StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
     StaticToolRegistry, StubChatModel,
 };
 use zen_agent_domain::{
     ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextReductionPolicy,
-    MemoryDepositionPolicy, PersonalBudgetLimit,
+    KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeHit, KnowledgeReasonCode,
+    MemoryDepositionPolicy, PersonalBudgetLimit, MAX_KNOWLEDGE_ALLOWED_BACKENDS,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -17,8 +22,9 @@ use zen_agent_ports::{
     ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
     ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
     ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
-    HookRegistryPort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
-    McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    HookRegistryPort, KnowledgeBackendRegistryPort, LearningIntentStorePort,
+    McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
+    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort,
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
@@ -34,9 +40,71 @@ use zen_agent_ports::{
 use crate::{
     app::composition::{RuntimeArchitecture, RuntimeDependencyHandles, RuntimeOptions},
     app::runtime::ZenAgentApp,
+    knowledge::{KnowledgeCoordinator, KnowledgeHitPolicy, KnowledgeHitPolicyDecision},
     session::workflow::skill_attachment::SkillAttachmentPolicySource,
     McpOperatorConfigCatalogInput,
 };
+
+#[derive(Clone)]
+pub struct RuntimeKnowledgeDeps {
+    pub(crate) registry: Arc<dyn KnowledgeBackendRegistryPort>,
+    pub(crate) coordinator: Arc<KnowledgeCoordinator>,
+    pub(crate) allowed_backend_ids: Arc<BTreeSet<KnowledgeBackendId>>,
+}
+
+struct RejectUnconfiguredKnowledgeHits;
+
+impl KnowledgeHitPolicy for RejectUnconfiguredKnowledgeHits {
+    fn evaluate(
+        &self,
+        _descriptor: &KnowledgeBackendDescriptor,
+        _hit: &KnowledgeHit,
+    ) -> KnowledgeHitPolicyDecision {
+        KnowledgeHitPolicyDecision::Block {
+            reason_code: KnowledgeReasonCode::BackendTrustBlocked,
+        }
+    }
+}
+
+impl RuntimeKnowledgeDeps {
+    pub fn new(
+        registry: Arc<dyn KnowledgeBackendRegistryPort>,
+        coordinator: Arc<KnowledgeCoordinator>,
+        allowed_backend_ids: impl IntoIterator<Item = KnowledgeBackendId>,
+    ) -> anyhow::Result<Self> {
+        let ids = allowed_backend_ids.into_iter().collect::<Vec<_>>();
+        if ids.len() > MAX_KNOWLEDGE_ALLOWED_BACKENDS {
+            return Err(anyhow::anyhow!(
+                "runtime knowledge allowlist exceeds {MAX_KNOWLEDGE_ALLOWED_BACKENDS} backends"
+            ));
+        }
+        let allowed_backend_ids = ids.iter().cloned().collect::<BTreeSet<_>>();
+        if allowed_backend_ids.len() != ids.len() {
+            return Err(anyhow::anyhow!(
+                "runtime knowledge allowlist contains duplicate backend ids"
+            ));
+        }
+        Ok(Self {
+            registry,
+            coordinator,
+            allowed_backend_ids: Arc::new(allowed_backend_ids),
+        })
+    }
+
+    pub(crate) fn empty() -> Self {
+        let registry: Arc<dyn KnowledgeBackendRegistryPort> =
+            Arc::new(EmptyKnowledgeBackendRegistry);
+        let coordinator = Arc::new(KnowledgeCoordinator::new(
+            registry.clone(),
+            Arc::new(RejectUnconfiguredKnowledgeHits),
+        ));
+        Self {
+            registry,
+            coordinator,
+            allowed_backend_ids: Arc::new(BTreeSet::new()),
+        }
+    }
+}
 
 /// Production runtime construction config. M1 keeps store-level inputs on the builder path
 /// via `build_runtime_architecture`; later milestones can fold `.with_*()` state here.
@@ -73,6 +141,7 @@ pub struct RuntimeDependencyConfig {
     channel_streaming: Option<crate::channel::workflow::stream::ChannelStreamSupervisorConfig>,
     channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     max_model_tool_turns: Option<usize>,
+    knowledge: Option<RuntimeKnowledgeDeps>,
 }
 
 #[derive(Clone, Default)]
@@ -106,6 +175,11 @@ impl RuntimeBuilder {
 
     pub fn with_max_model_tool_turns(mut self, max_model_tool_turns: usize) -> Self {
         self.config.max_model_tool_turns = Some(max_model_tool_turns);
+        self
+    }
+
+    pub fn with_knowledge_deps(mut self, deps: RuntimeKnowledgeDeps) -> Self {
+        self.config.knowledge = Some(deps);
         self
     }
 
@@ -460,6 +534,7 @@ impl RuntimeBuilder {
             channel_streaming: self.config.channel_streaming.unwrap_or_default(),
             channel_transport_registry: self.config.channel_transport_registry,
             max_model_tool_turns: self.config.max_model_tool_turns,
+            knowledge: self.config.knowledge,
             ..RuntimeOptions::default()
         }
     }
