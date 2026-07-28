@@ -25,7 +25,18 @@ fn successful_stdout(output: Output) -> String {
 }
 
 fn assert_contains_command_contract(shell: &str, script: &str) {
-    for required in ["zen", "doctor", "completions", "mcp", "authorize"] {
+    for required in [
+        "zen",
+        "doctor",
+        "completions",
+        "mcp",
+        "authorize",
+        "knowledge",
+        "list",
+        "inspect",
+        "check",
+        "search",
+    ] {
         assert!(
             script.contains(required),
             "missing completion token {required}"
@@ -40,6 +51,12 @@ fn assert_contains_command_contract(shell: &str, script: &str) {
         assert!(
             script.contains(required),
             "missing completion token {required}"
+        );
+    }
+    for required in ["backend", "json"] {
+        assert!(
+            script.contains(required),
+            "missing completion option {required}"
         );
     }
 }

@@ -6,6 +6,7 @@ pub use zen_agent_client::diagnostics::*;
 pub use zen_agent_client::events::*;
 pub use zen_agent_client::extension::*;
 pub use zen_agent_client::health::*;
+pub use zen_agent_client::knowledge::*;
 pub use zen_agent_client::mcp::*;
 pub use zen_agent_client::memory::*;
 pub use zen_agent_client::profile::*;

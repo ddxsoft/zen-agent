@@ -8,8 +8,9 @@ use zen_agent_cli::doctor::{
 };
 use zen_agent_cli::doctor::{DoctorBackend, DoctorOptions};
 use zen_agent_client::{
-    ClientError, McpServerCheckEvidenceSnapshot, McpServerOperatorSnapshot, ProviderStatusSnapshot,
-    ReadinessSnapshot, ReadinessSummarySnapshot,
+    ClientError, KnowledgeBackendSnapshot, KnowledgeCapabilitiesSnapshot, KnowledgeCheckSnapshot,
+    KnowledgeListSnapshot, KnowledgeValidationSnapshot, McpServerCheckEvidenceSnapshot,
+    McpServerOperatorSnapshot, ProviderStatusSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot,
 };
 use zen_agent_core::LocalProfileLayout;
 
@@ -125,6 +126,7 @@ struct ScriptedDoctorBackend {
     probe: Result<(), ClientError>,
     readiness: Result<ReadinessSnapshot, ClientError>,
     mcp: Result<Vec<McpServerOperatorSnapshot>, ClientError>,
+    knowledge: Result<KnowledgeListSnapshot, ClientError>,
     provider: Result<ProviderStatusSnapshot, ClientError>,
     calls: Arc<Mutex<Vec<&'static str>>>,
 }
@@ -155,6 +157,14 @@ impl DoctorBackend for ScriptedDoctorBackend {
     ) -> Result<Vec<McpServerOperatorSnapshot>, ClientError> {
         self.calls.lock().unwrap().push("mcp");
         self.mcp.clone()
+    }
+
+    async fn knowledge_backends(
+        &self,
+        _endpoint: &str,
+    ) -> Result<KnowledgeListSnapshot, ClientError> {
+        self.calls.lock().unwrap().push("knowledge");
+        self.knowledge.clone()
     }
 }
 
@@ -302,8 +312,69 @@ fn scripted_backend(
         probe,
         readiness: Ok(readiness),
         mcp: Ok(mcp),
+        knowledge: Ok(KnowledgeListSnapshot {
+            backends: Vec::new(),
+            sources: Vec::new(),
+            invalid_sources: Vec::new(),
+            validation_errors: Vec::new(),
+        }),
         provider: Ok(provider_status()),
         calls: Arc::new(Mutex::new(Vec::new())),
+    }
+}
+
+fn knowledge_backend(
+    state: Option<&str>,
+    required: bool,
+    prompt_retrieval: &str,
+) -> KnowledgeBackendSnapshot {
+    KnowledgeBackendSnapshot {
+        backend_id: "docs".to_owned(),
+        display_name: "Docs".to_owned(),
+        adapter_kind: "filesystem".to_owned(),
+        enabled: true,
+        required,
+        prompt_retrieval: prompt_retrieval.to_owned(),
+        source_scope: "workspace".to_owned(),
+        location_label: "authorized-root".to_owned(),
+        allow_network: false,
+        allow_local_process: false,
+        capabilities: KnowledgeCapabilitiesSnapshot {
+            keyword: true,
+            vector: false,
+            hybrid: false,
+            metadata_filter: false,
+            fetch: true,
+            freshness: true,
+            citations: true,
+            max_query_bytes: 4_096,
+            max_top_k: 8,
+            max_result_count: 8,
+            max_result_bytes: 65_536,
+        },
+        source: None,
+        latest_check: state.map(|state| KnowledgeCheckSnapshot {
+            backend_id: "docs".to_owned(),
+            state: state.to_owned(),
+            reason_code: format!("knowledge.backend.{state}"),
+            inspected_count: 1,
+            readable_count: usize::from(state == "ready") as u32,
+            failure_count: usize::from(state != "ready") as u32,
+            latency_bucket: "under_10_ms".to_owned(),
+            checked_at: "2026-07-28T00:00:00Z".to_owned(),
+        }),
+    }
+}
+
+fn knowledge_list(
+    backends: Vec<KnowledgeBackendSnapshot>,
+    validation_errors: Vec<KnowledgeValidationSnapshot>,
+) -> KnowledgeListSnapshot {
+    KnowledgeListSnapshot {
+        backends,
+        sources: Vec::new(),
+        invalid_sources: Vec::new(),
+        validation_errors,
     }
 }
 
@@ -342,7 +413,7 @@ async fn doctor_passes_when_service_healthy() -> anyhow::Result<()> {
     assert_eq!(report.exit_code, 0);
     assert_eq!(
         *backend.calls.lock().unwrap(),
-        ["probe", "readiness", "mcp", "provider"]
+        ["probe", "readiness", "knowledge", "mcp", "provider"]
     );
     Ok(())
 }
@@ -366,7 +437,7 @@ async fn doctor_fails_with_actionable_message_when_unreachable() -> anyhow::Resu
         assert_eq!(*backend.calls.lock().unwrap(), ["probe"]);
         assert_eq!(report.checks[1].status, DoctorCheckStatus::Skipped);
         assert_eq!(report.checks[2].status, DoctorCheckStatus::Skipped);
-        assert_eq!(report.checks[3].status, DoctorCheckStatus::Pass);
+        assert_eq!(report.checks[4].status, DoctorCheckStatus::Pass);
         assert!(report.checks[0].remediation.is_some());
     }
     Ok(())
@@ -385,7 +456,7 @@ async fn readiness_failure_stops_mcp_unless_continue_is_set() -> anyhow::Result<
     let _ = run_scripted(profile, true, &continued).await;
     assert_eq!(
         *continued.calls.lock().unwrap(),
-        ["probe", "readiness", "mcp", "provider"]
+        ["probe", "readiness", "knowledge", "mcp", "provider"]
     );
     Ok(())
 }
@@ -407,6 +478,52 @@ async fn mcp_partial_failure_warns_and_all_failure_fails() -> anyhow::Result<()>
         DoctorCheckStatus::Pass,
     );
     Ok(())
+}
+
+#[test]
+fn doctor_classifies_passive_knowledge_state_without_active_checks() {
+    use zen_agent_cli::doctor::classify_knowledge_backends_for_test;
+
+    assert_eq!(
+        classify_knowledge_backends_for_test(knowledge_list(Vec::new(), Vec::new())).status,
+        DoctorCheckStatus::Pass
+    );
+    assert_eq!(
+        classify_knowledge_backends_for_test(knowledge_list(
+            vec![knowledge_backend(Some("ready"), false, "automatic")],
+            Vec::new()
+        ))
+        .status,
+        DoctorCheckStatus::Pass
+    );
+    assert_eq!(
+        classify_knowledge_backends_for_test(knowledge_list(
+            vec![knowledge_backend(Some("degraded"), false, "automatic")],
+            Vec::new()
+        ))
+        .status,
+        DoctorCheckStatus::Warn
+    );
+    assert_eq!(
+        classify_knowledge_backends_for_test(knowledge_list(
+            vec![knowledge_backend(Some("blocked"), true, "automatic")],
+            Vec::new()
+        ))
+        .status,
+        DoctorCheckStatus::Fail
+    );
+    assert_eq!(
+        classify_knowledge_backends_for_test(knowledge_list(
+            vec![knowledge_backend(Some("ready"), true, "automatic")],
+            vec![KnowledgeValidationSnapshot {
+                backend_id: Some("docs".to_owned()),
+                reason_code: "knowledge.config.invalid".to_owned(),
+                message: "invalid".to_owned(),
+            }]
+        ))
+        .status,
+        DoctorCheckStatus::Fail
+    );
 }
 fn run_zen(args: &[&str]) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
@@ -433,7 +550,16 @@ fn doctor_binary_returns_two_when_service_is_unreachable() -> anyhow::Result<()>
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["exit_code"], 2);
     assert_eq!(value["checks"][0]["name"], "service_probe");
-    assert_eq!(value["checks"][3]["name"], "profile_dir");
+    assert!(value["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check["name"] == "profile_dir"));
+    assert!(value["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check["name"] == "knowledge_aggregate" && check["status"] == "skipped"));
     Ok(())
 }
 
@@ -451,8 +577,13 @@ fn doctor_binary_reports_invalid_config_instead_of_aborting_early() -> anyhow::R
     ]);
     assert_eq!(output.status.code(), Some(1));
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(value["checks"][4]["name"], "client_config");
-    assert_eq!(value["checks"][4]["status"], "fail");
+    let config = value["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["name"] == "client_config")
+        .expect("client_config check");
+    assert_eq!(config["status"], "fail");
     Ok(())
 }
 #[tokio::test]
@@ -479,7 +610,12 @@ async fn doctor_binary_passes_with_embedded_service() -> anyhow::Result<()> {
     assert!(output.stderr.is_empty());
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["ok"], true);
-    assert_eq!(value["checks"].as_array().map(Vec::len), Some(6));
+    assert_eq!(value["checks"].as_array().map(Vec::len), Some(7));
+    assert!(value["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check["name"] == "knowledge_aggregate" && check["status"] == "pass"));
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())
 }

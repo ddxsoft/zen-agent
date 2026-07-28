@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use serde::Serialize;
 use std::{env, fs, path::PathBuf};
 use zen_agent_client::{
-    ClientError, McpServerOperatorSnapshot, ProviderStatusSnapshot, ReadinessSnapshot,
-    DEFAULT_SERVICE_ENDPOINT,
+    ClientError, KnowledgeListSnapshot, McpServerOperatorSnapshot, ProviderStatusSnapshot,
+    ReadinessSnapshot, DEFAULT_SERVICE_ENDPOINT,
 };
 use zen_agent_core::{load_client_profile_config, LocalProfileLayout};
 
@@ -130,6 +130,10 @@ pub trait DoctorBackend: Send + Sync {
         &self,
         endpoint: &str,
     ) -> Result<Vec<McpServerOperatorSnapshot>, ClientError>;
+    async fn knowledge_backends(
+        &self,
+        endpoint: &str,
+    ) -> Result<KnowledgeListSnapshot, ClientError>;
 }
 
 pub fn render_doctor_human(report: &DoctorReport) -> String {
@@ -366,6 +370,97 @@ pub fn classify_mcp_servers_for_test(servers: Vec<McpServerOperatorSnapshot>) ->
     classify_mcp_servers(servers)
 }
 
+fn classify_knowledge_backends(snapshot: KnowledgeListSnapshot) -> DoctorCheckResult {
+    if snapshot.backends.is_empty() && snapshot.validation_errors.is_empty() {
+        return DoctorCheckResult::pass("knowledge_aggregate", "no Knowledge backends configured");
+    }
+
+    let automatic_required = snapshot.backends.iter().any(|backend| {
+        backend.enabled
+            && backend.required
+            && backend.prompt_retrieval.eq_ignore_ascii_case("automatic")
+    });
+    if !snapshot.validation_errors.is_empty() {
+        if automatic_required {
+            return DoctorCheckResult::fail(
+                "knowledge_aggregate",
+                format!(
+                    "{} Knowledge configuration errors affect automatic required retrieval",
+                    snapshot.validation_errors.len()
+                ),
+                "Run `zen knowledge list` and fix invalid Knowledge configuration.",
+            );
+        }
+        return DoctorCheckResult::warn(
+            "knowledge_aggregate",
+            format!(
+                "{} Knowledge configuration errors are blocked if selected",
+                snapshot.validation_errors.len()
+            ),
+            "Run `zen knowledge list` and fix invalid Knowledge configuration.",
+        );
+    }
+
+    let enabled = snapshot
+        .backends
+        .iter()
+        .filter(|backend| backend.enabled)
+        .collect::<Vec<_>>();
+    if enabled.is_empty() {
+        return DoctorCheckResult::pass(
+            "knowledge_aggregate",
+            format!(
+                "{} Knowledge backends configured and disabled",
+                snapshot.backends.len()
+            ),
+        );
+    }
+    let failed_required = enabled.iter().filter(|backend| {
+        backend.required
+            && backend.prompt_retrieval.eq_ignore_ascii_case("automatic")
+            && backend.latest_check.as_ref().is_some_and(|check| {
+                check.state.eq_ignore_ascii_case("blocked")
+                    || check.state.eq_ignore_ascii_case("degraded")
+            })
+    });
+    let failed_required_count = failed_required.count();
+    if failed_required_count > 0 {
+        return DoctorCheckResult::fail(
+            "knowledge_aggregate",
+            format!(
+                "{failed_required_count} automatic required Knowledge backends are not ready"
+            ),
+            "Run `zen knowledge inspect <backend-id>`; run `zen knowledge check <backend-id>` only when an active probe is intended.",
+        );
+    }
+    let warning_count = enabled
+        .iter()
+        .filter(|backend| {
+            backend
+                .latest_check
+                .as_ref()
+                .map_or(true, |check| !check.state.eq_ignore_ascii_case("ready"))
+        })
+        .count();
+    if warning_count > 0 {
+        DoctorCheckResult::warn(
+            "knowledge_aggregate",
+            format!("{warning_count} enabled Knowledge backends are not confirmed ready"),
+            "Inspect passive evidence with `zen knowledge list`.",
+        )
+    } else {
+        DoctorCheckResult::pass(
+            "knowledge_aggregate",
+            format!("{} enabled Knowledge backends are ready", enabled.len()),
+        )
+    }
+}
+
+#[doc(hidden)]
+pub fn classify_knowledge_backends_for_test(snapshot: KnowledgeListSnapshot) -> DoctorCheckResult {
+    classify_knowledge_backends(snapshot)
+}
+
 pub struct RealDoctorBackend;
 
 #[async_trait]
@@ -388,6 +483,13 @@ impl DoctorBackend for RealDoctorBackend {
     ) -> Result<Vec<McpServerOperatorSnapshot>, ClientError> {
         zen_agent_client::list_mcp_servers(endpoint.to_owned()).await
     }
+
+    async fn knowledge_backends(
+        &self,
+        endpoint: &str,
+    ) -> Result<KnowledgeListSnapshot, ClientError> {
+        zen_agent_client::list_knowledge_backends(endpoint.to_owned()).await
+    }
 }
 
 pub async fn run_doctor_command(options: DoctorOptions) -> DoctorReport {
@@ -399,7 +501,7 @@ pub async fn run_doctor_with_backend<B: DoctorBackend>(
     backend: &B,
 ) -> DoctorReport {
     let local = inspect_local_profile(&options);
-    let mut checks = Vec::with_capacity(6);
+    let mut checks = Vec::with_capacity(7);
 
     let Some(endpoint) = local.endpoint.as_deref() else {
         checks.push(DoctorCheckResult::skipped(
@@ -412,6 +514,10 @@ pub async fn run_doctor_with_backend<B: DoctorBackend>(
         ));
         checks.push(DoctorCheckResult::skipped(
             "mcp_aggregate",
+            "service probe did not run",
+        ));
+        checks.push(DoctorCheckResult::skipped(
+            "knowledge_aggregate",
             "service probe did not run",
         ));
         checks.push(local.profile_check);
@@ -442,6 +548,10 @@ pub async fn run_doctor_with_backend<B: DoctorBackend>(
                 "mcp_aggregate",
                 "service is unreachable",
             ));
+            checks.push(DoctorCheckResult::skipped(
+                "knowledge_aggregate",
+                "service is unreachable",
+            ));
             checks.push(local.profile_check);
             checks.push(local.config_check);
             checks.push(DoctorCheckResult::skipped(
@@ -462,6 +572,10 @@ pub async fn run_doctor_with_backend<B: DoctorBackend>(
             ));
             checks.push(DoctorCheckResult::skipped(
                 "mcp_aggregate",
+                "service probe failed",
+            ));
+            checks.push(DoctorCheckResult::skipped(
+                "knowledge_aggregate",
                 "service probe failed",
             ));
             checks.push(local.profile_check);
@@ -487,10 +601,22 @@ pub async fn run_doctor_with_backend<B: DoctorBackend>(
 
     if stop_remote {
         checks.push(DoctorCheckResult::skipped(
+            "knowledge_aggregate",
+            "readiness failed; rerun with --continue to inspect Knowledge state",
+        ));
+        checks.push(DoctorCheckResult::skipped(
             "mcp_aggregate",
             "readiness failed; rerun with --continue to inspect MCP state",
         ));
     } else {
+        checks.push(match backend.knowledge_backends(endpoint).await {
+            Ok(snapshot) => classify_knowledge_backends(snapshot),
+            Err(error) => DoctorCheckResult::fail(
+                "knowledge_aggregate",
+                zen_agent_client::format_client_error(&error),
+                "Run `zen knowledge list` and inspect service diagnostics.",
+            ),
+        });
         checks.push(match backend.mcp_servers(endpoint).await {
             Ok(servers) => classify_mcp_servers(servers),
             Err(error) => DoctorCheckResult::fail(

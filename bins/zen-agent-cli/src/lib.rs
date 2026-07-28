@@ -3025,6 +3025,380 @@ pub async fn run_scheduler_recover_stale_apply_command(
     }
 }
 
+const KNOWLEDGE_LABEL_LIMIT: usize = 160;
+const KNOWLEDGE_EXCERPT_LIMIT: usize = 500;
+
+fn sanitize_knowledge_text(value: &str, limit: usize) -> String {
+    let redacted = zen_agent_client::redact_sensitive(value);
+    let normalized = redacted
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect::<String>();
+    let mut chars = normalized.chars();
+    let prefix = chars.by_ref().take(limit).collect::<String>();
+    if chars.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
+}
+
+fn sanitize_knowledge_identity(value: &str) -> String {
+    sanitize_knowledge_text(value, usize::MAX)
+}
+
+fn sanitize_knowledge_source(source: &mut client::KnowledgeSourceSnapshot) {
+    source.backend_id = source
+        .backend_id
+        .take()
+        .map(|value| sanitize_knowledge_identity(&value));
+    source.source_scope = sanitize_knowledge_text(&source.source_scope, KNOWLEDGE_LABEL_LIMIT);
+    source.source_label = sanitize_knowledge_text(&source.source_label, KNOWLEDGE_LABEL_LIMIT);
+    source.state = sanitize_knowledge_text(&source.state, KNOWLEDGE_LABEL_LIMIT);
+    source.shadowed_sources = source
+        .shadowed_sources
+        .iter()
+        .map(|value| sanitize_knowledge_text(value, KNOWLEDGE_LABEL_LIMIT))
+        .collect();
+    source.prompt_retrieval = source
+        .prompt_retrieval
+        .take()
+        .map(|value| sanitize_knowledge_text(&value, KNOWLEDGE_LABEL_LIMIT));
+    source.reason_code = sanitize_knowledge_text(&source.reason_code, KNOWLEDGE_LABEL_LIMIT);
+}
+
+fn sanitize_knowledge_check(check: &mut client::KnowledgeCheckSnapshot) {
+    check.backend_id = sanitize_knowledge_identity(&check.backend_id);
+    check.state = sanitize_knowledge_text(&check.state, KNOWLEDGE_LABEL_LIMIT);
+    check.reason_code = sanitize_knowledge_text(&check.reason_code, KNOWLEDGE_LABEL_LIMIT);
+    check.latency_bucket = sanitize_knowledge_text(&check.latency_bucket, KNOWLEDGE_LABEL_LIMIT);
+    check.checked_at = sanitize_knowledge_text(&check.checked_at, KNOWLEDGE_LABEL_LIMIT);
+}
+
+fn sanitize_knowledge_backend(
+    mut backend: client::KnowledgeBackendSnapshot,
+) -> client::KnowledgeBackendSnapshot {
+    backend.backend_id = sanitize_knowledge_identity(&backend.backend_id);
+    backend.display_name = sanitize_knowledge_text(&backend.display_name, KNOWLEDGE_LABEL_LIMIT);
+    backend.adapter_kind = sanitize_knowledge_text(&backend.adapter_kind, KNOWLEDGE_LABEL_LIMIT);
+    backend.prompt_retrieval =
+        sanitize_knowledge_text(&backend.prompt_retrieval, KNOWLEDGE_LABEL_LIMIT);
+    backend.source_scope = sanitize_knowledge_text(&backend.source_scope, KNOWLEDGE_LABEL_LIMIT);
+    backend.location_label =
+        sanitize_knowledge_text(&backend.location_label, KNOWLEDGE_LABEL_LIMIT);
+    if let Some(source) = backend.source.as_mut() {
+        sanitize_knowledge_source(source);
+    }
+    if let Some(check) = backend.latest_check.as_mut() {
+        sanitize_knowledge_check(check);
+    }
+    backend
+}
+
+fn sanitize_knowledge_list(
+    mut snapshot: client::KnowledgeListSnapshot,
+) -> client::KnowledgeListSnapshot {
+    snapshot.backends = snapshot
+        .backends
+        .into_iter()
+        .map(sanitize_knowledge_backend)
+        .collect();
+    for source in snapshot
+        .sources
+        .iter_mut()
+        .chain(snapshot.invalid_sources.iter_mut())
+    {
+        sanitize_knowledge_source(source);
+    }
+    for error in &mut snapshot.validation_errors {
+        error.backend_id = error
+            .backend_id
+            .take()
+            .map(|value| sanitize_knowledge_identity(&value));
+        error.reason_code = sanitize_knowledge_text(&error.reason_code, KNOWLEDGE_LABEL_LIMIT);
+        error.message = sanitize_knowledge_text(&error.message, KNOWLEDGE_EXCERPT_LIMIT);
+    }
+    snapshot
+}
+
+fn sanitize_knowledge_search(
+    mut snapshot: client::KnowledgeSearchSnapshot,
+) -> client::KnowledgeSearchSnapshot {
+    for hit in &mut snapshot.hits {
+        hit.citation.reference.backend_id =
+            sanitize_knowledge_identity(&hit.citation.reference.backend_id);
+        hit.citation.reference.source_id =
+            sanitize_knowledge_identity(&hit.citation.reference.source_id);
+        hit.citation.reference.document_id =
+            sanitize_knowledge_identity(&hit.citation.reference.document_id);
+        hit.citation.reference.chunk_id = hit
+            .citation
+            .reference
+            .chunk_id
+            .take()
+            .map(|value| sanitize_knowledge_identity(&value));
+        hit.citation.reference.uri = hit
+            .citation
+            .reference
+            .uri
+            .take()
+            .map(|value| sanitize_knowledge_text(&value, KNOWLEDGE_LABEL_LIMIT));
+        hit.citation.reference.content_digest = hit
+            .citation
+            .reference
+            .content_digest
+            .take()
+            .map(|value| sanitize_knowledge_text(&value, KNOWLEDGE_LABEL_LIMIT));
+        hit.citation.title = sanitize_knowledge_text(&hit.citation.title, KNOWLEDGE_LABEL_LIMIT);
+        hit.excerpt = sanitize_knowledge_text(&hit.excerpt, KNOWLEDGE_EXCERPT_LIMIT);
+        hit.updated_at = hit
+            .updated_at
+            .take()
+            .map(|value| sanitize_knowledge_text(&value, KNOWLEDGE_LABEL_LIMIT));
+        hit.metadata = hit
+            .metadata
+            .iter()
+            .map(|(key, value)| {
+                (
+                    sanitize_knowledge_text(key, KNOWLEDGE_LABEL_LIMIT),
+                    sanitize_knowledge_text(value, KNOWLEDGE_LABEL_LIMIT),
+                )
+            })
+            .collect();
+    }
+    let diagnostics = &mut snapshot.diagnostics;
+    diagnostics.state = sanitize_knowledge_text(&diagnostics.state, KNOWLEDGE_LABEL_LIMIT);
+    diagnostics.reason_code =
+        sanitize_knowledge_text(&diagnostics.reason_code, KNOWLEDGE_LABEL_LIMIT);
+    diagnostics.latency_bucket =
+        sanitize_knowledge_text(&diagnostics.latency_bucket, KNOWLEDGE_LABEL_LIMIT);
+    for item in &mut diagnostics.backend_diagnostics {
+        item.backend_id = sanitize_knowledge_identity(&item.backend_id);
+        item.state = sanitize_knowledge_text(&item.state, KNOWLEDGE_LABEL_LIMIT);
+        item.reason_code = sanitize_knowledge_text(&item.reason_code, KNOWLEDGE_LABEL_LIMIT);
+        item.latency_bucket = sanitize_knowledge_text(&item.latency_bucket, KNOWLEDGE_LABEL_LIMIT);
+    }
+    snapshot
+}
+
+pub fn format_knowledge_list(snapshot: &client::KnowledgeListSnapshot) -> String {
+    let snapshot = sanitize_knowledge_list(snapshot.clone());
+    if snapshot.backends.is_empty() && snapshot.validation_errors.is_empty() {
+        return "knowledge_backends: none configured\n".to_owned();
+    }
+    let mut lines = vec![format!("knowledge_backends: {}", snapshot.backends.len())];
+    for backend in snapshot.backends {
+        let validation = backend
+            .source
+            .as_ref()
+            .map(|source| source.state.as_str())
+            .unwrap_or("valid");
+        let (state, checked_at) = backend
+            .latest_check
+            .as_ref()
+            .map(|check| (check.state.as_str(), check.checked_at.as_str()))
+            .unwrap_or(("not_checked", "none"));
+        lines.push(format!(
+            "- id={} enabled={} required={} prompt={} validation={} readiness={} checked_at={}",
+            backend.backend_id,
+            backend.enabled,
+            backend.required,
+            backend.prompt_retrieval,
+            validation,
+            state,
+            checked_at
+        ));
+    }
+    for error in snapshot.validation_errors {
+        lines.push(format!(
+            "- invalid backend={} reason={} message={}",
+            error.backend_id.as_deref().unwrap_or("unknown"),
+            error.reason_code,
+            error.message
+        ));
+    }
+    format!("{}\n", lines.join("\n"))
+}
+
+pub fn format_knowledge_inspect(snapshot: &client::KnowledgeBackendSnapshot) -> String {
+    let backend = sanitize_knowledge_backend(snapshot.clone());
+    let mut lines = vec![
+        format!("backend_id: {}", backend.backend_id),
+        format!("display_name: {}", backend.display_name),
+        format!("adapter_kind: {}", backend.adapter_kind),
+        format!(
+            "policy: enabled={} required={} prompt={}",
+            backend.enabled, backend.required, backend.prompt_retrieval
+        ),
+        format!("source_scope: {}", backend.source_scope),
+        format!("location: {}", backend.location_label),
+        format!(
+            "permissions: network={} local_process={}",
+            backend.allow_network, backend.allow_local_process
+        ),
+        format!(
+            "capabilities: keyword={} vector={} hybrid={} metadata_filter={} fetch={} freshness={} citations={} max_query_bytes={} max_top_k={} max_result_count={} max_result_bytes={}",
+            backend.capabilities.keyword,
+            backend.capabilities.vector,
+            backend.capabilities.hybrid,
+            backend.capabilities.metadata_filter,
+            backend.capabilities.fetch,
+            backend.capabilities.freshness,
+            backend.capabilities.citations,
+            backend.capabilities.max_query_bytes,
+            backend.capabilities.max_top_k,
+            backend.capabilities.max_result_count,
+            backend.capabilities.max_result_bytes
+        ),
+    ];
+    if let Some(source) = backend.source {
+        lines.push(format!(
+            "source: scope={} label={} state={} reason={}",
+            source.source_scope, source.source_label, source.state, source.reason_code
+        ));
+        lines.push(format!(
+            "shadowed_sources: {}",
+            if source.shadowed_sources.is_empty() {
+                "none".to_owned()
+            } else {
+                source.shadowed_sources.join(",")
+            }
+        ));
+    }
+    if let Some(check) = backend.latest_check {
+        lines.push(format!(
+            "latest_check: state={} reason={} checked_at={}",
+            check.state, check.reason_code, check.checked_at
+        ));
+    }
+    format!("{}\n", lines.join("\n"))
+}
+
+pub fn format_knowledge_check(snapshot: &client::KnowledgeCheckSnapshot) -> String {
+    let mut snapshot = snapshot.clone();
+    sanitize_knowledge_check(&mut snapshot);
+    format!(
+        "backend_id: {}\nstate: {}\nreason: {}\ncounts: inspected={} readable={} failed={}\nlatency: {}\nchecked_at: {}\n",
+        snapshot.backend_id,
+        snapshot.state,
+        snapshot.reason_code,
+        snapshot.inspected_count,
+        snapshot.readable_count,
+        snapshot.failure_count,
+        snapshot.latency_bucket,
+        snapshot.checked_at
+    )
+}
+
+pub fn format_knowledge_search(snapshot: &client::KnowledgeSearchSnapshot) -> String {
+    let snapshot = sanitize_knowledge_search(snapshot.clone());
+    let mut lines = vec![format!("knowledge_hits: {}", snapshot.hits.len())];
+    for (index, hit) in snapshot.hits.iter().enumerate() {
+        let reference = &hit.citation.reference;
+        lines.push(format!(
+            "{}. {} [backend={} source={} document={} chunk={}]",
+            index + 1,
+            hit.citation.title,
+            reference.backend_id,
+            reference.source_id,
+            reference.document_id,
+            reference.chunk_id.as_deref().unwrap_or("none")
+        ));
+        lines.push(format!("   excerpt: {}", hit.excerpt));
+    }
+    lines.push(format!(
+        "diagnostics: state={} reason={} selected={} candidates={} degraded={} timeouts={} truncated={}",
+        snapshot.diagnostics.state,
+        snapshot.diagnostics.reason_code,
+        snapshot.diagnostics.selected_hit_count,
+        snapshot.diagnostics.candidate_count,
+        snapshot.diagnostics.degraded_backend_count,
+        snapshot.diagnostics.timeout_backend_count,
+        snapshot.diagnostics.truncated
+    ));
+    format!("{}\n", lines.join("\n"))
+}
+
+fn format_knowledge_json<T: serde::Serialize>(snapshot: &T) -> Result<String> {
+    json_output::success_envelope(serde_json::to_value(snapshot)?)
+}
+
+pub fn format_knowledge_list_json(snapshot: &client::KnowledgeListSnapshot) -> Result<String> {
+    format_knowledge_json(&sanitize_knowledge_list(snapshot.clone()))
+}
+
+pub fn format_knowledge_inspect_json(
+    snapshot: &client::KnowledgeBackendSnapshot,
+) -> Result<String> {
+    format_knowledge_json(&sanitize_knowledge_backend(snapshot.clone()))
+}
+
+pub fn format_knowledge_check_json(snapshot: &client::KnowledgeCheckSnapshot) -> Result<String> {
+    let mut snapshot = snapshot.clone();
+    sanitize_knowledge_check(&mut snapshot);
+    format_knowledge_json(&snapshot)
+}
+
+pub fn format_knowledge_search_json(snapshot: &client::KnowledgeSearchSnapshot) -> Result<String> {
+    format_knowledge_json(&sanitize_knowledge_search(snapshot.clone()))
+}
+
+pub async fn run_knowledge_list_command(endpoint: String, json: bool) -> Result<String> {
+    let snapshot = sanitize_knowledge_list(client::list_knowledge_backends(endpoint).await?);
+    if json {
+        format_knowledge_list_json(&snapshot)
+    } else {
+        Ok(format_knowledge_list(&snapshot))
+    }
+}
+
+pub async fn run_knowledge_inspect_command(
+    endpoint: String,
+    backend_id: String,
+    json: bool,
+) -> Result<String> {
+    let snapshot =
+        sanitize_knowledge_backend(client::inspect_knowledge_backend(endpoint, backend_id).await?);
+    if json {
+        format_knowledge_inspect_json(&snapshot)
+    } else {
+        Ok(format_knowledge_inspect(&snapshot))
+    }
+}
+
+pub async fn run_knowledge_check_command(
+    endpoint: String,
+    backend_id: String,
+    json: bool,
+) -> Result<String> {
+    let mut snapshot = client::check_knowledge_backend(endpoint, backend_id).await?;
+    sanitize_knowledge_check(&mut snapshot);
+    if json {
+        format_knowledge_check_json(&snapshot)
+    } else {
+        Ok(format_knowledge_check(&snapshot))
+    }
+}
+
+pub async fn run_knowledge_search_command(
+    endpoint: String,
+    request: client::KnowledgeSearchCommand,
+    json: bool,
+) -> Result<String> {
+    let snapshot = sanitize_knowledge_search(client::search_knowledge(endpoint, request).await?);
+    if json {
+        format_knowledge_search_json(&snapshot)
+    } else {
+        Ok(format_knowledge_search(&snapshot))
+    }
+}
+
 pub fn format_follow_up_explanation(follow_up_task_id: &str, explanation: &str) -> String {
     format!("follow_up_task_id: {follow_up_task_id}\nexplanation: {explanation}\n")
 }

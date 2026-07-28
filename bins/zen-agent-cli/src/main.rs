@@ -23,6 +23,43 @@ pub(crate) enum CompletionShell {
     #[value(name = "powershell")]
     PowerShell,
 }
+
+fn parse_non_blank(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        Err("value must not be blank".to_owned())
+    } else {
+        Ok(value.to_owned())
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum KnowledgeCommand {
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    Inspect {
+        #[arg(value_parser = parse_non_blank)]
+        backend_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Check {
+        #[arg(value_parser = parse_non_blank)]
+        backend_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Search {
+        #[arg(value_parser = parse_non_blank)]
+        query: String,
+        #[arg(long = "backend", value_parser = parse_non_blank)]
+        backend_ids: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     Status {
@@ -158,6 +195,10 @@ pub(crate) enum Command {
     Scheduler {
         #[command(subcommand)]
         command: SchedulerCommand,
+    },
+    Knowledge {
+        #[command(subcommand)]
+        command: KnowledgeCommand,
     },
     Stewardship {
         #[command(subcommand)]
@@ -1407,9 +1448,9 @@ pub(crate) enum MemoryImportanceCommand {
 mod tests {
     use super::{
         AutonomyCommand, AutonomyLevelCommand, ChannelCommand, ChannelResetCommand, Cli, Command,
-        CompletionShell, DelegationCommand, ExecutableSourceCommand, LearningIntentCommand,
-        McpCommand, OperatorMemoryCommand, ProfileCommand, RegistryCommand, ScheduleCommand,
-        ScheduledAutomationCommand, SkillCandidateCommand, SkillLifecycleCommand,
+        CompletionShell, DelegationCommand, ExecutableSourceCommand, KnowledgeCommand,
+        LearningIntentCommand, McpCommand, OperatorMemoryCommand, ProfileCommand, RegistryCommand,
+        ScheduleCommand, ScheduledAutomationCommand, SkillCandidateCommand, SkillLifecycleCommand,
         SkillPackageCommand, SkillsCommand, StewardshipCommand, StewardshipGoalCommand,
         TaskGraphCommand, TaskGraphPlanCommand,
     };
@@ -2589,6 +2630,72 @@ mod tests {
         )
         .is_ok());
     }
+
+    #[test]
+    fn knowledge_commands_parse_repeated_backends_and_json_positions() {
+        for args in [
+            vec!["zen", "knowledge", "list", "--json"],
+            vec!["zen", "knowledge", "inspect", "--json", "docs"],
+            vec!["zen", "knowledge", "inspect", "docs", "--json"],
+            vec!["zen", "knowledge", "check", "--json", "docs"],
+            vec!["zen", "knowledge", "check", "docs", "--json"],
+            vec![
+                "zen",
+                "knowledge",
+                "search",
+                "--json",
+                "hello",
+                "--backend",
+                "docs",
+                "--backend",
+                "archive",
+            ],
+            vec![
+                "zen",
+                "knowledge",
+                "search",
+                "hello",
+                "--backend",
+                "docs",
+                "--json",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(args).is_ok());
+        }
+
+        let parsed = Cli::parse_from([
+            "zen",
+            "knowledge",
+            "search",
+            "hello",
+            "--backend",
+            "docs",
+            "--backend",
+            "archive",
+        ]);
+        assert!(matches!(
+            parsed.command,
+            Command::Knowledge {
+                command: KnowledgeCommand::Search { backend_ids, .. }
+            } if backend_ids == ["docs", "archive"]
+        ));
+    }
+
+    #[test]
+    fn knowledge_commands_reject_missing_or_blank_values() {
+        for args in [
+            vec!["zen", "knowledge", "inspect"],
+            vec!["zen", "knowledge", "inspect", " "],
+            vec!["zen", "knowledge", "check"],
+            vec!["zen", "knowledge", "check", ""],
+            vec!["zen", "knowledge", "search"],
+            vec!["zen", "knowledge", "search", "\t"],
+            vec!["zen", "knowledge", "search", "query", "--backend", " "],
+        ] {
+            assert!(Cli::try_parse_from(args).is_err());
+        }
+    }
+
     #[test]
     fn completion_shell_contract_is_exact() {
         use clap::ValueEnum;
@@ -3946,6 +4053,50 @@ async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                     );
                 }
             },
+        },
+        Command::Knowledge { command } => match command {
+            KnowledgeCommand::List { json } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_knowledge_list_command(endpoint, json).await?
+                );
+            }
+            KnowledgeCommand::Inspect { backend_id, json } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_knowledge_inspect_command(endpoint, backend_id, json)
+                        .await?
+                );
+            }
+            KnowledgeCommand::Check { backend_id, json } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_knowledge_check_command(endpoint, backend_id, json).await?
+                );
+            }
+            KnowledgeCommand::Search {
+                query,
+                backend_ids,
+                json,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_knowledge_search_command(
+                        endpoint,
+                        zen_agent_cli::client::KnowledgeSearchCommand {
+                            query_text: query,
+                            backend_ids,
+                            source_ids: Vec::new(),
+                            metadata_filter: std::collections::BTreeMap::new(),
+                            top_k: 8,
+                            token_budget: 2_048,
+                            timeout_ms: 2_000,
+                        },
+                        json,
+                    )
+                    .await?
+                );
+            }
         },
         Command::Stewardship { command } => match command {
             StewardshipCommand::Goal { command } => match command {
