@@ -1446,6 +1446,7 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("zen-agent-service"));
     assert!(output.contains("SERVING"));
     assert!(output.contains("zenagent.control.v1"));
+    assert!(output.contains("crate_version: 0.16.0"));
     assert!(output.contains("GetSessionShell"));
     assert!(output.contains("StartSession"));
     assert!(output.contains("GetSession"));
@@ -1467,6 +1468,11 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("WatchTaskEvents"));
     assert!(output.contains("GetSessionDiagnostics"));
     assert!(output.contains("GetTaskDiagnostics"));
+
+    let json = zen_agent_cli::run_status_json_command(endpoint.clone()).await?;
+    let value: serde_json::Value = serde_json::from_str(&json)?;
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["data"]["runtime"]["crate_version"], "0.16.0");
 
     let _ = shutdown_tx.send(());
     server_task.await??;
