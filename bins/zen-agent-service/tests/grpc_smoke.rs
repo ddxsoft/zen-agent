@@ -32,6 +32,7 @@ use zen_agent_proto::control::{
     compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    knowledge_control_client::KnowledgeControlClient,
     learning_intent_control_client::LearningIntentControlClient,
     memory_evidence_control_client::MemoryEvidenceControlClient,
     profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
@@ -42,24 +43,25 @@ use zen_agent_proto::control::{
     task_control_client::TaskControlClient, ActivateSkillVersionRequest,
     ApplyMcpRegistryDraftRequest, ApplyRecoverStaleSchedulerWorkRequest,
     BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskRequest,
-    CancelTurnOutcome as ProtoCancelTurnOutcome, CancelTurnRequest, CommitMemoryImportanceRequest,
-    CompleteMcpPkceAuthorizationRequest, CreateDelegatedTaskPlanRequest, DisableProfileFactRequest,
-    ExplainProfileFactRequest, ExplainSkillCatalogRequest, ExplainSkillPackageRequest,
-    ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest,
-    GetCanaryPromotionAssessmentRequest, GetChannelDeliveryWorkerStatusRequest,
-    GetMcpAuthorizationStatusRequest, GetMemoryQualityRequest, GetProfileFactRequest,
-    GetProviderStatusRequest, GetReadinessRequest, GetSchedulerStatusRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
-    GetVersionRequest, GetWorkspaceReductionMetricsRequest, HealthCheckRequest,
-    ImportSkillCandidateRequest, ImportSkillPackageRequest,
-    InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
-    InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSchedulerWorkRequest,
-    InspectSkillPackageRequest, InterruptSessionRequest, ListCanaryPromotionAssessmentsRequest,
-    ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest, ListLearningIntentsRequest,
-    ListManagedRuntimesRequest, ListMcpServersRequest, ListMemoryEvidenceRequest,
-    ListMemoryImportanceRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
-    ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
+    CancelTurnOutcome as ProtoCancelTurnOutcome, CancelTurnRequest, CheckKnowledgeBackendRequest,
+    CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
+    CreateDelegatedTaskPlanRequest, DisableProfileFactRequest, ExplainProfileFactRequest,
+    ExplainSkillCatalogRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
+    GetAggregatedDiagnosticsRequest, GetCanaryPromotionAssessmentRequest,
+    GetChannelDeliveryWorkerStatusRequest, GetMcpAuthorizationStatusRequest,
+    GetMemoryQualityRequest, GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
+    GetSchedulerStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptRequest, GetTaskDiagnosticsRequest,
+    GetTaskGraphRequest, GetTaskRequest, GetVersionRequest, GetWorkspaceReductionMetricsRequest,
+    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    InspectExecutableSourceLifecycleRequest, InspectKnowledgeBackendRequest,
+    InspectMcpServerRequest, InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest,
+    InspectSchedulerWorkRequest, InspectSkillPackageRequest, InterruptSessionRequest,
+    ListCanaryPromotionAssessmentsRequest, ListExtensionsRequest,
+    ListExternalSourceTrustPoliciesRequest, ListKnowledgeBackendsRequest,
+    ListLearningIntentsRequest, ListManagedRuntimesRequest, ListMcpServersRequest,
+    ListMemoryEvidenceRequest, ListMemoryImportanceRequest, ListProfileFactsRequest,
+    ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
     ListRemoteRegistryStagedProposalsRequest, ListSchedulerQueueRequest, ListSessionsRequest,
     ListSkillCandidatesRequest, ListSkillCatalogRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListTaskGraphsRequest, ListTasksRequest,
@@ -72,10 +74,10 @@ use zen_agent_proto::control::{
     ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest, RevokeMcpAuthorizationRequest,
     RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     SchedulerExecutionState, SchedulerExecutionStateValue, SchedulerWorkRef,
-    SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
-    StartMcpAuthorizationRequest, StartSessionRequest, SubmitChannelIngressRequest,
-    SubmitGatewayPromptRequest, SubmitPromptRequest, TestChannelTransportRequest,
-    TickChannelDeliveryRequest, TickChannelTransportDeliveryRequest,
+    SearchKnowledgeRequest, SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest,
+    SetSkillPackageStateRequest, StartMcpAuthorizationRequest, StartSessionRequest,
+    SubmitChannelIngressRequest, SubmitGatewayPromptRequest, SubmitPromptRequest,
+    TestChannelTransportRequest, TickChannelDeliveryRequest, TickChannelTransportDeliveryRequest,
     UpsertExternalSourceTrustPolicyRequest, ViewSkillPackageFileRequest,
     WaitForMcpPkceCallbackRequest, WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
@@ -83,6 +85,131 @@ use zen_agent_proto::control::{
 use zen_agent_proto::control::{submit_ingress_reply, SubmitIngressRequest};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+#[tokio::test]
+async fn grpc_knowledge_control_is_standalone_bounded_and_redacted() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = KnowledgeControlClient::connect(endpoint).await?;
+
+    let listed = client
+        .list_knowledge_backends(ListKnowledgeBackendsRequest {})
+        .await?
+        .into_inner();
+    assert!(listed.backends.is_empty());
+
+    let missing = client
+        .inspect_knowledge_backend(InspectKnowledgeBackendRequest {
+            backend_id: "unknown".to_owned(),
+        })
+        .await
+        .expect_err("unknown backend must be hidden");
+    assert_eq!(missing.code(), tonic::Code::NotFound);
+    assert_eq!(missing.message(), "knowledge.backend.not_found");
+
+    let invalid = client
+        .search_knowledge(SearchKnowledgeRequest {
+            query_text: String::new(),
+            backend_ids: Vec::new(),
+            source_ids: Vec::new(),
+            metadata_filter: Default::default(),
+            top_k: 8,
+            token_budget: 1_024,
+            timeout_ms: 500,
+        })
+        .await
+        .expect_err("empty query must be invalid");
+    assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
+    assert!(!invalid.message().contains("credential"));
+    assert!(!invalid.message().contains("raw-secret"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_knowledge_control_lists_checks_and_searches_configured_filesystem() -> Result<()> {
+    let temp_root =
+        std::env::temp_dir().join(format!("zen-agent-grpc-knowledge-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(temp_root.join("docs"))?;
+    std::fs::write(
+        temp_root.join("docs").join("guide.md"),
+        "# Bounded Guide\nA bounded knowledge answer.",
+    )?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let knowledge_dir = temp_root.join(".zen-agent").join("knowledge");
+    std::fs::create_dir_all(&knowledge_dir)?;
+    std::fs::write(
+        knowledge_dir.join("docs.toml"),
+        r#"
+backend_id = "workspace-docs"
+display_name = "Workspace Docs"
+adapter_kind = "filesystem"
+root = "docs"
+enabled = true
+required = false
+prompt_retrieval = "disabled"
+"#,
+    )?;
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut client = KnowledgeControlClient::connect(endpoint).await?;
+
+    let listed = client
+        .list_knowledge_backends(ListKnowledgeBackendsRequest {})
+        .await?
+        .into_inner();
+    assert_eq!(listed.backends.len(), 1);
+    assert_eq!(listed.backends[0].backend_id, "workspace-docs");
+    assert_eq!(
+        listed.backends[0].location_label,
+        "filesystem:authorized-root"
+    );
+    assert!(!format!("{listed:?}").contains(&temp_root.to_string_lossy().to_string()));
+
+    let checked = client
+        .check_knowledge_backend(CheckKnowledgeBackendRequest {
+            backend_id: "workspace-docs".to_owned(),
+        })
+        .await?
+        .into_inner();
+    let evidence = checked.evidence.expect("check evidence");
+    assert_eq!(evidence.reason_code, "knowledge.backend.check_ready");
+    assert_eq!(evidence.inspected_count, 1);
+
+    let searched = client
+        .search_knowledge(SearchKnowledgeRequest {
+            query_text: "bounded".to_owned(),
+            backend_ids: vec!["workspace-docs".to_owned()],
+            source_ids: Vec::new(),
+            metadata_filter: Default::default(),
+            top_k: 4,
+            token_budget: 256,
+            timeout_ms: 2_000,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(searched.hits.len(), 1);
+    assert_eq!(
+        searched.hits[0]
+            .citation
+            .as_ref()
+            .and_then(|citation| citation.reference.as_ref())
+            .map(|reference| reference.backend_id.as_str()),
+        Some("workspace-docs")
+    );
+    assert_eq!(
+        searched
+            .diagnostics
+            .as_ref()
+            .map(|diagnostics| diagnostics.reason_code.as_str()),
+        Some("knowledge.search.ready")
+    );
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
 
 #[tokio::test]
 async fn grpc_cancel_turn_resolves_waiting_approval_and_maps_typed_outcomes() -> Result<()> {

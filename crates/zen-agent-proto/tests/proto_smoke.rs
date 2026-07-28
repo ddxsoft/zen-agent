@@ -78,6 +78,67 @@ fn proto_contains_memory_importance_review_surface() {
 }
 
 #[test]
+fn proto_exposes_standalone_bounded_knowledge_control() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto.contains("service KnowledgeControl {"));
+    for rpc in [
+        "rpc ListKnowledgeBackends(",
+        "rpc InspectKnowledgeBackend(",
+        "rpc CheckKnowledgeBackend(",
+        "rpc SearchKnowledge(",
+    ] {
+        assert!(proto.contains(rpc), "missing {rpc}");
+    }
+    let start = proto
+        .find("message ListKnowledgeBackendsRequest")
+        .expect("knowledge request definitions");
+    let end = proto
+        .find("service KnowledgeControl")
+        .expect("knowledge service");
+    let boundary = &proto[start..end];
+    for forbidden in [
+        "workspace_root",
+        "authorization_root",
+        "profile_dir",
+        "credential_value",
+        "query_vector",
+        "embedding_vector",
+        "memory_id",
+    ] {
+        assert!(
+            !boundary.contains(forbidden),
+            "knowledge transport must not expose {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn knowledge_control_messages_are_constructible() {
+    use zen_agent_proto::control as proto;
+
+    let _ = proto::KnowledgeCheckStateValue::KnowledgeCheckStateReady;
+    let _ = proto::KnowledgeBackendPolicySnapshot::default();
+    let _ = proto::KnowledgeBackendCapabilitiesSnapshot::default();
+    let _ = proto::KnowledgeConfigSourceSnapshot::default();
+    let _ = proto::KnowledgeValidationSnapshot::default();
+    let _ = proto::KnowledgeCheckEvidenceSnapshot::default();
+    let _ = proto::KnowledgeBackendSnapshot::default();
+    let _ = proto::ListKnowledgeBackendsRequest::default();
+    let _ = proto::ListKnowledgeBackendsReply::default();
+    let _ = proto::InspectKnowledgeBackendRequest::default();
+    let _ = proto::InspectKnowledgeBackendReply::default();
+    let _ = proto::CheckKnowledgeBackendRequest::default();
+    let _ = proto::CheckKnowledgeBackendReply::default();
+    let _ = proto::SearchKnowledgeRequest::default();
+    let _ = proto::KnowledgeReferenceSnapshot::default();
+    let _ = proto::KnowledgeCitationSnapshot::default();
+    let _ = proto::KnowledgeHitSnapshot::default();
+    let _ = proto::KnowledgeBackendDiagnosticSnapshot::default();
+    let _ = proto::KnowledgeSearchDiagnosticsSnapshot::default();
+    let _ = proto::SearchKnowledgeReply::default();
+}
+
+#[test]
 fn proto_exposes_additive_model_reliability_snapshots() {
     let proto = include_str!("../proto/zen_agent/control_plane.proto");
 

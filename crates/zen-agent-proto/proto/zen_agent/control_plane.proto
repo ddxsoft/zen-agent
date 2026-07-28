@@ -4135,6 +4135,156 @@ message ApplyRecoverStaleSchedulerWorkRequest {
 }
 message ApplyRecoverStaleSchedulerWorkReply { SchedulerOperationSnapshot operation = 1; }
 
+enum KnowledgeCheckStateValue {
+  KNOWLEDGE_CHECK_STATE_UNSPECIFIED = 0;
+  KNOWLEDGE_CHECK_STATE_READY = 1;
+  KNOWLEDGE_CHECK_STATE_DEGRADED = 2;
+  KNOWLEDGE_CHECK_STATE_BLOCKED = 3;
+}
+
+message KnowledgeBackendPolicySnapshot {
+  bool enabled = 1;
+  bool required = 2;
+  string prompt_retrieval = 3;
+}
+
+message KnowledgeBackendCapabilitiesSnapshot {
+  bool keyword = 1;
+  bool vector = 2;
+  bool hybrid = 3;
+  bool metadata_filter = 4;
+  bool fetch = 5;
+  bool freshness = 6;
+  bool citations = 7;
+  uint32 max_query_bytes = 8;
+  uint32 max_top_k = 9;
+  uint32 max_result_count = 10;
+  uint32 max_result_bytes = 11;
+}
+
+message KnowledgeConfigSourceSnapshot {
+  optional string backend_id = 1;
+  string source_scope = 2;
+  string source_label = 3;
+  string state = 4;
+  bool final_source = 5;
+  repeated string shadowed_sources = 6;
+  optional bool enabled = 7;
+  optional bool required = 8;
+  optional string prompt_retrieval = 9;
+  string reason_code = 10;
+}
+
+message KnowledgeValidationSnapshot {
+  optional string backend_id = 1;
+  string reason_code = 2;
+  string message = 3;
+}
+
+message KnowledgeCheckEvidenceSnapshot {
+  string backend_id = 1;
+  KnowledgeCheckStateValue state = 2;
+  string reason_code = 3;
+  uint32 inspected_count = 4;
+  uint32 readable_count = 5;
+  uint32 failure_count = 6;
+  string latency_bucket = 7;
+  string checked_at = 8;
+}
+
+message KnowledgeBackendSnapshot {
+  string backend_id = 1;
+  string display_name = 2;
+  string adapter_kind = 3;
+  KnowledgeBackendPolicySnapshot policy = 4;
+  string source_scope = 5;
+  string location_label = 6;
+  bool allow_network = 7;
+  bool allow_local_process = 8;
+  KnowledgeBackendCapabilitiesSnapshot capabilities = 9;
+  optional KnowledgeConfigSourceSnapshot source = 10;
+  optional KnowledgeCheckEvidenceSnapshot latest_check = 11;
+}
+
+message ListKnowledgeBackendsRequest {}
+message ListKnowledgeBackendsReply {
+  repeated KnowledgeBackendSnapshot backends = 1;
+  repeated KnowledgeConfigSourceSnapshot sources = 2;
+  repeated KnowledgeConfigSourceSnapshot invalid_sources = 3;
+  repeated KnowledgeValidationSnapshot validation_errors = 4;
+}
+
+message InspectKnowledgeBackendRequest { string backend_id = 1; }
+message InspectKnowledgeBackendReply { KnowledgeBackendSnapshot backend = 1; }
+
+message CheckKnowledgeBackendRequest { string backend_id = 1; }
+message CheckKnowledgeBackendReply { KnowledgeCheckEvidenceSnapshot evidence = 1; }
+
+message SearchKnowledgeRequest {
+  string query_text = 1;
+  repeated string backend_ids = 2;
+  repeated string source_ids = 3;
+  map<string, string> metadata_filter = 4;
+  uint32 top_k = 5;
+  uint32 token_budget = 6;
+  uint64 timeout_ms = 7;
+}
+
+message KnowledgeReferenceSnapshot {
+  string backend_id = 1;
+  string source_id = 2;
+  string document_id = 3;
+  optional string chunk_id = 4;
+  optional string uri = 5;
+  optional string content_digest = 6;
+}
+
+message KnowledgeCitationSnapshot {
+  KnowledgeReferenceSnapshot reference = 1;
+  string title = 2;
+}
+
+message KnowledgeHitSnapshot {
+  KnowledgeCitationSnapshot citation = 1;
+  string excerpt = 2;
+  uint32 backend_rank = 3;
+  optional uint32 score_millis = 4;
+  optional string updated_at = 5;
+  map<string, string> metadata = 6;
+}
+
+message KnowledgeBackendDiagnosticSnapshot {
+  string backend_id = 1;
+  string state = 2;
+  string reason_code = 3;
+  uint32 candidate_count = 4;
+  uint32 selected_count = 5;
+  string latency_bucket = 6;
+}
+
+message KnowledgeSearchDiagnosticsSnapshot {
+  string state = 1;
+  string reason_code = 2;
+  uint32 configured_backend_count = 3;
+  uint32 selected_backend_count = 4;
+  uint32 ready_backend_count = 5;
+  uint32 zero_match_backend_count = 6;
+  uint32 degraded_backend_count = 7;
+  uint32 timeout_backend_count = 8;
+  uint32 candidate_count = 9;
+  uint32 deduplicated_count = 10;
+  uint32 selected_hit_count = 11;
+  uint32 citation_count = 12;
+  string latency_bucket = 13;
+  repeated KnowledgeBackendDiagnosticSnapshot backend_diagnostics = 14;
+  bool truncated = 15;
+}
+
+message SearchKnowledgeReply {
+  repeated KnowledgeHitSnapshot hits = 1;
+  KnowledgeSearchDiagnosticsSnapshot diagnostics = 2;
+}
+
 service SchedulerControl {
   rpc GetSchedulerStatus(GetSchedulerStatusRequest) returns (GetSchedulerStatusReply);
   rpc ListSchedulerQueue(ListSchedulerQueueRequest) returns (ListSchedulerQueueReply);
@@ -4143,6 +4293,13 @@ service SchedulerControl {
   rpc CancelSchedulerWork(CancelSchedulerWorkRequest) returns (CancelSchedulerWorkReply);
   rpc PreviewRecoverStaleSchedulerWork(PreviewRecoverStaleSchedulerWorkRequest) returns (PreviewRecoverStaleSchedulerWorkReply);
   rpc ApplyRecoverStaleSchedulerWork(ApplyRecoverStaleSchedulerWorkRequest) returns (ApplyRecoverStaleSchedulerWorkReply);
+}
+
+service KnowledgeControl {
+  rpc ListKnowledgeBackends(ListKnowledgeBackendsRequest) returns (ListKnowledgeBackendsReply);
+  rpc InspectKnowledgeBackend(InspectKnowledgeBackendRequest) returns (InspectKnowledgeBackendReply);
+  rpc CheckKnowledgeBackend(CheckKnowledgeBackendRequest) returns (CheckKnowledgeBackendReply);
+  rpc SearchKnowledge(SearchKnowledgeRequest) returns (SearchKnowledgeReply);
 }
 
 service HealthControl {

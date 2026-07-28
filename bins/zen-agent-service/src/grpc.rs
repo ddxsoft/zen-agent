@@ -275,6 +275,16 @@ use zen_agent_proto::control::{
 };
 
 use zen_agent_proto::control::{
+    knowledge_control_server::{KnowledgeControl, KnowledgeControlServer},
+    CheckKnowledgeBackendReply, CheckKnowledgeBackendRequest, InspectKnowledgeBackendReply,
+    InspectKnowledgeBackendRequest, KnowledgeBackendCapabilitiesSnapshot,
+    KnowledgeBackendDiagnosticSnapshot, KnowledgeBackendPolicySnapshot, KnowledgeBackendSnapshot,
+    KnowledgeCheckEvidenceSnapshot, KnowledgeCheckStateValue, KnowledgeCitationSnapshot,
+    KnowledgeConfigSourceSnapshot, KnowledgeHitSnapshot, KnowledgeReferenceSnapshot,
+    KnowledgeSearchDiagnosticsSnapshot, KnowledgeValidationSnapshot, ListKnowledgeBackendsReply,
+    ListKnowledgeBackendsRequest, SearchKnowledgeReply, SearchKnowledgeRequest,
+};
+use zen_agent_proto::control::{
     scheduler_control_server::{SchedulerControl, SchedulerControlServer},
     ApplyRecoverStaleSchedulerWorkReply, ApplyRecoverStaleSchedulerWorkRequest,
     CancelSchedulerWorkReply, CancelSchedulerWorkRequest, GetSchedulerStatusReply,
@@ -5100,6 +5110,357 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
 }
 
 #[tonic::async_trait]
+impl KnowledgeControl for ControlPlaneGrpc {
+    async fn list_knowledge_backends(
+        &self,
+        _request: tonic::Request<ListKnowledgeBackendsRequest>,
+    ) -> Result<tonic::Response<ListKnowledgeBackendsReply>, tonic::Status> {
+        let snapshot = self
+            .app
+            .list_knowledge_backends_for_operator()
+            .await
+            .map_err(map_knowledge_service_error)?;
+        Ok(tonic::Response::new(ListKnowledgeBackendsReply {
+            backends: snapshot
+                .backends
+                .into_iter()
+                .map(map_knowledge_backend_snapshot)
+                .collect(),
+            sources: snapshot
+                .sources
+                .into_iter()
+                .map(map_knowledge_source_snapshot)
+                .collect(),
+            invalid_sources: snapshot
+                .invalid_sources
+                .into_iter()
+                .map(map_knowledge_source_snapshot)
+                .collect(),
+            validation_errors: snapshot
+                .validation_errors
+                .into_iter()
+                .map(|error| KnowledgeValidationSnapshot {
+                    backend_id: error.backend_id.map(|id| id.as_str().to_owned()),
+                    reason_code: error.reason_code.as_str().to_owned(),
+                    message: error.message.as_str().to_owned(),
+                })
+                .collect(),
+        }))
+    }
+
+    async fn inspect_knowledge_backend(
+        &self,
+        request: tonic::Request<InspectKnowledgeBackendRequest>,
+    ) -> Result<tonic::Response<InspectKnowledgeBackendReply>, tonic::Status> {
+        let snapshot = self
+            .app
+            .inspect_knowledge_backend_for_operator(request.into_inner().backend_id)
+            .await
+            .map_err(map_knowledge_service_error)?;
+        Ok(tonic::Response::new(InspectKnowledgeBackendReply {
+            backend: Some(map_knowledge_backend_snapshot(snapshot)),
+        }))
+    }
+
+    async fn check_knowledge_backend(
+        &self,
+        request: tonic::Request<CheckKnowledgeBackendRequest>,
+    ) -> Result<tonic::Response<CheckKnowledgeBackendReply>, tonic::Status> {
+        let snapshot = self
+            .app
+            .check_knowledge_backend_for_operator(request.into_inner().backend_id)
+            .await
+            .map_err(map_knowledge_service_error)?;
+        Ok(tonic::Response::new(CheckKnowledgeBackendReply {
+            evidence: Some(map_knowledge_check_evidence(snapshot.evidence)),
+        }))
+    }
+
+    async fn search_knowledge(
+        &self,
+        request: tonic::Request<SearchKnowledgeRequest>,
+    ) -> Result<tonic::Response<SearchKnowledgeReply>, tonic::Status> {
+        let request = request.into_inner();
+        let backend_ids = request
+            .backend_ids
+            .into_iter()
+            .map(zen_agent_domain::KnowledgeBackendId::new)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|_| tonic::Status::invalid_argument("knowledge.backend.invalid_config"))?;
+        let source_ids = request
+            .source_ids
+            .into_iter()
+            .map(zen_agent_domain::KnowledgeSourceId::new)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|_| tonic::Status::invalid_argument("knowledge.backend.invalid_config"))?;
+        let metadata_filter =
+            zen_agent_domain::KnowledgeMetadata::try_from_iter(request.metadata_filter)
+                .map_err(|_| tonic::Status::invalid_argument("knowledge.backend.invalid_config"))?;
+        let timeout_ms = if request.timeout_ms == 0 {
+            500
+        } else {
+            request.timeout_ms
+        };
+        if timeout_ms > 30_000 {
+            return Err(tonic::Status::invalid_argument(
+                "knowledge.backend.invalid_config",
+            ));
+        }
+        let snapshot = self
+            .app
+            .search_knowledge_for_operator(zen_agent_app::KnowledgeOperatorSearchRequest {
+                query_text: request.query_text,
+                backend_ids,
+                source_ids,
+                metadata_filter,
+                top_k: if request.top_k == 0 {
+                    8
+                } else {
+                    request.top_k as usize
+                },
+                token_budget: if request.token_budget == 0 {
+                    1_024
+                } else {
+                    request.token_budget as usize
+                },
+                deadline: OffsetDateTime::now_utc()
+                    + time::Duration::milliseconds(timeout_ms as i64),
+            })
+            .await
+            .map_err(map_knowledge_service_error)?;
+        Ok(tonic::Response::new(SearchKnowledgeReply {
+            hits: snapshot
+                .hits
+                .into_iter()
+                .map(map_knowledge_hit_snapshot)
+                .collect(),
+            diagnostics: Some(map_knowledge_search_diagnostics(snapshot.diagnostics)),
+        }))
+    }
+}
+
+fn map_knowledge_service_error(error: zen_agent_app::KnowledgeServiceError) -> tonic::Status {
+    let message = error.reason_code.as_str();
+    match error.kind {
+        zen_agent_app::KnowledgeServiceErrorKind::InvalidArgument => {
+            tonic::Status::invalid_argument(message)
+        }
+        zen_agent_app::KnowledgeServiceErrorKind::NotFound
+        | zen_agent_app::KnowledgeServiceErrorKind::SessionNotFound => {
+            tonic::Status::not_found(message)
+        }
+        zen_agent_app::KnowledgeServiceErrorKind::RequiredBackendUnavailable
+        | zen_agent_app::KnowledgeServiceErrorKind::CheckUnavailable => {
+            tonic::Status::unavailable(message)
+        }
+        zen_agent_app::KnowledgeServiceErrorKind::Cancelled => tonic::Status::cancelled(message),
+        zen_agent_app::KnowledgeServiceErrorKind::RegistryUnavailable
+        | zen_agent_app::KnowledgeServiceErrorKind::PersistenceUnavailable => {
+            tonic::Status::internal("knowledge.backend.failed")
+        }
+    }
+}
+
+fn map_knowledge_backend_snapshot(
+    snapshot: zen_agent_app::KnowledgeBackendOperatorSnapshot,
+) -> KnowledgeBackendSnapshot {
+    let capabilities = snapshot.descriptor.capabilities;
+    KnowledgeBackendSnapshot {
+        backend_id: snapshot.backend_id.as_str().to_owned(),
+        display_name: snapshot.descriptor.display_name,
+        adapter_kind: snapshot.descriptor.adapter_kind,
+        policy: Some(KnowledgeBackendPolicySnapshot {
+            enabled: snapshot.descriptor.policy.enabled,
+            required: snapshot.descriptor.policy.required,
+            prompt_retrieval: match snapshot.descriptor.policy.prompt_retrieval {
+                zen_agent_domain::KnowledgePromptRetrievalPolicy::Disabled => "disabled",
+                zen_agent_domain::KnowledgePromptRetrievalPolicy::Automatic => "automatic",
+            }
+            .to_owned(),
+        }),
+        source_scope: match snapshot.descriptor.source_scope {
+            zen_agent_domain::KnowledgeBackendSourceScope::Profile => "profile",
+            zen_agent_domain::KnowledgeBackendSourceScope::Workspace => "workspace",
+        }
+        .to_owned(),
+        location_label: snapshot.descriptor.location_label,
+        allow_network: snapshot.descriptor.access_policy.allow_network,
+        allow_local_process: snapshot.descriptor.access_policy.allow_local_process,
+        capabilities: Some(KnowledgeBackendCapabilitiesSnapshot {
+            keyword: capabilities.keyword,
+            vector: capabilities.vector,
+            hybrid: capabilities.hybrid,
+            metadata_filter: capabilities.metadata_filter,
+            fetch: capabilities.fetch,
+            freshness: capabilities.freshness,
+            citations: capabilities.citations,
+            max_query_bytes: knowledge_u32(capabilities.max_query_bytes),
+            max_top_k: knowledge_u32(capabilities.max_top_k),
+            max_result_count: knowledge_u32(capabilities.max_result_count),
+            max_result_bytes: knowledge_u32(capabilities.max_result_bytes),
+        }),
+        source: snapshot.source.map(map_knowledge_source_snapshot),
+        latest_check: snapshot.latest_check.map(map_knowledge_check_evidence),
+    }
+}
+
+fn map_knowledge_source_snapshot(
+    source: zen_agent_app::KnowledgeOperatorSourceInput,
+) -> KnowledgeConfigSourceSnapshot {
+    KnowledgeConfigSourceSnapshot {
+        backend_id: source.backend_id.map(|id| id.as_str().to_owned()),
+        source_scope: match source.source_scope {
+            zen_agent_domain::KnowledgeBackendSourceScope::Profile => "profile",
+            zen_agent_domain::KnowledgeBackendSourceScope::Workspace => "workspace",
+        }
+        .to_owned(),
+        source_label: source.source_label,
+        state: source.state,
+        final_source: source.final_source,
+        shadowed_sources: source.shadowed_sources,
+        enabled: source.enabled,
+        required: source.required,
+        prompt_retrieval: source.prompt_retrieval.map(|policy| {
+            match policy {
+                zen_agent_domain::KnowledgePromptRetrievalPolicy::Disabled => "disabled",
+                zen_agent_domain::KnowledgePromptRetrievalPolicy::Automatic => "automatic",
+            }
+            .to_owned()
+        }),
+        reason_code: source.reason_code.as_str().to_owned(),
+    }
+}
+
+fn map_knowledge_check_evidence(
+    evidence: zen_agent_ports::KnowledgeCheckEvidence,
+) -> KnowledgeCheckEvidenceSnapshot {
+    KnowledgeCheckEvidenceSnapshot {
+        backend_id: evidence.backend_id.as_str().to_owned(),
+        state: match evidence.state {
+            zen_agent_ports::KnowledgeCheckState::Ready => {
+                KnowledgeCheckStateValue::KnowledgeCheckStateReady
+            }
+            zen_agent_ports::KnowledgeCheckState::Degraded => {
+                KnowledgeCheckStateValue::KnowledgeCheckStateDegraded
+            }
+            zen_agent_ports::KnowledgeCheckState::Blocked => {
+                KnowledgeCheckStateValue::KnowledgeCheckStateBlocked
+            }
+        } as i32,
+        reason_code: evidence.reason_code.as_str().to_owned(),
+        inspected_count: evidence.inspected_count,
+        readable_count: evidence.readable_count,
+        failure_count: evidence.failure_count,
+        latency_bucket: match evidence.latency_bucket {
+            zen_agent_ports::KnowledgeCheckLatencyBucket::Under10Ms => "under_10_ms",
+            zen_agent_ports::KnowledgeCheckLatencyBucket::Under50Ms => "under_50_ms",
+            zen_agent_ports::KnowledgeCheckLatencyBucket::Under200Ms => "under_200_ms",
+            zen_agent_ports::KnowledgeCheckLatencyBucket::UnderOneSecond => "under_one_second",
+            zen_agent_ports::KnowledgeCheckLatencyBucket::AtLeastOneSecond => "at_least_one_second",
+        }
+        .to_owned(),
+        checked_at: evidence
+            .checked_at
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_else(|_| "unknown".to_owned()),
+    }
+}
+
+fn map_knowledge_hit_snapshot(hit: zen_agent_domain::KnowledgeHit) -> KnowledgeHitSnapshot {
+    KnowledgeHitSnapshot {
+        citation: Some(KnowledgeCitationSnapshot {
+            reference: Some(KnowledgeReferenceSnapshot {
+                backend_id: hit.citation.reference.backend_id.as_str().to_owned(),
+                source_id: hit.citation.reference.source_id.as_str().to_owned(),
+                document_id: hit.citation.reference.document_id.as_str().to_owned(),
+                chunk_id: hit
+                    .citation
+                    .reference
+                    .chunk_id
+                    .map(|value| value.as_str().to_owned()),
+                uri: hit
+                    .citation
+                    .reference
+                    .uri
+                    .map(|value| value.as_str().to_owned()),
+                content_digest: hit
+                    .citation
+                    .reference
+                    .content_digest
+                    .map(|value| value.as_str().to_owned()),
+            }),
+            title: hit.citation.title.as_str().to_owned(),
+        }),
+        excerpt: hit.excerpt.as_str().to_owned(),
+        backend_rank: hit.relevance.backend_rank,
+        score_millis: hit.relevance.score_millis.map(u32::from),
+        updated_at: hit.freshness.updated_at.and_then(|value| {
+            value
+                .format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        }),
+        metadata: hit.metadata.as_map().clone().into_iter().collect(),
+    }
+}
+
+fn map_knowledge_search_diagnostics(
+    diagnostics: zen_agent_app::KnowledgeAggregateDiagnostics,
+) -> KnowledgeSearchDiagnosticsSnapshot {
+    KnowledgeSearchDiagnosticsSnapshot {
+        state: knowledge_search_state(diagnostics.state).to_owned(),
+        reason_code: diagnostics.reason_code.as_str().to_owned(),
+        configured_backend_count: knowledge_u32(diagnostics.configured_backend_count),
+        selected_backend_count: knowledge_u32(diagnostics.selected_backend_count),
+        ready_backend_count: knowledge_u32(diagnostics.ready_backend_count),
+        zero_match_backend_count: knowledge_u32(diagnostics.zero_match_backend_count),
+        degraded_backend_count: knowledge_u32(diagnostics.degraded_backend_count),
+        timeout_backend_count: knowledge_u32(diagnostics.timeout_backend_count),
+        candidate_count: knowledge_u32(diagnostics.candidate_count),
+        deduplicated_count: knowledge_u32(diagnostics.deduplicated_count),
+        selected_hit_count: knowledge_u32(diagnostics.selected_hit_count),
+        citation_count: knowledge_u32(diagnostics.citation_count),
+        latency_bucket: knowledge_latency_bucket(diagnostics.latency_bucket).to_owned(),
+        backend_diagnostics: diagnostics
+            .backend_diagnostics
+            .into_iter()
+            .map(|item| KnowledgeBackendDiagnosticSnapshot {
+                backend_id: item.backend_id.as_str().to_owned(),
+                state: knowledge_search_state(item.state).to_owned(),
+                reason_code: item.reason_code.as_str().to_owned(),
+                candidate_count: knowledge_u32(item.candidate_count),
+                selected_count: knowledge_u32(item.selected_count),
+                latency_bucket: knowledge_latency_bucket(item.latency_bucket).to_owned(),
+            })
+            .collect(),
+        truncated: diagnostics.truncated,
+    }
+}
+
+fn knowledge_search_state(state: zen_agent_domain::KnowledgeSearchState) -> &'static str {
+    match state {
+        zen_agent_domain::KnowledgeSearchState::Ready => "ready",
+        zen_agent_domain::KnowledgeSearchState::ZeroMatch => "zero_match",
+        zen_agent_domain::KnowledgeSearchState::Degraded => "degraded",
+        zen_agent_domain::KnowledgeSearchState::Blocked => "blocked",
+        zen_agent_domain::KnowledgeSearchState::Timeout => "timeout",
+    }
+}
+
+fn knowledge_latency_bucket(bucket: zen_agent_app::KnowledgeLatencyBucket) -> &'static str {
+    match bucket {
+        zen_agent_app::KnowledgeLatencyBucket::Under10Ms => "under_10_ms",
+        zen_agent_app::KnowledgeLatencyBucket::Under50Ms => "under_50_ms",
+        zen_agent_app::KnowledgeLatencyBucket::Under200Ms => "under_200_ms",
+        zen_agent_app::KnowledgeLatencyBucket::UnderOneSecond => "under_one_second",
+        zen_agent_app::KnowledgeLatencyBucket::AtLeastOneSecond => "at_least_one_second",
+    }
+}
+
+fn knowledge_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+#[tonic::async_trait]
 impl TaskControl for ControlPlaneGrpc {
     type WatchTaskEventsStream =
         Pin<Box<dyn Stream<Item = Result<WatchTaskEventsReply, tonic::Status>> + Send>>;
@@ -6529,6 +6890,7 @@ where
         .add_service(LearningIntentControlServer::new(grpc.clone()))
         .add_service(SkillLifecycleControlServer::new(grpc.clone()))
         .add_service(MemoryEvidenceControlServer::new(grpc.clone()))
+        .add_service(KnowledgeControlServer::new(grpc.clone()))
         .add_service(TaskControlServer::new(grpc.clone()))
         .add_service(DiagnosticsControlServer::new(grpc.clone()))
         .add_service(SchedulerControlServer::new(grpc.clone()))
