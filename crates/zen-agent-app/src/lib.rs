@@ -33,6 +33,11 @@ pub use app::runtime_builder::{
     KnowledgeOperatorCatalogInput, KnowledgeOperatorSourceInput, RuntimeBuilder,
     RuntimeDependencyConfig, RuntimeKnowledgeDeps, RuntimeKnowledgeOperatorDeps,
 };
+pub use app::services::knowledge::{
+    KnowledgeBackendDescriptorSnapshot, KnowledgeBackendOperatorSnapshot, KnowledgeCheckSnapshot,
+    KnowledgeListSnapshot, KnowledgeOperatorSearchRequest, KnowledgeSearchResponse,
+    KnowledgeServiceError, KnowledgeServiceErrorKind,
+};
 pub use app::services::memory::{
     build_hybrid_recall_gate_decision as build_hybrid_recall_gate_decision_for_test,
     HybridRecallGateDecision, HybridRecallGateInput, HybridRecallTriageEvidenceInput,

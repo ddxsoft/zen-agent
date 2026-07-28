@@ -578,6 +578,7 @@ impl RuntimeServices {
             coordinator: knowledge_deps.coordinator,
             prompt_guard: handles.prompt_guard.clone(),
             allowed_backend_ids: knowledge_deps.allowed_backend_ids,
+            operator: knowledge_deps.operator,
         }));
         let prompt_context = Arc::new(PromptContextService::new_with_policy(
             PromptContextServiceDeps {
@@ -929,6 +930,36 @@ impl RuntimeArchitecture {
 
     pub(crate) fn skill_attachment_policy_source(&self) -> &SkillAttachmentPolicySource {
         &self.skill_attachment_policy_source
+    }
+
+    pub(crate) async fn list_knowledge_backends_for_operator(
+        &self,
+    ) -> Result<crate::KnowledgeListSnapshot, crate::KnowledgeServiceError> {
+        self.services.knowledge.list_for_operator().await
+    }
+
+    pub(crate) async fn inspect_knowledge_backend_for_operator(
+        &self,
+        backend_id: String,
+    ) -> Result<crate::KnowledgeBackendOperatorSnapshot, crate::KnowledgeServiceError> {
+        self.services
+            .knowledge
+            .inspect_for_operator(backend_id)
+            .await
+    }
+
+    pub(crate) async fn check_knowledge_backend_for_operator(
+        &self,
+        backend_id: String,
+    ) -> Result<crate::KnowledgeCheckSnapshot, crate::KnowledgeServiceError> {
+        self.services.knowledge.check_for_operator(backend_id).await
+    }
+
+    pub(crate) async fn search_knowledge_for_operator(
+        &self,
+        request: crate::KnowledgeOperatorSearchRequest,
+    ) -> Result<crate::KnowledgeSearchResponse, crate::KnowledgeServiceError> {
+        self.services.knowledge.search_for_operator(request).await
     }
 
     pub(crate) fn task_store(&self) -> &dyn TaskStorePort {

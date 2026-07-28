@@ -177,6 +177,41 @@ impl ZenAgentApp {
         }
     }
 
+    pub async fn list_knowledge_backends_for_operator(
+        &self,
+    ) -> Result<crate::KnowledgeListSnapshot, crate::KnowledgeServiceError> {
+        self.architecture()
+            .list_knowledge_backends_for_operator()
+            .await
+    }
+
+    pub async fn inspect_knowledge_backend_for_operator(
+        &self,
+        backend_id: impl Into<String>,
+    ) -> Result<crate::KnowledgeBackendOperatorSnapshot, crate::KnowledgeServiceError> {
+        self.architecture()
+            .inspect_knowledge_backend_for_operator(backend_id.into())
+            .await
+    }
+
+    pub async fn check_knowledge_backend_for_operator(
+        &self,
+        backend_id: impl Into<String>,
+    ) -> Result<crate::KnowledgeCheckSnapshot, crate::KnowledgeServiceError> {
+        self.architecture()
+            .check_knowledge_backend_for_operator(backend_id.into())
+            .await
+    }
+
+    pub async fn search_knowledge_for_operator(
+        &self,
+        request: crate::KnowledgeOperatorSearchRequest,
+    ) -> Result<crate::KnowledgeSearchResponse, crate::KnowledgeServiceError> {
+        self.architecture()
+            .search_knowledge_for_operator(request)
+            .await
+    }
+
     pub fn runtime_options_for_test(&self) -> crate::RuntimeOptionsSnapshot {
         self.architecture().options().snapshot()
     }

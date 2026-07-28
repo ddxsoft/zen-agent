@@ -2,15 +2,21 @@ use std::{collections::BTreeSet, fmt, sync::Arc};
 
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    KnowledgeBackendId, KnowledgeHit, KnowledgeMetadata, KnowledgePromptRetrievalPolicy,
-    KnowledgeQuery, KnowledgeQueryText, KnowledgeReasonCode, KnowledgeRequestOrigin,
-    KnowledgeRequestScope, KnowledgeRetrievalCompletedPayload, KnowledgeSourceId,
+    KnowledgeBackendAccessPolicy, KnowledgeBackendCapabilities, KnowledgeBackendId,
+    KnowledgeBackendLocation, KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeHit,
+    KnowledgeMetadata, KnowledgePromptRetrievalPolicy, KnowledgeQuery, KnowledgeQueryText,
+    KnowledgeReasonCode, KnowledgeRequestOrigin, KnowledgeRequestScope,
+    KnowledgeRetrievalCompletedPayload, KnowledgeSourceId, KnowledgeStaticValidationError,
     PromptGuardSourceKind, PromptGuardVerdictOutcome, SessionId, WorkspaceId,
 };
-use zen_agent_ports::{KnowledgeBackendRegistryPort, PromptGuardPort, PromptGuardRequest};
+use zen_agent_ports::{
+    KnowledgeBackendRegistryPort, KnowledgeCheckEvidence, KnowledgeDescriptorLookup,
+    PromptGuardPort, PromptGuardRequest,
+};
 
 use crate::{
     app::contracts::SessionRuntimeReader,
+    app::runtime_builder::{KnowledgeOperatorSourceInput, RuntimeKnowledgeOperatorDeps},
     knowledge::{
         project_guarded_knowledge_hits, KnowledgeAggregateDiagnostics, KnowledgeContextProjection,
         KnowledgeCoordinator, KnowledgeCoordinatorErrorKind, KnowledgeCoordinatorRequest,
@@ -29,6 +35,7 @@ pub(crate) struct KnowledgeServiceDeps {
     pub coordinator: Arc<KnowledgeCoordinator>,
     pub prompt_guard: Arc<dyn PromptGuardPort>,
     pub allowed_backend_ids: Arc<BTreeSet<KnowledgeBackendId>>,
+    pub operator: Option<RuntimeKnowledgeOperatorDeps>,
 }
 
 #[derive(Clone)]
@@ -37,16 +44,19 @@ pub(crate) struct KnowledgeService {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KnowledgeServiceErrorKind {
+pub enum KnowledgeServiceErrorKind {
     InvalidArgument,
+    NotFound,
     SessionNotFound,
     RegistryUnavailable,
     RequiredBackendUnavailable,
+    CheckUnavailable,
+    PersistenceUnavailable,
     Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct KnowledgeServiceError {
+pub struct KnowledgeServiceError {
     pub kind: KnowledgeServiceErrorKind,
     pub backend_id: Option<KnowledgeBackendId>,
     pub reason_code: KnowledgeReasonCode,
@@ -81,9 +91,54 @@ pub(crate) struct KnowledgeSearchRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct KnowledgeSearchResponse {
+pub struct KnowledgeSearchResponse {
     pub hits: Vec<KnowledgeHit>,
     pub diagnostics: KnowledgeAggregateDiagnostics,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnowledgeOperatorSearchRequest {
+    pub query_text: String,
+    pub backend_ids: Vec<KnowledgeBackendId>,
+    pub source_ids: Vec<KnowledgeSourceId>,
+    pub metadata_filter: KnowledgeMetadata,
+    pub top_k: usize,
+    pub token_budget: usize,
+    pub deadline: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnowledgeBackendDescriptorSnapshot {
+    pub backend_id: KnowledgeBackendId,
+    pub display_name: String,
+    pub adapter_kind: String,
+    pub policy: KnowledgeBackendPolicy,
+    pub source_scope: KnowledgeBackendSourceScope,
+    pub location_label: String,
+    pub access_policy: KnowledgeBackendAccessPolicy,
+    pub capabilities: KnowledgeBackendCapabilities,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnowledgeBackendOperatorSnapshot {
+    pub backend_id: KnowledgeBackendId,
+    pub descriptor: KnowledgeBackendDescriptorSnapshot,
+    pub source: Option<KnowledgeOperatorSourceInput>,
+    pub latest_check: Option<KnowledgeCheckEvidence>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct KnowledgeListSnapshot {
+    pub backends: Vec<KnowledgeBackendOperatorSnapshot>,
+    pub sources: Vec<KnowledgeOperatorSourceInput>,
+    pub invalid_sources: Vec<KnowledgeOperatorSourceInput>,
+    pub validation_errors: Vec<KnowledgeStaticValidationError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnowledgeCheckSnapshot {
+    pub backend_id: KnowledgeBackendId,
+    pub evidence: KnowledgeCheckEvidence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,8 +235,9 @@ impl KnowledgeService {
             &self.deps.coordinator,
             &self.deps.prompt_guard,
             &self.deps.allowed_backend_ids,
+            &self.deps.operator,
         );
-        5
+        6
     }
 
     pub(crate) async fn search(
@@ -191,6 +247,163 @@ impl KnowledgeService {
         let scope = self
             .resolve_scope(&request.session_id, request.origin)
             .await?;
+        self.search_in_scope(
+            scope,
+            KnowledgeOperatorSearchRequest {
+                query_text: request.query_text,
+                backend_ids: request.backend_ids,
+                source_ids: request.source_ids,
+                metadata_filter: request.metadata_filter,
+                top_k: request.top_k,
+                token_budget: request.token_budget,
+                deadline: request.deadline,
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn list_for_operator(
+        &self,
+    ) -> Result<KnowledgeListSnapshot, KnowledgeServiceError> {
+        let Some(operator) = &self.deps.operator else {
+            return Ok(KnowledgeListSnapshot::default());
+        };
+        let scope = self.operator_scope(operator)?;
+        let mut descriptors = self
+            .deps
+            .registry
+            .list_descriptors(&scope)
+            .await
+            .map_err(|_| service_error(KnowledgeServiceErrorKind::RegistryUnavailable))?;
+        descriptors.sort_by(|left, right| left.backend_id.cmp(&right.backend_id));
+        let checks = operator
+            .check_store
+            .list_latest()
+            .await
+            .map_err(|_| service_error(KnowledgeServiceErrorKind::PersistenceUnavailable))?
+            .into_iter()
+            .map(|evidence| (evidence.backend_id.clone(), evidence))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let backends = descriptors
+            .into_iter()
+            .map(|descriptor| {
+                let backend_id = descriptor.backend_id.clone();
+                KnowledgeBackendOperatorSnapshot {
+                    descriptor: descriptor_snapshot(descriptor),
+                    source: final_source_for(&operator.catalog.sources, &backend_id),
+                    latest_check: checks.get(&backend_id).cloned(),
+                    backend_id,
+                }
+            })
+            .collect();
+        let mut sources = operator.catalog.sources.clone();
+        sources.sort_by(|left, right| left.source_label.cmp(&right.source_label));
+        let invalid_sources = sources
+            .iter()
+            .filter(|source| source.state == "invalid")
+            .cloned()
+            .collect::<Vec<_>>();
+        Ok(KnowledgeListSnapshot {
+            backends,
+            sources,
+            invalid_sources,
+            validation_errors: operator.catalog.validation_errors.clone(),
+        })
+    }
+
+    pub(crate) async fn inspect_for_operator(
+        &self,
+        raw_backend_id: String,
+    ) -> Result<KnowledgeBackendOperatorSnapshot, KnowledgeServiceError> {
+        let backend_id = parse_backend_id(raw_backend_id)?;
+        let operator = self.operator_or_not_found(Some(backend_id.clone()))?;
+        let scope = self.operator_scope(operator)?;
+        let descriptor = self.visible_descriptor(&scope, &backend_id).await?;
+        let latest_check = operator
+            .check_store
+            .latest(&backend_id)
+            .await
+            .map_err(|_| service_error(KnowledgeServiceErrorKind::PersistenceUnavailable))?;
+        Ok(KnowledgeBackendOperatorSnapshot {
+            backend_id: backend_id.clone(),
+            descriptor: descriptor_snapshot(descriptor),
+            source: final_source_for(&operator.catalog.sources, &backend_id),
+            latest_check,
+        })
+    }
+
+    pub(crate) async fn check_for_operator(
+        &self,
+        raw_backend_id: String,
+    ) -> Result<KnowledgeCheckSnapshot, KnowledgeServiceError> {
+        let backend_id = parse_backend_id(raw_backend_id)?;
+        let operator = self.operator_or_not_found(Some(backend_id.clone()))?;
+        let scope = self.operator_scope(operator)?;
+        self.visible_descriptor(&scope, &backend_id).await?;
+        let probe = operator
+            .checker
+            .check_backend(&scope, &backend_id)
+            .await
+            .map_err(|_| {
+                service_error_with_reason(
+                    KnowledgeServiceErrorKind::CheckUnavailable,
+                    Some(backend_id.clone()),
+                    KnowledgeReasonCode::BackendFailed,
+                )
+            })?;
+        let evidence = operator
+            .check_store
+            .upsert_latest(KnowledgeCheckEvidence {
+                backend_id: backend_id.clone(),
+                state: probe.state,
+                reason_code: probe.reason_code,
+                inspected_count: probe.inspected_count,
+                readable_count: probe.readable_count,
+                failure_count: probe.failure_count,
+                latency_bucket: probe.latency_bucket,
+                checked_at: OffsetDateTime::now_utc(),
+            })
+            .await
+            .map_err(|_| service_error(KnowledgeServiceErrorKind::PersistenceUnavailable))?;
+        Ok(KnowledgeCheckSnapshot {
+            backend_id,
+            evidence,
+        })
+    }
+
+    pub(crate) async fn search_for_operator(
+        &self,
+        mut request: KnowledgeOperatorSearchRequest,
+    ) -> Result<KnowledgeSearchResponse, KnowledgeServiceError> {
+        let operator = self.deps.operator.as_ref().ok_or_else(|| {
+            service_error_with_reason(
+                KnowledgeServiceErrorKind::RegistryUnavailable,
+                None,
+                KnowledgeReasonCode::BackendNoneConfigured,
+            )
+        })?;
+        let scope = self.operator_scope(operator)?;
+        let explicitly_filtered = !request.backend_ids.is_empty();
+        request
+            .backend_ids
+            .retain(|backend_id| scope.allowed_backend_ids().contains(backend_id));
+        request.backend_ids.sort();
+        request.backend_ids.dedup();
+        if explicitly_filtered && request.backend_ids.is_empty() {
+            return Err(service_error_with_reason(
+                KnowledgeServiceErrorKind::NotFound,
+                None,
+                KnowledgeReasonCode::BackendNotFound,
+            ));
+        }
+        self.search_in_scope(scope, request).await
+    }
+
+    async fn search_in_scope(
+        &self,
+        scope: KnowledgeRequestScope,
+        request: KnowledgeOperatorSearchRequest,
+    ) -> Result<KnowledgeSearchResponse, KnowledgeServiceError> {
         let text = KnowledgeQueryText::new(request.query_text)
             .map_err(|_| service_error(KnowledgeServiceErrorKind::InvalidArgument))?;
         let query = KnowledgeQuery::new(
@@ -226,6 +439,54 @@ impl KnowledgeService {
                 };
                 service_error_with_reason(kind, error.backend_id, error.reason_code)
             })
+    }
+
+    fn operator_scope(
+        &self,
+        operator: &RuntimeKnowledgeOperatorDeps,
+    ) -> Result<KnowledgeRequestScope, KnowledgeServiceError> {
+        KnowledgeRequestScope::from_trusted_context(
+            operator.workspace_id.clone(),
+            operator.authorization_root.clone(),
+            None,
+            KnowledgeRequestOrigin::Operator,
+            self.deps.allowed_backend_ids.iter().cloned(),
+        )
+        .map_err(|_| service_error(KnowledgeServiceErrorKind::InvalidArgument))
+    }
+
+    fn operator_or_not_found(
+        &self,
+        backend_id: Option<KnowledgeBackendId>,
+    ) -> Result<&RuntimeKnowledgeOperatorDeps, KnowledgeServiceError> {
+        self.deps.operator.as_ref().ok_or_else(|| {
+            service_error_with_reason(
+                KnowledgeServiceErrorKind::NotFound,
+                backend_id,
+                KnowledgeReasonCode::BackendNotFound,
+            )
+        })
+    }
+
+    async fn visible_descriptor(
+        &self,
+        scope: &KnowledgeRequestScope,
+        backend_id: &KnowledgeBackendId,
+    ) -> Result<zen_agent_domain::KnowledgeBackendDescriptor, KnowledgeServiceError> {
+        match self
+            .deps
+            .registry
+            .inspect_descriptor(scope, backend_id)
+            .await
+            .map_err(|_| service_error(KnowledgeServiceErrorKind::RegistryUnavailable))?
+        {
+            KnowledgeDescriptorLookup::Found(descriptor) => Ok(descriptor),
+            KnowledgeDescriptorLookup::NotFound { .. } => Err(service_error_with_reason(
+                KnowledgeServiceErrorKind::NotFound,
+                Some(backend_id.clone()),
+                KnowledgeReasonCode::BackendNotFound,
+            )),
+        }
     }
 
     pub(crate) async fn search_prompt_automatic(
@@ -381,6 +642,40 @@ impl KnowledgeService {
             self.deps.allowed_backend_ids.iter().cloned(),
         )
         .map_err(|_| service_error(KnowledgeServiceErrorKind::InvalidArgument))
+    }
+}
+
+fn parse_backend_id(raw: String) -> Result<KnowledgeBackendId, KnowledgeServiceError> {
+    KnowledgeBackendId::new(raw)
+        .map_err(|_| service_error(KnowledgeServiceErrorKind::InvalidArgument))
+}
+
+fn final_source_for(
+    sources: &[KnowledgeOperatorSourceInput],
+    backend_id: &KnowledgeBackendId,
+) -> Option<KnowledgeOperatorSourceInput> {
+    sources
+        .iter()
+        .find(|source| source.final_source && source.backend_id.as_ref() == Some(backend_id))
+        .cloned()
+}
+
+fn descriptor_snapshot(
+    descriptor: zen_agent_domain::KnowledgeBackendDescriptor,
+) -> KnowledgeBackendDescriptorSnapshot {
+    let location_label = match descriptor.location {
+        KnowledgeBackendLocation::FilesystemRoot(_) => "filesystem:authorized-root".to_owned(),
+        KnowledgeBackendLocation::Endpoint(_) => "endpoint:redacted".to_owned(),
+    };
+    KnowledgeBackendDescriptorSnapshot {
+        backend_id: descriptor.backend_id,
+        display_name: descriptor.display_name.as_str().to_owned(),
+        adapter_kind: descriptor.adapter_kind.as_str().to_owned(),
+        policy: descriptor.policy,
+        source_scope: descriptor.source_scope,
+        location_label,
+        access_policy: descriptor.access_policy,
+        capabilities: descriptor.capabilities,
     }
 }
 
@@ -577,6 +872,7 @@ mod tests {
             coordinator,
             prompt_guard: Arc::new(BuiltinPromptInjectionGuard),
             allowed_backend_ids: Arc::new(allowed_backend_ids),
+            operator: None,
         })
     }
 
