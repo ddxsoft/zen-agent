@@ -26,6 +26,7 @@ mod feishu_delivery;
 mod gateway_binding_store;
 mod hook_registry;
 mod knowledge;
+mod knowledge_check_store;
 mod learning_store;
 mod maintenance_job_store;
 mod mcp_authorization;
@@ -66,6 +67,10 @@ use zen_agent_domain::WorkspaceId;
 pub use knowledge::{
     KnowledgeBackendRegistryPort, KnowledgeDescriptorLookup, KnowledgeRetrieverLookup,
     KnowledgeRetrieverPort,
+};
+pub use knowledge_check_store::{
+    KnowledgeBackendCheckPort, KnowledgeCheckEvidence, KnowledgeCheckLatencyBucket,
+    KnowledgeCheckProbe, KnowledgeCheckState, KnowledgeCheckStorePort,
 };
 
 pub use approval_request_store::{ApprovalRequestStorePort, ApprovalResolutionAttempt};

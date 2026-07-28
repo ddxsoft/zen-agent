@@ -430,6 +430,23 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS knowledge_check_evidence (
+            backend_id TEXT PRIMARY KEY,
+            state TEXT NOT NULL,
+            reason_code TEXT NOT NULL,
+            inspected_count INTEGER NOT NULL,
+            readable_count INTEGER NOT NULL,
+            failure_count INTEGER NOT NULL,
+            latency_bucket TEXT NOT NULL,
+            checked_at_unix_nanos INTEGER NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS hook_definitions (
             hook_id TEXT PRIMARY KEY,
             hook_name TEXT NOT NULL UNIQUE,

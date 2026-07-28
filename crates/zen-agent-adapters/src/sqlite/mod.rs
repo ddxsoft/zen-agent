@@ -13,6 +13,7 @@ mod executable_lifecycle_store;
 mod external_source_trust_store;
 mod gateway_binding_store;
 mod hook_registry;
+mod knowledge_check_store;
 mod learning_store;
 mod maintenance_job_store;
 mod mcp_authorization_store;
