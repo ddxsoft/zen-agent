@@ -1,9 +1,9 @@
 # Zen Agent 操作指南
 
-> 当前产品版本：**v0.15.6**（Model-Call Reliability Boundary）
-> 最后更新：2026-07-23
+> 当前产品版本：**v0.16.0**（Pluggable Knowledge Backend）
+> 最后更新：2026-07-28
 
-本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.15 以 ACP 协议桥接与 Zed 本地采用为主线；CLI/TUI、Skills、Scheduler 等既有操作面仍适用。详细历史边界以各子版本 operator guide / known limitations 为准。
+本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.16.0 新增独立于 Memory 的可插拔只读 Knowledge backend，以及 typed service/client/CLI/Doctor 操作面；CLI/TUI、ACP、Skills、Scheduler 等既有操作面仍适用。详细边界以各子版本 operator guide / known limitations 为准。
 
 ---
 
@@ -14,6 +14,8 @@
 | 快速上手 | [local-self-host-quickstart](2026-05-05-zen-agent-local-self-host-quickstart.md) | 最短安装启动路径 |
 | 终端分屏 | [wezterm-split-pane-tui-guide](2026-06-22-zen-agent-wezterm-split-pane-tui-guide.md) | WezTerm 分屏跑 TUI + CLI 监控 |
 | 安装与配置 | [install-configuration-and-usage-guide](2026-05-05-zen-agent-install-configuration-and-usage-guide.md) | Profile、service.json、优先级（原理仍适用） |
+| 当前 v0.16.0 Knowledge 操作 | [Knowledge operator guide](2026-07-27-zen-agent-v0.16.0-knowledge-operator-guide.md) | 配置、list/inspect/check/search、readiness 与 Doctor |
+| 当前 v0.16.0 发布边界 | [release closure](../architecture/v0.16/v0.16.0/2026-07-27-zen-agent-v0.16.0-release-closure.md) | conditional 收口、门禁缺口与非声明 |
 | 当前 v0.15 ACP 操作 | [v0.15 ACP operator guide](2026-07-20-zen-agent-v0.15-acp-operator-guide.md) | Zed 本地 custom agent、权限/取消、诊断与回滚 |
 | 本地集成入口 | [integrations/acp](../../integrations/acp/README.md) | 可复制的 Zed 示例与 PATH/endpoint 说明 |
 | Registry 边界 | [ACP registry readiness](2026-07-20-zen-agent-v0.15-acp-registry-readiness.md) | 公开 Registry 缺口清单（非提交物） |
@@ -26,6 +28,7 @@
 
 | 版本 | 主题 | 文档 |
 | --- | --- | --- |
+| v0.16.0 | 可插拔只读 Knowledge backend、检查证据与 operator surface | [operator guide](2026-07-27-zen-agent-v0.16.0-knowledge-operator-guide.md) / [known limitations](2026-07-27-zen-agent-v0.16.0-known-limitations.md) / [rollback](2026-07-27-zen-agent-v0.16.0-rollback-boundary.md) / [release closure](../architecture/v0.16/v0.16.0/2026-07-27-zen-agent-v0.16.0-release-closure.md) |
 | v0.15.6 | 有界模型调用恢复、显式终态与跨表面一致投影 | [design](../superpowers/specs/2026-07-22-v0.15.6-model-call-reliability-boundary-design.md) / [qualification evidence](../plans/v0.15.6/2026-07-22-zen-agent-v0.15.6-model-call-reliability-evidence.md) |
 | v0.15.3 | ACP 兼容契约冻结、Zed 本地打包、operator/Registry 边界、采用收口 | [operator guide](2026-07-20-zen-agent-v0.15-acp-operator-guide.md) / [registry readiness](2026-07-20-zen-agent-v0.15-acp-registry-readiness.md) / [release closure](../architecture/v0.15/v0.15.3/2026-07-21-zen-agent-v0.15.3-release-closure.md) |
 | v0.15.2 | 交互式权限、Turn 取消、同进程多轮连续性 | [design](../architecture/v0.15/v0.15.2/2026-07-19-zen-agent-v0.15.2-interactive-permission-turn-cancellation-design.md) / [release closure](../architecture/v0.15/v0.15.2/2026-07-20-zen-agent-v0.15.2-release-closure.md) |
@@ -670,9 +673,16 @@ TaskStateChanged
 
 ---
 
-## 9. 当前版本明确不支持 / 未声明（v0.15.6）
+## 9. 当前版本明确不支持 / 未声明（v0.16.0）
 
-摘自 [v0.15 ACP operator guide](2026-07-20-zen-agent-v0.15-acp-operator-guide.md)、[registry readiness](2026-07-20-zen-agent-v0.15-acp-registry-readiness.md) 与 [release closure](../architecture/v0.15/v0.15.3/2026-07-21-zen-agent-v0.15.3-release-closure.md)：
+当前 Knowledge 限制以 [v0.16.0 known limitations](2026-07-27-zen-agent-v0.16.0-known-limitations.md) 和 [release closure](../architecture/v0.16/v0.16.0/2026-07-27-zen-agent-v0.16.0-release-closure.md) 为准；ACP 历史边界参见 [v0.15 ACP operator guide](2026-07-20-zen-agent-v0.15-acp-operator-guide.md) 与 [registry readiness](2026-07-20-zen-agent-v0.15-acp-registry-readiness.md)。
+
+**Knowledge**
+
+- 仅提供只读 filesystem Retriever；无 Admin、写入、删除、重建、远程、SaaS、向量或 UI 管理面
+- 启动、readiness 与 Doctor 不执行主动 backend 探测；仅显式 `zen knowledge check` 执行有界检查
+- Knowledge 不替换 Memory，不拥有或迁移 Memory 数据
+- v0.16.0 收口为 **conditional**；workspace 全量回归已按操作员决定延期
 
 **ACP / 编辑器**
 
@@ -700,13 +710,14 @@ TaskStateChanged
 ## 10. 推荐学习路径
 
 1. **第一次使用**：[quickstart](2026-05-05-zen-agent-local-self-host-quickstart.md) → 本文 §3–§4（Chat / TUI / Doctor）
-2. **核心交互界面**：本文 §4 + [v0.12 operator guide](2026-07-07-zen-agent-v0.12-operator-guide.md)
-3. **ACP 与 Zed 本地采用**：本文 §4.5 → [integrations/acp](../../integrations/acp/README.md) → [v0.15 ACP operator guide](2026-07-20-zen-agent-v0.15-acp-operator-guide.md)
-4. **理解架构与操作原则**：本文 §6 + [ACP bridge design](../architecture/v0.15/2026-07-17-zen-agent-v0.15-acp-protocol-bridge-design.md)
-5. **Skills 日常推荐与反馈**：[v0.13.3](2026-07-12-zen-agent-v0.13.3-daily-skills-operator-guide.md) → [v0.13.4](2026-07-13-zen-agent-v0.13.4-effectiveness-operator-guide.md)
-6. **Scheduler 无人值守面**：[v0.14.0 scheduler operator guide](2026-07-15-zen-agent-v0.14.0-scheduler-operator-guide.md)
-7. **扩展 MCP/注册表**：[v0.7.0 本地生态](2026-05-25-zen-agent-v0.7.0-operator-guide.md) → [v0.9.2 MCP受控扩展](2026-06-24-zen-agent-v0.9.2-operator-guide.md) → [v0.9.3 SSE/PKCE](2026-06-26-zen-agent-v0.9.3-operator-guide.md)
-8. **内存库与检索质量治理**：[v0.8.3](2026-06-21-zen-agent-v0.8.3-operator-guide.md) → [v0.8.4](2026-06-22-zen-agent-v0.8.4-operator-guide.md) → [v0.8.5](2026-06-23-zen-agent-v0.8.5-operator-guide.md)
-9. **上下文缩减与 SLO 监控**：[v0.10.1](2026-06-28-zen-agent-v0.10.1-operator-guide.md) → [v0.10.3](2026-06-30-zen-agent-v0.10.3-operator-guide.md)
-10. **通道集成与流式输出**：[v0.7.6](2026-05-28-zen-agent-v0.7.6-operator-guide.md) → [v0.11.1](2026-07-07-zen-agent-v0.11.1-channeld-operator-guide.md) → [v0.11.2](2026-07-07-zen-agent-v0.11.2-streaming-egress-operator-guide.md)
-11. **Runtime 与依赖治理**：[v0.7.8](2026-06-05-zen-agent-v0.7.8-operator-guide.md) → [v0.7.9](2026-06-06-zen-agent-v0.7.9-operator-guide.md)
+2. **Knowledge 配置与检索**：[v0.16.0 Knowledge operator guide](2026-07-27-zen-agent-v0.16.0-knowledge-operator-guide.md)
+3. **核心交互界面**：本文 §4 + [v0.12 operator guide](2026-07-07-zen-agent-v0.12-operator-guide.md)
+4. **ACP 与 Zed 本地采用**：本文 §4.5 → [integrations/acp](../../integrations/acp/README.md) → [v0.15 ACP operator guide](2026-07-20-zen-agent-v0.15-acp-operator-guide.md)
+5. **理解架构与操作原则**：本文 §6 + [ACP bridge design](../architecture/v0.15/2026-07-17-zen-agent-v0.15-acp-protocol-bridge-design.md)
+6. **Skills 日常推荐与反馈**：[v0.13.3](2026-07-12-zen-agent-v0.13.3-daily-skills-operator-guide.md) → [v0.13.4](2026-07-13-zen-agent-v0.13.4-effectiveness-operator-guide.md)
+7. **Scheduler 无人值守面**：[v0.14.0 scheduler operator guide](2026-07-15-zen-agent-v0.14.0-scheduler-operator-guide.md)
+8. **扩展 MCP/注册表**：[v0.7.0 本地生态](2026-05-25-zen-agent-v0.7.0-operator-guide.md) → [v0.9.2 MCP受控扩展](2026-06-24-zen-agent-v0.9.2-operator-guide.md) → [v0.9.3 SSE/PKCE](2026-06-26-zen-agent-v0.9.3-operator-guide.md)
+9. **内存库与检索质量治理**：[v0.8.3](2026-06-21-zen-agent-v0.8.3-operator-guide.md) → [v0.8.4](2026-06-22-zen-agent-v0.8.4-operator-guide.md) → [v0.8.5](2026-06-23-zen-agent-v0.8.5-operator-guide.md)
+10. **上下文缩减与 SLO 监控**：[v0.10.1](2026-06-28-zen-agent-v0.10.1-operator-guide.md) → [v0.10.3](2026-06-30-zen-agent-v0.10.3-operator-guide.md)
+11. **通道集成与流式输出**：[v0.7.6](2026-05-28-zen-agent-v0.7.6-operator-guide.md) → [v0.11.1](2026-07-07-zen-agent-v0.11.1-channeld-operator-guide.md) → [v0.11.2](2026-07-07-zen-agent-v0.11.2-streaming-egress-operator-guide.md)
+12. **Runtime 与依赖治理**：[v0.7.8](2026-06-05-zen-agent-v0.7.8-operator-guide.md) → [v0.7.9](2026-06-06-zen-agent-v0.7.9-operator-guide.md)
