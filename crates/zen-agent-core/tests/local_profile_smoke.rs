@@ -117,6 +117,76 @@ fn workspace_local_profile_bootstrap_creates_skills_dir() -> Result<()> {
 }
 
 #[test]
+fn service_profile_config_round_trips_llm_compaction_block() -> Result<()> {
+    let config = zen_agent_core::ServiceProfileConfig {
+        bind_address: "127.0.0.1:50051".to_owned(),
+        database_url: None,
+        workspace_root: None,
+        background_scheduler: None,
+        scheduler: None,
+        channel_delivery_ticker: None,
+        channel_streaming: None,
+        memory_deposition: None,
+        max_model_tool_turns: None,
+        llm_compaction: Some(zen_agent_core::LlmCompactionProfileConfig {
+            enabled: true,
+            mode: Some("llm_assisted".to_owned()),
+            max_input_units: Some(4096),
+            max_output_units: Some(1024),
+            timeout_ms: Some(3_000),
+            min_pressure_state: Some("WARN".to_owned()),
+            fallback: Some("deterministic".to_owned()),
+        }),
+        llm_compaction_breaker: Some(zen_agent_core::LlmCompactionBreakerProfileConfig {
+            failure_threshold: Some(3),
+            open_cooldown_seconds: Some(60),
+            max_attempt_cost_micros: None,
+        }),
+        chat_model: zen_agent_core::ChatModelProfileConfig {
+            provider: "stub".to_owned(),
+            base_url: None,
+            model: None,
+            api_key_env: None,
+            timeout_secs: None,
+            stream_idle_timeout_secs: None,
+            reliability: None,
+            tool_name_policy: None,
+            capabilities: None,
+            models: Vec::new(),
+        },
+    };
+
+    let payload = serde_json::to_string_pretty(&config)?;
+    let decoded: zen_agent_core::ServiceProfileConfig = serde_json::from_str(&payload)?;
+    assert_eq!(decoded, config);
+
+    let from_json: zen_agent_core::ServiceProfileConfig = serde_json::from_str(
+        r#"{
+  "bind_address":"127.0.0.1:50051",
+  "chat_model":{"provider":"stub"},
+  "llm_compaction":{
+    "enabled":true,
+    "mode":"llm_assisted",
+    "max_input_units":4096,
+    "max_output_units":1024,
+    "timeout_ms":3000,
+    "min_pressure_state":"WARN",
+    "fallback":"deterministic"
+  }
+}"#,
+    )?;
+    assert!(from_json.llm_compaction.as_ref().is_some_and(|p| p.enabled));
+    assert_eq!(
+        from_json
+            .llm_compaction
+            .as_ref()
+            .and_then(|p| p.mode.as_deref()),
+        Some("llm_assisted")
+    );
+    Ok(())
+}
+
+#[test]
 fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
     let config = zen_agent_core::ServiceProfileConfig {
         bind_address: "127.0.0.1:50061".to_owned(),
@@ -131,6 +201,8 @@ fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
         channel_streaming: None,
         memory_deposition: None,
         max_model_tool_turns: None,
+        llm_compaction: None,
+        llm_compaction_breaker: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
             base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
@@ -164,6 +236,8 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
         channel_streaming: None,
         memory_deposition: None,
         max_model_tool_turns: None,
+        llm_compaction: None,
+        llm_compaction_breaker: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
             base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
@@ -235,6 +309,8 @@ fn service_profile_round_trips_model_level_capability_reasons() -> Result<()> {
         channel_streaming: None,
         memory_deposition: None,
         max_model_tool_turns: None,
+        llm_compaction: None,
+        llm_compaction_breaker: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
             base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
@@ -324,6 +400,8 @@ fn service_profile_round_trips_unified_scheduler_block() -> Result<()> {
         channel_streaming: None,
         memory_deposition: None,
         max_model_tool_turns: None,
+        llm_compaction: None,
+        llm_compaction_breaker: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "stub".to_owned(),
             base_url: None,

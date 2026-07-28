@@ -44,6 +44,8 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
         },
         memory_deposition_policy: Default::default(),
         max_model_tool_turns: config::default_max_model_tool_turns(),
+        llm_compaction_policy: Default::default(),
+        llm_compaction_breaker_policy: Default::default(),
         chat_model: ResolvedChatModelConfig::stub_default(),
     })
     .await
@@ -109,6 +111,8 @@ where
             },
             memory_deposition_policy: Default::default(),
             max_model_tool_turns: config::default_max_model_tool_turns(),
+            llm_compaction_policy: Default::default(),
+            llm_compaction_breaker_policy: Default::default(),
             chat_model: ResolvedChatModelConfig::stub_default(),
         },
         shutdown,
@@ -171,6 +175,8 @@ where
             },
             memory_deposition_policy: Default::default(),
             max_model_tool_turns: config::default_max_model_tool_turns(),
+            llm_compaction_policy: Default::default(),
+            llm_compaction_breaker_policy: Default::default(),
             chat_model: ResolvedChatModelConfig::stub_default(),
         },
         shutdown,

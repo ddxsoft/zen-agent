@@ -13,7 +13,8 @@ use zen_agent_adapters::{
 use zen_agent_domain::{
     ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextReductionPolicy,
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeHit, KnowledgeReasonCode,
-    MemoryDepositionPolicy, PersonalBudgetLimit, MAX_KNOWLEDGE_ALLOWED_BACKENDS,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryDepositionPolicy, PersonalBudgetLimit,
+    MAX_KNOWLEDGE_ALLOWED_BACKENDS,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -135,6 +136,8 @@ pub struct RuntimeDependencyConfig {
     remote_registry_evidence_store: Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
     remote_registry_review_store: Option<Arc<dyn RemoteRegistryReviewStorePort>>,
     memory_deposition_policy: Option<MemoryDepositionPolicy>,
+    llm_compaction_policy: Option<LlmCompactionPolicy>,
+    llm_compaction_breaker_policy: Option<LlmCompactionBreakerPolicy>,
     context_budget_policy: Option<ContextBudgetPolicy>,
     context_budget_policy_override: Option<ContextBudgetPolicyOverride>,
     context_reduction_policy: Option<ContextReductionPolicy>,
@@ -321,6 +324,19 @@ impl RuntimeBuilder {
 
     pub fn with_memory_deposition_policy(mut self, policy: MemoryDepositionPolicy) -> Self {
         self.config.memory_deposition_policy = Some(policy);
+        self
+    }
+
+    pub fn with_llm_compaction_policy(mut self, policy: LlmCompactionPolicy) -> Self {
+        self.config.llm_compaction_policy = Some(policy);
+        self
+    }
+
+    pub fn with_llm_compaction_breaker_policy(
+        mut self,
+        policy: LlmCompactionBreakerPolicy,
+    ) -> Self {
+        self.config.llm_compaction_breaker_policy = Some(policy);
         self
     }
 
@@ -528,6 +544,11 @@ impl RuntimeBuilder {
             remote_registry_evidence_store: self.config.remote_registry_evidence_store,
             remote_registry_review_store: self.config.remote_registry_review_store,
             memory_deposition_policy: self.config.memory_deposition_policy.unwrap_or_default(),
+            llm_compaction_policy: self.config.llm_compaction_policy.unwrap_or_default(),
+            llm_compaction_breaker_policy: self
+                .config
+                .llm_compaction_breaker_policy
+                .unwrap_or_default(),
             context_budget_policy: self.config.context_budget_policy.unwrap_or_default(),
             context_budget_policy_override: self.config.context_budget_policy_override,
             context_reduction_policy: self.config.context_reduction_policy.unwrap_or_default(),

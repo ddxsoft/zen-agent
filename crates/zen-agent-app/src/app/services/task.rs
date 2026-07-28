@@ -106,6 +106,10 @@ pub(crate) struct TurnCancellationTaskOutcome {
     pub next_sequence_no: i64,
 }
 
+fn background_job_drives_task_lifecycle(state: &TaskLifecycleState) -> bool {
+    matches!(state, TaskLifecycleState::Planned)
+}
+
 fn validate_approval_expiry_limit(limit: usize) -> Result<()> {
     if !(1..=100).contains(&limit) {
         return Err(anyhow!("approval.expiry.limit.invalid"));
@@ -1581,30 +1585,38 @@ impl TaskService {
             .await;
             return;
         }
-        let executing_task = match self
-            .transition_record_and_runtime_event(
-                &claimed.job.session_id,
-                task,
-                TaskLifecycleState::Executing,
-                "background job started",
-                &mut next_sequence_no,
-            )
-            .await
-        {
-            Ok(task) => task,
-            Err(error) => {
-                self.persist_claim_failure(
-                    &claimed,
-                    None,
-                    now,
-                    error.to_string(),
-                    SchedulerFailureClass::OutcomeUnknown,
-                    retry,
-                    result,
+        // Only dedicated background-prompt tasks (PLANNED) may have their lifecycle driven by
+        // the scheduler. Sidecar jobs (e.g. memory_evidence.*) attached to a live chat task
+        // must not steal WAITING_APPROVAL / EXECUTING turns.
+        let drives_task_lifecycle = background_job_drives_task_lifecycle(&task.lifecycle_state);
+        let executing_task = if drives_task_lifecycle {
+            match self
+                .transition_record_and_runtime_event(
+                    &claimed.job.session_id,
+                    task,
+                    TaskLifecycleState::Executing,
+                    "background job started",
+                    &mut next_sequence_no,
                 )
-                .await;
-                return;
+                .await
+            {
+                Ok(task) => task,
+                Err(error) => {
+                    self.persist_claim_failure(
+                        &claimed,
+                        None,
+                        now,
+                        error.to_string(),
+                        SchedulerFailureClass::OutcomeUnknown,
+                        retry,
+                        result,
+                    )
+                    .await;
+                    return;
+                }
             }
+        } else {
+            task
         };
 
         let execution = if claimed.job.job_type == "memory_deposition.threshold_check" {
@@ -1618,60 +1630,59 @@ impl TaskService {
 
         match execution {
             Ok((assistant_text, output_json)) => {
-                if let Err(error) = self
-                    .deps
-                    .journal
-                    .append(
-                        &claimed.job.session_id,
-                        &mut next_sequence_no,
-                        RuntimeEventKind::AssistantTurnCompleted,
-                        match serde_json::to_string(&AssistantTurnCompletedPayload {
-                            task_id: executing_task.task_id.0.to_string(),
-                            turn_id: String::new(),
-                            assistant_text,
-                        }) {
-                            Ok(payload) => payload,
-                            Err(error) => {
-                                self.persist_claim_failure(
-                                    &claimed,
-                                    Some(executing_task),
-                                    now,
-                                    error.to_string(),
-                                    SchedulerFailureClass::OutcomeUnknown,
-                                    retry,
-                                    result,
-                                )
-                                .await;
-                                return;
-                            }
-                        },
-                    )
-                    .await
-                {
-                    self.persist_claim_failure(
-                        &claimed,
-                        Some(executing_task),
-                        now,
-                        error.to_string(),
-                        SchedulerFailureClass::OutcomeUnknown,
-                        retry,
-                        result,
-                    )
-                    .await;
-                    return;
-                }
-                let completed_task = match self
-                    .transition_record_and_runtime_event(
-                        &claimed.job.session_id,
-                        executing_task,
-                        TaskLifecycleState::Completed,
-                        "background job completed",
-                        &mut next_sequence_no,
-                    )
-                    .await
-                {
-                    Ok(task) => task,
-                    Err(error) => {
+                if drives_task_lifecycle {
+                    if let Err(error) = self
+                        .deps
+                        .journal
+                        .append(
+                            &claimed.job.session_id,
+                            &mut next_sequence_no,
+                            RuntimeEventKind::AssistantTurnCompleted,
+                            match serde_json::to_string(&AssistantTurnCompletedPayload {
+                                task_id: executing_task.task_id.0.to_string(),
+                                turn_id: String::new(),
+                                assistant_text,
+                            }) {
+                                Ok(payload) => payload,
+                                Err(error) => {
+                                    self.persist_claim_failure(
+                                        &claimed,
+                                        Some(executing_task),
+                                        now,
+                                        error.to_string(),
+                                        SchedulerFailureClass::OutcomeUnknown,
+                                        retry,
+                                        result,
+                                    )
+                                    .await;
+                                    return;
+                                }
+                            },
+                        )
+                        .await
+                    {
+                        self.persist_claim_failure(
+                            &claimed,
+                            Some(executing_task),
+                            now,
+                            error.to_string(),
+                            SchedulerFailureClass::OutcomeUnknown,
+                            retry,
+                            result,
+                        )
+                        .await;
+                        return;
+                    }
+                    if let Err(error) = self
+                        .transition_record_and_runtime_event(
+                            &claimed.job.session_id,
+                            executing_task.clone(),
+                            TaskLifecycleState::Completed,
+                            "background job completed",
+                            &mut next_sequence_no,
+                        )
+                        .await
+                    {
                         self.persist_claim_failure(
                             &claimed,
                             None,
@@ -1684,7 +1695,7 @@ impl TaskService {
                         .await;
                         return;
                     }
-                };
+                }
                 match self
                     .deps
                     .background_jobs
@@ -1713,7 +1724,6 @@ impl TaskService {
                                 .unwrap_or_else(|_| "{}".to_owned()),
                             )
                             .await;
-                        let _ = completed_task;
                     }
                     Ok(SchedulerMutationOutcome::StaleFence) => {
                         result.stale_fence_count += 1;

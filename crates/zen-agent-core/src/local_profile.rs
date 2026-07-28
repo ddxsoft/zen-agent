@@ -93,7 +93,40 @@ pub struct ServiceProfileConfig {
     /// Max model↔tool iterations per Chat turn. Omit to use the runtime default (8).
     #[serde(default)]
     pub max_model_tool_turns: Option<usize>,
+    /// Optional LLM compaction policy. Omit to keep default-disabled deterministic path.
+    #[serde(default)]
+    pub llm_compaction: Option<LlmCompactionProfileConfig>,
+    /// Optional breaker tuning for LLM compaction attempts.
+    #[serde(default)]
+    pub llm_compaction_breaker: Option<LlmCompactionBreakerProfileConfig>,
     pub chat_model: ChatModelProfileConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmCompactionProfileConfig {
+    pub enabled: bool,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub max_input_units: Option<u32>,
+    #[serde(default)]
+    pub max_output_units: Option<u32>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub min_pressure_state: Option<String>,
+    #[serde(default)]
+    pub fallback: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmCompactionBreakerProfileConfig {
+    #[serde(default)]
+    pub failure_threshold: Option<u32>,
+    #[serde(default)]
+    pub open_cooldown_seconds: Option<u64>,
+    #[serde(default)]
+    pub max_attempt_cost_micros: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,6 +359,8 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             channel_streaming: None,
             memory_deposition: None,
             max_model_tool_turns: None,
+            llm_compaction: None,
+            llm_compaction_breaker: None,
             chat_model: ChatModelProfileConfig {
                 provider: DEFAULT_CHAT_MODEL_PROVIDER.to_owned(),
                 base_url: None,

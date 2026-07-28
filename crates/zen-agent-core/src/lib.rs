@@ -13,11 +13,11 @@ pub use local_profile::{
     BackgroundSchedulerProfileConfig, CapabilityName, CapabilitySupportProfileConfig,
     CapabilitySupportState, ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig,
     ChatModelProfileConfig, ChatModelReliabilityProfileConfig, ClientProfileConfig,
-    FallbackProfileConfig, FallbackRouteProfileConfig, LocalProfileLayout,
-    MemoryArchivistThresholdProfileConfig, MemoryDepositionProfileConfig, ModelProfileEntry,
-    ProviderCapabilityProfileConfig, SchedulerProfileConfig, SchedulerRetryProfileConfig,
-    SchedulerWorkerProfileConfig, ServiceProfileConfig, StewardshipSchedulerProfileConfig,
-    UnsupportedCapabilityReason,
+    FallbackProfileConfig, FallbackRouteProfileConfig, LlmCompactionBreakerProfileConfig,
+    LlmCompactionProfileConfig, LocalProfileLayout, MemoryArchivistThresholdProfileConfig,
+    MemoryDepositionProfileConfig, ModelProfileEntry, ProviderCapabilityProfileConfig,
+    SchedulerProfileConfig, SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig,
+    ServiceProfileConfig, StewardshipSchedulerProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::WorkspaceId;
 

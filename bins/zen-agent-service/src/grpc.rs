@@ -772,6 +772,8 @@ impl ControlPlaneGrpc {
             .with_database_url(&config.database_url)
             .with_workspace_root(config.workspace_root.clone())
             .with_memory_deposition_policy(config.memory_deposition_policy.clone())
+            .with_llm_compaction_policy(config.llm_compaction_policy.clone())
+            .with_llm_compaction_breaker_policy(config.llm_compaction_breaker_policy.clone())
             .with_max_model_tool_turns(config.max_model_tool_turns)
             .with_credential_pool(credential_pool)
             .with_mcp_client(mcp_client)

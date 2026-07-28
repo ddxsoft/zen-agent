@@ -1,7 +1,9 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use zen_agent_domain::{MemoryArchivistMode, MemoryArchivistPreset};
+use zen_agent_domain::{
+    LlmCompactionFallbackPolicy, LlmCompactionMode, MemoryArchivistMode, MemoryArchivistPreset,
+};
 use zen_agent_service::config::ResolvedChatModelConfig;
 
 fn env_lock() -> MutexGuard<'static, ()> {
@@ -316,6 +318,77 @@ fn resolved_service_config_defaults_to_stub_model() -> anyhow::Result<()> {
     assert_eq!(
         config.memory_deposition_policy.preset,
         MemoryArchivistPreset::ExplicitOnly
+    );
+    Ok(())
+}
+
+#[test]
+fn llm_compaction_defaults_to_disabled_when_omitted() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+
+    assert!(!config.llm_compaction_policy.enabled);
+    assert_eq!(
+        config.llm_compaction_policy.mode,
+        LlmCompactionMode::Deterministic
+    );
+    assert_eq!(config.llm_compaction_breaker_policy.failure_threshold, 3);
+    Ok(())
+}
+
+#[test]
+fn llm_compaction_profile_resolves_enabled_llm_assisted_policy() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50051",
+  "database_url":null,
+  "llm_compaction": {
+    "enabled": true,
+    "mode": "llm_assisted",
+    "max_input_units": 4096,
+    "max_output_units": 1024,
+    "timeout_ms": 3000,
+    "min_pressure_state": "WARN",
+    "fallback": "deterministic"
+  },
+  "llm_compaction_breaker": {
+    "failure_threshold": 5,
+    "open_cooldown_seconds": 120,
+    "max_attempt_cost_micros": null
+  },
+  "chat_model": { "provider":"stub" }
+}"#,
+    )?;
+
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    assert!(config.llm_compaction_policy.enabled);
+    assert_eq!(
+        config.llm_compaction_policy.mode,
+        LlmCompactionMode::LlmAssisted
+    );
+    assert_eq!(config.llm_compaction_policy.max_input_units, 4096);
+    assert_eq!(config.llm_compaction_policy.max_output_units, 1024);
+    assert_eq!(config.llm_compaction_policy.timeout_ms, 3_000);
+    assert_eq!(config.llm_compaction_policy.min_pressure_state, "WARN");
+    assert_eq!(
+        config.llm_compaction_policy.fallback,
+        LlmCompactionFallbackPolicy::Deterministic
+    );
+    assert_eq!(config.llm_compaction_breaker_policy.failure_threshold, 5);
+    assert_eq!(
+        config.llm_compaction_breaker_policy.open_cooldown_seconds,
+        120
     );
     Ok(())
 }

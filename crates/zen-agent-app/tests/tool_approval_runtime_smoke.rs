@@ -61,6 +61,85 @@ async fn retired_echo_alias_returns_migration_error() -> Result<()> {
 }
 
 #[tokio::test]
+async fn memory_evidence_background_job_does_not_steal_waiting_approval_task() -> Result<()> {
+    let database_url = format!(
+        "sqlite://{}/zen-agent-approval-bg-steal-{}.sqlite3",
+        std::env::temp_dir().to_string_lossy().replace('\\', "/"),
+        uuid::Uuid::new_v4()
+    );
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&database_url)
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    let waiting = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:legacy.echo hello world".to_owned(),
+        )
+        .await?;
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+    let approval_id = waiting
+        .approval_request_id
+        .clone()
+        .expect("pending approval");
+
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    use zen_agent_domain::{
+        BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, SessionId, TaskId,
+    };
+    use zen_agent_ports::BackgroundJobStorePort;
+    store
+        .create_background_job(BackgroundJobRecord {
+            background_job_id: BackgroundJobId(uuid::Uuid::new_v4()),
+            task_id: TaskId(uuid::Uuid::parse_str(&waiting.task_id)?),
+            session_id: SessionId(uuid::Uuid::parse_str(&started.session_id)?),
+            job_type: "memory_evidence.summary".to_owned(),
+            payload_json: r#"{"chunk_ids":["mev:test"],"schema_version":"v0.5.3-m3-job-v1"}"#
+                .to_owned(),
+            due_at: now,
+            lifecycle_state: BackgroundJobLifecycleState::Pending,
+            output_json: None,
+            last_error: None,
+            created_at: now,
+            updated_at: now,
+            started_at: None,
+            finished_at: None,
+        })
+        .await?;
+
+    let ran = service.task().run_due_background_jobs_once(now).await?;
+    assert_eq!(ran.failed_job_count, 0);
+    assert!(ran.executed_job_count >= 1);
+
+    let task = service
+        .task()
+        .get_task(waiting.task_id.clone())
+        .await?
+        .expect("task");
+    assert_eq!(
+        task.lifecycle_state, "WAITING_APPROVAL",
+        "sidecar background jobs must not complete a waiting-approval chat task"
+    );
+    let approval = service
+        .task()
+        .get_approval_request(approval_id.clone())
+        .await?
+        .expect("approval");
+    assert_eq!(approval.approval_state, "PENDING");
+
+    let approved = service
+        .task()
+        .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
+        .await?;
+    assert_ne!(approved.task_lifecycle_state, "WAITING_APPROVAL");
+    assert!(!approved.task_lifecycle_state.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn approval_prompt_persists_pending_request_and_waits_for_response() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()

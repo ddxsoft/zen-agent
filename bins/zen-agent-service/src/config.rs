@@ -7,13 +7,14 @@ use uuid::Uuid;
 use zen_agent_core::{
     load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
     ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig, ChatModelProfileConfig,
-    ChatModelReliabilityProfileConfig, FallbackRouteProfileConfig, LocalProfileLayout,
-    MemoryDepositionProfileConfig, ModelProfileEntry, ProviderCapabilityProfileConfig,
-    SchedulerProfileConfig, SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig,
-    UnsupportedCapabilityReason,
+    ChatModelReliabilityProfileConfig, FallbackRouteProfileConfig, LlmCompactionBreakerProfileConfig,
+    LlmCompactionProfileConfig, LocalProfileLayout, MemoryDepositionProfileConfig,
+    ModelProfileEntry, ProviderCapabilityProfileConfig, SchedulerProfileConfig,
+    SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
-    summarize_channel_delivery_worker_holder, EffectiveToolNamePolicy, MemoryArchivistMode,
+    summarize_channel_delivery_worker_holder, EffectiveToolNamePolicy, LlmCompactionBreakerPolicy,
+    LlmCompactionFallbackPolicy, LlmCompactionMode, LlmCompactionPolicy, MemoryArchivistMode,
     MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
     MemoryDepositionPolicy, ModelReliabilityPolicy, ProviderApiFormat, ToolNamePolicy,
 };
@@ -38,6 +39,8 @@ pub struct ResolvedServiceConfig {
     pub channel_streaming: ResolvedChannelStreamingConfig,
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub max_model_tool_turns: usize,
+    pub llm_compaction_policy: LlmCompactionPolicy,
+    pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
     pub chat_model: ResolvedChatModelConfig,
 }
 
@@ -615,6 +618,16 @@ pub fn resolve_service_config(
             .as_ref()
             .and_then(|config| config.max_model_tool_turns),
     )?;
+    let llm_compaction_policy = resolve_llm_compaction_policy(
+        profile
+            .as_ref()
+            .and_then(|config| config.llm_compaction.as_ref()),
+    )?;
+    let llm_compaction_breaker_policy = resolve_llm_compaction_breaker_policy(
+        profile
+            .as_ref()
+            .and_then(|config| config.llm_compaction_breaker.as_ref()),
+    )?;
 
     Ok(ResolvedServiceConfig {
         bind_address,
@@ -634,6 +647,8 @@ pub fn resolve_service_config(
         channel_streaming,
         memory_deposition_policy,
         max_model_tool_turns,
+        llm_compaction_policy,
+        llm_compaction_breaker_policy,
         chat_model,
     })
 }
@@ -857,6 +872,74 @@ fn validate_scheduler_config(config: &ResolvedSchedulerConfig) -> Result<()> {
         return Err(anyhow!("scheduler retry values are invalid"));
     }
     Ok(())
+}
+
+fn resolve_llm_compaction_policy(
+    profile: Option<&LlmCompactionProfileConfig>,
+) -> Result<LlmCompactionPolicy> {
+    let Some(profile) = profile else {
+        return Ok(LlmCompactionPolicy::default());
+    };
+    let defaults = LlmCompactionPolicy::default();
+    let mode = match profile.mode.as_deref().unwrap_or(defaults.mode.as_str()) {
+        "deterministic" | "Deterministic" => LlmCompactionMode::Deterministic,
+        "llm_assisted" | "LlmAssisted" => LlmCompactionMode::LlmAssisted,
+        "fallback" | "Fallback" => LlmCompactionMode::Fallback,
+        value => {
+            return Err(anyhow!(
+                "unsupported llm_compaction.mode `{value}` (expected deterministic|llm_assisted|fallback)"
+            ))
+        }
+    };
+    let fallback = match profile.fallback.as_deref().unwrap_or(defaults.fallback.as_str()) {
+        "deterministic" | "Deterministic" => LlmCompactionFallbackPolicy::Deterministic,
+        "reject" | "Reject" => LlmCompactionFallbackPolicy::Reject,
+        value => {
+            return Err(anyhow!(
+                "unsupported llm_compaction.fallback `{value}` (expected deterministic|reject)"
+            ))
+        }
+    };
+    let policy = LlmCompactionPolicy {
+        enabled: profile.enabled,
+        mode,
+        max_input_units: profile
+            .max_input_units
+            .unwrap_or(defaults.max_input_units),
+        max_output_units: profile
+            .max_output_units
+            .unwrap_or(defaults.max_output_units),
+        timeout_ms: profile.timeout_ms.unwrap_or(defaults.timeout_ms),
+        min_pressure_state: profile
+            .min_pressure_state
+            .clone()
+            .unwrap_or(defaults.min_pressure_state),
+        fallback,
+    };
+    policy.validate()?;
+    Ok(policy)
+}
+
+fn resolve_llm_compaction_breaker_policy(
+    profile: Option<&LlmCompactionBreakerProfileConfig>,
+) -> Result<LlmCompactionBreakerPolicy> {
+    let Some(profile) = profile else {
+        return Ok(LlmCompactionBreakerPolicy::default());
+    };
+    let defaults = LlmCompactionBreakerPolicy::default();
+    let policy = LlmCompactionBreakerPolicy {
+        failure_threshold: profile
+            .failure_threshold
+            .unwrap_or(defaults.failure_threshold),
+        open_cooldown_seconds: profile
+            .open_cooldown_seconds
+            .unwrap_or(defaults.open_cooldown_seconds),
+        max_attempt_cost_micros: profile
+            .max_attempt_cost_micros
+            .or(defaults.max_attempt_cost_micros),
+    };
+    policy.validate()?;
+    Ok(policy)
 }
 
 fn resolve_memory_deposition_policy(
