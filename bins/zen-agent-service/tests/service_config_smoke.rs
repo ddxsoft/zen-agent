@@ -69,6 +69,55 @@ fn default_profile_dir_uses_workspace_local_profile_path() {
     );
 }
 
+#[tokio::test]
+async fn knowledge_config_builds_runtime_and_operator_dependencies_without_active_check(
+) -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::create_dir_all(layout.profile_dir.join("knowledge"))?;
+    std::fs::create_dir_all(temp.path().join("docs"))?;
+    std::fs::write(temp.path().join("docs").join("README.md"), "# Docs")?;
+    std::fs::write(
+        layout.profile_dir.join("knowledge").join("docs.toml"),
+        r#"
+backend_id = "docs"
+display_name = "Docs"
+adapter_kind = "filesystem"
+root = "docs"
+prompt_retrieval = "automatic"
+"#,
+    )?;
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    let check_store = std::sync::Arc::new(
+        zen_agent_adapters::SqliteRuntimeStateStore::connect(&format!(
+            "sqlite://{}",
+            temp.path()
+                .join("state.sqlite3")
+                .to_string_lossy()
+                .replace('\\', "/")
+        ))
+        .await?,
+    );
+
+    let knowledge =
+        zen_agent_service::config::load_service_knowledge_runtime(&config, check_store)?;
+
+    assert_eq!(
+        knowledge
+            .configured_backend_ids()
+            .iter()
+            .map(|backend_id| backend_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["docs"]
+    );
+    assert!(knowledge.operator_configured());
+    assert_eq!(knowledge.operator_source_count(), 1);
+    Ok(())
+}
+
 #[test]
 fn scheduler_profile_resolves_three_workers_and_safe_defaults() -> anyhow::Result<()> {
     let _guard = env_lock();

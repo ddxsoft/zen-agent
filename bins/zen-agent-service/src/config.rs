@@ -3,7 +3,13 @@ use std::collections::HashSet;
 use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::Arc;
 use uuid::Uuid;
+use zen_agent_app::{
+    KnowledgeCoordinator, KnowledgeHitPolicy, KnowledgeHitPolicyDecision,
+    KnowledgeOperatorCatalogInput, KnowledgeOperatorSourceInput, KnowledgeTrustTier,
+    RuntimeKnowledgeDeps, RuntimeKnowledgeOperatorDeps,
+};
 use zen_agent_core::{
     load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
     ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig, ChatModelProfileConfig,
@@ -13,11 +19,14 @@ use zen_agent_core::{
     SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
-    summarize_channel_delivery_worker_holder, EffectiveToolNamePolicy, LlmCompactionBreakerPolicy,
-    LlmCompactionFallbackPolicy, LlmCompactionMode, LlmCompactionPolicy, MemoryArchivistMode,
-    MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
-    MemoryDepositionPolicy, ModelReliabilityPolicy, ProviderApiFormat, ToolNamePolicy,
+    summarize_channel_delivery_worker_holder, EffectiveToolNamePolicy, KnowledgeAdapterKind,
+    KnowledgeBackendDescriptor, KnowledgeBackendLocation, KnowledgeHit, KnowledgeReasonCode,
+    LlmCompactionBreakerPolicy, LlmCompactionFallbackPolicy, LlmCompactionMode,
+    LlmCompactionPolicy, MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds,
+    MemoryArchivistTrigger, MemoryDepositionPolicy, ModelReliabilityPolicy, ProviderApiFormat,
+    ToolNamePolicy,
 };
+use zen_agent_ports::KnowledgeCheckStorePort;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedServiceConfig {
@@ -42,6 +51,80 @@ pub struct ResolvedServiceConfig {
     pub llm_compaction_policy: LlmCompactionPolicy,
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
     pub chat_model: ResolvedChatModelConfig,
+}
+
+struct ValidatedFilesystemKnowledgeHitPolicy;
+
+impl KnowledgeHitPolicy for ValidatedFilesystemKnowledgeHitPolicy {
+    fn evaluate(
+        &self,
+        descriptor: &KnowledgeBackendDescriptor,
+        _hit: &KnowledgeHit,
+    ) -> KnowledgeHitPolicyDecision {
+        let filesystem = KnowledgeAdapterKind::new("filesystem").expect("valid adapter kind");
+        if descriptor.adapter_kind == filesystem
+            && matches!(
+                descriptor.location,
+                KnowledgeBackendLocation::FilesystemRoot(_)
+            )
+            && !descriptor.access_policy.allow_network
+            && !descriptor.access_policy.allow_local_process
+        {
+            KnowledgeHitPolicyDecision::Allow {
+                trust_tier: KnowledgeTrustTier::Reviewed,
+            }
+        } else {
+            KnowledgeHitPolicyDecision::Block {
+                reason_code: KnowledgeReasonCode::BackendTrustBlocked,
+            }
+        }
+    }
+}
+
+pub fn load_service_knowledge_runtime(
+    config: &ResolvedServiceConfig,
+    check_store: Arc<dyn KnowledgeCheckStorePort>,
+) -> Result<RuntimeKnowledgeDeps> {
+    let report = zen_agent_adapters::load_knowledge_backend_configs(
+        &config.profile_dir,
+        &config.workspace_root,
+    )?;
+    let registry: Arc<dyn zen_agent_ports::KnowledgeBackendRegistryPort> =
+        Arc::new(zen_agent_adapters::StaticKnowledgeBackendRegistry::new(
+            report.registrations,
+            report.validation_errors.clone(),
+        ));
+    let coordinator = Arc::new(KnowledgeCoordinator::new(
+        registry.clone(),
+        Arc::new(ValidatedFilesystemKnowledgeHitPolicy),
+    ));
+    let catalog = KnowledgeOperatorCatalogInput {
+        sources: report
+            .source_evidence
+            .into_iter()
+            .map(|source| KnowledgeOperatorSourceInput {
+                backend_id: source.backend_id,
+                source_scope: source.source_scope,
+                source_label: source.source_label,
+                state: source.state,
+                final_source: source.final_source,
+                shadowed_sources: source.shadowed_sources,
+                enabled: source.enabled,
+                required: source.required,
+                prompt_retrieval: source.prompt_retrieval,
+                reason_code: source.reason_code,
+            })
+            .collect(),
+        validation_errors: report.validation_errors,
+    };
+    RuntimeKnowledgeDeps::new(registry, coordinator, report.allowed_backend_ids)?
+        .with_operator_deps(RuntimeKnowledgeOperatorDeps {
+            checker: report.checker,
+            check_store,
+            catalog: Arc::new(catalog),
+            workspace_id: zen_agent_app::build_bootstrap_workspace(),
+            authorization_root: std::fs::canonicalize(&config.workspace_root)?,
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

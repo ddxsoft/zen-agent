@@ -7,8 +7,8 @@ use zen_agent_domain::{
     KnowledgeRequestScope, KnowledgeStaticValidationError,
 };
 use zen_agent_ports::{
-    KnowledgeBackendRegistryPort, KnowledgeDescriptorLookup, KnowledgeRetrieverLookup,
-    KnowledgeRetrieverPort,
+    KnowledgeBackendCheckPort, KnowledgeBackendRegistryPort, KnowledgeCheckProbe,
+    KnowledgeDescriptorLookup, KnowledgeRetrieverLookup, KnowledgeRetrieverPort,
 };
 
 use super::filesystem::FilesystemKnowledgeRetriever;
@@ -19,12 +19,22 @@ pub struct KnowledgeBackendRegistration {
     pub retriever: Arc<dyn KnowledgeRetrieverPort>,
 }
 
+#[derive(Clone)]
+pub struct KnowledgeBackendCheckRegistration {
+    pub backend_id: KnowledgeBackendId,
+    pub checker: Arc<dyn KnowledgeBackendCheckPort>,
+}
+
 #[derive(Default)]
 pub struct EmptyKnowledgeBackendRegistry;
 
 pub struct StaticKnowledgeBackendRegistry {
     entries: BTreeMap<KnowledgeBackendId, KnowledgeBackendRegistration>,
     validation_errors: Vec<KnowledgeStaticValidationError>,
+}
+
+pub struct StaticKnowledgeBackendChecker {
+    entries: BTreeMap<KnowledgeBackendId, Arc<dyn KnowledgeBackendCheckPort>>,
 }
 
 pub fn filesystem_knowledge_registration(
@@ -93,6 +103,41 @@ impl StaticKnowledgeBackendRegistry {
             entries: BTreeMap::new(),
             validation_errors: Vec::new(),
         }
+    }
+}
+
+impl StaticKnowledgeBackendChecker {
+    pub fn new(registrations: Vec<KnowledgeBackendCheckRegistration>) -> Self {
+        Self {
+            entries: registrations
+                .into_iter()
+                .map(|registration| (registration.backend_id, registration.checker))
+                .collect(),
+        }
+    }
+
+    pub fn empty() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+        }
+    }
+}
+
+#[async_trait]
+impl KnowledgeBackendCheckPort for StaticKnowledgeBackendChecker {
+    async fn check_backend(
+        &self,
+        scope: &KnowledgeRequestScope,
+        backend_id: &KnowledgeBackendId,
+    ) -> Result<KnowledgeCheckProbe> {
+        if !scope.allowed_backend_ids().contains(backend_id) {
+            return Err(anyhow::anyhow!("knowledge backend check unavailable"));
+        }
+        let checker = self
+            .entries
+            .get(backend_id)
+            .ok_or_else(|| anyhow::anyhow!("knowledge backend check unavailable"))?;
+        checker.check_backend(scope, backend_id).await
     }
 }
 

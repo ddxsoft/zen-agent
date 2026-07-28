@@ -1,4 +1,5 @@
 use std::path::{Component, Path, PathBuf};
+use std::time::Instant;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -11,7 +12,10 @@ use zen_agent_domain::{
     KnowledgeReasonCode, KnowledgeReasonMessage, KnowledgeReference, KnowledgeSearchDiagnostics,
     KnowledgeSearchResult, KnowledgeSearchState, KnowledgeSourceId,
 };
-use zen_agent_ports::KnowledgeRetrieverPort;
+use zen_agent_ports::{
+    KnowledgeBackendCheckPort, KnowledgeCheckLatencyBucket, KnowledgeCheckProbe,
+    KnowledgeCheckState, KnowledgeRetrieverPort,
+};
 
 use super::{
     filesystem_rank::rank_filesystem_chunks,
@@ -45,32 +49,8 @@ impl FilesystemKnowledgeRetriever {
         descriptor: KnowledgeBackendDescriptor,
         authorization_root: PathBuf,
     ) -> Result<Self> {
-        let configured_root = match &descriptor.location {
-            KnowledgeBackendLocation::FilesystemRoot(root) => root,
-            KnowledgeBackendLocation::Endpoint(_) => return Err(configuration_error()),
-        };
-        if descriptor.adapter_kind != KnowledgeAdapterKind::new("filesystem").expect("valid kind")
-            || descriptor.source_scope != KnowledgeBackendSourceScope::Workspace
-            || !descriptor.credential_refs.is_empty()
-            || descriptor.trust_policy_id.is_some()
-            || descriptor.access_policy.allow_network
-            || descriptor.access_policy.allow_local_process
-            || descriptor.capabilities != filesystem_knowledge_capabilities()
-        {
-            return Err(configuration_error());
-        }
-
-        let authorization_root =
-            std::fs::canonicalize(authorization_root).map_err(|_| configuration_error())?;
-        let backend_root =
-            std::fs::canonicalize(configured_root).map_err(|_| configuration_error())?;
-        if !authorization_root.is_dir()
-            || !backend_root.is_dir()
-            || !backend_root.starts_with(&authorization_root)
-        {
-            return Err(configuration_error());
-        }
-
+        let (authorization_root, backend_root) =
+            validated_filesystem_roots(&descriptor, authorization_root)?;
         Ok(Self {
             descriptor,
             authorization_root,
@@ -193,6 +173,117 @@ impl FilesystemKnowledgeRetriever {
     }
 }
 
+#[derive(Clone)]
+pub struct FilesystemKnowledgeBackendChecker {
+    descriptor: KnowledgeBackendDescriptor,
+    authorization_root: PathBuf,
+    backend_root: PathBuf,
+}
+
+impl FilesystemKnowledgeBackendChecker {
+    pub fn new(
+        descriptor: KnowledgeBackendDescriptor,
+        authorization_root: PathBuf,
+    ) -> Result<Self> {
+        let (authorization_root, backend_root) =
+            validated_filesystem_roots(&descriptor, authorization_root)?;
+        Ok(Self {
+            descriptor,
+            authorization_root,
+            backend_root,
+        })
+    }
+}
+
+#[async_trait]
+impl KnowledgeBackendCheckPort for FilesystemKnowledgeBackendChecker {
+    async fn check_backend(
+        &self,
+        scope: &zen_agent_domain::KnowledgeRequestScope,
+        backend_id: &zen_agent_domain::KnowledgeBackendId,
+    ) -> Result<KnowledgeCheckProbe> {
+        let started = Instant::now();
+        let request_root =
+            std::fs::canonicalize(scope.authorization_root()).map_err(|_| scope_error())?;
+        if backend_id != &self.descriptor.backend_id
+            || request_root != self.authorization_root
+            || !scope.allowed_backend_ids().contains(backend_id)
+        {
+            return Err(scope_error());
+        }
+        let mut entries = tokio::fs::read_dir(&self.backend_root).await?;
+        let inspected_count = u32::from(entries.next_entry().await?.is_some());
+        Ok(KnowledgeCheckProbe {
+            state: KnowledgeCheckState::Ready,
+            reason_code: KnowledgeReasonCode::BackendCheckReady,
+            inspected_count,
+            readable_count: inspected_count,
+            failure_count: 0,
+            latency_bucket: check_latency_bucket(started.elapsed()),
+        })
+    }
+}
+
+fn validated_filesystem_roots(
+    descriptor: &KnowledgeBackendDescriptor,
+    authorization_root: PathBuf,
+) -> Result<(PathBuf, PathBuf)> {
+    let configured_root = match &descriptor.location {
+        KnowledgeBackendLocation::FilesystemRoot(root) => root,
+        KnowledgeBackendLocation::Endpoint(_) => return Err(configuration_error()),
+    };
+    let maximum = filesystem_knowledge_capabilities();
+    let capabilities = &descriptor.capabilities;
+    let supported_capabilities = capabilities.keyword
+        && !capabilities.vector
+        && !capabilities.hybrid
+        && !capabilities.metadata_filter
+        && capabilities.fetch
+        && capabilities.freshness
+        && capabilities.citations
+        && capabilities.max_query_bytes <= maximum.max_query_bytes
+        && capabilities.max_top_k <= maximum.max_top_k
+        && capabilities.max_result_count <= maximum.max_result_count
+        && capabilities.max_result_bytes <= maximum.max_result_bytes;
+    if descriptor.adapter_kind != KnowledgeAdapterKind::new("filesystem").expect("valid kind")
+        || !matches!(
+            descriptor.source_scope,
+            KnowledgeBackendSourceScope::Profile | KnowledgeBackendSourceScope::Workspace
+        )
+        || !descriptor.credential_refs.is_empty()
+        || descriptor.access_policy.allow_network
+        || descriptor.access_policy.allow_local_process
+        || !supported_capabilities
+    {
+        return Err(configuration_error());
+    }
+
+    let authorization_root =
+        std::fs::canonicalize(authorization_root).map_err(|_| configuration_error())?;
+    let backend_root = std::fs::canonicalize(configured_root).map_err(|_| configuration_error())?;
+    if !authorization_root.is_dir()
+        || !backend_root.is_dir()
+        || !backend_root.starts_with(&authorization_root)
+    {
+        return Err(configuration_error());
+    }
+    Ok((authorization_root, backend_root))
+}
+
+fn check_latency_bucket(elapsed: std::time::Duration) -> KnowledgeCheckLatencyBucket {
+    if elapsed < std::time::Duration::from_millis(10) {
+        KnowledgeCheckLatencyBucket::Under10Ms
+    } else if elapsed < std::time::Duration::from_millis(50) {
+        KnowledgeCheckLatencyBucket::Under50Ms
+    } else if elapsed < std::time::Duration::from_millis(200) {
+        KnowledgeCheckLatencyBucket::Under200Ms
+    } else if elapsed < std::time::Duration::from_secs(1) {
+        KnowledgeCheckLatencyBucket::UnderOneSecond
+    } else {
+        KnowledgeCheckLatencyBucket::AtLeastOneSecond
+    }
+}
+
 fn configuration_error() -> anyhow::Error {
     anyhow!(CONFIGURATION_REJECTED)
 }
@@ -218,7 +309,7 @@ fn timeout_result() -> Result<KnowledgeSearchResult> {
 #[async_trait]
 impl KnowledgeRetrieverPort for FilesystemKnowledgeRetriever {
     async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities> {
-        Ok(filesystem_knowledge_capabilities())
+        Ok(self.descriptor.capabilities.clone())
     }
 
     async fn search(&self, query: KnowledgeQuery) -> Result<KnowledgeSearchResult> {

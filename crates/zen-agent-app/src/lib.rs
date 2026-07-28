@@ -29,7 +29,10 @@ use zen_agent_domain::WorkspaceId;
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use app::runtime::ZenAgentApp;
-pub use app::runtime_builder::{RuntimeBuilder, RuntimeDependencyConfig, RuntimeKnowledgeDeps};
+pub use app::runtime_builder::{
+    KnowledgeOperatorCatalogInput, KnowledgeOperatorSourceInput, RuntimeBuilder,
+    RuntimeDependencyConfig, RuntimeKnowledgeDeps, RuntimeKnowledgeOperatorDeps,
+};
 pub use app::services::memory::{
     build_hybrid_recall_gate_decision as build_hybrid_recall_gate_decision_for_test,
     HybridRecallGateDecision, HybridRecallGateInput, HybridRecallTriageEvidenceInput,

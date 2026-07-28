@@ -615,6 +615,10 @@ impl ControlPlaneGrpc {
     ) -> Result<Self> {
         let initial_status = config.chat_model.provider_status();
         let provider_profiles = SqliteRuntimeStateStore::connect(&config.database_url).await?;
+        let knowledge_deps = crate::config::load_service_knowledge_runtime(
+            config,
+            Arc::new(provider_profiles.clone()),
+        )?;
         seed_default_provider_profile(&provider_profiles, &initial_status).await?;
         seed_default_provider_trust_policy(&provider_profiles).await?;
         let provider_state = SwitchableChatModel::new(
@@ -771,6 +775,7 @@ impl ControlPlaneGrpc {
         let mut app_builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(&config.database_url)
             .with_workspace_root(config.workspace_root.clone())
+            .with_knowledge_deps(knowledge_deps)
             .with_memory_deposition_policy(config.memory_deposition_policy.clone())
             .with_llm_compaction_policy(config.llm_compaction_policy.clone())
             .with_llm_compaction_breaker_policy(config.llm_compaction_breaker_policy.clone())

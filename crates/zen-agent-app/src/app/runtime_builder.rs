@@ -12,9 +12,10 @@ use zen_agent_adapters::{
 };
 use zen_agent_domain::{
     ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextReductionPolicy,
-    KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeHit, KnowledgeReasonCode,
+    KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendSourceScope, KnowledgeHit,
+    KnowledgePromptRetrievalPolicy, KnowledgeReasonCode, KnowledgeStaticValidationError,
     LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryDepositionPolicy, PersonalBudgetLimit,
-    MAX_KNOWLEDGE_ALLOWED_BACKENDS,
+    WorkspaceId, MAX_KNOWLEDGE_ALLOWED_BACKENDS,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -23,9 +24,9 @@ use zen_agent_ports::{
     ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
     ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
     ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
-    HookRegistryPort, KnowledgeBackendRegistryPort, LearningIntentStorePort,
-    McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
-    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    HookRegistryPort, KnowledgeBackendCheckPort, KnowledgeBackendRegistryPort,
+    KnowledgeCheckStorePort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
+    McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort,
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
@@ -51,6 +52,36 @@ pub struct RuntimeKnowledgeDeps {
     pub(crate) registry: Arc<dyn KnowledgeBackendRegistryPort>,
     pub(crate) coordinator: Arc<KnowledgeCoordinator>,
     pub(crate) allowed_backend_ids: Arc<BTreeSet<KnowledgeBackendId>>,
+    pub(crate) operator: Option<RuntimeKnowledgeOperatorDeps>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnowledgeOperatorSourceInput {
+    pub backend_id: Option<KnowledgeBackendId>,
+    pub source_scope: KnowledgeBackendSourceScope,
+    pub source_label: String,
+    pub state: String,
+    pub final_source: bool,
+    pub shadowed_sources: Vec<String>,
+    pub enabled: Option<bool>,
+    pub required: Option<bool>,
+    pub prompt_retrieval: Option<KnowledgePromptRetrievalPolicy>,
+    pub reason_code: KnowledgeReasonCode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct KnowledgeOperatorCatalogInput {
+    pub sources: Vec<KnowledgeOperatorSourceInput>,
+    pub validation_errors: Vec<KnowledgeStaticValidationError>,
+}
+
+#[derive(Clone)]
+pub struct RuntimeKnowledgeOperatorDeps {
+    pub checker: Arc<dyn KnowledgeBackendCheckPort>,
+    pub check_store: Arc<dyn KnowledgeCheckStorePort>,
+    pub catalog: Arc<KnowledgeOperatorCatalogInput>,
+    pub workspace_id: WorkspaceId,
+    pub authorization_root: PathBuf,
 }
 
 struct RejectUnconfiguredKnowledgeHits;
@@ -89,7 +120,35 @@ impl RuntimeKnowledgeDeps {
             registry,
             coordinator,
             allowed_backend_ids: Arc::new(allowed_backend_ids),
+            operator: None,
         })
+    }
+
+    pub fn with_operator_deps(
+        mut self,
+        deps: RuntimeKnowledgeOperatorDeps,
+    ) -> anyhow::Result<Self> {
+        if !deps.authorization_root.is_absolute() {
+            return Err(anyhow::anyhow!(
+                "runtime knowledge operator authorization root must be absolute"
+            ));
+        }
+        self.operator = Some(deps);
+        Ok(self)
+    }
+
+    pub fn configured_backend_ids(&self) -> Vec<KnowledgeBackendId> {
+        self.allowed_backend_ids.iter().cloned().collect()
+    }
+
+    pub fn operator_configured(&self) -> bool {
+        self.operator.is_some()
+    }
+
+    pub fn operator_source_count(&self) -> usize {
+        self.operator
+            .as_ref()
+            .map_or(0, |operator| operator.catalog.sources.len())
     }
 
     pub(crate) fn empty() -> Self {
@@ -103,6 +162,7 @@ impl RuntimeKnowledgeDeps {
             registry,
             coordinator,
             allowed_backend_ids: Arc::new(BTreeSet::new()),
+            operator: None,
         }
     }
 }
