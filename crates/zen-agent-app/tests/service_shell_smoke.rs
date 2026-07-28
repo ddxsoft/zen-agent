@@ -86,6 +86,7 @@ fn service_shell_reports_phase4_tool_baseline() {
             "GetSessionTranscript".to_owned(),
             "WatchSessionEvents".to_owned(),
             "InterruptSession".to_owned(),
+            "CancelTurn".to_owned(),
             "ResumeSession".to_owned(),
             "RespondApproval".to_owned(),
             "ListRememberedApprovals".to_owned(),
@@ -117,9 +118,13 @@ fn service_shell_reports_phase4_tool_baseline() {
             "CancelTaskGraph".to_owned(),
             "ResumeParentFromTaskGraph".to_owned(),
             "WatchTaskEvents".to_owned(),
+            "ListKnowledgeBackends".to_owned(),
+            "InspectKnowledgeBackend".to_owned(),
+            "CheckKnowledgeBackend".to_owned(),
+            "SearchKnowledge".to_owned(),
             "GetSessionDiagnostics".to_owned(),
             "GetTaskDiagnostics".to_owned(),
         ]
     );
-    assert!(!shell.supported_rpcs.iter().any(|rpc| rpc == "CancelTurn"));
+    assert!(shell.supported_rpcs.iter().any(|rpc| rpc == "CancelTurn"));
 }

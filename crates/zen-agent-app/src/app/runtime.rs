@@ -212,6 +212,15 @@ impl ZenAgentApp {
             .await
     }
 
+    pub async fn knowledge_readiness_for_operator(
+        &self,
+        now: time::OffsetDateTime,
+    ) -> Result<crate::KnowledgeReadinessSnapshot, crate::KnowledgeServiceError> {
+        self.architecture()
+            .knowledge_readiness_for_operator(now)
+            .await
+    }
+
     pub fn runtime_options_for_test(&self) -> crate::RuntimeOptionsSnapshot {
         self.architecture().options().snapshot()
     }

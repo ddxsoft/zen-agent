@@ -142,6 +142,22 @@ pub struct KnowledgeCheckSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnowledgeReadinessSnapshot {
+    pub configured_count: u32,
+    pub enabled_count: u32,
+    pub required_count: u32,
+    pub invalid_count: u32,
+    pub automatic_count: u32,
+    pub ready_check_count: u32,
+    pub warning_count: u32,
+    pub blocker_count: u32,
+    pub state: String,
+    pub reason_code: String,
+    pub backends: Vec<KnowledgeBackendOperatorSnapshot>,
+    pub side_effects: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KnowledgeRequiredBlocker {
     pub backend_id: Option<KnowledgeBackendId>,
     pub reason_code: KnowledgeReasonCode,
@@ -397,6 +413,166 @@ impl KnowledgeService {
             ));
         }
         self.search_in_scope(scope, request).await
+    }
+
+    pub(crate) async fn readiness_for_operator(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<KnowledgeReadinessSnapshot, KnowledgeServiceError> {
+        let list = self.list_for_operator().await?;
+        let configured_sources = list
+            .sources
+            .iter()
+            .filter(|source| source.final_source || source.state == "invalid")
+            .collect::<Vec<_>>();
+        let configured_count = if configured_sources.is_empty() {
+            bounded_u32(list.backends.len())
+        } else {
+            bounded_u32(configured_sources.len())
+        };
+        let enabled_count = bounded_u32(
+            list.backends
+                .iter()
+                .filter(|backend| backend.descriptor.policy.enabled)
+                .count()
+                + configured_sources
+                    .iter()
+                    .filter(|source| source.state == "invalid" && source.enabled == Some(true))
+                    .count(),
+        );
+        let required_count = bounded_u32(
+            list.backends
+                .iter()
+                .filter(|backend| backend.descriptor.policy.required)
+                .count()
+                + configured_sources
+                    .iter()
+                    .filter(|source| source.state == "invalid" && source.required == Some(true))
+                    .count(),
+        );
+        let automatic_count = bounded_u32(
+            list.backends
+                .iter()
+                .filter(|backend| {
+                    backend.descriptor.policy.prompt_retrieval
+                        == KnowledgePromptRetrievalPolicy::Automatic
+                })
+                .count()
+                + configured_sources
+                    .iter()
+                    .filter(|source| {
+                        source.state == "invalid"
+                            && source.prompt_retrieval
+                                == Some(KnowledgePromptRetrievalPolicy::Automatic)
+                    })
+                    .count(),
+        );
+        let invalid_sources = configured_sources
+            .iter()
+            .filter(|source| source.state == "invalid")
+            .collect::<Vec<_>>();
+        let invalid_count = bounded_u32(invalid_sources.len());
+        let invalid_blockers = invalid_sources
+            .iter()
+            .filter(|source| {
+                source.enabled == Some(true)
+                    && source.required == Some(true)
+                    && source.prompt_retrieval == Some(KnowledgePromptRetrievalPolicy::Automatic)
+            })
+            .count();
+        let mut blocker_count = invalid_blockers;
+        let mut warning_count = invalid_sources.len().saturating_sub(invalid_blockers);
+        let mut ready_check_count = 0usize;
+        let mut stale = false;
+        let mut blocked_if_selected = invalid_sources.iter().any(|source| {
+            source.required == Some(true)
+                && (source.enabled != Some(true)
+                    || source.prompt_retrieval != Some(KnowledgePromptRetrievalPolicy::Automatic))
+        });
+        for backend in &list.backends {
+            let required_automatic = backend.descriptor.policy.enabled
+                && backend.descriptor.policy.required
+                && backend.descriptor.policy.prompt_retrieval
+                    == KnowledgePromptRetrievalPolicy::Automatic;
+            if !backend.descriptor.policy.enabled && backend.descriptor.policy.required {
+                warning_count = warning_count.saturating_add(1);
+                blocked_if_selected = true;
+            }
+            let Some(check) = &backend.latest_check else {
+                continue;
+            };
+            if now - check.checked_at > time::Duration::hours(24) {
+                warning_count = warning_count.saturating_add(1);
+                stale = true;
+                continue;
+            }
+            match check.state {
+                zen_agent_ports::KnowledgeCheckState::Ready => {
+                    ready_check_count = ready_check_count.saturating_add(1);
+                }
+                zen_agent_ports::KnowledgeCheckState::Degraded
+                | zen_agent_ports::KnowledgeCheckState::Blocked
+                    if required_automatic =>
+                {
+                    blocker_count = blocker_count.saturating_add(1);
+                }
+                zen_agent_ports::KnowledgeCheckState::Degraded
+                | zen_agent_ports::KnowledgeCheckState::Blocked => {
+                    warning_count = warning_count.saturating_add(1);
+                }
+            }
+        }
+        let (state, reason_code) = if configured_count == 0 {
+            (
+                "ready",
+                KnowledgeReasonCode::BackendNoneConfigured
+                    .as_str()
+                    .to_owned(),
+            )
+        } else if blocker_count > 0 {
+            (
+                "blocked",
+                if invalid_blockers > 0 {
+                    KnowledgeReasonCode::BackendInvalidConfig.as_str()
+                } else {
+                    KnowledgeReasonCode::BackendFailed.as_str()
+                }
+                .to_owned(),
+            )
+        } else if warning_count > 0 {
+            (
+                "warning",
+                if stale {
+                    "knowledge.backend.check_stale"
+                } else if blocked_if_selected {
+                    "knowledge.backend.blocked_if_selected"
+                } else if invalid_count > 0 {
+                    KnowledgeReasonCode::BackendInvalidConfig.as_str()
+                } else {
+                    KnowledgeReasonCode::SearchDegraded.as_str()
+                }
+                .to_owned(),
+            )
+        } else {
+            (
+                "ready",
+                KnowledgeReasonCode::BackendCheckReady.as_str().to_owned(),
+            )
+        };
+        Ok(KnowledgeReadinessSnapshot {
+            configured_count,
+            enabled_count,
+            required_count,
+            invalid_count,
+            automatic_count,
+            ready_check_count: bounded_u32(ready_check_count),
+            warning_count: bounded_u32(warning_count),
+            blocker_count: bounded_u32(blocker_count),
+            state: state.to_owned(),
+            reason_code,
+            backends: list.backends,
+            side_effects: "none".to_owned(),
+        })
     }
 
     async fn search_in_scope(

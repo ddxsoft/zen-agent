@@ -767,6 +767,7 @@ impl RuntimeServices {
             skill_reader: readiness_skill_reader.clone(),
             learning_reader: learning.clone(),
             prompt_context_reader: turn.clone(),
+            knowledge: knowledge.clone(),
             options: options.clone(),
             workspace_root: workspace_root.clone(),
             session_tool_budget_limit: session_tool_budget_limit.clone(),
@@ -960,6 +961,13 @@ impl RuntimeArchitecture {
         request: crate::KnowledgeOperatorSearchRequest,
     ) -> Result<crate::KnowledgeSearchResponse, crate::KnowledgeServiceError> {
         self.services.knowledge.search_for_operator(request).await
+    }
+
+    pub(crate) async fn knowledge_readiness_for_operator(
+        &self,
+        now: time::OffsetDateTime,
+    ) -> Result<crate::KnowledgeReadinessSnapshot, crate::KnowledgeServiceError> {
+        self.services.knowledge.readiness_for_operator(now).await
     }
 
     pub(crate) fn task_store(&self) -> &dyn TaskStorePort {

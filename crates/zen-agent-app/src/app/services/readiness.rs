@@ -11,7 +11,7 @@ use crate::app::{
         ReadinessProviderReader, ReadinessSessionReader, ReadinessSkillReader, ReadinessToolReader,
     },
 };
-use crate::readiness::snapshot::{ReadinessRequest, ReadinessSnapshot};
+use crate::readiness::snapshot::{ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot};
 use crate::readiness::workflow::{
     build_basic_readiness_snapshot, build_credential_readiness_check,
     build_hook_lifecycle_readiness_check, build_mcp_credential_readiness_check,
@@ -31,6 +31,7 @@ pub(crate) struct ReadinessServiceDeps {
     pub skill_reader: Arc<dyn ReadinessSkillReader>,
     pub learning_reader: Arc<dyn ReadinessLearningReader>,
     pub prompt_context_reader: Arc<dyn ReadinessPromptContextReader>,
+    pub knowledge: Arc<super::knowledge::KnowledgeService>,
     pub options: RuntimeOptions,
     pub workspace_root: PathBuf,
     pub session_tool_budget_limit: PersonalBudgetLimit,
@@ -59,11 +60,12 @@ impl ReadinessService {
             &self.deps.skill_reader,
             &self.deps.learning_reader,
             &self.deps.prompt_context_reader,
+            &self.deps.knowledge,
             &self.deps.options,
             &self.deps.workspace_root,
             &self.deps.session_tool_budget_limit,
         );
-        7
+        8
     }
 
     pub(crate) async fn get_readiness(
@@ -167,6 +169,13 @@ impl ReadinessService {
                 )
                 .await?,
         );
+        checks.push(build_knowledge_readiness_check(
+            self.deps
+                .knowledge
+                .readiness_for_operator(time::OffsetDateTime::now_utc())
+                .await
+                .map_err(anyhow::Error::new)?,
+        )?);
         let memory_deposition_policy = &self.deps.options.memory_deposition_policy;
         checks.push(build_memory_deposition_readiness_check(
             MemoryDepositionReadinessInput {
@@ -304,4 +313,96 @@ impl ReadinessService {
             reason_codes: snapshot.blocked_reasons,
         })
     }
+}
+
+fn build_knowledge_readiness_check(
+    snapshot: super::knowledge::KnowledgeReadinessSnapshot,
+) -> anyhow::Result<ReadinessCheckSnapshot> {
+    let backends = snapshot
+        .backends
+        .iter()
+        .map(|backend| {
+            let check = backend.latest_check.as_ref().map(|check| {
+                serde_json::json!({
+                    "state": match check.state {
+                        zen_agent_ports::KnowledgeCheckState::Ready => "ready",
+                        zen_agent_ports::KnowledgeCheckState::Degraded => "degraded",
+                        zen_agent_ports::KnowledgeCheckState::Blocked => "blocked",
+                    },
+                    "reason_code": check.reason_code.as_str(),
+                    "inspected_count": check.inspected_count,
+                    "readable_count": check.readable_count,
+                    "failure_count": check.failure_count,
+                    "latency_bucket": match check.latency_bucket {
+                        zen_agent_ports::KnowledgeCheckLatencyBucket::Under10Ms => "under_10_ms",
+                        zen_agent_ports::KnowledgeCheckLatencyBucket::Under50Ms => "under_50_ms",
+                        zen_agent_ports::KnowledgeCheckLatencyBucket::Under200Ms => "under_200_ms",
+                        zen_agent_ports::KnowledgeCheckLatencyBucket::UnderOneSecond => "under_one_second",
+                        zen_agent_ports::KnowledgeCheckLatencyBucket::AtLeastOneSecond => "at_least_one_second",
+                    },
+                    "checked_at": check.checked_at.format(
+                        &time::format_description::well_known::Rfc3339
+                    ).ok(),
+                })
+            });
+            serde_json::json!({
+                "backend_id": backend.backend_id.as_str(),
+                "display_name": backend.descriptor.display_name,
+                "adapter_kind": backend.descriptor.adapter_kind,
+                "enabled": backend.descriptor.policy.enabled,
+                "required": backend.descriptor.policy.required,
+                "prompt_retrieval": match backend.descriptor.policy.prompt_retrieval {
+                    zen_agent_domain::KnowledgePromptRetrievalPolicy::Disabled => "disabled",
+                    zen_agent_domain::KnowledgePromptRetrievalPolicy::Automatic => "automatic",
+                },
+                "source_scope": match backend.descriptor.source_scope {
+                    zen_agent_domain::KnowledgeBackendSourceScope::Profile => "profile",
+                    zen_agent_domain::KnowledgeBackendSourceScope::Workspace => "workspace",
+                },
+                "location_label": backend.descriptor.location_label,
+                "capabilities": {
+                    "keyword": backend.descriptor.capabilities.keyword,
+                    "vector": backend.descriptor.capabilities.vector,
+                    "hybrid": backend.descriptor.capabilities.hybrid,
+                    "metadata_filter": backend.descriptor.capabilities.metadata_filter,
+                    "fetch": backend.descriptor.capabilities.fetch,
+                    "freshness": backend.descriptor.capabilities.freshness,
+                    "citations": backend.descriptor.capabilities.citations,
+                    "max_query_bytes": backend.descriptor.capabilities.max_query_bytes,
+                    "max_top_k": backend.descriptor.capabilities.max_top_k,
+                    "max_result_count": backend.descriptor.capabilities.max_result_count,
+                    "max_result_bytes": backend.descriptor.capabilities.max_result_bytes,
+                },
+                "latest_check": check,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(ReadinessCheckSnapshot {
+        check_id: "knowledge.backends".to_owned(),
+        category: "knowledge".to_owned(),
+        state: snapshot.state.clone(),
+        reason_code: snapshot.reason_code.clone(),
+        message: "knowledge backend readiness derived from static configuration and cached checks"
+            .to_owned(),
+        evidence_json: serde_json::json!({
+            "configured_count": snapshot.configured_count,
+            "enabled_count": snapshot.enabled_count,
+            "required_count": snapshot.required_count,
+            "invalid_count": snapshot.invalid_count,
+            "automatic_count": snapshot.automatic_count,
+            "ready_check_count": snapshot.ready_check_count,
+            "warning_count": snapshot.warning_count,
+            "blocker_count": snapshot.blocker_count,
+            "state": snapshot.state,
+            "reason_code": snapshot.reason_code,
+            "backends": backends,
+            "side_effects": snapshot.side_effects,
+        })
+        .to_string(),
+        next_action: match snapshot.state.as_str() {
+            "blocked" => Some("Fix required automatic Knowledge backend configuration.".to_owned()),
+            "warning" => Some("Inspect Knowledge backend readiness evidence.".to_owned()),
+            _ => None,
+        },
+    })
 }
