@@ -426,8 +426,9 @@ use zen_agent_proto::control::{
     CreateSkillPackageRequest, DryRunSkillPackageReply, DryRunSkillPackageRequest,
     ExplainSkillCatalogReply, ExplainSkillCatalogRequest, GetSkillEffectivenessFeedbackReply,
     GetSkillEffectivenessFeedbackRequest, ListSkillCatalogReply, ListSkillCatalogRequest,
-    PreviewSkillDailyPlanReply, PreviewSkillDailyPlanRequest, RecommendSkillsReply,
-    RecommendSkillsRequest, RecordExplicitSkillFeedbackReply, RecordExplicitSkillFeedbackRequest,
+    PreviewSkillDailyPlanReply, PreviewSkillDailyPlanRequest, PreviewSkillForSessionReply,
+    PreviewSkillForSessionRequest, RecommendSkillsReply, RecommendSkillsRequest,
+    RecordExplicitSkillFeedbackReply, RecordExplicitSkillFeedbackRequest,
     SkillCatalogDiagnosticsSummary, SkillCatalogEffectivenessSummary, SkillCatalogEntry,
     SkillCatalogEntryIdentity, SkillCatalogLifecycleSummary, SkillCatalogProjectionSnapshot,
     SkillCatalogReadinessSummary, SkillCatalogScopeMetadata, SkillDailyActionItem,
@@ -489,6 +490,15 @@ impl ExtensionControl for RecordingExtensionControl {
             .expect("recommend request lock")
             .push(request.into_inner());
         Ok(tonic::Response::new(self.recommend_reply.clone()))
+    }
+
+    async fn preview_skill_for_session(
+        &self,
+        _request: tonic::Request<PreviewSkillForSessionRequest>,
+    ) -> Result<tonic::Response<PreviewSkillForSessionReply>, tonic::Status> {
+        Ok(tonic::Response::new(PreviewSkillForSessionReply {
+            snapshot: None,
+        }))
     }
 
     async fn preview_skill_daily_plan(

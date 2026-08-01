@@ -2746,6 +2746,134 @@ pub struct SkillRecommendationSnapshot {
     pub omitted_unknown_active_skill_count: u32,
 }
 
+skill_catalog_wire_enum!(SkillPreviewPostureSnapshot {
+    Ready => "ready",
+    Warn => "warn",
+    SetupRequired => "setup_required",
+    Blocked => "blocked",
+    BudgetBlocked => "budget_blocked",
+    Degraded => "degraded",
+});
+skill_catalog_wire_enum!(SkillPreviewNextActionSnapshot {
+    Confirm => "confirm",
+    CompleteSetup => "complete_setup",
+    Inspect => "inspect",
+    Retry => "retry",
+    None => "none",
+});
+skill_catalog_wire_enum!(SkillPreviewProposalStatusSnapshot {
+    Pending => "pending",
+    Accepted => "accepted",
+    Rejected => "rejected",
+    Expired => "expired",
+    Stale => "stale",
+    Superseded => "superseded",
+});
+skill_catalog_wire_enum!(SkillPreviewLinkedFileKindSnapshot {
+    Reference => "reference",
+    Template => "template",
+    Script => "script",
+    Asset => "asset",
+    Other => "other",
+});
+skill_catalog_wire_enum!(SkillPreviewBudgetPostureSnapshot {
+    Fits => "fits",
+    NearLimit => "near_limit",
+    Blocked => "blocked",
+});
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillPreviewContentIdentitySnapshot {
+    pub stable_skill_name: String,
+    pub source_kind: String,
+    pub source_root_identity: String,
+    pub package_version: Option<String>,
+    pub lifecycle_version_id: Option<String>,
+    pub content_hash: String,
+    pub catalog_scope_fingerprint: String,
+    pub attachment_decision_digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillPreviewMetadataSnapshot {
+    pub display_name: String,
+    pub description: String,
+    pub category: String,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillPreviewDiagnosticsSnapshot {
+    pub scan_verdict: String,
+    pub reason_codes: Vec<String>,
+    pub issue_count: u32,
+    pub missing_requirement_names: Vec<String>,
+    pub required_tools: Vec<String>,
+    pub required_toolsets: Vec<String>,
+    pub required_runtimes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillPreviewLinkedFileSnapshot {
+    pub kind: SkillPreviewLinkedFileKindSnapshot,
+    pub relative_path: String,
+    pub size_bytes: u64,
+    pub content_digest: String,
+    pub scan_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillPreviewBudgetSnapshot {
+    pub estimated_context_bytes: u32,
+    pub estimated_context_tokens: u32,
+    pub context_limit_tokens: Option<u32>,
+    pub posture: SkillPreviewBudgetPostureSnapshot,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillPreviewExecutableSummarySnapshot {
+    pub declaration_count: u32,
+    pub state: String,
+    pub enabled: bool,
+    pub approval_required_count: u32,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub reason_codes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillPreviewProposalSummarySnapshot {
+    pub proposal_id: String,
+    pub status: SkillPreviewProposalStatusSnapshot,
+    pub created_at: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillPreviewOmittedCountsSnapshot {
+    pub diagnostics: u32,
+    pub requirements: u32,
+    pub linked_files: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillPreviewSnapshot {
+    pub contract_kind: String,
+    pub content_identity: SkillPreviewContentIdentitySnapshot,
+    pub metadata: SkillPreviewMetadataSnapshot,
+    pub catalog_generated_at: String,
+    pub posture: SkillPreviewPostureSnapshot,
+    pub match_reason_codes: Vec<String>,
+    pub diagnostics: SkillPreviewDiagnosticsSnapshot,
+    pub linked_files: Vec<SkillPreviewLinkedFileSnapshot>,
+    pub budget: SkillPreviewBudgetSnapshot,
+    pub executable: SkillPreviewExecutableSummarySnapshot,
+    pub proposal: Option<SkillPreviewProposalSummarySnapshot>,
+    pub reason_codes: Vec<String>,
+    pub next_action: SkillPreviewNextActionSnapshot,
+    pub omitted_counts: SkillPreviewOmittedCountsSnapshot,
+    pub human_summary: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillDailyActionItemSnapshot {
     pub stable_name: String,

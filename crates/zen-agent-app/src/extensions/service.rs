@@ -118,6 +118,10 @@ pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
         &self,
         request: RecommendSkillsRequest,
     ) -> Result<SkillRecommendationSnapshot>;
+    async fn preview_skill_for_session(
+        &self,
+        request: crate::PreviewSkillForSessionRequest,
+    ) -> std::result::Result<crate::SkillPreviewSnapshot, crate::SkillPreviewServiceError>;
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>>;
     async fn open_remote_registry_install_review(
         &self,
@@ -418,6 +422,12 @@ impl<'a> ExtensionsAppService<'a> {
         request: RecommendSkillsRequest,
     ) -> Result<SkillRecommendationSnapshot> {
         self.runtime.recommend_skills(request).await
+    }
+    pub async fn preview_skill_for_session(
+        &self,
+        request: crate::PreviewSkillForSessionRequest,
+    ) -> std::result::Result<crate::SkillPreviewSnapshot, crate::SkillPreviewServiceError> {
+        self.runtime.preview_skill_for_session(request).await
     }
 
     pub async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {

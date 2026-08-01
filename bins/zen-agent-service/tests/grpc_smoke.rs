@@ -1565,6 +1565,101 @@ async fn grpc_skill_recommendation_maps_snapshot_and_validation_status() -> Resu
 }
 
 #[tokio::test]
+async fn grpc_skill_preview_maps_structured_snapshot_without_instruction_body() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let package_dir = layout.profile_dir.join("skills").join("pdf-preview");
+    std::fs::create_dir_all(&package_dir)?;
+    let sentinel = "PREVIEW_MUST_NOT_DISCLOSE_THIS_INSTRUCTION";
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        format!(
+            "---\nname: skill.pdf-preview\ndescription: Read PDF documents.\nversion: 1.0.0\ncategory: documents\ntags:\n  - pdf\n---\n{sentinel}\n"
+        ),
+    )?;
+
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut sessions = SessionControlClient::connect(endpoint.clone()).await?;
+    let session = sessions
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
+        .await?
+        .into_inner();
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .preview_skill_for_session(zen_agent_proto::control::PreviewSkillForSessionRequest {
+            session_id: session.session_id,
+            skill_name: "skill.pdf-preview".to_owned(),
+            intent_summary: Some("read a PDF".to_owned()),
+        })
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("skill preview snapshot");
+
+    assert_eq!(
+        reply
+            .content_identity
+            .as_ref()
+            .expect("content identity")
+            .stable_skill_name,
+        "skill.pdf-preview"
+    );
+    assert_eq!(
+        reply.metadata.as_ref().expect("metadata").category,
+        "documents"
+    );
+    assert!(reply.diagnostics.is_some());
+    assert!(reply.budget.is_some());
+    assert!(reply.executable.is_some());
+    assert!(reply.omitted_counts.is_some());
+    assert!(!format!("{reply:?}").contains(sentinel));
+
+    let invalid = extensions
+        .preview_skill_for_session(zen_agent_proto::control::PreviewSkillForSessionRequest {
+            session_id: "not-a-uuid".to_owned(),
+            skill_name: "skill.pdf-preview".to_owned(),
+            intent_summary: None,
+        })
+        .await
+        .expect_err("invalid session id must fail");
+    assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
+    assert!(!invalid.message().contains("not-a-uuid"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[test]
+fn grpc_skill_preview_is_mapping_only() {
+    let source = include_str!("../src/grpc.rs");
+    let method = source
+        .split("async fn preview_skill_for_session")
+        .nth(1)
+        .expect("preview_skill_for_session method")
+        .split("async fn preview_skill_daily_plan")
+        .next()
+        .expect("preview_skill_for_session method body");
+    assert_eq!(method.matches(".preview_skill_for_session(").count(), 1);
+    assert!(method.contains("zen_agent_app::PreviewSkillForSessionRequest"));
+    for forbidden in [
+        "SKILL.md",
+        "std::fs",
+        "ToolExecutor",
+        "McpClient",
+        "activate",
+    ] {
+        assert!(
+            !method.contains(forbidden),
+            "gRPC skill preview method contains transport-forbidden logic: {forbidden}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn grpc_skill_daily_plan_preserves_focus_snapshot_and_unknown_codes() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;

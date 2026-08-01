@@ -2583,6 +2583,109 @@ pub(crate) fn map_skill_recommendation_snapshot(
     })
 }
 
+fn missing_skill_preview_field(field: &str) -> ClientError {
+    ClientError::RpcFailed {
+        code: "MISSING_FIELD".to_owned(),
+        message: format!("{field} missing from skill preview response"),
+    }
+}
+
+pub(crate) fn map_skill_preview_snapshot(
+    snapshot: zen_agent_proto::control::SkillPreviewSnapshot,
+) -> Result<SkillPreviewSnapshot, ClientError> {
+    let identity = snapshot
+        .content_identity
+        .ok_or_else(|| missing_skill_preview_field("content_identity"))?;
+    let metadata = snapshot
+        .metadata
+        .ok_or_else(|| missing_skill_preview_field("metadata"))?;
+    let diagnostics = snapshot
+        .diagnostics
+        .ok_or_else(|| missing_skill_preview_field("diagnostics"))?;
+    let budget = snapshot
+        .budget
+        .ok_or_else(|| missing_skill_preview_field("budget"))?;
+    let executable = snapshot
+        .executable
+        .ok_or_else(|| missing_skill_preview_field("executable"))?;
+    let omitted = snapshot
+        .omitted_counts
+        .ok_or_else(|| missing_skill_preview_field("omitted_counts"))?;
+
+    Ok(SkillPreviewSnapshot {
+        contract_kind: snapshot.contract_kind,
+        content_identity: SkillPreviewContentIdentitySnapshot {
+            stable_skill_name: identity.stable_skill_name,
+            source_kind: identity.source_kind,
+            source_root_identity: identity.source_root_identity,
+            package_version: identity.package_version,
+            lifecycle_version_id: identity.lifecycle_version_id,
+            content_hash: identity.content_hash,
+            catalog_scope_fingerprint: identity.catalog_scope_fingerprint,
+            attachment_decision_digest: identity.attachment_decision_digest,
+        },
+        metadata: SkillPreviewMetadataSnapshot {
+            display_name: metadata.display_name,
+            description: metadata.description,
+            category: metadata.category,
+            tags: metadata.tags,
+        },
+        catalog_generated_at: snapshot.catalog_generated_at,
+        posture: SkillPreviewPostureSnapshot::from_wire(snapshot.posture),
+        match_reason_codes: snapshot.match_reason_codes,
+        diagnostics: SkillPreviewDiagnosticsSnapshot {
+            scan_verdict: diagnostics.scan_verdict,
+            reason_codes: diagnostics.reason_codes,
+            issue_count: diagnostics.issue_count,
+            missing_requirement_names: diagnostics.missing_requirement_names,
+            required_tools: diagnostics.required_tools,
+            required_toolsets: diagnostics.required_toolsets,
+            required_runtimes: diagnostics.required_runtimes,
+        },
+        linked_files: snapshot
+            .linked_files
+            .into_iter()
+            .map(|file| SkillPreviewLinkedFileSnapshot {
+                kind: SkillPreviewLinkedFileKindSnapshot::from_wire(file.kind),
+                relative_path: file.relative_path,
+                size_bytes: file.size_bytes,
+                content_digest: file.content_digest,
+                scan_state: file.scan_state,
+            })
+            .collect(),
+        budget: SkillPreviewBudgetSnapshot {
+            estimated_context_bytes: budget.estimated_context_bytes,
+            estimated_context_tokens: budget.estimated_context_tokens,
+            context_limit_tokens: budget.context_limit_tokens,
+            posture: SkillPreviewBudgetPostureSnapshot::from_wire(budget.posture),
+        },
+        executable: SkillPreviewExecutableSummarySnapshot {
+            declaration_count: executable.declaration_count,
+            state: executable.state,
+            enabled: executable.enabled,
+            approval_required_count: executable.approval_required_count,
+            required_sandbox_capabilities: executable.required_sandbox_capabilities,
+            reason_codes: executable.reason_codes,
+        },
+        proposal: snapshot
+            .proposal
+            .map(|proposal| SkillPreviewProposalSummarySnapshot {
+                proposal_id: proposal.proposal_id,
+                status: SkillPreviewProposalStatusSnapshot::from_wire(proposal.status),
+                created_at: proposal.created_at,
+                expires_at: proposal.expires_at,
+            }),
+        reason_codes: snapshot.reason_codes,
+        next_action: SkillPreviewNextActionSnapshot::from_wire(snapshot.next_action),
+        omitted_counts: SkillPreviewOmittedCountsSnapshot {
+            diagnostics: omitted.diagnostics,
+            requirements: omitted.requirements,
+            linked_files: omitted.linked_files,
+        },
+        human_summary: snapshot.human_summary,
+    })
+}
+
 fn map_skill_recommendation_entry(
     entry: zen_agent_proto::control::SkillRecommendationEntry,
 ) -> Result<SkillRecommendationEntrySnapshot, ClientError> {
@@ -2848,6 +2951,106 @@ fn map_skill_catalog_lifecycle(
 }
 #[cfg(test)]
 mod tests {
+    fn skill_preview_snapshot_fixture() -> zen_agent_proto::control::SkillPreviewSnapshot {
+        zen_agent_proto::control::SkillPreviewSnapshot {
+            contract_kind: "skill.preview.v1".to_owned(),
+            content_identity: Some(zen_agent_proto::control::SkillPreviewContentIdentity {
+                stable_skill_name: "skill.pdf".to_owned(),
+                source_kind: "workspace".to_owned(),
+                source_root_identity: "workspace".to_owned(),
+                package_version: Some("1.0.0".to_owned()),
+                lifecycle_version_id: None,
+                content_hash: "sha256:content".to_owned(),
+                catalog_scope_fingerprint: "sha256:scope".to_owned(),
+                attachment_decision_digest: "sha256:decision".to_owned(),
+            }),
+            metadata: Some(zen_agent_proto::control::SkillPreviewMetadata {
+                display_name: "PDF".to_owned(),
+                description: "Read PDF documents".to_owned(),
+                category: "documents".to_owned(),
+                tags: vec!["pdf".to_owned(), "reader".to_owned()],
+            }),
+            catalog_generated_at: "2026-08-01T00:00:00Z".to_owned(),
+            posture: "future_posture".to_owned(),
+            match_reason_codes: vec!["first".to_owned(), "second".to_owned()],
+            diagnostics: Some(zen_agent_proto::control::SkillPreviewDiagnostics {
+                scan_verdict: "allow".to_owned(),
+                reason_codes: vec![],
+                issue_count: 0,
+                missing_requirement_names: vec![],
+                required_tools: vec!["read".to_owned()],
+                required_toolsets: vec![],
+                required_runtimes: vec![],
+            }),
+            linked_files: vec![zen_agent_proto::control::SkillPreviewLinkedFile {
+                kind: "future_kind".to_owned(),
+                relative_path: "references/guide.md".to_owned(),
+                size_bytes: 42,
+                content_digest: "sha256:file".to_owned(),
+                scan_state: "allow".to_owned(),
+            }],
+            budget: Some(zen_agent_proto::control::SkillPreviewBudget {
+                estimated_context_bytes: 100,
+                estimated_context_tokens: 25,
+                context_limit_tokens: Some(4096),
+                posture: "fits".to_owned(),
+            }),
+            executable: Some(zen_agent_proto::control::SkillPreviewExecutableSummary {
+                declaration_count: 0,
+                state: "none".to_owned(),
+                enabled: false,
+                approval_required_count: 0,
+                required_sandbox_capabilities: vec![],
+                reason_codes: vec![],
+            }),
+            proposal: Some(zen_agent_proto::control::SkillPreviewProposalSummary {
+                proposal_id: "proposal".to_owned(),
+                status: "future_status".to_owned(),
+                created_at: "2026-08-01T00:00:00Z".to_owned(),
+                expires_at: "2026-08-01T00:05:00Z".to_owned(),
+            }),
+            reason_codes: vec!["skill.preview.ready".to_owned()],
+            next_action: "future_action".to_owned(),
+            omitted_counts: Some(zen_agent_proto::control::SkillPreviewOmittedCounts {
+                diagnostics: 0,
+                requirements: 0,
+                linked_files: 0,
+            }),
+            human_summary: "Preview is available.".to_owned(),
+        }
+    }
+
+    #[test]
+    fn skill_preview_client_mapping_preserves_unknown_values_and_order() {
+        let mapped = map_skill_preview_snapshot(skill_preview_snapshot_fixture()).unwrap();
+        assert_eq!(mapped.metadata.tags, ["pdf", "reader"]);
+        assert_eq!(mapped.match_reason_codes, ["first", "second"]);
+        assert_eq!(
+            mapped.posture,
+            SkillPreviewPostureSnapshot::Unknown("future_posture".to_owned())
+        );
+        assert_eq!(
+            mapped.linked_files[0].kind,
+            SkillPreviewLinkedFileKindSnapshot::Unknown("future_kind".to_owned())
+        );
+        assert_eq!(
+            mapped.proposal.unwrap().status,
+            SkillPreviewProposalStatusSnapshot::Unknown("future_status".to_owned())
+        );
+        assert_eq!(
+            mapped.next_action,
+            SkillPreviewNextActionSnapshot::Unknown("future_action".to_owned())
+        );
+    }
+
+    #[test]
+    fn skill_preview_client_mapping_rejects_missing_required_sections() {
+        let mut snapshot = skill_preview_snapshot_fixture();
+        snapshot.budget = None;
+        let error = map_skill_preview_snapshot(snapshot).unwrap_err();
+        assert!(matches!(error, ClientError::RpcFailed { code, .. } if code == "MISSING_FIELD"));
+    }
+
     fn skill_catalog_entry_fixture() -> zen_agent_proto::control::SkillCatalogEntry {
         zen_agent_proto::control::SkillCatalogEntry {
             identity: Some(zen_agent_proto::control::SkillCatalogEntryIdentity {

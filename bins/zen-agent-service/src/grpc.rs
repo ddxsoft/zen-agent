@@ -1631,6 +1631,28 @@ impl ExtensionControl for ControlPlaneGrpc {
             },
         ))
     }
+    async fn preview_skill_for_session(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::PreviewSkillForSessionRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::PreviewSkillForSessionReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .preview_skill_for_session(zen_agent_app::PreviewSkillForSessionRequest {
+                session_id: request.session_id,
+                skill_name: request.skill_name,
+                intent_summary: request.intent_summary,
+            })
+            .await
+            .map_err(map_skill_preview_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::PreviewSkillForSessionReply {
+                snapshot: Some(map_skill_preview_snapshot(&snapshot)?),
+            },
+        ))
+    }
     async fn preview_skill_daily_plan(
         &self,
         request: tonic::Request<zen_agent_proto::control::PreviewSkillDailyPlanRequest>,
@@ -8090,6 +8112,102 @@ fn map_skill_recommendation_snapshot(
     })
 }
 
+fn map_skill_preview_snapshot(
+    snapshot: &zen_agent_app::SkillPreviewSnapshot,
+) -> Result<zen_agent_proto::control::SkillPreviewSnapshot, tonic::Status> {
+    let identity = snapshot.content_identity();
+    let metadata = snapshot.metadata();
+    let diagnostics = snapshot.diagnostics();
+    let budget = snapshot.budget();
+    let executable = snapshot.executable();
+    let omitted = snapshot.omitted_counts();
+    let format_time = |value: time::OffsetDateTime| {
+        value
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|_| tonic::Status::internal("skill preview timestamp format failed"))
+    };
+
+    Ok(zen_agent_proto::control::SkillPreviewSnapshot {
+        contract_kind: snapshot.contract_kind().to_owned(),
+        content_identity: Some(zen_agent_proto::control::SkillPreviewContentIdentity {
+            stable_skill_name: identity.stable_skill_name().to_owned(),
+            source_kind: identity.source_kind().to_owned(),
+            source_root_identity: identity.source_root_identity().to_owned(),
+            package_version: identity.package_version().map(str::to_owned),
+            lifecycle_version_id: identity.lifecycle_version_id().map(str::to_owned),
+            content_hash: identity.content_hash().to_owned(),
+            catalog_scope_fingerprint: identity.catalog_scope_fingerprint().to_owned(),
+            attachment_decision_digest: identity.attachment_decision_digest().to_owned(),
+        }),
+        metadata: Some(zen_agent_proto::control::SkillPreviewMetadata {
+            display_name: metadata.display_name().to_owned(),
+            description: metadata.description().to_owned(),
+            category: metadata.category().to_owned(),
+            tags: metadata.tags().to_vec(),
+        }),
+        catalog_generated_at: format_time(snapshot.catalog_generated_at())?,
+        posture: snapshot.posture().as_str().to_owned(),
+        match_reason_codes: snapshot.match_reason_codes().to_vec(),
+        diagnostics: Some(zen_agent_proto::control::SkillPreviewDiagnostics {
+            scan_verdict: diagnostics.scan_verdict().to_owned(),
+            reason_codes: diagnostics.reason_codes().to_vec(),
+            issue_count: diagnostics.issue_count(),
+            missing_requirement_names: diagnostics.missing_requirement_names().to_vec(),
+            required_tools: diagnostics.required_tools().to_vec(),
+            required_toolsets: diagnostics.required_toolsets().to_vec(),
+            required_runtimes: diagnostics.required_runtimes().to_vec(),
+        }),
+        linked_files: snapshot
+            .linked_files()
+            .iter()
+            .map(|file| zen_agent_proto::control::SkillPreviewLinkedFile {
+                kind: file.kind().to_owned(),
+                relative_path: file.relative_path().to_owned(),
+                size_bytes: file.size_bytes(),
+                content_digest: file.content_digest().to_owned(),
+                scan_state: file.scan_state().to_owned(),
+            })
+            .collect(),
+        budget: Some(zen_agent_proto::control::SkillPreviewBudget {
+            estimated_context_bytes: budget.estimated_context_bytes,
+            estimated_context_tokens: budget.estimated_context_tokens,
+            context_limit_tokens: budget.context_limit_tokens,
+            posture: budget.posture.as_str().to_owned(),
+        }),
+        executable: Some(zen_agent_proto::control::SkillPreviewExecutableSummary {
+            declaration_count: executable.declaration_count(),
+            state: executable.state().to_owned(),
+            enabled: executable.enabled(),
+            approval_required_count: executable.approval_required_count(),
+            required_sandbox_capabilities: executable.required_sandbox_capabilities().to_vec(),
+            reason_codes: executable.reason_codes().to_vec(),
+        }),
+        proposal: snapshot
+            .proposal()
+            .map(|proposal| -> Result<_, tonic::Status> {
+                Ok(zen_agent_proto::control::SkillPreviewProposalSummary {
+                    proposal_id: proposal.proposal_id().0.to_string(),
+                    status: proposal.status().as_str().to_owned(),
+                    created_at: format_time(proposal.created_at())?,
+                    expires_at: format_time(proposal.expires_at())?,
+                })
+            })
+            .transpose()?,
+        reason_codes: snapshot
+            .reason_codes()
+            .iter()
+            .map(|reason| reason.as_str().to_owned())
+            .collect(),
+        next_action: snapshot.next_action().as_str().to_owned(),
+        omitted_counts: Some(zen_agent_proto::control::SkillPreviewOmittedCounts {
+            diagnostics: omitted.diagnostics(),
+            requirements: omitted.requirements(),
+            linked_files: omitted.linked_files(),
+        }),
+        human_summary: snapshot.human_summary().to_owned(),
+    })
+}
+
 fn map_skill_recommendation_entry(
     entry: &zen_agent_app::SkillRecommendationEntrySnapshot,
 ) -> zen_agent_proto::control::SkillRecommendationEntry {
@@ -8437,6 +8555,25 @@ fn map_skill_recommendation_error(error: anyhow::Error) -> tonic::Status {
         return tonic::Status::invalid_argument(validation.to_string());
     }
     internal_error(error)
+}
+fn map_skill_preview_error(error: zen_agent_app::SkillPreviewServiceError) -> tonic::Status {
+    use zen_agent_app::SkillPreviewServiceErrorKind;
+
+    match error.kind() {
+        SkillPreviewServiceErrorKind::InvalidArgument => {
+            tonic::Status::invalid_argument("invalid skill preview request")
+        }
+        SkillPreviewServiceErrorKind::NotFound => tonic::Status::not_found("skill not found"),
+        SkillPreviewServiceErrorKind::ScopeMismatch => {
+            tonic::Status::permission_denied("skill is outside the session catalog scope")
+        }
+        SkillPreviewServiceErrorKind::Unavailable => {
+            tonic::Status::unavailable("skill preview is unavailable")
+        }
+        SkillPreviewServiceErrorKind::Internal => {
+            tonic::Status::internal("skill preview operation failed")
+        }
+    }
 }
 fn map_skill_package_error(error: anyhow::Error) -> tonic::Status {
     let message = error.to_string();

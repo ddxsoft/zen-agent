@@ -5,15 +5,15 @@ use crate::mapping::{
     map_skill_package_explanation_snapshot, map_skill_package_export_snapshot,
     map_skill_package_file_view_snapshot, map_skill_package_inspect_snapshot,
     map_skill_package_state_snapshot, map_skill_package_summary_snapshot,
-    map_skill_recommendation_snapshot, map_skill_registry_entry_snapshot,
-    missing_skill_daily_plan_field,
+    map_skill_preview_snapshot, map_skill_recommendation_snapshot,
+    map_skill_registry_entry_snapshot, missing_skill_daily_plan_field,
 };
 use crate::snapshots::{
     LearningIntentSnapshot, SkillCandidateSnapshot, SkillCatalogExplainSnapshot,
     SkillCatalogProjectionSnapshot, SkillDailyPlanSnapshot, SkillPackageExplanationSnapshot,
     SkillPackageExportSnapshot, SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
-    SkillPackageStateSnapshot, SkillPackageSummarySnapshot, SkillRecommendationSnapshot,
-    SkillRegistryEntrySnapshot,
+    SkillPackageStateSnapshot, SkillPackageSummarySnapshot, SkillPreviewSnapshot,
+    SkillRecommendationSnapshot, SkillRegistryEntrySnapshot,
 };
 use zen_agent_proto::control::{
     extension_control_client::ExtensionControlClient,
@@ -26,6 +26,7 @@ use zen_agent_proto::control::{
     ListSkillCandidatesRequest, ListSkillCatalogRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest,
     PreviewSkillDailyPlanRequest as ProtoPreviewSkillDailyPlanRequest,
+    PreviewSkillForSessionRequest as ProtoPreviewSkillForSessionRequest,
     RecommendSkillsRequest as ProtoRecommendSkillsRequest, RetireSkillRegistryEntryRequest,
     ReviewLearningIntentRequest, ReviewSkillCandidateRequest, RollbackSkillRegistryEntryRequest,
     RouteLearningIntentRequest, SetSkillPackageStateRequest, ViewSkillPackageFileRequest,
@@ -95,6 +96,34 @@ pub async fn recommend_skills(
     map_skill_recommendation_snapshot(reply.snapshot.ok_or_else(|| ClientError::RpcFailed {
         code: "MISSING_FIELD".to_owned(),
         message: "snapshot missing from skill recommendation response".to_owned(),
+    })?)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewSkillForSessionRequest {
+    pub session_id: String,
+    pub skill_name: String,
+    pub intent_summary: Option<String>,
+}
+
+pub async fn preview_skill_for_session(
+    endpoint: String,
+    request: PreviewSkillForSessionRequest,
+) -> Result<SkillPreviewSnapshot, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let mut extensions = ExtensionControlClient::new(channel);
+    let reply = extensions
+        .preview_skill_for_session(ProtoPreviewSkillForSessionRequest {
+            session_id: request.session_id,
+            skill_name: request.skill_name,
+            intent_summary: request.intent_summary,
+        })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    map_skill_preview_snapshot(reply.snapshot.ok_or_else(|| ClientError::RpcFailed {
+        code: "MISSING_FIELD".to_owned(),
+        message: "snapshot missing from skill preview response".to_owned(),
     })?)
 }
 #[derive(Debug, Clone, PartialEq, Eq)]

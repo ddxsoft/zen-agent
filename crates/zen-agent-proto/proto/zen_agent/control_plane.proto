@@ -814,7 +814,102 @@ message SkillDailyPlanSnapshot {
 
 message PreviewSkillDailyPlanReply {
   SkillDailyPlanSnapshot snapshot = 1;
-}message CreateSkillPackageRequest {
+}
+
+message PreviewSkillForSessionRequest {
+  string session_id = 1;
+  string skill_name = 2;
+  optional string intent_summary = 3;
+}
+
+message SkillPreviewContentIdentity {
+  string stable_skill_name = 1;
+  string source_kind = 2;
+  string source_root_identity = 3;
+  optional string package_version = 4;
+  optional string lifecycle_version_id = 5;
+  string content_hash = 6;
+  string catalog_scope_fingerprint = 7;
+  string attachment_decision_digest = 8;
+}
+
+message SkillPreviewMetadata {
+  string display_name = 1;
+  string description = 2;
+  string category = 3;
+  repeated string tags = 4;
+}
+
+message SkillPreviewDiagnostics {
+  string scan_verdict = 1;
+  repeated string reason_codes = 2;
+  uint32 issue_count = 3;
+  repeated string missing_requirement_names = 4;
+  repeated string required_tools = 5;
+  repeated string required_toolsets = 6;
+  repeated string required_runtimes = 7;
+}
+
+message SkillPreviewLinkedFile {
+  string kind = 1;
+  string relative_path = 2;
+  uint64 size_bytes = 3;
+  string content_digest = 4;
+  string scan_state = 5;
+}
+
+message SkillPreviewBudget {
+  uint32 estimated_context_bytes = 1;
+  uint32 estimated_context_tokens = 2;
+  optional uint32 context_limit_tokens = 3;
+  string posture = 4;
+}
+
+message SkillPreviewExecutableSummary {
+  uint32 declaration_count = 1;
+  string state = 2;
+  bool enabled = 3;
+  uint32 approval_required_count = 4;
+  repeated string required_sandbox_capabilities = 5;
+  repeated string reason_codes = 6;
+}
+
+message SkillPreviewProposalSummary {
+  string proposal_id = 1;
+  string status = 2;
+  string created_at = 3;
+  string expires_at = 4;
+}
+
+message SkillPreviewOmittedCounts {
+  uint32 diagnostics = 1;
+  uint32 requirements = 2;
+  uint32 linked_files = 3;
+}
+
+message SkillPreviewSnapshot {
+  string contract_kind = 1;
+  SkillPreviewContentIdentity content_identity = 2;
+  SkillPreviewMetadata metadata = 3;
+  string catalog_generated_at = 4;
+  string posture = 5;
+  repeated string match_reason_codes = 6;
+  SkillPreviewDiagnostics diagnostics = 7;
+  repeated SkillPreviewLinkedFile linked_files = 8;
+  SkillPreviewBudget budget = 9;
+  SkillPreviewExecutableSummary executable = 10;
+  optional SkillPreviewProposalSummary proposal = 11;
+  repeated string reason_codes = 12;
+  string next_action = 13;
+  SkillPreviewOmittedCounts omitted_counts = 14;
+  string human_summary = 15;
+}
+
+message PreviewSkillForSessionReply {
+  SkillPreviewSnapshot snapshot = 1;
+}
+
+message CreateSkillPackageRequest {
   string workspace_id = 1;
   string name = 2;
   string description = 3;
@@ -4333,6 +4428,7 @@ service ExtensionControl {
   rpc ExplainSkillCatalog(ExplainSkillCatalogRequest) returns (ExplainSkillCatalogReply);
   rpc RecommendSkills(RecommendSkillsRequest) returns (RecommendSkillsReply);
   rpc PreviewSkillDailyPlan(PreviewSkillDailyPlanRequest) returns (PreviewSkillDailyPlanReply);
+  rpc PreviewSkillForSession(PreviewSkillForSessionRequest) returns (PreviewSkillForSessionReply);
   rpc RecordExplicitSkillFeedback(RecordExplicitSkillFeedbackRequest) returns (RecordExplicitSkillFeedbackReply);
   rpc GetSkillEffectivenessFeedback(GetSkillEffectivenessFeedbackRequest) returns (GetSkillEffectivenessFeedbackReply);
   rpc CreateSkillPackage(CreateSkillPackageRequest) returns (CreateSkillPackageReply);

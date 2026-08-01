@@ -78,6 +78,77 @@ fn proto_contains_memory_importance_review_surface() {
 }
 
 #[test]
+fn skill_preview_proto_contract_is_additive_and_scope_safe() {
+    let source = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(source.contains("rpc PreviewSkillForSession(PreviewSkillForSessionRequest) returns (PreviewSkillForSessionReply);"));
+    let request = source
+        .split("message PreviewSkillForSessionRequest {")
+        .nth(1)
+        .and_then(|tail| tail.split('}').next())
+        .expect("preview request message");
+    assert!(request.contains("string session_id = 1;"));
+    assert!(request.contains("string skill_name = 2;"));
+    assert!(request.contains("optional string intent_summary = 3;"));
+    for forbidden in [
+        "workspace",
+        "root",
+        "path",
+        "content_hash",
+        "scan_verdict",
+        "revision",
+    ] {
+        assert!(!request.contains(forbidden));
+    }
+}
+
+#[test]
+fn skill_preview_proto_reply_round_trips_structured_projection() {
+    use prost::Message;
+
+    let reply = zen_agent_proto::control::PreviewSkillForSessionReply {
+        snapshot: Some(zen_agent_proto::control::SkillPreviewSnapshot {
+            contract_kind: "skill.preview.v1".to_owned(),
+            content_identity: Some(zen_agent_proto::control::SkillPreviewContentIdentity {
+                stable_skill_name: "skill.pdf".to_owned(),
+                source_kind: "workspace".to_owned(),
+                source_root_identity: "workspace".to_owned(),
+                package_version: None,
+                lifecycle_version_id: None,
+                content_hash: "sha256:content".to_owned(),
+                catalog_scope_fingerprint: "sha256:scope".to_owned(),
+                attachment_decision_digest: "sha256:decision".to_owned(),
+            }),
+            metadata: Some(zen_agent_proto::control::SkillPreviewMetadata {
+                display_name: "PDF".to_owned(),
+                description: "Read PDF documents".to_owned(),
+                category: "documents".to_owned(),
+                tags: vec!["pdf".to_owned()],
+            }),
+            catalog_generated_at: "2026-08-01T00:00:00Z".to_owned(),
+            posture: "ready".to_owned(),
+            match_reason_codes: vec![],
+            diagnostics: Some(Default::default()),
+            linked_files: vec![],
+            budget: Some(Default::default()),
+            executable: Some(Default::default()),
+            proposal: None,
+            reason_codes: vec!["skill.preview.ready".to_owned()],
+            next_action: "confirm".to_owned(),
+            omitted_counts: Some(Default::default()),
+            human_summary: "Preview is ready.".to_owned(),
+        }),
+    };
+    let decoded = zen_agent_proto::control::PreviewSkillForSessionReply::decode(
+        reply.encode_to_vec().as_slice(),
+    )
+    .expect("skill preview reply round trip");
+    assert_eq!(
+        decoded.snapshot.unwrap().metadata.unwrap().display_name,
+        "PDF"
+    );
+}
+
+#[test]
 fn proto_exposes_standalone_bounded_knowledge_control() {
     let proto = include_str!("../proto/zen_agent/control_plane.proto");
     assert!(proto.contains("service KnowledgeControl {"));

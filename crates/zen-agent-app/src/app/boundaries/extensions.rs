@@ -192,6 +192,12 @@ impl ExtensionsRuntimeBoundary for RuntimeArchitecture {
     ) -> anyhow::Result<SkillRecommendationSnapshot> {
         RuntimeArchitecture::recommend_skills(self, request).await
     }
+    async fn preview_skill_for_session(
+        &self,
+        request: crate::PreviewSkillForSessionRequest,
+    ) -> std::result::Result<crate::SkillPreviewSnapshot, crate::SkillPreviewServiceError> {
+        RuntimeArchitecture::preview_skill_for_session(self, request).await
+    }
 
     async fn list_skill_packages(&self) -> anyhow::Result<Vec<SkillPackageSummarySnapshot>> {
         RuntimeArchitecture::list_skill_packages(self).await
