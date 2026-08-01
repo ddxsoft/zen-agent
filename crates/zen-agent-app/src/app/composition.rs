@@ -226,7 +226,7 @@ pub(crate) struct RuntimeOptions {
     pub channel_streaming: crate::channel::workflow::stream::ChannelStreamSupervisorConfig,
     pub channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     pub max_model_tool_turns: Option<usize>,
-    pub skill_discovery_tools_enabled_for_test: bool,
+    pub skill_discovery_tools_enabled: bool,
     pub knowledge: Option<crate::RuntimeKnowledgeDeps>,
     pub session_skill_deps: Option<crate::RuntimeSessionSkillDeps>,
 }
@@ -251,7 +251,7 @@ pub struct RuntimeOptionsSnapshot {
     pub remote_embedding_enabled: bool,
     pub memory_deposition_enabled: bool,
     pub knowledge_configured: bool,
-    pub skill_discovery_tools_enabled_for_test: bool,
+    pub skill_discovery_tools_enabled: bool,
 }
 impl RuntimeOptions {
     pub(crate) fn snapshot(&self) -> RuntimeOptionsSnapshot {
@@ -267,7 +267,7 @@ impl RuntimeOptions {
             remote_embedding_enabled: self.context_budget_policy.remote_embedding_enabled,
             memory_deposition_enabled: self.memory_deposition_policy.enabled,
             knowledge_configured: self.knowledge.is_some(),
-            skill_discovery_tools_enabled_for_test: self.skill_discovery_tools_enabled_for_test,
+            skill_discovery_tools_enabled: self.skill_discovery_tools_enabled,
         }
     }
 }

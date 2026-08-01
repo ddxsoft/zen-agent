@@ -74,7 +74,7 @@ impl ChatModelPort for DiscoveryChatModel {
 #[tokio::test]
 async fn skill_discovery_tools_route_through_app_capability_without_activation() -> Result<()> {
     let app = discovery_builder()
-        .with_skill_discovery_tools_enabled_for_test(true)
+        .with_skill_discovery_tools_enabled(true)
         .build_with_chat_model(DiscoveryChatModel)
         .await?;
     let session = app.session().start_session().await?;
@@ -199,7 +199,7 @@ async fn skill_discovery_tools_route_through_app_capability_without_activation()
 #[tokio::test]
 async fn skill_discovery_tool_rejects_untrusted_scope_fields_without_echoing_input() -> Result<()> {
     let app = discovery_builder()
-        .with_skill_discovery_tools_enabled_for_test(true)
+        .with_skill_discovery_tools_enabled(true)
         .build_with_chat_model(DiscoveryChatModel)
         .await?;
     let session = app.session().start_session().await?;

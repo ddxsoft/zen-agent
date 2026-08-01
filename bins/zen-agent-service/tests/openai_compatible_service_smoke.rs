@@ -45,6 +45,7 @@ async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
             },
             memory_deposition_policy: Default::default(),
             max_model_tool_turns: zen_agent_service::config::default_max_model_tool_turns(),
+            skill_discovery_tools_enabled: true,
             llm_compaction_policy: Default::default(),
             llm_compaction_breaker_policy: Default::default(),
             chat_model: zen_agent_service::config::ResolvedChatModelConfig::stub_default(),
@@ -125,6 +126,7 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
             },
             memory_deposition_policy: Default::default(),
             max_model_tool_turns: zen_agent_service::config::default_max_model_tool_turns(),
+            skill_discovery_tools_enabled: true,
             llm_compaction_policy: Default::default(),
             llm_compaction_breaker_policy: Default::default(),
             chat_model: zen_agent_service::config::ResolvedChatModelConfig::openai_compatible(
@@ -225,6 +227,7 @@ async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
         },
         memory_deposition_policy: Default::default(),
         max_model_tool_turns: zen_agent_service::config::default_max_model_tool_turns(),
+        skill_discovery_tools_enabled: true,
         llm_compaction_policy: Default::default(),
         llm_compaction_breaker_policy: Default::default(),
         chat_model: zen_agent_service::config::ResolvedChatModelConfig::openai_compatible(

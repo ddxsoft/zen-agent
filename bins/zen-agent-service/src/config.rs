@@ -13,10 +13,11 @@ use zen_agent_app::{
 use zen_agent_core::{
     load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
     ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig, ChatModelProfileConfig,
-    ChatModelReliabilityProfileConfig, FallbackRouteProfileConfig, LlmCompactionBreakerProfileConfig,
-    LlmCompactionProfileConfig, LocalProfileLayout, MemoryDepositionProfileConfig,
-    ModelProfileEntry, ProviderCapabilityProfileConfig, SchedulerProfileConfig,
-    SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig, UnsupportedCapabilityReason,
+    ChatModelReliabilityProfileConfig, FallbackRouteProfileConfig,
+    LlmCompactionBreakerProfileConfig, LlmCompactionProfileConfig, LocalProfileLayout,
+    MemoryDepositionProfileConfig, ModelProfileEntry, ProviderCapabilityProfileConfig,
+    SchedulerProfileConfig, SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig,
+    UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
     summarize_channel_delivery_worker_holder, EffectiveToolNamePolicy, KnowledgeAdapterKind,
@@ -48,6 +49,7 @@ pub struct ResolvedServiceConfig {
     pub channel_streaming: ResolvedChannelStreamingConfig,
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub max_model_tool_turns: usize,
+    pub skill_discovery_tools_enabled: bool,
     pub llm_compaction_policy: LlmCompactionPolicy,
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
     pub chat_model: ResolvedChatModelConfig,
@@ -711,6 +713,15 @@ pub fn resolve_service_config(
             .as_ref()
             .and_then(|config| config.llm_compaction_breaker.as_ref()),
     )?;
+    let skill_discovery_tools_enabled = match env::var("ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED") {
+        Ok(raw) => parse_bool("ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED", &raw)?,
+        Err(env::VarError::NotPresent) => true,
+        Err(error) => {
+            return Err(anyhow!(
+                "ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED is not valid Unicode: {error}"
+            ))
+        }
+    };
 
     Ok(ResolvedServiceConfig {
         bind_address,
@@ -730,6 +741,7 @@ pub fn resolve_service_config(
         channel_streaming,
         memory_deposition_policy,
         max_model_tool_turns,
+        skill_discovery_tools_enabled,
         llm_compaction_policy,
         llm_compaction_breaker_policy,
         chat_model,
@@ -974,7 +986,11 @@ fn resolve_llm_compaction_policy(
             ))
         }
     };
-    let fallback = match profile.fallback.as_deref().unwrap_or(defaults.fallback.as_str()) {
+    let fallback = match profile
+        .fallback
+        .as_deref()
+        .unwrap_or(defaults.fallback.as_str())
+    {
         "deterministic" | "Deterministic" => LlmCompactionFallbackPolicy::Deterministic,
         "reject" | "Reject" => LlmCompactionFallbackPolicy::Reject,
         value => {
@@ -986,9 +1002,7 @@ fn resolve_llm_compaction_policy(
     let policy = LlmCompactionPolicy {
         enabled: profile.enabled,
         mode,
-        max_input_units: profile
-            .max_input_units
-            .unwrap_or(defaults.max_input_units),
+        max_input_units: profile.max_input_units.unwrap_or(defaults.max_input_units),
         max_output_units: profile
             .max_output_units
             .unwrap_or(defaults.max_output_units),

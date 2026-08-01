@@ -212,7 +212,7 @@ pub struct RuntimeDependencyConfig {
     channel_streaming: Option<crate::channel::workflow::stream::ChannelStreamSupervisorConfig>,
     channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     max_model_tool_turns: Option<usize>,
-    skill_discovery_tools_enabled_for_test: bool,
+    skill_discovery_tools_enabled: bool,
     knowledge: Option<RuntimeKnowledgeDeps>,
     session_skills: Option<RuntimeSessionSkillDeps>,
 }
@@ -251,8 +251,8 @@ impl RuntimeBuilder {
         self
     }
 
-    pub fn with_skill_discovery_tools_enabled_for_test(mut self, enabled: bool) -> Self {
-        self.config.skill_discovery_tools_enabled_for_test = enabled;
+    pub fn with_skill_discovery_tools_enabled(mut self, enabled: bool) -> Self {
+        self.config.skill_discovery_tools_enabled = enabled;
         self
     }
 
@@ -635,9 +635,7 @@ impl RuntimeBuilder {
             channel_streaming: self.config.channel_streaming.unwrap_or_default(),
             channel_transport_registry: self.config.channel_transport_registry,
             max_model_tool_turns: self.config.max_model_tool_turns,
-            skill_discovery_tools_enabled_for_test: self
-                .config
-                .skill_discovery_tools_enabled_for_test,
+            skill_discovery_tools_enabled: self.config.skill_discovery_tools_enabled,
             knowledge: self.config.knowledge,
             session_skill_deps: self.config.session_skills,
             ..RuntimeOptions::default()
@@ -705,7 +703,7 @@ where
         store,
         workspace_root,
         StaticToolRegistry::for_v0_17_m2_with_skill_discovery(
-            runtime_options.skill_discovery_tools_enabled_for_test,
+            runtime_options.skill_discovery_tools_enabled,
         ),
         tool_executor,
         chat_model,

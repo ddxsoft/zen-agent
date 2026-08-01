@@ -3840,7 +3840,7 @@ async fn readiness_skill_discovery_visibility_follows_explicit_test_gate() -> Re
     );
 
     let enabled_app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
-        .with_skill_discovery_tools_enabled_for_test(true)
+        .with_skill_discovery_tools_enabled(true)
         .build()
         .await?;
     let ready = enabled_app

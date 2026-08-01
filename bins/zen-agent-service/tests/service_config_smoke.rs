@@ -40,6 +40,7 @@ fn clear_service_env() {
         "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_ENABLED",
         "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_TTL_MS",
         "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_HOLDER_ID",
+        "ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED",
     ] {
         std::env::remove_var(key);
     }
@@ -67,6 +68,38 @@ fn default_profile_dir_uses_workspace_local_profile_path() {
         zen_agent_service::config::default_profile_dir(),
         PathBuf::from(".zen-agent"),
     );
+}
+
+#[test]
+fn skill_discovery_tools_default_on_and_accept_strict_operator_disable() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    let default = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    assert!(default.skill_discovery_tools_enabled);
+
+    std::env::set_var("ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED", "false");
+    let disabled = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    assert!(!disabled.skill_discovery_tools_enabled);
+
+    std::env::set_var("ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED", "sometimes");
+    let error =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+            .expect_err("invalid boolean must fail closed");
+    assert!(error
+        .to_string()
+        .contains("ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED"));
+    clear_service_env();
+    Ok(())
 }
 
 #[tokio::test]

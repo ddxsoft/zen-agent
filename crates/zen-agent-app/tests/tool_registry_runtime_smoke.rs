@@ -31,11 +31,11 @@ async fn skill_discovery_tools_are_hidden_by_default_and_visible_only_with_test_
     assert!(
         !default_app
             .runtime_options_for_test()
-            .skill_discovery_tools_enabled_for_test
+            .skill_discovery_tools_enabled
     );
 
     let enabled_app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
-        .with_skill_discovery_tools_enabled_for_test(true)
+        .with_skill_discovery_tools_enabled(true)
         .build()
         .await?;
     let enabled_names = enabled_app
@@ -51,7 +51,7 @@ async fn skill_discovery_tools_are_hidden_by_default_and_visible_only_with_test_
     assert!(
         enabled_app
             .runtime_options_for_test()
-            .skill_discovery_tools_enabled_for_test
+            .skill_discovery_tools_enabled
     );
     Ok(())
 }

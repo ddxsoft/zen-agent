@@ -790,6 +790,7 @@ impl ControlPlaneGrpc {
             .with_llm_compaction_policy(config.llm_compaction_policy.clone())
             .with_llm_compaction_breaker_policy(config.llm_compaction_breaker_policy.clone())
             .with_max_model_tool_turns(config.max_model_tool_turns)
+            .with_skill_discovery_tools_enabled(config.skill_discovery_tools_enabled)
             .with_credential_pool(credential_pool)
             .with_mcp_client(mcp_client)
             .with_mcp_operator_store(Arc::new(provider_profiles.clone()))
