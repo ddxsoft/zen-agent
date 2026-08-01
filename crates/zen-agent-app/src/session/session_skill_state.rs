@@ -664,7 +664,7 @@ impl SessionSkillStateService {
         Ok(())
     }
 
-    async fn list_pending(
+    pub(crate) async fn list_pending(
         &self,
         session_id: &SessionId,
     ) -> Result<Vec<SkillAttachmentProposal>, SessionSkillStateServiceError> {

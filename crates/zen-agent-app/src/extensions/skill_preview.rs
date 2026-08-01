@@ -28,6 +28,7 @@ pub const MAX_SKILL_PREVIEW_TEXT_BYTES: usize = 1024;
 pub const MAX_SKILL_PREVIEW_RELATIVE_PATH_BYTES: usize = 512;
 pub const MAX_SKILL_PREVIEW_TAGS: usize = 32;
 pub const MAX_SKILL_PREVIEW_TAG_BYTES: usize = 128;
+const SKILL_ATTACHMENT_POLICY_VERSION: &str = "v0.17.0-m3";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSkillRecommendationRequest {
@@ -684,12 +685,8 @@ pub fn build_skill_preview_snapshot(
         SkillAttachmentDecision::Attach(_) => "attachable",
         SkillAttachmentDecision::Skip(skipped) => skipped.reason_code.as_str(),
     };
-    let attachment_decision_digest = derive_decision_digest(
-        &content_hash,
-        &input.package,
-        decision_reason,
-        &input.budget_projection,
-    );
+    let attachment_decision_digest =
+        derive_decision_digest(&content_hash, &input.package, decision_reason);
     let identity = SkillPreviewContentIdentity {
         stable_skill_name: input.request.skill_name().as_str().to_owned(),
         source_kind: source_kind.as_str().to_owned(),
@@ -942,14 +939,18 @@ fn derive_decision_digest(
     content_hash: &str,
     package: &SkillPackageDescriptor,
     decision_reason: &str,
-    budget: &SkillAttachmentBudgetProjection,
 ) -> String {
     let mut hasher = Sha256::new();
     for value in [
         content_hash,
         scan_verdict(&package.scan.verdict),
         decision_reason,
-        budget.posture.as_str(),
+        SKILL_ATTACHMENT_POLICY_VERSION,
+        if package.is_attachable {
+            "attachable"
+        } else {
+            "not_attachable"
+        },
     ] {
         hash_part(&mut hasher, value.as_bytes());
     }
@@ -958,6 +959,20 @@ fn derive_decision_digest(
     reasons.dedup();
     for reason in reasons {
         hash_part(&mut hasher, opaque_digest(&[reason.as_bytes()]).as_bytes());
+    }
+    let mut readiness_facts = package
+        .readiness
+        .required_environment_variables
+        .iter()
+        .chain(package.readiness.required_config_keys.iter())
+        .chain(package.conditions.requires_tools.iter())
+        .chain(package.conditions.requires_toolsets.iter())
+        .cloned()
+        .collect::<Vec<_>>();
+    readiness_facts.sort();
+    readiness_facts.dedup();
+    for fact in readiness_facts {
+        hash_part(&mut hasher, opaque_digest(&[fact.as_bytes()]).as_bytes());
     }
     format!("sha256:{:x}", hasher.finalize())
 }

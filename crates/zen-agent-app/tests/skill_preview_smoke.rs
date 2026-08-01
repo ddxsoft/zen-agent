@@ -11,11 +11,11 @@ use zen_agent_app::{
     MAX_SKILL_PREVIEW_TOOL_RESULT_BYTES,
 };
 use zen_agent_domain::{
-    SkillAttachmentBudgetPosture, SkillAvailabilityEvaluationInput, SkillContextBlock,
-    SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
-    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
-    SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
-    SkillPackageSourceKind,
+    SkillAttachmentBudgetPosture, SkillAttachmentBudgetProjection,
+    SkillAvailabilityEvaluationInput, SkillContextBlock, SkillLinkedFileDescriptor,
+    SkillLinkedFileKind, SkillLinkedFileScanState, SkillPackageConditionSummary,
+    SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness,
+    SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
 };
 
 #[test]
@@ -123,9 +123,49 @@ fn skill_preview_maps_warn_setup_blocked_and_budget_postures() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn skill_preview_decision_digest_excludes_budget_projection() -> Result<()> {
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let package = package(SkillPackageScanVerdict::Allow, true, false, "same-content");
+    let first = preview_with_budget(
+        &session_id,
+        package.clone(),
+        SkillAttachmentBudgetProjection {
+            estimated_context_bytes: 100,
+            estimated_context_tokens: 25,
+            context_limit_tokens: Some(4_096),
+            posture: SkillAttachmentBudgetPosture::Fits,
+        },
+    )?;
+    let second = preview_with_budget(
+        &session_id,
+        package,
+        SkillAttachmentBudgetProjection {
+            estimated_context_bytes: 100,
+            estimated_context_tokens: 25,
+            context_limit_tokens: Some(32),
+            posture: SkillAttachmentBudgetPosture::Blocked,
+        },
+    )?;
+    assert_eq!(
+        first.content_identity().attachment_decision_digest(),
+        second.content_identity().attachment_decision_digest()
+    );
+    Ok(())
+}
+
 fn preview(
     session_id: &str,
     package: SkillPackageDescriptor,
+) -> Result<zen_agent_app::SkillPreviewSnapshot> {
+    let budget_projection = project_skill_preview_budget(&package);
+    preview_with_budget(session_id, package, budget_projection)
+}
+
+fn preview_with_budget(
+    session_id: &str,
+    package: SkillPackageDescriptor,
+    budget_projection: SkillAttachmentBudgetProjection,
 ) -> Result<zen_agent_app::SkillPreviewSnapshot> {
     let request = PreviewSkillForSessionRequest {
         session_id: session_id.to_owned(),
@@ -146,7 +186,6 @@ fn preview(
         &environment,
         &SkillAttachmentPolicy::default(),
     );
-    let budget_projection = project_skill_preview_budget(&package);
     Ok(build_skill_preview_snapshot(SkillPreviewBuildInput {
         request,
         catalog_scope_fingerprint: sha256("scope"),

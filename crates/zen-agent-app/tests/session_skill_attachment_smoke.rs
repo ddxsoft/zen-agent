@@ -1,0 +1,195 @@
+use anyhow::Result;
+use zen_agent_app::{
+    AttachSessionSkillDirectRequest, DetachSessionSkillRequest, GetSessionSkillStateRequest,
+    PreviewSkillForSessionRequest, ResolveSkillAttachmentProposalDecision,
+    ResolveSkillAttachmentProposalRequest, RuntimeBuilder, SessionSkillOperatorSource,
+};
+
+#[tokio::test]
+async fn proposal_accept_and_detach_update_service_owned_state() -> Result<()> {
+    let app = RuntimeBuilder::sqlite_defaults().build().await?;
+    let session = app.session().start_session().await?;
+    let preview = app
+        .preview_skill_for_session_for_test(PreviewSkillForSessionRequest {
+            session_id: session.session_id.clone(),
+            skill_name: "skill.safe-execution".to_owned(),
+            intent_summary: None,
+        })
+        .await?;
+    let proposal_id = preview
+        .proposal()
+        .expect("ready preview creates proposal")
+        .proposal_id()
+        .0
+        .to_string();
+
+    let accepted = app
+        .resolve_skill_attachment_proposal_for_test(ResolveSkillAttachmentProposalRequest {
+            session_id: session.session_id.clone(),
+            proposal_id,
+            decision: ResolveSkillAttachmentProposalDecision::Accept,
+            expected_revision: 0,
+            operator_source: SessionSkillOperatorSource::Api,
+        })
+        .await?;
+    assert_eq!(accepted.posture(), "accepted");
+    assert_eq!(accepted.state().revision(), 1);
+    assert_eq!(accepted.state().active().len(), 1);
+
+    let state = app
+        .get_session_skill_state_for_test(GetSessionSkillStateRequest {
+            session_id: session.session_id.clone(),
+        })
+        .await?;
+    assert_eq!(state.revision(), 1);
+    assert_eq!(
+        state.active()[0].stable_skill_name(),
+        "skill.safe-execution"
+    );
+
+    let detached = app
+        .detach_session_skill_for_test(DetachSessionSkillRequest {
+            session_id: session.session_id,
+            skill_name: "skill.safe-execution".to_owned(),
+            expected_revision: 1,
+            operator_source: SessionSkillOperatorSource::Api,
+        })
+        .await?;
+    assert_eq!(detached.posture(), "detached");
+    assert_eq!(detached.state().revision(), 2);
+    assert!(detached.state().active().is_empty());
+    let events = app
+        .session_event_watch_runner()
+        .list_runtime_events_after_bounded(detached.state().session_id().to_owned(), 0, 32)
+        .await?;
+    for expected in [
+        "SkillAttachmentConfirmed",
+        "SessionSkillAttached",
+        "SessionSkillDetached",
+    ] {
+        assert!(events.iter().any(|event| event.event_kind == expected));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_attach_is_explicit_revision_checked_and_idempotent() -> Result<()> {
+    let app = RuntimeBuilder::sqlite_defaults().build().await?;
+    let session = app.session().start_session().await?;
+    let request = AttachSessionSkillDirectRequest {
+        session_id: session.session_id,
+        skill_name: "skill.safe-execution".to_owned(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Cli,
+    };
+    let first = app
+        .attach_session_skill_direct_for_test(request.clone())
+        .await?;
+    assert_eq!(first.posture(), "attached");
+    assert_eq!(first.state().revision(), 1);
+
+    let repeated = app
+        .attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+            expected_revision: 1,
+            ..request
+        })
+        .await?;
+    assert_eq!(repeated.posture(), "already_attached");
+    assert_eq!(repeated.state().revision(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejection_is_terminal_and_revision_conflict_returns_latest_state() -> Result<()> {
+    let app = RuntimeBuilder::sqlite_defaults().build().await?;
+    let session = app.session().start_session().await?;
+    let preview = app
+        .preview_skill_for_session_for_test(PreviewSkillForSessionRequest {
+            session_id: session.session_id.clone(),
+            skill_name: "skill.safe-execution".to_owned(),
+            intent_summary: None,
+        })
+        .await?;
+    let proposal_id = preview
+        .proposal()
+        .expect("proposal")
+        .proposal_id()
+        .0
+        .to_string();
+    let rejected = app
+        .resolve_skill_attachment_proposal_for_test(ResolveSkillAttachmentProposalRequest {
+            session_id: session.session_id.clone(),
+            proposal_id: proposal_id.clone(),
+            decision: ResolveSkillAttachmentProposalDecision::Reject,
+            expected_revision: 0,
+            operator_source: SessionSkillOperatorSource::Tui,
+        })
+        .await?;
+    assert_eq!(rejected.posture(), "rejected");
+    assert_eq!(rejected.state().revision(), 0);
+    let error = app
+        .resolve_skill_attachment_proposal_for_test(ResolveSkillAttachmentProposalRequest {
+            session_id: session.session_id.clone(),
+            proposal_id,
+            decision: ResolveSkillAttachmentProposalDecision::Accept,
+            expected_revision: 0,
+            operator_source: SessionSkillOperatorSource::Tui,
+        })
+        .await
+        .expect_err("terminal rejection cannot be accepted");
+    assert_eq!(error.reason_code(), "skill.proposal.terminal_conflict");
+
+    let attached = app
+        .attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+            session_id: session.session_id.clone(),
+            skill_name: "skill.safe-execution".to_owned(),
+            expected_revision: 0,
+            operator_source: SessionSkillOperatorSource::Api,
+        })
+        .await?;
+    assert_eq!(attached.state().revision(), 1);
+    let conflict = app
+        .detach_session_skill_for_test(DetachSessionSkillRequest {
+            session_id: session.session_id,
+            skill_name: "skill.safe-execution".to_owned(),
+            expected_revision: 0,
+            operator_source: SessionSkillOperatorSource::Api,
+        })
+        .await?;
+    assert_eq!(conflict.posture(), "revision_conflict");
+    assert_eq!(conflict.next_action(), "retry_with_latest_revision");
+    assert_eq!(conflict.state().revision(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cross_session_proposal_resolution_is_generic_not_found() -> Result<()> {
+    let app = RuntimeBuilder::sqlite_defaults().build().await?;
+    let owner = app.session().start_session().await?;
+    let other = app.session().start_session().await?;
+    let preview = app
+        .preview_skill_for_session_for_test(PreviewSkillForSessionRequest {
+            session_id: owner.session_id,
+            skill_name: "skill.safe-execution".to_owned(),
+            intent_summary: None,
+        })
+        .await?;
+    let error = app
+        .resolve_skill_attachment_proposal_for_test(ResolveSkillAttachmentProposalRequest {
+            session_id: other.session_id,
+            proposal_id: preview
+                .proposal()
+                .expect("proposal")
+                .proposal_id()
+                .0
+                .to_string(),
+            decision: ResolveSkillAttachmentProposalDecision::Accept,
+            expected_revision: 0,
+            operator_source: SessionSkillOperatorSource::Api,
+        })
+        .await
+        .expect_err("cross-session proposal must not resolve");
+    assert_eq!(error.reason_code(), "skill.session.not_found");
+    assert_eq!(error.to_string(), "skill.session.not_found");
+    Ok(())
+}

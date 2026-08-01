@@ -198,6 +198,42 @@ impl ExtensionsRuntimeBoundary for RuntimeArchitecture {
     ) -> std::result::Result<crate::SkillPreviewSnapshot, crate::SkillPreviewServiceError> {
         RuntimeArchitecture::preview_skill_for_session(self, request).await
     }
+    async fn resolve_skill_attachment_proposal(
+        &self,
+        request: crate::ResolveSkillAttachmentProposalRequest,
+    ) -> std::result::Result<
+        crate::SessionSkillMutationSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    > {
+        RuntimeArchitecture::resolve_skill_attachment_proposal(self, request).await
+    }
+    async fn attach_session_skill_direct(
+        &self,
+        request: crate::AttachSessionSkillDirectRequest,
+    ) -> std::result::Result<
+        crate::SessionSkillMutationSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    > {
+        RuntimeArchitecture::attach_session_skill_direct(self, request).await
+    }
+    async fn detach_session_skill(
+        &self,
+        request: crate::DetachSessionSkillRequest,
+    ) -> std::result::Result<
+        crate::SessionSkillMutationSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    > {
+        RuntimeArchitecture::detach_session_skill(self, request).await
+    }
+    async fn get_session_skill_state(
+        &self,
+        request: crate::GetSessionSkillStateRequest,
+    ) -> std::result::Result<
+        crate::SessionSkillStateSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    > {
+        RuntimeArchitecture::get_session_skill_state(self, request).await
+    }
 
     async fn list_skill_packages(&self) -> anyhow::Result<Vec<SkillPackageSummarySnapshot>> {
         RuntimeArchitecture::list_skill_packages(self).await

@@ -122,6 +122,34 @@ pub(crate) trait ExtensionsRuntimeBoundary: Send + Sync {
         &self,
         request: crate::PreviewSkillForSessionRequest,
     ) -> std::result::Result<crate::SkillPreviewSnapshot, crate::SkillPreviewServiceError>;
+    async fn resolve_skill_attachment_proposal(
+        &self,
+        request: crate::ResolveSkillAttachmentProposalRequest,
+    ) -> std::result::Result<
+        crate::SessionSkillMutationSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    >;
+    async fn attach_session_skill_direct(
+        &self,
+        request: crate::AttachSessionSkillDirectRequest,
+    ) -> std::result::Result<
+        crate::SessionSkillMutationSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    >;
+    async fn detach_session_skill(
+        &self,
+        request: crate::DetachSessionSkillRequest,
+    ) -> std::result::Result<
+        crate::SessionSkillMutationSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    >;
+    async fn get_session_skill_state(
+        &self,
+        request: crate::GetSessionSkillStateRequest,
+    ) -> std::result::Result<
+        crate::SessionSkillStateSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    >;
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>>;
     async fn open_remote_registry_install_review(
         &self,
@@ -428,6 +456,48 @@ impl<'a> ExtensionsAppService<'a> {
         request: crate::PreviewSkillForSessionRequest,
     ) -> std::result::Result<crate::SkillPreviewSnapshot, crate::SkillPreviewServiceError> {
         self.runtime.preview_skill_for_session(request).await
+    }
+
+    pub async fn resolve_skill_attachment_proposal(
+        &self,
+        request: crate::ResolveSkillAttachmentProposalRequest,
+    ) -> std::result::Result<
+        crate::SessionSkillMutationSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    > {
+        self.runtime
+            .resolve_skill_attachment_proposal(request)
+            .await
+    }
+
+    pub async fn attach_session_skill_direct(
+        &self,
+        request: crate::AttachSessionSkillDirectRequest,
+    ) -> std::result::Result<
+        crate::SessionSkillMutationSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    > {
+        self.runtime.attach_session_skill_direct(request).await
+    }
+
+    pub async fn detach_session_skill(
+        &self,
+        request: crate::DetachSessionSkillRequest,
+    ) -> std::result::Result<
+        crate::SessionSkillMutationSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    > {
+        self.runtime.detach_session_skill(request).await
+    }
+
+    pub async fn get_session_skill_state(
+        &self,
+        request: crate::GetSessionSkillStateRequest,
+    ) -> std::result::Result<
+        crate::SessionSkillStateSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    > {
+        self.runtime.get_session_skill_state(request).await
     }
 
     pub async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {

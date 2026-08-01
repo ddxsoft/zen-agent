@@ -28,10 +28,11 @@ use zen_agent_domain::{
     McpServerOperatorSnapshot, RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence,
     RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot,
     RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal, RuntimeEventKind,
-    RuntimeResolutionEvidence, RuntimeResolutionState, SessionSkillIdentityValue,
-    SessionSkillReasonCode, SkillAuthoringDiagnostics, SkillDiscoveryEventPayload,
-    SkillPackageRuntimeState, SkillPackageStateRecord, SkillProposalEventPayload,
-    SkillRecommendationPosture, SourceTransport, ToolSpec, WorkspaceId,
+    RuntimeResolutionEvidence, RuntimeResolutionState, SessionRecord, SessionSkillAttachment,
+    SessionSkillIdentityValue, SessionSkillMutationEventPayload, SessionSkillReasonCode,
+    SkillAuthoringDiagnostics, SkillDiscoveryEventPayload, SkillPackageRuntimeState,
+    SkillPackageStateRecord, SkillProposalEventPayload, SkillRecommendationPosture,
+    SourceTransport, ToolSpec, WorkspaceId,
 };
 use zen_agent_ports::{
     ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExtensionCatalogPort,
@@ -66,6 +67,14 @@ use crate::{
             ensure_recoverable_manifest, overlay_executable_lifecycle_on_sources,
             ExecutableSourceRollbackEvidenceRequest,
         },
+        session_skill_attachment::{
+            AttachSessionSkillDirectRequest, DetachSessionSkillRequest,
+            GetSessionSkillStateRequest, ResolveSkillAttachmentProposalDecision,
+            ResolveSkillAttachmentProposalRequest, SessionSkillAttachmentServiceError,
+            SessionSkillAttachmentServiceErrorKind, SessionSkillMutationExecution,
+            SessionSkillMutationSnapshot, SessionSkillPendingProposalSnapshot,
+            SessionSkillStateSnapshot, ValidatedResolveSkillAttachmentProposalRequest,
+        },
         skill_daily_plan::{
             validate_preview_skill_daily_plan_request, PreviewSkillDailyPlanRequest,
             SkillDailyPlanSnapshot, ValidatedSkillDailyPlanIntent,
@@ -78,7 +87,8 @@ use crate::{
             PreviewSkillForSessionRequest, SessionSkillRecommendationRequest,
             SkillDiscoveryEvidenceRecord, SkillPreviewBuildInput, SkillPreviewExecution,
             SkillPreviewPosture, SkillPreviewProposalSummary, SkillPreviewServiceError,
-            SkillPreviewServiceErrorKind, SkillRecommendationExecution,
+            SkillPreviewServiceErrorKind, SkillPreviewSnapshot, SkillRecommendationExecution,
+            ValidatedPreviewSkillForSessionRequest,
         },
         skill_recommendation::{
             evaluate_skill_recommendations, validate_recommend_skills_request,
@@ -160,8 +170,10 @@ use crate::{
         },
     },
     session::session_skill_state::{
+        ConfirmValidatedProposalInput, ConfirmValidatedProposalOutcome,
         CreateSkillAttachmentProposalInput, CreateSkillAttachmentProposalOutcome,
-        SessionSkillStateService,
+        DetachSessionSkillOutcome, ResolveProposalForM1Decision, ResolveProposalForM1Input,
+        SessionSkillStateService, UpsertSessionSkillOutcome, ValidatedSessionSkillAttachment,
     },
     session::workflow::skill_attachment::{
         build_skill_runtime_environment, build_skill_runtime_environment_from_tools,
@@ -280,6 +292,11 @@ pub(crate) struct ExtensionServiceDeps {
 #[derive(Clone)]
 pub(crate) struct ExtensionService {
     deps: ExtensionServiceDeps,
+}
+
+pub(crate) struct CurrentSkillValidation {
+    pub session: SessionRecord,
+    pub snapshot: SkillPreviewSnapshot,
 }
 
 #[allow(dead_code)]
@@ -830,6 +847,105 @@ impl ExtensionService {
             )
         })?;
         let now = OffsetDateTime::now_utc();
+        let CurrentSkillValidation {
+            session,
+            mut snapshot,
+        } = self.evaluate_current_skill_for_session(&request).await?;
+
+        let mut proposal_for_evidence = None;
+        if matches!(
+            snapshot.posture(),
+            SkillPreviewPosture::Ready | SkillPreviewPosture::Warn
+        ) {
+            let mut reason_codes = vec![
+                SessionSkillReasonCode::PreviewContentWithheld,
+                SessionSkillReasonCode::PreviewReady,
+                SessionSkillReasonCode::ProposalPending,
+            ];
+            reason_codes.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+            match self
+                .deps
+                .session_skill_state
+                .create_or_reuse_proposal(CreateSkillAttachmentProposalInput {
+                    session_id: session.session_id.clone(),
+                    skill_identity: snapshot
+                        .content_identity()
+                        .proposal_identity()
+                        .map_err(|_| preview_internal())?,
+                    attachment_decision_digest: SessionSkillIdentityValue::new(
+                        snapshot
+                            .content_identity()
+                            .attachment_decision_digest()
+                            .to_owned(),
+                    )
+                    .map_err(|_| preview_internal())?,
+                    budget_projection: snapshot.budget().clone(),
+                    reason_codes,
+                    now,
+                })
+                .await
+            {
+                Ok(CreateSkillAttachmentProposalOutcome::Created(proposal))
+                | Ok(CreateSkillAttachmentProposalOutcome::Reused(proposal)) => {
+                    snapshot.attach_proposal(SkillPreviewProposalSummary::new(
+                        proposal.proposal_id.clone(),
+                        proposal.status.clone(),
+                        proposal.created_at,
+                        proposal.expires_at,
+                    ));
+                    snapshot.add_reason(SessionSkillReasonCode::ProposalPending);
+                    proposal_for_evidence = Some(proposal);
+                }
+                Ok(CreateSkillAttachmentProposalOutcome::PendingLimitReached { .. }) => {
+                    snapshot.add_reason(SessionSkillReasonCode::ProposalPendingLimitReached);
+                    snapshot.set_no_confirmation();
+                }
+                Err(_) => {
+                    snapshot.degrade(SessionSkillReasonCode::ProposalStoreUnavailable);
+                }
+            }
+        }
+
+        let preview_payload = SkillDiscoveryEventPayload::new(
+            session.session_id.clone(),
+            Some(
+                snapshot
+                    .content_identity()
+                    .proposal_identity()
+                    .map_err(|_| preview_internal())?
+                    .stable_skill_name,
+            ),
+            snapshot.reason_codes().to_vec(),
+            1,
+            1,
+            now,
+        )
+        .map_err(|_| preview_internal())?;
+        let mut evidence = vec![SkillDiscoveryEvidenceRecord {
+            event_kind: RuntimeEventKind::SkillPreviewed,
+            payload_json: serde_json::to_string(&preview_payload)
+                .map_err(|_| preview_internal())?,
+        }];
+        if let Some(proposal) = proposal_for_evidence {
+            evidence.push(SkillDiscoveryEvidenceRecord {
+                event_kind: RuntimeEventKind::SkillAttachmentProposed,
+                payload_json: serde_json::to_string(&SkillProposalEventPayload::from_proposal(
+                    &proposal,
+                ))
+                .map_err(|_| preview_internal())?,
+            });
+        }
+        Ok(SkillPreviewExecution {
+            session_id: session.session_id,
+            snapshot,
+            evidence,
+        })
+    }
+
+    pub(crate) async fn evaluate_current_skill_for_session(
+        &self,
+        request: &ValidatedPreviewSkillForSessionRequest,
+    ) -> Result<CurrentSkillValidation, SkillPreviewServiceError> {
         let session = self
             .deps
             .sessions
@@ -927,8 +1043,8 @@ impl ExtensionService {
                 source.source_kind == zen_agent_domain::ExecutableSourceKind::SkillPackageLocal
                     && source.source_id == request.skill_name().as_str()
             });
-        let mut snapshot = build_skill_preview_snapshot(SkillPreviewBuildInput {
-            request,
+        let snapshot = build_skill_preview_snapshot(SkillPreviewBuildInput {
+            request: request.clone(),
             catalog_scope_fingerprint: catalog.scope().opaque_fingerprint(),
             catalog_generated_at: catalog.generated_at(),
             catalog_entry,
@@ -945,94 +1061,561 @@ impl ExtensionService {
                 "skill.preview.unsafe_projection",
             )
         })?;
+        Ok(CurrentSkillValidation { session, snapshot })
+    }
 
-        let mut proposal_for_evidence = None;
-        if matches!(
-            snapshot.posture(),
-            SkillPreviewPosture::Ready | SkillPreviewPosture::Warn
-        ) {
-            let mut reason_codes = vec![
-                SessionSkillReasonCode::PreviewContentWithheld,
-                SessionSkillReasonCode::PreviewReady,
-                SessionSkillReasonCode::ProposalPending,
-            ];
-            reason_codes.sort_by(|left, right| left.as_str().cmp(right.as_str()));
-            match self
+    pub(crate) async fn resolve_skill_attachment_proposal(
+        &self,
+        request: ResolveSkillAttachmentProposalRequest,
+    ) -> Result<SessionSkillMutationExecution, SessionSkillAttachmentServiceError> {
+        let request = request.validate()?;
+        self.ensure_session_exists(&request.session_id).await?;
+        let now = OffsetDateTime::now_utc();
+        let proposal = self
+            .deps
+            .session_skill_state
+            .get_proposal(&request.session_id, &request.proposal_id)
+            .await
+            .map_err(map_session_skill_state_error)?
+            .ok_or_else(session_skill_not_found)?;
+
+        if proposal.is_expired_at(now) {
+            let expired = self
                 .deps
                 .session_skill_state
-                .create_or_reuse_proposal(CreateSkillAttachmentProposalInput {
-                    session_id: session.session_id.clone(),
-                    skill_identity: snapshot
-                        .content_identity()
-                        .proposal_identity()
-                        .map_err(|_| preview_internal())?,
-                    attachment_decision_digest: SessionSkillIdentityValue::new(
-                        snapshot
-                            .content_identity()
-                            .attachment_decision_digest()
-                            .to_owned(),
-                    )
-                    .map_err(|_| preview_internal())?,
-                    budget_projection: snapshot.budget().clone(),
-                    reason_codes,
+                .resolve_proposal_for_m1(ResolveProposalForM1Input {
+                    session_id: request.session_id.clone(),
+                    proposal_id: request.proposal_id,
+                    decision: ResolveProposalForM1Decision::Expired,
+                    source: zen_agent_domain::SkillAttachmentResolutionSource::ServiceExpiry,
                     now,
                 })
                 .await
-            {
-                Ok(CreateSkillAttachmentProposalOutcome::Created(proposal))
-                | Ok(CreateSkillAttachmentProposalOutcome::Reused(proposal)) => {
-                    snapshot.attach_proposal(SkillPreviewProposalSummary::new(
-                        proposal.proposal_id.clone(),
-                        proposal.status.clone(),
-                        proposal.created_at,
-                        proposal.expires_at,
-                    ));
-                    snapshot.add_reason(SessionSkillReasonCode::ProposalPending);
-                    proposal_for_evidence = Some(proposal);
-                }
-                Ok(CreateSkillAttachmentProposalOutcome::PendingLimitReached { .. }) => {
-                    snapshot.add_reason(SessionSkillReasonCode::ProposalPendingLimitReached);
-                    snapshot.set_no_confirmation();
-                }
-                Err(_) => {
-                    snapshot.degrade(SessionSkillReasonCode::ProposalStoreUnavailable);
-                }
-            }
+                .map_err(map_session_skill_state_error)?;
+            return self
+                .proposal_only_mutation(
+                    request.session_id,
+                    expired,
+                    "expired",
+                    "skill.proposal.expired",
+                    "preview",
+                    RuntimeEventKind::SkillAttachmentProposalExpired,
+                    now,
+                )
+                .await;
         }
 
-        let preview_payload = SkillDiscoveryEventPayload::new(
-            session.session_id.clone(),
-            Some(
-                snapshot
-                    .content_identity()
-                    .proposal_identity()
-                    .map_err(|_| preview_internal())?
-                    .stable_skill_name,
-            ),
-            snapshot.reason_codes().to_vec(),
-            1,
-            1,
-            now,
-        )
-        .map_err(|_| preview_internal())?;
-        let mut evidence = vec![SkillDiscoveryEvidenceRecord {
-            event_kind: RuntimeEventKind::SkillPreviewed,
-            payload_json: serde_json::to_string(&preview_payload)
-                .map_err(|_| preview_internal())?,
-        }];
-        if let Some(proposal) = proposal_for_evidence {
-            evidence.push(SkillDiscoveryEvidenceRecord {
-                event_kind: RuntimeEventKind::SkillAttachmentProposed,
-                payload_json: serde_json::to_string(&SkillProposalEventPayload::from_proposal(
-                    &proposal,
-                ))
-                .map_err(|_| preview_internal())?,
+        match request.decision {
+            ResolveSkillAttachmentProposalDecision::Reject => {
+                let rejected = self
+                    .deps
+                    .session_skill_state
+                    .resolve_proposal_for_m1(ResolveProposalForM1Input {
+                        session_id: request.session_id.clone(),
+                        proposal_id: request.proposal_id,
+                        decision: ResolveProposalForM1Decision::Rejected,
+                        source: resolution_source(request.operator_source),
+                        now,
+                    })
+                    .await
+                    .map_err(map_session_skill_state_error)?;
+                self.proposal_only_mutation(
+                    request.session_id,
+                    rejected,
+                    "rejected",
+                    "skill.proposal.rejected",
+                    "none",
+                    RuntimeEventKind::SkillAttachmentRejected,
+                    now,
+                )
+                .await
+            }
+            ResolveSkillAttachmentProposalDecision::Accept => {
+                self.accept_skill_attachment_proposal(request, proposal, now)
+                    .await
+            }
+        }
+    }
+
+    async fn accept_skill_attachment_proposal(
+        &self,
+        request: ValidatedResolveSkillAttachmentProposalRequest,
+        proposal: zen_agent_domain::SkillAttachmentProposal,
+        now: OffsetDateTime,
+    ) -> Result<SessionSkillMutationExecution, SessionSkillAttachmentServiceError> {
+        if proposal.status == zen_agent_domain::SkillAttachmentProposalStatus::Accepted {
+            let state = self.state_snapshot(&request.session_id, now).await?;
+            return Ok(SessionSkillMutationExecution {
+                session_id: request.session_id,
+                snapshot: SessionSkillMutationSnapshot::new(
+                    "accepted",
+                    "skill.proposal.accepted",
+                    "none",
+                    "proposal was already accepted",
+                    state,
+                    Some(SessionSkillPendingProposalSnapshot::from(&proposal)),
+                )?,
+                evidence: Vec::new(),
             });
         }
-        Ok(SkillPreviewExecution {
-            session_id: session.session_id,
-            snapshot,
+        if proposal.status != zen_agent_domain::SkillAttachmentProposalStatus::Pending {
+            return Err(SessionSkillAttachmentServiceError::new(
+                SessionSkillAttachmentServiceErrorKind::Conflict,
+                "skill.proposal.terminal_conflict",
+            ));
+        }
+        let validation_request = PreviewSkillForSessionRequest {
+            session_id: request.session_id.0.to_string(),
+            skill_name: proposal
+                .skill_identity
+                .stable_skill_name
+                .as_str()
+                .to_owned(),
+            intent_summary: None,
+        }
+        .validate()
+        .map_err(|_| session_skill_internal())?;
+        let current = self
+            .evaluate_current_skill_for_session(&validation_request)
+            .await
+            .map_err(map_preview_mutation_error)?;
+        let current_identity = current
+            .snapshot
+            .content_identity()
+            .proposal_identity()
+            .map_err(|_| session_skill_internal())?;
+        let digest_matches = current
+            .snapshot
+            .content_identity()
+            .attachment_decision_digest()
+            == proposal.attachment_decision_digest.as_str();
+        let attachable = matches!(
+            current.snapshot.posture(),
+            SkillPreviewPosture::Ready | SkillPreviewPosture::Warn
+        );
+        if current_identity != proposal.skill_identity || !digest_matches || !attachable {
+            let stale = self
+                .deps
+                .session_skill_state
+                .resolve_proposal_for_m1(ResolveProposalForM1Input {
+                    session_id: request.session_id.clone(),
+                    proposal_id: request.proposal_id,
+                    decision: ResolveProposalForM1Decision::Stale,
+                    source: zen_agent_domain::SkillAttachmentResolutionSource::ServiceRevalidation,
+                    now,
+                })
+                .await
+                .map_err(map_session_skill_state_error)?;
+            return self
+                .proposal_only_mutation(
+                    request.session_id,
+                    stale,
+                    "stale",
+                    "skill.proposal.stale",
+                    "preview",
+                    RuntimeEventKind::SkillAttachmentProposalStale,
+                    now,
+                )
+                .await;
+        }
+
+        let attachment = SessionSkillAttachment {
+            skill_identity: current_identity,
+            proposal_id: Some(proposal.proposal_id.clone()),
+            attached_by: request.operator_source.attached_by(),
+            attached_at: now,
+        };
+        let outcome = self
+            .deps
+            .session_skill_state
+            .confirm_validated_proposal(ConfirmValidatedProposalInput {
+                proposal,
+                attachment: attachment.clone(),
+                expected_revision: request.expected_revision,
+                now,
+            })
+            .await
+            .map_err(map_session_skill_state_error)?;
+        let (posture, reason, next_action, proposal, state, emit) = match outcome {
+            ConfirmValidatedProposalOutcome::Accepted { proposal, state } => (
+                "accepted",
+                "skill.proposal.accepted",
+                "none",
+                proposal,
+                state,
+                true,
+            ),
+            ConfirmValidatedProposalOutcome::AlreadyAccepted { proposal, state } => (
+                "accepted",
+                "skill.proposal.accepted",
+                "none",
+                proposal,
+                state,
+                false,
+            ),
+            ConfirmValidatedProposalOutcome::ProposalConflict { .. } => {
+                return Err(SessionSkillAttachmentServiceError::new(
+                    SessionSkillAttachmentServiceErrorKind::Conflict,
+                    "skill.proposal.conflict",
+                ));
+            }
+            ConfirmValidatedProposalOutcome::RevisionConflict { state } => {
+                return self
+                    .conflict_execution(request.session_id, state, now)
+                    .await;
+            }
+            ConfirmValidatedProposalOutcome::ActiveLimitReached { state } => {
+                let snapshot = self.state_snapshot_from(state).await?;
+                return Ok(SessionSkillMutationExecution {
+                    session_id: request.session_id,
+                    snapshot: SessionSkillMutationSnapshot::new(
+                        "active_limit_reached",
+                        "skill.session.active_limit_reached",
+                        "detach_then_retry",
+                        "session skill attachment limit reached",
+                        snapshot,
+                        None,
+                    )?,
+                    evidence: Vec::new(),
+                });
+            }
+        };
+        let state_snapshot = self.state_snapshot_from(state.clone()).await?;
+        let mut evidence = Vec::new();
+        if emit {
+            evidence.push(skill_evidence(
+                RuntimeEventKind::SkillAttachmentConfirmed,
+                &SkillProposalEventPayload::from_proposal(&proposal),
+            )?);
+            evidence.push(skill_evidence(
+                RuntimeEventKind::SessionSkillAttached,
+                &SessionSkillMutationEventPayload::from_state(
+                    &state,
+                    &attachment,
+                    SessionSkillReasonCode::SessionAttached,
+                    now,
+                ),
+            )?);
+        }
+        Ok(SessionSkillMutationExecution {
+            session_id: request.session_id,
+            snapshot: SessionSkillMutationSnapshot::new(
+                posture,
+                reason,
+                next_action,
+                "skill attachment proposal accepted",
+                state_snapshot,
+                Some(SessionSkillPendingProposalSnapshot::from(&proposal)),
+            )?,
             evidence,
+        })
+    }
+
+    pub(crate) async fn attach_session_skill_direct(
+        &self,
+        request: AttachSessionSkillDirectRequest,
+    ) -> Result<SessionSkillMutationExecution, SessionSkillAttachmentServiceError> {
+        let request = request.validate()?;
+        let validation_request = PreviewSkillForSessionRequest {
+            session_id: request.session_id.0.to_string(),
+            skill_name: request.skill_name.as_str().to_owned(),
+            intent_summary: None,
+        }
+        .validate()
+        .map_err(|_| session_skill_internal())?;
+        let now = OffsetDateTime::now_utc();
+        let current = self
+            .evaluate_current_skill_for_session(&validation_request)
+            .await
+            .map_err(map_preview_mutation_error)?;
+        if !matches!(
+            current.snapshot.posture(),
+            SkillPreviewPosture::Ready | SkillPreviewPosture::Warn
+        ) {
+            let (posture, reason, next_action) =
+                if current.snapshot.posture() == &SkillPreviewPosture::SetupRequired {
+                    (
+                        "setup_required",
+                        "skill.preview.setup_required",
+                        "complete_setup",
+                    )
+                } else {
+                    ("blocked", "skill.preview.blocked", "preview")
+                };
+            let state = self.state_snapshot(&request.session_id, now).await?;
+            return Ok(SessionSkillMutationExecution {
+                session_id: request.session_id,
+                snapshot: SessionSkillMutationSnapshot::new(
+                    posture,
+                    reason,
+                    next_action,
+                    "skill is not currently attachable",
+                    state,
+                    None,
+                )?,
+                evidence: Vec::new(),
+            });
+        }
+        let attachment = SessionSkillAttachment {
+            skill_identity: current
+                .snapshot
+                .content_identity()
+                .proposal_identity()
+                .map_err(|_| session_skill_internal())?,
+            proposal_id: None,
+            attached_by: request.operator_source.attached_by(),
+            attached_at: now,
+        };
+        let outcome = self
+            .deps
+            .session_skill_state
+            .upsert_validated_attachment(
+                ValidatedSessionSkillAttachment {
+                    session_id: request.session_id.clone(),
+                    attachment: attachment.clone(),
+                },
+                request.expected_revision,
+            )
+            .await
+            .map_err(map_session_skill_state_error)?;
+        let (posture, reason, state, emit) = match outcome {
+            UpsertSessionSkillOutcome::Attached(state) => {
+                ("attached", "skill.session.attached", state, true)
+            }
+            UpsertSessionSkillOutcome::Reattached(state) => {
+                ("reattached", "skill.session.attached", state, true)
+            }
+            UpsertSessionSkillOutcome::AlreadyAttached(state) => (
+                "already_attached",
+                "skill.session.already_attached",
+                state,
+                false,
+            ),
+            UpsertSessionSkillOutcome::ActiveLimitReached(state) => {
+                let snapshot = self.state_snapshot_from(state).await?;
+                return Ok(SessionSkillMutationExecution {
+                    session_id: request.session_id,
+                    snapshot: SessionSkillMutationSnapshot::new(
+                        "active_limit_reached",
+                        "skill.session.active_limit_reached",
+                        "detach_then_retry",
+                        "session skill attachment limit reached",
+                        snapshot,
+                        None,
+                    )?,
+                    evidence: Vec::new(),
+                });
+            }
+            UpsertSessionSkillOutcome::RevisionConflict(state) => {
+                return self
+                    .conflict_execution(request.session_id, state, now)
+                    .await;
+            }
+        };
+        let evidence = if emit {
+            vec![skill_evidence(
+                RuntimeEventKind::SessionSkillAttached,
+                &SessionSkillMutationEventPayload::from_state(
+                    &state,
+                    &attachment,
+                    SessionSkillReasonCode::SessionAttached,
+                    now,
+                ),
+            )?]
+        } else {
+            Vec::new()
+        };
+        Ok(SessionSkillMutationExecution {
+            session_id: request.session_id,
+            snapshot: SessionSkillMutationSnapshot::new(
+                posture,
+                reason,
+                "none",
+                "session skill attachment updated",
+                self.state_snapshot_from(state).await?,
+                None,
+            )?,
+            evidence,
+        })
+    }
+
+    pub(crate) async fn detach_session_skill(
+        &self,
+        request: DetachSessionSkillRequest,
+    ) -> Result<SessionSkillMutationExecution, SessionSkillAttachmentServiceError> {
+        let request = request.validate()?;
+        self.ensure_session_exists(&request.session_id).await?;
+        let now = OffsetDateTime::now_utc();
+        let before = self
+            .deps
+            .session_skill_state
+            .get_state(&request.session_id, now)
+            .await
+            .map_err(map_session_skill_state_error)?;
+        let removed = before
+            .attachment(&request.skill_name)
+            .cloned()
+            .map(|mut attachment| {
+                attachment.attached_by = request.operator_source.attached_by();
+                attachment
+            });
+        let outcome = self
+            .deps
+            .session_skill_state
+            .detach(
+                request.session_id.clone(),
+                request.skill_name,
+                request.expected_revision,
+                now,
+            )
+            .await
+            .map_err(map_session_skill_state_error)?;
+        let (posture, reason, state, emit) = match outcome {
+            DetachSessionSkillOutcome::Detached(state) => {
+                ("detached", "skill.session.detached", state, true)
+            }
+            DetachSessionSkillOutcome::NotAttached(state) => {
+                ("not_attached", "skill.session.not_attached", state, false)
+            }
+            DetachSessionSkillOutcome::RevisionConflict(state) => {
+                return self
+                    .conflict_execution(request.session_id, state, now)
+                    .await;
+            }
+        };
+        let evidence = if emit {
+            removed
+                .as_ref()
+                .map(|attachment| {
+                    skill_evidence(
+                        RuntimeEventKind::SessionSkillDetached,
+                        &SessionSkillMutationEventPayload::from_state(
+                            &state,
+                            attachment,
+                            SessionSkillReasonCode::SessionDetached,
+                            now,
+                        ),
+                    )
+                })
+                .transpose()?
+                .into_iter()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok(SessionSkillMutationExecution {
+            session_id: request.session_id,
+            snapshot: SessionSkillMutationSnapshot::new(
+                posture,
+                reason,
+                "none",
+                "session skill detach completed",
+                self.state_snapshot_from(state).await?,
+                None,
+            )?,
+            evidence,
+        })
+    }
+
+    pub(crate) async fn get_session_skill_state(
+        &self,
+        request: GetSessionSkillStateRequest,
+    ) -> Result<SessionSkillStateSnapshot, SessionSkillAttachmentServiceError> {
+        let session_id = request.validate()?;
+        self.ensure_session_exists(&session_id).await?;
+        self.state_snapshot(&session_id, OffsetDateTime::now_utc())
+            .await
+    }
+
+    async fn ensure_session_exists(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+    ) -> Result<(), SessionSkillAttachmentServiceError> {
+        let exists = self
+            .deps
+            .sessions
+            .get_session(session_id)
+            .await
+            .map_err(|_| session_skill_unavailable())?
+            .is_some();
+        if !exists {
+            return Err(session_skill_not_found());
+        }
+        Ok(())
+    }
+
+    async fn state_snapshot(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        now: OffsetDateTime,
+    ) -> Result<SessionSkillStateSnapshot, SessionSkillAttachmentServiceError> {
+        let state = self
+            .deps
+            .session_skill_state
+            .get_state(session_id, now)
+            .await
+            .map_err(map_session_skill_state_error)?;
+        self.state_snapshot_from(state).await
+    }
+
+    async fn state_snapshot_from(
+        &self,
+        state: zen_agent_domain::SessionSkillState,
+    ) -> Result<SessionSkillStateSnapshot, SessionSkillAttachmentServiceError> {
+        let pending = self
+            .deps
+            .session_skill_state
+            .list_pending(&state.session_id)
+            .await
+            .map_err(map_session_skill_state_error)?;
+        Ok(SessionSkillStateSnapshot::from_state(&state, &pending))
+    }
+
+    async fn conflict_execution(
+        &self,
+        session_id: zen_agent_domain::SessionId,
+        state: zen_agent_domain::SessionSkillState,
+        _now: OffsetDateTime,
+    ) -> Result<SessionSkillMutationExecution, SessionSkillAttachmentServiceError> {
+        Ok(SessionSkillMutationExecution {
+            session_id,
+            snapshot: SessionSkillMutationSnapshot::new(
+                "revision_conflict",
+                "skill.session.revision_conflict",
+                "retry_with_latest_revision",
+                "session skill state revision changed",
+                self.state_snapshot_from(state).await?,
+                None,
+            )?,
+            evidence: Vec::new(),
+        })
+    }
+
+    async fn proposal_only_mutation(
+        &self,
+        session_id: zen_agent_domain::SessionId,
+        proposal: zen_agent_domain::SkillAttachmentProposal,
+        posture: &str,
+        reason: &str,
+        next_action: &str,
+        event_kind: RuntimeEventKind,
+        now: OffsetDateTime,
+    ) -> Result<SessionSkillMutationExecution, SessionSkillAttachmentServiceError> {
+        let snapshot = self.state_snapshot(&session_id, now).await?;
+        Ok(SessionSkillMutationExecution {
+            session_id,
+            snapshot: SessionSkillMutationSnapshot::new(
+                posture,
+                reason,
+                next_action,
+                "skill attachment proposal resolved",
+                snapshot,
+                Some(SessionSkillPendingProposalSnapshot::from(&proposal)),
+            )?,
+            evidence: vec![skill_evidence(
+                event_kind,
+                &SkillProposalEventPayload::from_proposal(&proposal),
+            )?],
         })
     }
 
@@ -3346,6 +3929,87 @@ fn preview_internal() -> SkillPreviewServiceError {
         SkillPreviewServiceErrorKind::Internal,
         "skill.preview.internal",
     )
+}
+
+fn resolution_source(
+    source: crate::SessionSkillOperatorSource,
+) -> zen_agent_domain::SkillAttachmentResolutionSource {
+    match source {
+        crate::SessionSkillOperatorSource::Cli => {
+            zen_agent_domain::SkillAttachmentResolutionSource::OperatorCli
+        }
+        crate::SessionSkillOperatorSource::Tui => {
+            zen_agent_domain::SkillAttachmentResolutionSource::OperatorTui
+        }
+        crate::SessionSkillOperatorSource::Api => {
+            zen_agent_domain::SkillAttachmentResolutionSource::OperatorApi
+        }
+    }
+}
+
+fn session_skill_not_found() -> SessionSkillAttachmentServiceError {
+    SessionSkillAttachmentServiceError::new(
+        SessionSkillAttachmentServiceErrorKind::NotFound,
+        "skill.session.not_found",
+    )
+}
+
+fn session_skill_unavailable() -> SessionSkillAttachmentServiceError {
+    SessionSkillAttachmentServiceError::new(
+        SessionSkillAttachmentServiceErrorKind::Unavailable,
+        "skill.session.unavailable",
+    )
+}
+
+fn session_skill_internal() -> SessionSkillAttachmentServiceError {
+    SessionSkillAttachmentServiceError::new(
+        SessionSkillAttachmentServiceErrorKind::Internal,
+        "skill.session.internal",
+    )
+}
+
+fn map_preview_mutation_error(
+    error: SkillPreviewServiceError,
+) -> SessionSkillAttachmentServiceError {
+    let kind = match error.kind() {
+        SkillPreviewServiceErrorKind::InvalidArgument => {
+            SessionSkillAttachmentServiceErrorKind::InvalidArgument
+        }
+        SkillPreviewServiceErrorKind::NotFound => SessionSkillAttachmentServiceErrorKind::NotFound,
+        SkillPreviewServiceErrorKind::ScopeMismatch => {
+            SessionSkillAttachmentServiceErrorKind::Conflict
+        }
+        SkillPreviewServiceErrorKind::Unavailable => {
+            SessionSkillAttachmentServiceErrorKind::Unavailable
+        }
+        SkillPreviewServiceErrorKind::Internal => SessionSkillAttachmentServiceErrorKind::Internal,
+    };
+    SessionSkillAttachmentServiceError::new(kind, error.reason_code())
+}
+
+fn map_session_skill_state_error(
+    error: crate::session::session_skill_state::SessionSkillStateServiceError,
+) -> SessionSkillAttachmentServiceError {
+    use crate::session::session_skill_state::SessionSkillStateServiceErrorKind as Kind;
+    let kind = match error.kind() {
+        Kind::InvalidArgument => SessionSkillAttachmentServiceErrorKind::InvalidArgument,
+        Kind::NotFound => SessionSkillAttachmentServiceErrorKind::NotFound,
+        Kind::Conflict | Kind::ConfirmationRevalidationRequired => {
+            SessionSkillAttachmentServiceErrorKind::Conflict
+        }
+        Kind::PersistenceUnavailable => SessionSkillAttachmentServiceErrorKind::Unavailable,
+    };
+    SessionSkillAttachmentServiceError::new(kind, error.reason_code())
+}
+
+fn skill_evidence<T: serde::Serialize>(
+    event_kind: RuntimeEventKind,
+    payload: &T,
+) -> Result<SkillDiscoveryEvidenceRecord, SessionSkillAttachmentServiceError> {
+    Ok(SkillDiscoveryEvidenceRecord {
+        event_kind,
+        payload_json: serde_json::to_string(payload).map_err(|_| session_skill_internal())?,
+    })
 }
 
 #[async_trait]

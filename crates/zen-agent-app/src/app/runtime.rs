@@ -240,6 +240,41 @@ impl ZenAgentApp {
         self.architecture().preview_skill_for_session(request).await
     }
 
+    pub async fn resolve_skill_attachment_proposal_for_test(
+        &self,
+        request: crate::ResolveSkillAttachmentProposalRequest,
+    ) -> Result<crate::SessionSkillMutationSnapshot, crate::SessionSkillAttachmentServiceError>
+    {
+        self.architecture()
+            .resolve_skill_attachment_proposal(request)
+            .await
+    }
+
+    pub async fn attach_session_skill_direct_for_test(
+        &self,
+        request: crate::AttachSessionSkillDirectRequest,
+    ) -> Result<crate::SessionSkillMutationSnapshot, crate::SessionSkillAttachmentServiceError>
+    {
+        self.architecture()
+            .attach_session_skill_direct(request)
+            .await
+    }
+
+    pub async fn detach_session_skill_for_test(
+        &self,
+        request: crate::DetachSessionSkillRequest,
+    ) -> Result<crate::SessionSkillMutationSnapshot, crate::SessionSkillAttachmentServiceError>
+    {
+        self.architecture().detach_session_skill(request).await
+    }
+
+    pub async fn get_session_skill_state_for_test(
+        &self,
+        request: crate::GetSessionSkillStateRequest,
+    ) -> Result<crate::SessionSkillStateSnapshot, crate::SessionSkillAttachmentServiceError> {
+        self.architecture().get_session_skill_state(request).await
+    }
+
     pub async fn recommend_skills_for_session_for_test(
         &self,
         session_id: String,

@@ -3,6 +3,7 @@ pub mod catalog_projection;
 pub mod catalog_snapshot;
 pub mod lifecycle;
 pub mod service;
+pub mod session_skill_attachment;
 pub mod skill_attachment_evaluator;
 pub mod skill_authoring;
 pub mod skill_authoring_check;

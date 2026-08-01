@@ -2900,6 +2900,97 @@ impl RuntimeArchitecture {
         Ok(execution.snapshot)
     }
 
+    pub(crate) async fn resolve_skill_attachment_proposal(
+        &self,
+        request: crate::ResolveSkillAttachmentProposalRequest,
+    ) -> Result<crate::SessionSkillMutationSnapshot, crate::SessionSkillAttachmentServiceError>
+    {
+        let execution = self
+            .services
+            .extensions
+            .resolve_skill_attachment_proposal(request)
+            .await?;
+        self.append_session_skill_mutation_evidence(execution).await
+    }
+
+    pub(crate) async fn attach_session_skill_direct(
+        &self,
+        request: crate::AttachSessionSkillDirectRequest,
+    ) -> Result<crate::SessionSkillMutationSnapshot, crate::SessionSkillAttachmentServiceError>
+    {
+        let execution = self
+            .services
+            .extensions
+            .attach_session_skill_direct(request)
+            .await?;
+        self.append_session_skill_mutation_evidence(execution).await
+    }
+
+    pub(crate) async fn detach_session_skill(
+        &self,
+        request: crate::DetachSessionSkillRequest,
+    ) -> Result<crate::SessionSkillMutationSnapshot, crate::SessionSkillAttachmentServiceError>
+    {
+        let execution = self
+            .services
+            .extensions
+            .detach_session_skill(request)
+            .await?;
+        self.append_session_skill_mutation_evidence(execution).await
+    }
+
+    pub(crate) async fn get_session_skill_state(
+        &self,
+        request: crate::GetSessionSkillStateRequest,
+    ) -> Result<crate::SessionSkillStateSnapshot, crate::SessionSkillAttachmentServiceError> {
+        self.services
+            .extensions
+            .get_session_skill_state(request)
+            .await
+    }
+
+    async fn append_session_skill_mutation_evidence(
+        &self,
+        execution: crate::extensions::session_skill_attachment::SessionSkillMutationExecution,
+    ) -> Result<crate::SessionSkillMutationSnapshot, crate::SessionSkillAttachmentServiceError>
+    {
+        let events = self
+            .services
+            .session
+            .list(&execution.session_id)
+            .await
+            .map_err(|_| {
+                crate::SessionSkillAttachmentServiceError::new(
+                    crate::SessionSkillAttachmentServiceErrorKind::Unavailable,
+                    "skill.session.evidence_read_unavailable",
+                )
+            })?;
+        let mut next_sequence_no = events
+            .iter()
+            .map(|event| event.sequence_no)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        for record in &execution.evidence {
+            self.services
+                .session
+                .append(
+                    &execution.session_id,
+                    &mut next_sequence_no,
+                    record.event_kind.clone(),
+                    record.payload_json.clone(),
+                )
+                .await
+                .map_err(|_| {
+                    crate::SessionSkillAttachmentServiceError::new(
+                        crate::SessionSkillAttachmentServiceErrorKind::Unavailable,
+                        "skill.session.evidence_append_unavailable",
+                    )
+                })?;
+        }
+        Ok(execution.snapshot)
+    }
+
     pub(crate) async fn recommend_skills_for_session_for_test(
         &self,
         request: crate::SessionSkillRecommendationRequest,

@@ -187,6 +187,14 @@ pub use scheduler::{
 };
 pub use zen_agent_domain::SkillAuthoringPosture;
 
+pub use extensions::session_skill_attachment::{
+    AttachSessionSkillDirectRequest, DetachSessionSkillRequest, GetSessionSkillStateRequest,
+    ResolveSkillAttachmentProposalDecision, ResolveSkillAttachmentProposalRequest,
+    SessionSkillAttachmentServiceError, SessionSkillAttachmentServiceErrorKind,
+    SessionSkillAttachmentSnapshot, SessionSkillMutationSnapshot, SessionSkillOperatorSource,
+    SessionSkillPendingProposalSnapshot, SessionSkillStateSnapshot,
+    MAX_SESSION_SKILL_MUTATION_SUMMARY_BYTES,
+};
 pub use extensions::skill_preview::{
     build_skill_preview_snapshot, project_skill_preview_budget, project_skill_preview_tool_json,
     PreviewSkillForSessionRequest, SessionSkillRecommendationRequest, SkillDiscoveryEvidenceRecord,
