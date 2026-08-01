@@ -283,6 +283,10 @@ fn compact_output(
     tool_name: &str,
     original_output_json: &str,
 ) -> Result<(ToolOutputCompactionRule, String)> {
+    if matches!(tool_name, "skill.recommend" | "skill.preview") {
+        return compact_skill_discovery_output(tool_name, original_output_json);
+    }
+
     if matches!(
         tool_name,
         "native.fs.list" | "native.fs.glob" | "native.fs.grep"
@@ -446,6 +450,87 @@ fn compact_output(
             "stderr_truncated": stderr_truncated,
         })
         .to_string(),
+    ))
+}
+
+fn compact_skill_discovery_output(
+    tool_name: &str,
+    original_output_json: &str,
+) -> Result<(ToolOutputCompactionRule, String)> {
+    let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+    let expected_contract = if tool_name == "skill.recommend" {
+        "skill_recommendation"
+    } else {
+        "skill_preview"
+    };
+    if parsed.get("contract_kind").and_then(|value| value.as_str()) != Some(expected_contract) {
+        return Ok((
+            ToolOutputCompactionRule::JsonFieldPrune,
+            json!({
+                "contract_kind": expected_contract,
+                "summary_kind": "skill_discovery_invalid_contract",
+                "reason_code": "skill.discovery.invalid_contract",
+            })
+            .to_string(),
+        ));
+    }
+
+    let fields = if tool_name == "skill.recommend" {
+        [
+            "contract_kind",
+            "catalog_scope",
+            "catalog_generated_at",
+            "entries",
+            "matched_count",
+            "returned_count",
+            "omitted_counts",
+            "reason_codes",
+            "human_summary",
+            "next_action",
+            "omitted_unknown_active_skill_count",
+        ]
+        .as_slice()
+    } else {
+        [
+            "contract_kind",
+            "content_identity",
+            "metadata",
+            "catalog_generated_at",
+            "posture",
+            "match_reason_codes",
+            "diagnostics",
+            "linked_files",
+            "budget",
+            "executable",
+            "proposal",
+            "reason_codes",
+            "next_action",
+            "omitted_counts",
+            "human_summary",
+        ]
+        .as_slice()
+    };
+    let mut projection = serde_json::Map::new();
+    for field in fields {
+        if let Some(value) = parsed.get(*field) {
+            let value = if matches!(*field, "entries" | "linked_files") {
+                value
+                    .as_array()
+                    .map(|items| serde_json::Value::Array(items.iter().take(5).cloned().collect()))
+                    .unwrap_or_else(|| value.clone())
+            } else {
+                value.clone()
+            };
+            projection.insert((*field).to_owned(), value);
+        }
+    }
+    projection.insert(
+        "summary_kind".to_owned(),
+        serde_json::Value::String("skill_discovery_metadata_summary".to_owned()),
+    );
+    Ok((
+        ToolOutputCompactionRule::JsonFieldPrune,
+        serde_json::Value::Object(projection).to_string(),
     ))
 }
 

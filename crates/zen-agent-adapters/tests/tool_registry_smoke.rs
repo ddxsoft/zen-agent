@@ -19,6 +19,46 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
 
+#[tokio::test]
+async fn skill_discovery_specs_are_registered_default_off_and_test_gated() -> Result<()> {
+    let disabled = StaticToolRegistry::for_v0_17_m2_with_skill_discovery(false);
+    let recommend = disabled
+        .get_tool("skill.recommend")
+        .await?
+        .expect("registered recommendation spec");
+    assert_eq!(recommend.availability, ToolAvailability::Disabled);
+    assert_eq!(recommend.category, ToolCategory::System);
+    assert_eq!(recommend.permission_level, ToolPermissionLevel::Read);
+    assert_eq!(recommend.toolset, "skill.discovery");
+    assert!(!recommend.is_high_frequency);
+    assert!(recommend.required_sandbox_capabilities.is_empty());
+    assert_eq!(recommend.max_result_bytes, Some(16 * 1024));
+    assert_eq!(
+        recommend.default_compaction_rule,
+        "skill_discovery_metadata_summary"
+    );
+    assert!(recommend.input_schema.requires_field("query_text"));
+    assert!(!recommend.input_schema.requires_field("limit"));
+
+    let enabled = StaticToolRegistry::for_v0_17_m2_with_skill_discovery(true);
+    let visible = enabled
+        .list_tools(
+            ToolSpecQuery::all()
+                .with_scope(ToolScope::ModelVisible)
+                .with_availability(ToolAvailability::Available),
+        )
+        .await?;
+    let visible_names = visible
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect::<Vec<_>>();
+    assert!(visible_names.contains(&"skill.recommend"));
+    assert!(visible_names.contains(&"skill.preview"));
+    assert!(!visible_names.contains(&"skill.attach"));
+    assert!(!visible_names.contains(&"skill.detach"));
+    Ok(())
+}
+
 #[test]
 fn mcp_registry_discovery_rejects_invalid_signature() {
     let fixture = signed_mcp_registry_fixture("publisher-primary", None, None);

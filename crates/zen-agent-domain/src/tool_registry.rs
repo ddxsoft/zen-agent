@@ -408,15 +408,35 @@ impl ToolAvailability {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolInputSchema {
     pub required_fields: Vec<ToolInputField>,
+    pub optional_fields: Vec<ToolInputField>,
 }
 
 impl ToolInputSchema {
     pub fn object(fields: Vec<(String, String)>) -> Self {
+        Self::object_with_optional(fields, Vec::new())
+    }
+
+    pub fn object_with_optional(
+        required: Vec<(String, String)>,
+        optional: Vec<(String, String)>,
+    ) -> Self {
+        let required_fields = required
+            .into_iter()
+            .map(|(name, value_type)| ToolInputField { name, value_type })
+            .collect::<Vec<_>>();
+        let optional_fields = optional
+            .into_iter()
+            .map(|(name, value_type)| ToolInputField { name, value_type })
+            .collect::<Vec<_>>();
+        assert!(
+            required_fields.iter().all(|required| optional_fields
+                .iter()
+                .all(|optional| optional.name != required.name)),
+            "tool schema property cannot be both required and optional"
+        );
         Self {
-            required_fields: fields
-                .into_iter()
-                .map(|(name, value_type)| ToolInputField { name, value_type })
-                .collect(),
+            required_fields,
+            optional_fields,
         }
     }
 

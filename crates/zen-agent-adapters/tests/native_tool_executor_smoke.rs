@@ -1001,6 +1001,43 @@ async fn builtin_tool_output_compactor_summarizes_verbose_shell_output() -> Resu
 }
 
 #[tokio::test]
+async fn builtin_tool_output_compactor_prunes_skill_discovery_without_raw_prefix() -> Result<()> {
+    let compactor = BuiltinToolOutputCompactor::default();
+    let result = compactor
+        .compact_tool_output(ToolOutputCompactionRequest {
+            workspace_id: "default".to_owned(),
+            session_id: "session-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            tool_call_id: "tool-call-discovery".to_owned(),
+            tool_name: "skill.preview".to_owned(),
+            original_output_json: serde_json::json!({
+                "contract_kind": "skill_preview",
+                "content_identity": {"stable_skill_name": "skill.safe-execution"},
+                "metadata": {"display_name": "Safe execution"},
+                "posture": "ready",
+                "reason_codes": ["skill.preview.ready"],
+                "budget": {"posture": "fits"},
+                "proposal": {"proposal_id": "proposal-1"},
+                "omitted_counts": {"linked_files": 0},
+                "unsafe_regression_field": "SKILL_DISCOVERY_RAW_SENTINEL"
+            })
+            .to_string(),
+            reduction_policy: zen_agent_domain::ContextReductionPolicy::default(),
+        })
+        .await?;
+
+    assert_eq!(
+        result.evidence.rule,
+        ToolOutputCompactionRule::JsonFieldPrune
+    );
+    assert!(!result
+        .compacted_output_json
+        .contains("SKILL_DISCOVERY_RAW_SENTINEL"));
+    assert!(!result.compacted_output_json.contains("selected_prefix"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn builtin_tool_output_compactor_summarizes_native_fs_edit_outcome() -> Result<()> {
     let compactor = BuiltinToolOutputCompactor::default();
     let result = compactor

@@ -329,6 +329,7 @@ fn map_tool_spec(tool: &ToolSpec) -> Value {
                 .input_schema
                 .required_fields
                 .iter()
+                .chain(tool.input_schema.optional_fields.iter())
                 .map(|field| (field.name.clone(), map_input_field(field)))
                 .collect::<serde_json::Map<_, _>>(),
             "required": tool

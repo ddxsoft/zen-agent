@@ -141,15 +141,17 @@ async fn openai_compatible_chat_model_maps_tool_replay_messages_and_decodes_tool
     let tools = vec![ToolSpec::native(
         "native.echo",
         "Echoes text",
-        ToolInputSchema::object(vec![
-            ("text".to_owned(), "string".to_owned()),
-            ("metadata".to_owned(), "object".to_owned()),
-            ("count".to_owned(), "integer".to_owned()),
-            ("ratio".to_owned(), "number".to_owned()),
-            ("enabled".to_owned(), "boolean".to_owned()),
-            ("tags".to_owned(), "array".to_owned()),
-            ("mystery".to_owned(), "mystery".to_owned()),
-        ]),
+        ToolInputSchema::object_with_optional(
+            vec![
+                ("text".to_owned(), "string".to_owned()),
+                ("metadata".to_owned(), "object".to_owned()),
+                ("count".to_owned(), "integer".to_owned()),
+                ("ratio".to_owned(), "number".to_owned()),
+                ("enabled".to_owned(), "boolean".to_owned()),
+                ("tags".to_owned(), "array".to_owned()),
+            ],
+            vec![("mystery".to_owned(), "mystery".to_owned())],
+        ),
     )];
 
     let first = model
@@ -221,7 +223,7 @@ async fn openai_compatible_chat_model_maps_tool_replay_messages_and_decodes_tool
     );
     assert_eq!(
         first_body["tools"][0]["function"]["parameters"]["required"],
-        serde_json::json!(["text", "metadata", "count", "ratio", "enabled", "tags", "mystery"])
+        serde_json::json!(["text", "metadata", "count", "ratio", "enabled", "tags"])
     );
     assert_eq!(
         first_body["tools"][0]["function"]["parameters"]["additionalProperties"],

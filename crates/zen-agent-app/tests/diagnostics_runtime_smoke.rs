@@ -3817,6 +3817,50 @@ async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
 }
 
 #[tokio::test]
+async fn readiness_skill_discovery_visibility_follows_explicit_test_gate() -> Result<()> {
+    let default_app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .build()
+        .await?;
+    let blocked = default_app
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            prompt_text: Some(
+                "tool:skill.preview {\"skill_name\":\"skill.safe-execution\"}".to_owned(),
+            ),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+    let blocked_tools = blocked
+        .checks
+        .iter()
+        .find(|check| check.check_id == "tools.visibility")
+        .expect("tool readiness check");
+    assert_eq!(
+        blocked_tools.reason_code,
+        "readiness.tools.requested_tool_not_visible"
+    );
+
+    let enabled_app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_skill_discovery_tools_enabled_for_test(true)
+        .build()
+        .await?;
+    let ready = enabled_app
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            prompt_text: Some(
+                "tool:skill.preview {\"skill_name\":\"skill.safe-execution\"}".to_owned(),
+            ),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+    let ready_tools = ready
+        .checks
+        .iter()
+        .find(|check| check.check_id == "tools.visibility")
+        .expect("tool readiness check");
+    assert_eq!(ready_tools.reason_code, "readiness.tools.ready");
+    Ok(())
+}
+
+#[tokio::test]
 async fn readiness_reports_skill_package_and_lifecycle_closure() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()

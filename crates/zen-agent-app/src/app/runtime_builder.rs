@@ -210,6 +210,7 @@ pub struct RuntimeDependencyConfig {
     channel_streaming: Option<crate::channel::workflow::stream::ChannelStreamSupervisorConfig>,
     channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     max_model_tool_turns: Option<usize>,
+    skill_discovery_tools_enabled_for_test: bool,
     knowledge: Option<RuntimeKnowledgeDeps>,
     session_skills: Option<RuntimeSessionSkillDeps>,
 }
@@ -245,6 +246,11 @@ impl RuntimeBuilder {
 
     pub fn with_max_model_tool_turns(mut self, max_model_tool_turns: usize) -> Self {
         self.config.max_model_tool_turns = Some(max_model_tool_turns);
+        self
+    }
+
+    pub fn with_skill_discovery_tools_enabled_for_test(mut self, enabled: bool) -> Self {
+        self.config.skill_discovery_tools_enabled_for_test = enabled;
         self
     }
 
@@ -627,6 +633,9 @@ impl RuntimeBuilder {
             channel_streaming: self.config.channel_streaming.unwrap_or_default(),
             channel_transport_registry: self.config.channel_transport_registry,
             max_model_tool_turns: self.config.max_model_tool_turns,
+            skill_discovery_tools_enabled_for_test: self
+                .config
+                .skill_discovery_tools_enabled_for_test,
             knowledge: self.config.knowledge,
             session_skill_deps: self.config.session_skills,
             ..RuntimeOptions::default()
@@ -693,7 +702,9 @@ where
     build_sqlite_runtime_architecture_with_tooling(
         store,
         workspace_root,
-        StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
+        StaticToolRegistry::for_v0_17_m2_with_skill_discovery(
+            runtime_options.skill_discovery_tools_enabled_for_test,
+        ),
         tool_executor,
         chat_model,
         extension_catalog,

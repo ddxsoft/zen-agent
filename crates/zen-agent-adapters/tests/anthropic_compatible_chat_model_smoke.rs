@@ -72,6 +72,14 @@ async fn anthropic_messages_request_maps_roles_headers_and_decodes_final_text() 
     assert_eq!(body["messages"][0]["content"][0]["type"], "text");
     assert_eq!(body["tools"][0]["name"], "native.echo");
     assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
+    assert_eq!(
+        body["tools"][0]["input_schema"]["properties"]["limit"]["type"],
+        "integer"
+    );
+    assert_eq!(
+        body["tools"][0]["input_schema"]["required"],
+        serde_json::json!(["text"])
+    );
     Ok(())
 }
 
@@ -366,7 +374,10 @@ fn echo_tool() -> ToolSpec {
     ToolSpec::native(
         "native.echo",
         "Echo text",
-        ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+        ToolInputSchema::object_with_optional(
+            vec![("text".to_owned(), "string".to_owned())],
+            vec![("limit".to_owned(), "integer".to_owned())],
+        ),
     )
 }
 

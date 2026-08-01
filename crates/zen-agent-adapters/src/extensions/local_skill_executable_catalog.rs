@@ -22,6 +22,7 @@ pub fn local_skill_executable_tool_spec_from_manifest(
                 name: "input_json".to_owned(),
                 value_type: "string".to_owned(),
             }],
+            optional_fields: Vec::new(),
         },
         is_high_frequency: false,
         category: ToolCategory::Integration,

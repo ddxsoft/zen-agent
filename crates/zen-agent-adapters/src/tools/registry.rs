@@ -355,6 +355,49 @@ impl StaticNativeToolRegistry {
         Self { tools }
     }
 
+    pub fn for_v0_17_m2_with_skill_discovery(enabled: bool) -> Self {
+        let mut tools = Self::for_v0_6_7_m3_with_patch_and_readonly_git().tools;
+        let availability = if enabled {
+            ToolAvailability::Available
+        } else {
+            ToolAvailability::Disabled
+        };
+        let mut recommend = ToolSpec::native(
+            "skill.recommend",
+            "Recommend bounded skill metadata for the current session without activation.",
+            ToolInputSchema::object_with_optional(
+                vec![("query_text".to_owned(), "string".to_owned())],
+                vec![("limit".to_owned(), "integer".to_owned())],
+            ),
+        )
+        .with_category(ToolCategory::System)
+        .with_permission_level(ToolPermissionLevel::Read)
+        .with_toolset("skill.discovery")
+        .with_required_sandbox_capabilities(Vec::new())
+        .with_max_result_bytes(Some(16 * 1024))
+        .with_default_compaction_rule("skill_discovery_metadata_summary")
+        .with_availability(availability.clone());
+        recommend.is_high_frequency = false;
+        let mut preview = ToolSpec::native(
+            "skill.preview",
+            "Preview bounded skill metadata for the current session without activation.",
+            ToolInputSchema::object_with_optional(
+                vec![("skill_name".to_owned(), "string".to_owned())],
+                vec![("intent_summary".to_owned(), "string".to_owned())],
+            ),
+        )
+        .with_category(ToolCategory::System)
+        .with_permission_level(ToolPermissionLevel::Read)
+        .with_toolset("skill.discovery")
+        .with_required_sandbox_capabilities(Vec::new())
+        .with_max_result_bytes(Some(16 * 1024))
+        .with_default_compaction_rule("skill_discovery_metadata_summary")
+        .with_availability(availability);
+        preview.is_high_frequency = false;
+        tools.extend([recommend, preview]);
+        Self { tools }
+    }
+
     pub fn into_source(self) -> ToolRegistrySource {
         ToolRegistrySource {
             source_name: "static_builtin".to_owned(),
@@ -489,6 +532,15 @@ impl StaticToolRegistry {
         Self {
             inner: CompositeToolRegistry::from_sources(vec![
                 StaticNativeToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git().into_source(),
+                LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
+            ]),
+        }
+    }
+
+    pub fn for_v0_17_m2_with_skill_discovery(enabled: bool) -> Self {
+        Self {
+            inner: CompositeToolRegistry::from_sources(vec![
+                StaticNativeToolRegistry::for_v0_17_m2_with_skill_discovery(enabled).into_source(),
                 LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
             ]),
         }

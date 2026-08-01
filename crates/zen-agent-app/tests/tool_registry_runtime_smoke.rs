@@ -4,6 +4,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
+use zen_agent_adapters::McpStdioClient;
 use zen_agent_app::MemoryOnDemandRecallInput;
 use zen_agent_domain::{
     MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
@@ -12,7 +13,48 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::McpToolDescriptor;
 use zen_agent_ports::ToolSpecQuery;
-use zen_agent_adapters::McpStdioClient;
+
+#[tokio::test]
+async fn skill_discovery_tools_are_hidden_by_default_and_visible_only_with_test_gate() -> Result<()>
+{
+    let default_app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .build()
+        .await?;
+    let default_names = default_app
+        .list_visible_tools_for_model()
+        .await?
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect::<Vec<_>>();
+    assert!(!default_names.iter().any(|name| name == "skill.recommend"));
+    assert!(!default_names.iter().any(|name| name == "skill.preview"));
+    assert!(
+        !default_app
+            .runtime_options_for_test()
+            .skill_discovery_tools_enabled_for_test
+    );
+
+    let enabled_app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_skill_discovery_tools_enabled_for_test(true)
+        .build()
+        .await?;
+    let enabled_names = enabled_app
+        .list_visible_tools_for_model()
+        .await?
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect::<Vec<_>>();
+    assert!(enabled_names.iter().any(|name| name == "skill.recommend"));
+    assert!(enabled_names.iter().any(|name| name == "skill.preview"));
+    assert!(!enabled_names.iter().any(|name| name == "skill.attach"));
+    assert!(!enabled_names.iter().any(|name| name == "skill.detach"));
+    assert!(
+        enabled_app
+            .runtime_options_for_test()
+            .skill_discovery_tools_enabled_for_test
+    );
+    Ok(())
+}
 
 #[tokio::test]
 async fn mcp_registry_discover_creates_only_verified_candidate() -> Result<()> {
@@ -916,10 +958,9 @@ async fn mcp_operator_attest_makes_missing_readonly_hint_model_visible() -> Resu
         errors: Vec::new(),
     };
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .with_workspace_root(std::env::temp_dir().join(format!(
-            "zen-agent-mcp-attest-{}",
-            uuid::Uuid::new_v4()
-        )))
+        .with_workspace_root(
+            std::env::temp_dir().join(format!("zen-agent-mcp-attest-{}", uuid::Uuid::new_v4())),
+        )
         .build_mcp_operator_with_config(
             std::sync::Arc::new(client),
             catalog,

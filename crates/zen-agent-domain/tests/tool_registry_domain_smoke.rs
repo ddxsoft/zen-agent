@@ -45,6 +45,18 @@ fn mcp_registry_candidate_requires_sha256_manifest_digest() {
 }
 
 #[test]
+fn tool_input_schema_preserves_optional_properties_without_requiring_them() {
+    let schema = ToolInputSchema::object_with_optional(
+        vec![("query_text".to_owned(), "string".to_owned())],
+        vec![("limit".to_owned(), "integer".to_owned())],
+    );
+
+    assert!(schema.requires_field("query_text"));
+    assert!(!schema.requires_field("limit"));
+    assert_eq!(schema.optional_fields[0].name, "limit");
+}
+
+#[test]
 fn mcp_registry_candidate_identity_includes_publisher_and_artifact_digests() {
     let candidate = mcp_registry_candidate();
     let mut changed = McpRegistryCandidateInput {
