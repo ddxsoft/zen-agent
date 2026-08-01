@@ -10,11 +10,13 @@ use zen_agent_domain::{
     SessionId, SessionSkillState, SkillAttachmentProposal, SkillAttachmentProposalId,
 };
 use zen_agent_ports::{
+    CleanupSessionSkillProposalsOutcome, CleanupSessionSkillProposalsRequest,
     CompareAndSwapSessionSkillStateOutcome, CompareAndSwapSessionSkillStateRequest,
     ConfirmSessionSkillAttachmentOutcome, ConfirmSessionSkillAttachmentRequest,
     InsertPendingSkillProposalOutcome, InsertPendingSkillProposalRequest,
     ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillConfirmationStorePort,
-    SessionSkillStateStorePort, SkillAttachmentProposalStorePort,
+    SessionSkillMetricsQuery, SessionSkillMetricsRollup, SessionSkillOperationsStorePort,
+    SessionSkillStateStorePort, SessionSkillStoreCounts, SkillAttachmentProposalStorePort,
 };
 
 #[derive(Default)]
@@ -113,6 +115,40 @@ struct RecordingStateStore {
     writes: AtomicUsize,
 }
 
+#[derive(Default)]
+struct RecordingOperationsStore {
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl SessionSkillOperationsStorePort for RecordingOperationsStore {
+    async fn inspect_session_skill_store(
+        &self,
+        _now: time::OffsetDateTime,
+    ) -> Result<SessionSkillStoreCounts> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(anyhow!(
+            "unexpected operations inspection during runtime build"
+        ))
+    }
+
+    async fn cleanup_session_skill_proposals(
+        &self,
+        _request: CleanupSessionSkillProposalsRequest,
+    ) -> Result<CleanupSessionSkillProposalsOutcome> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(anyhow!("unexpected cleanup during runtime build"))
+    }
+
+    async fn load_session_skill_metrics(
+        &self,
+        _query: SessionSkillMetricsQuery,
+    ) -> Result<SessionSkillMetricsRollup> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(anyhow!("unexpected metrics read during runtime build"))
+    }
+}
+
 #[async_trait]
 impl SessionSkillStateStorePort for RecordingStateStore {
     async fn get_session_skill_state(
@@ -152,11 +188,13 @@ async fn session_recommendation_uses_session_truth_and_preview_store_failure_deg
 {
     let proposal_store = Arc::new(RecordingProposalStore::default());
     let state_store = Arc::new(RecordingStateStore::default());
+    let operations_store = Arc::new(RecordingOperationsStore::default());
     let app = RuntimeBuilder::sqlite_defaults()
         .with_session_skill_deps(RuntimeSessionSkillDeps {
             proposal_store: proposal_store.clone(),
             state_store: state_store.clone(),
             confirmation_store: state_store.clone(),
+            operations_store: operations_store.clone(),
         })
         .build()
         .await?;
@@ -189,6 +227,7 @@ async fn session_recommendation_uses_session_truth_and_preview_store_failure_deg
         .any(|reason| reason.as_str() == "skill.proposal.store_unavailable"));
     assert_eq!(state_store.writes.load(Ordering::SeqCst), 0);
     assert!(proposal_store.calls.load(Ordering::SeqCst) >= 1);
+    assert_eq!(operations_store.calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
@@ -196,11 +235,13 @@ async fn session_recommendation_uses_session_truth_and_preview_store_failure_deg
 async fn preview_for_unknown_session_fails_before_proposal_access() -> Result<()> {
     let proposal_store = Arc::new(RecordingProposalStore::default());
     let state_store = Arc::new(RecordingStateStore::default());
+    let operations_store = Arc::new(RecordingOperationsStore::default());
     let app = RuntimeBuilder::sqlite_defaults()
         .with_session_skill_deps(RuntimeSessionSkillDeps {
             proposal_store: proposal_store.clone(),
             state_store: state_store.clone(),
             confirmation_store: state_store,
+            operations_store: operations_store.clone(),
         })
         .build()
         .await?;
@@ -214,6 +255,7 @@ async fn preview_for_unknown_session_fails_before_proposal_access() -> Result<()
         .expect_err("unknown session must fail closed");
     assert_eq!(error.reason_code(), "skill.preview.session_not_found");
     assert_eq!(proposal_store.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(operations_store.calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
@@ -222,11 +264,13 @@ async fn runtime_builder_injects_session_skill_dependencies_without_prompt_activ
 {
     let proposal_store = Arc::new(RecordingProposalStore::default());
     let state_store = Arc::new(RecordingStateStore::default());
+    let operations_store = Arc::new(RecordingOperationsStore::default());
     let app = RuntimeBuilder::sqlite_defaults()
         .with_session_skill_deps(RuntimeSessionSkillDeps {
             proposal_store: proposal_store.clone(),
             state_store: state_store.clone(),
             confirmation_store: state_store.clone(),
+            operations_store: operations_store.clone(),
         })
         .build()
         .await?;
@@ -242,6 +286,7 @@ async fn runtime_builder_injects_session_skill_dependencies_without_prompt_activ
         .contains(&("session_skill_state".to_owned(), 3)));
     assert_eq!(proposal_store.calls.load(Ordering::SeqCst), 0);
     assert_eq!(state_store.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(operations_store.calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
 

@@ -218,11 +218,15 @@ pub use scheduler_operations::{
     SCHEDULER_QUEUE_LIMIT_MAX,
 };
 pub use session_skill_store::{
-    CompareAndSwapSessionSkillStateOutcome, CompareAndSwapSessionSkillStateRequest,
-    ConfirmSessionSkillAttachmentOutcome, ConfirmSessionSkillAttachmentRequest,
-    InsertPendingSkillProposalOutcome, InsertPendingSkillProposalRequest,
-    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillConfirmationStorePort,
-    SessionSkillStateStorePort, SkillAttachmentProposalStorePort,
+    CleanupSessionSkillProposalEvent, CleanupSessionSkillProposalsOutcome,
+    CleanupSessionSkillProposalsRequest, CompareAndSwapSessionSkillStateOutcome,
+    CompareAndSwapSessionSkillStateRequest, ConfirmSessionSkillAttachmentOutcome,
+    ConfirmSessionSkillAttachmentRequest, InsertPendingSkillProposalOutcome,
+    InsertPendingSkillProposalRequest, ResolveSkillProposalOutcome, ResolveSkillProposalRequest,
+    SessionSkillConfirmationStorePort, SessionSkillMetricReasonCount, SessionSkillMetricsQuery,
+    SessionSkillMetricsRollup, SessionSkillOperationsStorePort, SessionSkillStateStorePort,
+    SessionSkillStoreCounts, SkillAttachmentProposalStorePort, MAX_SESSION_SKILL_METRIC_EVENTS,
+    MAX_SESSION_SKILL_REASON_BUCKETS,
 };
 pub use session_store::{SessionListQuery, SessionStorePort, SESSION_LIST_LIMIT_MAX};
 pub use skill_candidate_store::SkillCandidateStorePort;

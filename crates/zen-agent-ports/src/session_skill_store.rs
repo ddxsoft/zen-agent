@@ -1,11 +1,129 @@
 use std::collections::BTreeSet;
 
-use anyhow::Result;
+use anyhow::{ensure, Result};
 use async_trait::async_trait;
+use time::OffsetDateTime;
 use zen_agent_domain::{
     SessionId, SessionSkillAttachment, SessionSkillState, SkillAttachmentProposal,
     SkillAttachmentProposalId, SkillAttachmentProposalStatus,
 };
+
+pub const MAX_SESSION_SKILL_METRIC_EVENTS: u32 = 4_096;
+pub const MAX_SESSION_SKILL_REASON_BUCKETS: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSkillStoreCounts {
+    pub proposal_count: u32,
+    pub pending_count: u32,
+    pub expired_pending_count: u32,
+    pub accepted_count: u32,
+    pub rejected_count: u32,
+    pub expired_count: u32,
+    pub stale_count: u32,
+    pub superseded_count: u32,
+    pub session_state_count: u32,
+    pub active_attachment_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanupSessionSkillProposalsRequest {
+    pub now: OffsetDateTime,
+    pub terminal_retention_cutoff: OffsetDateTime,
+    pub limit: u32,
+}
+
+impl CleanupSessionSkillProposalsRequest {
+    pub fn new(
+        now: OffsetDateTime,
+        terminal_retention_cutoff: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Self> {
+        ensure!(
+            (1..=100).contains(&limit),
+            "session skill cleanup limit is out of bounds"
+        );
+        ensure!(
+            terminal_retention_cutoff <= now,
+            "session skill retention cutoff is in the future"
+        );
+        Ok(Self {
+            now,
+            terminal_retention_cutoff,
+            limit,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanupSessionSkillProposalEvent {
+    pub session_id: SessionId,
+    pub proposal_id: SkillAttachmentProposalId,
+    pub status: SkillAttachmentProposalStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanupSessionSkillProposalsOutcome {
+    pub expired: Vec<CleanupSessionSkillProposalEvent>,
+    pub deleted_terminal_count: u32,
+    pub skipped_referenced_count: u32,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSkillMetricReasonCount {
+    pub reason_code: String,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSkillMetricsQuery {
+    pub window_started_at: OffsetDateTime,
+    pub generated_at: OffsetDateTime,
+    pub event_limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSkillMetricsRollup {
+    pub window_started_at: OffsetDateTime,
+    pub generated_at: OffsetDateTime,
+    pub recommendation_viewed_count: u32,
+    pub previewed_count: u32,
+    pub proposed_count: u32,
+    pub confirmed_count: u32,
+    pub rejected_count: u32,
+    pub expired_count: u32,
+    pub stale_count: u32,
+    pub direct_attach_count: u32,
+    pub proposal_attach_count: u32,
+    pub detach_count: u32,
+    pub restored_active_session_count: u32,
+    pub legacy_override_count: u32,
+    pub stale_attachment_skip_count: u32,
+    pub preview_output_bytes: u64,
+    pub prompt_index_bytes: u64,
+    pub reason_histogram: Vec<SessionSkillMetricReasonCount>,
+    pub inspected_event_count: u32,
+    pub decode_failure_count: u32,
+    pub truncated: bool,
+}
+
+#[async_trait]
+pub trait SessionSkillOperationsStorePort: Send + Sync {
+    async fn inspect_session_skill_store(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<SessionSkillStoreCounts>;
+
+    async fn cleanup_session_skill_proposals(
+        &self,
+        request: CleanupSessionSkillProposalsRequest,
+    ) -> Result<CleanupSessionSkillProposalsOutcome>;
+
+    async fn load_session_skill_metrics(
+        &self,
+        query: SessionSkillMetricsQuery,
+    ) -> Result<SessionSkillMetricsRollup>;
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InsertPendingSkillProposalRequest {

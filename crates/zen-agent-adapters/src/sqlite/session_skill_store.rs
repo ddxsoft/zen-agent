@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -12,11 +12,14 @@ use zen_agent_domain::{
     SkillAttachmentResolutionSource, MAX_ACTIVE_SESSION_SKILLS,
 };
 use zen_agent_ports::{
-    CompareAndSwapSessionSkillStateOutcome, CompareAndSwapSessionSkillStateRequest,
-    ConfirmSessionSkillAttachmentOutcome, ConfirmSessionSkillAttachmentRequest,
-    InsertPendingSkillProposalOutcome, InsertPendingSkillProposalRequest,
-    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillConfirmationStorePort,
-    SessionSkillStateStorePort, SkillAttachmentProposalStorePort,
+    CleanupSessionSkillProposalEvent, CleanupSessionSkillProposalsOutcome,
+    CleanupSessionSkillProposalsRequest, CompareAndSwapSessionSkillStateOutcome,
+    CompareAndSwapSessionSkillStateRequest, ConfirmSessionSkillAttachmentOutcome,
+    ConfirmSessionSkillAttachmentRequest, InsertPendingSkillProposalOutcome,
+    InsertPendingSkillProposalRequest, ResolveSkillProposalOutcome, ResolveSkillProposalRequest,
+    SessionSkillConfirmationStorePort, SessionSkillMetricReasonCount, SessionSkillMetricsQuery,
+    SessionSkillMetricsRollup, SessionSkillOperationsStorePort, SessionSkillStateStorePort,
+    SessionSkillStoreCounts, SkillAttachmentProposalStorePort, MAX_SESSION_SKILL_REASON_BUCKETS,
 };
 
 use super::session_store::{format_timestamp, parse_timestamp};
@@ -321,6 +324,362 @@ impl SessionSkillConfirmationStorePort for SqliteRuntimeStateStore {
             state: request.replacement_state,
         })
     }
+}
+
+#[async_trait]
+impl SessionSkillOperationsStorePort for SqliteRuntimeStateStore {
+    async fn inspect_session_skill_store(
+        &self,
+        now: time::OffsetDateTime,
+    ) -> Result<SessionSkillStoreCounts> {
+        let proposal = sqlx::query(
+            r#"
+            SELECT
+                COUNT(*) AS proposal_count,
+                COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) AS pending_count,
+                COALESCE(SUM(CASE WHEN status = 'pending' AND expires_at <= ?1 THEN 1 ELSE 0 END), 0) AS expired_pending_count,
+                COALESCE(SUM(CASE WHEN status = 'accepted' THEN 1 ELSE 0 END), 0) AS accepted_count,
+                COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected_count,
+                COALESCE(SUM(CASE WHEN status = 'expired' THEN 1 ELSE 0 END), 0) AS expired_count,
+                COALESCE(SUM(CASE WHEN status = 'stale' THEN 1 ELSE 0 END), 0) AS stale_count,
+                COALESCE(SUM(CASE WHEN status = 'superseded' THEN 1 ELSE 0 END), 0) AS superseded_count
+            FROM skill_attachment_proposals
+            "#,
+        )
+        .bind(format_timestamp(now)?)
+        .fetch_one(&self.pool)
+        .await?;
+        let state = sqlx::query(
+            r#"
+            SELECT
+                (SELECT COUNT(*) FROM session_skill_states) AS session_state_count,
+                (SELECT COUNT(*) FROM session_skill_attachments) AS active_attachment_count
+            "#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(SessionSkillStoreCounts {
+            proposal_count: checked_count(&proposal, "proposal_count")?,
+            pending_count: checked_count(&proposal, "pending_count")?,
+            expired_pending_count: checked_count(&proposal, "expired_pending_count")?,
+            accepted_count: checked_count(&proposal, "accepted_count")?,
+            rejected_count: checked_count(&proposal, "rejected_count")?,
+            expired_count: checked_count(&proposal, "expired_count")?,
+            stale_count: checked_count(&proposal, "stale_count")?,
+            superseded_count: checked_count(&proposal, "superseded_count")?,
+            session_state_count: checked_count(&state, "session_state_count")?,
+            active_attachment_count: checked_count(&state, "active_attachment_count")?,
+        })
+    }
+
+    async fn cleanup_session_skill_proposals(
+        &self,
+        request: CleanupSessionSkillProposalsRequest,
+    ) -> Result<CleanupSessionSkillProposalsOutcome> {
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(
+            r#"
+            SELECT proposal_id, session_id, stable_skill_name, content_identity_json,
+                   content_identity_digest, attachment_decision_digest, budget_projection_json,
+                   reason_codes_json, status, created_at, expires_at, resolved_at,
+                   resolution_source
+            FROM skill_attachment_proposals
+            WHERE status = 'pending' AND expires_at <= ?1
+            ORDER BY expires_at ASC, proposal_id ASC
+            LIMIT ?2
+            "#,
+        )
+        .bind(format_timestamp(request.now)?)
+        .bind(i64::from(request.limit))
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut expired = Vec::with_capacity(rows.len());
+        for row in rows {
+            let pending = map_proposal_row(row)?;
+            let replacement = pending.transition(
+                SkillAttachmentProposalStatus::Expired,
+                request.now,
+                SkillAttachmentResolutionSource::ServiceExpiry,
+                vec![SessionSkillReasonCode::ProposalExpired],
+            )?;
+            let affected = update_proposal_tx(
+                &mut tx,
+                &replacement,
+                SkillAttachmentProposalStatus::Pending,
+            )
+            .await?;
+            if affected != 1 {
+                return Err(anyhow!("expired proposal changed during cleanup"));
+            }
+            expired.push(CleanupSessionSkillProposalEvent {
+                session_id: replacement.session_id,
+                proposal_id: replacement.proposal_id,
+                status: replacement.status,
+            });
+        }
+
+        let remaining = request.limit.saturating_sub(expired.len() as u32);
+        let referenced = sqlx::query(
+            r#"
+            SELECT COUNT(*) AS count
+            FROM skill_attachment_proposals proposal
+            WHERE proposal.status != 'pending'
+              AND proposal.resolved_at <= ?1
+              AND EXISTS (
+                  SELECT 1 FROM session_skill_attachments attachment
+                  WHERE attachment.session_id = proposal.session_id
+                    AND attachment.proposal_id = proposal.proposal_id
+              )
+            "#,
+        )
+        .bind(format_timestamp(request.terminal_retention_cutoff)?)
+        .fetch_one(&mut *tx)
+        .await?;
+        let skipped_referenced_count = checked_count(&referenced, "count")?;
+
+        let terminal_rows = if remaining == 0 {
+            Vec::new()
+        } else {
+            sqlx::query(
+                r#"
+                SELECT proposal.proposal_id, proposal.session_id
+                FROM skill_attachment_proposals proposal
+                WHERE proposal.status != 'pending'
+                  AND proposal.resolved_at <= ?1
+                  AND NOT EXISTS (
+                      SELECT 1 FROM session_skill_attachments attachment
+                      WHERE attachment.session_id = proposal.session_id
+                        AND attachment.proposal_id = proposal.proposal_id
+                  )
+                ORDER BY proposal.resolved_at ASC, proposal.proposal_id ASC
+                LIMIT ?2
+                "#,
+            )
+            .bind(format_timestamp(request.terminal_retention_cutoff)?)
+            .bind(i64::from(remaining))
+            .fetch_all(&mut *tx)
+            .await?
+        };
+        for row in &terminal_rows {
+            sqlx::query(
+                "DELETE FROM skill_attachment_proposals WHERE proposal_id = ?1 AND session_id = ?2",
+            )
+            .bind(row.get::<&str, _>("proposal_id"))
+            .bind(row.get::<&str, _>("session_id"))
+            .execute(&mut *tx)
+            .await?;
+        }
+        let deleted_terminal_count = u32::try_from(terminal_rows.len())?;
+        let more = sqlx::query(
+            r#"
+            SELECT EXISTS(
+                SELECT 1 FROM skill_attachment_proposals proposal
+                WHERE (proposal.status = 'pending' AND proposal.expires_at <= ?1)
+                   OR (
+                       proposal.status != 'pending'
+                       AND proposal.resolved_at <= ?2
+                       AND NOT EXISTS (
+                           SELECT 1 FROM session_skill_attachments attachment
+                           WHERE attachment.session_id = proposal.session_id
+                             AND attachment.proposal_id = proposal.proposal_id
+                       )
+                   )
+            ) AS has_more
+            "#,
+        )
+        .bind(format_timestamp(request.now)?)
+        .bind(format_timestamp(request.terminal_retention_cutoff)?)
+        .fetch_one(&mut *tx)
+        .await?
+        .get::<i64, _>("has_more")
+            != 0;
+        tx.commit().await?;
+        Ok(CleanupSessionSkillProposalsOutcome {
+            expired,
+            deleted_terminal_count,
+            skipped_referenced_count,
+            has_more: more,
+        })
+    }
+
+    async fn load_session_skill_metrics(
+        &self,
+        query: SessionSkillMetricsQuery,
+    ) -> Result<SessionSkillMetricsRollup> {
+        if query.event_limit == 0
+            || query.event_limit > zen_agent_ports::MAX_SESSION_SKILL_METRIC_EVENTS
+        {
+            return Err(anyhow!("session skill metric event limit is out of bounds"));
+        }
+        if query.window_started_at > query.generated_at {
+            return Err(anyhow!("session skill metric window is invalid"));
+        }
+        let rows = sqlx::query(
+            r#"
+            SELECT event_kind, payload_json
+            FROM runtime_events
+            WHERE recorded_at >= ?1 AND recorded_at <= ?2
+              AND event_kind IN (
+                  'SkillRecommendationViewed', 'SkillPreviewed', 'SkillAttachmentProposed',
+                  'SkillAttachmentConfirmed', 'SkillAttachmentRejected',
+                  'SkillAttachmentProposalExpired', 'SkillAttachmentProposalStale',
+                  'SessionSkillAttached', 'SessionSkillDetached', 'SkillContextAttached',
+                  'SkillContextSkipped', 'SessionSkillStateRestored', 'SkillPromptIndexMeasured'
+              )
+            ORDER BY recorded_at DESC, session_id ASC, sequence_no DESC, event_id DESC
+            LIMIT ?3
+            "#,
+        )
+        .bind(format_timestamp(query.window_started_at)?)
+        .bind(format_timestamp(query.generated_at)?)
+        .bind(i64::from(query.event_limit) + 1)
+        .fetch_all(&self.pool)
+        .await?;
+        let truncated_by_events = rows.len() > query.event_limit as usize;
+        let mut rollup = empty_metrics_rollup(&query);
+        let mut reasons = BTreeMap::<String, u32>::new();
+        for row in rows.into_iter().take(query.event_limit as usize) {
+            rollup.inspected_event_count = rollup.inspected_event_count.saturating_add(1);
+            let kind = row.get::<&str, _>("event_kind");
+            let payload =
+                match serde_json::from_str::<serde_json::Value>(row.get::<&str, _>("payload_json"))
+                {
+                    Ok(payload) if payload.is_object() => payload,
+                    _ => {
+                        rollup.decode_failure_count = rollup.decode_failure_count.saturating_add(1);
+                        continue;
+                    }
+                };
+            aggregate_metric_event(&mut rollup, &mut reasons, kind, &payload);
+        }
+        let truncated_by_reasons = reasons.len() > MAX_SESSION_SKILL_REASON_BUCKETS;
+        rollup.reason_histogram = reasons
+            .into_iter()
+            .take(MAX_SESSION_SKILL_REASON_BUCKETS)
+            .map(|(reason_code, count)| SessionSkillMetricReasonCount { reason_code, count })
+            .collect();
+        rollup.truncated = truncated_by_events || truncated_by_reasons;
+        Ok(rollup)
+    }
+}
+
+fn checked_count(row: &sqlx::sqlite::SqliteRow, column: &str) -> Result<u32> {
+    Ok(u32::try_from(row.get::<i64, _>(column))?)
+}
+
+fn empty_metrics_rollup(query: &SessionSkillMetricsQuery) -> SessionSkillMetricsRollup {
+    SessionSkillMetricsRollup {
+        window_started_at: query.window_started_at,
+        generated_at: query.generated_at,
+        recommendation_viewed_count: 0,
+        previewed_count: 0,
+        proposed_count: 0,
+        confirmed_count: 0,
+        rejected_count: 0,
+        expired_count: 0,
+        stale_count: 0,
+        direct_attach_count: 0,
+        proposal_attach_count: 0,
+        detach_count: 0,
+        restored_active_session_count: 0,
+        legacy_override_count: 0,
+        stale_attachment_skip_count: 0,
+        preview_output_bytes: 0,
+        prompt_index_bytes: 0,
+        reason_histogram: Vec::new(),
+        inspected_event_count: 0,
+        decode_failure_count: 0,
+        truncated: false,
+    }
+}
+
+fn aggregate_metric_event(
+    rollup: &mut SessionSkillMetricsRollup,
+    reasons: &mut BTreeMap<String, u32>,
+    kind: &str,
+    payload: &serde_json::Value,
+) {
+    match kind {
+        "SkillRecommendationViewed" => rollup.recommendation_viewed_count += 1,
+        "SkillPreviewed" => {
+            rollup.previewed_count += 1;
+            rollup.preview_output_bytes = rollup.preview_output_bytes.saturating_add(
+                payload
+                    .get("preview_output_bytes")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
+            );
+        }
+        "SkillAttachmentProposed" => rollup.proposed_count += 1,
+        "SkillAttachmentConfirmed" => rollup.confirmed_count += 1,
+        "SkillAttachmentRejected" => rollup.rejected_count += 1,
+        "SkillAttachmentProposalExpired" => rollup.expired_count += 1,
+        "SkillAttachmentProposalStale" => rollup.stale_count += 1,
+        "SessionSkillAttached" => {
+            if payload
+                .get("proposal_id")
+                .is_some_and(|value| !value.is_null())
+            {
+                rollup.proposal_attach_count += 1;
+            } else {
+                rollup.direct_attach_count += 1;
+            }
+        }
+        "SessionSkillDetached" => rollup.detach_count += 1,
+        "SessionSkillStateRestored" => rollup.restored_active_session_count += 1,
+        "SkillContextAttached" => {
+            if payload.get("source").and_then(serde_json::Value::as_str)
+                == Some("legacy_turn_override")
+            {
+                rollup.legacy_override_count += 1;
+            }
+        }
+        "SkillContextSkipped" => {
+            if payload
+                .get("reason_code")
+                .and_then(serde_json::Value::as_str)
+                == Some("skill.session.attachment_stale")
+            {
+                rollup.stale_attachment_skip_count += 1;
+            }
+        }
+        "SkillPromptIndexMeasured" => {
+            rollup.prompt_index_bytes = rollup.prompt_index_bytes.saturating_add(
+                payload
+                    .get("rendered_bytes")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
+            );
+        }
+        _ => {}
+    }
+    if let Some(reason_code) = payload
+        .get("reason_code")
+        .and_then(serde_json::Value::as_str)
+    {
+        record_metric_reason(reasons, reason_code);
+    }
+    if let Some(reason_codes) = payload
+        .get("reason_codes")
+        .and_then(serde_json::Value::as_array)
+    {
+        for reason_code in reason_codes.iter().filter_map(serde_json::Value::as_str) {
+            record_metric_reason(reasons, reason_code);
+        }
+    }
+}
+
+fn record_metric_reason(reasons: &mut BTreeMap<String, u32>, value: &str) {
+    let Ok(reason) = serde_json::from_value::<SessionSkillReasonCode>(serde_json::Value::String(
+        value.to_owned(),
+    )) else {
+        return;
+    };
+    if !reason.is_known() {
+        return;
+    }
+    let count = reasons.entry(reason.as_str().to_owned()).or_default();
+    *count = count.saturating_add(1);
 }
 
 async fn insert_proposal_tx(

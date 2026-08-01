@@ -6,18 +6,21 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    SessionId, SessionLifecycleState, SessionRecord, SessionSkillAttachedBy,
-    SessionSkillAttachment, SessionSkillIdentityValue, SessionSkillName, SessionSkillReasonCode,
-    SessionSkillSourceKind, SessionSkillState, SkillAttachmentBudgetPosture,
-    SkillAttachmentBudgetProjection, SkillAttachmentContentIdentity, SkillAttachmentProposal,
-    SkillAttachmentProposalId, SkillAttachmentProposalStatus, SkillAttachmentResolutionSource,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
+    SessionRecord, SessionSkillAttachedBy, SessionSkillAttachment, SessionSkillIdentityValue,
+    SessionSkillName, SessionSkillReasonCode, SessionSkillSourceKind, SessionSkillState,
+    SkillAttachmentBudgetPosture, SkillAttachmentBudgetProjection, SkillAttachmentContentIdentity,
+    SkillAttachmentProposal, SkillAttachmentProposalId, SkillAttachmentProposalStatus,
+    SkillAttachmentResolutionSource,
 };
 use zen_agent_ports::{
-    CompareAndSwapSessionSkillStateOutcome, CompareAndSwapSessionSkillStateRequest,
-    ConfirmSessionSkillAttachmentOutcome, ConfirmSessionSkillAttachmentRequest,
-    InsertPendingSkillProposalOutcome, InsertPendingSkillProposalRequest,
-    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillConfirmationStorePort,
-    SessionSkillStateStorePort, SessionStorePort, SkillAttachmentProposalStorePort,
+    CleanupSessionSkillProposalsRequest, CompareAndSwapSessionSkillStateOutcome,
+    CompareAndSwapSessionSkillStateRequest, ConfirmSessionSkillAttachmentOutcome,
+    ConfirmSessionSkillAttachmentRequest, InsertPendingSkillProposalOutcome,
+    InsertPendingSkillProposalRequest, ResolveSkillProposalOutcome, ResolveSkillProposalRequest,
+    RuntimeEventStorePort, SessionSkillConfirmationStorePort, SessionSkillMetricsQuery,
+    SessionSkillOperationsStorePort, SessionSkillStateStorePort, SessionStorePort,
+    SkillAttachmentProposalStorePort,
 };
 
 #[tokio::test]
@@ -609,6 +612,262 @@ async fn malformed_persisted_identity_fails_closed() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn session_skill_operations_inspect_and_cleanup_are_bounded_and_state_safe() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("session-skill-operations"))
+            .await?;
+    let now = OffsetDateTime::now_utc();
+
+    let expired_session = create_session(&store).await?;
+    let expired_pending = proposal(
+        expired_session.session_id.clone(),
+        "expired-pending",
+        "sha256:expired",
+        now - Duration::minutes(10),
+    )?;
+    insert_proposal(&store, expired_pending.clone()).await?;
+
+    let pending_session = create_session(&store).await?;
+    let live_pending = proposal(
+        pending_session.session_id.clone(),
+        "live-pending",
+        "sha256:live",
+        now,
+    )?;
+    insert_proposal(&store, live_pending.clone()).await?;
+
+    let accepted_session = create_session(&store).await?;
+    let accepted_pending = proposal(
+        accepted_session.session_id.clone(),
+        "attached",
+        "sha256:attached",
+        now - Duration::days(10),
+    )?;
+    insert_proposal(&store, accepted_pending.clone()).await?;
+    let accepted = accepted_pending.transition(
+        SkillAttachmentProposalStatus::Accepted,
+        now - Duration::days(9),
+        SkillAttachmentResolutionSource::OperatorApi,
+        vec![SessionSkillReasonCode::ProposalAccepted],
+    )?;
+    let active_attachment = attachment(
+        "attached",
+        "sha256:attached",
+        now - Duration::days(9),
+        Some(accepted_pending.proposal_id.clone()),
+    )?;
+    let active_state = state(
+        accepted_session.session_id.clone(),
+        1,
+        vec![active_attachment],
+        now - Duration::days(9),
+    )?;
+    store
+        .confirm_session_skill_attachment(ConfirmSessionSkillAttachmentRequest {
+            session_id: accepted_session.session_id.clone(),
+            proposal_id: accepted_pending.proposal_id.clone(),
+            expected_proposal_status: SkillAttachmentProposalStatus::Pending,
+            accepted_proposal: accepted,
+            expected_state_revision: 0,
+            attachment: active_state.active_attachments[0].clone(),
+            replacement_state: active_state.clone(),
+        })
+        .await?;
+
+    for (name, status, source, reason) in [
+        (
+            "rejected-old",
+            SkillAttachmentProposalStatus::Rejected,
+            SkillAttachmentResolutionSource::OperatorApi,
+            SessionSkillReasonCode::ProposalRejected,
+        ),
+        (
+            "stale-old",
+            SkillAttachmentProposalStatus::Stale,
+            SkillAttachmentResolutionSource::ServiceRevalidation,
+            SessionSkillReasonCode::ProposalStale,
+        ),
+        (
+            "superseded-old",
+            SkillAttachmentProposalStatus::Superseded,
+            SkillAttachmentResolutionSource::ServiceSupersede,
+            SessionSkillReasonCode::ProposalSuperseded,
+        ),
+        (
+            "accepted-old",
+            SkillAttachmentProposalStatus::Accepted,
+            SkillAttachmentResolutionSource::OperatorApi,
+            SessionSkillReasonCode::ProposalAccepted,
+        ),
+    ] {
+        let session = create_session(&store).await?;
+        let pending = proposal(
+            session.session_id.clone(),
+            name,
+            &format!("sha256:{name}"),
+            now - Duration::days(10),
+        )?;
+        insert_proposal(&store, pending.clone()).await?;
+        let terminal = pending.transition(status, now - Duration::days(9), source, vec![reason])?;
+        assert!(matches!(
+            store
+                .resolve_proposal(ResolveSkillProposalRequest {
+                    proposal_id: pending.proposal_id,
+                    session_id: session.session_id,
+                    expected_status: SkillAttachmentProposalStatus::Pending,
+                    replacement: terminal,
+                })
+                .await?,
+            ResolveSkillProposalOutcome::Resolved(_)
+        ));
+    }
+
+    let before = store.inspect_session_skill_store(now).await?;
+    assert_eq!(before.proposal_count, 7);
+    assert_eq!(before.pending_count, 2);
+    assert_eq!(before.expired_pending_count, 1);
+    assert_eq!(before.accepted_count, 2);
+    assert_eq!(before.session_state_count, 1);
+    assert_eq!(before.active_attachment_count, 1);
+
+    let outcome = store
+        .cleanup_session_skill_proposals(CleanupSessionSkillProposalsRequest::new(
+            now,
+            now - Duration::days(7),
+            100,
+        )?)
+        .await?;
+    assert_eq!(outcome.expired.len(), 1);
+    assert_eq!(outcome.expired[0].proposal_id, expired_pending.proposal_id);
+    assert_eq!(
+        outcome.expired[0].status,
+        SkillAttachmentProposalStatus::Expired
+    );
+    assert_eq!(outcome.deleted_terminal_count, 4);
+    assert_eq!(outcome.skipped_referenced_count, 1);
+    assert!(!outcome.has_more);
+    assert_eq!(
+        store
+            .get_session_skill_state(&accepted_session.session_id)
+            .await?,
+        Some(active_state)
+    );
+
+    let repeat = store
+        .cleanup_session_skill_proposals(CleanupSessionSkillProposalsRequest::new(
+            now,
+            now - Duration::days(7),
+            100,
+        )?)
+        .await?;
+    assert!(repeat.expired.is_empty());
+    assert_eq!(repeat.deleted_terminal_count, 0);
+    assert_eq!(repeat.skipped_referenced_count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_skill_operations_metrics_use_a_fixed_bounded_allowlist() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("session-skill-metrics"))
+            .await?;
+    let session = create_session(&store).await?;
+    let now = OffsetDateTime::now_utc();
+    for (sequence_no, event_kind, payload_json) in [
+        (
+            1,
+            RuntimeEventKind::UserPromptSubmitted,
+            r#"{"raw_prompt":"SENTINEL_PRIVATE_PROMPT"}"#.to_owned(),
+        ),
+        (
+            2,
+            RuntimeEventKind::SkillRecommendationViewed,
+            r#"{"reason_codes":["skill.discovery.viewed"]}"#.to_owned(),
+        ),
+        (
+            3,
+            RuntimeEventKind::SkillPreviewed,
+            r#"{"reason_codes":["skill.preview.ready"],"preview_output_bytes":17}"#.to_owned(),
+        ),
+        (
+            4,
+            RuntimeEventKind::SessionSkillAttached,
+            r#"{"source":"operator_api","reason_code":"skill.session.attached"}"#.to_owned(),
+        ),
+    ] {
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no,
+                event_kind,
+                payload_json,
+                recorded_at: now,
+            })
+            .await?;
+    }
+
+    let rollup = store
+        .load_session_skill_metrics(SessionSkillMetricsQuery {
+            window_started_at: now - Duration::hours(24),
+            generated_at: now,
+            event_limit: 2,
+        })
+        .await?;
+    assert_eq!(rollup.inspected_event_count, 2);
+    assert!(rollup.truncated);
+    assert_eq!(rollup.previewed_count, 1);
+    assert_eq!(rollup.direct_attach_count, 1);
+    assert_eq!(rollup.preview_output_bytes, 17);
+    assert!(!format!("{rollup:?}").contains("SENTINEL_PRIVATE_PROMPT"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_skill_operations_cleanup_reports_partial_batches() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "session-skill-cleanup-partial",
+    ))
+    .await?;
+    let now = OffsetDateTime::now_utc();
+    for index in 0..3 {
+        let session = create_session(&store).await?;
+        insert_proposal(
+            &store,
+            proposal(
+                session.session_id,
+                &format!("expired-{index}"),
+                &format!("sha256:expired-{index}"),
+                now - Duration::minutes(10),
+            )?,
+        )
+        .await?;
+    }
+
+    let first = store
+        .cleanup_session_skill_proposals(CleanupSessionSkillProposalsRequest::new(
+            now,
+            now - Duration::days(7),
+            2,
+        )?)
+        .await?;
+    assert_eq!(first.expired.len(), 2);
+    assert_eq!(first.deleted_terminal_count, 0);
+    assert!(first.has_more);
+
+    let second = store
+        .cleanup_session_skill_proposals(CleanupSessionSkillProposalsRequest::new(
+            now,
+            now - Duration::days(7),
+            2,
+        )?)
+        .await?;
+    assert_eq!(second.expired.len(), 1);
+    assert!(!second.has_more);
+    Ok(())
+}
+
 async fn create_session(store: &SqliteRuntimeStateStore) -> Result<SessionRecord> {
     let now = OffsetDateTime::now_utc();
     let root = std::env::current_dir()?;
@@ -623,6 +882,24 @@ async fn create_session(store: &SqliteRuntimeStateStore) -> Result<SessionRecord
             updated_at: now,
         })
         .await
+}
+
+async fn insert_proposal(
+    store: &SqliteRuntimeStateStore,
+    proposal: SkillAttachmentProposal,
+) -> Result<()> {
+    let outcome = store
+        .insert_pending_proposal(InsertPendingSkillProposalRequest {
+            proposal,
+            expected_pending_ids: BTreeSet::new(),
+            supersede_pending_ids: BTreeSet::new(),
+        })
+        .await?;
+    assert!(matches!(
+        outcome,
+        InsertPendingSkillProposalOutcome::Created(_)
+    ));
+    Ok(())
 }
 
 fn proposal(

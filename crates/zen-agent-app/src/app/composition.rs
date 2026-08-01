@@ -156,13 +156,13 @@ use zen_agent_ports::{
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     PromptGuardPort, PromptGuardRequest, ReductionMetricsStorePort, RemoteRegistryCatalogPort,
     RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionSkillConfirmationStorePort, SessionSkillStateStorePort,
-    SessionStorePort, SkillAttachmentProposalStorePort, SkillCandidateStorePort,
-    SkillEffectivenessFeedbackStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest,
-    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
-    WorkspaceReductionPolicyStorePort,
+    SandboxProfileCatalogPort, SessionSkillConfirmationStorePort, SessionSkillOperationsStorePort,
+    SessionSkillStateStorePort, SessionStorePort, SkillAttachmentProposalStorePort,
+    SkillCandidateStorePort, SkillEffectivenessFeedbackStorePort, SkillPackageStateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort,
+    TaskGraphStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
+    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort,
+    ToolSpecQuery, WorkspaceReductionPolicyStorePort,
 };
 
 #[path = "composition_helpers.rs"]
@@ -390,6 +390,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub skill_attachment_proposals: Arc<dyn SkillAttachmentProposalStorePort>,
     pub session_skill_states: Arc<dyn SessionSkillStateStorePort>,
     pub session_skill_confirmations: Arc<dyn SessionSkillConfirmationStorePort>,
+    pub session_skill_operations: Arc<dyn SessionSkillOperationsStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
     pub tasks: Arc<dyn TaskStorePort>,
     pub task_graphs: Arc<dyn TaskGraphRuntimeStore>,
