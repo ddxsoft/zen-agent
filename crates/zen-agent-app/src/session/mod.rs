@@ -4,6 +4,7 @@ pub mod context_service;
 pub mod diagnostics;
 pub mod reduction;
 pub mod service;
+pub(crate) mod session_skill_state;
 pub mod snapshot;
 
 pub mod workflow {
