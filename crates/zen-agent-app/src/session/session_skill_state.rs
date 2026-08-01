@@ -12,9 +12,10 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     CompareAndSwapSessionSkillStateOutcome, CompareAndSwapSessionSkillStateRequest,
+    ConfirmSessionSkillAttachmentOutcome, ConfirmSessionSkillAttachmentRequest,
     InsertPendingSkillProposalOutcome, InsertPendingSkillProposalRequest,
-    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillStateStorePort,
-    SkillAttachmentProposalStorePort,
+    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillConfirmationStorePort,
+    SessionSkillStateStorePort, SkillAttachmentProposalStorePort,
 };
 
 const MAX_PROPOSAL_CREATE_ATTEMPTS: usize = 3;
@@ -22,8 +23,8 @@ const MAX_PROPOSAL_CREATE_ATTEMPTS: usize = 3;
 #[derive(Clone)]
 pub(crate) struct SessionSkillStateService {
     proposal_store: Arc<dyn SkillAttachmentProposalStorePort>,
-    #[allow(dead_code)]
     state_store: Arc<dyn SessionSkillStateStorePort>,
+    confirmation_store: Arc<dyn SessionSkillConfirmationStorePort>,
     proposal_ttl: Duration,
 }
 
@@ -45,12 +46,41 @@ pub(crate) enum CreateSkillAttachmentProposalOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum AttachSessionSkillOutcome {
+pub(crate) enum UpsertSessionSkillOutcome {
     Attached(SessionSkillState),
+    Reattached(SessionSkillState),
     AlreadyAttached(SessionSkillState),
-    IdentityConflict(SessionSkillState),
     ActiveLimitReached(SessionSkillState),
     RevisionConflict(SessionSkillState),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ConfirmValidatedProposalInput {
+    pub proposal: SkillAttachmentProposal,
+    pub attachment: SessionSkillAttachment,
+    pub expected_revision: u64,
+    pub now: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ConfirmValidatedProposalOutcome {
+    Accepted {
+        proposal: SkillAttachmentProposal,
+        state: SessionSkillState,
+    },
+    AlreadyAccepted {
+        proposal: SkillAttachmentProposal,
+        state: SessionSkillState,
+    },
+    ProposalConflict {
+        proposal: SkillAttachmentProposal,
+    },
+    RevisionConflict {
+        state: SessionSkillState,
+    },
+    ActiveLimitReached {
+        state: SessionSkillState,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,16 +165,18 @@ impl SessionSkillStateService {
     }
 
     pub(crate) fn dependency_count(&self) -> usize {
-        2
+        3
     }
 
     pub(crate) fn new(
         proposal_store: Arc<dyn SkillAttachmentProposalStorePort>,
         state_store: Arc<dyn SessionSkillStateStorePort>,
+        confirmation_store: Arc<dyn SessionSkillConfirmationStorePort>,
     ) -> Self {
         Self::with_proposal_ttl(
             proposal_store,
             state_store,
+            confirmation_store,
             Duration::from_secs(DEFAULT_SKILL_ATTACHMENT_PROPOSAL_TTL_SECONDS as u64),
         )
     }
@@ -152,11 +184,13 @@ impl SessionSkillStateService {
     fn with_proposal_ttl(
         proposal_store: Arc<dyn SkillAttachmentProposalStorePort>,
         state_store: Arc<dyn SessionSkillStateStorePort>,
+        confirmation_store: Arc<dyn SessionSkillConfirmationStorePort>,
         proposal_ttl: Duration,
     ) -> Self {
         Self {
             proposal_store,
             state_store,
+            confirmation_store,
             proposal_ttl,
         }
     }
@@ -338,31 +372,163 @@ impl SessionSkillStateService {
             .unwrap_or_else(|| SessionSkillState::empty(session_id.clone(), now)))
     }
 
-    pub(crate) async fn attach_validated(
+    pub(crate) async fn confirm_validated_proposal(
+        &self,
+        input: ConfirmValidatedProposalInput,
+    ) -> Result<ConfirmValidatedProposalOutcome, SessionSkillStateServiceError> {
+        let session_id = input.proposal.session_id.clone();
+        if input.proposal.status != SkillAttachmentProposalStatus::Pending
+            || input.attachment.proposal_id.as_ref() != Some(&input.proposal.proposal_id)
+            || input.attachment.skill_identity != input.proposal.skill_identity
+        {
+            return Err(SessionSkillStateServiceError::new(
+                SessionSkillStateServiceErrorKind::InvalidArgument,
+                "skill.proposal.invalid_confirmation",
+                input.proposal.proposal_id.0.to_string(),
+            ));
+        }
+        let current = self.get_state(&session_id, input.now).await?;
+        if current.revision != input.expected_revision {
+            return Ok(ConfirmValidatedProposalOutcome::RevisionConflict { state: current });
+        }
+
+        let stable_name = &input.attachment.skill_identity.stable_skill_name;
+        let replacing_existing = current.attachment(stable_name).is_some();
+        if !replacing_existing && current.active_attachments.len() >= MAX_ACTIVE_SESSION_SKILLS {
+            return Ok(ConfirmValidatedProposalOutcome::ActiveLimitReached { state: current });
+        }
+        let mut attachments = current
+            .active_attachments
+            .iter()
+            .filter(|attachment| attachment.skill_identity.stable_skill_name != *stable_name)
+            .cloned()
+            .collect::<Vec<_>>();
+        attachments.push(input.attachment.clone());
+        let next_revision = input.expected_revision.checked_add(1).ok_or_else(|| {
+            SessionSkillStateServiceError::new(
+                SessionSkillStateServiceErrorKind::InvalidArgument,
+                "skill.session.revision_overflow",
+                session_id.0.to_string(),
+            )
+        })?;
+        let replacement_state = SessionSkillState::try_from_parts(
+            session_id.clone(),
+            next_revision,
+            attachments,
+            input.now,
+        )
+        .map_err(|_| {
+            SessionSkillStateServiceError::new(
+                SessionSkillStateServiceErrorKind::InvalidArgument,
+                "skill.session.invalid_state",
+                session_id.0.to_string(),
+            )
+        })?;
+        let resolution_source = match input.attachment.attached_by {
+            zen_agent_domain::SessionSkillAttachedBy::OperatorCli => {
+                SkillAttachmentResolutionSource::OperatorCli
+            }
+            zen_agent_domain::SessionSkillAttachedBy::OperatorTui => {
+                SkillAttachmentResolutionSource::OperatorTui
+            }
+            zen_agent_domain::SessionSkillAttachedBy::OperatorApi => {
+                SkillAttachmentResolutionSource::OperatorApi
+            }
+            _ => {
+                return Err(SessionSkillStateServiceError::new(
+                    SessionSkillStateServiceErrorKind::InvalidArgument,
+                    "skill.proposal.invalid_operator_source",
+                    input.proposal.proposal_id.0.to_string(),
+                ));
+            }
+        };
+        let accepted_proposal = input
+            .proposal
+            .transition(
+                SkillAttachmentProposalStatus::Accepted,
+                input.now,
+                resolution_source,
+                vec![SessionSkillReasonCode::ProposalAccepted],
+            )
+            .map_err(|_| {
+                SessionSkillStateServiceError::new(
+                    SessionSkillStateServiceErrorKind::Conflict,
+                    SessionSkillReasonCode::SessionRevisionConflict.as_str(),
+                    input.proposal.proposal_id.0.to_string(),
+                )
+            })?;
+        match self
+            .confirmation_store
+            .confirm_session_skill_attachment(ConfirmSessionSkillAttachmentRequest {
+                session_id: session_id.clone(),
+                proposal_id: input.proposal.proposal_id,
+                expected_proposal_status: SkillAttachmentProposalStatus::Pending,
+                accepted_proposal,
+                expected_state_revision: input.expected_revision,
+                attachment: input.attachment,
+                replacement_state,
+            })
+            .await
+            .map_err(|_| self.persistence_error(&session_id))?
+        {
+            ConfirmSessionSkillAttachmentOutcome::Applied { proposal, state } => {
+                Ok(ConfirmValidatedProposalOutcome::Accepted { proposal, state })
+            }
+            ConfirmSessionSkillAttachmentOutcome::Idempotent { proposal, state } => {
+                Ok(ConfirmValidatedProposalOutcome::AlreadyAccepted { proposal, state })
+            }
+            ConfirmSessionSkillAttachmentOutcome::ProposalNotFound => {
+                Err(SessionSkillStateServiceError::new(
+                    SessionSkillStateServiceErrorKind::NotFound,
+                    "skill.proposal.not_found",
+                    session_id.0.to_string(),
+                ))
+            }
+            ConfirmSessionSkillAttachmentOutcome::ProposalConflict { current } => {
+                Ok(ConfirmValidatedProposalOutcome::ProposalConflict { proposal: current })
+            }
+            ConfirmSessionSkillAttachmentOutcome::StateConflict { current } => {
+                Ok(ConfirmValidatedProposalOutcome::RevisionConflict {
+                    state: current
+                        .unwrap_or_else(|| SessionSkillState::empty(session_id, input.now)),
+                })
+            }
+        }
+    }
+
+    pub(crate) async fn upsert_validated_attachment(
         &self,
         input: ValidatedSessionSkillAttachment,
         expected_revision: u64,
-    ) -> Result<AttachSessionSkillOutcome, SessionSkillStateServiceError> {
+    ) -> Result<UpsertSessionSkillOutcome, SessionSkillStateServiceError> {
         let current = self
             .get_state(&input.session_id, input.attachment.attached_at)
             .await?;
         if current.revision != expected_revision {
-            return Ok(AttachSessionSkillOutcome::RevisionConflict(current));
+            return Ok(UpsertSessionSkillOutcome::RevisionConflict(current));
         }
-        if let Some(existing) = current.active_attachments.iter().find(|attachment| {
+        let existing = current.active_attachments.iter().find(|attachment| {
             attachment.skill_identity.stable_skill_name
                 == input.attachment.skill_identity.stable_skill_name
-        }) {
-            return if existing.skill_identity == input.attachment.skill_identity {
-                Ok(AttachSessionSkillOutcome::AlreadyAttached(current))
-            } else {
-                Ok(AttachSessionSkillOutcome::IdentityConflict(current))
-            };
+        });
+        if existing
+            .is_some_and(|existing| existing.skill_identity == input.attachment.skill_identity)
+        {
+            return Ok(UpsertSessionSkillOutcome::AlreadyAttached(current));
         }
-        if current.active_attachments.len() >= MAX_ACTIVE_SESSION_SKILLS {
-            return Ok(AttachSessionSkillOutcome::ActiveLimitReached(current));
+        if existing.is_none() && current.active_attachments.len() >= MAX_ACTIVE_SESSION_SKILLS {
+            return Ok(UpsertSessionSkillOutcome::ActiveLimitReached(current));
         }
-        let mut attachments = current.active_attachments.clone();
+        let reattached = existing.is_some();
+        let mut attachments = current
+            .active_attachments
+            .iter()
+            .filter(|attachment| {
+                attachment.skill_identity.stable_skill_name
+                    != input.attachment.skill_identity.stable_skill_name
+            })
+            .cloned()
+            .collect::<Vec<_>>();
         attachments.push(input.attachment.clone());
         let replacement = SessionSkillState::try_from_parts(
             input.session_id.clone(),
@@ -394,10 +560,14 @@ impl SessionSkillStateService {
             .map_err(|_| self.persistence_error(&input.session_id))?
         {
             CompareAndSwapSessionSkillStateOutcome::Applied(state) => {
-                Ok(AttachSessionSkillOutcome::Attached(state))
+                if reattached {
+                    Ok(UpsertSessionSkillOutcome::Reattached(state))
+                } else {
+                    Ok(UpsertSessionSkillOutcome::Attached(state))
+                }
             }
             CompareAndSwapSessionSkillStateOutcome::Conflict { current } => Ok(
-                AttachSessionSkillOutcome::RevisionConflict(current.unwrap_or_else(|| {
+                UpsertSessionSkillOutcome::RevisionConflict(current.unwrap_or_else(|| {
                     SessionSkillState::empty(input.session_id, input.attachment.attached_at)
                 })),
             ),
@@ -768,15 +938,75 @@ mod tests {
         }
     }
 
+    struct FakeConfirmationStore {
+        proposals: Arc<FakeProposalStore>,
+        states: Arc<FakeStateStore>,
+    }
+
+    #[async_trait]
+    impl SessionSkillConfirmationStorePort for FakeConfirmationStore {
+        async fn confirm_session_skill_attachment(
+            &self,
+            request: ConfirmSessionSkillAttachmentRequest,
+        ) -> Result<ConfirmSessionSkillAttachmentOutcome> {
+            let mut proposals = self.proposals.proposals.lock().expect("proposal lock");
+            let Some(current) = proposals.iter_mut().find(|proposal| {
+                proposal.session_id == request.session_id
+                    && proposal.proposal_id == request.proposal_id
+            }) else {
+                return Ok(ConfirmSessionSkillAttachmentOutcome::ProposalNotFound);
+            };
+            let mut state = self.states.state.lock().expect("state lock");
+            if current.status == SkillAttachmentProposalStatus::Accepted
+                && state.as_ref().is_some_and(|state| {
+                    state.active_attachments.iter().any(|attachment| {
+                        attachment.proposal_id.as_ref() == Some(&request.proposal_id)
+                            && attachment.skill_identity == request.attachment.skill_identity
+                    })
+                })
+            {
+                return Ok(ConfirmSessionSkillAttachmentOutcome::Idempotent {
+                    proposal: current.clone(),
+                    state: state.clone().expect("idempotent state"),
+                });
+            }
+            if current.status != request.expected_proposal_status {
+                return Ok(ConfirmSessionSkillAttachmentOutcome::ProposalConflict {
+                    current: current.clone(),
+                });
+            }
+            if state.as_ref().map_or(0, |state| state.revision) != request.expected_state_revision {
+                return Ok(ConfirmSessionSkillAttachmentOutcome::StateConflict {
+                    current: state.clone(),
+                });
+            }
+            *current = request.accepted_proposal.clone();
+            *state = Some(request.replacement_state.clone());
+            Ok(ConfirmSessionSkillAttachmentOutcome::Applied {
+                proposal: request.accepted_proposal,
+                state: request.replacement_state,
+            })
+        }
+    }
+
     fn service(store: Arc<FakeProposalStore>) -> SessionSkillStateService {
-        SessionSkillStateService::new(store, Arc::new(FakeStateStore::default()))
+        let states = Arc::new(FakeStateStore::default());
+        let confirmations = Arc::new(FakeConfirmationStore {
+            proposals: store.clone(),
+            states: states.clone(),
+        });
+        SessionSkillStateService::new(store, states, confirmations)
     }
 
     fn service_with_state(
         proposal_store: Arc<FakeProposalStore>,
         state_store: Arc<FakeStateStore>,
     ) -> SessionSkillStateService {
-        SessionSkillStateService::new(proposal_store, state_store)
+        let confirmations = Arc::new(FakeConfirmationStore {
+            proposals: proposal_store.clone(),
+            states: state_store.clone(),
+        });
+        SessionSkillStateService::new(proposal_store, state_store, confirmations)
     }
 
     fn identity(name: &str, hash: &str) -> Result<SkillAttachmentContentIdentity> {
@@ -1064,9 +1294,9 @@ mod tests {
         assert_eq!(state_store.write_count(), 0);
 
         let attached = service
-            .attach_validated(validated(&session_id, "docs", "sha256:a", now)?, 0)
+            .upsert_validated_attachment(validated(&session_id, "docs", "sha256:a", now)?, 0)
             .await?;
-        let AttachSessionSkillOutcome::Attached(state) = attached else {
+        let UpsertSessionSkillOutcome::Attached(state) = attached else {
             panic!("first attach must apply")
         };
         assert_eq!(state.revision, 1);
@@ -1074,29 +1304,31 @@ mod tests {
 
         assert!(matches!(
             service
-                .attach_validated(validated(&session_id, "docs", "sha256:a", now)?, 1)
+                .upsert_validated_attachment(validated(&session_id, "docs", "sha256:a", now)?, 1)
                 .await?,
-            AttachSessionSkillOutcome::AlreadyAttached(_)
+            UpsertSessionSkillOutcome::AlreadyAttached(_)
         ));
         assert_eq!(state_store.write_count(), 1);
         assert!(matches!(
             service
-                .attach_validated(validated(&session_id, "docs", "sha256:b", now)?, 1)
+                .upsert_validated_attachment(validated(&session_id, "docs", "sha256:b", now)?, 1)
                 .await?,
-            AttachSessionSkillOutcome::IdentityConflict(_)
+            UpsertSessionSkillOutcome::Reattached(_)
         ));
+        let reattached_state = service.get_state(&session_id, now).await?;
+        assert_eq!(reattached_state.revision, 2);
         assert!(matches!(
             service
-                .attach_validated(validated(&session_id, "other", "sha256:o", now)?, 0)
+                .upsert_validated_attachment(validated(&session_id, "other", "sha256:o", now)?, 0)
                 .await?,
-            AttachSessionSkillOutcome::RevisionConflict(_)
+            UpsertSessionSkillOutcome::RevisionConflict(_)
         ));
-        assert_eq!(state_store.write_count(), 1);
+        assert_eq!(state_store.write_count(), 2);
 
-        let mut revision = 1;
+        let mut revision = 2;
         for index in 1..MAX_ACTIVE_SESSION_SKILLS {
             let outcome = service
-                .attach_validated(
+                .upsert_validated_attachment(
                     validated(
                         &session_id,
                         &format!("skill-{index}"),
@@ -1106,19 +1338,19 @@ mod tests {
                     revision,
                 )
                 .await?;
-            let AttachSessionSkillOutcome::Attached(state) = outcome else {
+            let UpsertSessionSkillOutcome::Attached(state) = outcome else {
                 panic!("bounded attach must apply")
             };
             revision = state.revision;
         }
         assert!(matches!(
             service
-                .attach_validated(
+                .upsert_validated_attachment(
                     validated(&session_id, "overflow", "sha256:x", now)?,
                     revision
                 )
                 .await?,
-            AttachSessionSkillOutcome::ActiveLimitReached(_)
+            UpsertSessionSkillOutcome::ActiveLimitReached(_)
         ));
 
         let detached = service
@@ -1158,6 +1390,38 @@ mod tests {
                 )
                 .await?,
             DetachSessionSkillOutcome::RevisionConflict(_)
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn atomic_confirmation_accepts_validated_pending_proposal() -> Result<()> {
+        let store = Arc::new(FakeProposalStore::default());
+        let service = service(store);
+        let session_id = SessionId(Uuid::new_v4());
+        let now = OffsetDateTime::now_utc();
+        let created = service
+            .create_or_reuse_proposal(input(&session_id, "docs", "sha256:a", now)?)
+            .await?;
+        let pending = proposal(&created).clone();
+        let attachment = SessionSkillAttachment {
+            skill_identity: pending.skill_identity.clone(),
+            proposal_id: Some(pending.proposal_id.clone()),
+            attached_by: SessionSkillAttachedBy::OperatorCli,
+            attached_at: now + time::Duration::seconds(1),
+        };
+
+        let outcome = service
+            .confirm_validated_proposal(ConfirmValidatedProposalInput {
+                proposal: pending,
+                attachment,
+                expected_revision: 0,
+                now: now + time::Duration::seconds(1),
+            })
+            .await?;
+        assert!(matches!(
+            outcome,
+            ConfirmValidatedProposalOutcome::Accepted { state, .. } if state.revision == 1
         ));
         Ok(())
     }

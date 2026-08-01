@@ -13,9 +13,10 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     CompareAndSwapSessionSkillStateOutcome, CompareAndSwapSessionSkillStateRequest,
+    ConfirmSessionSkillAttachmentOutcome, ConfirmSessionSkillAttachmentRequest,
     InsertPendingSkillProposalOutcome, InsertPendingSkillProposalRequest,
-    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillStateStorePort,
-    SkillAttachmentProposalStorePort,
+    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillConfirmationStorePort,
+    SessionSkillStateStorePort, SkillAttachmentProposalStorePort,
 };
 
 use super::session_store::{format_timestamp, parse_timestamp};
@@ -239,6 +240,86 @@ impl SessionSkillStateStorePort for SqliteRuntimeStateStore {
         Ok(CompareAndSwapSessionSkillStateOutcome::Applied(
             request.replacement,
         ))
+    }
+}
+
+#[async_trait]
+impl SessionSkillConfirmationStorePort for SqliteRuntimeStateStore {
+    async fn confirm_session_skill_attachment(
+        &self,
+        request: ConfirmSessionSkillAttachmentRequest,
+    ) -> Result<ConfirmSessionSkillAttachmentOutcome> {
+        validate_confirmation_request(&request)?;
+        let mut tx = self.pool.begin().await?;
+        let Some(current_proposal) =
+            load_proposal_tx(&mut tx, &request.session_id, &request.proposal_id).await?
+        else {
+            tx.rollback().await?;
+            return Ok(ConfirmSessionSkillAttachmentOutcome::ProposalNotFound);
+        };
+
+        if current_proposal.status == SkillAttachmentProposalStatus::Accepted {
+            let current_state = load_state_tx(&mut tx, &request.session_id).await?;
+            if let Some(state) = current_state.as_ref() {
+                let idempotent = state.active_attachments.iter().any(|attachment| {
+                    attachment.proposal_id.as_ref() == Some(&request.proposal_id)
+                        && attachment.skill_identity == request.attachment.skill_identity
+                });
+                if idempotent {
+                    tx.commit().await?;
+                    return Ok(ConfirmSessionSkillAttachmentOutcome::Idempotent {
+                        proposal: current_proposal,
+                        state: state.clone(),
+                    });
+                }
+            }
+            tx.rollback().await?;
+            return Ok(ConfirmSessionSkillAttachmentOutcome::ProposalConflict {
+                current: current_proposal,
+            });
+        }
+        if current_proposal.status != request.expected_proposal_status {
+            tx.rollback().await?;
+            return Ok(ConfirmSessionSkillAttachmentOutcome::ProposalConflict {
+                current: current_proposal,
+            });
+        }
+
+        let current_state = load_state_tx(&mut tx, &request.session_id).await?;
+        let current_revision = current_state.as_ref().map_or(0, |state| state.revision);
+        if current_revision != request.expected_state_revision {
+            tx.rollback().await?;
+            return Ok(ConfirmSessionSkillAttachmentOutcome::StateConflict {
+                current: current_state,
+            });
+        }
+
+        let affected = update_proposal_tx(
+            &mut tx,
+            &request.accepted_proposal,
+            request.expected_proposal_status,
+        )
+        .await?;
+        if affected != 1 {
+            let current = load_proposal_tx(&mut tx, &request.session_id, &request.proposal_id)
+                .await?
+                .ok_or_else(|| anyhow!("proposal disappeared during confirmation"))?;
+            tx.rollback().await?;
+            return Ok(ConfirmSessionSkillAttachmentOutcome::ProposalConflict { current });
+        }
+
+        replace_state_tx(
+            &mut tx,
+            &request.session_id,
+            request.expected_state_revision,
+            &request.replacement_state,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(ConfirmSessionSkillAttachmentOutcome::Applied {
+            proposal: request.accepted_proposal,
+            state: request.replacement_state,
+        })
     }
 }
 
@@ -522,6 +603,48 @@ async fn insert_attachment_tx(
     Ok(())
 }
 
+async fn replace_state_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    session_id: &SessionId,
+    expected_revision: u64,
+    replacement: &SessionSkillState,
+) -> Result<()> {
+    let next_revision = i64::try_from(replacement.revision)?;
+    if expected_revision == 0 && load_state_tx(tx, session_id).await?.is_none() {
+        sqlx::query(
+            "INSERT INTO session_skill_states (session_id, revision, updated_at) VALUES (?1, ?2, ?3)",
+        )
+        .bind(session_id.0.to_string())
+        .bind(next_revision)
+        .bind(format_timestamp(replacement.updated_at)?)
+        .execute(&mut **tx)
+        .await?;
+    } else {
+        let affected = sqlx::query(
+            "UPDATE session_skill_states SET revision = ?3, updated_at = ?4 WHERE session_id = ?1 AND revision = ?2",
+        )
+        .bind(session_id.0.to_string())
+        .bind(i64::try_from(expected_revision)?)
+        .bind(next_revision)
+        .bind(format_timestamp(replacement.updated_at)?)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+        if affected != 1 {
+            return Err(anyhow!("session skill state changed during confirmation"));
+        }
+    }
+
+    sqlx::query("DELETE FROM session_skill_attachments WHERE session_id = ?1")
+        .bind(session_id.0.to_string())
+        .execute(&mut **tx)
+        .await?;
+    for attachment in &replacement.active_attachments {
+        insert_attachment_tx(tx, session_id, attachment).await?;
+    }
+    Ok(())
+}
+
 fn validate_resolution_request(request: &ResolveSkillProposalRequest) -> Result<()> {
     if request.replacement.proposal_id != request.proposal_id
         || request.replacement.session_id != request.session_id
@@ -542,6 +665,49 @@ fn validate_state_replacement(request: &CompareAndSwapSessionSkillStateRequest) 
     }
     if request.replacement.active_attachments.len() > MAX_ACTIVE_SESSION_SKILLS {
         return Err(anyhow!("session skill replacement exceeds active limit"));
+    }
+    Ok(())
+}
+
+fn validate_confirmation_request(request: &ConfirmSessionSkillAttachmentRequest) -> Result<()> {
+    if request.accepted_proposal.session_id != request.session_id
+        || request.accepted_proposal.proposal_id != request.proposal_id
+    {
+        return Err(anyhow!("proposal confirmation identity mismatch"));
+    }
+    if request.expected_proposal_status != SkillAttachmentProposalStatus::Pending
+        || request.accepted_proposal.status != SkillAttachmentProposalStatus::Accepted
+    {
+        return Err(anyhow!(
+            "proposal confirmation requires pending to accepted"
+        ));
+    }
+    if request.attachment.proposal_id.as_ref() != Some(&request.proposal_id)
+        || request.attachment.skill_identity != request.accepted_proposal.skill_identity
+    {
+        return Err(anyhow!("proposal confirmation attachment mismatch"));
+    }
+    if request.replacement_state.session_id != request.session_id
+        || request.replacement_state.revision != request.expected_state_revision.saturating_add(1)
+    {
+        return Err(anyhow!("proposal confirmation state mismatch"));
+    }
+    let matching = request
+        .replacement_state
+        .active_attachments
+        .iter()
+        .filter(|attachment| {
+            attachment.skill_identity.stable_skill_name
+                == request.attachment.skill_identity.stable_skill_name
+        })
+        .collect::<Vec<_>>();
+    if matching.len() != 1 || *matching[0] != request.attachment {
+        return Err(anyhow!(
+            "proposal confirmation replacement omits attachment"
+        ));
+    }
+    if request.replacement_state.active_attachments.len() > MAX_ACTIVE_SESSION_SKILLS {
+        return Err(anyhow!("proposal confirmation exceeds active limit"));
     }
     Ok(())
 }

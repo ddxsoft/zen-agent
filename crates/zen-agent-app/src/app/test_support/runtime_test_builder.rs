@@ -755,6 +755,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
                 proposal_store: Arc::new(store.clone()),
                 state_store: Arc::new(store.clone()),
+                confirmation_store: Arc::new(store.clone()),
             }),
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),
@@ -811,6 +812,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
                 proposal_store: Arc::new(store.clone()),
                 state_store: Arc::new(store.clone()),
+                confirmation_store: Arc::new(store.clone()),
             }),
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),
@@ -875,6 +877,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
                 proposal_store: Arc::new(store.clone()),
                 state_store: Arc::new(store.clone()),
+                confirmation_store: Arc::new(store.clone()),
             }),
             memory_deposition_policy: memory_deposition_policy.unwrap_or_default(),
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
@@ -932,6 +935,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
                 proposal_store: Arc::new(store.clone()),
                 state_store: Arc::new(store.clone()),
+                confirmation_store: Arc::new(store.clone()),
             }),
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),
@@ -985,6 +989,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
                 proposal_store: Arc::new(store.clone()),
                 state_store: Arc::new(store.clone()),
+                confirmation_store: Arc::new(store.clone()),
             }),
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),
@@ -1038,6 +1043,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
                 proposal_store: Arc::new(store.clone()),
                 state_store: Arc::new(store.clone()),
+                confirmation_store: Arc::new(store.clone()),
             }),
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),

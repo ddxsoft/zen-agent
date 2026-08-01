@@ -5,9 +5,10 @@ use uuid::Uuid;
 use zen_agent_domain::{SessionId, SkillAttachmentProposal, SkillAttachmentProposalId};
 use zen_agent_ports::{
     CompareAndSwapSessionSkillStateOutcome, CompareAndSwapSessionSkillStateRequest,
+    ConfirmSessionSkillAttachmentOutcome, ConfirmSessionSkillAttachmentRequest,
     InsertPendingSkillProposalOutcome, InsertPendingSkillProposalRequest,
-    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillStateStorePort,
-    SkillAttachmentProposalStorePort,
+    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillConfirmationStorePort,
+    SessionSkillStateStorePort, SkillAttachmentProposalStorePort,
 };
 
 #[derive(Default)]
@@ -67,10 +68,25 @@ impl SessionSkillStateStorePort for CompileOnlyStateStore {
     }
 }
 
+#[derive(Default)]
+struct CompileOnlyConfirmationStore;
+
+#[async_trait]
+impl SessionSkillConfirmationStorePort for CompileOnlyConfirmationStore {
+    async fn confirm_session_skill_attachment(
+        &self,
+        _request: ConfirmSessionSkillAttachmentRequest,
+    ) -> anyhow::Result<ConfirmSessionSkillAttachmentOutcome> {
+        Ok(ConfirmSessionSkillAttachmentOutcome::ProposalNotFound)
+    }
+}
+
 #[tokio::test]
 async fn session_skill_store_ports_are_object_safe_and_typed() -> anyhow::Result<()> {
     let proposals: Arc<dyn SkillAttachmentProposalStorePort> = Arc::new(CompileOnlyProposalStore);
     let states: Arc<dyn SessionSkillStateStorePort> = Arc::new(CompileOnlyStateStore);
+    let confirmations: Arc<dyn SessionSkillConfirmationStorePort> =
+        Arc::new(CompileOnlyConfirmationStore);
     let session_id = SessionId(Uuid::new_v4());
 
     assert!(proposals
@@ -82,7 +98,15 @@ async fn session_skill_store_ports_are_object_safe_and_typed() -> anyhow::Result
         .await?
         .is_none());
     assert!(states.get_session_skill_state(&session_id).await?.is_none());
+    assert_eq!(Arc::strong_count(&confirmations), 1);
     Ok(())
+}
+
+#[tokio::test]
+async fn atomic_confirmation_port_is_object_safe() {
+    let confirmations: Arc<dyn SessionSkillConfirmationStorePort> =
+        Arc::new(CompileOnlyConfirmationStore);
+    assert_eq!(Arc::strong_count(&confirmations), 1);
 }
 
 #[test]
@@ -112,6 +136,7 @@ fn session_skill_store_port_does_not_leak_adapter_or_package_truth() {
         "insert_pending_proposal",
         "resolve_proposal",
         "compare_and_swap_session_skill_state",
+        "confirm_session_skill_attachment",
     ] {
         assert_eq!(
             source.matches(required).count(),

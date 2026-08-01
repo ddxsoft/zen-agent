@@ -11,9 +11,10 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     CompareAndSwapSessionSkillStateOutcome, CompareAndSwapSessionSkillStateRequest,
+    ConfirmSessionSkillAttachmentOutcome, ConfirmSessionSkillAttachmentRequest,
     InsertPendingSkillProposalOutcome, InsertPendingSkillProposalRequest,
-    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillStateStorePort,
-    SkillAttachmentProposalStorePort,
+    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillConfirmationStorePort,
+    SessionSkillStateStorePort, SkillAttachmentProposalStorePort,
 };
 
 #[derive(Default)]
@@ -132,6 +133,20 @@ impl SessionSkillStateStorePort for RecordingStateStore {
     }
 }
 
+#[async_trait]
+impl SessionSkillConfirmationStorePort for RecordingStateStore {
+    async fn confirm_session_skill_attachment(
+        &self,
+        _request: ConfirmSessionSkillAttachmentRequest,
+    ) -> Result<ConfirmSessionSkillAttachmentOutcome> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        Err(anyhow!(
+            "unexpected atomic confirmation during runtime build"
+        ))
+    }
+}
+
 #[tokio::test]
 async fn session_recommendation_uses_session_truth_and_preview_store_failure_degrades() -> Result<()>
 {
@@ -141,6 +156,7 @@ async fn session_recommendation_uses_session_truth_and_preview_store_failure_deg
         .with_session_skill_deps(RuntimeSessionSkillDeps {
             proposal_store: proposal_store.clone(),
             state_store: state_store.clone(),
+            confirmation_store: state_store.clone(),
         })
         .build()
         .await?;
@@ -183,7 +199,8 @@ async fn preview_for_unknown_session_fails_before_proposal_access() -> Result<()
     let app = RuntimeBuilder::sqlite_defaults()
         .with_session_skill_deps(RuntimeSessionSkillDeps {
             proposal_store: proposal_store.clone(),
-            state_store,
+            state_store: state_store.clone(),
+            confirmation_store: state_store,
         })
         .build()
         .await?;
@@ -209,6 +226,7 @@ async fn runtime_builder_injects_session_skill_dependencies_without_prompt_activ
         .with_session_skill_deps(RuntimeSessionSkillDeps {
             proposal_store: proposal_store.clone(),
             state_store: state_store.clone(),
+            confirmation_store: state_store.clone(),
         })
         .build()
         .await?;
@@ -221,7 +239,7 @@ async fn runtime_builder_injects_session_skill_dependencies_without_prompt_activ
         .any(|names| names == ["session", "session_skill_state"]));
     assert!(snapshot
         .dependency_counts
-        .contains(&("session_skill_state".to_owned(), 2)));
+        .contains(&("session_skill_state".to_owned(), 3)));
     assert_eq!(proposal_store.calls.load(Ordering::SeqCst), 0);
     assert_eq!(state_store.calls.load(Ordering::SeqCst), 0);
     Ok(())

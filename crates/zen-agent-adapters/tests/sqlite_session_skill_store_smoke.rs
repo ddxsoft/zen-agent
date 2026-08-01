@@ -10,13 +10,14 @@ use zen_agent_domain::{
     SessionSkillAttachment, SessionSkillIdentityValue, SessionSkillName, SessionSkillReasonCode,
     SessionSkillSourceKind, SessionSkillState, SkillAttachmentBudgetPosture,
     SkillAttachmentBudgetProjection, SkillAttachmentContentIdentity, SkillAttachmentProposal,
-    SkillAttachmentProposalId,
+    SkillAttachmentProposalId, SkillAttachmentProposalStatus, SkillAttachmentResolutionSource,
 };
 use zen_agent_ports::{
     CompareAndSwapSessionSkillStateOutcome, CompareAndSwapSessionSkillStateRequest,
+    ConfirmSessionSkillAttachmentOutcome, ConfirmSessionSkillAttachmentRequest,
     InsertPendingSkillProposalOutcome, InsertPendingSkillProposalRequest,
-    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillStateStorePort,
-    SessionStorePort, SkillAttachmentProposalStorePort,
+    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillConfirmationStorePort,
+    SessionSkillStateStorePort, SessionStorePort, SkillAttachmentProposalStorePort,
 };
 
 #[tokio::test]
@@ -224,6 +225,175 @@ async fn proposal_resolution_is_revision_checked_and_idempotent() -> Result<()> 
         store.resolve_proposal(request).await?,
         ResolveSkillProposalOutcome::Idempotent(rejected)
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn atomic_confirmation_applies_replaces_and_is_idempotent() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("atomic-confirm")).await?;
+    let session = create_session(&store).await?;
+    let now = OffsetDateTime::now_utc();
+    let pending = proposal(session.session_id.clone(), "docs", "sha256:a", now)?;
+    store
+        .insert_pending_proposal(InsertPendingSkillProposalRequest {
+            proposal: pending.clone(),
+            expected_pending_ids: BTreeSet::new(),
+            supersede_pending_ids: BTreeSet::new(),
+        })
+        .await?;
+    let accepted = pending.transition(
+        SkillAttachmentProposalStatus::Accepted,
+        now + Duration::seconds(1),
+        SkillAttachmentResolutionSource::OperatorApi,
+        vec![SessionSkillReasonCode::ProposalAccepted],
+    )?;
+    let attached = attachment(
+        "docs",
+        "sha256:a",
+        now + Duration::seconds(1),
+        Some(pending.proposal_id.clone()),
+    )?;
+    let replacement = state(
+        session.session_id.clone(),
+        1,
+        vec![attached.clone()],
+        now + Duration::seconds(1),
+    )?;
+    let request = ConfirmSessionSkillAttachmentRequest {
+        session_id: session.session_id.clone(),
+        proposal_id: pending.proposal_id.clone(),
+        expected_proposal_status: SkillAttachmentProposalStatus::Pending,
+        accepted_proposal: accepted.clone(),
+        expected_state_revision: 0,
+        attachment: attached.clone(),
+        replacement_state: replacement.clone(),
+    };
+
+    assert_eq!(
+        store
+            .confirm_session_skill_attachment(request.clone())
+            .await?,
+        ConfirmSessionSkillAttachmentOutcome::Applied {
+            proposal: accepted.clone(),
+            state: replacement.clone(),
+        }
+    );
+    assert_eq!(
+        store.confirm_session_skill_attachment(request).await?,
+        ConfirmSessionSkillAttachmentOutcome::Idempotent {
+            proposal: accepted,
+            state: replacement,
+        }
+    );
+
+    let replacement_pending = proposal(
+        session.session_id.clone(),
+        "docs",
+        "sha256:b",
+        now + Duration::seconds(2),
+    )?;
+    store
+        .insert_pending_proposal(InsertPendingSkillProposalRequest {
+            proposal: replacement_pending.clone(),
+            expected_pending_ids: BTreeSet::new(),
+            supersede_pending_ids: BTreeSet::new(),
+        })
+        .await?;
+    let replacement_accepted = replacement_pending.transition(
+        SkillAttachmentProposalStatus::Accepted,
+        now + Duration::seconds(3),
+        SkillAttachmentResolutionSource::OperatorApi,
+        vec![SessionSkillReasonCode::ProposalAccepted],
+    )?;
+    let replacement_attachment = attachment(
+        "docs",
+        "sha256:b",
+        now + Duration::seconds(3),
+        Some(replacement_pending.proposal_id.clone()),
+    )?;
+    let replacement_state = state(
+        session.session_id.clone(),
+        2,
+        vec![replacement_attachment.clone()],
+        now + Duration::seconds(3),
+    )?;
+    assert!(matches!(
+        store
+            .confirm_session_skill_attachment(ConfirmSessionSkillAttachmentRequest {
+                session_id: session.session_id,
+                proposal_id: replacement_pending.proposal_id,
+                expected_proposal_status: SkillAttachmentProposalStatus::Pending,
+                accepted_proposal: replacement_accepted,
+                expected_state_revision: 1,
+                attachment: replacement_attachment,
+                replacement_state,
+            })
+            .await?,
+        ConfirmSessionSkillAttachmentOutcome::Applied { state, .. } if state.revision == 2
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn atomic_confirmation_conflicts_leave_both_records_unchanged() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("atomic-conflict")).await?;
+    let session = create_session(&store).await?;
+    let now = OffsetDateTime::now_utc();
+    let pending = proposal(session.session_id.clone(), "docs", "sha256:a", now)?;
+    store
+        .insert_pending_proposal(InsertPendingSkillProposalRequest {
+            proposal: pending.clone(),
+            expected_pending_ids: BTreeSet::new(),
+            supersede_pending_ids: BTreeSet::new(),
+        })
+        .await?;
+    let accepted = pending.transition(
+        SkillAttachmentProposalStatus::Accepted,
+        now + Duration::seconds(1),
+        SkillAttachmentResolutionSource::OperatorApi,
+        vec![SessionSkillReasonCode::ProposalAccepted],
+    )?;
+    let attached = attachment(
+        "docs",
+        "sha256:a",
+        now + Duration::seconds(1),
+        Some(pending.proposal_id.clone()),
+    )?;
+    let replacement = state(
+        session.session_id.clone(),
+        2,
+        vec![attached.clone()],
+        now + Duration::seconds(1),
+    )?;
+    let outcome = store
+        .confirm_session_skill_attachment(ConfirmSessionSkillAttachmentRequest {
+            session_id: session.session_id.clone(),
+            proposal_id: pending.proposal_id.clone(),
+            expected_proposal_status: SkillAttachmentProposalStatus::Pending,
+            accepted_proposal: accepted,
+            expected_state_revision: 1,
+            attachment: attached,
+            replacement_state: replacement,
+        })
+        .await?;
+    assert!(matches!(
+        outcome,
+        ConfirmSessionSkillAttachmentOutcome::StateConflict { current: None }
+    ));
+    assert_eq!(
+        store
+            .get_proposal(&session.session_id, &pending.proposal_id)
+            .await?
+            .expect("pending proposal")
+            .status,
+        SkillAttachmentProposalStatus::Pending
+    );
+    assert!(store
+        .get_session_skill_state(&session.session_id)
+        .await?
+        .is_none());
     Ok(())
 }
 

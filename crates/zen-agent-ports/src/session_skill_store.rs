@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    SessionId, SessionSkillState, SkillAttachmentProposal, SkillAttachmentProposalId,
-    SkillAttachmentProposalStatus,
+    SessionId, SessionSkillAttachment, SessionSkillState, SkillAttachmentProposal,
+    SkillAttachmentProposalId, SkillAttachmentProposalStatus,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,4 +87,42 @@ pub trait SessionSkillStateStorePort: Send + Sync {
         &self,
         request: CompareAndSwapSessionSkillStateRequest,
     ) -> Result<CompareAndSwapSessionSkillStateOutcome>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmSessionSkillAttachmentRequest {
+    pub session_id: SessionId,
+    pub proposal_id: SkillAttachmentProposalId,
+    pub expected_proposal_status: SkillAttachmentProposalStatus,
+    pub accepted_proposal: SkillAttachmentProposal,
+    pub expected_state_revision: u64,
+    pub attachment: SessionSkillAttachment,
+    pub replacement_state: SessionSkillState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConfirmSessionSkillAttachmentOutcome {
+    Applied {
+        proposal: SkillAttachmentProposal,
+        state: SessionSkillState,
+    },
+    Idempotent {
+        proposal: SkillAttachmentProposal,
+        state: SessionSkillState,
+    },
+    ProposalNotFound,
+    ProposalConflict {
+        current: SkillAttachmentProposal,
+    },
+    StateConflict {
+        current: Option<SessionSkillState>,
+    },
+}
+
+#[async_trait]
+pub trait SessionSkillConfirmationStorePort: Send + Sync {
+    async fn confirm_session_skill_attachment(
+        &self,
+        request: ConfirmSessionSkillAttachmentRequest,
+    ) -> Result<ConfirmSessionSkillAttachmentOutcome>;
 }

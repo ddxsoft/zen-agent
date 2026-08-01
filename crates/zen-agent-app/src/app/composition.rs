@@ -156,12 +156,13 @@ use zen_agent_ports::{
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     PromptGuardPort, PromptGuardRequest, ReductionMetricsStorePort, RemoteRegistryCatalogPort,
     RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionSkillStateStorePort, SessionStorePort,
-    SkillAttachmentProposalStorePort, SkillCandidateStorePort, SkillEffectivenessFeedbackStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
-    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
-    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery, WorkspaceReductionPolicyStorePort,
+    SandboxProfileCatalogPort, SessionSkillConfirmationStorePort, SessionSkillStateStorePort,
+    SessionStorePort, SkillAttachmentProposalStorePort, SkillCandidateStorePort,
+    SkillEffectivenessFeedbackStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest,
+    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
+    WorkspaceReductionPolicyStorePort,
 };
 
 #[path = "composition_helpers.rs"]
@@ -388,6 +389,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub sessions: Arc<dyn SessionStorePort>,
     pub skill_attachment_proposals: Arc<dyn SkillAttachmentProposalStorePort>,
     pub session_skill_states: Arc<dyn SessionSkillStateStorePort>,
+    pub session_skill_confirmations: Arc<dyn SessionSkillConfirmationStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
     pub tasks: Arc<dyn TaskStorePort>,
     pub task_graphs: Arc<dyn TaskGraphRuntimeStore>,
@@ -579,6 +581,7 @@ impl RuntimeServices {
         let session_skill_state = Arc::new(SessionSkillStateService::new(
             handles.skill_attachment_proposals.clone(),
             handles.session_skill_states.clone(),
+            handles.session_skill_confirmations.clone(),
         ));
         let knowledge_deps = options
             .knowledge

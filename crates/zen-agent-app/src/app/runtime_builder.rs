@@ -32,11 +32,12 @@ use zen_agent_ports::{
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
     PolicyEvaluatorPort, ProfileFactStorePort, ReductionMetricsStorePort,
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionSkillStateStorePort, SessionStorePort,
-    SkillAttachmentProposalStorePort, SkillCandidateStorePort, SkillEffectivenessFeedbackStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
-    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort, WorkspaceReductionPolicyStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionSkillConfirmationStorePort,
+    SessionSkillStateStorePort, SessionStorePort, SkillAttachmentProposalStorePort,
+    SkillCandidateStorePort, SkillEffectivenessFeedbackStorePort, SkillPackageStateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort,
+    TaskGraphStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
+    WorkspaceReductionPolicyStorePort,
 };
 
 use crate::{
@@ -59,6 +60,7 @@ pub struct RuntimeKnowledgeDeps {
 pub struct RuntimeSessionSkillDeps {
     pub proposal_store: Arc<dyn SkillAttachmentProposalStorePort>,
     pub state_store: Arc<dyn SessionSkillStateStorePort>,
+    pub confirmation_store: Arc<dyn SessionSkillConfirmationStorePort>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -757,6 +759,7 @@ where
         runtime_options.session_skill_deps = Some(RuntimeSessionSkillDeps {
             proposal_store: Arc::new(store.clone()),
             state_store: Arc::new(store.clone()),
+            confirmation_store: Arc::new(store.clone()),
         });
     }
     Ok(build_runtime_architecture(
@@ -936,6 +939,7 @@ where
             sessions: Arc::new(session_store.clone()),
             skill_attachment_proposals: session_skill_deps.proposal_store,
             session_skill_states: session_skill_deps.state_store,
+            session_skill_confirmations: session_skill_deps.confirmation_store,
             runtime_events: Arc::new(runtime_event_store.clone()),
             tasks: Arc::new(task_store.clone()),
             task_graphs: Arc::new(task_store.clone()),
