@@ -1633,6 +1633,77 @@ async fn grpc_skill_preview_maps_structured_snapshot_without_instruction_body() 
     Ok(())
 }
 
+#[tokio::test]
+async fn grpc_session_skill_attach_get_and_detach_use_service_owned_revision() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut sessions = SessionControlClient::connect(endpoint.clone()).await?;
+    let session = sessions
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
+        .await?
+        .into_inner();
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+
+    let attached = extensions
+        .attach_session_skill(zen_agent_proto::control::AttachSessionSkillRequest {
+            session_id: session.session_id.clone(),
+            skill_name: "skill.safe-execution".to_owned(),
+            expected_revision: 0,
+            operator_source: "operator_api".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("attach snapshot");
+    assert_eq!(attached.posture, "attached");
+    assert_eq!(attached.state.as_ref().expect("state").revision, 1);
+
+    let state = extensions
+        .get_session_skill_state(zen_agent_proto::control::GetSessionSkillStateRequest {
+            session_id: session.session_id.clone(),
+        })
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("state snapshot");
+    assert_eq!(state.revision, 1);
+    assert_eq!(state.active.len(), 1);
+
+    let detached = extensions
+        .detach_session_skill(zen_agent_proto::control::DetachSessionSkillRequest {
+            session_id: session.session_id,
+            skill_name: "skill.safe-execution".to_owned(),
+            expected_revision: 1,
+            operator_source: "operator_api".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("detach snapshot");
+    assert_eq!(detached.posture, "detached");
+    assert!(detached.state.expect("state").active.is_empty());
+
+    let invalid = extensions
+        .attach_session_skill(zen_agent_proto::control::AttachSessionSkillRequest {
+            session_id: "not-a-session".to_owned(),
+            skill_name: "skill.safe-execution".to_owned(),
+            expected_revision: 0,
+            operator_source: "operator_api".to_owned(),
+        })
+        .await
+        .expect_err("invalid session id");
+    assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
+    assert!(!invalid.message().contains("skill.safe-execution"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 #[test]
 fn grpc_skill_preview_is_mapping_only() {
     let source = include_str!("../src/grpc.rs");

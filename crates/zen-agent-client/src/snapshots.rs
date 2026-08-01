@@ -2874,6 +2874,78 @@ pub struct SkillPreviewSnapshot {
     pub human_summary: String,
 }
 
+skill_catalog_wire_enum!(SessionSkillMutationPostureSnapshot {
+    Attached => "attached",
+    Reattached => "reattached",
+    AlreadyAttached => "already_attached",
+    Detached => "detached",
+    AlreadyDetached => "already_detached",
+    Accepted => "accepted",
+    AlreadyAccepted => "already_accepted",
+    Rejected => "rejected",
+    RevisionConflict => "revision_conflict",
+    ProposalConflict => "proposal_conflict",
+    ActiveLimitReached => "active_limit_reached",
+});
+skill_catalog_wire_enum!(SessionSkillNextActionSnapshot {
+    None => "none",
+    RetryWithLatestRevision => "retry_with_latest_revision",
+    PreviewAgain => "preview_again",
+    Inspect => "inspect",
+});
+skill_catalog_wire_enum!(SessionSkillProposalStatusSnapshot {
+    Pending => "pending",
+    Accepted => "accepted",
+    Rejected => "rejected",
+    Expired => "expired",
+    Stale => "stale",
+    Superseded => "superseded",
+});
+skill_catalog_wire_enum!(SessionSkillAttachedBySnapshot {
+    OperatorCli => "operator_cli",
+    OperatorTui => "operator_tui",
+    OperatorApi => "operator_api",
+});
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SessionSkillAttachmentSnapshot {
+    pub stable_skill_name: String,
+    pub content_identity_digest: String,
+    pub proposal_id: Option<String>,
+    pub attached_by: SessionSkillAttachedBySnapshot,
+    pub attached_at_unix_secs: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SessionSkillPendingProposalSnapshot {
+    pub proposal_id: String,
+    pub stable_skill_name: String,
+    pub status: SessionSkillProposalStatusSnapshot,
+    pub content_identity_digest: String,
+    pub created_at_unix_secs: i64,
+    pub expires_at_unix_secs: i64,
+    pub reason_codes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SessionSkillStateSnapshot {
+    pub session_id: String,
+    pub revision: u64,
+    pub active: Vec<SessionSkillAttachmentSnapshot>,
+    pub pending: Vec<SessionSkillPendingProposalSnapshot>,
+    pub updated_at_unix_secs: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SessionSkillMutationSnapshot {
+    pub posture: SessionSkillMutationPostureSnapshot,
+    pub reason_code: String,
+    pub next_action: SessionSkillNextActionSnapshot,
+    pub human_summary: String,
+    pub state: SessionSkillStateSnapshot,
+    pub proposal: Option<SessionSkillPendingProposalSnapshot>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillDailyActionItemSnapshot {
     pub stable_name: String,

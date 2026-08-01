@@ -909,6 +909,70 @@ message PreviewSkillForSessionReply {
   SkillPreviewSnapshot snapshot = 1;
 }
 
+message ResolveSkillAttachmentProposalRequest {
+  string session_id = 1;
+  string proposal_id = 2;
+  string decision = 3;
+  uint64 expected_revision = 4;
+  string operator_source = 5;
+}
+
+message AttachSessionSkillRequest {
+  string session_id = 1;
+  string skill_name = 2;
+  uint64 expected_revision = 3;
+  string operator_source = 4;
+}
+
+message DetachSessionSkillRequest {
+  string session_id = 1;
+  string skill_name = 2;
+  uint64 expected_revision = 3;
+  string operator_source = 4;
+}
+
+message GetSessionSkillStateRequest { string session_id = 1; }
+
+message SessionSkillAttachmentSnapshot {
+  string stable_skill_name = 1;
+  string content_identity_digest = 2;
+  optional string proposal_id = 3;
+  string attached_by = 4;
+  int64 attached_at_unix_secs = 5;
+}
+
+message SessionSkillPendingProposalSnapshot {
+  string proposal_id = 1;
+  string stable_skill_name = 2;
+  string status = 3;
+  string content_identity_digest = 4;
+  int64 created_at_unix_secs = 5;
+  int64 expires_at_unix_secs = 6;
+  repeated string reason_codes = 7;
+}
+
+message SessionSkillStateSnapshot {
+  string session_id = 1;
+  uint64 revision = 2;
+  repeated SessionSkillAttachmentSnapshot active = 3;
+  repeated SessionSkillPendingProposalSnapshot pending = 4;
+  int64 updated_at_unix_secs = 5;
+}
+
+message SessionSkillMutationSnapshot {
+  string posture = 1;
+  string reason_code = 2;
+  string next_action = 3;
+  string human_summary = 4;
+  SessionSkillStateSnapshot state = 5;
+  optional SessionSkillPendingProposalSnapshot proposal = 6;
+}
+
+message ResolveSkillAttachmentProposalReply { SessionSkillMutationSnapshot snapshot = 1; }
+message AttachSessionSkillReply { SessionSkillMutationSnapshot snapshot = 1; }
+message DetachSessionSkillReply { SessionSkillMutationSnapshot snapshot = 1; }
+message GetSessionSkillStateReply { SessionSkillStateSnapshot snapshot = 1; }
+
 message CreateSkillPackageRequest {
   string workspace_id = 1;
   string name = 2;
@@ -4429,6 +4493,10 @@ service ExtensionControl {
   rpc RecommendSkills(RecommendSkillsRequest) returns (RecommendSkillsReply);
   rpc PreviewSkillDailyPlan(PreviewSkillDailyPlanRequest) returns (PreviewSkillDailyPlanReply);
   rpc PreviewSkillForSession(PreviewSkillForSessionRequest) returns (PreviewSkillForSessionReply);
+  rpc ResolveSkillAttachmentProposal(ResolveSkillAttachmentProposalRequest) returns (ResolveSkillAttachmentProposalReply);
+  rpc AttachSessionSkill(AttachSessionSkillRequest) returns (AttachSessionSkillReply);
+  rpc DetachSessionSkill(DetachSessionSkillRequest) returns (DetachSessionSkillReply);
+  rpc GetSessionSkillState(GetSessionSkillStateRequest) returns (GetSessionSkillStateReply);
   rpc RecordExplicitSkillFeedback(RecordExplicitSkillFeedbackRequest) returns (RecordExplicitSkillFeedbackReply);
   rpc GetSkillEffectivenessFeedback(GetSkillEffectivenessFeedbackRequest) returns (GetSkillEffectivenessFeedbackReply);
   rpc CreateSkillPackage(CreateSkillPackageRequest) returns (CreateSkillPackageReply);

@@ -1653,6 +1653,100 @@ impl ExtensionControl for ControlPlaneGrpc {
             },
         ))
     }
+    async fn resolve_skill_attachment_proposal(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::ResolveSkillAttachmentProposalRequest>,
+    ) -> Result<
+        tonic::Response<zen_agent_proto::control::ResolveSkillAttachmentProposalReply>,
+        tonic::Status,
+    > {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .resolve_skill_attachment_proposal(
+                zen_agent_app::ResolveSkillAttachmentProposalRequest {
+                    session_id: request.session_id,
+                    proposal_id: request.proposal_id,
+                    decision: parse_session_skill_decision(&request.decision)?,
+                    expected_revision: request.expected_revision,
+                    operator_source: parse_session_skill_operator_source(&request.operator_source)?,
+                },
+            )
+            .await
+            .map_err(map_session_skill_attachment_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::ResolveSkillAttachmentProposalReply {
+                snapshot: Some(map_session_skill_mutation_snapshot(&snapshot)),
+            },
+        ))
+    }
+    async fn attach_session_skill(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::AttachSessionSkillRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::AttachSessionSkillReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .attach_session_skill_direct(zen_agent_app::AttachSessionSkillDirectRequest {
+                session_id: request.session_id,
+                skill_name: request.skill_name,
+                expected_revision: request.expected_revision,
+                operator_source: parse_session_skill_operator_source(&request.operator_source)?,
+            })
+            .await
+            .map_err(map_session_skill_attachment_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::AttachSessionSkillReply {
+                snapshot: Some(map_session_skill_mutation_snapshot(&snapshot)),
+            },
+        ))
+    }
+    async fn detach_session_skill(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::DetachSessionSkillRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::DetachSessionSkillReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .detach_session_skill(zen_agent_app::DetachSessionSkillRequest {
+                session_id: request.session_id,
+                skill_name: request.skill_name,
+                expected_revision: request.expected_revision,
+                operator_source: parse_session_skill_operator_source(&request.operator_source)?,
+            })
+            .await
+            .map_err(map_session_skill_attachment_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::DetachSessionSkillReply {
+                snapshot: Some(map_session_skill_mutation_snapshot(&snapshot)),
+            },
+        ))
+    }
+    async fn get_session_skill_state(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::GetSessionSkillStateRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::GetSessionSkillStateReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let snapshot = self
+            .app
+            .extensions()
+            .get_session_skill_state(zen_agent_app::GetSessionSkillStateRequest {
+                session_id: request.session_id,
+            })
+            .await
+            .map_err(map_session_skill_attachment_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::GetSessionSkillStateReply {
+                snapshot: Some(map_session_skill_state_snapshot(&snapshot)),
+            },
+        ))
+    }
     async fn preview_skill_daily_plan(
         &self,
         request: tonic::Request<zen_agent_proto::control::PreviewSkillDailyPlanRequest>,
@@ -8573,6 +8667,111 @@ fn map_skill_preview_error(error: zen_agent_app::SkillPreviewServiceError) -> to
         SkillPreviewServiceErrorKind::Internal => {
             tonic::Status::internal("skill preview operation failed")
         }
+    }
+}
+
+fn parse_session_skill_decision(
+    value: &str,
+) -> Result<zen_agent_app::ResolveSkillAttachmentProposalDecision, tonic::Status> {
+    match value {
+        "accept" => Ok(zen_agent_app::ResolveSkillAttachmentProposalDecision::Accept),
+        "reject" => Ok(zen_agent_app::ResolveSkillAttachmentProposalDecision::Reject),
+        _ => Err(tonic::Status::invalid_argument(
+            "invalid session skill decision",
+        )),
+    }
+}
+
+fn parse_session_skill_operator_source(
+    value: &str,
+) -> Result<zen_agent_app::SessionSkillOperatorSource, tonic::Status> {
+    match value {
+        "operator_cli" => Ok(zen_agent_app::SessionSkillOperatorSource::Cli),
+        "operator_tui" => Ok(zen_agent_app::SessionSkillOperatorSource::Tui),
+        "operator_api" => Ok(zen_agent_app::SessionSkillOperatorSource::Api),
+        _ => Err(tonic::Status::invalid_argument(
+            "invalid session skill operator source",
+        )),
+    }
+}
+
+fn map_session_skill_attachment_error(
+    error: zen_agent_app::SessionSkillAttachmentServiceError,
+) -> tonic::Status {
+    use zen_agent_app::SessionSkillAttachmentServiceErrorKind;
+    match error.kind() {
+        SessionSkillAttachmentServiceErrorKind::InvalidArgument => {
+            tonic::Status::invalid_argument("invalid session skill request")
+        }
+        SessionSkillAttachmentServiceErrorKind::NotFound => {
+            tonic::Status::not_found("session skill resource not found")
+        }
+        SessionSkillAttachmentServiceErrorKind::Conflict => {
+            tonic::Status::aborted("session skill state conflict")
+        }
+        SessionSkillAttachmentServiceErrorKind::Unavailable => {
+            tonic::Status::unavailable("session skill state unavailable")
+        }
+        SessionSkillAttachmentServiceErrorKind::Internal => {
+            tonic::Status::internal("session skill operation failed")
+        }
+    }
+}
+
+fn map_session_skill_state_snapshot(
+    snapshot: &zen_agent_app::SessionSkillStateSnapshot,
+) -> zen_agent_proto::control::SessionSkillStateSnapshot {
+    zen_agent_proto::control::SessionSkillStateSnapshot {
+        session_id: snapshot.session_id().to_owned(),
+        revision: snapshot.revision(),
+        active: snapshot
+            .active()
+            .iter()
+            .map(
+                |attachment| zen_agent_proto::control::SessionSkillAttachmentSnapshot {
+                    stable_skill_name: attachment.stable_skill_name().to_owned(),
+                    content_identity_digest: attachment.content_identity_digest().to_owned(),
+                    proposal_id: attachment.proposal_id().map(str::to_owned),
+                    attached_by: attachment.attached_by().to_owned(),
+                    attached_at_unix_secs: attachment.attached_at_unix_secs(),
+                },
+            )
+            .collect(),
+        pending: snapshot
+            .pending()
+            .iter()
+            .map(map_session_skill_pending_proposal_snapshot)
+            .collect(),
+        updated_at_unix_secs: snapshot.updated_at_unix_secs(),
+    }
+}
+
+fn map_session_skill_pending_proposal_snapshot(
+    proposal: &zen_agent_app::SessionSkillPendingProposalSnapshot,
+) -> zen_agent_proto::control::SessionSkillPendingProposalSnapshot {
+    zen_agent_proto::control::SessionSkillPendingProposalSnapshot {
+        proposal_id: proposal.proposal_id().to_owned(),
+        stable_skill_name: proposal.stable_skill_name().to_owned(),
+        status: proposal.status().to_owned(),
+        content_identity_digest: proposal.content_identity_digest().to_owned(),
+        created_at_unix_secs: proposal.created_at_unix_secs(),
+        expires_at_unix_secs: proposal.expires_at_unix_secs(),
+        reason_codes: proposal.reason_codes().to_vec(),
+    }
+}
+
+fn map_session_skill_mutation_snapshot(
+    snapshot: &zen_agent_app::SessionSkillMutationSnapshot,
+) -> zen_agent_proto::control::SessionSkillMutationSnapshot {
+    zen_agent_proto::control::SessionSkillMutationSnapshot {
+        posture: snapshot.posture().to_owned(),
+        reason_code: snapshot.reason_code().to_owned(),
+        next_action: snapshot.next_action().to_owned(),
+        human_summary: snapshot.human_summary().to_owned(),
+        state: Some(map_session_skill_state_snapshot(snapshot.state())),
+        proposal: snapshot
+            .proposal()
+            .map(map_session_skill_pending_proposal_snapshot),
     }
 }
 fn map_skill_package_error(error: anyhow::Error) -> tonic::Status {

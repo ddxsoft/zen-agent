@@ -501,6 +501,48 @@ impl ExtensionControl for RecordingExtensionControl {
         }))
     }
 
+    async fn resolve_skill_attachment_proposal(
+        &self,
+        _request: tonic::Request<zen_agent_proto::control::ResolveSkillAttachmentProposalRequest>,
+    ) -> Result<
+        tonic::Response<zen_agent_proto::control::ResolveSkillAttachmentProposalReply>,
+        tonic::Status,
+    > {
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::ResolveSkillAttachmentProposalReply { snapshot: None },
+        ))
+    }
+
+    async fn attach_session_skill(
+        &self,
+        _request: tonic::Request<zen_agent_proto::control::AttachSessionSkillRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::AttachSessionSkillReply>, tonic::Status>
+    {
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::AttachSessionSkillReply { snapshot: None },
+        ))
+    }
+
+    async fn detach_session_skill(
+        &self,
+        _request: tonic::Request<zen_agent_proto::control::DetachSessionSkillRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::DetachSessionSkillReply>, tonic::Status>
+    {
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::DetachSessionSkillReply { snapshot: None },
+        ))
+    }
+
+    async fn get_session_skill_state(
+        &self,
+        _request: tonic::Request<zen_agent_proto::control::GetSessionSkillStateRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::GetSessionSkillStateReply>, tonic::Status>
+    {
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::GetSessionSkillStateReply { snapshot: None },
+        ))
+    }
+
     async fn preview_skill_daily_plan(
         &self,
         request: tonic::Request<PreviewSkillDailyPlanRequest>,

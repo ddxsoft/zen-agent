@@ -149,6 +149,82 @@ fn skill_preview_proto_reply_round_trips_structured_projection() {
 }
 
 #[test]
+fn session_skill_proto_contract_is_additive_and_bounded() {
+    let source = include_str!("../proto/zen_agent/control_plane.proto");
+    for rpc in [
+        "rpc ResolveSkillAttachmentProposal(",
+        "rpc AttachSessionSkill(",
+        "rpc DetachSessionSkill(",
+        "rpc GetSessionSkillState(",
+    ] {
+        assert!(source.contains(rpc), "missing {rpc}");
+    }
+    let request = source
+        .split("message AttachSessionSkillRequest {")
+        .nth(1)
+        .and_then(|tail| tail.split('}').next())
+        .expect("attach request");
+    for field in [
+        "session_id",
+        "skill_name",
+        "expected_revision",
+        "operator_source",
+    ] {
+        assert!(request.contains(field), "missing {field}");
+    }
+    for forbidden in [
+        "content_hash",
+        "scan_verdict",
+        "workspace",
+        "path",
+        "executable",
+    ] {
+        assert!(
+            !request.contains(forbidden),
+            "unsafe client-controlled field {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn session_skill_state_proto_round_trips_active_and_pending_entries() {
+    use prost::Message;
+    let reply = zen_agent_proto::control::GetSessionSkillStateReply {
+        snapshot: Some(zen_agent_proto::control::SessionSkillStateSnapshot {
+            session_id: "session".to_owned(),
+            revision: 2,
+            active: vec![zen_agent_proto::control::SessionSkillAttachmentSnapshot {
+                stable_skill_name: "skill.safe-execution".to_owned(),
+                content_identity_digest: "sha256:identity".to_owned(),
+                proposal_id: None,
+                attached_by: "operator_api".to_owned(),
+                attached_at_unix_secs: 1,
+            }],
+            pending: vec![
+                zen_agent_proto::control::SessionSkillPendingProposalSnapshot {
+                    proposal_id: "proposal".to_owned(),
+                    stable_skill_name: "skill.pdf".to_owned(),
+                    status: "pending".to_owned(),
+                    content_identity_digest: "sha256:proposal".to_owned(),
+                    created_at_unix_secs: 2,
+                    expires_at_unix_secs: 302,
+                    reason_codes: vec!["skill.preview.ready".to_owned()],
+                },
+            ],
+            updated_at_unix_secs: 3,
+        }),
+    };
+    let decoded = zen_agent_proto::control::GetSessionSkillStateReply::decode(
+        reply.encode_to_vec().as_slice(),
+    )
+    .expect("session skill state round trip");
+    let snapshot = decoded.snapshot.expect("snapshot");
+    assert_eq!(snapshot.revision, 2);
+    assert_eq!(snapshot.active.len(), 1);
+    assert_eq!(snapshot.pending.len(), 1);
+}
+
+#[test]
 fn proto_exposes_standalone_bounded_knowledge_control() {
     let proto = include_str!("../proto/zen_agent/control_plane.proto");
     assert!(proto.contains("service KnowledgeControl {"));

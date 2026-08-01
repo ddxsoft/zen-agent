@@ -2686,6 +2686,65 @@ pub(crate) fn map_skill_preview_snapshot(
     })
 }
 
+pub(crate) fn map_session_skill_state_snapshot(
+    snapshot: zen_agent_proto::control::SessionSkillStateSnapshot,
+) -> Result<SessionSkillStateSnapshot, ClientError> {
+    Ok(SessionSkillStateSnapshot {
+        session_id: snapshot.session_id,
+        revision: snapshot.revision,
+        active: snapshot
+            .active
+            .into_iter()
+            .map(|attachment| SessionSkillAttachmentSnapshot {
+                stable_skill_name: attachment.stable_skill_name,
+                content_identity_digest: attachment.content_identity_digest,
+                proposal_id: attachment.proposal_id,
+                attached_by: SessionSkillAttachedBySnapshot::from_wire(attachment.attached_by),
+                attached_at_unix_secs: attachment.attached_at_unix_secs,
+            })
+            .collect(),
+        pending: snapshot
+            .pending
+            .into_iter()
+            .map(map_session_skill_pending_proposal_snapshot)
+            .collect(),
+        updated_at_unix_secs: snapshot.updated_at_unix_secs,
+    })
+}
+
+fn map_session_skill_pending_proposal_snapshot(
+    proposal: zen_agent_proto::control::SessionSkillPendingProposalSnapshot,
+) -> SessionSkillPendingProposalSnapshot {
+    SessionSkillPendingProposalSnapshot {
+        proposal_id: proposal.proposal_id,
+        stable_skill_name: proposal.stable_skill_name,
+        status: SessionSkillProposalStatusSnapshot::from_wire(proposal.status),
+        content_identity_digest: proposal.content_identity_digest,
+        created_at_unix_secs: proposal.created_at_unix_secs,
+        expires_at_unix_secs: proposal.expires_at_unix_secs,
+        reason_codes: proposal.reason_codes,
+    }
+}
+
+pub(crate) fn map_session_skill_mutation_snapshot(
+    snapshot: zen_agent_proto::control::SessionSkillMutationSnapshot,
+) -> Result<SessionSkillMutationSnapshot, ClientError> {
+    let state = snapshot.state.ok_or_else(|| ClientError::RpcFailed {
+        code: "MISSING_FIELD".to_owned(),
+        message: "state missing from session skill mutation response".to_owned(),
+    })?;
+    Ok(SessionSkillMutationSnapshot {
+        posture: SessionSkillMutationPostureSnapshot::from_wire(snapshot.posture),
+        reason_code: snapshot.reason_code,
+        next_action: SessionSkillNextActionSnapshot::from_wire(snapshot.next_action),
+        human_summary: snapshot.human_summary,
+        state: map_session_skill_state_snapshot(state)?,
+        proposal: snapshot
+            .proposal
+            .map(map_session_skill_pending_proposal_snapshot),
+    })
+}
+
 fn map_skill_recommendation_entry(
     entry: zen_agent_proto::control::SkillRecommendationEntry,
 ) -> Result<SkillRecommendationEntrySnapshot, ClientError> {
@@ -3049,6 +3108,59 @@ mod tests {
         snapshot.budget = None;
         let error = map_skill_preview_snapshot(snapshot).unwrap_err();
         assert!(matches!(error, ClientError::RpcFailed { code, .. } if code == "MISSING_FIELD"));
+    }
+
+    #[test]
+    fn session_skill_client_mapping_preserves_unknown_values() {
+        let mapped = map_session_skill_mutation_snapshot(
+            zen_agent_proto::control::SessionSkillMutationSnapshot {
+                posture: "future_posture".to_owned(),
+                reason_code: "future_reason".to_owned(),
+                next_action: "future_action".to_owned(),
+                human_summary: "future summary".to_owned(),
+                state: Some(zen_agent_proto::control::SessionSkillStateSnapshot {
+                    session_id: "session".to_owned(),
+                    revision: 7,
+                    active: vec![zen_agent_proto::control::SessionSkillAttachmentSnapshot {
+                        stable_skill_name: "skill.future".to_owned(),
+                        content_identity_digest: "sha256:future".to_owned(),
+                        proposal_id: None,
+                        attached_by: "future_actor".to_owned(),
+                        attached_at_unix_secs: 1,
+                    }],
+                    pending: vec![
+                        zen_agent_proto::control::SessionSkillPendingProposalSnapshot {
+                            proposal_id: "proposal".to_owned(),
+                            stable_skill_name: "skill.future".to_owned(),
+                            status: "future_status".to_owned(),
+                            content_identity_digest: "sha256:pending".to_owned(),
+                            created_at_unix_secs: 2,
+                            expires_at_unix_secs: 3,
+                            reason_codes: vec![],
+                        },
+                    ],
+                    updated_at_unix_secs: 4,
+                }),
+                proposal: None,
+            },
+        )
+        .expect("mapping");
+        assert_eq!(
+            mapped.posture,
+            SessionSkillMutationPostureSnapshot::Unknown("future_posture".to_owned())
+        );
+        assert_eq!(
+            mapped.next_action,
+            SessionSkillNextActionSnapshot::Unknown("future_action".to_owned())
+        );
+        assert_eq!(
+            mapped.state.active[0].attached_by,
+            SessionSkillAttachedBySnapshot::Unknown("future_actor".to_owned())
+        );
+        assert_eq!(
+            mapped.state.pending[0].status,
+            SessionSkillProposalStatusSnapshot::Unknown("future_status".to_owned())
+        );
     }
 
     fn skill_catalog_entry_fixture() -> zen_agent_proto::control::SkillCatalogEntry {
