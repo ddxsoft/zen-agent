@@ -29,7 +29,8 @@ use crate::{
         contracts::{
             ApprovalCommands, McpCatalogRegistryReader, MemoryRecallToolRuntime,
             ReadinessToolReader, RuntimeEventJournal, RuntimeSideEffects,
-            SessionToolEcosystemDiagnosticsInput, ToolDiagnosticsEvidenceReader, ToolRuntime,
+            SessionToolEcosystemDiagnosticsInput, SkillDiscoveryToolRuntime,
+            ToolDiagnosticsEvidenceReader, ToolRuntime,
         },
         core_types::{
             ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
@@ -89,6 +90,7 @@ pub(crate) struct ToolServiceDeps {
     pub registry: Arc<dyn ToolRegistryPort>,
     pub executor: Arc<dyn ToolExecutorPort>,
     pub memory_recall: Arc<dyn MemoryRecallToolRuntime>,
+    pub skill_discovery: Arc<dyn SkillDiscoveryToolRuntime>,
     pub tool_calls: Arc<dyn ToolCallStorePort>,
     pub policy: Arc<dyn PolicyEvaluatorPort>,
     pub sandbox_profiles: Arc<dyn SandboxProfileCatalogPort>,
@@ -126,6 +128,7 @@ impl ToolService {
             &self.deps.registry,
             &self.deps.executor,
             &self.deps.memory_recall,
+            &self.deps.skill_discovery,
             &self.deps.tool_calls,
             &self.deps.policy,
             &self.deps.sandbox_profiles,
@@ -142,7 +145,7 @@ impl ToolService {
             &self.deps.mcp_catalog_registry,
             &self.deps.side_effects,
         );
-        18
+        19
     }
 
     async fn list_registry_tools_merged(&self) -> Result<Vec<zen_agent_domain::ToolSpec>> {
@@ -848,16 +851,29 @@ impl ToolService {
 
         let binding_validation =
             validate_session_tool_binding(&session.authorization_root, &session.working_directory);
-        let execution_result = if let Err(error) = binding_validation {
-            Err(error)
+        let (execution_result, discovery_evidence) = if let Err(error) = binding_validation {
+            (Err(error), Vec::new())
         } else if tool_call.tool_name == "memory.recall_on_demand" {
-            Ok(self
-                .execute_memory_recall_tool(
-                    &session.workspace_id,
-                    &session.session_id.0.to_string(),
-                    &tool_call.input_json,
-                )
-                .await)
+            (
+                Ok(self
+                    .execute_memory_recall_tool(
+                        &session.workspace_id,
+                        &session.session_id.0.to_string(),
+                        &tool_call.input_json,
+                    )
+                    .await),
+                Vec::new(),
+            )
+        } else if tool_call.tool_name == "skill.recommend" {
+            let (result, evidence) = self
+                .execute_skill_recommend_tool(&session.session_id, &tool_call.input_json)
+                .await;
+            (Ok(result), evidence)
+        } else if tool_call.tool_name == "skill.preview" {
+            let (result, evidence) = self
+                .execute_skill_preview_tool(&session.session_id, &tool_call.input_json)
+                .await;
+            (Ok(result), evidence)
         } else {
             let request = ToolExecutionRequest {
                 tool_name: tool_call.tool_name.clone(),
@@ -874,11 +890,12 @@ impl ToolService {
             };
             let safety = self.deps.executor.cancellation_safety(&request);
             match &turn_context {
-                Some(context) => {
+                Some(context) => (
                     await_tool_execution(context, safety, self.deps.executor.execute_tool(request))
-                        .await
-                }
-                None => self.deps.executor.execute_tool(request).await,
+                        .await,
+                    Vec::new(),
+                ),
+                None => (self.deps.executor.execute_tool(request).await, Vec::new()),
             }
         };
         if turn_context
@@ -899,6 +916,17 @@ impl ToolService {
             )
             .await?;
             return Err(anyhow!("turn.cancelled"));
+        }
+        for record in discovery_evidence {
+            self.deps
+                .journal
+                .append(
+                    &session.session_id,
+                    &mut next_sequence_no,
+                    record.event_kind,
+                    record.payload_json,
+                )
+                .await?;
         }
         let mut execution = match execution_result {
             Ok(execution) => execution,
@@ -1073,6 +1101,114 @@ impl ToolService {
                 r#"{"state":"degraded","reason":"serialization_failed","summary":null,"citations":[],"rendered_chars":0}"#.to_owned()
             }),
         )
+    }
+
+    async fn execute_skill_recommend_tool(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        input_json: &str,
+    ) -> (
+        ToolExecutionResult,
+        Vec<crate::SkillDiscoveryEvidenceRecord>,
+    ) {
+        let arguments = match serde_json::from_str::<SkillRecommendToolArguments>(input_json) {
+            Ok(arguments) => arguments,
+            Err(_) => {
+                return (
+                    degraded_skill_discovery_result(
+                        "skill.recommend",
+                        "skill.discovery.validation_failed",
+                    ),
+                    Vec::new(),
+                )
+            }
+        };
+        match self
+            .deps
+            .skill_discovery
+            .recommend_skills_for_session(crate::SessionSkillRecommendationRequest {
+                session_id: session_id.clone(),
+                query_text: arguments.query_text,
+                limit: arguments.limit,
+            })
+            .await
+        {
+            Ok(execution) => {
+                let mut value = serde_json::to_value(&execution.snapshot)
+                    .unwrap_or_else(|_| serde_json::json!({}));
+                if let Some(object) = value.as_object_mut() {
+                    object.insert(
+                        "contract_kind".to_owned(),
+                        serde_json::Value::String("skill_recommendation".to_owned()),
+                    );
+                }
+                let output = serde_json::to_string(&value).unwrap_or_default();
+                if output.len() > crate::MAX_SKILL_PREVIEW_TOOL_RESULT_BYTES {
+                    return (
+                        degraded_skill_discovery_result(
+                            "skill.recommend",
+                            "skill.discovery.output_too_large",
+                        ),
+                        Vec::new(),
+                    );
+                }
+                (ToolExecutionResult::succeeded(output), execution.evidence)
+            }
+            Err(_) => (
+                degraded_skill_discovery_result(
+                    "skill.recommend",
+                    "skill.discovery.service_unavailable",
+                ),
+                Vec::new(),
+            ),
+        }
+    }
+
+    async fn execute_skill_preview_tool(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        input_json: &str,
+    ) -> (
+        ToolExecutionResult,
+        Vec<crate::SkillDiscoveryEvidenceRecord>,
+    ) {
+        let arguments = match serde_json::from_str::<SkillPreviewToolArguments>(input_json) {
+            Ok(arguments) => arguments,
+            Err(_) => {
+                return (
+                    degraded_skill_discovery_result(
+                        "skill.preview",
+                        "skill.discovery.validation_failed",
+                    ),
+                    Vec::new(),
+                )
+            }
+        };
+        match self
+            .deps
+            .skill_discovery
+            .preview_skill_for_session(crate::PreviewSkillForSessionRequest {
+                session_id: session_id.0.to_string(),
+                skill_name: arguments.skill_name,
+                intent_summary: arguments.intent_summary,
+            })
+            .await
+        {
+            Ok(execution) => match crate::project_skill_preview_tool_json(&execution.snapshot) {
+                Ok(output) => (ToolExecutionResult::succeeded(output), execution.evidence),
+                Err(_) => (
+                    degraded_skill_discovery_result(
+                        "skill.preview",
+                        "skill.discovery.unsafe_projection",
+                    ),
+                    Vec::new(),
+                ),
+            },
+            Err(error) => (
+                degraded_skill_discovery_result("skill.preview", error.reason_code()),
+                Vec::new(),
+            ),
+        }
     }
 
     async fn persist_invalid_model_tool_call(
@@ -1813,6 +1949,43 @@ struct MemoryRecallToolArguments {
     min_score: Option<u32>,
     #[serde(default = "default_memory_recall_char_budget")]
     char_budget: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillRecommendToolArguments {
+    query_text: String,
+    #[serde(default = "default_skill_recommendation_limit")]
+    limit: u32,
+}
+
+fn default_skill_recommendation_limit() -> u32 {
+    5
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillPreviewToolArguments {
+    skill_name: String,
+    #[serde(default)]
+    intent_summary: Option<String>,
+}
+
+fn degraded_skill_discovery_result(tool_name: &str, reason_code: &str) -> ToolExecutionResult {
+    let contract_kind = if tool_name == "skill.recommend" {
+        "skill_recommendation"
+    } else {
+        "skill_preview"
+    };
+    ToolExecutionResult::succeeded(
+        serde_json::json!({
+            "contract_kind": contract_kind,
+            "state": "degraded",
+            "reason_code": reason_code,
+            "next_action": "retry",
+        })
+        .to_string(),
+    )
 }
 
 fn default_memory_recall_char_budget() -> usize {

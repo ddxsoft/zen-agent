@@ -731,6 +731,7 @@ impl RuntimeServices {
             registry: handles.tool_registry.clone(),
             executor: handles.tool_executor.clone(),
             memory_recall: memory.clone(),
+            skill_discovery: extensions.clone(),
             tool_calls: handles.tool_calls.clone(),
             policy: handles.policy.clone(),
             sandbox_profiles: handles.sandbox_profiles.clone(),

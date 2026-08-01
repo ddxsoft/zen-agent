@@ -9,6 +9,24 @@ use zen_agent_domain::{
 use zen_agent_ports::ChatModelPort;
 
 #[test]
+fn skill_discovery_routing_precedes_external_tool_executor_dispatch() {
+    let source = include_str!("../src/app/services/tool.rs");
+    let recommend = source
+        .find("tool_call.tool_name == \"skill.recommend\"")
+        .expect("recommend route");
+    let preview = source
+        .find("tool_call.tool_name == \"skill.preview\"")
+        .expect("preview route");
+    let executor = source[recommend..]
+        .find("self.deps.executor.execute_tool(request)")
+        .map(|offset| recommend + offset)
+        .expect("external executor fallback");
+    assert!(recommend < executor);
+    assert!(preview < executor);
+    assert!(source.contains("#[serde(deny_unknown_fields)]"));
+}
+
+#[test]
 fn tool_turn_recheck_uses_same_provider_usage_calibration_contract() {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::SystemTime::UNIX_EPOCH)
