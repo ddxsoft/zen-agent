@@ -146,6 +146,8 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
                     max_context_units: Some(8_000),
                     supports_tools: true,
                     supports_streaming: false,
+                    timeout_secs: None,
+                    stream_idle_timeout_secs: None,
                     tool_calls_state: "supported".to_owned(),
                     tool_calls_unsupported_reason: None,
                     streaming_state: "unsupported".to_owned(),
@@ -247,6 +249,8 @@ async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
                 max_context_units: Some(8_000),
                 supports_tools: true,
                 supports_streaming: false,
+                timeout_secs: None,
+                stream_idle_timeout_secs: None,
                 tool_calls_state: "supported".to_owned(),
                 tool_calls_unsupported_reason: None,
                 streaming_state: "unsupported".to_owned(),
@@ -269,6 +273,8 @@ async fn spawn_service_with_config(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<Result<()>>,
 )> {
+    std::fs::create_dir_all(&config.profile_dir)?;
+    std::fs::create_dir_all(&config.workspace_root)?;
     let _ = zen_agent_service::grpc::ControlPlaneGrpc::new(&config).await?;
     let listener = TcpListener::bind(config.bind_address).await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
