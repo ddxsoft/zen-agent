@@ -517,6 +517,8 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "native.git.diff",
             "native.git.show",
             "memory.recall_on_demand",
+            "skill.recommend",
+            "skill.preview",
             "legacy.echo",
         ]
     );
@@ -585,7 +587,7 @@ async fn runtime_registry_uses_composite_registry_without_normal_conflicts() -> 
     assert!(conflicts.is_empty());
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
-    assert_eq!(tools.len(), 15);
+    assert_eq!(tools.len(), 17);
     assert!(tools
         .iter()
         .any(|tool| tool.source.as_str() == "static_builtin"));
@@ -671,12 +673,20 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
 
     let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
 
-    assert_eq!(diagnostics.registered_tool_count, 15);
+    assert_eq!(diagnostics.registered_tool_count, 17);
     assert_eq!(diagnostics.visible_tool_count, 15);
     assert_eq!(diagnostics.conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,
-        vec!["core", "filesystem", "git", "legacy", "memory", "shell"]
+        vec![
+            "core",
+            "filesystem",
+            "git",
+            "legacy",
+            "memory",
+            "shell",
+            "skill.discovery",
+        ]
     );
     let fs_read = diagnostics
         .tools

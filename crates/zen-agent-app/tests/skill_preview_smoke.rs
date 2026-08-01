@@ -58,6 +58,10 @@ fn skill_preview_projects_only_bounded_metadata_and_opaque_identity() -> Result<
     assert!(snapshot.linked_files().iter().all(|file| {
         !file.relative_path().contains(':') && file.content_digest().starts_with("sha256:")
     }));
+    assert_eq!(
+        snapshot.linked_files()[0].relative_path(),
+        "references/guide.md"
+    );
 
     let json = project_skill_preview_tool_json(&snapshot)?;
     assert!(json.len() <= MAX_SKILL_PREVIEW_TOOL_RESULT_BYTES);
@@ -255,7 +259,11 @@ fn package(
         },
         context_blocks: vec![SkillContextBlock::new(
             "Safe execution",
-            "SKILL_BODY_SENTINEL_017_M2",
+            concat!(
+                "SKILL_BODY_SENTINEL_017_M2\n",
+                "SCRIPT_COMMAND_SENTINEL_017_M2\n",
+                "CREDENTIAL_VALUE_SENTINEL_017_M2"
+            ),
         )],
         linked_files: vec![SkillLinkedFileDescriptor {
             relative_path: "references/guide.md".to_owned(),

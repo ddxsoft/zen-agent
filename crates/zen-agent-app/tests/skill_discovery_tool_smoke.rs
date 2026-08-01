@@ -111,6 +111,7 @@ async fn skill_discovery_tools_route_through_app_capability_without_activation()
         .expect("preview output");
     assert!(preview_output.contains(r#""contract_kind":"skill_preview""#));
     assert!(preview_output.contains("skill.safe-execution"));
+    assert!(preview_output.len() <= zen_agent_app::MAX_SKILL_PREVIEW_TOOL_RESULT_BYTES);
 
     let recommendation_reply = app
         .session()
@@ -143,6 +144,17 @@ async fn skill_discovery_tools_route_through_app_capability_without_activation()
     assert!(recommendation_output.contains(r#""contract_kind":"skill_recommendation""#));
     assert!(recommendation_output.contains("skill.safe-execution"));
 
+    for sentinel in [
+        "SKILL_BODY_SENTINEL_017_M2",
+        "REFERENCE_CONTENT_SENTINEL_017_M2",
+        "SCRIPT_COMMAND_SENTINEL_017_M2",
+        "CREDENTIAL_VALUE_SENTINEL_017_M2",
+        "ABSOLUTE_PATH_SENTINEL_017_M2",
+    ] {
+        assert!(!preview_output.contains(sentinel));
+        assert!(!recommendation_output.contains(sentinel));
+    }
+
     let after = app
         .session_skill_state_for_test(session.session_id.clone())
         .await?;
@@ -160,6 +172,27 @@ async fn skill_discovery_tools_route_through_app_capability_without_activation()
     assert!(events
         .iter()
         .any(|event| event.event_kind == "SkillRecommendationViewed"));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_kind == "SkillAttachmentProposed")
+            .count(),
+        1
+    );
+    let event_payloads = events
+        .iter()
+        .map(|event| event.payload_json.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for sentinel in [
+        "SKILL_BODY_SENTINEL_017_M2",
+        "REFERENCE_CONTENT_SENTINEL_017_M2",
+        "SCRIPT_COMMAND_SENTINEL_017_M2",
+        "CREDENTIAL_VALUE_SENTINEL_017_M2",
+        "ABSOLUTE_PATH_SENTINEL_017_M2",
+    ] {
+        assert!(!event_payloads.contains(sentinel));
+    }
     Ok(())
 }
 
