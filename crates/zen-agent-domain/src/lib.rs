@@ -30,6 +30,7 @@ mod runtime_event;
 mod sandbox;
 mod scheduler;
 mod session;
+mod session_skill;
 mod skill_candidate;
 mod skill_catalog;
 mod skill_effectiveness;
@@ -59,6 +60,16 @@ pub use knowledge::{
     MAX_KNOWLEDGE_QUERY_BYTES, MAX_KNOWLEDGE_REASON_MESSAGE_BYTES, MAX_KNOWLEDGE_RESULT_BYTES,
     MAX_KNOWLEDGE_SOURCE_FILTERS, MAX_KNOWLEDGE_TITLE_BYTES, MAX_KNOWLEDGE_TOKEN_BUDGET,
     MAX_KNOWLEDGE_TOP_K, MAX_KNOWLEDGE_URI_BYTES,
+};
+pub use session_skill::{
+    SessionSkillAttachedBy, SessionSkillAttachment, SessionSkillIdentityValue, SessionSkillName,
+    SessionSkillReasonCode, SessionSkillSourceKind, SessionSkillState,
+    SkillAttachmentBudgetPosture, SkillAttachmentBudgetProjection, SkillAttachmentContentIdentity,
+    SkillAttachmentProposal, SkillAttachmentProposalId, SkillAttachmentProposalStatus,
+    SkillAttachmentResolutionSource, DEFAULT_SKILL_ATTACHMENT_PROPOSAL_TTL_SECONDS,
+    MAX_ACTIVE_SESSION_SKILLS, MAX_PENDING_SKILL_PROPOSALS_PER_SESSION,
+    MAX_SESSION_SKILL_IDENTITY_BYTES, MAX_SESSION_SKILL_NAME_BYTES, MAX_SESSION_SKILL_REASON_CODES,
+    MAX_SESSION_SKILL_REASON_CODE_BYTES, MAX_SESSION_SKILL_REVISION,
 };
 
 pub use approval::{
