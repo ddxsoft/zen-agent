@@ -5025,8 +5025,13 @@ impl RuntimeArchitecture {
         planned_task: &TaskRecord,
         skill_resolution: &SkillAttachmentResolution,
         next_sequence_no: &mut i64,
+        skill_section_selected: Option<bool>,
     ) -> anyhow::Result<()> {
-        for skipped in &skill_resolution.skipped {
+        for skipped in skill_resolution
+            .skipped
+            .iter()
+            .filter(|_| skill_section_selected.is_none())
+        {
             self.handles
                 .runtime_events
                 .append_event(RuntimeEventRecord {
@@ -5046,24 +5051,42 @@ impl RuntimeArchitecture {
             *next_sequence_no += 1;
         }
 
-        for attachment in &skill_resolution.attached {
+        for attachment in skill_resolution
+            .attached
+            .iter()
+            .filter(|_| skill_section_selected.is_some())
+        {
+            let selected = skill_section_selected.unwrap_or(false);
             self.handles
                 .runtime_events
                 .append_event(RuntimeEventRecord {
                     event_id: RuntimeEventId(Uuid::new_v4()),
                     session_id: session.session_id.clone(),
                     sequence_no: *next_sequence_no,
-                    event_kind: RuntimeEventKind::SkillContextAttached,
-                    payload_json: serde_json::to_string(
-                        &PromptExecutionWorkflow::skill_context_attached_payload(
-                            planned_task.task_id.0.to_string(),
-                            attachment,
-                        ),
-                    )?,
+                    event_kind: if selected {
+                        RuntimeEventKind::SkillContextAttached
+                    } else {
+                        RuntimeEventKind::SkillContextSkipped
+                    },
+                    payload_json: if selected {
+                        serde_json::to_string(
+                            &PromptExecutionWorkflow::skill_context_attached_payload(
+                                planned_task.task_id.0.to_string(),
+                                attachment,
+                            ),
+                        )?
+                    } else {
+                        serde_json::to_string(
+                            &PromptExecutionWorkflow::skill_context_budget_skipped_payload(
+                                planned_task.task_id.0.to_string(),
+                                attachment,
+                            ),
+                        )?
+                    },
                     recorded_at: time::OffsetDateTime::now_utc(),
                 })
                 .await?;
-            if attachment.source == "lifecycle" {
+            if selected && attachment.source == "lifecycle" {
                 if let (Some(goal), Some(skill_version_id)) = (
                     self.active_goal_for_session(&session.session_id).await?,
                     attachment.skill_version_id.as_ref(),

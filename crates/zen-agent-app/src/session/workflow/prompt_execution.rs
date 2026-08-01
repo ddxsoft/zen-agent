@@ -139,6 +139,20 @@ impl PromptExecutionWorkflow {
         }
     }
 
+    pub(crate) fn skill_context_budget_skipped_payload(
+        task_id: String,
+        attachment: &ResolvedSkillAttachment,
+    ) -> SkillContextSkippedPayload {
+        SkillContextSkippedPayload {
+            task_id,
+            skill_name: attachment.skill_name.clone(),
+            skill_version_id: attachment.skill_version_id.clone(),
+            source: Some(attachment.source.clone()),
+            reason_code: "context_budget".to_owned(),
+            reason: "skill context was omitted by turn-final context planning".to_owned(),
+        }
+    }
+
     pub(crate) fn prompt_guard_verdict_recorded_payload(
         task_id: String,
         verdict: &PromptGuardVerdict,

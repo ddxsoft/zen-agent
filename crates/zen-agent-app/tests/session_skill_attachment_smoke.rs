@@ -238,3 +238,59 @@ async fn effective_turn_inherits_confirmed_state_without_request_skill_names() -
     }));
     Ok(())
 }
+
+#[tokio::test]
+async fn confirmed_attachment_survives_multiple_turns_and_explicit_detach_stops_inheritance(
+) -> Result<()> {
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let session = app.session().start_session().await?;
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.safe-execution".to_owned(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+
+    for prompt in ["first turn", "second turn"] {
+        app.session()
+            .submit_prompt(session.session_id.clone(), prompt.to_owned())
+            .await?;
+    }
+    let attached_before_detach = app
+        .session_event_watch_runner()
+        .list_runtime_events_after_bounded(session.session_id.clone(), 0, 128)
+        .await?
+        .into_iter()
+        .filter(|event| {
+            event.event_kind == "SkillContextAttached"
+                && event.payload_json.contains("skill.safe-execution")
+        })
+        .count();
+    assert_eq!(attached_before_detach, 2);
+
+    app.detach_session_skill_for_test(DetachSessionSkillRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.safe-execution".to_owned(),
+        expected_revision: 1,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    app.session()
+        .submit_prompt(session.session_id.clone(), "after detach".to_owned())
+        .await?;
+    let attached_after_detach = app
+        .session_event_watch_runner()
+        .list_runtime_events_after_bounded(session.session_id, 0, 256)
+        .await?
+        .into_iter()
+        .filter(|event| {
+            event.event_kind == "SkillContextAttached"
+                && event.payload_json.contains("skill.safe-execution")
+        })
+        .count();
+    assert_eq!(attached_after_detach, attached_before_detach);
+    Ok(())
+}

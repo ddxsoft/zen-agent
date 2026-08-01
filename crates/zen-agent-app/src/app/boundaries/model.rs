@@ -953,12 +953,14 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             planned_task,
             skill_resolution,
             mut next_sequence_no,
+            skill_section_selected,
         } = input;
         self.record_submit_skill_context(
             &session,
             &planned_task,
             &skill_resolution,
             &mut next_sequence_no,
+            skill_section_selected,
         )
         .await?;
         Ok(next_sequence_no)
@@ -1067,6 +1069,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             _ = input.turn_context.cancelled() => return Err(anyhow!("turn.cancelled")),
             result = prompt_context_future => result?,
         };
+        let skill_section_selected = prompt_context_snapshot.skill_section_was_selected();
         let crate::session::context_service::PromptContextSnapshot {
             messages,
             prompt_trace,
@@ -1078,6 +1081,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             messages,
             prompt_trace,
             knowledge,
+            skill_section_selected,
         })
     }
 

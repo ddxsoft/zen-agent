@@ -72,6 +72,15 @@ pub struct PromptContextSnapshot {
     pub recovery_note: String,
 }
 
+impl PromptContextSnapshot {
+    pub(crate) fn skill_section_was_selected(&self) -> bool {
+        self.prompt_sections
+            .iter()
+            .find(|section| section.kind == "skill")
+            .is_none_or(|section| section.state == "selected" || section.state == "truncated")
+    }
+}
+
 pub(crate) struct PromptContextBuildInput<'a> {
     pub workspace_id: &'a str,
     pub working_directory: &'a std::path::Path,

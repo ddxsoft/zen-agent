@@ -165,6 +165,7 @@ impl PromptExecutionEngine {
                 planned_task: planned_task.clone(),
                 skill_resolution: skill_resolution.clone(),
                 next_sequence_no,
+                skill_section_selected: None,
             })
             .await
         {
@@ -315,6 +316,7 @@ impl PromptExecutionEngine {
                 planned_task: planned_task.clone(),
                 skill_resolution: skill_resolution.clone(),
                 next_sequence_no,
+                skill_section_selected: None,
             })
             .await
         {
@@ -450,6 +452,15 @@ impl PromptExecutionEngine {
     ) -> Result<crate::session::api::SubmitPromptResult> {
         let prepared = executor.prepare_model_prompt(inline).await?;
         let mut next_sequence_no = prepared.inline.next_sequence_no;
+        next_sequence_no = executor
+            .record_submit_skill_context(PreparedSubmitSkillContextInput {
+                session: prepared.inline.session.clone(),
+                planned_task: prepared.inline.executing_task.clone(),
+                skill_resolution: prepared.inline.skill_resolution.clone(),
+                next_sequence_no,
+                skill_section_selected: Some(prepared.skill_section_selected),
+            })
+            .await?;
         executor
             .emit_knowledge_retrieval_signal(&prepared, &mut next_sequence_no)
             .await?;

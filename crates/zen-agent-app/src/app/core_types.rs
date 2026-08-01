@@ -242,6 +242,9 @@ pub(crate) struct PreparedSubmitSkillContextInput {
     pub planned_task: TaskRecord,
     pub skill_resolution: SkillAttachmentResolution,
     pub next_sequence_no: i64,
+    /// None records evaluator/pin skips only. Some records final model-turn
+    /// attachment evidence based on whether prompt planning selected the skill section.
+    pub skill_section_selected: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -310,6 +313,7 @@ pub(crate) struct PreparedModelPromptContext {
     pub messages: Vec<ModelMessage>,
     pub prompt_trace: PromptAssemblyTrace,
     pub knowledge: crate::app::services::knowledge::KnowledgePromptOutcome,
+    pub skill_section_selected: bool,
 }
 
 #[derive(Debug, Clone)]
