@@ -27,6 +27,12 @@ pub enum ChatIntent {
         prompt_text: String,
         skill_names: Vec<String>,
     },
+    AttachDirect {
+        skill_name: String,
+    },
+    Detach {
+        skill_name: String,
+    },
     Approve {
         approval_request_id: String,
         note: String,
@@ -56,6 +62,7 @@ pub fn is_terminal_task_state(state: Option<&str>) -> bool {
 pub struct ChatTab {
     session_id: Option<String>,
     initial_skills: Vec<String>,
+    confirmed_skill_state: Option<crate::client::SessionSkillStateSnapshot>,
     attachable_skill_names: Option<Vec<String>>,
     state: Option<ui::InteractiveChatState>,
     focused: bool,
@@ -79,6 +86,7 @@ impl ChatTab {
         Self {
             session_id,
             initial_skills,
+            confirmed_skill_state: None,
             attachable_skill_names: None,
             state: None,
             focused: false,
@@ -98,6 +106,7 @@ impl ChatTab {
         Self {
             session_id: Some(state.session_id.clone()),
             initial_skills,
+            confirmed_skill_state: None,
             attachable_skill_names: None,
             state: Some(state),
             focused: false,
@@ -131,10 +140,26 @@ impl ChatTab {
     }
 
     pub fn active_skill_names(&self) -> Vec<String> {
-        self.state
+        self.confirmed_skill_state
             .as_ref()
-            .map(|state| state.active_skills.to_vec())
-            .unwrap_or_else(|| self.initial_skills.clone())
+            .map(|state| {
+                state
+                    .active
+                    .iter()
+                    .map(|attachment| attachment.stable_skill_name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn apply_session_skill_state(&mut self, state: crate::client::SessionSkillStateSnapshot) {
+        if self.session_id.as_deref() == Some(state.session_id.as_str()) {
+            self.confirmed_skill_state = Some(state);
+        }
+    }
+
+    pub fn session_skill_state(&self) -> Option<&crate::client::SessionSkillStateSnapshot> {
+        self.confirmed_skill_state.as_ref()
     }
 
     pub fn recent_prompt_preview(&self) -> Option<String> {
@@ -163,6 +188,9 @@ impl ChatTab {
     }
 
     pub fn set_state(&mut self, state: ui::InteractiveChatState) {
+        if self.session_id.as_deref() != Some(state.session_id.as_str()) {
+            self.confirmed_skill_state = None;
+        }
         self.session_id = Some(state.session_id.clone());
         self.initial_skills = state.active_skills.to_vec();
         self.state = Some(state);
@@ -172,6 +200,9 @@ impl ChatTab {
     }
 
     pub fn apply_snapshot(&mut self, snapshot: &crate::client::ChatWorkflowSnapshot) {
+        if self.session_id.as_deref() != Some(snapshot.session.session_id.as_str()) {
+            self.confirmed_skill_state = None;
+        }
         self.session_id = Some(snapshot.session.session_id.clone());
         if let Some(state) = self.state.as_mut() {
             state.apply_chat_snapshot(snapshot);
@@ -415,13 +446,25 @@ impl DashboardTabPanel for ChatTab {
                 Some(prompt_text) => {
                     match crate::client::parse_skill_directive(&prompt_text) {
                         crate::client::SkillDirectiveParseResult::Directive(directive) => {
-                            let message = {
-                                let outcome = state.active_skills.apply_directive(directive);
-                                state.skill_status_line = outcome.message.clone();
-                                outcome.message
+                            let Some(skill_name) = directive.name else {
+                                return TabAction::Status("Session skill name required".to_owned());
                             };
-                            self.refresh_skill_warning();
-                            return TabAction::Status(message);
+                            self.pending_intent = Some(match directive.action {
+                                crate::client::SkillDirectiveAction::Add => {
+                                    ChatIntent::AttachDirect { skill_name }
+                                }
+                                crate::client::SkillDirectiveAction::Remove => {
+                                    ChatIntent::Detach { skill_name }
+                                }
+                                crate::client::SkillDirectiveAction::List => {
+                                    return TabAction::Status(
+                                        "Session skill state shown in Skills tab".to_owned(),
+                                    );
+                                }
+                            });
+                            return TabAction::Status(
+                                "Session skill mutation requested".to_owned(),
+                            );
                         }
                         crate::client::SkillDirectiveParseResult::InvalidUsage(message) => {
                             state.skill_status_line = message.clone();

@@ -473,6 +473,29 @@ impl DashboardPanels {
             .is_some()
     }
 
+    pub fn skills_session_state_request(&mut self) -> Option<String> {
+        self.panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .and_then(|panel| panel.session_skill_state_request())
+    }
+
+    pub fn apply_session_skill_state(
+        &mut self,
+        snapshot: crate::client::SessionSkillStateSnapshot,
+    ) -> bool {
+        let chat_applied = self
+            .panel_mut(DashboardTab::Chat)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
+            .map(|panel| panel.apply_session_skill_state(snapshot.clone()))
+            .is_some();
+        let skills_applied = self
+            .panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .map(|panel| panel.apply_session_skill_state(snapshot))
+            .is_some();
+        chat_applied || skills_applied
+    }
+
     pub fn apply_chat_skill_catalog(&mut self, names: Vec<String>) -> bool {
         self.panel_mut(DashboardTab::Chat)
             .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
@@ -1092,6 +1115,7 @@ fn redact_dashboard_metadata(value: &str) -> String {
 pub struct ChatIntentOutcome {
     pub session_id: String,
     pub snapshot: crate::client::ChatWorkflowSnapshot,
+    pub session_skill_state: crate::client::SessionSkillStateSnapshot,
 }
 
 pub enum DashboardDataEvent {
@@ -1107,6 +1131,7 @@ pub enum DashboardDataEvent {
         skill_name: String,
         result: Result<(), String>,
     },
+    SessionSkillState(Result<crate::client::SessionSkillStateSnapshot, String>),
     SkillsFeedback {
         skill_name: String,
         result: Result<crate::client::RecordExplicitSkillFeedbackSnapshot, String>,
@@ -1136,6 +1161,7 @@ pub struct DashboardRefreshState {
     skills_recommendation_in_flight: bool,
     skills_focus_in_flight_for: Option<String>,
     skills_feedback_in_flight: bool,
+    session_skill_state_in_flight: bool,
     tasks_in_flight: bool,
     chat_snapshot_in_flight: bool,
     chat_watch_in_flight: bool,
@@ -1339,6 +1365,40 @@ async fn execute_existing_chat_session_intent(
                 .await
                 .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
         }
+        chat_tab::ChatIntent::AttachDirect { skill_name } => {
+            let current =
+                crate::client::get_session_skill_state(endpoint.clone(), session_id.clone())
+                    .await
+                    .map_err(|error| redact_dashboard_metadata(&error.to_string()))?;
+            crate::client::attach_session_skill(
+                endpoint.clone(),
+                crate::client::AttachSessionSkillRequest {
+                    session_id: session_id.clone(),
+                    skill_name,
+                    expected_revision: current.revision,
+                    operator_source: "operator_tui".to_owned(),
+                },
+            )
+            .await
+            .map_err(|error| redact_dashboard_metadata(&error.to_string()))?;
+        }
+        chat_tab::ChatIntent::Detach { skill_name } => {
+            let current =
+                crate::client::get_session_skill_state(endpoint.clone(), session_id.clone())
+                    .await
+                    .map_err(|error| redact_dashboard_metadata(&error.to_string()))?;
+            crate::client::detach_session_skill(
+                endpoint.clone(),
+                crate::client::DetachSessionSkillRequest {
+                    session_id: session_id.clone(),
+                    skill_name,
+                    expected_revision: current.revision,
+                    operator_source: "operator_tui".to_owned(),
+                },
+            )
+            .await
+            .map_err(|error| redact_dashboard_metadata(&error.to_string()))?;
+        }
         approval_intent @ (chat_tab::ChatIntent::Approve { .. }
         | chat_tab::ChatIntent::Deny { .. }) => {
             execute_approval_intent(approval_intent, approval_responder).await?;
@@ -1401,12 +1461,17 @@ async fn execute_chat_intent_with_responder(
         }
     }
     let session_id = session_id.ok_or_else(|| "Chat session required".to_owned())?;
-    let snapshot = crate::client::fetch_chat_workflow_snapshot(endpoint, session_id.clone())
+    let snapshot =
+        crate::client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone())
+            .await
+            .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
+    let session_skill_state = crate::client::get_session_skill_state(endpoint, session_id.clone())
         .await
         .map_err(|err| redact_dashboard_metadata(&err.to_string()))?;
     Ok(ChatIntentOutcome {
         session_id,
         snapshot,
+        session_skill_state,
     })
 }
 
@@ -1764,6 +1829,19 @@ fn schedule_dashboard_data_refresh(
 
     if state.active_tab == DashboardTab::Skills {
         let _ = panels.sync_skills_chat_context(state.session_id.clone());
+        if !refresh.session_skill_state_in_flight {
+            if let Some(session_id) = panels.skills_session_state_request() {
+                refresh.session_skill_state_in_flight = true;
+                let endpoint = state.endpoint.clone();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let result = crate::client::get_session_skill_state(endpoint, session_id)
+                        .await
+                        .map_err(|error| redact_dashboard_metadata(&error.to_string()));
+                    let _ = tx.send(DashboardDataEvent::SessionSkillState(result));
+                });
+            }
+        }
         if let Some(intent) = panels.take_skills_intent() {
             match intent {
                 skills_tab::SkillsIntent::RefreshCatalog {
@@ -1823,9 +1901,36 @@ fn schedule_dashboard_data_refresh(
                         let _ = tx.send(DashboardDataEvent::SkillsFocusPlan { skill_name, result });
                     });
                 }
-                skills_tab::SkillsIntent::UseSkill { skill_name } => {
-                    let result = panels.confirm_skills_use(&skill_name);
-                    let _ = tx.send(DashboardDataEvent::SkillsUse { skill_name, result });
+                skills_tab::SkillsIntent::AttachDirect {
+                    session_id,
+                    skill_name,
+                } => {
+                    refresh.session_skill_state_in_flight = true;
+                    let endpoint = state.endpoint.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let result = async {
+                            let current = crate::client::get_session_skill_state(
+                                endpoint.clone(),
+                                session_id.clone(),
+                            )
+                            .await?;
+                            let mutation = crate::client::attach_session_skill(
+                                endpoint,
+                                crate::client::AttachSessionSkillRequest {
+                                    session_id,
+                                    skill_name,
+                                    expected_revision: current.revision,
+                                    operator_source: "operator_tui".to_owned(),
+                                },
+                            )
+                            .await?;
+                            Ok::<_, zen_agent_client::ClientError>(mutation.state)
+                        }
+                        .await
+                        .map_err(|error| redact_dashboard_metadata(&error.to_string()));
+                        let _ = tx.send(DashboardDataEvent::SessionSkillState(result));
+                    });
                 }
                 skills_tab::SkillsIntent::RecordFeedback(feedback)
                     if !refresh.skills_feedback_in_flight =>
@@ -2037,6 +2142,17 @@ pub fn drain_dashboard_data_events(
             } => {
                 state.status_line = format!("Skill use failed: {message}");
             }
+            DashboardDataEvent::SessionSkillState(Ok(snapshot)) => {
+                refresh.session_skill_state_in_flight = false;
+                let revision = snapshot.revision;
+                panels.apply_session_skill_state(snapshot);
+                let _ = panels.sync_skills_chat_context(state.session_id.clone());
+                state.status_line = format!("Session skills refreshed at revision {revision}");
+            }
+            DashboardDataEvent::SessionSkillState(Err(message)) => {
+                refresh.session_skill_state_in_flight = false;
+                state.status_line = format!("Session skills failed: {message}");
+            }
             DashboardDataEvent::SkillsFeedback {
                 skill_name,
                 result: Ok(snapshot),
@@ -2118,6 +2234,7 @@ pub fn drain_dashboard_data_events(
                 let _ = panels.invalidate_chat_session_list();
                 let previous_session_id = state.session_id.clone();
                 state.session_id = Some(outcome.session_id.clone());
+                panels.apply_session_skill_state(outcome.session_skill_state.clone());
                 if previous_session_id.as_deref() != Some(outcome.session_id.as_str()) {
                     stop_chat_watch_task(refresh);
                     refresh.last_chat_stream_fallback_session_id = None;

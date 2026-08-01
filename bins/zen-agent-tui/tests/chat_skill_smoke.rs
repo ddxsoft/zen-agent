@@ -152,7 +152,7 @@ fn chat_tab_submit_intent_carries_active_skills() {
 }
 
 #[test]
-fn composer_skill_directive_updates_active_skills_without_submit() {
+fn composer_skill_directive_emits_typed_attach_without_local_mutation() {
     let mut panel = ChatTab::with_state(InteractiveChatState::for_session("session-1".to_owned()));
     panel
         .state_mut_for_test()
@@ -161,20 +161,18 @@ fn composer_skill_directive_updates_active_skills_without_submit() {
 
     let action = panel.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
 
-    assert_eq!(panel.take_pending_intent(), None);
     assert_eq!(
-        panel.state().unwrap().active_skills.to_vec(),
-        vec!["skill.safe-execution".to_owned()]
+        panel.take_pending_intent(),
+        Some(ChatIntent::AttachDirect {
+            skill_name: "skill.safe-execution".to_owned()
+        })
     );
-    assert_eq!(
-        panel.state().unwrap().skill_status_line,
-        "skills: skill.safe-execution"
-    );
-    assert!(format!("{action:?}").contains("skills: skill.safe-execution"));
+    assert!(panel.state().unwrap().active_skills.to_vec().is_empty());
+    assert!(format!("{action:?}").contains("mutation requested"));
 }
 
 #[test]
-fn composer_skill_remove_directive_removes_active_skill_without_submit() {
+fn composer_skill_remove_directive_emits_typed_detach_without_local_mutation() {
     let mut panel = ChatTab::with_state(InteractiveChatState::for_session_with_skills(
         "session-1".to_owned(),
         vec![
@@ -189,14 +187,18 @@ fn composer_skill_remove_directive_removes_active_skill_without_submit() {
 
     let _ = panel.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
 
-    assert_eq!(panel.take_pending_intent(), None);
     assert_eq!(
-        panel.state().unwrap().active_skills.to_vec(),
-        vec!["skill.codegen".to_owned()]
+        panel.take_pending_intent(),
+        Some(ChatIntent::Detach {
+            skill_name: "skill.safe-execution".to_owned()
+        })
     );
     assert_eq!(
-        panel.state().unwrap().skill_status_line,
-        "skills: skill.codegen"
+        panel.state().unwrap().active_skills.to_vec(),
+        vec![
+            "skill.safe-execution".to_owned(),
+            "skill.codegen".to_owned()
+        ]
     );
 }
 
@@ -219,7 +221,7 @@ fn cli_skill_flag_reaches_submit_prompt() {
 }
 
 #[test]
-fn composer_skill_directive_reaches_submit_prompt() {
+fn confirmed_skill_directive_is_not_resent_as_prompt_override() {
     let mut panel = ChatTab::with_state(InteractiveChatState::for_session("session-1".to_owned()));
     panel
         .state_mut_for_test()
@@ -237,7 +239,7 @@ fn composer_skill_directive_reaches_submit_prompt() {
         panel.take_pending_intent(),
         Some(ChatIntent::SubmitPrompt {
             prompt_text: "submit with selected skill".to_owned(),
-            skill_names: vec!["skill.safe-execution".to_owned()],
+            skill_names: vec![],
         })
     );
 }
@@ -277,7 +279,7 @@ fn chat_header_warns_for_unknown_skill_without_blocking_submit() {
 }
 
 #[test]
-fn skill_directive_refreshes_warning_from_cached_catalog() {
+fn skill_directive_defers_catalog_truth_to_typed_service_action() {
     let mut panel = ChatTab::with_state(InteractiveChatState::for_session("session-1".to_owned()));
     panel.set_attachable_skill_names_for_test(vec!["skill.safe-execution".to_owned()]);
     panel
@@ -286,9 +288,11 @@ fn skill_directive_refreshes_warning_from_cached_catalog() {
         .insert_str("/skill skill.missing");
     let _ = panel.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
 
+    assert_eq!(panel.state().unwrap().skill_warning_line.as_deref(), None);
     assert_eq!(
-        panel.state().unwrap().skill_warning_line.as_deref(),
-        Some("unknown skills: skill.missing")
+        panel.take_pending_intent(),
+        Some(ChatIntent::AttachDirect {
+            skill_name: "skill.missing".to_owned()
+        })
     );
-    assert_eq!(panel.take_pending_intent(), None);
 }

@@ -18,7 +18,8 @@ pub enum SkillsIntent {
         skill_name: String,
         active_skill_names: Vec<String>,
     },
-    UseSkill {
+    AttachDirect {
+        session_id: String,
         skill_name: String,
     },
     RecordFeedback(PendingFeedbackConfirmation),
@@ -45,6 +46,7 @@ pub struct SkillsTab {
     recommendation_plan: Option<crate::client::SkillDailyPlanSnapshot>,
     focus_plan: Option<(String, crate::client::SkillDailyPlanSnapshot)>,
     session_id: Option<String>,
+    session_skill_state: Option<crate::client::SessionSkillStateSnapshot>,
     active_skill_names: Vec<String>,
     recent_prompt: Option<String>,
     pending_use_confirmation: Option<String>,
@@ -72,6 +74,7 @@ impl SkillsTab {
             recommendation_plan: None,
             focus_plan: None,
             session_id: None,
+            session_skill_state: None,
             active_skill_names: Vec::new(),
             recent_prompt: None,
             pending_use_confirmation: None,
@@ -95,11 +98,30 @@ impl SkillsTab {
         if self.session_id != session_id {
             self.pending_use_confirmation = None;
             self.pending_feedback_confirmation = None;
+            self.session_skill_state = None;
         }
         self.session_id = session_id;
         self.active_skill_names =
             crate::client::ActiveSkillSet::from_names(active_skill_names).to_vec();
         self.recent_prompt = recent_prompt;
+    }
+
+    pub fn session_skill_state_request(&self) -> Option<String> {
+        (self.session_skill_state.is_none())
+            .then(|| self.session_id.clone())
+            .flatten()
+    }
+
+    pub fn apply_session_skill_state(&mut self, state: crate::client::SessionSkillStateSnapshot) {
+        if self.session_id.as_deref() != Some(state.session_id.as_str()) {
+            return;
+        }
+        self.active_skill_names = state
+            .active
+            .iter()
+            .map(|attachment| attachment.stable_skill_name.clone())
+            .collect();
+        self.session_skill_state = Some(state);
     }
 
     pub fn set_catalog(&mut self, catalog: crate::client::SkillCatalogProjectionSnapshot) {
@@ -479,6 +501,9 @@ impl SkillsTab {
         if self.session_id.is_none() {
             lines.push("use disabled: create or select a Chat session".to_owned());
         }
+        if let Some(state) = &self.session_skill_state {
+            lines.push(format!("session skill revision: {}", state.revision));
+        }
     }
 }
 
@@ -508,7 +533,13 @@ impl DashboardTabPanel for SkillsTab {
                 self.pending_feedback_confirmation = None;
                 if self.pending_use_confirmation.as_deref() == Some(skill_name.as_str()) {
                     self.pending_use_confirmation = None;
-                    self.pending_intent = Some(SkillsIntent::UseSkill { skill_name });
+                    let Some(session_id) = self.session_id.clone() else {
+                        return TabAction::Status("Chat session required".to_owned());
+                    };
+                    self.pending_intent = Some(SkillsIntent::AttachDirect {
+                        session_id,
+                        skill_name,
+                    });
                     TabAction::Status("Skills use confirmed".to_owned())
                 } else {
                     self.pending_use_confirmation = Some(skill_name.clone());

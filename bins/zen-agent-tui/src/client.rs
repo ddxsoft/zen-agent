@@ -25,9 +25,12 @@ pub use zen_agent_client::task::{
 pub use zen_agent_client::tui::chat_event_watcher;
 pub use zen_agent_client::tui::*;
 pub use zen_agent_client::{
-    explain_skill_catalog, format_skill_status, list_skill_catalog, list_skill_packages,
-    parse_skill_directive, preview_skill_daily_plan, ActiveSkillSet, ChatSessionDriver,
-    ChatSubmitPromptCommand, PreviewSkillDailyPlanRequest, SkillDirective, SkillDirectiveAction,
+    attach_session_skill, detach_session_skill, explain_skill_catalog, format_skill_status,
+    get_session_skill_state, list_skill_catalog, list_skill_packages, parse_skill_directive,
+    preview_skill_daily_plan, preview_skill_for_session, resolve_skill_attachment_proposal,
+    ActiveSkillSet, AttachSessionSkillRequest, ChatSessionDriver, ChatSubmitPromptCommand,
+    DetachSessionSkillRequest, PreviewSkillDailyPlanRequest, PreviewSkillForSessionRequest,
+    ResolveSkillAttachmentProposalRequest, SkillDirective, SkillDirectiveAction,
     SkillDirectiveOutcome, SkillDirectiveParseResult,
 };
 pub use zen_agent_client::{
