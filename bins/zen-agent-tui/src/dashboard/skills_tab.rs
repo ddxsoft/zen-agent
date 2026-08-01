@@ -22,6 +22,19 @@ pub enum SkillsIntent {
         session_id: String,
         skill_name: String,
     },
+    Preview {
+        session_id: String,
+        skill_name: String,
+    },
+    ResolveProposal {
+        session_id: String,
+        proposal_id: String,
+        accept: bool,
+    },
+    Detach {
+        session_id: String,
+        skill_name: String,
+    },
     RecordFeedback(PendingFeedbackConfirmation),
 }
 
@@ -47,6 +60,7 @@ pub struct SkillsTab {
     focus_plan: Option<(String, crate::client::SkillDailyPlanSnapshot)>,
     session_id: Option<String>,
     session_skill_state: Option<crate::client::SessionSkillStateSnapshot>,
+    session_skill_preview: Option<crate::client::SkillPreviewSnapshot>,
     active_skill_names: Vec<String>,
     recent_prompt: Option<String>,
     pending_use_confirmation: Option<String>,
@@ -75,6 +89,7 @@ impl SkillsTab {
             focus_plan: None,
             session_id: None,
             session_skill_state: None,
+            session_skill_preview: None,
             active_skill_names: Vec::new(),
             recent_prompt: None,
             pending_use_confirmation: None,
@@ -99,6 +114,7 @@ impl SkillsTab {
             self.pending_use_confirmation = None;
             self.pending_feedback_confirmation = None;
             self.session_skill_state = None;
+            self.session_skill_preview = None;
         }
         self.session_id = session_id;
         self.active_skill_names =
@@ -122,6 +138,10 @@ impl SkillsTab {
             .map(|attachment| attachment.stable_skill_name.clone())
             .collect();
         self.session_skill_state = Some(state);
+    }
+
+    pub fn apply_session_skill_preview(&mut self, preview: crate::client::SkillPreviewSnapshot) {
+        self.session_skill_preview = Some(preview);
     }
 
     pub fn set_catalog(&mut self, catalog: crate::client::SkillCatalogProjectionSnapshot) {
@@ -504,6 +524,21 @@ impl SkillsTab {
         if let Some(state) = &self.session_skill_state {
             lines.push(format!("session skill revision: {}", state.revision));
         }
+        if let Some(preview) = &self.session_skill_preview {
+            lines.push(format!(
+                "preview: {} posture={} next_action={}",
+                preview.content_identity.stable_skill_name,
+                preview.posture.as_str(),
+                preview.next_action.as_str()
+            ));
+            if let Some(proposal) = &preview.proposal {
+                lines.push(format!(
+                    "proposal: {} status={} | a accept | x reject",
+                    proposal.proposal_id,
+                    proposal.status.as_str()
+                ));
+            }
+        }
     }
 }
 
@@ -523,6 +558,55 @@ impl DashboardTabPanel for SkillsTab {
             return TabAction::None;
         }
         match key.code {
+            KeyCode::Char('p') => {
+                let (Some(session_id), Some(skill_name)) =
+                    (self.session_id.clone(), self.selected_name.clone())
+                else {
+                    return TabAction::Status("Chat session and skill required".to_owned());
+                };
+                self.pending_intent = Some(SkillsIntent::Preview {
+                    session_id,
+                    skill_name,
+                });
+                TabAction::Status("Skill preview requested".to_owned())
+            }
+            KeyCode::Char('a') | KeyCode::Char('x')
+                if self
+                    .session_skill_preview
+                    .as_ref()
+                    .and_then(|preview| preview.proposal.as_ref())
+                    .is_some() =>
+            {
+                let Some(session_id) = self.session_id.clone() else {
+                    return TabAction::Status("Chat session required".to_owned());
+                };
+                let Some(proposal_id) = self
+                    .session_skill_preview
+                    .as_ref()
+                    .and_then(|preview| preview.proposal.as_ref())
+                    .map(|proposal| proposal.proposal_id.clone())
+                else {
+                    return TabAction::Status("No pending skill proposal".to_owned());
+                };
+                self.pending_intent = Some(SkillsIntent::ResolveProposal {
+                    session_id,
+                    proposal_id,
+                    accept: key.code == KeyCode::Char('a'),
+                });
+                TabAction::Status("Skill proposal decision requested".to_owned())
+            }
+            KeyCode::Char('d') => {
+                let (Some(session_id), Some(skill_name)) =
+                    (self.session_id.clone(), self.selected_name.clone())
+                else {
+                    return TabAction::Status("Chat session and skill required".to_owned());
+                };
+                self.pending_intent = Some(SkillsIntent::Detach {
+                    session_id,
+                    skill_name,
+                });
+                TabAction::Status("Session skill detach requested".to_owned())
+            }
             KeyCode::Char('u') => {
                 let Some(skill_name) = self.selected_name.clone() else {
                     return TabAction::None;

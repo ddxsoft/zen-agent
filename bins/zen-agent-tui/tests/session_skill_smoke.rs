@@ -41,6 +41,9 @@ fn tui_source_routes_mutations_through_typed_client_calls() {
     assert!(source.contains("crate::client::get_session_skill_state"));
     assert!(source.contains("crate::client::attach_session_skill"));
     assert!(source.contains("crate::client::detach_session_skill"));
+    assert!(source.contains("crate::client::preview_skill_for_session"));
+    assert!(source.contains("crate::client::resolve_skill_attachment_proposal"));
+    assert!(source.contains("operator_source: \"operator_tui\""));
     assert!(!source.contains("FilesystemSkillCatalog"));
     assert!(!source.contains("evaluate_skill_package_attachment"));
 }

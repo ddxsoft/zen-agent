@@ -496,6 +496,16 @@ impl DashboardPanels {
         chat_applied || skills_applied
     }
 
+    pub fn apply_session_skill_preview(
+        &mut self,
+        snapshot: crate::client::SkillPreviewSnapshot,
+    ) -> bool {
+        self.panel_mut(DashboardTab::Skills)
+            .and_then(|panel| panel.as_any_mut().downcast_mut::<skills_tab::SkillsTab>())
+            .map(|panel| panel.apply_session_skill_preview(snapshot))
+            .is_some()
+    }
+
     pub fn apply_chat_skill_catalog(&mut self, names: Vec<String>) -> bool {
         self.panel_mut(DashboardTab::Chat)
             .and_then(|panel| panel.as_any_mut().downcast_mut::<chat_tab::ChatTab>())
@@ -1132,6 +1142,7 @@ pub enum DashboardDataEvent {
         result: Result<(), String>,
     },
     SessionSkillState(Result<crate::client::SessionSkillStateSnapshot, String>),
+    SessionSkillPreview(Result<crate::client::SkillPreviewSnapshot, String>),
     SkillsFeedback {
         skill_name: String,
         result: Result<crate::client::RecordExplicitSkillFeedbackSnapshot, String>,
@@ -1932,6 +1943,91 @@ fn schedule_dashboard_data_refresh(
                         let _ = tx.send(DashboardDataEvent::SessionSkillState(result));
                     });
                 }
+                skills_tab::SkillsIntent::Preview {
+                    session_id,
+                    skill_name,
+                } => {
+                    refresh.session_skill_state_in_flight = true;
+                    let endpoint = state.endpoint.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let result = crate::client::preview_skill_for_session(
+                            endpoint,
+                            crate::client::PreviewSkillForSessionRequest {
+                                session_id,
+                                skill_name,
+                                intent_summary: None,
+                            },
+                        )
+                        .await
+                        .map_err(|error| redact_dashboard_metadata(&error.to_string()));
+                        let _ = tx.send(DashboardDataEvent::SessionSkillPreview(result));
+                    });
+                }
+                skills_tab::SkillsIntent::ResolveProposal {
+                    session_id,
+                    proposal_id,
+                    accept,
+                } => {
+                    refresh.session_skill_state_in_flight = true;
+                    let endpoint = state.endpoint.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let result = async {
+                            let current = crate::client::get_session_skill_state(
+                                endpoint.clone(),
+                                session_id.clone(),
+                            )
+                            .await?;
+                            let mutation = crate::client::resolve_skill_attachment_proposal(
+                                endpoint,
+                                crate::client::ResolveSkillAttachmentProposalRequest {
+                                    session_id,
+                                    proposal_id,
+                                    decision: if accept { "accept" } else { "reject" }.to_owned(),
+                                    expected_revision: current.revision,
+                                    operator_source: "operator_tui".to_owned(),
+                                },
+                            )
+                            .await?;
+                            Ok::<_, zen_agent_client::ClientError>(mutation.state)
+                        }
+                        .await
+                        .map_err(|error| redact_dashboard_metadata(&error.to_string()));
+                        let _ = tx.send(DashboardDataEvent::SessionSkillState(result));
+                    });
+                }
+                skills_tab::SkillsIntent::Detach {
+                    session_id,
+                    skill_name,
+                } => {
+                    refresh.session_skill_state_in_flight = true;
+                    let endpoint = state.endpoint.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let result = async {
+                            let current = crate::client::get_session_skill_state(
+                                endpoint.clone(),
+                                session_id.clone(),
+                            )
+                            .await?;
+                            let mutation = crate::client::detach_session_skill(
+                                endpoint,
+                                crate::client::DetachSessionSkillRequest {
+                                    session_id,
+                                    skill_name,
+                                    expected_revision: current.revision,
+                                    operator_source: "operator_tui".to_owned(),
+                                },
+                            )
+                            .await?;
+                            Ok::<_, zen_agent_client::ClientError>(mutation.state)
+                        }
+                        .await
+                        .map_err(|error| redact_dashboard_metadata(&error.to_string()));
+                        let _ = tx.send(DashboardDataEvent::SessionSkillState(result));
+                    });
+                }
                 skills_tab::SkillsIntent::RecordFeedback(feedback)
                     if !refresh.skills_feedback_in_flight =>
                 {
@@ -2152,6 +2248,16 @@ pub fn drain_dashboard_data_events(
             DashboardDataEvent::SessionSkillState(Err(message)) => {
                 refresh.session_skill_state_in_flight = false;
                 state.status_line = format!("Session skills failed: {message}");
+            }
+            DashboardDataEvent::SessionSkillPreview(Ok(snapshot)) => {
+                refresh.session_skill_state_in_flight = false;
+                let summary = snapshot.human_summary.clone();
+                panels.apply_session_skill_preview(snapshot);
+                state.status_line = redact_dashboard_metadata(&summary);
+            }
+            DashboardDataEvent::SessionSkillPreview(Err(message)) => {
+                refresh.session_skill_state_in_flight = false;
+                state.status_line = format!("Skill preview failed: {message}");
             }
             DashboardDataEvent::SkillsFeedback {
                 skill_name,

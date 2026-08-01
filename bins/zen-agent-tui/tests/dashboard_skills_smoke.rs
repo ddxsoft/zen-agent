@@ -233,6 +233,34 @@ fn skills_empty_error_and_refresh_intent_are_explicit() {
 }
 
 #[test]
+fn skills_panel_routes_governed_preview_and_detach_intents() {
+    let mut tab = SkillsTab::new();
+    tab.sync_chat_context(Some("session-1".to_owned()), vec![], None);
+    tab.set_catalog(catalog(vec![catalog_entry(
+        "alpha",
+        SkillCatalogAvailability::Ready,
+    )]));
+
+    tab.handle_key(key(KeyCode::Char('p')));
+    assert_eq!(
+        tab.take_pending_intent(),
+        Some(SkillsIntent::Preview {
+            session_id: "session-1".to_owned(),
+            skill_name: "alpha".to_owned(),
+        })
+    );
+
+    tab.handle_key(key(KeyCode::Char('d')));
+    assert_eq!(
+        tab.take_pending_intent(),
+        Some(SkillsIntent::Detach {
+            session_id: "session-1".to_owned(),
+            skill_name: "alpha".to_owned(),
+        })
+    );
+}
+
+#[test]
 fn dashboard_panels_move_typed_skills_snapshots_and_intents() {
     let mut panels = DashboardPanels::operator_m5(Some("session-1".to_owned()), vec![]);
     assert!(panels.set_skills_catalog(catalog(vec![catalog_entry(
@@ -247,7 +275,7 @@ fn dashboard_panels_move_typed_skills_snapshots_and_intents() {
 }
 
 #[test]
-fn directly_usable_skill_requires_confirmation_and_updates_chat_once() {
+fn directly_usable_skill_requires_confirmation_and_waits_for_service_state() {
     let mut panels = DashboardPanels::operator_m5(Some("session-1".to_owned()), vec![]);
     panels.set_skills_catalog(catalog(vec![catalog_entry(
         "alpha",
@@ -266,17 +294,16 @@ fn directly_usable_skill_requires_confirmation_and_updates_chat_once() {
     panels.skills_use_key_for_test();
     assert_eq!(
         panels.take_skills_intent(),
-        Some(SkillsIntent::UseSkill {
+        Some(SkillsIntent::AttachDirect {
+            session_id: "session-1".to_owned(),
             skill_name: "alpha".to_owned()
         })
     );
-    panels.confirm_skills_use("alpha").expect("usable skill");
-    panels.sync_skills_chat_context(Some("session-1".to_owned()));
-    assert_eq!(panels.chat_active_skill_names_for_test(), vec!["alpha"]);
-    panels
-        .confirm_skills_use("alpha")
-        .expect("duplicate is idempotent");
-    assert_eq!(panels.chat_active_skill_names_for_test(), vec!["alpha"]);
+    assert_eq!(
+        panels.chat_active_skill_names_for_test(),
+        Vec::<String>::new(),
+        "confirmed truth changes only after the service snapshot returns"
+    );
 }
 
 #[test]
