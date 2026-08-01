@@ -46,6 +46,7 @@ mod runtime_event_store;
 mod runtime_resolver;
 mod sandbox_profile;
 mod scheduler_operations;
+mod session_skill_store;
 mod session_store;
 mod skill_candidate_store;
 mod skill_effectiveness_feedback_store;
@@ -215,6 +216,12 @@ pub use scheduler_operations::{
     SchedulerQueueMetricsRecord, SchedulerQueueQuery, SchedulerRecoveryPreviewCandidate,
     SchedulerRecoveryPreviewRequest, SCHEDULER_OPERATOR_REASON_MAX_CHARS,
     SCHEDULER_QUEUE_LIMIT_MAX,
+};
+pub use session_skill_store::{
+    CompareAndSwapSessionSkillStateOutcome, CompareAndSwapSessionSkillStateRequest,
+    InsertPendingSkillProposalOutcome, InsertPendingSkillProposalRequest,
+    ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillStateStorePort,
+    SkillAttachmentProposalStorePort,
 };
 pub use session_store::{SessionListQuery, SessionStorePort, SESSION_LIST_LIMIT_MAX};
 pub use skill_candidate_store::SkillCandidateStorePort;
