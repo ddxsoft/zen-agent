@@ -142,6 +142,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: SkillsCommand,
     },
+    SessionSkills {
+        #[command(subcommand)]
+        command: SessionSkillsCommand,
+    },
     Compatibility,
     Models,
     ProviderStatus,
@@ -709,6 +713,30 @@ pub(crate) enum SkillsCommand {
         name: String,
         #[command(flatten)]
         choice: SkillFeedbackChoiceArgs,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum SessionSkillsCommand {
+    Attach {
+        #[arg(long)]
+        session_id: String,
+        skill_name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Detach {
+        #[arg(long)]
+        session_id: String,
+        skill_name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Status {
+        #[arg(long)]
+        session_id: String,
         #[arg(long)]
         json: bool,
     },
@@ -1450,11 +1478,60 @@ mod tests {
         AutonomyCommand, AutonomyLevelCommand, ChannelCommand, ChannelResetCommand, Cli, Command,
         CompletionShell, DelegationCommand, ExecutableSourceCommand, KnowledgeCommand,
         LearningIntentCommand, McpCommand, OperatorMemoryCommand, ProfileCommand, RegistryCommand,
-        ScheduleCommand, ScheduledAutomationCommand, SkillCandidateCommand, SkillLifecycleCommand,
-        SkillPackageCommand, SkillsCommand, StewardshipCommand, StewardshipGoalCommand,
-        TaskGraphCommand, TaskGraphPlanCommand,
+        ScheduleCommand, ScheduledAutomationCommand, SessionSkillsCommand, SkillCandidateCommand,
+        SkillLifecycleCommand, SkillPackageCommand, SkillsCommand, StewardshipCommand,
+        StewardshipGoalCommand, TaskGraphCommand, TaskGraphPlanCommand,
     };
     use clap::Parser;
+
+    #[test]
+    fn parses_session_skill_commands_and_rejects_session_skill_flag() {
+        for (verb, expected) in [("attach", "attach"), ("detach", "detach")] {
+            let cli = Cli::parse_from([
+                "zen-agent-cli",
+                "session-skills",
+                verb,
+                "--session-id",
+                "session-1",
+                "skill.safe-execution",
+            ]);
+            match (expected, cli.command) {
+                (
+                    "attach",
+                    Command::SessionSkills {
+                        command: SessionSkillsCommand::Attach { .. },
+                    },
+                ) => {}
+                (
+                    "detach",
+                    Command::SessionSkills {
+                        command: SessionSkillsCommand::Detach { .. },
+                    },
+                ) => {}
+                _ => panic!("unexpected session skill command"),
+            }
+        }
+        let status = Cli::parse_from([
+            "zen-agent-cli",
+            "session-skills",
+            "status",
+            "--session-id",
+            "session-1",
+        ]);
+        assert!(matches!(
+            status.command,
+            Command::SessionSkills {
+                command: SessionSkillsCommand::Status { .. }
+            }
+        ));
+        assert!(Cli::try_parse_from([
+            "zen-agent-cli",
+            "chat",
+            "--session-skill",
+            "skill.safe-execution"
+        ])
+        .is_err());
+    }
 
     #[test]
     fn cli_parser_accepts_memory_recall_command() {
@@ -3227,6 +3304,34 @@ async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                     .await?
                 );
             }
+        },
+        Command::SessionSkills { command } => match command {
+            SessionSkillsCommand::Attach {
+                session_id,
+                skill_name,
+                json,
+            } => print!(
+                "{}",
+                zen_agent_cli::run_session_skill_attach_command(
+                    endpoint, session_id, skill_name, json
+                )
+                .await?
+            ),
+            SessionSkillsCommand::Detach {
+                session_id,
+                skill_name,
+                json,
+            } => print!(
+                "{}",
+                zen_agent_cli::run_session_skill_detach_command(
+                    endpoint, session_id, skill_name, json
+                )
+                .await?
+            ),
+            SessionSkillsCommand::Status { session_id, json } => print!(
+                "{}",
+                zen_agent_cli::run_session_skill_status_command(endpoint, session_id, json).await?
+            ),
         },
         Command::Skills { command } => match command {
             SkillsCommand::List { refresh, json } => {

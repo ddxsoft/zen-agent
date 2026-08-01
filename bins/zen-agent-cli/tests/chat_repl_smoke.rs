@@ -167,6 +167,18 @@ fn slash_parser_accepts_required_commands() {
         )))
     );
     assert_eq!(
+        parse_chat_slash_command("/skill preview skill.rust"),
+        Some(ChatSlashCommand::SkillPreview("skill.rust".to_owned()))
+    );
+    assert_eq!(
+        parse_chat_slash_command("/skill confirm proposal-1"),
+        Some(ChatSlashCommand::SkillConfirm("proposal-1".to_owned()))
+    );
+    assert_eq!(
+        parse_chat_slash_command("/skill reject proposal-1"),
+        Some(ChatSlashCommand::SkillReject("proposal-1".to_owned()))
+    );
+    assert_eq!(
         parse_chat_slash_command("/skill explain skill.rust"),
         Some(ChatSlashCommand::SkillExplain("skill.rust".to_string()))
     );
@@ -350,9 +362,9 @@ async fn repl_slash_commands_write_status_to_stderr() -> anyhow::Result<()> {
     let mut reader = VecChatLineReader::from_lines([
         "/status",
         "/session",
-        "/skill writer",
+        "/skill skill.safe-execution",
         "/status",
-        "/skill -writer",
+        "/skill -skill.safe-execution",
         "/approve",
         "/deny",
         "/new",
@@ -381,8 +393,8 @@ async fn repl_slash_commands_write_status_to_stderr() -> anyhow::Result<()> {
     assert!(stderr.contains("zen chat REPL"));
     assert!(stderr.contains("zen> "));
     assert!(stderr.contains("session "));
-    assert!(stderr.contains("skills: writer"));
-    assert!(stderr.contains("skills: none"));
+    assert!(stderr.contains("active: skill.safe-execution"));
+    assert!(stderr.contains("active: none"));
     assert!(stderr.contains("no pending approval"));
     assert!(stderr.contains("unknown command /wat"));
     assert!(!stdout.contains("session "));
@@ -442,21 +454,12 @@ async fn skill_daily_recommend_chat_explicit_prompt_does_not_select_until_legacy
         Some("review rust code")
     );
     assert_eq!(requests[0].focus_skill_name, None);
-    assert_eq!(requests[0].active_skill_names, ["skill.cli-second"]);
+    assert!(requests[0].active_skill_names.is_empty());
     assert_eq!(requests[0].limit, 5);
-    assert!(
-        stderr.find("skills: skill.cli-second").unwrap()
-            < stderr
-                .find("skills: skill.cli-second,skill.cli-e2e")
-                .unwrap()
-    );
-    assert!(stderr.contains("skills: skill.cli-second,skill.cli-e2e"));
-    assert!(
-        stderr.rfind("skills: skill.cli-second").unwrap()
-            > stderr
-                .find("skills: skill.cli-second,skill.cli-e2e")
-                .unwrap()
-    );
+    assert!(stderr.contains("legacy_turn_overrides"));
+    assert!(stderr.contains("skills: skill.cli-second"));
+    assert!(stderr.contains("active: skill.cli-e2e"));
+    assert!(stderr.contains("active: none"));
 
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())

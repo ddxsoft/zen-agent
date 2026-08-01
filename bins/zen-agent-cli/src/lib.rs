@@ -7421,3 +7421,107 @@ pub async fn run_channel_trace_list_command(endpoint: String, limit: usize) -> R
         })
         .collect())
 }
+
+pub async fn run_session_skill_status_command(
+    endpoint: String,
+    session_id: String,
+    json: bool,
+) -> Result<String> {
+    let state = zen_agent_client::get_session_skill_state(endpoint, session_id).await?;
+    format_session_skill_state_command(&state, json)
+}
+
+pub async fn run_session_skill_attach_command(
+    endpoint: String,
+    session_id: String,
+    skill_name: String,
+    json: bool,
+) -> Result<String> {
+    let state =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session_id.clone()).await?;
+    let snapshot = zen_agent_client::attach_session_skill(
+        endpoint,
+        zen_agent_client::AttachSessionSkillRequest {
+            session_id,
+            skill_name,
+            expected_revision: state.revision,
+            operator_source: "operator_cli".to_owned(),
+        },
+    )
+    .await?;
+    if json {
+        Ok(format!("{}\n", serde_json::to_string_pretty(&snapshot)?))
+    } else {
+        Ok(format!(
+            "{}\n{}",
+            snapshot.human_summary,
+            format_session_skill_state_text(&snapshot.state)
+        ))
+    }
+}
+
+pub async fn run_session_skill_detach_command(
+    endpoint: String,
+    session_id: String,
+    skill_name: String,
+    json: bool,
+) -> Result<String> {
+    let state =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session_id.clone()).await?;
+    let snapshot = zen_agent_client::detach_session_skill(
+        endpoint,
+        zen_agent_client::DetachSessionSkillRequest {
+            session_id,
+            skill_name,
+            expected_revision: state.revision,
+            operator_source: "operator_cli".to_owned(),
+        },
+    )
+    .await?;
+    if json {
+        Ok(format!("{}\n", serde_json::to_string_pretty(&snapshot)?))
+    } else {
+        Ok(format!(
+            "{}\n{}",
+            snapshot.human_summary,
+            format_session_skill_state_text(&snapshot.state)
+        ))
+    }
+}
+
+fn format_session_skill_state_command(
+    state: &zen_agent_client::SessionSkillStateSnapshot,
+    json: bool,
+) -> Result<String> {
+    if json {
+        Ok(format!("{}\n", serde_json::to_string_pretty(state)?))
+    } else {
+        Ok(format_session_skill_state_text(state))
+    }
+}
+
+fn format_session_skill_state_text(state: &zen_agent_client::SessionSkillStateSnapshot) -> String {
+    let mut output = format!(
+        "session: {}\nrevision: {}\n",
+        state.session_id, state.revision
+    );
+    for attachment in &state.active {
+        output.push_str(&format!(
+            "active_session_skill: {} attached_by={}\n",
+            attachment.stable_skill_name,
+            attachment.attached_by.as_str()
+        ));
+    }
+    if state.active.is_empty() {
+        output.push_str("active_session_skill: none\n");
+    }
+    for proposal in &state.pending {
+        output.push_str(&format!(
+            "pending_skill_proposal: {} {} status={}\n",
+            proposal.proposal_id,
+            proposal.stable_skill_name,
+            proposal.status.as_str()
+        ));
+    }
+    output
+}

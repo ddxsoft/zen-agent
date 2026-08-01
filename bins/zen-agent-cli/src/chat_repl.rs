@@ -118,6 +118,9 @@ pub enum ChatSlashCommand {
     Deny(Option<String>),
     Skills,
     SkillRecommend(Option<String>),
+    SkillPreview(String),
+    SkillConfirm(String),
+    SkillReject(String),
     SkillExplain(String),
     SkillFeedback {
         stable_skill_name: String,
@@ -139,7 +142,8 @@ pub struct ChatDailyPlanRequestObservation {
 struct ChatRuntimeState {
     endpoint: String,
     session_id: String,
-    active_skills: ActiveSkillSet,
+    legacy_turn_overrides: ActiveSkillSet,
+    confirmed_state: zen_agent_client::SessionSkillStateSnapshot,
     event_mode: ChatEventMode,
     latest_approval_request_id: Option<String>,
     latest_user_prompt: Option<String>,
@@ -167,10 +171,13 @@ impl ChatRuntimeState {
             .write_all(format!("session {session_id}\n").as_bytes())
             .await?;
 
+        let confirmed_state =
+            zen_agent_client::get_session_skill_state(endpoint.clone(), session_id.clone()).await?;
         Ok(Self {
             endpoint,
             session_id,
-            active_skills: ActiveSkillSet::from_names(args.skill_names.clone()),
+            legacy_turn_overrides: ActiveSkillSet::from_names(args.skill_names.clone()),
+            confirmed_state,
             event_mode: args.event_mode.into(),
             latest_approval_request_id: None,
             latest_user_prompt: None,
@@ -180,8 +187,33 @@ impl ChatRuntimeState {
 
     fn driver(&self) -> ChatSessionDriver {
         ChatSessionDriver::new(self.endpoint.clone(), self.session_id.clone())
-            .with_active_skills(self.active_skills.to_vec())
+            .with_active_skills(self.legacy_turn_overrides.to_vec())
     }
+}
+
+fn format_session_skill_state(state: &zen_agent_client::SessionSkillStateSnapshot) -> String {
+    let mut output = format!("confirmed_session_skills revision={}\n", state.revision);
+    if state.active.is_empty() {
+        output.push_str("  active: none\n");
+    } else {
+        for attachment in &state.active {
+            output.push_str(&format!(
+                "  active: {} attached_by={}\n",
+                attachment.stable_skill_name,
+                attachment.attached_by.as_str()
+            ));
+        }
+    }
+    for proposal in &state.pending {
+        output.push_str(&format!(
+            "  pending: {} proposal={} status={}\n",
+            proposal.stable_skill_name,
+            proposal.proposal_id,
+            proposal.status.as_str()
+        ));
+    }
+    output.push_str("legacy_turn_overrides\n");
+    output
 }
 
 pub fn resolve_chat_io_mode(args: &ChatCommandArgs, terminal: ChatTerminalState) -> ChatIoMode {
@@ -253,6 +285,9 @@ fn parse_skill_discovery_command(trimmed: &str, rest: Option<&str>) -> ChatSlash
 
     match subcommand {
         "recommend" => ChatSlashCommand::SkillRecommend(argument.map(ToOwned::to_owned)),
+        "preview" => single_skill_argument(trimmed, argument, ChatSlashCommand::SkillPreview),
+        "confirm" => single_skill_argument(trimmed, argument, ChatSlashCommand::SkillConfirm),
+        "reject" => single_skill_argument(trimmed, argument, ChatSlashCommand::SkillReject),
         "explain" => argument
             .filter(|name| !name.chars().any(char::is_whitespace))
             .map(|name| ChatSlashCommand::SkillExplain(name.to_owned()))
@@ -260,6 +295,17 @@ fn parse_skill_discovery_command(trimmed: &str, rest: Option<&str>) -> ChatSlash
         "feedback" => parse_skill_feedback_command(trimmed, argument),
         _ => ChatSlashCommand::Skill(trimmed.to_owned()),
     }
+}
+
+fn single_skill_argument(
+    trimmed: &str,
+    argument: Option<&str>,
+    build: impl FnOnce(String) -> ChatSlashCommand,
+) -> ChatSlashCommand {
+    argument
+        .filter(|value| !value.chars().any(char::is_whitespace))
+        .map(|value| build(value.to_owned()))
+        .unwrap_or_else(|| ChatSlashCommand::Unknown(trimmed.to_owned()))
 }
 
 fn parse_skill_feedback_command(trimmed: &str, argument: Option<&str>) -> ChatSlashCommand {
@@ -484,11 +530,8 @@ where
                         .await?;
                     stderr
                         .write_all(
-                            format_oneshot_approval_hint(
-                                &approval_request_id,
-                                &state.session_id,
-                            )
-                            .as_bytes(),
+                            format_oneshot_approval_hint(&approval_request_id, &state.session_id)
+                                .as_bytes(),
                         )
                         .await?;
                 }
@@ -668,7 +711,11 @@ where
                     format!(
                         "session {}\n{}\nevent-mode: {}\n",
                         state.session_id,
-                        format_skill_status(state.active_skills.as_slice()),
+                        format!(
+                            "{}{}",
+                            format_session_skill_state(&state.confirmed_state),
+                            format_skill_status(state.legacy_turn_overrides.as_slice())
+                        ),
                         state.event_mode
                     )
                     .as_bytes(),
@@ -689,6 +736,11 @@ where
             state.session_id = start_chat_session(&state.endpoint).await?;
             state.latest_approval_request_id = None;
             state.latest_user_prompt = None;
+            state.confirmed_state = zen_agent_client::get_session_skill_state(
+                state.endpoint.clone(),
+                state.session_id.clone(),
+            )
+            .await?;
             stderr
                 .write_all(format!("session {}\n", state.session_id).as_bytes())
                 .await?;
@@ -708,7 +760,12 @@ where
         ChatSlashCommand::Skills => {
             stderr
                 .write_all(
-                    format!("{}\n", format_skill_status(state.active_skills.as_slice())).as_bytes(),
+                    format!(
+                        "{}\n{}",
+                        format_session_skill_state(&state.confirmed_state),
+                        format_skill_status(state.legacy_turn_overrides.as_slice())
+                    )
+                    .as_bytes(),
                 )
                 .await?;
             if let Some(prompt) = state.latest_user_prompt.clone() {
@@ -716,13 +773,23 @@ where
                 daily_plan_observer(&ChatDailyPlanRequestObservation {
                     focus_skill_name: None,
                     prompt_preview: Some(prompt.clone()),
-                    active_skill_names: state.active_skills.to_vec(),
+                    active_skill_names: state
+                        .confirmed_state
+                        .active
+                        .iter()
+                        .map(|attachment| attachment.stable_skill_name.clone())
+                        .collect(),
                     limit: 5,
                 });
                 let snapshot = crate::run_skills_recommend_plan_command(
                     state.endpoint.clone(),
                     prompt,
-                    state.active_skills.to_vec(),
+                    state
+                        .confirmed_state
+                        .active
+                        .iter()
+                        .map(|attachment| attachment.stable_skill_name.clone())
+                        .collect(),
                     5,
                 )
                 .await?;
@@ -749,18 +816,79 @@ where
             daily_plan_observer(&ChatDailyPlanRequestObservation {
                 focus_skill_name: None,
                 prompt_preview: Some(prompt.clone()),
-                active_skill_names: state.active_skills.to_vec(),
+                active_skill_names: state
+                    .confirmed_state
+                    .active
+                    .iter()
+                    .map(|attachment| attachment.stable_skill_name.clone())
+                    .collect(),
                 limit: 5,
             });
             let snapshot = crate::run_skills_recommend_plan_command(
                 state.endpoint.clone(),
                 prompt,
-                state.active_skills.to_vec(),
+                state
+                    .confirmed_state
+                    .active
+                    .iter()
+                    .map(|attachment| attachment.stable_skill_name.clone())
+                    .collect(),
                 5,
             )
             .await?;
             stderr
                 .write_all(crate::format_skill_daily_plan(&snapshot).as_bytes())
+                .await?;
+            stderr.flush().await?;
+            Ok(false)
+        }
+        ChatSlashCommand::SkillPreview(name) => {
+            let snapshot = zen_agent_client::preview_skill_for_session(
+                state.endpoint.clone(),
+                zen_agent_client::PreviewSkillForSessionRequest {
+                    session_id: state.session_id.clone(),
+                    skill_name: name,
+                    intent_summary: state.latest_user_prompt.clone(),
+                },
+            )
+            .await?;
+            stderr
+                .write_all(
+                    format!(
+                        "{}\nproposal: {}\n",
+                        snapshot.human_summary,
+                        snapshot
+                            .proposal
+                            .as_ref()
+                            .map(|proposal| proposal.proposal_id.as_str())
+                            .unwrap_or("none")
+                    )
+                    .as_bytes(),
+                )
+                .await?;
+            stderr.flush().await?;
+            Ok(false)
+        }
+        command @ (ChatSlashCommand::SkillConfirm(_) | ChatSlashCommand::SkillReject(_)) => {
+            let (proposal_id, decision) = match command {
+                ChatSlashCommand::SkillConfirm(proposal_id) => (proposal_id, "accept"),
+                ChatSlashCommand::SkillReject(proposal_id) => (proposal_id, "reject"),
+                _ => unreachable!(),
+            };
+            let snapshot = zen_agent_client::resolve_skill_attachment_proposal(
+                state.endpoint.clone(),
+                zen_agent_client::ResolveSkillAttachmentProposalRequest {
+                    session_id: state.session_id.clone(),
+                    proposal_id,
+                    decision: decision.to_owned(),
+                    expected_revision: state.confirmed_state.revision,
+                    operator_source: "operator_cli".to_owned(),
+                },
+            )
+            .await?;
+            state.confirmed_state = snapshot.state;
+            stderr
+                .write_all(format!("{}\n", snapshot.human_summary).as_bytes())
                 .await?;
             stderr.flush().await?;
             Ok(false)
@@ -853,12 +981,47 @@ where
             state.pending_skill_feedback = None;
             let message = match parse_skill_directive(&raw_directive) {
                 SkillDirectiveParseResult::Directive(directive) => {
-                    let outcome = state.active_skills.apply_directive(directive);
-                    outcome.message
+                    let Some(name) = directive.name else {
+                        return Ok(false);
+                    };
+                    let result = match directive.action {
+                        zen_agent_client::SkillDirectiveAction::Add => {
+                            zen_agent_client::attach_session_skill(
+                                state.endpoint.clone(),
+                                zen_agent_client::AttachSessionSkillRequest {
+                                    session_id: state.session_id.clone(),
+                                    skill_name: name,
+                                    expected_revision: state.confirmed_state.revision,
+                                    operator_source: "operator_cli".to_owned(),
+                                },
+                            )
+                            .await
+                        }
+                        zen_agent_client::SkillDirectiveAction::Remove => {
+                            zen_agent_client::detach_session_skill(
+                                state.endpoint.clone(),
+                                zen_agent_client::DetachSessionSkillRequest {
+                                    session_id: state.session_id.clone(),
+                                    skill_name: name,
+                                    expected_revision: state.confirmed_state.revision,
+                                    operator_source: "operator_cli".to_owned(),
+                                },
+                            )
+                            .await
+                        }
+                        zen_agent_client::SkillDirectiveAction::List => unreachable!(),
+                    };
+                    match result {
+                        Ok(snapshot) => {
+                            state.confirmed_state = snapshot.state;
+                            snapshot.human_summary
+                        }
+                        Err(error) => format!("session skill mutation failed: {error}"),
+                    }
                 }
                 SkillDirectiveParseResult::InvalidUsage(message) => message,
                 SkillDirectiveParseResult::NotADirective => {
-                    format_skill_status(state.active_skills.as_slice())
+                    format_session_skill_state(&state.confirmed_state)
                 }
             };
             stderr.write_all(format!("{message}\n").as_bytes()).await?;
@@ -884,10 +1047,7 @@ async fn respond_to_latest_approval<E>(
 where
     E: AsyncWrite + Unpin,
 {
-    let (approval_request_id, note) = match (
-        state.latest_approval_request_id.clone(),
-        note,
-    ) {
+    let (approval_request_id, note) = match (state.latest_approval_request_id.clone(), note) {
         (Some(id), note) => {
             // If the operator passed a UUID-shaped argument, treat it as an explicit id.
             if let Some(candidate) = note.as_ref().filter(|value| looks_like_approval_id(value)) {
@@ -898,8 +1058,7 @@ where
         }
         (None, Some(candidate)) if looks_like_approval_id(&candidate) => (candidate, None),
         (None, note) => {
-            if let Some(pending) =
-                load_pending_approval(&state.endpoint, &state.session_id).await?
+            if let Some(pending) = load_pending_approval(&state.endpoint, &state.session_id).await?
             {
                 state.latest_approval_request_id = Some(pending.0.clone());
                 (pending.0, note)
@@ -1004,28 +1163,25 @@ pub fn apply_approval_refresh_after_respond(
 }
 
 pub fn format_oneshot_approval_hint(approval_request_id: &str, session_id: &str) -> String {
-    format!(
-        "next: zen approve {approval_request_id}\nor:  zen chat --session-id {session_id}\n"
-    )
+    format!("next: zen approve {approval_request_id}\nor:  zen chat --session-id {session_id}\n")
 }
 
 fn looks_like_approval_id(value: &str) -> bool {
     let trimmed = value.trim();
-    trimmed.len() >= 32 && trimmed.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
+    trimmed.len() >= 32
+        && trimmed
+            .chars()
+            .all(|ch| ch.is_ascii_hexdigit() || ch == '-')
 }
 
 async fn load_pending_approval(
     endpoint: &str,
     session_id: &str,
 ) -> Result<Option<(String, Option<String>)>> {
-    let diagnostics = zen_agent_client::get_session_diagnostics(
-        endpoint.to_owned(),
-        session_id.to_owned(),
-        0,
-        8,
-    )
-    .await
-    .context("fetch session diagnostics for pending approval")?;
+    let diagnostics =
+        zen_agent_client::get_session_diagnostics(endpoint.to_owned(), session_id.to_owned(), 0, 8)
+            .await
+            .context("fetch session diagnostics for pending approval")?;
     Ok(diagnostics.latest_approval.and_then(|approval| {
         if approval.approval_state.eq_ignore_ascii_case("PENDING")
             && !approval.approval_request_id.trim().is_empty()
@@ -1114,10 +1270,8 @@ mod tests {
     #[test]
     fn refresh_approval_cursor_keeps_next_pending() {
         let mut latest = Some("old".to_owned());
-        let message = refresh_approval_cursor(
-            &mut latest,
-            Some(("new-id", Some("pandoc --version"))),
-        );
+        let message =
+            refresh_approval_cursor(&mut latest, Some(("new-id", Some("pandoc --version"))));
         assert_eq!(latest.as_deref(), Some("new-id"));
         assert!(message.contains("next_approval_request_id: new-id"));
         assert!(message.contains("next_command: pandoc --version"));
@@ -1159,7 +1313,10 @@ mod tests {
         let message = apply_approval_refresh_after_respond(
             &mut latest,
             "approved-id",
-            Ok(Some(("next-id".to_owned(), Some("where pandoc".to_owned())))),
+            Ok(Some((
+                "next-id".to_owned(),
+                Some("where pandoc".to_owned()),
+            ))),
         );
         assert_eq!(latest.as_deref(), Some("next-id"));
         assert!(message.contains("next_approval_request_id: next-id"));
