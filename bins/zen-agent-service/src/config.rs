@@ -50,6 +50,10 @@ pub struct ResolvedServiceConfig {
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub max_model_tool_turns: usize,
     pub skill_discovery_tools_enabled: bool,
+    pub session_skill_cleanup_enabled: bool,
+    pub session_skill_cleanup_interval_secs: u64,
+    pub session_skill_proposal_retention_secs: u64,
+    pub session_skill_cleanup_batch_limit: u32,
     pub llm_compaction_policy: LlmCompactionPolicy,
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
     pub chat_model: ResolvedChatModelConfig,
@@ -722,6 +726,33 @@ pub fn resolve_service_config(
             ))
         }
     };
+    let session_skill_cleanup_enabled = match env::var("ZEN_AGENT_SESSION_SKILL_CLEANUP_ENABLED") {
+        Ok(raw) => parse_bool("ZEN_AGENT_SESSION_SKILL_CLEANUP_ENABLED", &raw).unwrap_or(false),
+        Err(env::VarError::NotPresent) => true,
+        Err(error) => {
+            return Err(anyhow!(
+                "ZEN_AGENT_SESSION_SKILL_CLEANUP_ENABLED is not valid Unicode: {error}"
+            ))
+        }
+    };
+    let session_skill_cleanup_interval_secs = bounded_env_u64(
+        "ZEN_AGENT_SESSION_SKILL_CLEANUP_INTERVAL_SECS",
+        60,
+        1,
+        3_600,
+    )?;
+    let session_skill_proposal_retention_secs = bounded_env_u64(
+        "ZEN_AGENT_SESSION_SKILL_PROPOSAL_RETENTION_SECS",
+        604_800,
+        300,
+        2_592_000,
+    )?;
+    let session_skill_cleanup_batch_limit = u32::try_from(bounded_env_u64(
+        "ZEN_AGENT_SESSION_SKILL_CLEANUP_BATCH_LIMIT",
+        100,
+        1,
+        100,
+    )?)?;
 
     Ok(ResolvedServiceConfig {
         bind_address,
@@ -742,10 +773,28 @@ pub fn resolve_service_config(
         memory_deposition_policy,
         max_model_tool_turns,
         skill_discovery_tools_enabled,
+        session_skill_cleanup_enabled,
+        session_skill_cleanup_interval_secs,
+        session_skill_proposal_retention_secs,
+        session_skill_cleanup_batch_limit,
         llm_compaction_policy,
         llm_compaction_breaker_policy,
         chat_model,
     })
+}
+
+fn bounded_env_u64(name: &str, default: u64, minimum: u64, maximum: u64) -> Result<u64> {
+    let value = match env::var(name) {
+        Ok(raw) => raw
+            .parse::<u64>()
+            .with_context(|| format!("invalid {name}"))?,
+        Err(env::VarError::NotPresent) => default,
+        Err(error) => return Err(anyhow!("{name} is not valid Unicode: {error}")),
+    };
+    if !(minimum..=maximum).contains(&value) {
+        return Err(anyhow!("{name} must be in {minimum}..={maximum}"));
+    }
+    Ok(value)
 }
 
 fn resolve_scheduler_config(

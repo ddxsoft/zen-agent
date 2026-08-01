@@ -214,6 +214,7 @@ pub struct RuntimeDependencyConfig {
     channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     max_model_tool_turns: Option<usize>,
     skill_discovery_tools_enabled: bool,
+    session_skill_maintenance_policy: Option<crate::SessionSkillMaintenancePolicy>,
     knowledge: Option<RuntimeKnowledgeDeps>,
     session_skills: Option<RuntimeSessionSkillDeps>,
 }
@@ -254,6 +255,14 @@ impl RuntimeBuilder {
 
     pub fn with_skill_discovery_tools_enabled(mut self, enabled: bool) -> Self {
         self.config.skill_discovery_tools_enabled = enabled;
+        self
+    }
+
+    pub fn with_session_skill_maintenance_policy(
+        mut self,
+        policy: crate::SessionSkillMaintenancePolicy,
+    ) -> Self {
+        self.config.session_skill_maintenance_policy = Some(policy);
         self
     }
 
@@ -637,6 +646,10 @@ impl RuntimeBuilder {
             channel_transport_registry: self.config.channel_transport_registry,
             max_model_tool_turns: self.config.max_model_tool_turns,
             skill_discovery_tools_enabled: self.config.skill_discovery_tools_enabled,
+            session_skill_maintenance_policy: self
+                .config
+                .session_skill_maintenance_policy
+                .unwrap_or_default(),
             knowledge: self.config.knowledge,
             session_skill_deps: self.config.session_skills,
             ..RuntimeOptions::default()

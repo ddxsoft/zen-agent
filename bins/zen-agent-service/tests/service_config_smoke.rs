@@ -41,9 +41,57 @@ fn clear_service_env() {
         "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_TTL_MS",
         "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_HOLDER_ID",
         "ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED",
+        "ZEN_AGENT_SESSION_SKILL_CLEANUP_ENABLED",
+        "ZEN_AGENT_SESSION_SKILL_CLEANUP_INTERVAL_SECS",
+        "ZEN_AGENT_SESSION_SKILL_PROPOSAL_RETENTION_SECS",
+        "ZEN_AGENT_SESSION_SKILL_CLEANUP_BATCH_LIMIT",
     ] {
         std::env::remove_var(key);
     }
+}
+
+#[test]
+fn session_skill_cleanup_defaults_and_bounds_are_strict() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+
+    let defaults = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    assert!(defaults.session_skill_cleanup_enabled);
+    assert_eq!(defaults.session_skill_cleanup_interval_secs, 60);
+    assert_eq!(defaults.session_skill_proposal_retention_secs, 604_800);
+    assert_eq!(defaults.session_skill_cleanup_batch_limit, 100);
+
+    std::env::set_var("ZEN_AGENT_SESSION_SKILL_CLEANUP_ENABLED", "invalid");
+    let disabled = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    assert!(!disabled.session_skill_cleanup_enabled);
+
+    for (name, invalid) in [
+        ("ZEN_AGENT_SESSION_SKILL_CLEANUP_INTERVAL_SECS", "0"),
+        ("ZEN_AGENT_SESSION_SKILL_PROPOSAL_RETENTION_SECS", "2592001"),
+        ("ZEN_AGENT_SESSION_SKILL_CLEANUP_BATCH_LIMIT", "101"),
+    ] {
+        clear_service_env();
+        std::env::set_var(name, invalid);
+        let error = zen_agent_service::config::resolve_service_config(
+            None,
+            None,
+            Some(layout.profile_dir.clone()),
+        )
+        .expect_err("out-of-range cleanup setting must fail");
+        assert!(error.to_string().contains(name));
+    }
+    clear_service_env();
+    Ok(())
 }
 
 #[test]

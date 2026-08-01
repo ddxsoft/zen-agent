@@ -44,7 +44,7 @@ use zen_agent_app::{
     SchedulerRuntimeConfig, SchedulerShutdownOutcome,
     SchedulerStatusSnapshot as AppSchedulerStatusSnapshot, SchedulerSupervisor,
     SchedulerWorkerState as AppSchedulerWorkerState, ServiceShellAppService,
-    SubmitChannelPairingRequest, ZenAgentApp,
+    SessionSkillMaintenancePolicy, SubmitChannelPairingRequest, ZenAgentApp,
 };
 use zen_agent_domain::{
     AssistantTurnCompletedPayload, AssistantTurnFailedPayload, AssistantTurnInterruptedPayload,
@@ -791,6 +791,14 @@ impl ControlPlaneGrpc {
             .with_llm_compaction_breaker_policy(config.llm_compaction_breaker_policy.clone())
             .with_max_model_tool_turns(config.max_model_tool_turns)
             .with_skill_discovery_tools_enabled(config.skill_discovery_tools_enabled)
+            .with_session_skill_maintenance_policy(SessionSkillMaintenancePolicy {
+                enabled: config.session_skill_cleanup_enabled,
+                interval: StdDuration::from_secs(config.session_skill_cleanup_interval_secs),
+                terminal_retention: StdDuration::from_secs(
+                    config.session_skill_proposal_retention_secs,
+                ),
+                batch_limit: config.session_skill_cleanup_batch_limit,
+            })
             .with_credential_pool(credential_pool)
             .with_mcp_client(mcp_client)
             .with_mcp_operator_store(Arc::new(provider_profiles.clone()))
@@ -6990,6 +6998,26 @@ where
         None
     };
     let delivery_stop_for_shutdown = delivery_stop_tx.clone();
+    let (session_skill_cleanup_stop_tx, mut session_skill_cleanup_stop_rx) = watch::channel(false);
+    let session_skill_cleanup_task = if config.session_skill_cleanup_enabled {
+        let runner = grpc.app.session_skill_maintenance_runner();
+        Some(tokio::spawn(async move {
+            runner
+                .run_until_shutdown(async move {
+                    loop {
+                        if session_skill_cleanup_stop_rx.changed().await.is_err()
+                            || *session_skill_cleanup_stop_rx.borrow()
+                        {
+                            break;
+                        }
+                    }
+                })
+                .await
+        }))
+    } else {
+        None
+    };
+    let session_skill_cleanup_stop_for_shutdown = session_skill_cleanup_stop_tx.clone();
     let app_for_shutdown_release = grpc.app.clone();
 
     let server_result = Server::builder()
@@ -7017,14 +7045,19 @@ where
             scheduler_stop_for_shutdown.stop();
             let _ = approval_expiry_stop_for_shutdown.send(true);
             let _ = delivery_stop_for_shutdown.send(true);
+            let _ = session_skill_cleanup_stop_for_shutdown.send(true);
         })
         .await;
 
     let _ = delivery_stop_tx.send(true);
+    let _ = session_skill_cleanup_stop_tx.send(true);
     let scheduler_result = scheduler.shutdown().await;
     approval_expiry.shutdown().await;
     if let Some(delivery_ticker_task) = delivery_ticker_task {
         let _ = delivery_ticker_task.await;
+    }
+    if let Some(session_skill_cleanup_task) = session_skill_cleanup_task {
+        session_skill_cleanup_task.await??;
     }
     if config.channel_delivery_worker_lease_enabled {
         let _ = app_for_shutdown_release

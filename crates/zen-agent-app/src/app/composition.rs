@@ -227,6 +227,7 @@ pub(crate) struct RuntimeOptions {
     pub channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     pub max_model_tool_turns: Option<usize>,
     pub skill_discovery_tools_enabled: bool,
+    pub session_skill_maintenance_policy: crate::SessionSkillMaintenancePolicy,
     pub knowledge: Option<crate::RuntimeKnowledgeDeps>,
     pub session_skill_deps: Option<crate::RuntimeSessionSkillDeps>,
 }
@@ -436,6 +437,7 @@ pub(crate) struct RuntimeDependencyHandles {
 pub(crate) struct RuntimeServices {
     pub session: Arc<SessionService>,
     pub session_skill_state: Arc<SessionSkillStateService>,
+    pub session_skill_maintenance: crate::SessionSkillMaintenanceRunner,
     pub turn: Arc<TurnService>,
     pub task: Arc<TaskService>,
     pub tool: Arc<ToolService>,
@@ -803,10 +805,17 @@ impl RuntimeServices {
             stewardship_reader: stewardship.clone(),
             autonomy_reader: autonomy.clone(),
         }));
+        let session_skill_maintenance = crate::SessionSkillMaintenanceRunner::new(
+            handles.session_skill_operations.clone(),
+            handles.runtime_events.clone(),
+            options.session_skill_maintenance_policy.clone(),
+        )
+        .expect("runtime session skill maintenance policy must be validated");
 
         Self {
             session,
             session_skill_state,
+            session_skill_maintenance,
             turn,
             task,
             tool,
@@ -1086,6 +1095,10 @@ impl RuntimeArchitecture {
         &self,
     ) -> crate::session::service::SessionEventWatchRunner {
         crate::session::service::SessionEventWatchRunner::new(self.services.session.clone())
+    }
+
+    pub(crate) fn session_skill_maintenance_runner(&self) -> crate::SessionSkillMaintenanceRunner {
+        self.services.session_skill_maintenance.clone()
     }
 
     pub(crate) fn task_event_watch_runner(&self) -> crate::task::service::TaskEventWatchRunner {

@@ -46,6 +46,10 @@ impl ZenAgentApp {
         self.architecture().session_event_watch_runner()
     }
 
+    pub fn session_skill_maintenance_runner(&self) -> crate::SessionSkillMaintenanceRunner {
+        self.architecture().session_skill_maintenance_runner()
+    }
+
     pub fn task_event_watch_runner(&self) -> TaskEventWatchRunner {
         self.architecture().task_event_watch_runner()
     }
