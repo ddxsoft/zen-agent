@@ -7,6 +7,7 @@ use zen_agent_domain::{
     LocalExecutableSourceSnapshot, McpReadinessReasonCode, McpServerReadinessState,
     ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState,
 };
+use zen_agent_ports::SessionSkillStoreCounts;
 
 use super::snapshot::{ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot};
 use crate::channel::snapshot::FeishuProductionConfigSnapshot;
@@ -389,6 +390,23 @@ pub struct LlmCompactionReadinessInput {
     pub latest_attempt_state: Option<String>,
     pub latest_fallback_reason: Option<String>,
     pub deterministic_fallback_available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSkillReadinessInput {
+    pub proposal_store_configured: bool,
+    pub state_store_configured: bool,
+    pub operations_store_configured: bool,
+    pub store_counts: Option<SessionSkillStoreCounts>,
+    pub store_error: bool,
+    pub discovery_tools_enabled: bool,
+    pub recommend_tool_registered: bool,
+    pub preview_tool_registered: bool,
+    pub recommend_tool_visible: bool,
+    pub preview_tool_visible: bool,
+    pub proposal_creation_enabled: bool,
+    pub prompt_inheritance_enabled: bool,
+    pub cleanup_enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1935,6 +1953,121 @@ pub fn build_llm_compaction_readiness_check(
             "latest_attempt_state": input.latest_attempt_state,
             "latest_fallback_reason": input.latest_fallback_reason,
             "deterministic_fallback_available": input.deterministic_fallback_available,
+            "side_effects": ReadinessSideEffectMode::None.as_str(),
+        }),
+        next_action,
+    )
+}
+
+pub fn build_session_skill_readiness_check(
+    input: SessionSkillReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let stores_configured = input.proposal_store_configured
+        && input.state_store_configured
+        && input.operations_store_configured;
+    let counts = input.store_counts.as_ref();
+    let cleanup_backlog =
+        counts.is_some_and(|counts| counts.pending_count >= 5 || counts.expired_pending_count > 0);
+    let (state, reason_code, message, next_action) = if !stores_configured {
+        (
+            ReadinessState::Blocked,
+            "skill.readiness.store_unconfigured",
+            "session skill persistence is not fully configured",
+            Some("Configure the proposal, state, and operations stores.".to_owned()),
+        )
+    } else if input.store_error || counts.is_none() {
+        (
+            ReadinessState::Blocked,
+            "skill.readiness.store_unavailable",
+            "session skill persistence could not be inspected",
+            Some("Check session skill storage health and retry readiness.".to_owned()),
+        )
+    } else if !input.recommend_tool_registered || !input.preview_tool_registered {
+        (
+            ReadinessState::Blocked,
+            "skill.readiness.discovery_unregistered",
+            "one or more session skill discovery tools are not registered",
+            Some(
+                "Register skill.recommend and skill.preview before enabling discovery.".to_owned(),
+            ),
+        )
+    } else if !input.discovery_tools_enabled
+        || !input.recommend_tool_visible
+        || !input.preview_tool_visible
+    {
+        (
+            ReadinessState::Warning,
+            "skill.readiness.discovery_hidden",
+            "session skill discovery tools are hidden from the model",
+            Some("Enable governed skill discovery tools when discovery is required.".to_owned()),
+        )
+    } else if !input.proposal_creation_enabled {
+        (
+            ReadinessState::Warning,
+            "skill.readiness.proposals_disabled",
+            "session skill proposal creation is disabled",
+            Some("Enable proposal creation to restore recommend-confirm-attach.".to_owned()),
+        )
+    } else if !input.prompt_inheritance_enabled {
+        (
+            ReadinessState::Warning,
+            "skill.readiness.inheritance_disabled",
+            "active session skills are not inherited into prompts",
+            Some("Enable prompt inheritance to apply confirmed session skills.".to_owned()),
+        )
+    } else if cleanup_backlog {
+        (
+            ReadinessState::Warning,
+            "skill.readiness.cleanup_backlog",
+            "session skill proposal cleanup has a bounded backlog",
+            Some("Inspect the cleanup runner and allow another bounded cleanup tick.".to_owned()),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "skill.readiness.ready",
+            "governed session skill discovery and attachment are ready",
+            None,
+        )
+    };
+
+    readiness_check(
+        "session_skills",
+        ReadinessCheckCategory::Diagnostics,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "stores": {
+                "proposal": input.proposal_store_configured,
+                "state": input.state_store_configured,
+                "operations": input.operations_store_configured,
+                "error": input.store_error,
+            },
+            "flags": {
+                "discovery_tools": input.discovery_tools_enabled,
+                "proposal_creation": input.proposal_creation_enabled,
+                "prompt_inheritance": input.prompt_inheritance_enabled,
+                "cleanup": input.cleanup_enabled,
+            },
+            "tools": {
+                "recommend_registered": input.recommend_tool_registered,
+                "preview_registered": input.preview_tool_registered,
+                "recommend_visible": input.recommend_tool_visible,
+                "preview_visible": input.preview_tool_visible,
+            },
+            "counts": counts.map(|counts| serde_json::json!({
+                "proposal_count": counts.proposal_count,
+                "pending_count": counts.pending_count,
+                "expired_pending_count": counts.expired_pending_count,
+                "accepted_count": counts.accepted_count,
+                "rejected_count": counts.rejected_count,
+                "expired_count": counts.expired_count,
+                "stale_count": counts.stale_count,
+                "superseded_count": counts.superseded_count,
+                "session_state_count": counts.session_state_count,
+                "active_attachment_count": counts.active_attachment_count,
+            })),
             "side_effects": ReadinessSideEffectMode::None.as_str(),
         }),
         next_action,

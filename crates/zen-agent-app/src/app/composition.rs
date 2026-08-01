@@ -789,6 +789,8 @@ impl RuntimeServices {
             learning_reader: learning.clone(),
             prompt_context_reader: turn.clone(),
             knowledge: knowledge.clone(),
+            session_skill_operations: handles.session_skill_operations.clone(),
+            session_skill_stores_configured: options.session_skill_deps.is_some(),
             options: options.clone(),
             workspace_root: workspace_root.clone(),
             session_tool_budget_limit: session_tool_budget_limit.clone(),

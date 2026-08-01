@@ -2,7 +2,9 @@ use std::{path::PathBuf, sync::Arc};
 
 use zen_agent_adapters::{classify_shell_command, classify_workspace_path};
 use zen_agent_domain::{CredentialScope, PersonalBudgetLimit};
-use zen_agent_ports::{CredentialReadinessQuery, HookLifecycleReadinessQuery};
+use zen_agent_ports::{
+    CredentialReadinessQuery, HookLifecycleReadinessQuery, SessionSkillOperationsStorePort,
+};
 
 use crate::app::{
     composition::RuntimeOptions,
@@ -16,10 +18,10 @@ use crate::readiness::workflow::{
     build_basic_readiness_snapshot, build_credential_readiness_check,
     build_hook_lifecycle_readiness_check, build_mcp_credential_readiness_check,
     build_memory_deposition_readiness_check, build_path_readiness_check,
-    build_provider_readiness_check, build_readiness_snapshot, build_shell_readiness_check,
-    BasicReadinessInput, CredentialReadinessInput, CredentialReadinessReferenceInput,
-    HookReadinessInput, MemoryDepositionReadinessInput, PathReadinessInput, ReadinessBuildInput,
-    ShellReadinessInput,
+    build_provider_readiness_check, build_readiness_snapshot, build_session_skill_readiness_check,
+    build_shell_readiness_check, BasicReadinessInput, CredentialReadinessInput,
+    CredentialReadinessReferenceInput, HookReadinessInput, MemoryDepositionReadinessInput,
+    PathReadinessInput, ReadinessBuildInput, SessionSkillReadinessInput, ShellReadinessInput,
 };
 
 #[derive(Clone)]
@@ -32,6 +34,8 @@ pub(crate) struct ReadinessServiceDeps {
     pub learning_reader: Arc<dyn ReadinessLearningReader>,
     pub prompt_context_reader: Arc<dyn ReadinessPromptContextReader>,
     pub knowledge: Arc<super::knowledge::KnowledgeService>,
+    pub session_skill_operations: Arc<dyn SessionSkillOperationsStorePort>,
+    pub session_skill_stores_configured: bool,
     pub options: RuntimeOptions,
     pub workspace_root: PathBuf,
     pub session_tool_budget_limit: PersonalBudgetLimit,
@@ -61,6 +65,7 @@ impl ReadinessService {
             &self.deps.learning_reader,
             &self.deps.prompt_context_reader,
             &self.deps.knowledge,
+            &self.deps.session_skill_operations,
             &self.deps.options,
             &self.deps.workspace_root,
             &self.deps.session_tool_budget_limit,
@@ -116,6 +121,37 @@ impl ReadinessService {
         ));
 
         let tool_diagnostics = self.deps.tool_reader.inspect_tool_diagnostics().await?;
+        let recommend_tool = tool_diagnostics
+            .tools
+            .iter()
+            .find(|tool| tool.name == "skill.recommend");
+        let preview_tool = tool_diagnostics
+            .tools
+            .iter()
+            .find(|tool| tool.name == "skill.preview");
+        let store_inspection = self
+            .deps
+            .session_skill_operations
+            .inspect_session_skill_store(time::OffsetDateTime::now_utc())
+            .await;
+        let store_error = store_inspection.is_err();
+        checks.push(build_session_skill_readiness_check(
+            SessionSkillReadinessInput {
+                proposal_store_configured: self.deps.session_skill_stores_configured,
+                state_store_configured: self.deps.session_skill_stores_configured,
+                operations_store_configured: self.deps.session_skill_stores_configured,
+                store_counts: store_inspection.ok(),
+                store_error,
+                discovery_tools_enabled: self.deps.options.skill_discovery_tools_enabled,
+                recommend_tool_registered: recommend_tool.is_some(),
+                preview_tool_registered: preview_tool.is_some(),
+                recommend_tool_visible: recommend_tool.is_some_and(|tool| tool.model_visible),
+                preview_tool_visible: preview_tool.is_some_and(|tool| tool.model_visible),
+                proposal_creation_enabled: true,
+                prompt_inheritance_enabled: true,
+                cleanup_enabled: self.deps.options.session_skill_maintenance_policy.enabled,
+            },
+        ));
         checks.extend(
             self.deps
                 .tool_reader

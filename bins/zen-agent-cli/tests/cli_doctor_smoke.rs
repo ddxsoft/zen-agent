@@ -10,7 +10,8 @@ use zen_agent_cli::doctor::{DoctorBackend, DoctorOptions};
 use zen_agent_client::{
     ClientError, KnowledgeBackendSnapshot, KnowledgeCapabilitiesSnapshot, KnowledgeCheckSnapshot,
     KnowledgeListSnapshot, KnowledgeValidationSnapshot, McpServerCheckEvidenceSnapshot,
-    McpServerOperatorSnapshot, ProviderStatusSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot,
+    McpServerOperatorSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot, ReadinessSnapshot,
+    ReadinessSummarySnapshot,
 };
 use zen_agent_core::LocalProfileLayout;
 
@@ -668,4 +669,41 @@ fn doctor_production_source_is_read_only() {
     ] {
         assert!(source.contains(required), "doctor must reuse {required}");
     }
+}
+
+#[tokio::test]
+async fn doctor_projects_session_skill_readiness_without_storage_details() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path().join("profile");
+    std::fs::create_dir_all(&profile)?;
+    let action = "Check session skill storage health and retry readiness.";
+    let snapshot = ReadinessSnapshot {
+        checks: vec![ReadinessCheckSnapshot {
+            check_id: "session_skills".to_owned(),
+            category: "diagnostics".to_owned(),
+            state: "blocked".to_owned(),
+            reason_code: "skill.readiness.store_unavailable".to_owned(),
+            message: "session skill persistence could not be inspected".to_owned(),
+            evidence_json: r#"{"internal":"SqliteRuntimeStateStore","raw":"secret"}"#.to_owned(),
+            next_action: Some(action.to_owned()),
+        }],
+        overall_state: "blocked".to_owned(),
+        summary: ReadinessSummarySnapshot {
+            ready_count: 0,
+            warning_count: 0,
+            blocked_count: 1,
+        },
+        next_actions: vec![action.to_owned()],
+        ..ready_snapshot()
+    };
+    let backend = scripted_backend(Ok(()), snapshot, Vec::new());
+    let report = run_scripted(profile, false, &backend).await;
+
+    for rendered in [render_doctor_human(&report), render_doctor_json(&report)?] {
+        assert!(rendered.contains(action));
+        assert!(!rendered.contains("SqliteRuntimeStateStore"));
+        assert!(!rendered.contains("secret"));
+        assert!(!rendered.contains("evidence_json"));
+    }
+    Ok(())
 }
