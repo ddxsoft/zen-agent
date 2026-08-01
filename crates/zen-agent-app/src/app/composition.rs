@@ -703,6 +703,8 @@ impl RuntimeServices {
             remote_registry_review: options.remote_registry_review_store.clone(),
             executable_source_lifecycle: options.executable_source_lifecycle_store.clone(),
             skill_effectiveness: skill_effectiveness.clone(),
+            sessions: session.clone(),
+            session_skill_state: session_skill_state.clone(),
         }));
         let learning = Arc::new(LearningService::new(LearningServiceDeps {
             experiences: handles.experiences.clone(),
@@ -2843,6 +2845,74 @@ impl RuntimeArchitecture {
         request: RecommendSkillsRequest,
     ) -> anyhow::Result<SkillRecommendationSnapshot> {
         self.services.extensions.recommend_skills(request).await
+    }
+
+    pub(crate) async fn preview_skill_for_session(
+        &self,
+        request: crate::PreviewSkillForSessionRequest,
+    ) -> Result<crate::SkillPreviewSnapshot, crate::SkillPreviewServiceError> {
+        let execution = self
+            .services
+            .extensions
+            .preview_skill_for_session(request)
+            .await?;
+        let events = self
+            .services
+            .session
+            .list(&execution.session_id)
+            .await
+            .map_err(|_| {
+                crate::SkillPreviewServiceError::new(
+                    crate::SkillPreviewServiceErrorKind::Unavailable,
+                    "skill.preview.evidence_read_unavailable",
+                )
+            })?;
+        let mut next_sequence_no = events
+            .iter()
+            .map(|event| event.sequence_no)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        for record in &execution.evidence {
+            self.services
+                .session
+                .append(
+                    &execution.session_id,
+                    &mut next_sequence_no,
+                    record.event_kind.clone(),
+                    record.payload_json.clone(),
+                )
+                .await
+                .map_err(|_| {
+                    crate::SkillPreviewServiceError::new(
+                        crate::SkillPreviewServiceErrorKind::Unavailable,
+                        "skill.preview.evidence_append_unavailable",
+                    )
+                })?;
+        }
+        Ok(execution.snapshot)
+    }
+
+    pub(crate) async fn recommend_skills_for_session_for_test(
+        &self,
+        request: crate::SessionSkillRecommendationRequest,
+    ) -> anyhow::Result<crate::SkillRecommendationSnapshot> {
+        Ok(self
+            .services
+            .extensions
+            .recommend_skills_for_session(request)
+            .await?
+            .snapshot)
+    }
+
+    pub(crate) async fn session_skill_state_for_test(
+        &self,
+        session_id: SessionId,
+    ) -> anyhow::Result<Option<zen_agent_domain::SessionSkillState>> {
+        self.handles
+            .session_skill_states
+            .get_session_skill_state(&session_id)
+            .await
     }
 
     pub(crate) async fn list_skill_packages(

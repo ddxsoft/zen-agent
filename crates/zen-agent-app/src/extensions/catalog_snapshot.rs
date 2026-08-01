@@ -41,6 +41,30 @@ impl SkillCatalogScopeSnapshot {
             readiness_revision: opaque_revision(&self.runtime_readiness_fingerprint),
         }
     }
+
+    pub fn opaque_fingerprint(&self) -> String {
+        let mut hasher = Sha256::new();
+        hash_scope_part(&mut hasher, self.workspace_id.as_bytes());
+        let mut roots = self.source_roots.clone();
+        roots.sort_by(|left, right| {
+            source_precedence(&left.source_kind)
+                .cmp(&source_precedence(&right.source_kind))
+                .then_with(|| left.root_label.cmp(&right.root_label))
+                .then_with(|| left.root_fingerprint.cmp(&right.root_fingerprint))
+        });
+        for root in roots {
+            hash_scope_part(&mut hasher, format!("{:?}", root.source_kind).as_bytes());
+            hash_scope_part(&mut hasher, root.root_label.as_bytes());
+            hash_scope_part(&mut hasher, root.root_fingerprint.as_bytes());
+        }
+        hash_scope_part(&mut hasher, self.runtime_readiness_fingerprint.as_bytes());
+        format!("sha256:{:x}", hasher.finalize())
+    }
+}
+
+fn hash_scope_part(hasher: &mut Sha256, value: &[u8]) {
+    hasher.update((value.len() as u64).to_be_bytes());
+    hasher.update(value);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

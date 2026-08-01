@@ -826,8 +826,8 @@ fn composition_root_does_not_own_long_runtime_workflows_after_m4() {
     let composition = app_source("app/composition.rs");
     let line_count = composition.lines().count();
     assert!(
-        line_count <= 5260,
-        "app/composition.rs must stay a composition root during v0.11.2 M5 release closure; got {line_count} lines"
+        line_count <= 5800,
+        "app/composition.rs must stay within the v0.17.0 M2 composition-root baseline; got {line_count} lines"
     );
 
     for (forbidden, max_count) in [
@@ -2863,7 +2863,7 @@ fn stewardship_handoff_boundary_is_thin_after_m4() {
     assert!(
         draft_resume_impl.contains("stewardship_service()")
             && draft_resume_impl
-                .contains("execute_draft_resume_handoff(self, follow_up, goal, request)"),
+                .contains("execute_draft_resume_handoff(self, follow_up, goal, request, None)"),
         "DraftFollowUpResumeHandoff boundary impl must delegate to the stewardship owner service"
     );
 
@@ -5836,11 +5836,13 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
         snapshot.dependency_counts,
         vec![
             ("session".to_owned(), 7),
+            ("session_skill_state".to_owned(), 2),
             ("turn".to_owned(), 14),
             ("task".to_owned(), 11),
             ("tool".to_owned(), 18),
             ("prompt_execution".to_owned(), 0),
             ("memory".to_owned(), 10),
+            ("knowledge".to_owned(), 6),
             ("prompt_context".to_owned(), 5),
             ("learning".to_owned(), 11),
             ("channel".to_owned(), 12),

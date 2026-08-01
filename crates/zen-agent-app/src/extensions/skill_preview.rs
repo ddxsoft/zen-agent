@@ -5,8 +5,8 @@ use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    LocalExecutableSourceSnapshot, SessionId, SessionSkillIdentityValue, SessionSkillName,
-    SessionSkillReasonCode, SessionSkillSourceKind, SkillAttachmentBudgetPosture,
+    LocalExecutableSourceSnapshot, RuntimeEventKind, SessionId, SessionSkillIdentityValue,
+    SessionSkillName, SessionSkillReasonCode, SessionSkillSourceKind, SkillAttachmentBudgetPosture,
     SkillAttachmentBudgetProjection, SkillAttachmentContentIdentity, SkillAttachmentProposalId,
     SkillAttachmentProposalStatus, SkillAuthoringBudgetPosture, SkillLinkedFileKind,
     SkillLinkedFileScanState, SkillPackageDescriptor, SkillPackageScanVerdict,
@@ -28,6 +28,69 @@ pub const MAX_SKILL_PREVIEW_TEXT_BYTES: usize = 1024;
 pub const MAX_SKILL_PREVIEW_RELATIVE_PATH_BYTES: usize = 512;
 pub const MAX_SKILL_PREVIEW_TAGS: usize = 32;
 pub const MAX_SKILL_PREVIEW_TAG_BYTES: usize = 128;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSkillRecommendationRequest {
+    pub session_id: SessionId,
+    pub query_text: String,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillDiscoveryEvidenceRecord {
+    pub event_kind: RuntimeEventKind,
+    pub payload_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillRecommendationExecution {
+    pub snapshot: super::skill_recommendation::SkillRecommendationSnapshot,
+    pub evidence: Vec<SkillDiscoveryEvidenceRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPreviewExecution {
+    pub session_id: SessionId,
+    pub snapshot: SkillPreviewSnapshot,
+    pub evidence: Vec<SkillDiscoveryEvidenceRecord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillPreviewServiceErrorKind {
+    InvalidArgument,
+    NotFound,
+    ScopeMismatch,
+    Unavailable,
+    Internal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPreviewServiceError {
+    kind: SkillPreviewServiceErrorKind,
+    reason_code: &'static str,
+}
+
+impl SkillPreviewServiceError {
+    pub(crate) fn new(kind: SkillPreviewServiceErrorKind, reason_code: &'static str) -> Self {
+        Self { kind, reason_code }
+    }
+
+    pub fn kind(&self) -> SkillPreviewServiceErrorKind {
+        self.kind
+    }
+
+    pub fn reason_code(&self) -> &'static str {
+        self.reason_code
+    }
+}
+
+impl fmt::Display for SkillPreviewServiceError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.reason_code)
+    }
+}
+
+impl std::error::Error for SkillPreviewServiceError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkillPreviewBuildError {
@@ -459,6 +522,19 @@ impl SkillPreviewSnapshot {
             self.reason_codes
                 .sort_by(|left, right| left.as_str().cmp(right.as_str()));
         }
+    }
+
+    pub(crate) fn set_no_confirmation(&mut self) {
+        self.proposal = None;
+        self.next_action = SkillPreviewNextAction::None;
+    }
+
+    pub(crate) fn degrade(&mut self, reason: SessionSkillReasonCode) {
+        self.posture = SkillPreviewPosture::Degraded;
+        self.proposal = None;
+        self.next_action = SkillPreviewNextAction::Retry;
+        self.add_reason(reason);
+        self.add_reason(SessionSkillReasonCode::PreviewDegraded);
     }
 }
 

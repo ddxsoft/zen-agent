@@ -178,6 +178,7 @@ bounded_string_code!(SkillAttachmentBudgetPosture {
 });
 
 bounded_string_code!(SessionSkillReasonCode {
+    DiscoveryViewed => "skill.discovery.viewed",
     DiscoveryNoReliableMatch => "skill.discovery.no_reliable_match",
     PreviewReady => "skill.preview.ready",
     PreviewBlocked => "skill.preview.blocked",

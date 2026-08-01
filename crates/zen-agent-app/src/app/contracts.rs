@@ -116,6 +116,19 @@ pub(crate) trait MemoryRecallToolRuntime: Send + Sync {
 }
 
 #[async_trait]
+pub(crate) trait SkillDiscoveryToolRuntime: Send + Sync {
+    async fn recommend_skills_for_session(
+        &self,
+        input: crate::SessionSkillRecommendationRequest,
+    ) -> anyhow::Result<crate::SkillRecommendationExecution>;
+
+    async fn preview_skill_for_session(
+        &self,
+        input: crate::PreviewSkillForSessionRequest,
+    ) -> Result<crate::SkillPreviewExecution, crate::SkillPreviewServiceError>;
+}
+
+#[async_trait]
 pub(crate) trait LearningTaskReader: Send + Sync {
     async fn get_learning_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>>;
 }

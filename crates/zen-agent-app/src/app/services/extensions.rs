@@ -27,9 +27,11 @@ use zen_agent_domain::{
     McpRegistryDraftInput, McpServerCheckEvidence, McpServerEnabledOverride, McpServerId,
     McpServerOperatorSnapshot, RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence,
     RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot,
-    RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal, RuntimeResolutionEvidence,
-    RuntimeResolutionState, SkillAuthoringDiagnostics, SkillPackageRuntimeState,
-    SkillPackageStateRecord, SkillRecommendationPosture, SourceTransport, ToolSpec, WorkspaceId,
+    RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal, RuntimeEventKind,
+    RuntimeResolutionEvidence, RuntimeResolutionState, SessionSkillIdentityValue,
+    SessionSkillReasonCode, SkillAuthoringDiagnostics, SkillDiscoveryEventPayload,
+    SkillPackageRuntimeState, SkillPackageStateRecord, SkillProposalEventPayload,
+    SkillRecommendationPosture, SourceTransport, ToolSpec, WorkspaceId,
 };
 use zen_agent_ports::{
     ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExtensionCatalogPort,
@@ -48,7 +50,8 @@ use zen_agent_ports::{
 
 use crate::{
     app::contracts::{
-        McpCatalogRegistryReader, ReadinessExtensionReader, ToolDiagnosticsEvidenceReader,
+        McpCatalogRegistryReader, ReadinessExtensionReader, SessionRuntimeReader,
+        SkillDiscoveryToolRuntime, ToolDiagnosticsEvidenceReader,
     },
     build_bootstrap_workspace,
     extensions::{
@@ -69,6 +72,13 @@ use crate::{
         },
         skill_daily_plan_service::{
             focused_plan_from_catalog, recommended_plan_from_snapshot, SkillDailyPlanError,
+        },
+        skill_preview::{
+            build_skill_preview_snapshot, project_skill_preview_budget,
+            PreviewSkillForSessionRequest, SessionSkillRecommendationRequest,
+            SkillDiscoveryEvidenceRecord, SkillPreviewBuildInput, SkillPreviewExecution,
+            SkillPreviewPosture, SkillPreviewProposalSummary, SkillPreviewServiceError,
+            SkillPreviewServiceErrorKind, SkillRecommendationExecution,
         },
         skill_recommendation::{
             evaluate_skill_recommendations, validate_recommend_skills_request,
@@ -149,10 +159,15 @@ use crate::{
             SkillPackageReadinessCheckInput, SkillReadinessInput, SkillReadinessSkip,
         },
     },
+    session::session_skill_state::{
+        CreateSkillAttachmentProposalInput, CreateSkillAttachmentProposalOutcome,
+        SessionSkillStateService,
+    },
     session::workflow::skill_attachment::{
         build_skill_runtime_environment, build_skill_runtime_environment_from_tools,
-        evaluate_skill_package_attachment, resolve_skill_attachments_with_environment,
-        SkillAttachmentDecision, SkillAttachmentPolicy, SkillAttachmentResolution,
+        derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
+        resolve_skill_attachments_with_environment, SkillAttachmentDecision, SkillAttachmentPolicy,
+        SkillAttachmentResolution, SkillRuntimeEnvironment,
     },
     session::workflow::skill_context::{load_skill_index_entries, SkillIndexEntry},
     shared::time::format_rfc3339,
@@ -258,6 +273,8 @@ pub(crate) struct ExtensionServiceDeps {
     pub remote_registry_review: Option<Arc<dyn RemoteRegistryReviewStorePort>>,
     pub executable_source_lifecycle: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
     pub skill_effectiveness: Arc<crate::SkillEffectivenessLearningService>,
+    pub sessions: Arc<dyn SessionRuntimeReader>,
+    pub session_skill_state: Arc<SessionSkillStateService>,
 }
 
 #[derive(Clone)]
@@ -297,8 +314,10 @@ impl ExtensionService {
             &self.deps.skill_registry,
             &self.deps.tools,
             &self.deps.workspace_root,
+            &self.deps.sessions,
+            &self.deps.session_skill_state,
         );
-        5 + optional_count
+        7 + optional_count
     }
 
     pub(crate) async fn load_skill_index_entries(&self) -> Vec<SkillIndexEntry> {
@@ -738,6 +757,283 @@ impl ExtensionService {
                 .await;
         }
         Ok(snapshot)
+    }
+
+    pub(crate) async fn recommend_skills_for_session(
+        &self,
+        input: SessionSkillRecommendationRequest,
+    ) -> Result<SkillRecommendationExecution> {
+        let session = self
+            .deps
+            .sessions
+            .get_session(&input.session_id)
+            .await?
+            .ok_or_else(|| anyhow!("skill.preview.session_not_found"))?;
+        let state = self
+            .deps
+            .session_skill_state
+            .get_state(&input.session_id, OffsetDateTime::now_utc())
+            .await
+            .map_err(anyhow::Error::new)?;
+        let snapshot = self
+            .recommend_skills(RecommendSkillsRequest {
+                prompt_preview: input.query_text,
+                session_id: Some(input.session_id.0.to_string()),
+                active_skill_names: state
+                    .active_attachments
+                    .iter()
+                    .map(|attachment| {
+                        attachment
+                            .skill_identity
+                            .stable_skill_name
+                            .as_str()
+                            .to_owned()
+                    })
+                    .collect(),
+                limit: input.limit,
+            })
+            .await?;
+        ensure!(
+            snapshot.catalog_scope().workspace_id() == session.workspace_id,
+            "skill.preview.scope_mismatch"
+        );
+        let reason = if snapshot.returned_count() == 0 {
+            SessionSkillReasonCode::DiscoveryNoReliableMatch
+        } else {
+            SessionSkillReasonCode::DiscoveryViewed
+        };
+        let payload = SkillDiscoveryEventPayload::new(
+            input.session_id,
+            None,
+            vec![reason],
+            snapshot.matched_count(),
+            snapshot.returned_count(),
+            OffsetDateTime::now_utc(),
+        )?;
+        Ok(SkillRecommendationExecution {
+            snapshot,
+            evidence: vec![SkillDiscoveryEvidenceRecord {
+                event_kind: RuntimeEventKind::SkillRecommendationViewed,
+                payload_json: serde_json::to_string(&payload)?,
+            }],
+        })
+    }
+
+    pub(crate) async fn preview_skill_for_session(
+        &self,
+        request: PreviewSkillForSessionRequest,
+    ) -> Result<SkillPreviewExecution, SkillPreviewServiceError> {
+        let request = request.validate().map_err(|_| {
+            SkillPreviewServiceError::new(
+                SkillPreviewServiceErrorKind::InvalidArgument,
+                "skill.preview.invalid_request",
+            )
+        })?;
+        let now = OffsetDateTime::now_utc();
+        let session = self
+            .deps
+            .sessions
+            .get_session(request.session_id())
+            .await
+            .map_err(|_| preview_unavailable("skill.preview.session_unavailable"))?
+            .ok_or_else(|| {
+                SkillPreviewServiceError::new(
+                    SkillPreviewServiceErrorKind::NotFound,
+                    "skill.preview.session_not_found",
+                )
+            })?;
+        let catalog = self
+            .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+            .await
+            .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?;
+        if catalog.scope().to_metadata().workspace_id() != session.workspace_id {
+            return Err(SkillPreviewServiceError::new(
+                SkillPreviewServiceErrorKind::ScopeMismatch,
+                "skill.preview.scope_mismatch",
+            ));
+        }
+        let catalog_entry = catalog
+            .entries()
+            .iter()
+            .find(|entry| entry.identity().stable_name() == request.skill_name().as_str())
+            .cloned()
+            .ok_or_else(|| {
+                SkillPreviewServiceError::new(
+                    SkillPreviewServiceErrorKind::NotFound,
+                    "skill.preview.skill_not_found",
+                )
+            })?;
+        let package = self
+            .deps
+            .catalog
+            .get_skill_package(request.skill_name().as_str())
+            .await
+            .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?
+            .ok_or_else(|| {
+                SkillPreviewServiceError::new(
+                    SkillPreviewServiceErrorKind::NotFound,
+                    "skill.preview.skill_not_found",
+                )
+            })?;
+        let workspace_id = WorkspaceId(session.workspace_id.clone());
+        let disabled = self
+            .deps
+            .package_state
+            .get_skill_package_state(&workspace_id, request.skill_name().as_str())
+            .await
+            .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?
+            .is_some_and(|state| state.runtime_state == SkillPackageRuntimeState::Disabled);
+        let tools = self
+            .deps
+            .tools
+            .list_tools(ToolSpecQuery::all())
+            .await
+            .map_err(|_| preview_unavailable("skill.preview.readiness_unavailable"))?;
+        let (available_tools, available_toolsets) =
+            derive_available_tool_names_and_toolsets(&tools);
+        let environment = SkillRuntimeEnvironment {
+            platform: std::env::consts::OS.to_owned(),
+            available_tools,
+            available_toolsets,
+            configured_environment_variables: package
+                .readiness
+                .required_environment_variables
+                .iter()
+                .filter(|name| std::env::var_os(name).is_some())
+                .cloned()
+                .collect(),
+            configured_config_keys: Vec::new(),
+        };
+        let attachment_decision = evaluate_skill_package_attachment(
+            package.clone(),
+            &environment,
+            &SkillAttachmentPolicy {
+                disabled_skill_names: if disabled {
+                    vec![request.skill_name().as_str().to_owned()]
+                } else {
+                    Vec::new()
+                },
+            },
+        );
+        let budget_projection = project_skill_preview_budget(&package);
+        let executable_source = self
+            .deps
+            .catalog
+            .list_local_executable_sources()
+            .await
+            .map_err(|_| preview_unavailable("skill.preview.executable_metadata_unavailable"))?
+            .into_iter()
+            .find(|source| {
+                source.source_kind == zen_agent_domain::ExecutableSourceKind::SkillPackageLocal
+                    && source.source_id == request.skill_name().as_str()
+            });
+        let mut snapshot = build_skill_preview_snapshot(SkillPreviewBuildInput {
+            request,
+            catalog_scope_fingerprint: catalog.scope().opaque_fingerprint(),
+            catalog_generated_at: catalog.generated_at(),
+            catalog_entry,
+            package,
+            lifecycle_version_id: None,
+            attachment_decision,
+            budget_projection,
+            executable_source,
+            match_reason_codes: Vec::new(),
+        })
+        .map_err(|_| {
+            SkillPreviewServiceError::new(
+                SkillPreviewServiceErrorKind::Internal,
+                "skill.preview.unsafe_projection",
+            )
+        })?;
+
+        let mut proposal_for_evidence = None;
+        if matches!(
+            snapshot.posture(),
+            SkillPreviewPosture::Ready | SkillPreviewPosture::Warn
+        ) {
+            let mut reason_codes = vec![
+                SessionSkillReasonCode::PreviewContentWithheld,
+                SessionSkillReasonCode::PreviewReady,
+                SessionSkillReasonCode::ProposalPending,
+            ];
+            reason_codes.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+            match self
+                .deps
+                .session_skill_state
+                .create_or_reuse_proposal(CreateSkillAttachmentProposalInput {
+                    session_id: session.session_id.clone(),
+                    skill_identity: snapshot
+                        .content_identity()
+                        .proposal_identity()
+                        .map_err(|_| preview_internal())?,
+                    attachment_decision_digest: SessionSkillIdentityValue::new(
+                        snapshot
+                            .content_identity()
+                            .attachment_decision_digest()
+                            .to_owned(),
+                    )
+                    .map_err(|_| preview_internal())?,
+                    budget_projection: snapshot.budget().clone(),
+                    reason_codes,
+                    now,
+                })
+                .await
+            {
+                Ok(CreateSkillAttachmentProposalOutcome::Created(proposal))
+                | Ok(CreateSkillAttachmentProposalOutcome::Reused(proposal)) => {
+                    snapshot.attach_proposal(SkillPreviewProposalSummary::new(
+                        proposal.proposal_id.clone(),
+                        proposal.status.clone(),
+                        proposal.created_at,
+                        proposal.expires_at,
+                    ));
+                    snapshot.add_reason(SessionSkillReasonCode::ProposalPending);
+                    proposal_for_evidence = Some(proposal);
+                }
+                Ok(CreateSkillAttachmentProposalOutcome::PendingLimitReached { .. }) => {
+                    snapshot.add_reason(SessionSkillReasonCode::ProposalPendingLimitReached);
+                    snapshot.set_no_confirmation();
+                }
+                Err(_) => {
+                    snapshot.degrade(SessionSkillReasonCode::ProposalStoreUnavailable);
+                }
+            }
+        }
+
+        let preview_payload = SkillDiscoveryEventPayload::new(
+            session.session_id.clone(),
+            Some(
+                snapshot
+                    .content_identity()
+                    .proposal_identity()
+                    .map_err(|_| preview_internal())?
+                    .stable_skill_name,
+            ),
+            snapshot.reason_codes().to_vec(),
+            1,
+            1,
+            now,
+        )
+        .map_err(|_| preview_internal())?;
+        let mut evidence = vec![SkillDiscoveryEvidenceRecord {
+            event_kind: RuntimeEventKind::SkillPreviewed,
+            payload_json: serde_json::to_string(&preview_payload)
+                .map_err(|_| preview_internal())?,
+        }];
+        if let Some(proposal) = proposal_for_evidence {
+            evidence.push(SkillDiscoveryEvidenceRecord {
+                event_kind: RuntimeEventKind::SkillAttachmentProposed,
+                payload_json: serde_json::to_string(&SkillProposalEventPayload::from_proposal(
+                    &proposal,
+                ))
+                .map_err(|_| preview_internal())?,
+            });
+        }
+        Ok(SkillPreviewExecution {
+            session_id: session.session_id,
+            snapshot,
+            evidence,
+        })
     }
 
     pub(crate) async fn explain_skill_catalog(
@@ -3039,6 +3335,34 @@ async fn runtime_readiness_revision(tools: &dyn ToolRegistryPort) -> Result<Stri
 }
 fn operator_workspace_id() -> WorkspaceId {
     build_bootstrap_workspace()
+}
+
+fn preview_unavailable(reason_code: &'static str) -> SkillPreviewServiceError {
+    SkillPreviewServiceError::new(SkillPreviewServiceErrorKind::Unavailable, reason_code)
+}
+
+fn preview_internal() -> SkillPreviewServiceError {
+    SkillPreviewServiceError::new(
+        SkillPreviewServiceErrorKind::Internal,
+        "skill.preview.internal",
+    )
+}
+
+#[async_trait]
+impl SkillDiscoveryToolRuntime for ExtensionService {
+    async fn recommend_skills_for_session(
+        &self,
+        input: SessionSkillRecommendationRequest,
+    ) -> Result<SkillRecommendationExecution> {
+        ExtensionService::recommend_skills_for_session(self, input).await
+    }
+
+    async fn preview_skill_for_session(
+        &self,
+        input: PreviewSkillForSessionRequest,
+    ) -> Result<SkillPreviewExecution, SkillPreviewServiceError> {
+        ExtensionService::preview_skill_for_session(self, input).await
+    }
 }
 
 fn config_digest_without_prefix(config: &McpOperatorConfigInput) -> String {

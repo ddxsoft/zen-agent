@@ -189,12 +189,14 @@ pub use zen_agent_domain::SkillAuthoringPosture;
 
 pub use extensions::skill_preview::{
     build_skill_preview_snapshot, project_skill_preview_budget, project_skill_preview_tool_json,
-    PreviewSkillForSessionRequest, SkillPreviewBuildError, SkillPreviewBuildInput,
-    SkillPreviewContentIdentity, SkillPreviewDiagnostics, SkillPreviewExecutableSummary,
+    PreviewSkillForSessionRequest, SessionSkillRecommendationRequest, SkillDiscoveryEvidenceRecord,
+    SkillPreviewBuildError, SkillPreviewBuildInput, SkillPreviewContentIdentity,
+    SkillPreviewDiagnostics, SkillPreviewExecutableSummary, SkillPreviewExecution,
     SkillPreviewLinkedFile, SkillPreviewMetadata, SkillPreviewNextAction,
     SkillPreviewOmittedCounts, SkillPreviewPosture, SkillPreviewProposalSummary,
-    SkillPreviewSnapshot, ValidatedPreviewSkillForSessionRequest, MAX_SKILL_PREVIEW_DIAGNOSTICS,
-    MAX_SKILL_PREVIEW_INTENT_BYTES, MAX_SKILL_PREVIEW_LINKED_FILES,
+    SkillPreviewServiceError, SkillPreviewServiceErrorKind, SkillPreviewSnapshot,
+    SkillRecommendationExecution, ValidatedPreviewSkillForSessionRequest,
+    MAX_SKILL_PREVIEW_DIAGNOSTICS, MAX_SKILL_PREVIEW_INTENT_BYTES, MAX_SKILL_PREVIEW_LINKED_FILES,
     MAX_SKILL_PREVIEW_RELATIVE_PATH_BYTES, MAX_SKILL_PREVIEW_REQUIREMENTS, MAX_SKILL_PREVIEW_TAGS,
     MAX_SKILL_PREVIEW_TAG_BYTES, MAX_SKILL_PREVIEW_TEXT_BYTES, MAX_SKILL_PREVIEW_TOOL_RESULT_BYTES,
 };

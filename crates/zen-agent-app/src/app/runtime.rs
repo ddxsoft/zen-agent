@@ -233,6 +233,38 @@ impl ZenAgentApp {
         self.architecture().snapshot()
     }
 
+    pub async fn preview_skill_for_session_for_test(
+        &self,
+        request: crate::PreviewSkillForSessionRequest,
+    ) -> Result<crate::SkillPreviewSnapshot, crate::SkillPreviewServiceError> {
+        self.architecture().preview_skill_for_session(request).await
+    }
+
+    pub async fn recommend_skills_for_session_for_test(
+        &self,
+        session_id: String,
+        query_text: String,
+        limit: u32,
+    ) -> anyhow::Result<crate::SkillRecommendationSnapshot> {
+        self.architecture()
+            .recommend_skills_for_session_for_test(crate::SessionSkillRecommendationRequest {
+                session_id: zen_agent_domain::SessionId(uuid::Uuid::parse_str(&session_id)?),
+                query_text,
+                limit,
+            })
+            .await
+    }
+
+    pub async fn session_skill_state_for_test(
+        &self,
+        session_id: String,
+    ) -> anyhow::Result<Option<zen_agent_domain::SessionSkillState>> {
+        let session_id = zen_agent_domain::SessionId(uuid::Uuid::parse_str(&session_id)?);
+        self.architecture()
+            .session_skill_state_for_test(session_id)
+            .await
+    }
+
     pub fn with_llm_compaction_policy_for_test(mut self, policy: LlmCompactionPolicy) -> Self {
         self.architecture_mut()
             .update_options(|options| options.llm_compaction_policy = policy);
