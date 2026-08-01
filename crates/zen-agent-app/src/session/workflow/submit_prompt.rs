@@ -703,7 +703,16 @@ fn assemble_replay_messages_with_trace_and_sections(
             | RuntimeEventKind::DraftFollowUpResumeApprovalEscalated
             | RuntimeEventKind::PromptGuardVerdictRecorded
             | RuntimeEventKind::SkillContextAttached
-            | RuntimeEventKind::SkillContextSkipped => {}
+            | RuntimeEventKind::SkillContextSkipped
+            | RuntimeEventKind::SkillRecommendationViewed
+            | RuntimeEventKind::SkillPreviewed
+            | RuntimeEventKind::SkillAttachmentProposed
+            | RuntimeEventKind::SkillAttachmentConfirmed
+            | RuntimeEventKind::SkillAttachmentRejected
+            | RuntimeEventKind::SkillAttachmentProposalExpired
+            | RuntimeEventKind::SkillAttachmentProposalStale
+            | RuntimeEventKind::SessionSkillAttached
+            | RuntimeEventKind::SessionSkillDetached => {}
             RuntimeEventKind::ToolCallCompleted | RuntimeEventKind::ToolCallFailed => {
                 let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
                 messages.push(ModelMessage::tool(

@@ -1,8 +1,12 @@
+use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::session::SessionId;
+use crate::{
+    SessionId, SessionSkillAttachment, SessionSkillName, SessionSkillReasonCode, SessionSkillState,
+    SkillAttachmentProposal, MAX_SESSION_SKILL_REASON_CODES,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RuntimeEventId(pub Uuid);
@@ -37,6 +41,15 @@ pub enum RuntimeEventKind {
     GatewayIngressReceived,
     SkillContextAttached,
     SkillContextSkipped,
+    SkillRecommendationViewed,
+    SkillPreviewed,
+    SkillAttachmentProposed,
+    SkillAttachmentConfirmed,
+    SkillAttachmentRejected,
+    SkillAttachmentProposalExpired,
+    SkillAttachmentProposalStale,
+    SessionSkillAttached,
+    SessionSkillDetached,
     PolicyDecisionRecorded,
     SandboxProfileSelected,
     ToolCallRequested,
@@ -86,6 +99,15 @@ impl RuntimeEventKind {
             Self::GatewayIngressReceived => "GatewayIngressReceived",
             Self::SkillContextAttached => "SkillContextAttached",
             Self::SkillContextSkipped => "SkillContextSkipped",
+            Self::SkillRecommendationViewed => "SkillRecommendationViewed",
+            Self::SkillPreviewed => "SkillPreviewed",
+            Self::SkillAttachmentProposed => "SkillAttachmentProposed",
+            Self::SkillAttachmentConfirmed => "SkillAttachmentConfirmed",
+            Self::SkillAttachmentRejected => "SkillAttachmentRejected",
+            Self::SkillAttachmentProposalExpired => "SkillAttachmentProposalExpired",
+            Self::SkillAttachmentProposalStale => "SkillAttachmentProposalStale",
+            Self::SessionSkillAttached => "SessionSkillAttached",
+            Self::SessionSkillDetached => "SessionSkillDetached",
             Self::PolicyDecisionRecorded => "PolicyDecisionRecorded",
             Self::SandboxProfileSelected => "SandboxProfileSelected",
             Self::ToolCallRequested => "ToolCallRequested",
@@ -514,6 +536,126 @@ pub struct SkillContextSkippedPayload {
     pub source: Option<String>,
     pub reason_code: String,
     pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillDiscoveryEventPayload {
+    pub session_id: String,
+    pub stable_skill_name: Option<String>,
+    pub reason_codes: Vec<String>,
+    pub candidate_count: u32,
+    pub returned_count: u32,
+    pub occurred_at_unix_secs: i64,
+}
+
+impl SkillDiscoveryEventPayload {
+    pub fn new(
+        session_id: SessionId,
+        stable_skill_name: Option<SessionSkillName>,
+        reason_codes: Vec<SessionSkillReasonCode>,
+        candidate_count: u32,
+        returned_count: u32,
+        occurred_at: OffsetDateTime,
+    ) -> Result<Self> {
+        if reason_codes.is_empty() || reason_codes.len() > MAX_SESSION_SKILL_REASON_CODES {
+            return Err(anyhow!("skill discovery reason codes are out of bounds"));
+        }
+        if reason_codes.iter().any(|reason| !reason.is_known()) {
+            return Err(anyhow!("skill discovery reason codes must be known"));
+        }
+        if returned_count > candidate_count {
+            return Err(anyhow!("returned skill count exceeds candidate count"));
+        }
+        Ok(Self {
+            session_id: session_id.0.to_string(),
+            stable_skill_name: stable_skill_name.map(|name| name.as_str().to_owned()),
+            reason_codes: reason_codes
+                .into_iter()
+                .map(|reason| reason.as_str().to_owned())
+                .collect(),
+            candidate_count,
+            returned_count,
+            occurred_at_unix_secs: occurred_at.unix_timestamp(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillProposalEventPayload {
+    pub proposal_id: String,
+    pub session_id: String,
+    pub stable_skill_name: String,
+    pub content_identity_digest: String,
+    pub status: String,
+    pub reason_codes: Vec<String>,
+    pub created_at_unix_secs: i64,
+    pub expires_at_unix_secs: i64,
+    pub resolved_at_unix_secs: Option<i64>,
+}
+
+impl SkillProposalEventPayload {
+    pub fn from_proposal(proposal: &SkillAttachmentProposal) -> Self {
+        Self {
+            proposal_id: proposal.proposal_id.0.to_string(),
+            session_id: proposal.session_id.0.to_string(),
+            stable_skill_name: proposal
+                .skill_identity
+                .stable_skill_name
+                .as_str()
+                .to_owned(),
+            content_identity_digest: proposal.skill_identity.binding_digest(),
+            status: proposal.status.as_str().to_owned(),
+            reason_codes: proposal
+                .reason_codes
+                .iter()
+                .map(|reason| reason.as_str().to_owned())
+                .collect(),
+            created_at_unix_secs: proposal.created_at.unix_timestamp(),
+            expires_at_unix_secs: proposal.expires_at.unix_timestamp(),
+            resolved_at_unix_secs: proposal.resolved_at.map(|value| value.unix_timestamp()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSkillMutationEventPayload {
+    pub session_id: String,
+    pub proposal_id: Option<String>,
+    pub stable_skill_name: String,
+    pub content_identity_digest: String,
+    pub revision: u64,
+    pub active_count: u32,
+    pub source: String,
+    pub reason_code: String,
+    pub occurred_at_unix_secs: i64,
+}
+
+impl SessionSkillMutationEventPayload {
+    pub fn from_state(
+        state: &SessionSkillState,
+        attachment: &SessionSkillAttachment,
+        reason_code: SessionSkillReasonCode,
+        occurred_at: OffsetDateTime,
+    ) -> Self {
+        Self {
+            session_id: state.session_id.0.to_string(),
+            proposal_id: attachment
+                .proposal_id
+                .as_ref()
+                .map(|proposal_id| proposal_id.0.to_string()),
+            stable_skill_name: attachment
+                .skill_identity
+                .stable_skill_name
+                .as_str()
+                .to_owned(),
+            content_identity_digest: attachment.skill_identity.binding_digest(),
+            revision: state.revision,
+            active_count: state.active_attachments.len() as u32,
+            source: attachment.attached_by.as_str().to_owned(),
+            reason_code: reason_code.as_str().to_owned(),
+            occurred_at_unix_secs: occurred_at.unix_timestamp(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -752,6 +752,10 @@ Use this fixture only for runtime setup-needed smoke tests.
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
         let profile_store = super::FaultInjectingProfileFactStore::recall_failing(store.clone());
         let runtime_options = RuntimeOptions {
+            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
+                proposal_store: Arc::new(store.clone()),
+                state_store: Arc::new(store.clone()),
+            }),
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),
             mcp_operator_store: Some(Arc::new(store.clone())),
@@ -804,6 +808,10 @@ Use this fixture only for runtime setup-needed smoke tests.
         let memory_store = super::FaultInjectingMemoryStore::recall_failing(store.clone());
         let chat_model = RecordingChatModel::default();
         let runtime_options = RuntimeOptions {
+            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
+                proposal_store: Arc::new(store.clone()),
+                state_store: Arc::new(store.clone()),
+            }),
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),
             mcp_operator_store: Some(Arc::new(store.clone())),
@@ -864,6 +872,10 @@ Use this fixture only for runtime setup-needed smoke tests.
             super::FaultInjectingMemoryStore::deposition_slow(store.clone(), delay_ms);
         let chat_model = RecordingChatModel::default();
         let runtime_options = RuntimeOptions {
+            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
+                proposal_store: Arc::new(store.clone()),
+                state_store: Arc::new(store.clone()),
+            }),
             memory_deposition_policy: memory_deposition_policy.unwrap_or_default(),
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),
@@ -917,6 +929,10 @@ Use this fixture only for runtime setup-needed smoke tests.
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
         let memory_store = super::FaultInjectingMemoryStore::write_failing(store.clone());
         let runtime_options = RuntimeOptions {
+            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
+                proposal_store: Arc::new(store.clone()),
+                state_store: Arc::new(store.clone()),
+            }),
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),
             mcp_operator_store: Some(Arc::new(store.clone())),
@@ -966,6 +982,10 @@ Use this fixture only for runtime setup-needed smoke tests.
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
         let memory_store = super::FaultInjectingMemoryStore::quality_rollup_failing(store.clone());
         let runtime_options = RuntimeOptions {
+            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
+                proposal_store: Arc::new(store.clone()),
+                state_store: Arc::new(store.clone()),
+            }),
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),
             mcp_operator_store: Some(Arc::new(store.clone())),
@@ -1015,6 +1035,10 @@ Use this fixture only for runtime setup-needed smoke tests.
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
         let autonomy_store = super::FaultInjectingAutonomyStore::audit_write_failing(store.clone());
         let runtime_options = RuntimeOptions {
+            session_skill_deps: Some(crate::RuntimeSessionSkillDeps {
+                proposal_store: Arc::new(store.clone()),
+                state_store: Arc::new(store.clone()),
+            }),
             external_source_trust_policy_store: Some(Arc::new(store.clone())),
             executable_source_lifecycle_store: Some(Arc::new(store.clone())),
             mcp_operator_store: Some(Arc::new(store.clone())),

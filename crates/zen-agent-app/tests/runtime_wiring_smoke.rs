@@ -86,8 +86,8 @@ async fn architecture_identity_stays_stable_while_legacy_runtime_executes() -> R
     service.session().start_session().await?;
 
     let after = service.runtime_architecture_snapshot_for_test();
-    assert_eq!(before.service_count, 14);
-    assert_eq!(after.service_count, 14);
+    assert_eq!(before.service_count, 16);
+    assert_eq!(after.service_count, 16);
     assert_eq!(before.dependency_identity, after.dependency_identity);
     Ok(())
 }

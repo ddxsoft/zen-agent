@@ -77,6 +77,7 @@ use crate::{
     readiness::snapshot::{ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot},
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
+        session_skill_state::SessionSkillStateService,
         snapshot::{
             RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
             SessionTranscriptSnapshot,
@@ -155,12 +156,12 @@ use zen_agent_ports::{
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     PromptGuardPort, PromptGuardRequest, ReductionMetricsStorePort, RemoteRegistryCatalogPort,
     RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillEffectivenessFeedbackStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest,
-    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
-    WorkspaceReductionPolicyStorePort,
+    SandboxProfileCatalogPort, SessionSkillStateStorePort, SessionStorePort,
+    SkillAttachmentProposalStorePort, SkillCandidateStorePort, SkillEffectivenessFeedbackStorePort,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
+    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactorPort,
+    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery, WorkspaceReductionPolicyStorePort,
 };
 
 #[path = "composition_helpers.rs"]
@@ -225,6 +226,7 @@ pub(crate) struct RuntimeOptions {
     pub channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     pub max_model_tool_turns: Option<usize>,
     pub knowledge: Option<crate::RuntimeKnowledgeDeps>,
+    pub session_skill_deps: Option<crate::RuntimeSessionSkillDeps>,
 }
 impl std::fmt::Debug for RuntimeOptions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -381,6 +383,8 @@ fn autonomy_level_rank(level: &AutonomyLevel) -> u8 {
 #[derive(Clone)]
 pub(crate) struct RuntimeDependencyHandles {
     pub sessions: Arc<dyn SessionStorePort>,
+    pub skill_attachment_proposals: Arc<dyn SkillAttachmentProposalStorePort>,
+    pub session_skill_states: Arc<dyn SessionSkillStateStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
     pub tasks: Arc<dyn TaskStorePort>,
     pub task_graphs: Arc<dyn TaskGraphRuntimeStore>,
@@ -425,6 +429,7 @@ pub(crate) struct RuntimeDependencyHandles {
 #[derive(Clone)]
 pub(crate) struct RuntimeServices {
     pub session: Arc<SessionService>,
+    pub session_skill_state: Arc<SessionSkillStateService>,
     pub turn: Arc<TurnService>,
     pub task: Arc<TaskService>,
     pub tool: Arc<ToolService>,
@@ -568,6 +573,10 @@ impl RuntimeServices {
             approvals: handles.approvals.clone(),
             background_jobs: handles.background_jobs.clone(),
         }));
+        let session_skill_state = Arc::new(SessionSkillStateService::new(
+            handles.skill_attachment_proposals.clone(),
+            handles.session_skill_states.clone(),
+        ));
         let knowledge_deps = options
             .knowledge
             .clone()
@@ -787,6 +796,7 @@ impl RuntimeServices {
 
         Self {
             session,
+            session_skill_state,
             turn,
             task,
             tool,
@@ -813,6 +823,7 @@ impl RuntimeServices {
         );
         vec![
             self.session.service_name(),
+            self.session_skill_state.service_name(),
             self.turn.service_name(),
             self.task.service_name(),
             self.tool.service_name(),
@@ -833,6 +844,10 @@ impl RuntimeServices {
     pub(crate) fn dependency_counts(&self) -> Vec<(String, usize)> {
         vec![
             ("session".to_owned(), self.session.dependency_count()),
+            (
+                "session_skill_state".to_owned(),
+                self.session_skill_state.dependency_count(),
+            ),
             ("turn".to_owned(), self.turn.dependency_count()),
             ("task".to_owned(), self.task.dependency_count()),
             ("tool".to_owned(), self.tool.dependency_count()),

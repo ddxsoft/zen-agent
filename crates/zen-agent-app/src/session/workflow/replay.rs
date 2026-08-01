@@ -124,7 +124,16 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::DraftFollowUpResumeApprovalEscalated
             | RuntimeEventKind::PromptGuardVerdictRecorded
             | RuntimeEventKind::SkillContextAttached
-            | RuntimeEventKind::SkillContextSkipped => {}
+            | RuntimeEventKind::SkillContextSkipped
+            | RuntimeEventKind::SkillRecommendationViewed
+            | RuntimeEventKind::SkillPreviewed
+            | RuntimeEventKind::SkillAttachmentProposed
+            | RuntimeEventKind::SkillAttachmentConfirmed
+            | RuntimeEventKind::SkillAttachmentRejected
+            | RuntimeEventKind::SkillAttachmentProposalExpired
+            | RuntimeEventKind::SkillAttachmentProposalStale
+            | RuntimeEventKind::SessionSkillAttached
+            | RuntimeEventKind::SessionSkillDetached => {}
             RuntimeEventKind::PolicyDecisionRecorded
             | RuntimeEventKind::SandboxProfileSelected
             | RuntimeEventKind::ToolCallRequested

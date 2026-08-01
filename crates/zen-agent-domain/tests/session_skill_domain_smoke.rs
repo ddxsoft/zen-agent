@@ -2,13 +2,14 @@ use anyhow::Result;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    SessionId, SessionSkillAttachedBy, SessionSkillAttachment, SessionSkillIdentityValue,
-    SessionSkillName, SessionSkillReasonCode, SessionSkillSourceKind, SessionSkillState,
+    RuntimeEventKind, SessionId, SessionSkillAttachedBy, SessionSkillAttachment,
+    SessionSkillIdentityValue, SessionSkillMutationEventPayload, SessionSkillName,
+    SessionSkillReasonCode, SessionSkillSourceKind, SessionSkillState,
     SkillAttachmentBudgetPosture, SkillAttachmentBudgetProjection, SkillAttachmentContentIdentity,
     SkillAttachmentProposal, SkillAttachmentProposalId, SkillAttachmentProposalStatus,
-    SkillAttachmentResolutionSource, MAX_ACTIVE_SESSION_SKILLS,
-    MAX_PENDING_SKILL_PROPOSALS_PER_SESSION, MAX_SESSION_SKILL_NAME_BYTES,
-    MAX_SESSION_SKILL_REVISION,
+    SkillAttachmentResolutionSource, SkillDiscoveryEventPayload, SkillProposalEventPayload,
+    MAX_ACTIVE_SESSION_SKILLS, MAX_PENDING_SKILL_PROPOSALS_PER_SESSION,
+    MAX_SESSION_SKILL_NAME_BYTES, MAX_SESSION_SKILL_REVISION,
 };
 
 #[test]
@@ -28,6 +29,48 @@ fn proposal_identity_and_limits_are_bounded() -> Result<()> {
     assert_ne!(first.binding_digest(), changed.binding_digest());
     assert!(first.binding_digest().starts_with("sha256:"));
     assert_eq!(first.binding_digest().len(), 71);
+    Ok(())
+}
+
+#[test]
+fn session_skill_event_payloads_are_minimal_and_serializable() -> Result<()> {
+    assert_eq!(
+        RuntimeEventKind::SkillAttachmentProposed.as_str(),
+        "SkillAttachmentProposed"
+    );
+    let proposal = pending_proposal("docs-v1", "sha256:aaaa")?;
+    let proposal_payload = SkillProposalEventPayload::from_proposal(&proposal);
+    let discovery_payload = SkillDiscoveryEventPayload::new(
+        proposal.session_id.clone(),
+        Some(proposal.skill_identity.stable_skill_name.clone()),
+        vec![SessionSkillReasonCode::PreviewReady],
+        2,
+        1,
+        proposal.created_at,
+    )?;
+    let state = SessionSkillState::try_from_parts(
+        proposal.session_id.clone(),
+        1,
+        vec![attachment("docs-v1", proposal.created_at)?],
+        proposal.created_at,
+    )?;
+    let mutation_payload = SessionSkillMutationEventPayload::from_state(
+        &state,
+        &state.active_attachments[0],
+        SessionSkillReasonCode::SessionAttached,
+        proposal.created_at,
+    );
+    let encoded = serde_json::to_string(&(proposal_payload, discovery_payload, mutation_payload))?;
+    for forbidden in [
+        "skill_body",
+        "absolute_path",
+        "credential_value",
+        "command_body",
+    ] {
+        assert!(!encoded.contains(forbidden));
+    }
+    assert!(encoded.contains("content_identity_digest"));
+    assert!(encoded.contains("candidate_count"));
     Ok(())
 }
 

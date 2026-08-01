@@ -32,6 +32,7 @@ pub use app::runtime::ZenAgentApp;
 pub use app::runtime_builder::{
     KnowledgeOperatorCatalogInput, KnowledgeOperatorSourceInput, RuntimeBuilder,
     RuntimeDependencyConfig, RuntimeKnowledgeDeps, RuntimeKnowledgeOperatorDeps,
+    RuntimeSessionSkillDeps,
 };
 pub use app::services::knowledge::{
     KnowledgeBackendDescriptorSnapshot, KnowledgeBackendOperatorSnapshot, KnowledgeCheckSnapshot,

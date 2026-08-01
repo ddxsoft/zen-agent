@@ -32,11 +32,11 @@ use zen_agent_ports::{
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
     PolicyEvaluatorPort, ProfileFactStorePort, ReductionMetricsStorePort,
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillEffectivenessFeedbackStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
-    WorkspaceReductionPolicyStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionSkillStateStorePort, SessionStorePort,
+    SkillAttachmentProposalStorePort, SkillCandidateStorePort, SkillEffectivenessFeedbackStorePort,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
+    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort, WorkspaceReductionPolicyStorePort,
 };
 
 use crate::{
@@ -53,6 +53,12 @@ pub struct RuntimeKnowledgeDeps {
     pub(crate) coordinator: Arc<KnowledgeCoordinator>,
     pub(crate) allowed_backend_ids: Arc<BTreeSet<KnowledgeBackendId>>,
     pub(crate) operator: Option<RuntimeKnowledgeOperatorDeps>,
+}
+
+#[derive(Clone)]
+pub struct RuntimeSessionSkillDeps {
+    pub proposal_store: Arc<dyn SkillAttachmentProposalStorePort>,
+    pub state_store: Arc<dyn SessionSkillStateStorePort>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +211,7 @@ pub struct RuntimeDependencyConfig {
     channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     max_model_tool_turns: Option<usize>,
     knowledge: Option<RuntimeKnowledgeDeps>,
+    session_skills: Option<RuntimeSessionSkillDeps>,
 }
 
 #[derive(Clone, Default)]
@@ -243,6 +250,11 @@ impl RuntimeBuilder {
 
     pub fn with_knowledge_deps(mut self, deps: RuntimeKnowledgeDeps) -> Self {
         self.config.knowledge = Some(deps);
+        self
+    }
+
+    pub fn with_session_skill_deps(mut self, deps: RuntimeSessionSkillDeps) -> Self {
+        self.config.session_skills = Some(deps);
         self
     }
 
@@ -616,6 +628,7 @@ impl RuntimeBuilder {
             channel_transport_registry: self.config.channel_transport_registry,
             max_model_tool_turns: self.config.max_model_tool_turns,
             knowledge: self.config.knowledge,
+            session_skill_deps: self.config.session_skills,
             ..RuntimeOptions::default()
         }
     }
@@ -728,6 +741,12 @@ where
     }
     if runtime_options.mcp_tool_grant_store.is_none() {
         runtime_options.mcp_tool_grant_store = Some(Arc::new(store.clone()));
+    }
+    if runtime_options.session_skill_deps.is_none() {
+        runtime_options.session_skill_deps = Some(RuntimeSessionSkillDeps {
+            proposal_store: Arc::new(store.clone()),
+            state_store: Arc::new(store.clone()),
+        });
     }
     Ok(build_runtime_architecture(
         &store,
@@ -896,10 +915,16 @@ where
             Arc::new(zen_agent_channel_composition::ChannelTransportRegistry::default())
         });
     let stewardship_handle = Arc::new(stewardship_store.clone());
+    let session_skill_deps = runtime_options
+        .session_skill_deps
+        .clone()
+        .expect("runtime session skill dependencies must be configured");
 
     RuntimeArchitecture::new(
         RuntimeDependencyHandles {
             sessions: Arc::new(session_store.clone()),
+            skill_attachment_proposals: session_skill_deps.proposal_store,
+            session_skill_states: session_skill_deps.state_store,
             runtime_events: Arc::new(runtime_event_store.clone()),
             tasks: Arc::new(task_store.clone()),
             task_graphs: Arc::new(task_store.clone()),

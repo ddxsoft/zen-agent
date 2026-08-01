@@ -3,12 +3,15 @@ use std::{collections::BTreeSet, fmt, sync::Arc, time::Duration};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    SessionId, SessionSkillIdentityValue, SessionSkillReasonCode, SkillAttachmentBudgetProjection,
+    SessionId, SessionSkillAttachment, SessionSkillIdentityValue, SessionSkillName,
+    SessionSkillReasonCode, SessionSkillState, SkillAttachmentBudgetProjection,
     SkillAttachmentContentIdentity, SkillAttachmentProposal, SkillAttachmentProposalId,
     SkillAttachmentProposalStatus, SkillAttachmentResolutionSource,
-    DEFAULT_SKILL_ATTACHMENT_PROPOSAL_TTL_SECONDS, MAX_PENDING_SKILL_PROPOSALS_PER_SESSION,
+    DEFAULT_SKILL_ATTACHMENT_PROPOSAL_TTL_SECONDS, MAX_ACTIVE_SESSION_SKILLS,
+    MAX_PENDING_SKILL_PROPOSALS_PER_SESSION,
 };
 use zen_agent_ports::{
+    CompareAndSwapSessionSkillStateOutcome, CompareAndSwapSessionSkillStateRequest,
     InsertPendingSkillProposalOutcome, InsertPendingSkillProposalRequest,
     ResolveSkillProposalOutcome, ResolveSkillProposalRequest, SessionSkillStateStorePort,
     SkillAttachmentProposalStorePort,
@@ -39,6 +42,27 @@ pub(crate) enum CreateSkillAttachmentProposalOutcome {
     Created(SkillAttachmentProposal),
     Reused(SkillAttachmentProposal),
     PendingLimitReached { pending_count: usize },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AttachSessionSkillOutcome {
+    Attached(SessionSkillState),
+    AlreadyAttached(SessionSkillState),
+    IdentityConflict(SessionSkillState),
+    ActiveLimitReached(SessionSkillState),
+    RevisionConflict(SessionSkillState),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DetachSessionSkillOutcome {
+    Detached(SessionSkillState),
+    NotAttached(SessionSkillState),
+    RevisionConflict(SessionSkillState),
+}
+
+pub(crate) struct ValidatedSessionSkillAttachment {
+    pub session_id: SessionId,
+    pub attachment: SessionSkillAttachment,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +130,14 @@ impl fmt::Display for SessionSkillStateServiceError {
 impl std::error::Error for SessionSkillStateServiceError {}
 
 impl SessionSkillStateService {
+    pub(crate) fn service_name(&self) -> &'static str {
+        "session_skill_state"
+    }
+
+    pub(crate) fn dependency_count(&self) -> usize {
+        2
+    }
+
     pub(crate) fn new(
         proposal_store: Arc<dyn SkillAttachmentProposalStorePort>,
         state_store: Arc<dyn SessionSkillStateStorePort>,
@@ -293,6 +325,149 @@ impl SessionSkillStateService {
         }
     }
 
+    pub(crate) async fn get_state(
+        &self,
+        session_id: &SessionId,
+        now: OffsetDateTime,
+    ) -> Result<SessionSkillState, SessionSkillStateServiceError> {
+        Ok(self
+            .state_store
+            .get_session_skill_state(session_id)
+            .await
+            .map_err(|_| self.persistence_error(session_id))?
+            .unwrap_or_else(|| SessionSkillState::empty(session_id.clone(), now)))
+    }
+
+    pub(crate) async fn attach_validated(
+        &self,
+        input: ValidatedSessionSkillAttachment,
+        expected_revision: u64,
+    ) -> Result<AttachSessionSkillOutcome, SessionSkillStateServiceError> {
+        let current = self
+            .get_state(&input.session_id, input.attachment.attached_at)
+            .await?;
+        if current.revision != expected_revision {
+            return Ok(AttachSessionSkillOutcome::RevisionConflict(current));
+        }
+        if let Some(existing) = current.active_attachments.iter().find(|attachment| {
+            attachment.skill_identity.stable_skill_name
+                == input.attachment.skill_identity.stable_skill_name
+        }) {
+            return if existing.skill_identity == input.attachment.skill_identity {
+                Ok(AttachSessionSkillOutcome::AlreadyAttached(current))
+            } else {
+                Ok(AttachSessionSkillOutcome::IdentityConflict(current))
+            };
+        }
+        if current.active_attachments.len() >= MAX_ACTIVE_SESSION_SKILLS {
+            return Ok(AttachSessionSkillOutcome::ActiveLimitReached(current));
+        }
+        let mut attachments = current.active_attachments.clone();
+        attachments.push(input.attachment.clone());
+        let replacement = SessionSkillState::try_from_parts(
+            input.session_id.clone(),
+            expected_revision.checked_add(1).ok_or_else(|| {
+                SessionSkillStateServiceError::new(
+                    SessionSkillStateServiceErrorKind::InvalidArgument,
+                    "skill.session.revision_overflow",
+                    input.session_id.0.to_string(),
+                )
+            })?,
+            attachments,
+            input.attachment.attached_at,
+        )
+        .map_err(|_| {
+            SessionSkillStateServiceError::new(
+                SessionSkillStateServiceErrorKind::InvalidArgument,
+                "skill.session.invalid_state",
+                input.session_id.0.to_string(),
+            )
+        })?;
+        match self
+            .state_store
+            .compare_and_swap_session_skill_state(CompareAndSwapSessionSkillStateRequest {
+                session_id: input.session_id.clone(),
+                expected_revision,
+                replacement,
+            })
+            .await
+            .map_err(|_| self.persistence_error(&input.session_id))?
+        {
+            CompareAndSwapSessionSkillStateOutcome::Applied(state) => {
+                Ok(AttachSessionSkillOutcome::Attached(state))
+            }
+            CompareAndSwapSessionSkillStateOutcome::Conflict { current } => Ok(
+                AttachSessionSkillOutcome::RevisionConflict(current.unwrap_or_else(|| {
+                    SessionSkillState::empty(input.session_id, input.attachment.attached_at)
+                })),
+            ),
+        }
+    }
+
+    pub(crate) async fn detach(
+        &self,
+        session_id: SessionId,
+        stable_skill_name: SessionSkillName,
+        expected_revision: u64,
+        now: OffsetDateTime,
+    ) -> Result<DetachSessionSkillOutcome, SessionSkillStateServiceError> {
+        let current = self.get_state(&session_id, now).await?;
+        if current.revision != expected_revision {
+            return Ok(DetachSessionSkillOutcome::RevisionConflict(current));
+        }
+        if !current
+            .active_attachments
+            .iter()
+            .any(|attachment| attachment.skill_identity.stable_skill_name == stable_skill_name)
+        {
+            return Ok(DetachSessionSkillOutcome::NotAttached(current));
+        }
+        let attachments = current
+            .active_attachments
+            .iter()
+            .filter(|attachment| attachment.skill_identity.stable_skill_name != stable_skill_name)
+            .cloned()
+            .collect();
+        let replacement = SessionSkillState::try_from_parts(
+            session_id.clone(),
+            expected_revision.checked_add(1).ok_or_else(|| {
+                SessionSkillStateServiceError::new(
+                    SessionSkillStateServiceErrorKind::InvalidArgument,
+                    "skill.session.revision_overflow",
+                    session_id.0.to_string(),
+                )
+            })?,
+            attachments,
+            now,
+        )
+        .map_err(|_| {
+            SessionSkillStateServiceError::new(
+                SessionSkillStateServiceErrorKind::InvalidArgument,
+                "skill.session.invalid_state",
+                session_id.0.to_string(),
+            )
+        })?;
+        match self
+            .state_store
+            .compare_and_swap_session_skill_state(CompareAndSwapSessionSkillStateRequest {
+                session_id: session_id.clone(),
+                expected_revision,
+                replacement,
+            })
+            .await
+            .map_err(|_| self.persistence_error(&session_id))?
+        {
+            CompareAndSwapSessionSkillStateOutcome::Applied(state) => {
+                Ok(DetachSessionSkillOutcome::Detached(state))
+            }
+            CompareAndSwapSessionSkillStateOutcome::Conflict { current } => {
+                Ok(DetachSessionSkillOutcome::RevisionConflict(
+                    current.unwrap_or_else(|| SessionSkillState::empty(session_id, now)),
+                ))
+            }
+        }
+    }
+
     async fn expire_due_proposals(
         &self,
         session_id: &SessionId,
@@ -375,7 +550,8 @@ mod tests {
     use anyhow::Result;
     use async_trait::async_trait;
     use zen_agent_domain::{
-        SessionSkillSourceKind, SkillAttachmentBudgetPosture, SkillAttachmentContentIdentity,
+        SessionSkillAttachedBy, SessionSkillSourceKind, SkillAttachmentBudgetPosture,
+        SkillAttachmentContentIdentity,
     };
     use zen_agent_ports::{
         CompareAndSwapSessionSkillStateOutcome, CompareAndSwapSessionSkillStateRequest,
@@ -537,27 +713,70 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct FakeStateStore;
+    struct FakeStateStore {
+        state: Mutex<Option<SessionSkillState>>,
+        write_count: Mutex<usize>,
+        force_conflict: Mutex<bool>,
+    }
+
+    impl FakeStateStore {
+        fn write_count(&self) -> usize {
+            *self.write_count.lock().expect("write count lock")
+        }
+
+        fn force_next_conflict(&self) {
+            *self.force_conflict.lock().expect("force conflict lock") = true;
+        }
+    }
 
     #[async_trait]
     impl SessionSkillStateStorePort for FakeStateStore {
         async fn get_session_skill_state(
             &self,
-            _session_id: &SessionId,
-        ) -> Result<Option<zen_agent_domain::SessionSkillState>> {
-            Ok(None)
+            session_id: &SessionId,
+        ) -> Result<Option<SessionSkillState>> {
+            Ok(self
+                .state
+                .lock()
+                .expect("state lock")
+                .as_ref()
+                .filter(|state| &state.session_id == session_id)
+                .cloned())
         }
 
         async fn compare_and_swap_session_skill_state(
             &self,
-            _request: CompareAndSwapSessionSkillStateRequest,
+            request: CompareAndSwapSessionSkillStateRequest,
         ) -> Result<CompareAndSwapSessionSkillStateOutcome> {
-            unreachable!("Task 4 proposal tests do not mutate session state")
+            *self.write_count.lock().expect("write count lock") += 1;
+            let mut state = self.state.lock().expect("state lock");
+            if std::mem::take(&mut *self.force_conflict.lock().expect("force conflict lock")) {
+                return Ok(CompareAndSwapSessionSkillStateOutcome::Conflict {
+                    current: state.clone(),
+                });
+            }
+            let current_revision = state.as_ref().map_or(0, |state| state.revision);
+            if current_revision != request.expected_revision {
+                return Ok(CompareAndSwapSessionSkillStateOutcome::Conflict {
+                    current: state.clone(),
+                });
+            }
+            *state = Some(request.replacement.clone());
+            Ok(CompareAndSwapSessionSkillStateOutcome::Applied(
+                request.replacement,
+            ))
         }
     }
 
     fn service(store: Arc<FakeProposalStore>) -> SessionSkillStateService {
-        SessionSkillStateService::new(store, Arc::new(FakeStateStore))
+        SessionSkillStateService::new(store, Arc::new(FakeStateStore::default()))
+    }
+
+    fn service_with_state(
+        proposal_store: Arc<FakeProposalStore>,
+        state_store: Arc<FakeStateStore>,
+    ) -> SessionSkillStateService {
+        SessionSkillStateService::new(proposal_store, state_store)
     }
 
     fn identity(name: &str, hash: &str) -> Result<SkillAttachmentContentIdentity> {
@@ -601,6 +820,23 @@ mod tests {
                 panic!("expected proposal")
             }
         }
+    }
+
+    fn validated(
+        session_id: &SessionId,
+        name: &str,
+        hash: &str,
+        now: OffsetDateTime,
+    ) -> Result<ValidatedSessionSkillAttachment> {
+        Ok(ValidatedSessionSkillAttachment {
+            session_id: session_id.clone(),
+            attachment: SessionSkillAttachment {
+                skill_identity: identity(name, hash)?,
+                proposal_id: None,
+                attached_by: SessionSkillAttachedBy::OperatorCli,
+                attached_at: now,
+            },
+        })
     }
 
     #[tokio::test]
@@ -813,6 +1049,116 @@ mod tests {
             SessionSkillReasonCode::SessionRevisionConflict.as_str()
         );
         assert_eq!(store.insert_count() - before_exhaustion, 3);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn attach_detach_are_bounded_idempotent_and_revision_checked() -> Result<()> {
+        let proposal_store = Arc::new(FakeProposalStore::default());
+        let state_store = Arc::new(FakeStateStore::default());
+        let service = service_with_state(proposal_store, state_store.clone());
+        let session_id = SessionId(Uuid::new_v4());
+        let now = OffsetDateTime::now_utc();
+        let state = service.get_state(&session_id, now).await?;
+        assert_eq!(state.revision, 0);
+        assert_eq!(state_store.write_count(), 0);
+
+        let attached = service
+            .attach_validated(validated(&session_id, "docs", "sha256:a", now)?, 0)
+            .await?;
+        let AttachSessionSkillOutcome::Attached(state) = attached else {
+            panic!("first attach must apply")
+        };
+        assert_eq!(state.revision, 1);
+        assert_eq!(state_store.write_count(), 1);
+
+        assert!(matches!(
+            service
+                .attach_validated(validated(&session_id, "docs", "sha256:a", now)?, 1)
+                .await?,
+            AttachSessionSkillOutcome::AlreadyAttached(_)
+        ));
+        assert_eq!(state_store.write_count(), 1);
+        assert!(matches!(
+            service
+                .attach_validated(validated(&session_id, "docs", "sha256:b", now)?, 1)
+                .await?,
+            AttachSessionSkillOutcome::IdentityConflict(_)
+        ));
+        assert!(matches!(
+            service
+                .attach_validated(validated(&session_id, "other", "sha256:o", now)?, 0)
+                .await?,
+            AttachSessionSkillOutcome::RevisionConflict(_)
+        ));
+        assert_eq!(state_store.write_count(), 1);
+
+        let mut revision = 1;
+        for index in 1..MAX_ACTIVE_SESSION_SKILLS {
+            let outcome = service
+                .attach_validated(
+                    validated(
+                        &session_id,
+                        &format!("skill-{index}"),
+                        &format!("sha256:{index}"),
+                        now + time::Duration::seconds(index as i64),
+                    )?,
+                    revision,
+                )
+                .await?;
+            let AttachSessionSkillOutcome::Attached(state) = outcome else {
+                panic!("bounded attach must apply")
+            };
+            revision = state.revision;
+        }
+        assert!(matches!(
+            service
+                .attach_validated(
+                    validated(&session_id, "overflow", "sha256:x", now)?,
+                    revision
+                )
+                .await?,
+            AttachSessionSkillOutcome::ActiveLimitReached(_)
+        ));
+
+        let detached = service
+            .detach(
+                session_id.clone(),
+                SessionSkillName::new("docs")?,
+                revision,
+                now + time::Duration::seconds(20),
+            )
+            .await?;
+        let DetachSessionSkillOutcome::Detached(state) = detached else {
+            panic!("existing attachment must detach")
+        };
+        assert_eq!(state.revision, revision + 1);
+        let writes_after_detach = state_store.write_count();
+        assert!(matches!(
+            service
+                .detach(
+                    session_id.clone(),
+                    SessionSkillName::new("docs")?,
+                    state.revision,
+                    now + time::Duration::seconds(21),
+                )
+                .await?,
+            DetachSessionSkillOutcome::NotAttached(_)
+        ));
+        assert_eq!(state_store.write_count(), writes_after_detach);
+
+        state_store.force_next_conflict();
+        assert!(matches!(
+            service
+                .detach(
+                    session_id,
+                    SessionSkillName::new("skill-1")?,
+                    state.revision,
+                    now + time::Duration::seconds(22),
+                )
+                .await?,
+            DetachSessionSkillOutcome::RevisionConflict(_)
+        ));
         Ok(())
     }
 }

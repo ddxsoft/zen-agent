@@ -6,11 +6,13 @@ async fn runtime_architecture_registers_all_v0825_services() -> anyhow::Result<(
         service.runtime_service_names_for_test(),
         vec![
             "session",
+            "session_skill_state",
             "turn",
             "task",
             "tool",
             "prompt_execution",
             "memory",
+            "knowledge",
             "prompt_context",
             "learning",
             "channel",
