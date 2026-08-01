@@ -146,6 +146,7 @@ async fn check_maps_metadata_linked_file_secret_script_and_readiness_issues_stab
         relative_path: "references/unsafe.md".to_owned(),
         kind: zen_agent_domain::SkillLinkedFileKind::Reference,
         size_bytes: 12,
+        content_digest: "sha256:fixture".to_owned(),
         scan_state: zen_agent_domain::SkillLinkedFileScanState::Block,
         reasons: vec!["prompt injection pattern".to_owned()],
     }];

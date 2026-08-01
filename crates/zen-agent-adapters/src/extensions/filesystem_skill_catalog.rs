@@ -999,6 +999,21 @@ impl FilesystemSkillCatalog {
         let size_bytes = metadata.len();
         let mut scan_state = SkillLinkedFileScanState::Allow;
         let mut reasons = Vec::new();
+        let content_digest = if is_symlink {
+            "sha256:unavailable".to_owned()
+        } else {
+            let mut file = std::fs::File::open(file_path)?;
+            let mut hasher = Sha256::new();
+            let mut buffer = [0_u8; 8 * 1024];
+            loop {
+                let read = file.read(&mut buffer)?;
+                if read == 0 {
+                    break;
+                }
+                hasher.update(&buffer[..read]);
+            }
+            format!("sha256:{:x}", hasher.finalize())
+        };
 
         if is_symlink {
             scan_state = SkillLinkedFileScanState::Block;
@@ -1029,6 +1044,7 @@ impl FilesystemSkillCatalog {
             relative_path,
             kind,
             size_bytes,
+            content_digest,
             scan_state,
             reasons,
         })

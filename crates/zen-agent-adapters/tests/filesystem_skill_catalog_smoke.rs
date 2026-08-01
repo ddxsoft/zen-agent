@@ -14,6 +14,84 @@ use zen_agent_ports::{
 };
 
 #[tokio::test]
+async fn linked_file_digest_is_opaque_stable_and_content_sensitive() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("digested");
+    std::fs::create_dir_all(&profile_dir)?;
+    for directory in ["references", "templates", "scripts", "assets"] {
+        std::fs::create_dir_all(package_dir.join(directory))?;
+    }
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        "---\nname: skill.digested\ndescription: Digest fixture.\nversion: 1.0.0\ncategory: test\n---\nBody.\n",
+    )?;
+    for (path, content) in [
+        ("references/guide.md", b"reference-v1".as_slice()),
+        ("templates/report.md", b"template-v1".as_slice()),
+        ("scripts/run.ps1", b"Write-Output safe".as_slice()),
+        ("assets/logo.bin", &[0_u8, 1, 2, 3][..]),
+    ] {
+        std::fs::write(package_dir.join(path), content)?;
+    }
+
+    let catalog =
+        zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir.clone());
+    let before = catalog
+        .get_skill_package("skill.digested")
+        .await?
+        .expect("package before mutation");
+    let before_digests = before
+        .linked_files
+        .iter()
+        .map(|file| (file.relative_path.clone(), file.content_digest.clone()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(
+        before
+            .linked_files
+            .iter()
+            .map(|file| file.relative_path.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "assets/logo.bin",
+            "references/guide.md",
+            "scripts/run.ps1",
+            "templates/report.md",
+        ]
+    );
+    assert!(before_digests.values().all(|digest| {
+        digest.len() == "sha256:".len() + 64
+            && digest.starts_with("sha256:")
+            && digest["sha256:".len()..]
+                .chars()
+                .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
+    }));
+
+    std::fs::write(
+        package_dir.join("references").join("guide.md"),
+        "reference-v2",
+    )?;
+    let after = catalog
+        .get_skill_package("skill.digested")
+        .await?
+        .expect("package after mutation");
+    let after_digests = after
+        .linked_files
+        .iter()
+        .map(|file| (file.relative_path.clone(), file.content_digest.clone()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_ne!(
+        before_digests["references/guide.md"],
+        after_digests["references/guide.md"]
+    );
+    for path in ["assets/logo.bin", "scripts/run.ps1", "templates/report.md"] {
+        assert_eq!(before_digests[path], after_digests[path]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn filesystem_projection_candidates_preserve_shadowed_sources() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let profile_dir = temp.path().join(".zen-agent").join("skills");

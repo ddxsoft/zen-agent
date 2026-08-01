@@ -1,0 +1,284 @@
+use anyhow::Result;
+use time::OffsetDateTime;
+use zen_agent_app::{
+    build_skill_catalog_entry_snapshot, build_skill_preview_snapshot,
+    evaluate_skill_package_attachment, project_skill_preview_budget,
+    project_skill_preview_tool_json, PreviewSkillForSessionRequest, SkillAttachmentPolicy,
+    SkillCatalogDiagnosticsSummaryInput, SkillCatalogEffectivenessSummaryInput,
+    SkillCatalogEntryIdentityInput, SkillCatalogEntrySnapshot, SkillCatalogEntrySnapshotInput,
+    SkillCatalogLifecycleSummaryInput, SkillCatalogReadinessSummaryInput, SkillPreviewBuildInput,
+    SkillPreviewPosture, SkillRuntimeEnvironmentSnapshot, MAX_SKILL_PREVIEW_INTENT_BYTES,
+    MAX_SKILL_PREVIEW_TOOL_RESULT_BYTES,
+};
+use zen_agent_domain::{
+    SkillAttachmentBudgetPosture, SkillAvailabilityEvaluationInput, SkillContextBlock,
+    SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
+    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
+    SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
+    SkillPackageSourceKind,
+};
+
+#[test]
+fn skill_preview_request_validation_is_bounded_and_session_owned() -> Result<()> {
+    let request = PreviewSkillForSessionRequest {
+        session_id: uuid::Uuid::new_v4().to_string(),
+        skill_name: " Skill.Safe-Execution ".to_owned(),
+        intent_summary: Some(" inspect safety posture ".to_owned()),
+    };
+
+    let validated = request.validate()?;
+    assert_eq!(validated.skill_name().as_str(), "skill.safe-execution");
+    assert_eq!(validated.intent_summary(), Some("inspect safety posture"));
+
+    let oversized = PreviewSkillForSessionRequest {
+        session_id: uuid::Uuid::new_v4().to_string(),
+        skill_name: "skill.safe-execution".to_owned(),
+        intent_summary: Some("x".repeat(MAX_SKILL_PREVIEW_INTENT_BYTES + 1)),
+    };
+    assert!(oversized.validate().is_err());
+    Ok(())
+}
+
+#[test]
+fn skill_preview_projects_only_bounded_metadata_and_opaque_identity() -> Result<()> {
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let package = package(SkillPackageScanVerdict::Allow, true, false, "reference-v1");
+    let snapshot = preview(&session_id, package.clone())?;
+
+    assert_eq!(snapshot.posture(), &SkillPreviewPosture::Ready);
+    assert_eq!(
+        snapshot.reason_codes()[0].as_str(),
+        "skill.preview.content_withheld"
+    );
+    assert!(snapshot
+        .reason_codes()
+        .iter()
+        .any(|reason| reason.as_str() == "skill.preview.ready"));
+    assert!(snapshot.proposal().is_none());
+    assert!(snapshot.linked_files().iter().all(|file| {
+        !file.relative_path().contains(':') && file.content_digest().starts_with("sha256:")
+    }));
+
+    let json = project_skill_preview_tool_json(&snapshot)?;
+    assert!(json.len() <= MAX_SKILL_PREVIEW_TOOL_RESULT_BYTES);
+    for sentinel in [
+        "SKILL_BODY_SENTINEL_017_M2",
+        "REFERENCE_CONTENT_SENTINEL_017_M2",
+        "SCRIPT_COMMAND_SENTINEL_017_M2",
+        "CREDENTIAL_VALUE_SENTINEL_017_M2",
+        "ABSOLUTE_PATH_SENTINEL_017_M2",
+    ] {
+        assert!(!json.contains(sentinel), "preview leaked {sentinel}");
+    }
+
+    let mut changed = package;
+    changed.linked_files[0].content_digest = sha256("reference-v2");
+    let changed_snapshot = preview(&session_id, changed)?;
+    assert_ne!(
+        snapshot.content_identity().content_hash(),
+        changed_snapshot.content_identity().content_hash()
+    );
+    assert_ne!(
+        snapshot.content_identity().attachment_decision_digest(),
+        changed_snapshot
+            .content_identity()
+            .attachment_decision_digest()
+    );
+    Ok(())
+}
+
+#[test]
+fn skill_preview_maps_warn_setup_blocked_and_budget_postures() -> Result<()> {
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let warned = preview(
+        &session_id,
+        package(SkillPackageScanVerdict::Warn, true, false, "warn"),
+    )?;
+    assert_eq!(warned.posture(), &SkillPreviewPosture::Warn);
+
+    let setup = preview(
+        &session_id,
+        package(SkillPackageScanVerdict::Allow, true, true, "setup"),
+    )?;
+    assert_eq!(setup.posture(), &SkillPreviewPosture::SetupRequired);
+
+    let blocked = preview(
+        &session_id,
+        package(SkillPackageScanVerdict::Block, false, false, "blocked"),
+    )?;
+    assert_eq!(blocked.posture(), &SkillPreviewPosture::Blocked);
+
+    let mut over_budget = package(SkillPackageScanVerdict::Allow, true, false, "budget");
+    over_budget.context_blocks[0].content = "x".repeat(20 * 1024);
+    let budget = preview(&session_id, over_budget)?;
+    assert_eq!(budget.posture(), &SkillPreviewPosture::BudgetBlocked);
+    assert_eq!(
+        budget.budget().posture,
+        SkillAttachmentBudgetPosture::Blocked
+    );
+    Ok(())
+}
+
+fn preview(
+    session_id: &str,
+    package: SkillPackageDescriptor,
+) -> Result<zen_agent_app::SkillPreviewSnapshot> {
+    let request = PreviewSkillForSessionRequest {
+        session_id: session_id.to_owned(),
+        skill_name: package.metadata.name.clone(),
+        intent_summary: Some("inspect package posture".to_owned()),
+    }
+    .validate()?;
+    let catalog_entry = entry(&package)?;
+    let environment = SkillRuntimeEnvironmentSnapshot {
+        platform: "windows".to_owned(),
+        available_tools: vec![],
+        available_toolsets: vec![],
+        configured_environment_variables: vec![],
+        configured_config_keys: vec![],
+    };
+    let decision = evaluate_skill_package_attachment(
+        package.clone(),
+        &environment,
+        &SkillAttachmentPolicy::default(),
+    );
+    let budget_projection = project_skill_preview_budget(&package);
+    Ok(build_skill_preview_snapshot(SkillPreviewBuildInput {
+        request,
+        catalog_scope_fingerprint: sha256("scope"),
+        catalog_generated_at: OffsetDateTime::UNIX_EPOCH,
+        catalog_entry,
+        package,
+        lifecycle_version_id: None,
+        attachment_decision: decision,
+        budget_projection,
+        executable_source: None,
+        match_reason_codes: vec![],
+    })?)
+}
+
+fn entry(package: &SkillPackageDescriptor) -> Result<SkillCatalogEntrySnapshot> {
+    let setup_required = !package.readiness.required_environment_variables.is_empty();
+    Ok(
+        build_skill_catalog_entry_snapshot(SkillCatalogEntrySnapshotInput {
+            identity: SkillCatalogEntryIdentityInput {
+                source_kind: package.source.kind.clone(),
+                root_label: package.source.root_label.clone(),
+                relative_package_path: package.source.relative_package_path.clone(),
+                stable_name: package.metadata.name.clone(),
+            },
+            display_name: package.metadata.name.clone(),
+            description: package.metadata.description.clone(),
+            category: package.metadata.category.clone(),
+            tags: package.metadata.tags.clone(),
+            format: package.format.clone(),
+            runtime_state: "enabled".to_owned(),
+            scan_verdict: package.scan.verdict.clone(),
+            is_attachable: package.is_attachable,
+            diagnostics: SkillCatalogDiagnosticsSummaryInput {
+                posture: "clean".to_owned(),
+                highest_severity: None,
+                reason_codes: vec![],
+                issue_count: 0,
+                source_categories: vec![],
+            },
+            readiness: SkillCatalogReadinessSummaryInput {
+                posture: if setup_required {
+                    "setup_required"
+                } else {
+                    "ready"
+                }
+                .to_owned(),
+                missing_requirement_kinds: if setup_required {
+                    vec!["environment".to_owned()]
+                } else {
+                    vec![]
+                },
+                missing_requirement_names: package.readiness.required_environment_variables.clone(),
+                reason_codes: vec![],
+            },
+            effectiveness: SkillCatalogEffectivenessSummaryInput {
+                feedback: None,
+                posture: "insufficient_data".to_owned(),
+                usage_count: 0,
+                success_count: 0,
+                failure_count: 0,
+                reason_codes: vec![],
+            },
+            lifecycle: SkillCatalogLifecycleSummaryInput {
+                has_registry_entry: false,
+                has_active_version: false,
+                rollback_available: false,
+                readiness_posture: "not_managed".to_owned(),
+            },
+            availability_input: SkillAvailabilityEvaluationInput {
+                scan_blocked: package.scan.verdict == SkillPackageScanVerdict::Block,
+                scan_warning: package.scan.verdict == SkillPackageScanVerdict::Warn,
+                setup_required,
+                ..SkillAvailabilityEvaluationInput::default()
+            },
+            shadowed_sources: vec![],
+            human_summary: "Structured metadata only.".to_owned(),
+        })
+        .unwrap_or_else(|error| panic!("preview catalog fixture rejected field {}", error.field())),
+    )
+}
+
+fn package(
+    verdict: SkillPackageScanVerdict,
+    is_attachable: bool,
+    setup_required: bool,
+    linked_content: &str,
+) -> SkillPackageDescriptor {
+    SkillPackageDescriptor {
+        metadata: SkillPackageMetadata {
+            name: "skill.safe-execution".to_owned(),
+            description: "Inspect a package without activating it.".to_owned(),
+            version: "1.0.0".to_owned(),
+            category: "safety".to_owned(),
+            tags: vec!["safe".to_owned()],
+        },
+        source: SkillPackageSource {
+            kind: SkillPackageSourceKind::Workspace,
+            root_label: "ABSOLUTE_PATH_SENTINEL_017_M2".to_owned(),
+            relative_package_path: Some("skills/safe-execution".to_owned()),
+        },
+        format: SkillPackageFormat::DirectorySkillPackage,
+        conditions: SkillPackageConditionSummary::default(),
+        readiness: SkillPackageReadiness {
+            required_environment_variables: if setup_required {
+                vec!["SAFE_MODE".to_owned()]
+            } else {
+                vec![]
+            },
+            required_config_keys: vec![],
+        },
+        context_blocks: vec![SkillContextBlock::new(
+            "Safe execution",
+            "SKILL_BODY_SENTINEL_017_M2",
+        )],
+        linked_files: vec![SkillLinkedFileDescriptor {
+            relative_path: "references/guide.md".to_owned(),
+            kind: SkillLinkedFileKind::Reference,
+            size_bytes: linked_content.len() as u64,
+            content_digest: sha256(linked_content),
+            scan_state: match verdict {
+                SkillPackageScanVerdict::Allow => SkillLinkedFileScanState::Allow,
+                SkillPackageScanVerdict::Warn => SkillLinkedFileScanState::Warn,
+                SkillPackageScanVerdict::Block => SkillLinkedFileScanState::Block,
+            },
+            reasons: vec!["REFERENCE_CONTENT_SENTINEL_017_M2".to_owned()],
+        }],
+        scan: SkillPackageScanReport {
+            verdict,
+            reasons: vec!["REFERENCE_CONTENT_SENTINEL_017_M2".to_owned()],
+        },
+        is_attachable,
+        may_be_runtime_owner: false,
+    }
+}
+
+fn sha256(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("sha256:{:x}", Sha256::digest(value.as_bytes()))
+}

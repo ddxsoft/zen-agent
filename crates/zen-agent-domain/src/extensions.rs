@@ -726,6 +726,7 @@ pub struct SkillLinkedFileDescriptor {
     pub relative_path: String,
     pub kind: SkillLinkedFileKind,
     pub size_bytes: u64,
+    pub content_digest: String,
     pub scan_state: SkillLinkedFileScanState,
     pub reasons: Vec<String>,
 }

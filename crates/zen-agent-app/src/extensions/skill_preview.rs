@@ -1,0 +1,1054 @@
+use std::{fmt, path::Component};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_domain::{
+    LocalExecutableSourceSnapshot, SessionId, SessionSkillIdentityValue, SessionSkillName,
+    SessionSkillReasonCode, SessionSkillSourceKind, SkillAttachmentBudgetPosture,
+    SkillAttachmentBudgetProjection, SkillAttachmentContentIdentity, SkillAttachmentProposalId,
+    SkillAttachmentProposalStatus, SkillAuthoringBudgetPosture, SkillLinkedFileKind,
+    SkillLinkedFileScanState, SkillPackageDescriptor, SkillPackageScanVerdict,
+    SkillPackageSourceKind,
+};
+
+use super::{
+    catalog_snapshot::SkillCatalogEntrySnapshot,
+    skill_attachment_evaluator::SkillAttachmentDecision,
+    skill_prompt_renderer::project_skill_authoring_render,
+};
+
+pub const MAX_SKILL_PREVIEW_INTENT_BYTES: usize = 1024;
+pub const MAX_SKILL_PREVIEW_TOOL_RESULT_BYTES: usize = 16 * 1024;
+pub const MAX_SKILL_PREVIEW_LINKED_FILES: usize = 64;
+pub const MAX_SKILL_PREVIEW_REQUIREMENTS: usize = 64;
+pub const MAX_SKILL_PREVIEW_DIAGNOSTICS: usize = 16;
+pub const MAX_SKILL_PREVIEW_TEXT_BYTES: usize = 1024;
+pub const MAX_SKILL_PREVIEW_RELATIVE_PATH_BYTES: usize = 512;
+pub const MAX_SKILL_PREVIEW_TAGS: usize = 32;
+pub const MAX_SKILL_PREVIEW_TAG_BYTES: usize = 128;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillPreviewBuildError {
+    InvalidRequest(String),
+    UnsafeProjection(String),
+}
+
+impl fmt::Display for SkillPreviewBuildError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidRequest(reason) => {
+                write!(formatter, "invalid skill preview request: {reason}")
+            }
+            Self::UnsafeProjection(reason) => {
+                write!(formatter, "unsafe skill preview projection: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SkillPreviewBuildError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewSkillForSessionRequest {
+    pub session_id: String,
+    pub skill_name: String,
+    pub intent_summary: Option<String>,
+}
+
+impl PreviewSkillForSessionRequest {
+    pub fn validate(
+        self,
+    ) -> Result<ValidatedPreviewSkillForSessionRequest, SkillPreviewBuildError> {
+        let session_id = Uuid::parse_str(self.session_id.trim())
+            .map(SessionId)
+            .map_err(|_| {
+                SkillPreviewBuildError::InvalidRequest("session_id must be a UUID".to_owned())
+            })?;
+        let skill_name = SessionSkillName::new(self.skill_name).map_err(|_| {
+            SkillPreviewBuildError::InvalidRequest("skill_name is invalid".to_owned())
+        })?;
+        let intent_summary = match self.intent_summary {
+            Some(value) => {
+                let value = value.trim().to_owned();
+                validate_visible_text(
+                    &value,
+                    "intent_summary",
+                    MAX_SKILL_PREVIEW_INTENT_BYTES,
+                    false,
+                )?;
+                Some(value)
+            }
+            None => None,
+        };
+        Ok(ValidatedPreviewSkillForSessionRequest {
+            session_id,
+            skill_name,
+            intent_summary,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedPreviewSkillForSessionRequest {
+    session_id: SessionId,
+    skill_name: SessionSkillName,
+    intent_summary: Option<String>,
+}
+
+impl ValidatedPreviewSkillForSessionRequest {
+    pub fn session_id(&self) -> &SessionId {
+        &self.session_id
+    }
+    pub fn skill_name(&self) -> &SessionSkillName {
+        &self.skill_name
+    }
+    pub fn intent_summary(&self) -> Option<&str> {
+        self.intent_summary.as_deref()
+    }
+}
+
+macro_rules! preview_string_enum {
+    ($name:ident { $($variant:ident => $value:literal,)+ }) => {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum $name { $($variant,)+ Unknown(String) }
+        impl $name {
+            pub fn as_str(&self) -> &str {
+                match self { $(Self::$variant => $value,)+ Self::Unknown(value) => value }
+            }
+        }
+        impl Serialize for $name {
+            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+            where S: serde::Serializer { serializer.serialize_str(self.as_str()) }
+        }
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where D: serde::Deserializer<'de> {
+                let value = String::deserialize(deserializer)?;
+                Ok(match value.as_str() { $($value => Self::$variant,)+ _ => Self::Unknown(value) })
+            }
+        }
+    };
+}
+
+preview_string_enum!(SkillPreviewPosture {
+    Ready => "ready",
+    Warn => "warn",
+    SetupRequired => "setup_required",
+    Blocked => "blocked",
+    BudgetBlocked => "budget_blocked",
+    Degraded => "degraded",
+});
+
+preview_string_enum!(SkillPreviewNextAction {
+    Confirm => "confirm",
+    CompleteSetup => "complete_setup",
+    Inspect => "inspect",
+    Retry => "retry",
+    None => "none",
+});
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPreviewContentIdentity {
+    stable_skill_name: String,
+    source_kind: String,
+    source_root_identity: String,
+    package_version: Option<String>,
+    lifecycle_version_id: Option<String>,
+    content_hash: String,
+    catalog_scope_fingerprint: String,
+    attachment_decision_digest: String,
+}
+
+impl SkillPreviewContentIdentity {
+    pub fn stable_skill_name(&self) -> &str {
+        &self.stable_skill_name
+    }
+    pub fn source_kind(&self) -> &str {
+        &self.source_kind
+    }
+    pub fn source_root_identity(&self) -> &str {
+        &self.source_root_identity
+    }
+    pub fn package_version(&self) -> Option<&str> {
+        self.package_version.as_deref()
+    }
+    pub fn lifecycle_version_id(&self) -> Option<&str> {
+        self.lifecycle_version_id.as_deref()
+    }
+    pub fn content_hash(&self) -> &str {
+        &self.content_hash
+    }
+    pub fn catalog_scope_fingerprint(&self) -> &str {
+        &self.catalog_scope_fingerprint
+    }
+    pub fn attachment_decision_digest(&self) -> &str {
+        &self.attachment_decision_digest
+    }
+
+    pub fn proposal_identity(
+        &self,
+    ) -> Result<SkillAttachmentContentIdentity, SkillPreviewBuildError> {
+        Ok(SkillAttachmentContentIdentity {
+            stable_skill_name: SessionSkillName::new(self.stable_skill_name.clone())
+                .map_err(|_| unsafe_field("stable_skill_name"))?,
+            source_kind: source_kind_from_wire(&self.source_kind)?,
+            source_root_identity: identity_value(
+                &self.source_root_identity,
+                "source_root_identity",
+            )?,
+            package_version: self
+                .package_version
+                .as_ref()
+                .map(|value| identity_value(value, "package_version"))
+                .transpose()?,
+            lifecycle_version_id: self
+                .lifecycle_version_id
+                .as_ref()
+                .map(|value| identity_value(value, "lifecycle_version_id"))
+                .transpose()?,
+            content_hash: identity_value(&self.content_hash, "content_hash")?,
+            catalog_scope_fingerprint: identity_value(
+                &self.catalog_scope_fingerprint,
+                "catalog_scope_fingerprint",
+            )?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPreviewMetadata {
+    display_name: String,
+    description: String,
+    category: String,
+    tags: Vec<String>,
+}
+impl SkillPreviewMetadata {
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+    pub fn category(&self) -> &str {
+        &self.category
+    }
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPreviewDiagnostics {
+    scan_verdict: String,
+    reason_codes: Vec<String>,
+    issue_count: u32,
+    missing_requirement_names: Vec<String>,
+    required_tools: Vec<String>,
+    required_toolsets: Vec<String>,
+    required_runtimes: Vec<String>,
+}
+impl SkillPreviewDiagnostics {
+    pub fn scan_verdict(&self) -> &str {
+        &self.scan_verdict
+    }
+    pub fn reason_codes(&self) -> &[String] {
+        &self.reason_codes
+    }
+    pub fn issue_count(&self) -> u32 {
+        self.issue_count
+    }
+    pub fn missing_requirement_names(&self) -> &[String] {
+        &self.missing_requirement_names
+    }
+    pub fn required_tools(&self) -> &[String] {
+        &self.required_tools
+    }
+    pub fn required_toolsets(&self) -> &[String] {
+        &self.required_toolsets
+    }
+    pub fn required_runtimes(&self) -> &[String] {
+        &self.required_runtimes
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPreviewLinkedFile {
+    kind: String,
+    relative_path: String,
+    size_bytes: u64,
+    content_digest: String,
+    scan_state: String,
+}
+impl SkillPreviewLinkedFile {
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+    pub fn relative_path(&self) -> &str {
+        &self.relative_path
+    }
+    pub fn size_bytes(&self) -> u64 {
+        self.size_bytes
+    }
+    pub fn content_digest(&self) -> &str {
+        &self.content_digest
+    }
+    pub fn scan_state(&self) -> &str {
+        &self.scan_state
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPreviewExecutableSummary {
+    declaration_count: u32,
+    state: String,
+    enabled: bool,
+    approval_required_count: u32,
+    required_sandbox_capabilities: Vec<String>,
+    reason_codes: Vec<String>,
+}
+impl SkillPreviewExecutableSummary {
+    pub fn declaration_count(&self) -> u32 {
+        self.declaration_count
+    }
+    pub fn state(&self) -> &str {
+        &self.state
+    }
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+    pub fn approval_required_count(&self) -> u32 {
+        self.approval_required_count
+    }
+    pub fn required_sandbox_capabilities(&self) -> &[String] {
+        &self.required_sandbox_capabilities
+    }
+    pub fn reason_codes(&self) -> &[String] {
+        &self.reason_codes
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPreviewProposalSummary {
+    proposal_id: SkillAttachmentProposalId,
+    status: SkillAttachmentProposalStatus,
+    created_at: OffsetDateTime,
+    expires_at: OffsetDateTime,
+}
+impl SkillPreviewProposalSummary {
+    pub fn new(
+        proposal_id: SkillAttachmentProposalId,
+        status: SkillAttachmentProposalStatus,
+        created_at: OffsetDateTime,
+        expires_at: OffsetDateTime,
+    ) -> Self {
+        Self {
+            proposal_id,
+            status,
+            created_at,
+            expires_at,
+        }
+    }
+    pub fn proposal_id(&self) -> &SkillAttachmentProposalId {
+        &self.proposal_id
+    }
+    pub fn status(&self) -> &SkillAttachmentProposalStatus {
+        &self.status
+    }
+    pub fn created_at(&self) -> OffsetDateTime {
+        self.created_at
+    }
+    pub fn expires_at(&self) -> OffsetDateTime {
+        self.expires_at
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPreviewOmittedCounts {
+    diagnostics: u32,
+    requirements: u32,
+    linked_files: u32,
+}
+impl SkillPreviewOmittedCounts {
+    pub fn diagnostics(&self) -> u32 {
+        self.diagnostics
+    }
+    pub fn requirements(&self) -> u32 {
+        self.requirements
+    }
+    pub fn linked_files(&self) -> u32 {
+        self.linked_files
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPreviewSnapshot {
+    contract_kind: String,
+    content_identity: SkillPreviewContentIdentity,
+    metadata: SkillPreviewMetadata,
+    catalog_generated_at: OffsetDateTime,
+    posture: SkillPreviewPosture,
+    match_reason_codes: Vec<String>,
+    diagnostics: SkillPreviewDiagnostics,
+    linked_files: Vec<SkillPreviewLinkedFile>,
+    budget: SkillAttachmentBudgetProjection,
+    executable: SkillPreviewExecutableSummary,
+    proposal: Option<SkillPreviewProposalSummary>,
+    reason_codes: Vec<SessionSkillReasonCode>,
+    next_action: SkillPreviewNextAction,
+    omitted_counts: SkillPreviewOmittedCounts,
+    human_summary: String,
+}
+
+impl SkillPreviewSnapshot {
+    pub fn contract_kind(&self) -> &str {
+        &self.contract_kind
+    }
+    pub fn content_identity(&self) -> &SkillPreviewContentIdentity {
+        &self.content_identity
+    }
+    pub fn metadata(&self) -> &SkillPreviewMetadata {
+        &self.metadata
+    }
+    pub fn catalog_generated_at(&self) -> OffsetDateTime {
+        self.catalog_generated_at
+    }
+    pub fn posture(&self) -> &SkillPreviewPosture {
+        &self.posture
+    }
+    pub fn match_reason_codes(&self) -> &[String] {
+        &self.match_reason_codes
+    }
+    pub fn diagnostics(&self) -> &SkillPreviewDiagnostics {
+        &self.diagnostics
+    }
+    pub fn linked_files(&self) -> &[SkillPreviewLinkedFile] {
+        &self.linked_files
+    }
+    pub fn budget(&self) -> &SkillAttachmentBudgetProjection {
+        &self.budget
+    }
+    pub fn executable(&self) -> &SkillPreviewExecutableSummary {
+        &self.executable
+    }
+    pub fn proposal(&self) -> Option<&SkillPreviewProposalSummary> {
+        self.proposal.as_ref()
+    }
+    pub fn reason_codes(&self) -> &[SessionSkillReasonCode] {
+        &self.reason_codes
+    }
+    pub fn next_action(&self) -> &SkillPreviewNextAction {
+        &self.next_action
+    }
+    pub fn omitted_counts(&self) -> &SkillPreviewOmittedCounts {
+        &self.omitted_counts
+    }
+    pub fn human_summary(&self) -> &str {
+        &self.human_summary
+    }
+
+    pub(crate) fn attach_proposal(&mut self, proposal: SkillPreviewProposalSummary) {
+        self.proposal = Some(proposal);
+        self.next_action = SkillPreviewNextAction::Confirm;
+    }
+
+    pub(crate) fn add_reason(&mut self, reason: SessionSkillReasonCode) {
+        if !self.reason_codes.iter().any(|existing| existing == &reason) {
+            self.reason_codes.push(reason);
+            self.reason_codes
+                .sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        }
+    }
+}
+
+pub struct SkillPreviewBuildInput {
+    pub request: ValidatedPreviewSkillForSessionRequest,
+    pub catalog_scope_fingerprint: String,
+    pub catalog_generated_at: OffsetDateTime,
+    pub catalog_entry: SkillCatalogEntrySnapshot,
+    pub package: SkillPackageDescriptor,
+    pub lifecycle_version_id: Option<String>,
+    pub attachment_decision: SkillAttachmentDecision,
+    pub budget_projection: SkillAttachmentBudgetProjection,
+    pub executable_source: Option<LocalExecutableSourceSnapshot>,
+    pub match_reason_codes: Vec<String>,
+}
+
+pub fn project_skill_preview_budget(
+    package: &SkillPackageDescriptor,
+) -> SkillAttachmentBudgetProjection {
+    let projection = project_skill_authoring_render(&package.context_blocks, &[]);
+    SkillAttachmentBudgetProjection {
+        estimated_context_bytes: projection.estimated_bytes,
+        estimated_context_tokens: projection.estimated_tokens,
+        context_limit_tokens: Some((projection.limit_bytes + 3) / 4),
+        posture: match projection.budget_posture {
+            SkillAuthoringBudgetPosture::WithinLimit => SkillAttachmentBudgetPosture::Fits,
+            SkillAuthoringBudgetPosture::ExceedsLimit => SkillAttachmentBudgetPosture::Blocked,
+            SkillAuthoringBudgetPosture::Unknown(_) => SkillAttachmentBudgetPosture::Blocked,
+        },
+    }
+}
+
+pub fn build_skill_preview_snapshot(
+    input: SkillPreviewBuildInput,
+) -> Result<SkillPreviewSnapshot, SkillPreviewBuildError> {
+    if input.request.skill_name().as_str() != input.catalog_entry.identity().stable_name()
+        || input.request.skill_name().as_str() != input.package.metadata.name
+    {
+        return Err(unsafe_field("stable_skill_name"));
+    }
+    validate_digest(
+        &input.catalog_scope_fingerprint,
+        "catalog_scope_fingerprint",
+    )?;
+    let metadata = SkillPreviewMetadata {
+        display_name: bounded_text(
+            input.catalog_entry.display_name(),
+            "display_name",
+            MAX_SKILL_PREVIEW_TEXT_BYTES,
+        )?,
+        description: bounded_text(
+            input.catalog_entry.description(),
+            "description",
+            MAX_SKILL_PREVIEW_TEXT_BYTES,
+        )?,
+        category: bounded_text(
+            input.catalog_entry.category(),
+            "category",
+            MAX_SKILL_PREVIEW_TEXT_BYTES,
+        )?,
+        tags: bounded_list(
+            input.catalog_entry.tags(),
+            MAX_SKILL_PREVIEW_TAGS,
+            MAX_SKILL_PREVIEW_TAG_BYTES,
+            "tag",
+        )?,
+    };
+    let mut linked_files = input
+        .package
+        .linked_files
+        .iter()
+        .map(|file| {
+            validate_relative_path(&file.relative_path)?;
+            validate_digest_or_unavailable(&file.content_digest, "linked_file.content_digest")?;
+            Ok(SkillPreviewLinkedFile {
+                kind: linked_file_kind(&file.kind).to_owned(),
+                relative_path: file.relative_path.clone(),
+                size_bytes: file.size_bytes,
+                content_digest: file.content_digest.clone(),
+                scan_state: linked_scan_state(&file.scan_state).to_owned(),
+            })
+        })
+        .collect::<Result<Vec<_>, SkillPreviewBuildError>>()?;
+    linked_files.sort_by(|left, right| {
+        linked_kind_rank(&left.kind)
+            .cmp(&linked_kind_rank(&right.kind))
+            .then_with(|| left.relative_path.cmp(&right.relative_path))
+    });
+    let omitted_linked = linked_files
+        .len()
+        .saturating_sub(MAX_SKILL_PREVIEW_LINKED_FILES) as u32;
+    linked_files.truncate(MAX_SKILL_PREVIEW_LINKED_FILES);
+
+    let mut diagnostic_reasons = input
+        .catalog_entry
+        .diagnostics()
+        .reason_codes()
+        .iter()
+        .map(|reason| reason.as_str().to_owned())
+        .collect::<Vec<_>>();
+    diagnostic_reasons.extend(
+        input
+            .package
+            .scan
+            .reasons
+            .iter()
+            .map(|_| "skill.preview.scan_diagnostic_withheld".to_owned()),
+    );
+    diagnostic_reasons.sort();
+    diagnostic_reasons.dedup();
+    let omitted_diagnostics = diagnostic_reasons
+        .len()
+        .saturating_sub(MAX_SKILL_PREVIEW_DIAGNOSTICS) as u32;
+    diagnostic_reasons.truncate(MAX_SKILL_PREVIEW_DIAGNOSTICS);
+
+    let mut missing = input
+        .catalog_entry
+        .readiness()
+        .missing_requirement_names()
+        .to_vec();
+    missing.sort();
+    missing.dedup();
+    let mut required_tools = input.package.conditions.requires_tools.clone();
+    required_tools.sort();
+    required_tools.dedup();
+    let mut required_toolsets = input.package.conditions.requires_toolsets.clone();
+    required_toolsets.sort();
+    required_toolsets.dedup();
+    let required_runtimes = Vec::new();
+    let requirement_total = missing.len() + required_tools.len() + required_toolsets.len();
+    let omitted_requirements =
+        requirement_total.saturating_sub(MAX_SKILL_PREVIEW_REQUIREMENTS) as u32;
+    truncate_requirement_lists(
+        &mut missing,
+        &mut required_tools,
+        &mut required_toolsets,
+        MAX_SKILL_PREVIEW_REQUIREMENTS,
+    );
+
+    let content_hash = derive_package_content_hash(&input.package);
+    let source_kind = session_source_kind(&input.package.source.kind);
+    let source_root_identity = opaque_digest(&[
+        source_kind.as_str().as_bytes(),
+        input.package.source.root_label.as_bytes(),
+    ]);
+    let decision_reason = match &input.attachment_decision {
+        SkillAttachmentDecision::Attach(_) => "attachable",
+        SkillAttachmentDecision::Skip(skipped) => skipped.reason_code.as_str(),
+    };
+    let attachment_decision_digest = derive_decision_digest(
+        &content_hash,
+        &input.package,
+        decision_reason,
+        &input.budget_projection,
+    );
+    let identity = SkillPreviewContentIdentity {
+        stable_skill_name: input.request.skill_name().as_str().to_owned(),
+        source_kind: source_kind.as_str().to_owned(),
+        source_root_identity,
+        package_version: Some(bounded_identity(
+            &input.package.metadata.version,
+            "package_version",
+        )?),
+        lifecycle_version_id: input
+            .lifecycle_version_id
+            .map(|value| bounded_identity(&value, "lifecycle_version_id"))
+            .transpose()?,
+        content_hash,
+        catalog_scope_fingerprint: input.catalog_scope_fingerprint,
+        attachment_decision_digest,
+    };
+    identity.proposal_identity()?;
+
+    let (posture, mut reason_codes, next_action) = preview_posture(
+        &input.attachment_decision,
+        &input.package,
+        &input.budget_projection,
+    );
+    reason_codes.push(SessionSkillReasonCode::PreviewContentWithheld);
+    reason_codes.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    reason_codes.dedup();
+    let executable = executable_summary(input.executable_source.as_ref());
+    let human_summary = bounded_text(
+        input.catalog_entry.human_summary(),
+        "human_summary",
+        MAX_SKILL_PREVIEW_TEXT_BYTES,
+    )?;
+    let mut snapshot = SkillPreviewSnapshot {
+        contract_kind: "skill_preview".to_owned(),
+        content_identity: identity,
+        metadata,
+        catalog_generated_at: input.catalog_generated_at,
+        posture,
+        match_reason_codes: bounded_reason_list(input.match_reason_codes)?,
+        diagnostics: SkillPreviewDiagnostics {
+            scan_verdict: scan_verdict(&input.package.scan.verdict).to_owned(),
+            reason_codes: diagnostic_reasons,
+            issue_count: input.catalog_entry.diagnostics().issue_count(),
+            missing_requirement_names: bounded_list(
+                &missing,
+                MAX_SKILL_PREVIEW_REQUIREMENTS,
+                128,
+                "requirement",
+            )?,
+            required_tools: bounded_list(
+                &required_tools,
+                MAX_SKILL_PREVIEW_REQUIREMENTS,
+                128,
+                "required_tool",
+            )?,
+            required_toolsets: bounded_list(
+                &required_toolsets,
+                MAX_SKILL_PREVIEW_REQUIREMENTS,
+                128,
+                "required_toolset",
+            )?,
+            required_runtimes,
+        },
+        linked_files,
+        budget: input.budget_projection,
+        executable,
+        proposal: None,
+        reason_codes,
+        next_action,
+        omitted_counts: SkillPreviewOmittedCounts {
+            diagnostics: omitted_diagnostics,
+            requirements: omitted_requirements,
+            linked_files: omitted_linked,
+        },
+        human_summary,
+    };
+    reduce_snapshot_to_bound(&mut snapshot)?;
+    Ok(snapshot)
+}
+
+pub fn project_skill_preview_tool_json(
+    snapshot: &SkillPreviewSnapshot,
+) -> Result<String, SkillPreviewBuildError> {
+    let mut reduced = snapshot.clone();
+    reduce_snapshot_to_bound(&mut reduced)?;
+    serde_json::to_string(&reduced).map_err(|_| unsafe_field("serialization"))
+}
+
+fn reduce_snapshot_to_bound(
+    snapshot: &mut SkillPreviewSnapshot,
+) -> Result<(), SkillPreviewBuildError> {
+    loop {
+        let bytes = serde_json::to_vec(snapshot).map_err(|_| unsafe_field("serialization"))?;
+        if bytes.len() <= MAX_SKILL_PREVIEW_TOOL_RESULT_BYTES {
+            return Ok(());
+        }
+        if snapshot.linked_files.pop().is_some() {
+            snapshot.omitted_counts.linked_files += 1;
+            continue;
+        }
+        if snapshot.diagnostics.required_tools.pop().is_some() {
+            snapshot.omitted_counts.requirements += 1;
+            continue;
+        }
+        if snapshot.diagnostics.required_toolsets.pop().is_some() {
+            snapshot.omitted_counts.requirements += 1;
+            continue;
+        }
+        if snapshot
+            .diagnostics
+            .missing_requirement_names
+            .pop()
+            .is_some()
+        {
+            snapshot.omitted_counts.requirements += 1;
+            continue;
+        }
+        if snapshot.diagnostics.reason_codes.pop().is_some() {
+            snapshot.omitted_counts.diagnostics += 1;
+            continue;
+        }
+        return Err(SkillPreviewBuildError::UnsafeProjection(
+            "mandatory preview fields exceed 16384 bytes".to_owned(),
+        ));
+    }
+}
+
+fn preview_posture(
+    decision: &SkillAttachmentDecision,
+    package: &SkillPackageDescriptor,
+    budget: &SkillAttachmentBudgetProjection,
+) -> (
+    SkillPreviewPosture,
+    Vec<SessionSkillReasonCode>,
+    SkillPreviewNextAction,
+) {
+    if budget.posture == SkillAttachmentBudgetPosture::Blocked {
+        return (
+            SkillPreviewPosture::BudgetBlocked,
+            vec![SessionSkillReasonCode::PreviewBudgetBlocked],
+            SkillPreviewNextAction::Inspect,
+        );
+    }
+    match decision {
+        SkillAttachmentDecision::Attach(_)
+            if package.scan.verdict == SkillPackageScanVerdict::Warn =>
+        {
+            (
+                SkillPreviewPosture::Warn,
+                vec![SessionSkillReasonCode::PreviewReady],
+                SkillPreviewNextAction::None,
+            )
+        }
+        SkillAttachmentDecision::Attach(_) => (
+            SkillPreviewPosture::Ready,
+            vec![SessionSkillReasonCode::PreviewReady],
+            SkillPreviewNextAction::None,
+        ),
+        SkillAttachmentDecision::Skip(skipped) if skipped.reason_code == "setup_needed" => (
+            SkillPreviewPosture::SetupRequired,
+            vec![SessionSkillReasonCode::PreviewSetupRequired],
+            SkillPreviewNextAction::CompleteSetup,
+        ),
+        SkillAttachmentDecision::Skip(_) => (
+            SkillPreviewPosture::Blocked,
+            vec![SessionSkillReasonCode::PreviewBlocked],
+            SkillPreviewNextAction::Inspect,
+        ),
+    }
+}
+
+fn executable_summary(
+    source: Option<&LocalExecutableSourceSnapshot>,
+) -> SkillPreviewExecutableSummary {
+    match source {
+        Some(source) => {
+            let mut capabilities = source.required_sandbox_capabilities.clone();
+            capabilities.sort();
+            capabilities.dedup();
+            SkillPreviewExecutableSummary {
+                declaration_count: source.tool_count.min(u32::MAX as usize) as u32,
+                state: format!("{:?}", source.state).to_ascii_lowercase(),
+                enabled: source.enabled,
+                approval_required_count: source.requires_approval_count.min(u32::MAX as usize)
+                    as u32,
+                required_sandbox_capabilities: capabilities,
+                reason_codes: vec![format!("{:?}", source.reason_code).to_ascii_lowercase()],
+            }
+        }
+        None => SkillPreviewExecutableSummary {
+            declaration_count: 0,
+            state: "absent".to_owned(),
+            enabled: false,
+            approval_required_count: 0,
+            required_sandbox_capabilities: vec![],
+            reason_codes: vec![],
+        },
+    }
+}
+
+fn derive_package_content_hash(package: &SkillPackageDescriptor) -> String {
+    let mut hasher = Sha256::new();
+    hash_part(&mut hasher, package.metadata.name.as_bytes());
+    hash_part(
+        &mut hasher,
+        source_kind_label(&package.source.kind).as_bytes(),
+    );
+    hash_part(
+        &mut hasher,
+        opaque_digest(&[
+            source_kind_label(&package.source.kind).as_bytes(),
+            package.source.root_label.as_bytes(),
+        ])
+        .as_bytes(),
+    );
+    hash_part(&mut hasher, package.metadata.version.as_bytes());
+    for block in &package.context_blocks {
+        hash_part(&mut hasher, block.title.as_bytes());
+        hash_part(
+            &mut hasher,
+            Sha256::digest(block.content.as_bytes()).as_slice(),
+        );
+    }
+    let mut files = package.linked_files.iter().collect::<Vec<_>>();
+    files.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    for file in files {
+        for value in [
+            file.relative_path.as_str(),
+            linked_file_kind(&file.kind),
+            &file.size_bytes.to_string(),
+            &file.content_digest,
+            linked_scan_state(&file.scan_state),
+        ] {
+            hash_part(&mut hasher, value.as_bytes());
+        }
+    }
+    hash_part(&mut hasher, scan_verdict(&package.scan.verdict).as_bytes());
+    hash_part(
+        &mut hasher,
+        if package.is_attachable {
+            b"true"
+        } else {
+            b"false"
+        },
+    );
+    format!("sha256:{:x}", hasher.finalize())
+}
+
+fn derive_decision_digest(
+    content_hash: &str,
+    package: &SkillPackageDescriptor,
+    decision_reason: &str,
+    budget: &SkillAttachmentBudgetProjection,
+) -> String {
+    let mut hasher = Sha256::new();
+    for value in [
+        content_hash,
+        scan_verdict(&package.scan.verdict),
+        decision_reason,
+        budget.posture.as_str(),
+    ] {
+        hash_part(&mut hasher, value.as_bytes());
+    }
+    let mut reasons = package.scan.reasons.clone();
+    reasons.sort();
+    reasons.dedup();
+    for reason in reasons {
+        hash_part(&mut hasher, opaque_digest(&[reason.as_bytes()]).as_bytes());
+    }
+    format!("sha256:{:x}", hasher.finalize())
+}
+
+fn hash_part(hasher: &mut Sha256, value: &[u8]) {
+    hasher.update((value.len() as u64).to_be_bytes());
+    hasher.update(value);
+}
+fn opaque_digest(parts: &[&[u8]]) -> String {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hash_part(&mut hasher, part);
+    }
+    format!("sha256:{:x}", hasher.finalize())
+}
+fn source_kind_label(kind: &SkillPackageSourceKind) -> &'static str {
+    match kind {
+        SkillPackageSourceKind::Workspace => "workspace",
+        SkillPackageSourceKind::Profile => "profile",
+        SkillPackageSourceKind::Static => "static",
+    }
+}
+fn session_source_kind(kind: &SkillPackageSourceKind) -> SessionSkillSourceKind {
+    match kind {
+        SkillPackageSourceKind::Workspace => SessionSkillSourceKind::Workspace,
+        SkillPackageSourceKind::Profile => SessionSkillSourceKind::Profile,
+        SkillPackageSourceKind::Static => SessionSkillSourceKind::Static,
+    }
+}
+fn source_kind_from_wire(value: &str) -> Result<SessionSkillSourceKind, SkillPreviewBuildError> {
+    match value {
+        "workspace" => Ok(SessionSkillSourceKind::Workspace),
+        "profile" => Ok(SessionSkillSourceKind::Profile),
+        "static" => Ok(SessionSkillSourceKind::Static),
+        _ => Err(unsafe_field("source_kind")),
+    }
+}
+fn scan_verdict(value: &SkillPackageScanVerdict) -> &'static str {
+    match value {
+        SkillPackageScanVerdict::Allow => "allow",
+        SkillPackageScanVerdict::Warn => "warn",
+        SkillPackageScanVerdict::Block => "block",
+    }
+}
+fn linked_file_kind(value: &SkillLinkedFileKind) -> &'static str {
+    match value {
+        SkillLinkedFileKind::Reference => "reference",
+        SkillLinkedFileKind::Template => "template",
+        SkillLinkedFileKind::Script => "script",
+        SkillLinkedFileKind::Asset => "asset",
+        SkillLinkedFileKind::Other => "other",
+    }
+}
+fn linked_scan_state(value: &SkillLinkedFileScanState) -> &'static str {
+    match value {
+        SkillLinkedFileScanState::Allow => "allow",
+        SkillLinkedFileScanState::Warn => "warn",
+        SkillLinkedFileScanState::Block => "block",
+    }
+}
+fn linked_kind_rank(value: &str) -> u8 {
+    match value {
+        "reference" => 0,
+        "template" => 1,
+        "script" => 2,
+        "asset" => 3,
+        _ => 4,
+    }
+}
+
+fn validate_visible_text(
+    value: &str,
+    field: &str,
+    max: usize,
+    allow_empty: bool,
+) -> Result<(), SkillPreviewBuildError> {
+    if (!allow_empty && value.is_empty())
+        || value.len() > max
+        || value.chars().any(char::is_control)
+    {
+        return Err(SkillPreviewBuildError::InvalidRequest(format!(
+            "{field} must be bounded visible text"
+        )));
+    }
+    Ok(())
+}
+fn bounded_text(value: &str, field: &str, max: usize) -> Result<String, SkillPreviewBuildError> {
+    validate_visible_text(value, field, max, false).map_err(|_| unsafe_field(field))?;
+    Ok(value.to_owned())
+}
+fn bounded_identity(value: &str, field: &str) -> Result<String, SkillPreviewBuildError> {
+    identity_value(value, field).map(|identity| identity.as_str().to_owned())
+}
+fn identity_value(
+    value: &str,
+    field: &str,
+) -> Result<SessionSkillIdentityValue, SkillPreviewBuildError> {
+    SessionSkillIdentityValue::new(value.to_owned()).map_err(|_| unsafe_field(field))
+}
+fn validate_digest(value: &str, field: &str) -> Result<(), SkillPreviewBuildError> {
+    if value.len() != 71
+        || !value.starts_with("sha256:")
+        || !value[7..]
+            .chars()
+            .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
+    {
+        return Err(unsafe_field(field));
+    }
+    Ok(())
+}
+fn validate_digest_or_unavailable(value: &str, field: &str) -> Result<(), SkillPreviewBuildError> {
+    if value == "sha256:unavailable" {
+        Ok(())
+    } else {
+        validate_digest(value, field)
+    }
+}
+fn validate_relative_path(value: &str) -> Result<(), SkillPreviewBuildError> {
+    if value.is_empty()
+        || value.len() > MAX_SKILL_PREVIEW_RELATIVE_PATH_BYTES
+        || value.contains('\\')
+        || value.chars().any(char::is_control)
+    {
+        return Err(unsafe_field("linked_file.relative_path"));
+    }
+    let path = std::path::Path::new(value);
+    if path.is_absolute()
+        || path.components().any(|part| {
+            matches!(
+                part,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(unsafe_field("linked_file.relative_path"));
+    }
+    Ok(())
+}
+fn bounded_list(
+    values: &[String],
+    max_items: usize,
+    max_bytes: usize,
+    field: &str,
+) -> Result<Vec<String>, SkillPreviewBuildError> {
+    values
+        .iter()
+        .take(max_items)
+        .map(|value| bounded_text(value, field, max_bytes))
+        .collect()
+}
+fn bounded_reason_list(mut values: Vec<String>) -> Result<Vec<String>, SkillPreviewBuildError> {
+    values.sort();
+    values.dedup();
+    bounded_list(&values, MAX_SKILL_PREVIEW_DIAGNOSTICS, 128, "reason_code")
+}
+fn truncate_requirement_lists(
+    first: &mut Vec<String>,
+    second: &mut Vec<String>,
+    third: &mut Vec<String>,
+    max: usize,
+) {
+    let mut remaining = max;
+    for values in [first, second, third] {
+        values.truncate(remaining);
+        remaining = remaining.saturating_sub(values.len());
+    }
+}
+fn unsafe_field(field: &str) -> SkillPreviewBuildError {
+    SkillPreviewBuildError::UnsafeProjection(format!("{field} is not safe to project"))
+}
