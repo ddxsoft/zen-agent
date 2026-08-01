@@ -325,6 +325,59 @@ impl SkillAttachmentProposal {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_persisted_parts(
+        proposal_id: SkillAttachmentProposalId,
+        session_id: SessionId,
+        skill_identity: SkillAttachmentContentIdentity,
+        attachment_decision_digest: SessionSkillIdentityValue,
+        budget_projection: SkillAttachmentBudgetProjection,
+        reason_codes: Vec<SessionSkillReasonCode>,
+        status: SkillAttachmentProposalStatus,
+        created_at: OffsetDateTime,
+        expires_at: OffsetDateTime,
+        resolved_at: Option<OffsetDateTime>,
+        resolution_source: Option<SkillAttachmentResolutionSource>,
+    ) -> Result<Self> {
+        if expires_at <= created_at {
+            return Err(anyhow!(
+                "skill proposal expires_at must be after created_at"
+            ));
+        }
+        if reason_codes.is_empty() || reason_codes.len() > MAX_SESSION_SKILL_REASON_CODES {
+            return Err(anyhow!(
+                "session skill reason codes must contain 1-{MAX_SESSION_SKILL_REASON_CODES} entries"
+            ));
+        }
+        let pending = status == SkillAttachmentProposalStatus::Pending;
+        if pending && (resolved_at.is_some() || resolution_source.is_some()) {
+            return Err(anyhow!(
+                "pending skill proposal cannot have resolution fields"
+            ));
+        }
+        if !pending && (resolved_at.is_none() || resolution_source.is_none()) {
+            return Err(anyhow!(
+                "terminal skill proposal requires resolution fields"
+            ));
+        }
+        if resolved_at.is_some_and(|value| value < created_at) {
+            return Err(anyhow!("skill proposal resolved_at precedes created_at"));
+        }
+        Ok(Self {
+            proposal_id,
+            session_id,
+            skill_identity,
+            attachment_decision_digest,
+            budget_projection,
+            reason_codes,
+            status,
+            created_at,
+            expires_at,
+            resolved_at,
+            resolution_source,
+        })
+    }
+
     pub fn is_expired_at(&self, now: OffsetDateTime) -> bool {
         self.status == SkillAttachmentProposalStatus::Pending && now >= self.expires_at
     }
@@ -402,8 +455,27 @@ impl SessionSkillState {
     pub fn try_from_parts(
         session_id: SessionId,
         revision: u64,
+        active_attachments: Vec<SessionSkillAttachment>,
+        updated_at: OffsetDateTime,
+    ) -> Result<Self> {
+        Self::from_parts(session_id, revision, active_attachments, updated_at, false)
+    }
+
+    pub fn from_persisted_parts(
+        session_id: SessionId,
+        revision: u64,
+        active_attachments: Vec<SessionSkillAttachment>,
+        updated_at: OffsetDateTime,
+    ) -> Result<Self> {
+        Self::from_parts(session_id, revision, active_attachments, updated_at, true)
+    }
+
+    fn from_parts(
+        session_id: SessionId,
+        revision: u64,
         mut active_attachments: Vec<SessionSkillAttachment>,
         updated_at: OffsetDateTime,
+        allow_unknown: bool,
     ) -> Result<Self> {
         if revision > MAX_SESSION_SKILL_REVISION {
             return Err(anyhow!("session skill revision exceeds SQLite range"));
@@ -414,8 +486,10 @@ impl SessionSkillState {
             ));
         }
         for attachment in &active_attachments {
-            attachment.skill_identity.validate_service_value()?;
-            if !attachment.attached_by.is_known() {
+            if !allow_unknown {
+                attachment.skill_identity.validate_service_value()?;
+            }
+            if !allow_unknown && !attachment.attached_by.is_known() {
                 return Err(anyhow!("session skill attached_by must be known"));
             }
             if attachment.attached_at > updated_at {

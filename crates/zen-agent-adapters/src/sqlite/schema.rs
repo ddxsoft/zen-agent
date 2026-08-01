@@ -598,6 +598,63 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS skill_attachment_proposals (
+            proposal_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            stable_skill_name TEXT NOT NULL,
+            content_identity_json TEXT NOT NULL,
+            content_identity_digest TEXT NOT NULL,
+            attachment_decision_digest TEXT NOT NULL,
+            budget_projection_json TEXT NOT NULL,
+            reason_codes_json TEXT NOT NULL,
+            status TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            resolved_at TEXT,
+            resolution_source TEXT,
+            UNIQUE(proposal_id, session_id),
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_skill_attachment_proposals_session_status_expiry
+        ON skill_attachment_proposals(session_id, status, expires_at, proposal_id);
+
+        CREATE INDEX IF NOT EXISTS idx_skill_attachment_proposals_session_skill_status
+        ON skill_attachment_proposals(session_id, stable_skill_name, status, created_at, proposal_id);
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_attachment_proposals_pending_binding
+        ON skill_attachment_proposals(
+            session_id, stable_skill_name, content_identity_digest, attachment_decision_digest
+        )
+        WHERE status = 'pending';
+
+        CREATE TABLE IF NOT EXISTS session_skill_states (
+            session_id TEXT PRIMARY KEY,
+            revision INTEGER NOT NULL CHECK(revision >= 0),
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS session_skill_attachments (
+            session_id TEXT NOT NULL,
+            stable_skill_name TEXT NOT NULL,
+            content_identity_json TEXT NOT NULL,
+            content_identity_digest TEXT NOT NULL,
+            proposal_id TEXT,
+            attached_by TEXT NOT NULL,
+            attached_at TEXT NOT NULL,
+            PRIMARY KEY(session_id, stable_skill_name),
+            FOREIGN KEY(session_id) REFERENCES session_skill_states(session_id) ON DELETE CASCADE,
+            FOREIGN KEY(proposal_id, session_id)
+                REFERENCES skill_attachment_proposals(proposal_id, session_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS mcp_server_state_overrides (
             workspace_id TEXT NOT NULL,
             server_id TEXT NOT NULL,
