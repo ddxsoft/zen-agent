@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
     time::Instant,
@@ -297,6 +297,13 @@ pub(crate) struct ExtensionService {
 pub(crate) struct CurrentSkillValidation {
     pub session: SessionRecord,
     pub snapshot: SkillPreviewSnapshot,
+    pub package: zen_agent_domain::SkillPackageDescriptor,
+    pub disabled: bool,
+}
+
+enum EffectiveSkillRequest {
+    Confirmed(zen_agent_domain::SkillAttachmentContentIdentity),
+    Legacy,
 }
 
 #[allow(dead_code)]
@@ -850,6 +857,7 @@ impl ExtensionService {
         let CurrentSkillValidation {
             session,
             mut snapshot,
+            ..
         } = self.evaluate_current_skill_for_session(&request).await?;
 
         let mut proposal_for_evidence = None;
@@ -1048,7 +1056,7 @@ impl ExtensionService {
             catalog_scope_fingerprint: catalog.scope().opaque_fingerprint(),
             catalog_generated_at: catalog.generated_at(),
             catalog_entry,
-            package,
+            package: package.clone(),
             lifecycle_version_id: None,
             attachment_decision,
             budget_projection,
@@ -1061,7 +1069,185 @@ impl ExtensionService {
                 "skill.preview.unsafe_projection",
             )
         })?;
-        Ok(CurrentSkillValidation { session, snapshot })
+        Ok(CurrentSkillValidation {
+            session,
+            snapshot,
+            package,
+            disabled,
+        })
+    }
+
+    pub(crate) async fn resolve_effective_turn_skill_attachments(
+        &self,
+        session: &SessionRecord,
+        legacy_skill_names: &[String],
+    ) -> Result<SkillAttachmentResolution> {
+        let state = self
+            .deps
+            .session_skill_state
+            .get_state(&session.session_id, OffsetDateTime::now_utc())
+            .await
+            .map_err(anyhow::Error::new)?;
+        let mut requests = BTreeMap::<String, EffectiveSkillRequest>::new();
+        for attachment in state.active_attachments {
+            requests.insert(
+                attachment
+                    .skill_identity
+                    .stable_skill_name
+                    .as_str()
+                    .to_owned(),
+                EffectiveSkillRequest::Confirmed(attachment.skill_identity),
+            );
+        }
+        for raw_name in legacy_skill_names {
+            match zen_agent_domain::SessionSkillName::new(raw_name.clone()) {
+                Ok(name) => {
+                    requests
+                        .entry(name.as_str().to_owned())
+                        .or_insert(EffectiveSkillRequest::Legacy);
+                }
+                Err(_) => {
+                    // Request bounds are validated at ingress; preserve a generic bounded skip.
+                }
+            }
+        }
+
+        let mut resolution = SkillAttachmentResolution::default();
+        let mut seen = BTreeSet::new();
+        for (skill_name, effective) in requests {
+            let source = match effective {
+                EffectiveSkillRequest::Confirmed(_) => "session_confirmed",
+                EffectiveSkillRequest::Legacy => "legacy_explicit",
+            };
+            let validated = PreviewSkillForSessionRequest {
+                session_id: session.session_id.0.to_string(),
+                skill_name: skill_name.clone(),
+                intent_summary: None,
+            }
+            .validate()
+            .map_err(|_| anyhow!("skill.session.invalid_effective_name"))?;
+            let current = match self.evaluate_current_skill_for_session(&validated).await {
+                Ok(current) => current,
+                Err(error) if error.kind() == SkillPreviewServiceErrorKind::NotFound => {
+                    resolution.skipped.push(
+                        crate::session::workflow::skill_attachment::SkippedSkillAttachment {
+                            skill_name: skill_name.clone(),
+                            skill_version_id: None,
+                            source: source.to_owned(),
+                            reason_code: "missing".to_owned(),
+                            reason: "skill package is no longer available".to_owned(),
+                        },
+                    );
+                    seen.insert(skill_name);
+                    continue;
+                }
+                Err(error) => return Err(anyhow!(error.reason_code())),
+            };
+            if current.session.session_id != session.session_id {
+                return Err(anyhow!("skill.preview.scope_mismatch"));
+            }
+            if let EffectiveSkillRequest::Confirmed(pinned) = effective {
+                let current_identity = current
+                    .snapshot
+                    .content_identity()
+                    .proposal_identity()
+                    .map_err(|_| anyhow!("skill.session.identity_unavailable"))?;
+                if current_identity != pinned {
+                    resolution.skipped.push(
+                        crate::session::workflow::skill_attachment::SkippedSkillAttachment {
+                            skill_name: skill_name.clone(),
+                            skill_version_id: None,
+                            source: source.to_owned(),
+                            reason_code:
+                                zen_agent_domain::SessionSkillReasonCode::SessionAttachmentStale
+                                    .as_str()
+                                    .to_owned(),
+                            reason: "confirmed skill content changed; preview and confirm again"
+                                .to_owned(),
+                        },
+                    );
+                    seen.insert(skill_name);
+                    continue;
+                }
+            }
+            if matches!(
+                current.snapshot.posture(),
+                SkillPreviewPosture::Ready | SkillPreviewPosture::Warn
+            ) {
+                resolution.attached.push(
+                    crate::session::workflow::skill_attachment::ResolvedSkillAttachment {
+                        skill_name: skill_name.clone(),
+                        blocks: current.package.context_blocks,
+                        skill_version_id: None,
+                        source: source.to_owned(),
+                        version: Some(current.package.metadata.version),
+                        provenance: None,
+                    },
+                );
+            } else {
+                let (reason_code, reason) = if current.disabled {
+                    ("disabled", "skill package is disabled")
+                } else if current.snapshot.posture() == &SkillPreviewPosture::SetupRequired {
+                    ("setup_needed", "skill package setup is incomplete")
+                } else if current.snapshot.posture() == &SkillPreviewPosture::BudgetBlocked {
+                    (
+                        "budget_blocked",
+                        "skill package exceeds its package context budget",
+                    )
+                } else {
+                    (
+                        "blocked_current_truth",
+                        "skill package is not currently attachable",
+                    )
+                };
+                resolution.skipped.push(
+                    crate::session::workflow::skill_attachment::SkippedSkillAttachment {
+                        skill_name: skill_name.clone(),
+                        skill_version_id: None,
+                        source: source.to_owned(),
+                        reason_code: reason_code.to_owned(),
+                        reason: reason.to_owned(),
+                    },
+                );
+            }
+            seen.insert(skill_name);
+        }
+
+        for version in self
+            .deps
+            .skill_registry
+            .list_active_skill_versions()
+            .await?
+        {
+            let Some(entry) = self
+                .deps
+                .skill_registry
+                .get_skill_registry_entry(&version.skill_registry_entry_id)
+                .await?
+            else {
+                continue;
+            };
+            if !seen.insert(entry.stable_name.clone()) {
+                continue;
+            }
+            resolution.attached.push(
+                crate::session::workflow::skill_attachment::ResolvedSkillAttachment {
+                    skill_name: entry.stable_name,
+                    blocks: version.context_blocks,
+                    skill_version_id: Some(version.skill_version_id.0.to_string()),
+                    source: "lifecycle".to_owned(),
+                    version: None,
+                    provenance: Some(version.skill_registry_entry_id.0.to_string()),
+                },
+            );
+        }
+        resolution
+            .attached
+            .sort_by(|left, right| left.skill_name.cmp(&right.skill_name));
+        resolution
+            .skipped
+            .sort_by(|left, right| left.skill_name.cmp(&right.skill_name));
+        Ok(resolution)
     }
 
     pub(crate) async fn resolve_skill_attachment_proposal(

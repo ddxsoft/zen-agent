@@ -9,7 +9,7 @@ use zen_agent_domain::{
     ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelKind,
     ChannelPromptEvidenceRecordedPayload, ChannelRiskClass, ChannelState, ChannelThreadBinding,
     ChannelThreadBindingState, FeishuChannelConfig, RuntimeEventRecord, SessionId,
-    SessionLifecycleState, TaskId,
+    SessionLifecycleState, SessionRecord, TaskId,
 };
 use zen_agent_ports::{
     ChannelCheckHandle, ChannelDeliveryGovernanceStatePort, ChannelInboundHandle,
@@ -98,7 +98,7 @@ pub(crate) struct ChannelService {
 pub(crate) trait ChannelIngressPromptSubmitExecutionPort: Send + Sync {
     async fn resolve_channel_ingress_skill_attachments(
         &self,
-        workspace_id: &str,
+        session: &SessionRecord,
         skill_names: &[String],
     ) -> Result<SkillAttachmentResolution>;
 
@@ -120,7 +120,7 @@ pub(crate) trait ChannelIngressPromptSubmitExecutionPort: Send + Sync {
 pub(crate) trait GatewayPromptSubmitExecutionPort: Send + Sync {
     async fn resolve_gateway_skill_attachments(
         &self,
-        workspace_id: &str,
+        session: &SessionRecord,
         skill_names: &[String],
     ) -> Result<SkillAttachmentResolution>;
 
@@ -259,7 +259,7 @@ impl ChannelService {
         }
 
         let skill_resolution = executor
-            .resolve_gateway_skill_attachments(&session.workspace_id, &skill_names)
+            .resolve_gateway_skill_attachments(&session, &skill_names)
             .await?;
         let applied_skills = skill_resolution
             .attached
@@ -303,10 +303,7 @@ impl ChannelService {
     {
         let channel_trace_id = prepared.channel_evidence.channel_trace_id.clone();
         let skill_resolution = executor
-            .resolve_channel_ingress_skill_attachments(
-                &prepared.session.workspace_id,
-                &prepared.skill_names,
-            )
+            .resolve_channel_ingress_skill_attachments(&prepared.session, &prepared.skill_names)
             .await?;
         let result = executor
             .execute_channel_ingress_prepared_submit(PreparedSubmitForSessionInput {

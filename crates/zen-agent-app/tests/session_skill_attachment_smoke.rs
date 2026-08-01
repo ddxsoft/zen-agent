@@ -193,3 +193,48 @@ async fn cross_session_proposal_resolution_is_generic_not_found() -> Result<()> 
     assert_eq!(error.to_string(), "skill.session.not_found");
     Ok(())
 }
+
+#[tokio::test]
+async fn effective_turn_inherits_confirmed_state_without_request_skill_names() -> Result<()> {
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let session = app.session().start_session().await?;
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.safe-execution".to_owned(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    let state = app
+        .get_session_skill_state_for_test(GetSessionSkillStateRequest {
+            session_id: session.session_id.clone(),
+        })
+        .await?;
+    assert_eq!(
+        state.active().len(),
+        1,
+        "attachment must persist before submit"
+    );
+
+    app.session()
+        .submit_prompt(session.session_id.clone(), "summarize this".to_owned())
+        .await?;
+    let captured = app.captured_messages_for_test();
+    let events = app
+        .session_event_watch_runner()
+        .list_runtime_events_after_bounded(session.session_id.clone(), 0, 64)
+        .await?;
+    assert!(captured
+        .iter()
+        .any(|message| message.content.contains("Loaded skill blocks:")));
+    assert!(captured
+        .iter()
+        .any(|message| message.content.contains("skill.safe-execution")));
+    assert!(events.iter().any(|event| {
+        event.event_kind == "SkillContextAttached"
+            && event.payload_json.contains("session_confirmed")
+    }));
+    Ok(())
+}

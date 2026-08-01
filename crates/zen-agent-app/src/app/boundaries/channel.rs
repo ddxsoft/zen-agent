@@ -407,10 +407,12 @@ impl ChannelRuntimeBoundary for RuntimeArchitecture {
 impl ChannelIngressPromptSubmitExecutionPort for RuntimeArchitecture {
     async fn resolve_channel_ingress_skill_attachments(
         &self,
-        workspace_id: &str,
+        session: &zen_agent_domain::SessionRecord,
         skill_names: &[String],
     ) -> anyhow::Result<SkillAttachmentResolution> {
-        self.resolve_skill_attachments(workspace_id, skill_names, None)
+        self.services
+            .extensions
+            .resolve_effective_turn_skill_attachments(session, skill_names)
             .await
     }
 
@@ -443,10 +445,12 @@ impl ChannelIngressPromptSubmitExecutionPort for RuntimeArchitecture {
 impl GatewayPromptSubmitExecutionPort for RuntimeArchitecture {
     async fn resolve_gateway_skill_attachments(
         &self,
-        workspace_id: &str,
+        session: &zen_agent_domain::SessionRecord,
         skill_names: &[String],
     ) -> anyhow::Result<SkillAttachmentResolution> {
-        self.resolve_skill_attachments(workspace_id, skill_names, None)
+        self.services
+            .extensions
+            .resolve_effective_turn_skill_attachments(session, skill_names)
             .await
     }
 
