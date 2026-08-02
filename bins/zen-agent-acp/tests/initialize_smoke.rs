@@ -28,7 +28,7 @@ fn initialize_v1_advertises_only_the_supported_baseline() {
     let info = response.agent_info.expect("agent info");
     assert_eq!(info.name, "zen-agent-acp");
     assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(info.version, "0.16.0");
+    assert_eq!(info.version, "0.17.0");
 }
 
 #[test]

@@ -11,7 +11,7 @@ fn service_shell_reports_phase4_tool_baseline() {
     let version = service.version();
     assert_eq!(version.phase, "p5-m5");
     assert_eq!(version.protocol_version, "zenagent.control.v1");
-    assert_eq!(version.crate_version, "0.16.0");
+    assert_eq!(version.crate_version, "0.17.0");
 
     let shell = service.session_shell();
     assert_eq!(shell.phase, "p5-m5");
