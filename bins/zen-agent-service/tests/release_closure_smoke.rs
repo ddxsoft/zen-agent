@@ -22,6 +22,44 @@ fn read_workspace_file(relative: &str) -> String {
     std::fs::read_to_string(workspace_root().join(relative)).expect(relative)
 }
 
+#[test]
+fn v0_17_release_documents_freeze_governed_skill_contracts() {
+    const DOCUMENTS: [&str; 7] = [
+        "docs/operations/2026-07-31-zen-agent-v0.17.0-governed-skills-operator-guide.md",
+        "docs/operations/2026-07-31-zen-agent-v0.17.0-known-limitations.md",
+        "docs/operations/2026-07-31-zen-agent-v0.17.0-rollback-boundary.md",
+        "docs/operations/README.md",
+        "docs/quality/test-coverage-matrix.md",
+        "docs/plans/v0.17.0/2026-07-31-zen-agent-v0.17.0-implementation-evidence.md",
+        "docs/architecture/v0.17/v0.17.0/2026-07-31-zen-agent-v0.17.0-release-closure.md",
+    ];
+    let corpus = DOCUMENTS
+        .iter()
+        .map(|path| read_workspace_file(path))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    for statement in [
+        "preview is not attachment",
+        "session attachment persists until explicit detach",
+        "natural-language confirmation does not mutate state",
+        "instructions are unavailable before confirmation and enter prompt only after attachment",
+        "attachment does not enable executables",
+        "legacy --skill is per-turn only",
+        "rollback preserves stored session and lifecycle data",
+        "workspace-wide readiness is evidence-dependent",
+    ] {
+        assert!(corpus.contains(statement), "missing statement: {statement}");
+    }
+
+    let closure = read_workspace_file(
+        "docs/architecture/v0.17/v0.17.0/2026-07-31-zen-agent-v0.17.0-release-closure.md",
+    );
+    assert!(closure.contains("Status: Pending Gates"));
+    assert!(!closure.contains("workspace gates PASS"));
+    assert!(!closure.contains("release-ready"));
+}
+
 #[tokio::test]
 async fn local_profile_release_validation_covers_status_extensions_compatibility_and_diagnostics(
 ) -> Result<()> {

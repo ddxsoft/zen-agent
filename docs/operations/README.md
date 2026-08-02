@@ -1,9 +1,9 @@
 # Zen Agent 操作指南
 
-> 当前产品版本：**v0.16.0**（Pluggable Knowledge Backend）
-> 最后更新：2026-07-28
+> 当前产品版本：**v0.17.0**（Governed On-Demand Skills）
+> 最后更新：2026-08-01
 
-本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.16.0 新增独立于 Memory 的可插拔只读 Knowledge backend，以及 typed service/client/CLI/Doctor 操作面；CLI/TUI、ACP、Skills、Scheduler 等既有操作面仍适用。详细边界以各子版本 operator guide / known limitations 为准。
+本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.17.0 新增受治理的按需 Skill 发现、结构化预览、显式确认、service-owned session attachment、被动 readiness、清理/指标与独立回滚控制。详细边界以各子版本 operator guide / known limitations 为准。
 
 ---
 
@@ -14,6 +14,8 @@
 | 快速上手 | [local-self-host-quickstart](2026-05-05-zen-agent-local-self-host-quickstart.md) | 最短安装启动路径 |
 | 终端分屏 | [wezterm-split-pane-tui-guide](2026-06-22-zen-agent-wezterm-split-pane-tui-guide.md) | WezTerm 分屏跑 TUI + CLI 监控 |
 | 安装与配置 | [install-configuration-and-usage-guide](2026-05-05-zen-agent-install-configuration-and-usage-guide.md) | Profile、service.json、优先级（原理仍适用） |
+| 当前 v0.17.0 Skill 操作 | [governed skills operator guide](2026-07-31-zen-agent-v0.17.0-governed-skills-operator-guide.md) | 推荐、预览、确认、attach/detach、readiness 与恢复 |
+| 当前 v0.17.0 发布边界 | [release closure](../architecture/v0.17/v0.17.0/2026-07-31-zen-agent-v0.17.0-release-closure.md) | evidence-dependent conditional 收口 |
 | 当前 v0.16.0 Knowledge 操作 | [Knowledge operator guide](2026-07-27-zen-agent-v0.16.0-knowledge-operator-guide.md) | 配置、list/inspect/check/search、readiness 与 Doctor |
 | 当前 v0.16.0 发布边界 | [release closure](../architecture/v0.16/v0.16.0/2026-07-27-zen-agent-v0.16.0-release-closure.md) | conditional 收口、门禁缺口与非声明 |
 | 当前 v0.15 ACP 操作 | [v0.15 ACP operator guide](2026-07-20-zen-agent-v0.15-acp-operator-guide.md) | Zed 本地 custom agent、权限/取消、诊断与回滚 |
@@ -28,6 +30,7 @@
 
 | 版本 | 主题 | 文档 |
 | --- | --- | --- |
+| v0.17.0 | 受治理的按需 Skill 发现与 session attachment | [operator guide](2026-07-31-zen-agent-v0.17.0-governed-skills-operator-guide.md) / [known limitations](2026-07-31-zen-agent-v0.17.0-known-limitations.md) / [rollback](2026-07-31-zen-agent-v0.17.0-rollback-boundary.md) / [release closure](../architecture/v0.17/v0.17.0/2026-07-31-zen-agent-v0.17.0-release-closure.md) |
 | v0.16.0 | 可插拔只读 Knowledge backend、检查证据与 operator surface | [operator guide](2026-07-27-zen-agent-v0.16.0-knowledge-operator-guide.md) / [known limitations](2026-07-27-zen-agent-v0.16.0-known-limitations.md) / [rollback](2026-07-27-zen-agent-v0.16.0-rollback-boundary.md) / [release closure](../architecture/v0.16/v0.16.0/2026-07-27-zen-agent-v0.16.0-release-closure.md) |
 | v0.15.6 | 有界模型调用恢复、显式终态与跨表面一致投影 | [design](../superpowers/specs/2026-07-22-v0.15.6-model-call-reliability-boundary-design.md) / [qualification evidence](../plans/v0.15.6/2026-07-22-zen-agent-v0.15.6-model-call-reliability-evidence.md) |
 | v0.15.3 | ACP 兼容契约冻结、Zed 本地打包、operator/Registry 边界、采用收口 | [operator guide](2026-07-20-zen-agent-v0.15-acp-operator-guide.md) / [registry readiness](2026-07-20-zen-agent-v0.15-acp-registry-readiness.md) / [release closure](../architecture/v0.15/v0.15.3/2026-07-21-zen-agent-v0.15.3-release-closure.md) |
