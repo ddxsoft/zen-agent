@@ -1,5 +1,7 @@
 use zen_agent_tui::client::{
-    SessionSkillAttachedBySnapshot, SessionSkillAttachmentSnapshot, SessionSkillStateSnapshot,
+    SessionSkillAttachedBySnapshot, SessionSkillAttachmentSnapshot,
+    SessionSkillMutationPostureSnapshot, SessionSkillMutationSnapshot,
+    SessionSkillNextActionSnapshot, SessionSkillStateSnapshot,
 };
 use zen_agent_tui::dashboard::chat_tab::ChatTab;
 
@@ -17,6 +19,24 @@ fn state(session_id: &str, name: &str, revision: u64) -> SessionSkillStateSnapsh
         pending: vec![],
         updated_at_unix_secs: 1,
     }
+}
+
+#[test]
+fn revision_conflict_is_bounded_and_does_not_mutate_local_confirmed_state() {
+    let mut panel = ChatTab::new_with_skills(Some("session-1".to_owned()), vec![]);
+    panel.apply_session_skill_state(state("session-1", "skill.original", 4));
+    let status = panel.apply_session_skill_mutation(SessionSkillMutationSnapshot {
+        posture: SessionSkillMutationPostureSnapshot::RevisionConflict,
+        reason_code: "skill.session.revision_conflict".to_owned(),
+        next_action: SessionSkillNextActionSnapshot::RetryWithLatestRevision,
+        human_summary: "SENTINEL_RAW_ERROR".to_owned(),
+        state: state("session-1", "skill.remote", 5),
+        proposal: None,
+    });
+    assert_eq!(panel.active_skill_names(), ["skill.original"]);
+    assert!(status.contains("refresh and retry"));
+    assert!(!status.contains("SENTINEL_RAW_ERROR"));
+    assert!(status.len() <= 128);
 }
 
 #[test]

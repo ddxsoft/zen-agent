@@ -40,6 +40,9 @@ pub struct RuntimeTestBuilder {
     pub(crate) faulty_memory_quality_rollup: bool,
     pub(crate) explicit_production_reduction_orchestrator_for_test: bool,
     pub(crate) knowledge: Option<RuntimeKnowledgeDeps>,
+    pub(crate) skill_discovery_tools_enabled: Option<bool>,
+    pub(crate) skill_proposal_creation_enabled: Option<bool>,
+    pub(crate) session_skill_prompt_inheritance_enabled: Option<bool>,
 }
 
 pub struct MemoryAwareZenAgentApp {
@@ -166,6 +169,18 @@ impl RuntimeTestBuilder {
         self
     }
 
+    pub fn with_session_skill_rollback_flags(
+        mut self,
+        discovery: bool,
+        proposals: bool,
+        inheritance: bool,
+    ) -> Self {
+        self.skill_discovery_tools_enabled = Some(discovery);
+        self.skill_proposal_creation_enabled = Some(proposals);
+        self.session_skill_prompt_inheritance_enabled = Some(inheritance);
+        self
+    }
+
     pub async fn build(self) -> Result<RuntimeTestContext> {
         let session_tool_budget = self.session_tool_budget;
         let memory_deposition_policy = self.memory_deposition_policy.clone();
@@ -174,6 +189,11 @@ impl RuntimeTestBuilder {
         let channel_transport_registry = self.channel_transport_registry.clone();
         let credential_pool = self.credential_pool.clone();
         let knowledge = self.knowledge.clone();
+        let rollback_flags = (
+            self.skill_discovery_tools_enabled,
+            self.skill_proposal_creation_enabled,
+            self.session_skill_prompt_inheritance_enabled,
+        );
         if self.explicit_production_reduction_orchestrator_for_test {
             crate::session::reduction::assert_production_orchestrator_constructible_for_test();
         }
@@ -181,6 +201,12 @@ impl RuntimeTestBuilder {
         let mut builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url.clone())
             .with_workspace_root(workspace_root.clone());
+        if let (Some(discovery), Some(proposals), Some(inheritance)) = rollback_flags {
+            builder = builder
+                .with_skill_discovery_tools_enabled(discovery)
+                .with_skill_proposal_creation_enabled(proposals)
+                .with_session_skill_prompt_inheritance_enabled(inheritance);
+        }
         if let Some(max_tool_units) = session_tool_budget {
             builder = builder.with_session_tool_budget(max_tool_units);
         }
@@ -243,6 +269,11 @@ impl RuntimeTestBuilder {
         let channel_transport_registry = self.channel_transport_registry.clone();
         let credential_pool = self.credential_pool.clone();
         let knowledge = self.knowledge.clone();
+        let rollback_flags = (
+            self.skill_discovery_tools_enabled,
+            self.skill_proposal_creation_enabled,
+            self.session_skill_prompt_inheritance_enabled,
+        );
         if self.explicit_production_reduction_orchestrator_for_test {
             crate::session::reduction::assert_production_orchestrator_constructible_for_test();
         }
@@ -250,6 +281,12 @@ impl RuntimeTestBuilder {
         let mut builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url.clone())
             .with_workspace_root(workspace_root.clone());
+        if let (Some(discovery), Some(proposals), Some(inheritance)) = rollback_flags {
+            builder = builder
+                .with_skill_discovery_tools_enabled(discovery)
+                .with_skill_proposal_creation_enabled(proposals)
+                .with_session_skill_prompt_inheritance_enabled(inheritance);
+        }
         if let Some(max_tool_units) = session_tool_budget {
             builder = builder.with_session_tool_budget(max_tool_units);
         }

@@ -613,6 +613,107 @@ async fn malformed_persisted_identity_fails_closed() -> Result<()> {
 }
 
 #[tokio::test]
+async fn session_skill_atomic_failure_leaves_proposal_pending_and_state_unchanged() -> Result<()> {
+    let db_url = temp_sqlite_database_url("session-skill-atomic-failure");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = create_session(&store).await?;
+    let now = OffsetDateTime::now_utc();
+    let pending = proposal(session.session_id.clone(), "atomic", "sha256:atomic", now)?;
+    insert_proposal(&store, pending.clone()).await?;
+    let accepted = pending.clone().transition(
+        SkillAttachmentProposalStatus::Accepted,
+        now,
+        SkillAttachmentResolutionSource::OperatorApi,
+        vec![SessionSkillReasonCode::ProposalAccepted],
+    )?;
+    let attached = attachment(
+        "atomic",
+        "sha256:atomic",
+        now,
+        Some(pending.proposal_id.clone()),
+    )?;
+    let replacement = state(session.session_id.clone(), 1, vec![attached.clone()], now)?;
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    sqlx::query("CREATE TRIGGER abort_session_skill_attachment BEFORE INSERT ON session_skill_attachments BEGIN SELECT RAISE(ABORT, 'test atomic failure'); END")
+        .execute(&pool).await?;
+
+    assert!(store
+        .confirm_session_skill_attachment(ConfirmSessionSkillAttachmentRequest {
+            session_id: session.session_id.clone(),
+            proposal_id: pending.proposal_id.clone(),
+            expected_proposal_status: SkillAttachmentProposalStatus::Pending,
+            accepted_proposal: accepted,
+            expected_state_revision: 0,
+            attachment: attached,
+            replacement_state: replacement,
+        })
+        .await
+        .is_err());
+    assert_eq!(
+        store
+            .get_proposal(&session.session_id, &pending.proposal_id)
+            .await?
+            .expect("proposal")
+            .status,
+        SkillAttachmentProposalStatus::Pending
+    );
+    assert_eq!(
+        store.get_session_skill_state(&session.session_id).await?,
+        None
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_skill_parent_cascade_removes_all_owned_rows() -> Result<()> {
+    let db_url = temp_sqlite_database_url("session-skill-parent-cascade");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = create_session(&store).await?;
+    let now = OffsetDateTime::now_utc();
+    let pending = proposal(session.session_id.clone(), "cascade", "sha256:cascade", now)?;
+    insert_proposal(&store, pending.clone()).await?;
+    let accepted = pending.clone().transition(
+        SkillAttachmentProposalStatus::Accepted,
+        now,
+        SkillAttachmentResolutionSource::OperatorApi,
+        vec![SessionSkillReasonCode::ProposalAccepted],
+    )?;
+    let attached = attachment(
+        "cascade",
+        "sha256:cascade",
+        now,
+        Some(pending.proposal_id.clone()),
+    )?;
+    let replacement = state(session.session_id.clone(), 1, vec![attached.clone()], now)?;
+    store
+        .confirm_session_skill_attachment(ConfirmSessionSkillAttachmentRequest {
+            session_id: session.session_id.clone(),
+            proposal_id: pending.proposal_id,
+            expected_proposal_status: SkillAttachmentProposalStatus::Pending,
+            accepted_proposal: accepted,
+            expected_state_revision: 0,
+            attachment: attached,
+            replacement_state: replacement,
+        })
+        .await?;
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    sqlx::query("DELETE FROM sessions WHERE session_id = ?1")
+        .bind(session.session_id.0.to_string())
+        .execute(&pool)
+        .await?;
+    let counts = store.inspect_session_skill_store(now).await?;
+    assert_eq!(
+        (
+            counts.proposal_count,
+            counts.session_state_count,
+            counts.active_attachment_count
+        ),
+        (0, 0, 0)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_skill_operations_inspect_and_cleanup_are_bounded_and_state_safe() -> Result<()> {
     let store =
         SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("session-skill-operations"))

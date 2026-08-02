@@ -227,6 +227,8 @@ pub(crate) struct RuntimeOptions {
     pub channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     pub max_model_tool_turns: Option<usize>,
     pub skill_discovery_tools_enabled: bool,
+    pub skill_proposal_creation_enabled: bool,
+    pub session_skill_prompt_inheritance_enabled: bool,
     pub session_skill_maintenance_policy: crate::SessionSkillMaintenancePolicy,
     pub knowledge: Option<crate::RuntimeKnowledgeDeps>,
     pub session_skill_deps: Option<crate::RuntimeSessionSkillDeps>,
@@ -253,6 +255,8 @@ pub struct RuntimeOptionsSnapshot {
     pub memory_deposition_enabled: bool,
     pub knowledge_configured: bool,
     pub skill_discovery_tools_enabled: bool,
+    pub skill_proposal_creation_enabled: bool,
+    pub session_skill_prompt_inheritance_enabled: bool,
 }
 impl RuntimeOptions {
     pub(crate) fn snapshot(&self) -> RuntimeOptionsSnapshot {
@@ -269,6 +273,8 @@ impl RuntimeOptions {
             memory_deposition_enabled: self.memory_deposition_policy.enabled,
             knowledge_configured: self.knowledge.is_some(),
             skill_discovery_tools_enabled: self.skill_discovery_tools_enabled,
+            skill_proposal_creation_enabled: self.skill_proposal_creation_enabled,
+            session_skill_prompt_inheritance_enabled: self.session_skill_prompt_inheritance_enabled,
         }
     }
 }
@@ -716,6 +722,9 @@ impl RuntimeServices {
             skill_effectiveness: skill_effectiveness.clone(),
             sessions: session.clone(),
             session_skill_state: session_skill_state.clone(),
+            skill_proposal_creation_enabled: options.skill_proposal_creation_enabled,
+            session_skill_prompt_inheritance_enabled: options
+                .session_skill_prompt_inheritance_enabled,
         }));
         let learning = Arc::new(LearningService::new(LearningServiceDeps {
             experiences: handles.experiences.clone(),

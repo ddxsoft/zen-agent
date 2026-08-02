@@ -41,6 +41,8 @@ fn clear_service_env() {
         "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_LEASE_TTL_MS",
         "ZEN_AGENT_CHANNEL_DELIVERY_WORKER_HOLDER_ID",
         "ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED",
+        "ZEN_AGENT_SKILL_PROPOSAL_CREATION_ENABLED",
+        "ZEN_AGENT_SESSION_SKILL_PROMPT_INHERITANCE_ENABLED",
         "ZEN_AGENT_SESSION_SKILL_CLEANUP_ENABLED",
         "ZEN_AGENT_SESSION_SKILL_CLEANUP_INTERVAL_SECS",
         "ZEN_AGENT_SESSION_SKILL_PROPOSAL_RETENTION_SECS",
@@ -146,6 +148,51 @@ fn skill_discovery_tools_default_on_and_accept_strict_operator_disable() -> anyh
     assert!(error
         .to_string()
         .contains("ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED"));
+    clear_service_env();
+    Ok(())
+}
+
+#[test]
+fn session_skill_rollback_flags_default_on_and_fail_closed() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    for (name, select) in [
+        ("ZEN_AGENT_SKILL_PROPOSAL_CREATION_ENABLED", 0_u8),
+        ("ZEN_AGENT_SESSION_SKILL_PROMPT_INHERITANCE_ENABLED", 1_u8),
+    ] {
+        std::env::remove_var(name);
+        let default = zen_agent_service::config::resolve_service_config(
+            None,
+            None,
+            Some(layout.profile_dir.clone()),
+        )?;
+        assert!(if select == 0 {
+            default.skill_proposal_creation_enabled
+        } else {
+            default.session_skill_prompt_inheritance_enabled
+        });
+
+        for (raw, expected) in [("true", true), ("false", false), ("sometimes", false)] {
+            std::env::set_var(name, raw);
+            let resolved = zen_agent_service::config::resolve_service_config(
+                None,
+                None,
+                Some(layout.profile_dir.clone()),
+            )?;
+            assert_eq!(
+                if select == 0 {
+                    resolved.skill_proposal_creation_enabled
+                } else {
+                    resolved.session_skill_prompt_inheritance_enabled
+                },
+                expected,
+                "{name}={raw}"
+            );
+        }
+        std::env::remove_var(name);
+    }
     clear_service_env();
     Ok(())
 }

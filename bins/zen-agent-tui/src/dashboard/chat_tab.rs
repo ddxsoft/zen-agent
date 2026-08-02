@@ -158,6 +158,17 @@ impl ChatTab {
         }
     }
 
+    pub fn apply_session_skill_mutation(
+        &mut self,
+        mutation: crate::client::SessionSkillMutationSnapshot,
+    ) -> String {
+        if mutation.posture.as_str() == "revision_conflict" {
+            return "Session skill state changed; refresh and retry.".to_owned();
+        }
+        self.apply_session_skill_state(mutation.state);
+        "Session skill state refreshed.".to_owned()
+    }
+
     pub fn session_skill_state(&self) -> Option<&crate::client::SessionSkillStateSnapshot> {
         self.confirmed_skill_state.as_ref()
     }

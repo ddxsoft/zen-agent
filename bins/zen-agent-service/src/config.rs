@@ -50,6 +50,8 @@ pub struct ResolvedServiceConfig {
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub max_model_tool_turns: usize,
     pub skill_discovery_tools_enabled: bool,
+    pub skill_proposal_creation_enabled: bool,
+    pub session_skill_prompt_inheritance_enabled: bool,
     pub session_skill_cleanup_enabled: bool,
     pub session_skill_cleanup_interval_secs: u64,
     pub session_skill_proposal_retention_secs: u64,
@@ -726,6 +728,10 @@ pub fn resolve_service_config(
             ))
         }
     };
+    let skill_proposal_creation_enabled =
+        fail_closed_bool_env("ZEN_AGENT_SKILL_PROPOSAL_CREATION_ENABLED", true)?;
+    let session_skill_prompt_inheritance_enabled =
+        fail_closed_bool_env("ZEN_AGENT_SESSION_SKILL_PROMPT_INHERITANCE_ENABLED", true)?;
     let session_skill_cleanup_enabled = match env::var("ZEN_AGENT_SESSION_SKILL_CLEANUP_ENABLED") {
         Ok(raw) => parse_bool("ZEN_AGENT_SESSION_SKILL_CLEANUP_ENABLED", &raw).unwrap_or(false),
         Err(env::VarError::NotPresent) => true,
@@ -773,6 +779,8 @@ pub fn resolve_service_config(
         memory_deposition_policy,
         max_model_tool_turns,
         skill_discovery_tools_enabled,
+        skill_proposal_creation_enabled,
+        session_skill_prompt_inheritance_enabled,
         session_skill_cleanup_enabled,
         session_skill_cleanup_interval_secs,
         session_skill_proposal_retention_secs,
@@ -781,6 +789,14 @@ pub fn resolve_service_config(
         llm_compaction_breaker_policy,
         chat_model,
     })
+}
+
+fn fail_closed_bool_env(name: &str, default: bool) -> Result<bool> {
+    match env::var(name) {
+        Ok(raw) => Ok(parse_bool(name, &raw).unwrap_or(false)),
+        Err(env::VarError::NotPresent) => Ok(default),
+        Err(error) => Err(anyhow!("{name} is not valid Unicode: {error}")),
+    }
 }
 
 fn bounded_env_u64(name: &str, default: u64, minimum: u64, maximum: u64) -> Result<u64> {

@@ -4,6 +4,7 @@ use zen_agent_app::{
     PreviewSkillForSessionRequest, ResolveSkillAttachmentProposalDecision,
     ResolveSkillAttachmentProposalRequest, RuntimeBuilder, SessionSkillOperatorSource,
 };
+use zen_agent_domain::ContextBudgetPolicy;
 
 #[tokio::test]
 async fn proposal_accept_and_detach_update_service_owned_state() -> Result<()> {
@@ -292,5 +293,45 @@ async fn confirmed_attachment_survives_multiple_turns_and_explicit_detach_stops_
         })
         .count();
     assert_eq!(attached_after_detach, attached_before_detach);
+    Ok(())
+}
+
+#[tokio::test]
+async fn turn_final_budget_skips_context_without_staling_persisted_attachment() -> Result<()> {
+    let mut policy = ContextBudgetPolicy::legacy_default();
+    policy.max_context_units = Some(1);
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(policy)
+        .build_memory_aware()
+        .await?;
+    let session = app.session().start_session().await?;
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.safe-execution".to_owned(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    app.session()
+        .submit_prompt(session.session_id.clone(), "tiny budget".to_owned())
+        .await?;
+    let events = app
+        .session_event_watch_runner()
+        .list_runtime_events_after_bounded(session.session_id.clone(), 0, 128)
+        .await?;
+    assert!(events
+        .iter()
+        .any(|event| event.event_kind == "SkillContextSkipped"
+            && event.payload_json.contains("context_budget")));
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "SkillAttachmentProposalStale"));
+    let state = app
+        .get_session_skill_state_for_test(GetSessionSkillStateRequest {
+            session_id: session.session_id,
+        })
+        .await?;
+    assert_eq!(state.revision(), 1);
+    assert_eq!(state.active().len(), 1);
     Ok(())
 }

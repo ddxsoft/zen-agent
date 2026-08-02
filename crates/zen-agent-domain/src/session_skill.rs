@@ -187,6 +187,7 @@ bounded_string_code!(SessionSkillReasonCode {
     PreviewDegraded => "skill.preview.degraded",
     PreviewContentWithheld => "skill.preview.content_withheld",
     ProposalPending => "skill.proposal.pending",
+    ProposalCreationDisabled => "skill.proposal.creation_disabled",
     ProposalStoreUnavailable => "skill.proposal.store_unavailable",
     ProposalAccepted => "skill.proposal.accepted",
     ProposalRejected => "skill.proposal.rejected",

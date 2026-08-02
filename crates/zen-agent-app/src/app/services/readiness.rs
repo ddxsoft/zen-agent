@@ -153,8 +153,11 @@ impl ReadinessService {
                 preview_tool_registered: preview_tool.is_some(),
                 recommend_tool_visible: recommend_tool.is_some_and(|tool| tool.model_visible),
                 preview_tool_visible: preview_tool.is_some_and(|tool| tool.model_visible),
-                proposal_creation_enabled: true,
-                prompt_inheritance_enabled: true,
+                proposal_creation_enabled: self.deps.options.skill_proposal_creation_enabled,
+                prompt_inheritance_enabled: self
+                    .deps
+                    .options
+                    .session_skill_prompt_inheritance_enabled,
                 cleanup_enabled: self.deps.options.session_skill_maintenance_policy.enabled,
                 metrics,
             },

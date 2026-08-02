@@ -287,6 +287,8 @@ pub(crate) struct ExtensionServiceDeps {
     pub skill_effectiveness: Arc<crate::SkillEffectivenessLearningService>,
     pub sessions: Arc<dyn SessionRuntimeReader>,
     pub session_skill_state: Arc<SessionSkillStateService>,
+    pub skill_proposal_creation_enabled: bool,
+    pub session_skill_prompt_inheritance_enabled: bool,
 }
 
 #[derive(Clone)]
@@ -866,51 +868,56 @@ impl ExtensionService {
             snapshot.posture(),
             SkillPreviewPosture::Ready | SkillPreviewPosture::Warn
         ) {
-            let mut reason_codes = vec![
-                SessionSkillReasonCode::PreviewContentWithheld,
-                SessionSkillReasonCode::PreviewReady,
-                SessionSkillReasonCode::ProposalPending,
-            ];
-            reason_codes.sort_by(|left, right| left.as_str().cmp(right.as_str()));
-            match self
-                .deps
-                .session_skill_state
-                .create_or_reuse_proposal(CreateSkillAttachmentProposalInput {
-                    session_id: session.session_id.clone(),
-                    skill_identity: snapshot
-                        .content_identity()
-                        .proposal_identity()
-                        .map_err(|_| preview_internal())?,
-                    attachment_decision_digest: SessionSkillIdentityValue::new(
-                        snapshot
+            if !self.deps.skill_proposal_creation_enabled {
+                snapshot.add_reason(SessionSkillReasonCode::ProposalCreationDisabled);
+                snapshot.set_no_confirmation();
+            } else {
+                let mut reason_codes = vec![
+                    SessionSkillReasonCode::PreviewContentWithheld,
+                    SessionSkillReasonCode::PreviewReady,
+                    SessionSkillReasonCode::ProposalPending,
+                ];
+                reason_codes.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+                match self
+                    .deps
+                    .session_skill_state
+                    .create_or_reuse_proposal(CreateSkillAttachmentProposalInput {
+                        session_id: session.session_id.clone(),
+                        skill_identity: snapshot
                             .content_identity()
-                            .attachment_decision_digest()
-                            .to_owned(),
-                    )
-                    .map_err(|_| preview_internal())?,
-                    budget_projection: snapshot.budget().clone(),
-                    reason_codes,
-                    now,
-                })
-                .await
-            {
-                Ok(CreateSkillAttachmentProposalOutcome::Created(proposal))
-                | Ok(CreateSkillAttachmentProposalOutcome::Reused(proposal)) => {
-                    snapshot.attach_proposal(SkillPreviewProposalSummary::new(
-                        proposal.proposal_id.clone(),
-                        proposal.status.clone(),
-                        proposal.created_at,
-                        proposal.expires_at,
-                    ));
-                    snapshot.add_reason(SessionSkillReasonCode::ProposalPending);
-                    proposal_for_evidence = Some(proposal);
-                }
-                Ok(CreateSkillAttachmentProposalOutcome::PendingLimitReached { .. }) => {
-                    snapshot.add_reason(SessionSkillReasonCode::ProposalPendingLimitReached);
-                    snapshot.set_no_confirmation();
-                }
-                Err(_) => {
-                    snapshot.degrade(SessionSkillReasonCode::ProposalStoreUnavailable);
+                            .proposal_identity()
+                            .map_err(|_| preview_internal())?,
+                        attachment_decision_digest: SessionSkillIdentityValue::new(
+                            snapshot
+                                .content_identity()
+                                .attachment_decision_digest()
+                                .to_owned(),
+                        )
+                        .map_err(|_| preview_internal())?,
+                        budget_projection: snapshot.budget().clone(),
+                        reason_codes,
+                        now,
+                    })
+                    .await
+                {
+                    Ok(CreateSkillAttachmentProposalOutcome::Created(proposal))
+                    | Ok(CreateSkillAttachmentProposalOutcome::Reused(proposal)) => {
+                        snapshot.attach_proposal(SkillPreviewProposalSummary::new(
+                            proposal.proposal_id.clone(),
+                            proposal.status.clone(),
+                            proposal.created_at,
+                            proposal.expires_at,
+                        ));
+                        snapshot.add_reason(SessionSkillReasonCode::ProposalPending);
+                        proposal_for_evidence = Some(proposal);
+                    }
+                    Ok(CreateSkillAttachmentProposalOutcome::PendingLimitReached { .. }) => {
+                        snapshot.add_reason(SessionSkillReasonCode::ProposalPendingLimitReached);
+                        snapshot.set_no_confirmation();
+                    }
+                    Err(_) => {
+                        snapshot.degrade(SessionSkillReasonCode::ProposalStoreUnavailable);
+                    }
                 }
             }
         }
@@ -1088,22 +1095,24 @@ impl ExtensionService {
         session: &SessionRecord,
         legacy_skill_names: &[String],
     ) -> Result<SkillAttachmentResolution> {
-        let state = self
-            .deps
-            .session_skill_state
-            .get_state(&session.session_id, OffsetDateTime::now_utc())
-            .await
-            .map_err(anyhow::Error::new)?;
         let mut requests = BTreeMap::<String, EffectiveSkillRequest>::new();
-        for attachment in state.active_attachments {
-            requests.insert(
-                attachment
-                    .skill_identity
-                    .stable_skill_name
-                    .as_str()
-                    .to_owned(),
-                EffectiveSkillRequest::Confirmed(attachment.skill_identity),
-            );
+        if self.deps.session_skill_prompt_inheritance_enabled {
+            let state = self
+                .deps
+                .session_skill_state
+                .get_state(&session.session_id, OffsetDateTime::now_utc())
+                .await
+                .map_err(anyhow::Error::new)?;
+            for attachment in state.active_attachments {
+                requests.insert(
+                    attachment
+                        .skill_identity
+                        .stable_skill_name
+                        .as_str()
+                        .to_owned(),
+                    EffectiveSkillRequest::Confirmed(attachment.skill_identity),
+                );
+            }
         }
         for raw_name in legacy_skill_names {
             match zen_agent_domain::SessionSkillName::new(raw_name.clone()) {

@@ -791,6 +791,10 @@ impl ControlPlaneGrpc {
             .with_llm_compaction_breaker_policy(config.llm_compaction_breaker_policy.clone())
             .with_max_model_tool_turns(config.max_model_tool_turns)
             .with_skill_discovery_tools_enabled(config.skill_discovery_tools_enabled)
+            .with_skill_proposal_creation_enabled(config.skill_proposal_creation_enabled)
+            .with_session_skill_prompt_inheritance_enabled(
+                config.session_skill_prompt_inheritance_enabled,
+            )
             .with_session_skill_maintenance_policy(SessionSkillMaintenancePolicy {
                 enabled: config.session_skill_cleanup_enabled,
                 interval: StdDuration::from_secs(config.session_skill_cleanup_interval_secs),
