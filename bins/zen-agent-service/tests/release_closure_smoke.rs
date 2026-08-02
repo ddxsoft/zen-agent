@@ -55,7 +55,7 @@ fn v0_17_release_documents_freeze_governed_skill_contracts() {
     let closure = read_workspace_file(
         "docs/architecture/v0.17/v0.17.0/2026-07-31-zen-agent-v0.17.0-release-closure.md",
     );
-    assert!(closure.contains("Status: Pending Gates"));
+    assert!(closure.contains("Status: Implemented / Conditional"));
     assert!(!closure.contains("workspace gates PASS"));
     assert!(!closure.contains("release-ready"));
 }
