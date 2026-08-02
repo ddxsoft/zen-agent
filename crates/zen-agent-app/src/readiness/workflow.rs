@@ -7,7 +7,7 @@ use zen_agent_domain::{
     LocalExecutableSourceSnapshot, McpReadinessReasonCode, McpServerReadinessState,
     ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState,
 };
-use zen_agent_ports::SessionSkillStoreCounts;
+use zen_agent_ports::{SessionSkillMetricsRollup, SessionSkillStoreCounts};
 
 use super::snapshot::{ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot};
 use crate::channel::snapshot::FeishuProductionConfigSnapshot;
@@ -407,6 +407,7 @@ pub struct SessionSkillReadinessInput {
     pub proposal_creation_enabled: bool,
     pub prompt_inheritance_enabled: bool,
     pub cleanup_enabled: bool,
+    pub metrics: Option<SessionSkillMetricsRollup>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2067,6 +2068,30 @@ pub fn build_session_skill_readiness_check(
                 "superseded_count": counts.superseded_count,
                 "session_state_count": counts.session_state_count,
                 "active_attachment_count": counts.active_attachment_count,
+            })),
+            "metrics_24h": input.metrics.as_ref().map(|metrics| serde_json::json!({
+                "recommendation_viewed_count": metrics.recommendation_viewed_count,
+                "previewed_count": metrics.previewed_count,
+                "proposed_count": metrics.proposed_count,
+                "confirmed_count": metrics.confirmed_count,
+                "rejected_count": metrics.rejected_count,
+                "expired_count": metrics.expired_count,
+                "stale_count": metrics.stale_count,
+                "direct_attach_count": metrics.direct_attach_count,
+                "proposal_attach_count": metrics.proposal_attach_count,
+                "detach_count": metrics.detach_count,
+                "restored_active_session_count": metrics.restored_active_session_count,
+                "legacy_override_count": metrics.legacy_override_count,
+                "stale_attachment_skip_count": metrics.stale_attachment_skip_count,
+                "preview_output_bytes": metrics.preview_output_bytes,
+                "prompt_index_bytes": metrics.prompt_index_bytes,
+                "reason_histogram": metrics.reason_histogram.iter().map(|item| serde_json::json!({
+                    "reason_code": item.reason_code,
+                    "count": item.count,
+                })).collect::<Vec<_>>(),
+                "inspected_event_count": metrics.inspected_event_count,
+                "decode_failure_count": metrics.decode_failure_count,
+                "truncated": metrics.truncated,
             })),
             "side_effects": ReadinessSideEffectMode::None.as_str(),
         }),

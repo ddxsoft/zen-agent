@@ -31,6 +31,7 @@ fn ready_input() -> SessionSkillReadinessInput {
         proposal_creation_enabled: true,
         prompt_inheritance_enabled: true,
         cleanup_enabled: true,
+        metrics: None,
     }
 }
 

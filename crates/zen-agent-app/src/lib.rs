@@ -198,6 +198,9 @@ pub use extensions::session_skill_attachment::{
 pub use extensions::session_skill_maintenance::{
     SessionSkillMaintenancePolicy, SessionSkillMaintenanceRunner, SessionSkillMaintenanceSnapshot,
 };
+pub use extensions::session_skill_metrics::{
+    inspect_session_skill_metrics, SessionSkillMetricsInspector,
+};
 pub use extensions::skill_preview::{
     build_skill_preview_snapshot, project_skill_preview_budget, project_skill_preview_tool_json,
     PreviewSkillForSessionRequest, SessionSkillRecommendationRequest, SkillDiscoveryEvidenceRecord,

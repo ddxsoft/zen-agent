@@ -8,11 +8,12 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ContextGuardState, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
     SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
+    SessionSkillStateRestoredPayload,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, ContextGuardStorePort,
-    ContextProjectionStorePort, RuntimeEventStorePort, SessionListQuery, SessionStorePort,
-    TaskStorePort,
+    ContextProjectionStorePort, RuntimeEventStorePort, SessionListQuery,
+    SessionSkillStateStorePort, SessionStorePort, TaskStorePort,
 };
 
 use crate::{
@@ -44,6 +45,7 @@ pub(crate) struct SessionServiceDeps {
     pub tasks: Arc<dyn TaskStorePort>,
     pub approvals: Arc<dyn ApprovalRequestStorePort>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
+    pub session_skill_states: Arc<dyn SessionSkillStateStorePort>,
 }
 
 #[derive(Clone)]
@@ -90,6 +92,7 @@ impl SessionService {
             &self.deps.tasks,
             &self.deps.approvals,
             &self.deps.background_jobs,
+            &self.deps.session_skill_states,
         );
         7
     }
@@ -321,6 +324,33 @@ impl SessionService {
             })
             .await?;
         events.push(event);
+        if let Some(state) = self
+            .deps
+            .session_skill_states
+            .get_session_skill_state(&session.session_id)
+            .await?
+            .filter(|state| !state.active_attachments.is_empty())
+        {
+            let now = OffsetDateTime::now_utc();
+            let restored = self
+                .deps
+                .runtime_events
+                .append_event(RuntimeEventRecord {
+                    event_id: RuntimeEventId(Uuid::new_v4()),
+                    session_id: session.session_id.clone(),
+                    sequence_no: events.len() as i64 + 1,
+                    event_kind: RuntimeEventKind::SessionSkillStateRestored,
+                    payload_json: serde_json::to_string(&SessionSkillStateRestoredPayload::new(
+                        session.session_id.0.to_string(),
+                        state.active_attachments.len() as u32,
+                        state.revision,
+                        now.unix_timestamp(),
+                    )?)?,
+                    recorded_at: now,
+                })
+                .await?;
+            events.push(restored);
+        }
         Ok(build_interrupt_snapshot(&session, &events))
     }
 

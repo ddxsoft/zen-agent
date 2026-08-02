@@ -281,10 +281,11 @@ pub use runtime_event::{
     ProviderClientRebuiltPayload, ProviderCostEstimatedPayload, ProviderErrorClassifiedPayload,
     ProviderUsageRecordedPayload, ReactiveRetryAttemptRecordedPayload, RuntimeEventId,
     RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionInterruptedPayload,
-    SessionResumedPayload, SessionSkillMutationEventPayload, SkillContextAttachedPayload,
-    SkillContextSkippedPayload, SkillDiscoveryEventPayload, SkillProposalEventPayload,
-    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
-    ToolCallStartedPayload, TurnCancelledPayload, UserPromptSubmittedPayload,
+    SessionResumedPayload, SessionSkillMutationEventPayload, SessionSkillStateRestoredPayload,
+    SkillContextAttachedPayload, SkillContextSkippedPayload, SkillDiscoveryEventPayload,
+    SkillPromptIndexMeasuredPayload, SkillProposalEventPayload, TaskStateChangedPayload,
+    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
+    TurnCancelledPayload, UserPromptSubmittedPayload,
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use scheduler::{

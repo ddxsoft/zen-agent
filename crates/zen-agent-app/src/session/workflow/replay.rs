@@ -133,7 +133,9 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::SkillAttachmentProposalExpired
             | RuntimeEventKind::SkillAttachmentProposalStale
             | RuntimeEventKind::SessionSkillAttached
-            | RuntimeEventKind::SessionSkillDetached => {}
+            | RuntimeEventKind::SessionSkillDetached
+            | RuntimeEventKind::SkillPromptIndexMeasured
+            | RuntimeEventKind::SessionSkillStateRestored => {}
             RuntimeEventKind::PolicyDecisionRecorded
             | RuntimeEventKind::SandboxProfileSelected
             | RuntimeEventKind::ToolCallRequested

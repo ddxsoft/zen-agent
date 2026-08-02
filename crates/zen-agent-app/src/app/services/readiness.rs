@@ -135,6 +135,12 @@ impl ReadinessService {
             .inspect_session_skill_store(time::OffsetDateTime::now_utc())
             .await;
         let store_error = store_inspection.is_err();
+        let metrics = crate::inspect_session_skill_metrics(
+            self.deps.session_skill_operations.as_ref(),
+            time::OffsetDateTime::now_utc(),
+        )
+        .await
+        .ok();
         checks.push(build_session_skill_readiness_check(
             SessionSkillReadinessInput {
                 proposal_store_configured: self.deps.session_skill_stores_configured,
@@ -150,6 +156,7 @@ impl ReadinessService {
                 proposal_creation_enabled: true,
                 prompt_inheritance_enabled: true,
                 cleanup_enabled: self.deps.options.session_skill_maintenance_policy.enabled,
+                metrics,
             },
         ));
         checks.extend(

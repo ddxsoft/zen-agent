@@ -712,7 +712,9 @@ fn assemble_replay_messages_with_trace_and_sections(
             | RuntimeEventKind::SkillAttachmentProposalExpired
             | RuntimeEventKind::SkillAttachmentProposalStale
             | RuntimeEventKind::SessionSkillAttached
-            | RuntimeEventKind::SessionSkillDetached => {}
+            | RuntimeEventKind::SessionSkillDetached
+            | RuntimeEventKind::SkillPromptIndexMeasured
+            | RuntimeEventKind::SessionSkillStateRestored => {}
             RuntimeEventKind::ToolCallCompleted | RuntimeEventKind::ToolCallFailed => {
                 let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
                 messages.push(ModelMessage::tool(

@@ -3,10 +3,45 @@ use zen_agent_domain::{
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
     AssistantTurnCompletedPayload, ContextSignalEmittedPayload, ModelCallCompletedPayload,
     ModelCallStartedPayload, NormalizedProviderError, ProviderErrorClassifiedPayload,
-    RuntimeEventKind, SessionInterruptedPayload, SessionResumedPayload, SkillContextSkippedPayload,
+    RuntimeEventKind, SessionInterruptedPayload, SessionResumedPayload,
+    SessionSkillStateRestoredPayload, SkillContextSkippedPayload, SkillPromptIndexMeasuredPayload,
     TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
     ToolCallStartedPayload, TurnCancelledPayload, UserPromptSubmittedPayload,
 };
+
+#[test]
+fn session_skill_metrics_events_are_bounded_and_backward_compatible() -> anyhow::Result<()> {
+    assert_eq!(
+        RuntimeEventKind::SkillPromptIndexMeasured.as_str(),
+        "SkillPromptIndexMeasured"
+    );
+    assert_eq!(
+        RuntimeEventKind::SessionSkillStateRestored.as_str(),
+        "SessionSkillStateRestored"
+    );
+
+    let prompt = SkillPromptIndexMeasuredPayload::new("session-1", 16, 1024, 123)?;
+    let restored = SessionSkillStateRestoredPayload::new("session-1", 2, 7, 123)?;
+    assert_eq!(
+        serde_json::from_str::<SkillPromptIndexMeasuredPayload>(&serde_json::to_string(&prompt)?)?,
+        prompt
+    );
+    assert_eq!(
+        serde_json::from_str::<SessionSkillStateRestoredPayload>(&serde_json::to_string(
+            &restored
+        )?)?,
+        restored
+    );
+    assert!(SkillPromptIndexMeasuredPayload::new("session-1", 17, 1024, 123).is_err());
+    assert!(SkillPromptIndexMeasuredPayload::new("session-1", 1, 16 * 1024 + 1, 123).is_err());
+    assert!(SessionSkillStateRestoredPayload::new("session-1", 17, 1, 123).is_err());
+
+    let legacy: zen_agent_domain::SkillDiscoveryEventPayload = serde_json::from_str(
+        r#"{"session_id":"session-1","stable_skill_name":null,"reason_codes":["skill.discovery.viewed"],"candidate_count":1,"returned_count":1,"occurred_at_unix_secs":123}"#,
+    )?;
+    assert_eq!(legacy.preview_output_bytes, 0);
+    Ok(())
+}
 
 #[test]
 fn v0_15_2_m1_approval_events_roundtrip_identity_state_and_deadline() -> anyhow::Result<()> {

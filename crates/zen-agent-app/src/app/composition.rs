@@ -438,6 +438,7 @@ pub(crate) struct RuntimeServices {
     pub session: Arc<SessionService>,
     pub session_skill_state: Arc<SessionSkillStateService>,
     pub session_skill_maintenance: crate::SessionSkillMaintenanceRunner,
+    pub session_skill_metrics: crate::SessionSkillMetricsInspector,
     pub turn: Arc<TurnService>,
     pub task: Arc<TaskService>,
     pub tool: Arc<ToolService>,
@@ -580,6 +581,7 @@ impl RuntimeServices {
             tasks: handles.tasks.clone(),
             approvals: handles.approvals.clone(),
             background_jobs: handles.background_jobs.clone(),
+            session_skill_states: handles.session_skill_states.clone(),
         }));
         let session_skill_state = Arc::new(SessionSkillStateService::new(
             handles.skill_attachment_proposals.clone(),
@@ -813,11 +815,14 @@ impl RuntimeServices {
             options.session_skill_maintenance_policy.clone(),
         )
         .expect("runtime session skill maintenance policy must be validated");
+        let session_skill_metrics =
+            crate::SessionSkillMetricsInspector::new(handles.session_skill_operations.clone());
 
         Self {
             session,
             session_skill_state,
             session_skill_maintenance,
+            session_skill_metrics,
             turn,
             task,
             tool,
@@ -1101,6 +1106,10 @@ impl RuntimeArchitecture {
 
     pub(crate) fn session_skill_maintenance_runner(&self) -> crate::SessionSkillMaintenanceRunner {
         self.services.session_skill_maintenance.clone()
+    }
+
+    pub(crate) fn session_skill_metrics_inspector(&self) -> crate::SessionSkillMetricsInspector {
+        self.services.session_skill_metrics.clone()
     }
 
     pub(crate) fn task_event_watch_runner(&self) -> crate::task::service::TaskEventWatchRunner {

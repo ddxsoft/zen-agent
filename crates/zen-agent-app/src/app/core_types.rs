@@ -314,6 +314,8 @@ pub(crate) struct PreparedModelPromptContext {
     pub prompt_trace: PromptAssemblyTrace,
     pub knowledge: crate::app::services::knowledge::KnowledgePromptOutcome,
     pub skill_section_selected: bool,
+    pub skill_index_entry_count: u32,
+    pub skill_index_rendered_bytes: u32,
 }
 
 #[derive(Debug, Clone)]

@@ -50,6 +50,8 @@ pub enum RuntimeEventKind {
     SkillAttachmentProposalStale,
     SessionSkillAttached,
     SessionSkillDetached,
+    SkillPromptIndexMeasured,
+    SessionSkillStateRestored,
     PolicyDecisionRecorded,
     SandboxProfileSelected,
     ToolCallRequested,
@@ -108,6 +110,8 @@ impl RuntimeEventKind {
             Self::SkillAttachmentProposalStale => "SkillAttachmentProposalStale",
             Self::SessionSkillAttached => "SessionSkillAttached",
             Self::SessionSkillDetached => "SessionSkillDetached",
+            Self::SkillPromptIndexMeasured => "SkillPromptIndexMeasured",
+            Self::SessionSkillStateRestored => "SessionSkillStateRestored",
             Self::PolicyDecisionRecorded => "PolicyDecisionRecorded",
             Self::SandboxProfileSelected => "SandboxProfileSelected",
             Self::ToolCallRequested => "ToolCallRequested",
@@ -545,6 +549,8 @@ pub struct SkillDiscoveryEventPayload {
     pub reason_codes: Vec<String>,
     pub candidate_count: u32,
     pub returned_count: u32,
+    #[serde(default)]
+    pub preview_output_bytes: u32,
     pub occurred_at_unix_secs: i64,
 }
 
@@ -555,6 +561,7 @@ impl SkillDiscoveryEventPayload {
         reason_codes: Vec<SessionSkillReasonCode>,
         candidate_count: u32,
         returned_count: u32,
+        preview_output_bytes: u32,
         occurred_at: OffsetDateTime,
     ) -> Result<Self> {
         if reason_codes.is_empty() || reason_codes.len() > MAX_SESSION_SKILL_REASON_CODES {
@@ -566,6 +573,9 @@ impl SkillDiscoveryEventPayload {
         if returned_count > candidate_count {
             return Err(anyhow!("returned skill count exceeds candidate count"));
         }
+        if preview_output_bytes > 16 * 1024 {
+            return Err(anyhow!("skill preview output bytes exceed the fixed bound"));
+        }
         Ok(Self {
             session_id: session_id.0.to_string(),
             stable_skill_name: stable_skill_name.map(|name| name.as_str().to_owned()),
@@ -575,7 +585,64 @@ impl SkillDiscoveryEventPayload {
                 .collect(),
             candidate_count,
             returned_count,
+            preview_output_bytes,
             occurred_at_unix_secs: occurred_at.unix_timestamp(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPromptIndexMeasuredPayload {
+    pub session_id: String,
+    pub entry_count: u32,
+    pub rendered_bytes: u32,
+    pub occurred_at_unix_secs: i64,
+}
+
+impl SkillPromptIndexMeasuredPayload {
+    pub fn new(
+        session_id: impl Into<String>,
+        entry_count: u32,
+        rendered_bytes: u32,
+        occurred_at_unix_secs: i64,
+    ) -> Result<Self> {
+        if entry_count > 16 || rendered_bytes > 16 * 1024 {
+            return Err(anyhow!(
+                "skill prompt index measurement exceeds fixed bounds"
+            ));
+        }
+        Ok(Self {
+            session_id: session_id.into(),
+            entry_count,
+            rendered_bytes,
+            occurred_at_unix_secs,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSkillStateRestoredPayload {
+    pub session_id: String,
+    pub active_count: u32,
+    pub revision: u64,
+    pub occurred_at_unix_secs: i64,
+}
+
+impl SessionSkillStateRestoredPayload {
+    pub fn new(
+        session_id: impl Into<String>,
+        active_count: u32,
+        revision: u64,
+        occurred_at_unix_secs: i64,
+    ) -> Result<Self> {
+        if active_count > 16 {
+            return Err(anyhow!("restored session skill count exceeds fixed bounds"));
+        }
+        Ok(Self {
+            session_id: session_id.into(),
+            active_count,
+            revision,
+            occurred_at_unix_secs,
         })
     }
 }

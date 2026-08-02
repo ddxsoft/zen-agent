@@ -46,6 +46,7 @@ fn session_skill_event_payloads_are_minimal_and_serializable() -> Result<()> {
         vec![SessionSkillReasonCode::PreviewReady],
         2,
         1,
+        0,
         proposal.created_at,
     )?;
     let state = SessionSkillState::try_from_parts(

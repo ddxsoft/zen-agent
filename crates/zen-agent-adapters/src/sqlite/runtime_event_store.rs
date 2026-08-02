@@ -198,6 +198,8 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "SkillAttachmentProposalStale" => Ok(RuntimeEventKind::SkillAttachmentProposalStale),
         "SessionSkillAttached" => Ok(RuntimeEventKind::SessionSkillAttached),
         "SessionSkillDetached" => Ok(RuntimeEventKind::SessionSkillDetached),
+        "SkillPromptIndexMeasured" => Ok(RuntimeEventKind::SkillPromptIndexMeasured),
+        "SessionSkillStateRestored" => Ok(RuntimeEventKind::SessionSkillStateRestored),
         "PolicyDecisionRecorded" => Ok(RuntimeEventKind::PolicyDecisionRecorded),
         "SandboxProfileSelected" => Ok(RuntimeEventKind::SandboxProfileSelected),
         "ToolCallRequested" => Ok(RuntimeEventKind::ToolCallRequested),

@@ -48,11 +48,25 @@ async fn sqlite_restart_inherits_service_owned_attachment_without_client_rehydra
 
     app_b
         .session()
-        .submit_prompt(session.session_id, "after restart".to_owned())
+        .submit_prompt(session.session_id.clone(), "after restart".to_owned())
         .await?;
     assert!(app_b.captured_messages_for_test().iter().any(|message| {
         message.content.contains("Loaded skill blocks:")
             && message.content.contains("skill.safe-execution")
     }));
+    app_b
+        .session()
+        .interrupt_session(session.session_id.clone())
+        .await?;
+    app_b
+        .session()
+        .resume_session(session.session_id.clone())
+        .await?;
+    let metrics = app_b
+        .session_skill_metrics_inspector()
+        .inspect(time::OffsetDateTime::now_utc())
+        .await?;
+    assert_eq!(metrics.restored_active_session_count, 1);
+    assert!(metrics.prompt_index_bytes > 0);
     Ok(())
 }

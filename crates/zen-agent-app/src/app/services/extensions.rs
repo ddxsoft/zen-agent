@@ -832,6 +832,7 @@ impl ExtensionService {
             vec![reason],
             snapshot.matched_count(),
             snapshot.returned_count(),
+            0,
             OffsetDateTime::now_utc(),
         )?;
         Ok(SkillRecommendationExecution {
@@ -926,6 +927,11 @@ impl ExtensionService {
             snapshot.reason_codes().to_vec(),
             1,
             1,
+            serde_json::to_vec(&snapshot)
+                .map_err(|_| preview_internal())?
+                .len()
+                .try_into()
+                .map_err(|_| preview_internal())?,
             now,
         )
         .map_err(|_| preview_internal())?;

@@ -1070,6 +1070,12 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             result = prompt_context_future => result?,
         };
         let skill_section_selected = prompt_context_snapshot.skill_section_was_selected();
+        let skill_index_entry_count = prompt_context_snapshot.skill_index.len() as u32;
+        let skill_index_rendered_bytes = prompt_context_snapshot
+            .prompt_sections
+            .iter()
+            .find(|section| section.kind == "skill_index" && section.state != "dropped")
+            .map_or(0, |section| section.rendered_bytes as u32);
         let crate::session::context_service::PromptContextSnapshot {
             messages,
             prompt_trace,
@@ -1082,6 +1088,8 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             prompt_trace,
             knowledge,
             skill_section_selected,
+            skill_index_entry_count,
+            skill_index_rendered_bytes,
         })
     }
 
@@ -1090,6 +1098,21 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         input: &PreparedModelPromptContext,
         next_sequence_no: &mut i64,
     ) -> anyhow::Result<()> {
+        if input.skill_index_entry_count > 0 {
+            let payload = zen_agent_domain::SkillPromptIndexMeasuredPayload::new(
+                input.inline.session.session_id.0.to_string(),
+                input.skill_index_entry_count,
+                input.skill_index_rendered_bytes,
+                time::OffsetDateTime::now_utc().unix_timestamp(),
+            )?;
+            self.append_runtime_event(
+                &input.inline.session.session_id,
+                next_sequence_no,
+                RuntimeEventKind::SkillPromptIndexMeasured,
+                serde_json::to_string(&payload)?,
+            )
+            .await?;
+        }
         let Some(payload) = input.knowledge.to_runtime_payload() else {
             return Ok(());
         };
