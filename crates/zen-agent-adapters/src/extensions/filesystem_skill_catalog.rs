@@ -1160,10 +1160,29 @@ impl FilesystemSkillCatalog {
         Ok(SkillPackageDescriptor {
             metadata: SkillPackageMetadata {
                 name: name.clone(),
-                description: frontmatter.description.expect("validated description"),
-                version: frontmatter.version.expect("validated version"),
-                category: frontmatter.category.expect("validated category"),
-                tags: frontmatter.tags,
+                // Folded YAML blocks keep a trailing clip newline; strip ends so
+                // preview/session attach projection does not treat it as control text.
+                description: frontmatter
+                    .description
+                    .expect("validated description")
+                    .trim()
+                    .to_owned(),
+                version: frontmatter
+                    .version
+                    .expect("validated version")
+                    .trim()
+                    .to_owned(),
+                category: frontmatter
+                    .category
+                    .expect("validated category")
+                    .trim()
+                    .to_owned(),
+                tags: frontmatter
+                    .tags
+                    .into_iter()
+                    .map(|tag| tag.trim().to_owned())
+                    .filter(|tag| !tag.is_empty())
+                    .collect(),
             },
             source: SkillPackageSource {
                 kind: source_kind,

@@ -1076,7 +1076,12 @@ impl ExtensionService {
             executable_source,
             match_reason_codes: Vec::new(),
         })
-        .map_err(|_| {
+        .map_err(|error| {
+            tracing::warn!(
+                skill = %request.skill_name().as_str(),
+                reason = %error,
+                "skill preview projection failed"
+            );
             SkillPreviewServiceError::new(
                 SkillPreviewServiceErrorKind::Internal,
                 "skill.preview.unsafe_projection",

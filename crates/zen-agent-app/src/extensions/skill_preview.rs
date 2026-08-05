@@ -1060,6 +1060,9 @@ fn validate_visible_text(
     Ok(())
 }
 fn bounded_text(value: &str, field: &str, max: usize) -> Result<String, SkillPreviewBuildError> {
+    // YAML folded scalars (`description: >`) clip with a trailing newline. Trim so
+    // catalog-legal package text is projectable without failing as unsafe.
+    let value = value.trim();
     validate_visible_text(value, field, max, false).map_err(|_| unsafe_field(field))?;
     Ok(value.to_owned())
 }

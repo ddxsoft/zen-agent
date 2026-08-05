@@ -456,10 +456,43 @@ impl ChatModelPort for SwitchableChatModel {
     }
 
     fn primary_route(&self) -> ModelRouteDescriptor {
-        self.status
+        let status = self
+            .status
             .read()
-            .map(|status| provider_status_route("primary", &status))
-            .unwrap_or_else(|_| default_configured_route())
+            .map(|status| status.clone())
+            .unwrap_or_else(|_| ResolvedProviderStatus {
+                provider: "configured".to_owned(),
+                api_format: "stub".to_owned(),
+                configured_tool_name_policy: ToolNamePolicy::Auto,
+                effective_tool_name_policy: EffectiveToolNamePolicy::Passthrough,
+                provider_family: None,
+                api_version: None,
+                active_model: "configured".to_owned(),
+                base_url: None,
+                api_key_env: None,
+                timeout_secs: self.reliability.request_timeout_secs,
+                stream_idle_timeout_secs: self.reliability.stream_idle_timeout_secs,
+                streaming: false,
+                tool_calls: true,
+                streaming_state: "unsupported".to_owned(),
+                streaming_unsupported_reason: None,
+                tool_calls_state: "supported".to_owned(),
+                tool_calls_unsupported_reason: None,
+                max_context_units: None,
+                unsupported_feature_reason: None,
+                models: Vec::new(),
+            });
+        ModelRouteDescriptor::from_provider_status(
+            "primary",
+            status.provider,
+            status.active_model,
+            status.tool_calls,
+            status.streaming,
+            status.max_context_units,
+            // Reliability config (service.json chat_model.timeout_secs) is SSOT for long-request budgets.
+            StdDuration::from_secs(self.reliability.request_timeout_secs),
+            StdDuration::from_secs(self.reliability.stream_idle_timeout_secs),
+        )
     }
 
     fn fallback_routes(&self) -> Vec<ModelRouteDescriptor> {
@@ -954,7 +987,8 @@ impl ControlPlaneGrpc {
     }
 
     async fn provider_status_snapshot(&self) -> Result<ProviderStatusSnapshot, tonic::Status> {
-        let status = self.active_provider_status().await?;
+        let mut status = self.active_provider_status().await?;
+        apply_service_reliability_timeouts(&mut status, &self.provider_state.reliability);
         let runtime_implementation = self.active_runtime_implementation()?;
         let latest_check = self
             .provider_profiles
@@ -3950,7 +3984,7 @@ impl ProviderControl for ControlPlaneGrpc {
             .find(|entry| entry.model == requested_model)
             .cloned()
             .ok_or_else(|| tonic::Status::invalid_argument("requested model is not configured"))?;
-        let next_status = if let Some(profile) = current_profile {
+        let mut next_status = if let Some(profile) = current_profile {
             self.provider_profiles
                 .switch_active_model(SwitchActiveModelRequest {
                     profile_name: profile.profile_name,
@@ -3967,6 +4001,7 @@ impl ProviderControl for ControlPlaneGrpc {
         } else {
             resolve_switched_provider_status(&current_status, &selected)
         };
+        apply_service_reliability_timeouts(&mut next_status, &self.provider_state.reliability);
         let next_model =
             build_chat_model_from_provider_status(&next_status).map_err(internal_error)?;
         {
@@ -4062,7 +4097,8 @@ impl ProviderControl for ControlPlaneGrpc {
             .await
             .map_err(internal_error)?
             .ok_or_else(|| tonic::Status::not_found("provider profile not found"))?;
-        let next_status = resolved_status_from_provider_profile(&profile);
+        let mut next_status = resolved_status_from_provider_profile(&profile);
+        apply_service_reliability_timeouts(&mut next_status, &self.provider_state.reliability);
         let next_model =
             build_chat_model_from_provider_status(&next_status).map_err(internal_error)?;
         {
@@ -7138,6 +7174,15 @@ fn provider_status_route(
     )
 }
 
+fn apply_service_reliability_timeouts(
+    status: &mut ResolvedProviderStatus,
+    reliability: &ResolvedModelReliabilityConfig,
+) {
+    status.timeout_secs = reliability.request_timeout_secs;
+    status.stream_idle_timeout_secs = reliability.stream_idle_timeout_secs;
+}
+
+#[allow(dead_code)]
 fn default_configured_route() -> ModelRouteDescriptor {
     ModelRouteDescriptor::from_provider_status(
         "primary",
@@ -7305,7 +7350,11 @@ fn build_taiyi_chat_model_from_provider_status(
             .with_provider_profile(Some(status.provider.clone()));
 
     Ok(ConfiguredChatModel::Taiyi(
-        TaiyiChatModel::from_runtime_projection(projection, metadata)?,
+        TaiyiChatModel::from_runtime_projection_with_timeout(
+            projection,
+            metadata,
+            status.timeout_secs.saturating_mul(1_000).max(1),
+        )?,
     ))
 }
 
@@ -7313,16 +7362,36 @@ async fn seed_default_provider_profile(
     store: &SqliteRuntimeStateStore,
     status: &ResolvedProviderStatus,
 ) -> Result<()> {
-    if store.get_active_provider_profile().await?.is_some() {
+    let default_name = ProviderProfileName::new("default")?;
+    if let Some(existing) = store
+        .get_provider_profile_by_name(&default_name)
+        .await?
+    {
+        // Bootstrap profile stays aligned with service.json chat_model on every start so
+        // operator surfaces (GetProviderStatus/ListModels) cannot drift from the
+        // configuration used to construct the in-memory chat model.
+        let profile =
+            build_default_provider_profile_from_status_with_id(status, existing.profile_id)?;
+        store.upsert_provider_profile(profile).await?;
         return Ok(());
     }
-    let profile = build_default_provider_profile_from_status(status)?;
+
+    if store.get_active_provider_profile().await?.is_some() {
+        // A non-default active profile owns provider runtime; leave it alone.
+        return Ok(());
+    }
+
+    let profile = build_default_provider_profile_from_status_with_id(
+        status,
+        ProviderProfileId(uuid::Uuid::new_v4()),
+    )?;
     store.upsert_provider_profile(profile).await?;
     Ok(())
 }
 
-fn build_default_provider_profile_from_status(
+fn build_default_provider_profile_from_status_with_id(
     status: &ResolvedProviderStatus,
+    profile_id: ProviderProfileId,
 ) -> Result<ProviderProfile> {
     let max_context_units = status.max_context_units.unwrap_or(8_000);
     let credential_ref = status
@@ -7331,7 +7400,7 @@ fn build_default_provider_profile_from_status(
         .map(|_| CredentialReference::new("provider.openai-compatible.default"))
         .transpose()?;
     ProviderProfile::new(
-        ProviderProfileId(uuid::Uuid::new_v4()),
+        profile_id,
         ProviderProfileName::new("default")?,
         status.provider.clone(),
         api_format_from_provider(&status.provider)?,
@@ -11411,6 +11480,55 @@ mod model_reliability_projection_tests {
     }
 
     #[test]
+    fn switchable_primary_route_uses_reliability_timeouts_not_status_hardcode() {
+        let status = ResolvedProviderStatus {
+            provider: "openai-compatible".to_owned(),
+            api_format: "openai_compatible".to_owned(),
+            configured_tool_name_policy: ToolNamePolicy::Auto,
+            effective_tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+            provider_family: Some("openai".to_owned()),
+            api_version: None,
+            active_model: "deepseek-ai/DeepSeek-V4-Flash".to_owned(),
+            base_url: Some("https://api.siliconflow.cn/v1".to_owned()),
+            api_key_env: Some("SILICONFLOW_API_KEY".to_owned()),
+            // Profile projection historically hardcoded 30s; reliability is the SSOT.
+            timeout_secs: 30,
+            stream_idle_timeout_secs: 30,
+            streaming: true,
+            tool_calls: true,
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(8_000),
+            unsupported_feature_reason: None,
+            models: Vec::new(),
+        };
+        let reliability = ResolvedModelReliabilityConfig {
+            policy: ModelReliabilityPolicy::default(),
+            request_timeout_secs: 120,
+            stream_idle_timeout_secs: 90,
+            fallback_routes: Vec::new(),
+        };
+        let model = SwitchableChatModel::new(
+            ConfiguredChatModel::Stub(StubChatModel),
+            status,
+            reliability,
+        );
+        let route = ChatModelPort::primary_route(&model);
+        assert_eq!(
+            route.request_timeout,
+            StdDuration::from_secs(120),
+            "request_timeout must follow service reliability, not profile default 30s"
+        );
+        assert_eq!(
+            route.stream_idle_timeout,
+            StdDuration::from_secs(90),
+            "stream_idle_timeout must follow service reliability, not profile default 30s"
+        );
+    }
+
+    #[test]
     fn model_reliability_projection_respects_retry_rebuild_retry_failed_order() {
         let events = vec![
             event!(
@@ -11608,5 +11726,50 @@ mod taiyi_bridge_wiring_tests {
         );
 
         std::env::remove_var("ZEN_AGENT_TEST_OPENAI_API_KEY");
+    }
+
+    #[test]
+    fn taiyi_model_receives_status_timeout_secs_as_request_timeout_ms() {
+        let _guard = ENV_LOCK.lock().expect("env lock poisoned");
+        std::env::set_var("ZEN_AGENT_TEST_OPENAI_TIMEOUT_KEY", "sk-test-timeout");
+        std::env::set_var("ZEN_AGENT_LLM_PROVIDER_IMPL", "taiyi");
+
+        let status = ResolvedProviderStatus {
+            provider: "openai-compatible".to_owned(),
+            api_format: "openai_compatible".to_owned(),
+            configured_tool_name_policy: ToolNamePolicy::Auto,
+            effective_tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+            provider_family: Some("openai".to_owned()),
+            api_version: None,
+            active_model: "gpt-test".to_owned(),
+            base_url: Some("https://api.example.test/v1".to_owned()),
+            api_key_env: Some("ZEN_AGENT_TEST_OPENAI_TIMEOUT_KEY".to_owned()),
+            stream_idle_timeout_secs: 90,
+            timeout_secs: 120,
+            streaming: true,
+            tool_calls: true,
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(8_000),
+            unsupported_feature_reason: None,
+            models: Vec::new(),
+        };
+
+        let model = build_chat_model_from_provider_status(&status).expect("taiyi model");
+        match model {
+            ConfiguredChatModel::Taiyi(taiyi) => {
+                assert_eq!(
+                    taiyi.request_timeout_ms(),
+                    120_000,
+                    "taiyi driver must honor status.timeout_secs, not the 30s factory default"
+                );
+            }
+            other => panic!("expected taiyi model, got {}", other.implementation_label()),
+        }
+
+        std::env::remove_var("ZEN_AGENT_TEST_OPENAI_TIMEOUT_KEY");
+        std::env::remove_var("ZEN_AGENT_LLM_PROVIDER_IMPL");
     }
 }

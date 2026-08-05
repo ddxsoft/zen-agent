@@ -20,24 +20,46 @@ use crate::stream::{project_stream_event, ZenAgentStreamProjection};
 pub struct TaiyiChatModel {
     driver: Arc<dyn LlmDriver>,
     metadata: TaiyiChatModelMetadata,
+    request_timeout_ms: u64,
 }
 
 impl std::fmt::Debug for TaiyiChatModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TaiyiChatModel")
             .field("metadata", &self.metadata)
+            .field("request_timeout_ms", &self.request_timeout_ms)
             .finish_non_exhaustive()
     }
 }
 
 impl TaiyiChatModel {
     pub fn from_driver(driver: Arc<dyn LlmDriver>, metadata: TaiyiChatModelMetadata) -> Self {
-        Self { driver, metadata }
+        Self {
+            driver,
+            metadata,
+            request_timeout_ms: crate::factory::DEFAULT_TIMEOUT_MS,
+        }
+    }
+
+    pub fn request_timeout_ms(&self) -> u64 {
+        self.request_timeout_ms
     }
 
     pub fn from_runtime_projection(
         projection: ZenAgentRuntimeProjection,
         metadata: TaiyiChatModelMetadata,
+    ) -> anyhow::Result<Self> {
+        Self::from_runtime_projection_with_timeout(
+            projection,
+            metadata,
+            crate::factory::DEFAULT_TIMEOUT_MS,
+        )
+    }
+
+    pub fn from_runtime_projection_with_timeout(
+        projection: ZenAgentRuntimeProjection,
+        metadata: TaiyiChatModelMetadata,
+        timeout_ms: u64,
     ) -> anyhow::Result<Self> {
         let profile = projection
             .config
@@ -66,13 +88,19 @@ impl TaiyiChatModel {
             return Err(anyhow::anyhow!("active taiyi profile has no routes"));
         }
 
+        let timeout_ms = timeout_ms.max(1);
         let factory = ZenAgentTaiyiDriverFactory::new(projection.config.providers)
-            .with_anthropic_versions(projection.provider_api_versions);
+            .with_anthropic_versions(projection.provider_api_versions)
+            .with_timeout_ms(timeout_ms);
         let reliable = ReliableLlmDriverBuilder::new(factory)
             .routes(routes)
             .build()?;
 
-        Ok(Self::from_driver(Arc::new(reliable), metadata))
+        Ok(Self {
+            driver: Arc::new(reliable),
+            metadata,
+            request_timeout_ms: timeout_ms,
+        })
     }
 
     pub fn from_runtime_projection_with_catalog_validation(

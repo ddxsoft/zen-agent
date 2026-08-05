@@ -223,6 +223,90 @@ async fn switch_model_rejects_unconfigured_model_without_mutating_active_model()
 }
 
 #[tokio::test]
+async fn default_provider_profile_reconciles_service_json_chat_model_on_restart() -> Result<()> {
+    let _guard = ENV_LOCK.lock().await;
+    std::env::set_var("ZEN_AGENT_TEST_RECONCILE_KEY", "sk-reconcile-test");
+    let temp_root = std::env::temp_dir().join(format!(
+        "zen-agent-provider-profile-reconcile-{}",
+        Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+
+    write_openai_compatible_service_config(
+        &layout.service_config_path,
+        "model-old",
+        &[
+            ("model-old", "Model Old", 8_000, true),
+            ("model-old-alt", "Model Old Alt", 4_000, false),
+        ],
+    )?;
+
+    let (endpoint, shutdown_tx, server_task) = spawn_service_from_layout(&layout).await?;
+    let mut client = ProviderControlClient::connect(endpoint).await?;
+    let status = client
+        .get_provider_status(GetProviderStatusRequest {})
+        .await?
+        .into_inner()
+        .status
+        .expect("status");
+    assert_eq!(status.active_model, "model-old");
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+
+    write_openai_compatible_service_config(
+        &layout.service_config_path,
+        "model-new",
+        &[
+            ("model-new", "Model New", 8_000, true),
+            ("model-new-alt", "Model New Alt", 4_000, false),
+        ],
+    )?;
+
+    let (endpoint, shutdown_tx, server_task) = spawn_service_from_layout(&layout).await?;
+    let mut client = ProviderControlClient::connect(endpoint).await?;
+    let status = client
+        .get_provider_status(GetProviderStatusRequest {})
+        .await?
+        .into_inner()
+        .status
+        .expect("status after restart");
+    assert_eq!(
+        status.active_model, "model-new",
+        "active provider profile must reconcile to service.json chat_model after restart"
+    );
+
+    let list = client.list_models(ListModelsRequest {}).await?.into_inner();
+    assert_eq!(list.active_model, "model-new");
+    assert!(list.models.iter().any(|model| model.model == "model-new"));
+    assert!(list
+        .models
+        .iter()
+        .any(|model| model.model == "model-new-alt"));
+    assert!(
+        !list.models.iter().any(|model| model.model == "model-old"),
+        "stale models from pre-reconcile profile must not remain"
+    );
+
+    let profiles = client
+        .list_provider_profiles(ListProviderProfilesRequest {})
+        .await?
+        .into_inner();
+    assert_eq!(profiles.active_profile_name, "default");
+    let default = profiles
+        .profiles
+        .iter()
+        .find(|profile| profile.profile_name == "default")
+        .expect("default profile");
+    assert_eq!(default.active_model, "model-new");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    std::env::remove_var("ZEN_AGENT_TEST_RECONCILE_KEY");
+    Ok(())
+}
+
+#[tokio::test]
 async fn provider_control_lists_creates_and_switches_named_profiles() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
     let mut provider = ProviderControlClient::connect(endpoint.clone()).await?;
@@ -739,51 +823,116 @@ async fn spawn_provider_profile_service() -> Result<(
     ));
     std::fs::create_dir_all(&temp_root)?;
     let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
-    std::fs::write(
+    write_stub_service_config(
         &layout.service_config_path,
-        r#"{
+        "stub",
+        &[
+            ("stub", "Stub", 8_000, true),
+            ("stub-alt", "Stub Alt", 4_000, false),
+        ],
+    )?;
+    spawn_service_from_layout(&layout).await
+}
+
+fn write_stub_service_config(
+    path: &std::path::Path,
+    active_model: &str,
+    models: &[(&str, &str, u32, bool)],
+) -> Result<()> {
+    write_service_config(path, "stub", None, active_model, "OPENAI_API_KEY", models)
+}
+
+fn write_openai_compatible_service_config(
+    path: &std::path::Path,
+    active_model: &str,
+    models: &[(&str, &str, u32, bool)],
+) -> Result<()> {
+    write_service_config(
+        path,
+        "openai-compatible",
+        Some("https://example.test/v1"),
+        active_model,
+        "ZEN_AGENT_TEST_RECONCILE_KEY",
+        models,
+    )
+}
+
+fn write_service_config(
+    path: &std::path::Path,
+    provider: &str,
+    base_url: Option<&str>,
+    active_model: &str,
+    api_key_env: &str,
+    models: &[(&str, &str, u32, bool)],
+) -> Result<()> {
+    let models_json = models
+        .iter()
+        .map(|(model, display_name, max_context_units, supports_tools)| {
+            let tool_reason = if *supports_tools {
+                "null".to_owned()
+            } else {
+                "\"model_unsupported\"".to_owned()
+            };
+            format!(
+                r#"{{
+        "model":"{model}",
+        "display_name":"{display_name}",
+        "max_context_units":{max_context_units},
+        "supports_tools":{supports_tools},
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":{tool_reason},
+        "streaming_unsupported_reason":null
+      }}"#
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let base_url_json = match base_url {
+        Some(url) => format!(r#""{url}""#),
+        None => "null".to_owned(),
+    };
+    std::fs::write(
+        path,
+        format!(
+            r#"{{
   "bind_address":"127.0.0.1:50051",
   "database_url":null,
   "workspace_root":null,
   "background_scheduler":null,
-  "chat_model":{
-    "provider":"stub",
-    "base_url":null,
-    "model":"stub",
-    "api_key_env":"OPENAI_API_KEY",
+  "chat_model":{{
+    "provider":"{provider}",
+    "base_url":{base_url_json},
+    "model":"{active_model}",
+    "api_key_env":"{api_key_env}",
     "timeout_secs":30,
-    "capabilities":{
+    "capabilities":{{
       "streaming":true,
       "tool_calls":true,
       "max_context_units":8000,
       "unsupported_feature_reason":null
-    },
+    }},
     "models":[
-      {
-        "model":"stub",
-        "display_name":"Stub",
-        "max_context_units":8000,
-        "supports_tools":true,
-        "supports_streaming":true,
-        "tool_calls_unsupported_reason":null,
-        "streaming_unsupported_reason":null
-      },
-      {
-        "model":"stub-alt",
-        "display_name":"Stub Alt",
-        "max_context_units":4000,
-        "supports_tools":false,
-        "supports_streaming":true,
-        "tool_calls_unsupported_reason":"model_unsupported",
-        "streaming_unsupported_reason":null
-      }
+      {models_json}
     ]
-  }
-}"#,
+  }}
+}}"#
+        ),
     )?;
+    Ok(())
+}
 
-    let config =
-        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+async fn spawn_service_from_layout(
+    layout: &zen_agent_core::LocalProfileLayout,
+) -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let (shutdown_tx, shutdown_rx) = oneshot::channel();

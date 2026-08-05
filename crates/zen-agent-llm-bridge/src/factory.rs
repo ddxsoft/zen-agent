@@ -13,7 +13,7 @@ use taiyi_llm_reliable::{
     ProviderCredential,
 };
 
-const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const DEFAULT_RESPONSE_EXCERPT_CHARS: usize = 2_048;
 
 #[derive(Debug, Clone)]

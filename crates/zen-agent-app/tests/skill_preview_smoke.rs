@@ -40,6 +40,63 @@ fn skill_preview_request_validation_is_bounded_and_session_owned() -> Result<()>
 }
 
 #[test]
+fn skill_preview_trims_trailing_yaml_fold_newlines_in_description() -> Result<()> {
+    // YAML `description: >` fold blocks keep a trailing clip newline; preview must not
+    // reject that as an unsafe projection when attaching via --skill / session attach.
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let mut pkg = package(SkillPackageScanVerdict::Allow, true, false, "fold-nl");
+    pkg.metadata.name = "tech-briefing-lite".to_owned();
+    pkg.metadata.description = concat!(
+        "Lightweight daily tech briefing from Hacker News Top. Use when the user asks for ",
+        "a simple tech briefing / \u{79d1}\u{6280}\u{7b80}\u{62a5} / HN digest. Fetches HN via one stdlib ",
+        "Python script, then writes a Chinese Markdown briefing.\n"
+    )
+    .to_owned();
+    pkg.metadata.category = "content".to_owned();
+    pkg.metadata.tags = vec![
+        "briefing".to_owned(),
+        "hacker-news".to_owned(),
+        "lite".to_owned(),
+    ];
+    pkg.linked_files = vec![
+        SkillLinkedFileDescriptor {
+            relative_path: "scripts/fetch_hn.py".to_owned(),
+            kind: SkillLinkedFileKind::Script,
+            size_bytes: 64,
+            content_digest: sha256("fetch"),
+            scan_state: SkillLinkedFileScanState::Warn,
+            reasons: vec!["script file present".to_owned()],
+        },
+        SkillLinkedFileDescriptor {
+            relative_path: "output/.gitkeep".to_owned(),
+            kind: SkillLinkedFileKind::Other,
+            size_bytes: 0,
+            content_digest: sha256(""),
+            scan_state: SkillLinkedFileScanState::Allow,
+            reasons: vec![],
+        },
+    ];
+    pkg.scan = SkillPackageScanReport {
+        verdict: SkillPackageScanVerdict::Warn,
+        reasons: vec!["script file present: scripts/fetch_hn.py".to_owned()],
+    };
+    let snapshot = preview(&session_id, pkg)?;
+    assert_eq!(snapshot.posture(), &SkillPreviewPosture::Warn);
+    assert!(
+        !snapshot.metadata().description().ends_with('\n'),
+        "preview description must drop YAML fold clip newline"
+    );
+    assert!(
+        snapshot
+            .metadata()
+            .description()
+            .contains("Hacker News Top"),
+        "description preserved after trim"
+    );
+    Ok(())
+}
+
+#[test]
 fn skill_preview_projects_only_bounded_metadata_and_opaque_identity() -> Result<()> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let package = package(SkillPackageScanVerdict::Allow, true, false, "reference-v1");
