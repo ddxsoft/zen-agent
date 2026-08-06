@@ -23,6 +23,19 @@ pub struct SubmitPromptResult {
     pub background_job_state: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmitPromptDispatchMode {
+    SyncQuiescent,
+    AckOnAccept,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdmitSubmitPromptProbe {
+    pub mode: SubmitPromptDispatchMode,
+    pub ack: SubmitPromptResult,
+    pub continuation_pending: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterruptSessionResult {
     pub session_id: String,

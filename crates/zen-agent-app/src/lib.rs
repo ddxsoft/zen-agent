@@ -357,8 +357,9 @@ pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
 pub use session::api::{
-    CancelTurnInput, CancelTurnOutcome, CancelTurnResult, InterruptSessionResult,
-    ResumeSessionResult, StartSessionInput, SubmitPromptInput, SubmitPromptResult,
+    AdmitSubmitPromptProbe, CancelTurnInput, CancelTurnOutcome, CancelTurnResult,
+    InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptDispatchMode,
+    SubmitPromptInput, SubmitPromptResult,
 };
 pub use session::context_service::PromptContextSnapshot;
 pub use session::diagnostics::{
