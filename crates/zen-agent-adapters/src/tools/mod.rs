@@ -25,8 +25,9 @@ pub use local_skill_executable_tool_executor::LocalSkillExecutableToolExecutor;
 pub use mcp_tool_executor::{build_mcp_mutation_preview, McpMutationPreview, McpToolExecutor};
 pub use native_and_legacy_tool_executor::NativeAndLegacyToolExecutor;
 pub use native_tool_executor::{
-    classify_glob_pattern, classify_shell_command, classify_workspace_path, NativeToolExecutor,
-    PathSafetyClassification, ShellCommandClassification,
+    classify_glob_pattern, classify_shell_command, classify_workspace_path,
+    windows_native_shell_program, NativeToolExecutor, PathSafetyClassification,
+    ShellCommandClassification,
 };
 pub use output_compactor::{
     bounded_sanitized_tool_output_projection, reduce_tool_output_projection,

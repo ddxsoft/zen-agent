@@ -33,6 +33,13 @@ pub struct ShellCommandClassification {
     pub hint: String,
 }
 
+/// Windows host for `native.shell.run`: always PowerShell 7+ (`pwsh`).
+/// Windows PowerShell 5.1 (`powershell.exe`) is intentionally not used — it
+/// lacks modern syntax (e.g. pipeline `&&`) expected by model-authored commands.
+pub fn windows_native_shell_program() -> &'static str {
+    "pwsh"
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PathSafetyClassification {
     pub state: String,
@@ -1348,14 +1355,15 @@ impl ToolExecutorPort for NativeToolExecutor {
                 }
                 let shell_classification = classify_shell_command(command_text);
 
-                let mut command = if cfg!(windows) {
-                    let mut command = tokio::process::Command::new("powershell");
+                let (mut command, shell_host) = if cfg!(windows) {
+                    let shell_host = windows_native_shell_program();
+                    let mut command = tokio::process::Command::new(shell_host);
                     command.args(["-NoProfile", "-NonInteractive", "-Command", command_text]);
-                    command
+                    (command, shell_host)
                 } else {
                     let mut command = tokio::process::Command::new("/bin/sh");
                     command.args(["-c", command_text]);
-                    command
+                    (command, "sh")
                 };
                 command.current_dir(&request.context.working_directory);
                 command.kill_on_drop(true);
@@ -1370,7 +1378,17 @@ impl ToolExecutorPort for NativeToolExecutor {
                 }
 
                 let started_at = std::time::Instant::now();
-                let child = command.spawn()?;
+                let child = command.spawn().map_err(|error| {
+                    if cfg!(windows) && error.kind() == std::io::ErrorKind::NotFound {
+                        anyhow!(
+                            "native.shell.run requires PowerShell 7+ (`pwsh` on PATH); \
+                             Windows PowerShell 5.1 is not used. Install: \
+                             https://aka.ms/powershell  (error: {error})"
+                        )
+                    } else {
+                        anyhow!("failed to spawn shell host `{shell_host}`: {error}")
+                    }
+                })?;
                 let output = match tokio::time::timeout(
                     std::time::Duration::from_secs(MAX_SHELL_EXECUTION_SECS),
                     child.wait_with_output(),
@@ -1391,6 +1409,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                                 "timeout_secs": MAX_SHELL_EXECUTION_SECS,
                                 "elapsed_ms": started_at.elapsed().as_millis() as u64,
                                 "kill_status": "killed_after_timeout",
+                                "shell_host": shell_host,
                                 "shell_classification": shell_classification.classification,
                                 "shell_reason_code": shell_classification.reason_code,
                             })
@@ -1414,6 +1433,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                         "timeout_secs": MAX_SHELL_EXECUTION_SECS,
                         "elapsed_ms": started_at.elapsed().as_millis() as u64,
                         "kill_status": "not_needed",
+                        "shell_host": shell_host,
                         "shell_classification": shell_classification.classification,
                         "shell_reason_code": shell_classification.reason_code,
                     })

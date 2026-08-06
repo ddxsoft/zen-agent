@@ -26,6 +26,15 @@ fn native_shell_classifier_detects_interactive_and_long_running_commands() {
 }
 
 #[test]
+fn windows_native_shell_run_program_is_pwsh() {
+    assert_eq!(
+        zen_agent_adapters::windows_native_shell_program(),
+        "pwsh",
+        "native.shell.run must fix Windows host to PowerShell 7+ (pwsh), not Windows PowerShell 5.1"
+    );
+}
+
+#[test]
 fn native_shell_classifier_detects_destructive_and_network_commands() {
     assert_eq!(
         zen_agent_adapters::classify_shell_command_for_test("rm -rf target").classification,
@@ -565,6 +574,41 @@ async fn native_shell_run_executes_from_workspace_root() -> Result<()> {
         .expect("stdout")
         .trim()
         .contains(&workspace.to_string_lossy().to_string()));
+    Ok(())
+}
+
+#[tokio::test]
+#[cfg(windows)]
+async fn native_shell_run_on_windows_uses_powershell_7_and_supports_and_operator() -> Result<()> {
+    let workspace = unique_workspace("shell-pwsh7")?;
+    // PS 7+ language: `&&` short-circuit. Windows PowerShell 5.1 rejects this.
+    let command = "$PSVersionTable.PSVersion.Major -ge 7; 'ok' && 'chained'";
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.shell.run".to_owned(),
+            input_json: serde_json::json!({ "command": command }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(
+        output["exit_code"], 0,
+        "stderr={}",
+        output["stderr"].as_str().unwrap_or("")
+    );
+    let stdout = output["stdout"].as_str().expect("stdout");
+    assert!(
+        stdout.contains("True") || stdout.contains("true"),
+        "expected PS major >= 7 indicator in stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("chained"),
+        "expected PowerShell 7 && chain to run, stdout={stdout}"
+    );
+    assert_eq!(output["shell_host"], "pwsh");
     Ok(())
 }
 
