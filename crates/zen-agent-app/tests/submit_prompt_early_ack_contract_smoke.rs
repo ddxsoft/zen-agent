@@ -94,3 +94,23 @@ async fn invalid_turn_id_fails_without_model_side_effects() -> Result<()> {
     assert!(ctx.captured_requests_for_test().is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn m1_production_explicit_turn_id_still_returns_quiescent_inline() -> Result<()> {
+    let ctx = RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = ctx.session().start_session().await?;
+    let turn_id = Uuid::new_v4().to_string();
+    let reply = ctx
+        .session()
+        .submit_prompt_with_input(SubmitPromptInput {
+            session_id: started.session_id,
+            turn_id: Some(turn_id.clone()),
+            prompt_text: "hello still inline".to_owned(),
+            skill_names: Vec::new(),
+        })
+        .await?;
+    assert_eq!(reply.turn_id, turn_id);
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert!(!reply.assistant_text.is_empty());
+    Ok(())
+}
