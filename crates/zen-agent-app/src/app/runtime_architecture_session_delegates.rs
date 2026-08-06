@@ -24,6 +24,7 @@ impl RuntimeArchitecture {
         self.coordinator.resume_session(session_id).await
     }
 
+    #[allow(dead_code)] // convenience wrapper; callers prefer submit_prompt_with_input
     pub(crate) async fn submit_prompt(
         &self,
         executor: &dyn PromptSubmitExecutor,
@@ -35,6 +36,7 @@ impl RuntimeArchitecture {
             .await
     }
 
+    #[allow(dead_code)] // convenience wrapper; callers prefer submit_prompt_with_input
     pub(crate) async fn submit_prompt_with_skills(
         &self,
         executor: &dyn PromptSubmitExecutor,

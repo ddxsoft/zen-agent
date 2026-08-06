@@ -219,6 +219,7 @@ pub struct RuntimeDependencyConfig {
     session_skill_maintenance_policy: Option<crate::SessionSkillMaintenancePolicy>,
     knowledge: Option<RuntimeKnowledgeDeps>,
     session_skills: Option<RuntimeSessionSkillDeps>,
+    sqlite_runtime_state_store: Option<SqliteRuntimeStateStore>,
 }
 
 #[derive(Clone, Default)]
@@ -237,6 +238,14 @@ impl RuntimeBuilder {
 
     pub fn with_database_url(mut self, database_url: impl Into<String>) -> Self {
         self.config.database_url = Some(database_url.into());
+        self
+    }
+
+    /// Reuse an already-opened SQLite store (shared connection pool).
+    /// Service wiring should pass the same store used for provider/MCP tables so
+    /// concurrent writers do not open independent pools on one database file.
+    pub fn with_sqlite_runtime_state_store(mut self, store: SqliteRuntimeStateStore) -> Self {
+        self.config.sqlite_runtime_state_store = Some(store);
         self
     }
 
@@ -672,6 +681,7 @@ impl RuntimeBuilder {
                 .unwrap_or_default(),
             knowledge: self.config.knowledge,
             session_skill_deps: self.config.session_skills,
+            sqlite_runtime_state_store: self.config.sqlite_runtime_state_store,
             ..RuntimeOptions::default()
         }
     }
@@ -707,7 +717,10 @@ where
     K: ExtensionCatalogPort + Clone + 'static,
 {
     std::fs::create_dir_all(&workspace_root)?;
-    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let store = match runtime_options.sqlite_runtime_state_store.clone() {
+        Some(store) => store,
+        None => SqliteRuntimeStateStore::connect(database_url).await?,
+    };
     let tool_executor = match runtime_options.mcp_client.clone() {
         Some(mcp_client) => {
             NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client_and_transport_and_result_bound_maps(
@@ -851,6 +864,7 @@ fn unique_workspace_root() -> PathBuf {
     ))
 }
 
+#[allow(dead_code)] // optional accessor for layered runtime hosts
 pub(crate) trait RuntimeArchitectureSource {
     fn runtime_architecture(&self) -> &RuntimeArchitecture;
 }

@@ -88,6 +88,7 @@ pub async fn build_sqlite_zen_agent_app_with_session_tool_budget(
         .await
 }
 
+#[allow(dead_code)] // alias for naming parity with RuntimeBuilder-oriented hosts
 pub async fn build_runtime_builder_sqlite_app() -> Result<SqliteZenAgentApp> {
     build_sqlite_zen_agent_app().await
 }

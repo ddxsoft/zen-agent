@@ -70,13 +70,21 @@ impl SqliteRuntimeStateStore {
         database_url: &str,
         fts_recall_enabled: bool,
     ) -> Result<Self> {
+        // SQLite allows one writer at a time. Cap the pool at one connection so
+        // concurrent app tasks queue on the pool instead of competing as parallel
+        // writers and failing with SQLITE_BUSY. busy_timeout covers multi-process
+        // and short residual contention (e.g. WAL checkpoint).
         let options = SqliteConnectOptions::from_str(database_url)?
             .create_if_missing(true)
             .foreign_keys(true)
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Normal)
-            .busy_timeout(Duration::from_secs(5));
-        let pool = SqlitePoolOptions::new().connect_with(options).await?;
+            .busy_timeout(Duration::from_secs(30));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(Duration::from_secs(30))
+            .connect_with(options)
+            .await?;
         schema::apply_schema(&pool).await?;
         let store = Self {
             pool,
@@ -88,6 +96,14 @@ impl SqliteRuntimeStateStore {
 
     pub fn is_fts_recall_enabled_for_test(&self) -> bool {
         self.fts_recall_enabled
+    }
+
+    /// SQLite `busy_timeout` in milliseconds for the current connection settings.
+    pub async fn busy_timeout_ms(&self) -> Result<i64> {
+        let value: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(value)
     }
 
     pub async fn run_due_maintenance_jobs_once(&self, now: OffsetDateTime) -> Result<usize> {

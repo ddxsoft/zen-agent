@@ -1180,6 +1180,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             .app)
     }
 
+    #[allow(dead_code)] // catalog-only fixture path; prefer build_with_chat_model_and_extension_catalog
     async fn build_with_catalog<K>(self, extension_catalog: K) -> Result<ZenAgentApp>
     where
         K: ExtensionCatalogPort + Clone + 'static,

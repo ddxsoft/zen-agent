@@ -133,6 +133,7 @@ impl TurnExecutionContext {
     pub(crate) fn turn_id(&self) -> &str {
         &self.entry.key.turn_id
     }
+    #[allow(dead_code)] // phase token introspection
     pub(crate) fn task_id(&self) -> &str {
         &self.entry.task_id
     }
@@ -206,17 +207,20 @@ pub(crate) enum CancelRegistration {
     Immediate(CancelTurnResult),
     Accepted {
         context: TurnExecutionContext,
+        #[allow(dead_code)] // retained for operator snapshots / unit tests
         result: CancelTurnResult,
         request_id: String,
         reason: String,
     },
     DuplicateAccepted {
         context: TurnExecutionContext,
+        #[allow(dead_code)] // retained for operator snapshots / unit tests
         result: CancelTurnResult,
         request_id: String,
     },
 }
 impl CancelRegistration {
+    #[allow(dead_code)] // used by unit tests of the cancel registry
     pub(crate) fn result(&self) -> &CancelTurnResult {
         match self {
             Self::Immediate(r)

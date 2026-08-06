@@ -817,6 +817,7 @@ impl ControlPlaneGrpc {
         let mcp_client = Arc::new(McpClientRouter::new(routes)?);
         let mut app_builder = RuntimeBuilder::sqlite_defaults()
             .with_database_url(&config.database_url)
+            .with_sqlite_runtime_state_store(provider_profiles.clone())
             .with_workspace_root(config.workspace_root.clone())
             .with_knowledge_deps(knowledge_deps)
             .with_memory_deposition_policy(config.memory_deposition_policy.clone())

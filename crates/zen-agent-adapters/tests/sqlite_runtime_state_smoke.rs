@@ -12,6 +12,49 @@ use zen_agent_domain::{
 use zen_agent_ports::{RuntimeEventStorePort, SessionStorePort};
 
 #[tokio::test]
+async fn sqlite_store_sets_busy_timeout_for_writer_contention() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("busy_timeout_pragma")).await?;
+    let busy_timeout_ms = store.busy_timeout_ms().await?;
+    assert!(
+        busy_timeout_ms >= 30_000,
+        "expected busy_timeout >= 30s for concurrent writers, got {busy_timeout_ms}ms"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_shared_store_pool_can_append_events_under_contention() -> Result<()> {
+    use zen_agent_ports::RuntimeEventStorePort;
+
+    // Prefer a single shared pool (service wiring). Parallel writers on one pool
+    // must not surface SQLITE_BUSY under busy_timeout.
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("shared_pool_contention"))
+            .await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+
+    let mut tasks = Vec::new();
+    for i in 0..16 {
+        let store = store.clone();
+        let session = session.clone();
+        tasks.push(tokio::spawn(async move {
+            store
+                .append_event(make_session_started_event(&session, i + 1))
+                .await
+        }));
+    }
+    for task in tasks {
+        task.await??;
+    }
+
+    let events = store.list_session_events(&session.session_id).await?;
+    assert_eq!(events.len(), 16);
+    Ok(())
+}
+
+#[tokio::test]
 async fn sqlite_store_persists_session_and_initial_event_across_reopen() -> Result<()> {
     let db_url = temp_sqlite_database_url("runtime_state");
 

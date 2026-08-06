@@ -35,6 +35,7 @@ pub struct ProjectionReadSpyRuntimeEventStore {
 }
 
 impl ProjectionReadSpyRuntimeEventStore {
+    #[allow(dead_code)] // test dual path: construction via runtime fixtures
     pub(crate) fn new(inner: SqliteRuntimeStateStore) -> Self {
         Self {
             inner,

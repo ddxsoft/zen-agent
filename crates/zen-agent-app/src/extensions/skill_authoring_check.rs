@@ -49,6 +49,7 @@ impl std::error::Error for SkillAuthoringCheckError {}
 pub(crate) struct FreshSkillAuthoringTruth {
     pub check: SkillAuthoringCheckSnapshot,
     pub package: SkillPackageDescriptor,
+    #[allow(dead_code)] // loaded for call sites that also project diagnostics
     pub diagnostics: Option<SkillAuthoringDiagnostics>,
 }
 

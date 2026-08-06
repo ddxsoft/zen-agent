@@ -101,6 +101,7 @@ pub(crate) enum ResolveProposalForM1Decision {
     Rejected,
     Expired,
     Stale,
+    #[allow(dead_code)] // supersede path covered in unit tests
     Superseded,
 }
 

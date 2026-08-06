@@ -1,3 +1,4 @@
+#[allow(dead_code)] // learning operator façade retained for grpc/tui + architecture smoke
 impl RuntimeArchitecture {
     pub(crate) async fn record_explicit_skill_feedback(
         &self,

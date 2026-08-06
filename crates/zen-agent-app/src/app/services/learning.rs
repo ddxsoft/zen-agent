@@ -12,7 +12,7 @@ use zen_agent_domain::{
     SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
     SkillContextAttachedPayload, SkillContextBlock, SkillPackageScanVerdict, SkillRegistryEntry,
     SkillRegistryEntryId, SkillRegistryEntryState, SkillTerminalOutcome, SkillVersion,
-    SkillVersionId, SkillVersionRolloutState, StewardshipGoalId, TaskId, TaskLifecycleState,
+    SkillVersionId, SkillVersionRolloutState, TaskId, TaskLifecycleState,
     TaskRecord,
 };
 use zen_agent_ports::{
@@ -110,6 +110,7 @@ impl LearningService {
         "learning"
     }
 
+    #[allow(dead_code)] // effectiveness service accessor for attachment feedback path
     pub(crate) fn skill_effectiveness(&self) -> &crate::SkillEffectivenessLearningService {
         &self.deps.skill_effectiveness
     }
@@ -1063,6 +1064,7 @@ impl LearningService {
         )])
     }
 
+    #[allow(dead_code)] // convenience wrapper around project_terminal_experience_for_task
     pub(crate) async fn observe_terminal_task(&self, task: &TaskRecord) -> Result<()> {
         self.project_terminal_experience_for_task(task).await
     }

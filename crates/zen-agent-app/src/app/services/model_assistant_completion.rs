@@ -121,6 +121,7 @@ pub(crate) enum AssistantTerminalOutcome {
     Completed(AssistantTurnCompletedPayload),
     Interrupted(AssistantTurnInterruptedPayload),
     Failed(AssistantTurnFailedPayload),
+    #[allow(dead_code)] // terminal mapping for cancelled turns
     Cancelled(TurnCancelledPayload),
 }
 

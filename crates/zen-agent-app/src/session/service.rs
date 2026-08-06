@@ -31,6 +31,7 @@ pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
 
     async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>>;
 
+    #[allow(dead_code)] // convenience; SessionFacade uses submit_prompt_with_input
     async fn submit_prompt(
         &self,
         executor: &dyn PromptSubmitExecutor,
@@ -38,6 +39,7 @@ pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
         prompt_text: String,
     ) -> Result<SubmitPromptResult>;
 
+    #[allow(dead_code)] // convenience; SessionFacade uses submit_prompt_with_input
     async fn submit_prompt_with_skills(
         &self,
         executor: &dyn PromptSubmitExecutor,

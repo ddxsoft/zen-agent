@@ -85,6 +85,7 @@ pub(crate) trait ChannelRuntimeBoundary: Send + Sync {
         cursor: Option<String>,
         limit: usize,
     ) -> Result<ChannelTransportPollWorkflow>;
+    #[allow(dead_code)] // channel governance control plane surface
     async fn configure_channel_delivery_governance(
         &self,
         request: ConfigureChannelDeliveryGovernanceRequest,

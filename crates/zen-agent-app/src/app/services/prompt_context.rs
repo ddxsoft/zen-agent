@@ -55,6 +55,7 @@ pub(crate) struct PromptContextService {
 }
 
 impl PromptContextService {
+    #[allow(dead_code)] // defaults to legacy_default policy
     pub(crate) fn new(deps: PromptContextServiceDeps) -> Self {
         Self::new_with_policy(deps, ContextBudgetPolicy::legacy_default())
     }

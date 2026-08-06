@@ -121,20 +121,19 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
 use zen_agent_domain::{
     scheduled_action_uuid, ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState,
-    ApprovalSafetyContext, AssistantTurnCompletedPayload, AutonomyActionKind, AutonomyLevel,
+    ApprovalSafetyContext, AutonomyActionKind, AutonomyLevel,
     ChannelDeliverySourceEvidence, ChannelPromptEvidenceRecordedPayload, CompressionLayer,
     ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextGuardState, ContextPolicySource,
     ContextReductionPolicy, DelegationScopeId, DeliveryAttemptId,
-    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, ExperienceRecord,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
     ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind,
     HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionMode,
     LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot, McpServerCheckEvidence,
     McpServerOperatorSnapshot, MemoryDepositionPolicy, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall, PersonalBudgetLimit,
-    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall, PersonalBudgetLimit, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
     RuntimeEventRecord, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
     ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState,
-    SchedulerGatePolicy, SessionId, SkillContextAttachedPayload, SkillContextBlock, SkillVersionId,
+    SchedulerGatePolicy, SessionId, SkillContextBlock,
     StewardshipGoal, StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState,
     ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
     ToolOutputCompactionRule, ToolOutputContextProjectionRecord, WatchTrigger, WatchTriggerState,
@@ -170,6 +169,7 @@ mod composition_helpers;
 use composition_helpers::{build_recovery_note, is_terminal_task_state, nonnegative_sequence_no};
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // retained for skill-feedback wiring / architecture smoke surface
 pub(crate) struct AttachmentFeedbackContext {
     pub decision_id: String,
     pub session_id: String,
@@ -232,6 +232,10 @@ pub(crate) struct RuntimeOptions {
     pub session_skill_maintenance_policy: crate::SessionSkillMaintenancePolicy,
     pub knowledge: Option<crate::RuntimeKnowledgeDeps>,
     pub session_skill_deps: Option<crate::RuntimeSessionSkillDeps>,
+    /// Optional pre-opened runtime state store (shared pool). Prefer this in
+    /// service wiring so provider / MCP / session stores do not open independent
+    /// SQLite pools against the same database file.
+    pub sqlite_runtime_state_store: Option<zen_agent_adapters::SqliteRuntimeStateStore>,
 }
 impl std::fmt::Debug for RuntimeOptions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -4679,6 +4683,7 @@ impl RuntimeArchitecture {
         Ok(effective_events)
     }
 
+    #[allow(dead_code)] // architecture smoke / effectiveness feedback surface
     pub(crate) async fn resolve_skill_attachments(
         &self,
         workspace_id: &str,

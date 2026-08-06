@@ -22,6 +22,7 @@ pub(crate) struct TranscriptLlmAutocompactStageResult {
     pub messages: Vec<ModelMessage>,
     pub apply_metadata: ReductionApplyMetadata,
     pub checkpoint_update: Option<CompactionCheckpointRecord>,
+    #[allow(dead_code)] // full apply output available for diagnostics / tests
     pub output: ApplyLlmCompactionOutput,
 }
 
