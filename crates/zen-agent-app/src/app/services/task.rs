@@ -669,7 +669,12 @@ impl TaskService {
                     })
                     .unwrap_or(false)
         });
-        let mut next_sequence_no = events.len() as i64 + 1;
+        let mut next_sequence_no = events
+            .iter()
+            .map(|event| event.sequence_no)
+            .max()
+            .unwrap_or(0)
+            + 1;
         if !already_recorded {
             self.append_approval_resolved_event(
                 &approval,
@@ -1528,7 +1533,14 @@ impl TaskService {
         }
 
         let mut next_sequence_no = match self.deps.journal.list(&claimed.job.session_id).await {
-            Ok(events) => events.len() as i64 + 1,
+            Ok(events) => {
+                events
+                    .iter()
+                    .map(|event| event.sequence_no)
+                    .max()
+                    .unwrap_or(0)
+                    + 1
+            }
             Err(error) => {
                 self.persist_claim_failure(
                     &claimed,
@@ -1822,7 +1834,12 @@ impl TaskService {
                     result.dead_lettered_count += 1;
                     if let Some(task) = task {
                         if let Ok(events) = self.deps.journal.list(&claimed.job.session_id).await {
-                            let mut next_sequence_no = events.len() as i64 + 1;
+                            let mut next_sequence_no = events
+                                .iter()
+                                .map(|event| event.sequence_no)
+                                .max()
+                                .unwrap_or(0)
+                                + 1;
                             let _ = self
                                 .transition_record_and_runtime_event(
                                     &claimed.job.session_id,

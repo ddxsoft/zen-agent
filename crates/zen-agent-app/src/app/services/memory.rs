@@ -600,7 +600,12 @@ impl MemoryService {
             };
         let events = self.deps.journal.list(&session_id).await?;
         let latest_context = latest_context_payload(&events);
-        let mut next_sequence_no = events.len() as i64 + 1;
+        let mut next_sequence_no = events
+            .iter()
+            .map(|event| event.sequence_no)
+            .max()
+            .unwrap_or(0)
+            + 1;
         let mut note = format!(
             "memory_write={} memory_write_note={}",
             write_state.as_note_str(),

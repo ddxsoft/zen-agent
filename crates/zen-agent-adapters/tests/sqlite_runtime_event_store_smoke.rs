@@ -275,6 +275,62 @@ async fn sqlite_runtime_event_store_round_trips_tool_outcome_payload_after_reope
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_runtime_event_store_reallocates_stale_sequence_instead_of_unique_fail() -> Result<()>
+{
+    // Callers may pass events.len()+1 after dense sessions or concurrent writers; store is SSOT.
+    let db_url = temp_sqlite_database_url("runtime-seq-realloc");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session_id = SessionId(Uuid::new_v4());
+    store
+        .create_session(SessionRecord {
+            session_id: session_id.clone(),
+            workspace_id: "workspace-1".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+
+    let first = store
+        .append_event(RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: session_id.clone(),
+            sequence_no: 1,
+            event_kind: RuntimeEventKind::SessionStarted,
+            payload_json: "{}".to_owned(),
+            recorded_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    assert_eq!(first.sequence_no, 1);
+
+    // Simulate a stale client reusing sequence 1 (or events.len()+1 collision).
+    let second = store
+        .append_event(RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: session_id.clone(),
+            sequence_no: 1,
+            event_kind: RuntimeEventKind::UserPromptSubmitted,
+            payload_json: "{}".to_owned(),
+            recorded_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    assert_eq!(second.sequence_no, 2, "stale sequence must be reallocated");
+
+    let events = store.list_session_events(&session_id).await?;
+    assert_eq!(events.len(), 2);
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.sequence_no)
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));

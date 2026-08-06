@@ -247,9 +247,12 @@ where
                 .await
                 .ok()
                 .flatten();
-            let latest_sequence_no = replay_events
-                .last()
-                .map(|event| event.sequence_no)
+            // Prefer store summary MAX so submission never reuses a sequence that
+            // was written outside the compressed/replay window (approval resumes).
+            let latest_sequence_no = event_store
+                .summarize_session_events(session_id)
+                .await?
+                .last_sequence_no
                 .unwrap_or(projection.through_sequence_no);
 
             return Ok(SessionPromptContext {
@@ -279,8 +282,9 @@ where
         Err(_) => {
             let prior_events = event_store.list_session_events(session_id).await?;
             let latest_sequence_no = prior_events
-                .last()
+                .iter()
                 .map(|event| event.sequence_no)
+                .max()
                 .unwrap_or(0);
 
             return Ok(SessionPromptContext {
@@ -305,8 +309,9 @@ where
     let transcript_items = project_transcript(&prior_events)?;
     let decision = compress_transcript_for_context(&transcript_items, policy);
     let latest_sequence_no = prior_events
-        .last()
+        .iter()
         .map(|event| event.sequence_no)
+        .max()
         .unwrap_or(0);
 
     let mut source_projection_id = None;

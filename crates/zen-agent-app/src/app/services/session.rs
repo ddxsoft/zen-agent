@@ -281,7 +281,12 @@ impl SessionService {
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: events.len() as i64 + 1,
+                sequence_no: events
+                    .iter()
+                    .map(|event| event.sequence_no)
+                    .max()
+                    .unwrap_or(0)
+                    + 1,
                 event_kind: RuntimeEventKind::SessionInterrupted,
                 payload_json: serde_json::to_string(&SessionInterruptedPayload {
                     reason: "operator request".to_owned(),
@@ -315,7 +320,12 @@ impl SessionService {
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: events.len() as i64 + 1,
+                sequence_no: events
+                    .iter()
+                    .map(|event| event.sequence_no)
+                    .max()
+                    .unwrap_or(0)
+                    + 1,
                 event_kind: RuntimeEventKind::SessionResumed,
                 payload_json: serde_json::to_string(&SessionResumedPayload {
                     resumed_from: SessionLifecycleState::Interrupted.as_str().to_owned(),
@@ -338,7 +348,12 @@ impl SessionService {
                 .append_event(RuntimeEventRecord {
                     event_id: RuntimeEventId(Uuid::new_v4()),
                     session_id: session.session_id.clone(),
-                    sequence_no: events.len() as i64 + 1,
+                    sequence_no: events
+                        .iter()
+                        .map(|event| event.sequence_no)
+                        .max()
+                        .unwrap_or(0)
+                        + 1,
                     event_kind: RuntimeEventKind::SessionSkillStateRestored,
                     payload_json: serde_json::to_string(&SessionSkillStateRestoredPayload::new(
                         session.session_id.0.to_string(),
@@ -578,7 +593,9 @@ impl RuntimeEventJournal for SessionService {
                 recorded_at: OffsetDateTime::now_utc(),
             })
             .await?;
-        *next_sequence_no += 1;
+        // Store may reallocate when the caller's cursor is stale; keep local
+        // next_sequence_no aligned to the persisted sequence.
+        *next_sequence_no = event.sequence_no.saturating_add(1);
         Ok(event)
     }
 
