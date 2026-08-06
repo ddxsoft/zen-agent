@@ -5,6 +5,9 @@ use zen_agent_domain::{ApprovalSource, SessionId, TaskLifecycleState, TaskRecord
 
 use super::super::contracts::PromptSubmitExecutor;
 use super::model_call_start::{ModelCallStartInput, ModelCallStartService};
+use super::prompt_continuation::{
+    InlinePromptContinuationScheduler, PromptContinuationScheduler,
+};
 use crate::app::core_types::{
     ApprovedToolContinuationInput, ExecuteToolCallInput, PreparedBackgroundPromptSubmit,
     PreparedInlinePromptSubmit, PreparedModelCompletionAttempt,
@@ -28,6 +31,45 @@ pub(crate) struct PromptExecutionEngineDeps;
 #[derive(Clone)]
 pub(crate) struct PromptExecutionEngine {
     deps: PromptExecutionEngineDeps,
+}
+
+#[derive(Debug)]
+pub(crate) struct AdmittedForegroundPrompt {
+    pub mode: crate::session::api::SubmitPromptDispatchMode,
+    pub ack: crate::session::api::SubmitPromptResult,
+    pub prepared: PreparedPromptSubmit,
+}
+
+enum AdmitSubmitOutcome {
+    Foreground(AdmittedForegroundPrompt),
+    Background(crate::session::api::SubmitPromptResult),
+}
+
+fn resolve_submit_dispatch_mode(
+    client_turn_id: &Option<String>,
+) -> Result<(
+    String,
+    ApprovalSource,
+    crate::session::api::SubmitPromptDispatchMode,
+)> {
+    match client_turn_id {
+        Some(value) => {
+            let parsed = Uuid::parse_str(value).map_err(|_| anyhow!("prompt.turn_id.invalid"))?;
+            if parsed.is_nil() || parsed.get_version() != Some(Version::Random) {
+                return Err(anyhow!("prompt.turn_id.invalid"));
+            }
+            Ok((
+                parsed.to_string(),
+                ApprovalSource::AcpV0150FailClosed,
+                crate::session::api::SubmitPromptDispatchMode::AckOnAccept,
+            ))
+        }
+        None => Ok((
+            Uuid::new_v4().to_string(),
+            ApprovalSource::ExistingClient,
+            crate::session::api::SubmitPromptDispatchMode::SyncQuiescent,
+        )),
+    }
 }
 
 impl PromptExecutionEngine {
@@ -78,23 +120,48 @@ impl PromptExecutionEngine {
         executor: &dyn PromptSubmitExecutor,
         input: crate::session::api::SubmitPromptInput,
     ) -> Result<crate::session::api::SubmitPromptResult> {
+        let admitted = match self.admit_submit_through_skills(executor, input).await? {
+            AdmitSubmitOutcome::Background(result) => return Ok(result),
+            AdmitSubmitOutcome::Foreground(admitted) => admitted,
+        };
+        InlinePromptContinuationScheduler
+            .dispatch_after_admit(executor, self, admitted)
+            .await
+    }
+
+    pub(crate) async fn admit_foreground_submit(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: crate::session::api::SubmitPromptInput,
+    ) -> Result<AdmittedForegroundPrompt> {
+        match self.admit_submit_through_skills(executor, input).await? {
+            AdmitSubmitOutcome::Foreground(admitted) => Ok(admitted),
+            AdmitSubmitOutcome::Background(_) => {
+                Err(anyhow!("prompt.admit.background_unsupported"))
+            }
+        }
+    }
+
+    pub(crate) async fn execute_prepared_task_submit_for_scheduler(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        prepared: PreparedPromptSubmit,
+    ) -> Result<crate::session::api::SubmitPromptResult> {
+        self.execute_prepared_task_submit(executor, prepared).await
+    }
+
+    async fn admit_submit_through_skills(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: crate::session::api::SubmitPromptInput,
+    ) -> Result<AdmitSubmitOutcome> {
         let crate::session::api::SubmitPromptInput {
             session_id,
             turn_id,
             prompt_text,
             skill_names,
         } = input;
-        let (turn_id, approval_source) = match turn_id {
-            Some(value) => {
-                let parsed =
-                    Uuid::parse_str(&value).map_err(|_| anyhow!("prompt.turn_id.invalid"))?;
-                if parsed.is_nil() || parsed.get_version() != Some(Version::Random) {
-                    return Err(anyhow!("prompt.turn_id.invalid"));
-                }
-                (parsed.to_string(), ApprovalSource::AcpV0150FailClosed)
-            }
-            None => (Uuid::new_v4().to_string(), ApprovalSource::ExistingClient),
-        };
+        let (turn_id, approval_source, mode) = resolve_submit_dispatch_mode(&turn_id)?;
         let prepared_session = executor
             .prepare_submit_session(PreparedSubmitSessionInput { session_id })
             .await?;
@@ -182,7 +249,7 @@ impl PromptExecutionEngine {
             payload_json,
         } = branch
         {
-            return executor
+            let result = executor
                 .register_background_prompt(PreparedBackgroundPromptSubmit {
                     session,
                     planned_task,
@@ -190,11 +257,36 @@ impl PromptExecutionEngine {
                     payload_json,
                     next_sequence_no,
                 })
-                .await;
+                .await?;
+            return Ok(AdmitSubmitOutcome::Background(result));
         }
-        self.execute_prepared_task_submit(
-            executor,
-            PreparedPromptSubmit {
+        let last_event_type = Some(
+            if skill_resolution.attached.is_empty() {
+                "SkillContextSkipped"
+            } else {
+                "SkillContextAttached"
+            }
+            .to_owned(),
+        );
+        let ack = crate::session::api::SubmitPromptResult {
+            session_id: session.session_id.0.to_string(),
+            turn_id: planned_task.turn_id.clone(),
+            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+            workspace_id: session.workspace_id.clone(),
+            assistant_text: String::new(),
+            runtime_event_count: (next_sequence_no - 1) as usize,
+            last_event_type,
+            task_id: planned_task.task_id.0.to_string(),
+            task_lifecycle_state: planned_task.lifecycle_state.as_str().to_owned(),
+            approval_request_id: None,
+            approval_request_state: None,
+            background_job_id: None,
+            background_job_state: None,
+        };
+        Ok(AdmitSubmitOutcome::Foreground(AdmittedForegroundPrompt {
+            mode,
+            ack,
+            prepared: PreparedPromptSubmit {
                 turn_context: turn_context.expect("foreground branch has turn context"),
                 branch,
                 session,
@@ -207,8 +299,7 @@ impl PromptExecutionEngine {
                 prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
                 approval_source,
             },
-        )
-        .await
+        }))
     }
 
     pub(crate) async fn execute_prepared_submit_for_session(
