@@ -5,8 +5,10 @@ use anyhow::Result;
 use super::composition::RuntimeServices;
 use super::contracts::PromptSubmitExecutor;
 use crate::session::{
-    api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput},
-    api::{SubmitPromptInput, SubmitPromptResult},
+    api::{
+        AdmitSubmitPromptProbe, InterruptSessionResult, ResumeSessionResult, StartSessionInput,
+        SubmitPromptDispatchMode, SubmitPromptInput, SubmitPromptResult,
+    },
     snapshot::{
         RuntimeEventDeltaSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
         SessionTranscriptSnapshot,
@@ -89,6 +91,27 @@ impl RuntimeCoordinator {
             .prompt_execution
             .execute_submit_with_input(executor, input)
             .await
+    }
+
+    pub(crate) async fn admit_submit_prompt_for_test(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: SubmitPromptInput,
+    ) -> Result<AdmitSubmitPromptProbe> {
+        let admitted = self
+            .services
+            .prompt_execution
+            .admit_foreground_submit(executor, input)
+            .await?;
+        executor.abandon_foreground_turn(&admitted.prepared.turn_context);
+        Ok(AdmitSubmitPromptProbe {
+            mode: admitted.mode,
+            ack: admitted.ack,
+            continuation_pending: matches!(
+                admitted.mode,
+                SubmitPromptDispatchMode::AckOnAccept
+            ),
+        })
     }
 
     pub(crate) async fn execute_scheduled_automation_runs(

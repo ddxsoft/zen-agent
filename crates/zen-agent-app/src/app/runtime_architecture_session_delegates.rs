@@ -9,6 +9,16 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn admit_submit_prompt_for_test(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: crate::session::api::SubmitPromptInput,
+    ) -> anyhow::Result<crate::session::api::AdmitSubmitPromptProbe> {
+        self.coordinator
+            .admit_submit_prompt_for_test(executor, input)
+            .await
+    }
+
     pub(crate) async fn interrupt_session(
         &self,
         session_id: String,

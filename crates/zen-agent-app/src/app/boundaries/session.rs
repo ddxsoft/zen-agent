@@ -4,8 +4,8 @@ use crate::{
     app::contracts::PromptSubmitExecutor,
     session::{
         api::{
-            CancelTurnInput, CancelTurnResult, InterruptSessionResult, ResumeSessionResult,
-            StartSessionInput, SubmitPromptInput, SubmitPromptResult,
+            AdmitSubmitPromptProbe, CancelTurnInput, CancelTurnResult, InterruptSessionResult,
+            ResumeSessionResult, StartSessionInput, SubmitPromptInput, SubmitPromptResult,
         },
         service::SessionAppRuntimeBoundary,
         snapshot::{
@@ -72,6 +72,14 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         input: SubmitPromptInput,
     ) -> anyhow::Result<SubmitPromptResult> {
         RuntimeArchitecture::submit_prompt_with_input(self, executor, input).await
+    }
+
+    async fn admit_submit_prompt_for_test(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: SubmitPromptInput,
+    ) -> anyhow::Result<AdmitSubmitPromptProbe> {
+        RuntimeArchitecture::admit_submit_prompt_for_test(self, executor, input).await
     }
 
     async fn interrupt_session(

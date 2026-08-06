@@ -9,8 +9,8 @@ use crate::{
     memory::workflow::retrieval::CapturedMessagesPort,
     session::{
         api::{
-            CancelTurnInput, CancelTurnResult, InterruptSessionResult, ResumeSessionResult,
-            StartSessionInput, SubmitPromptInput, SubmitPromptResult,
+            AdmitSubmitPromptProbe, CancelTurnInput, CancelTurnResult, InterruptSessionResult,
+            ResumeSessionResult, StartSessionInput, SubmitPromptInput, SubmitPromptResult,
         },
         snapshot::{
             BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
@@ -53,6 +53,12 @@ pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
         executor: &dyn PromptSubmitExecutor,
         input: SubmitPromptInput,
     ) -> Result<SubmitPromptResult>;
+
+    async fn admit_submit_prompt_for_test(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: SubmitPromptInput,
+    ) -> Result<AdmitSubmitPromptProbe>;
 
     async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult>;
 
@@ -229,6 +235,15 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
     ) -> Result<SubmitPromptResult> {
         self.runtime
             .submit_prompt_with_input(self.executor, input)
+            .await
+    }
+
+    pub async fn admit_submit_prompt_for_test(
+        &self,
+        input: SubmitPromptInput,
+    ) -> Result<AdmitSubmitPromptProbe> {
+        self.runtime
+            .admit_submit_prompt_for_test(self.executor, input)
             .await
     }
 
