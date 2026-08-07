@@ -18,12 +18,17 @@ zen-agent-client = { path = "../../crates/zen-agent-client" }
 zen-agent-core = { path = "../../crates/zen-agent-core" }
 
 [dev-dependencies]
+criterion = { workspace = true }
 tempfile = "3"
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 zen-agent-service = { path = "../zen-agent-service" }
 
 [features]
 test-helpers = []
+
+[[bench]]
+name = "render_baseline"
+harness = false
 
 [[test]]
 name = "dashboard_chat_embed_smoke"
