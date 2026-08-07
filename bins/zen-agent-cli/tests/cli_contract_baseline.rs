@@ -595,7 +595,7 @@ mod boundary {
     #[test]
     fn cli_payload_json_direct_parse_allowlist_has_no_new_locations() {
         let mut observed = Vec::new();
-        observed.extend(scan_payload_parses("src/lib.rs"));
+        observed.extend(scan_payload_parses("src/output/mod.rs"));
         observed.extend(scan_payload_parses("src/chat_repl.rs"));
         // Stable order for comparison; keep duplicates if present.
         observed.sort();

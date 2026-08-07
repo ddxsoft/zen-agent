@@ -23,7 +23,7 @@ use anyhow::Result;
 use std::path::PathBuf;
 use tokio::time::{timeout, Duration};
 use crate::client;
-use crate::json_output;
+use crate::output::json;
 
 pub async fn run_scheduler_status_command(endpoint: String, json: bool) -> Result<String> {
     let status = client::get_scheduler_status(endpoint).await?;
@@ -612,7 +612,7 @@ pub async fn run_skills_explain_command(
 
 pub async fn run_skills_list_json_command(endpoint: String, refresh: bool) -> Result<String> {
     let snapshot = client::list_skill_catalog(endpoint, refresh).await?;
-    json_output::success_envelope(serde_json::to_value(snapshot)?)
+    crate::output::success_envelope(serde_json::to_value(snapshot)?)
 }
 
 pub async fn run_skills_explain_json_command(
@@ -630,7 +630,7 @@ pub async fn run_skills_explain_json_command(
         "daily_plan": daily_plan,
     });
     crate::strip_skill_feedback_evidence_identifiers(&mut value);
-    json_output::success_envelope(value)
+    crate::output::success_envelope(value)
 }
 
 pub async fn run_skill_packages_list_command(endpoint: String) -> Result<String> {
@@ -2388,17 +2388,17 @@ pub async fn run_tasks_command(endpoint: String) -> Result<String> {
 
 pub async fn run_status_json_command(endpoint: String) -> Result<String> {
     let snapshot = client::fetch_status_snapshot(endpoint).await?;
-    json_output::success_envelope(crate::status_json_value(snapshot))
+    crate::output::success_envelope(crate::status_json_value(snapshot))
 }
 
 pub async fn run_tasks_json_command(endpoint: String) -> Result<String> {
     let tasks = client::list_tasks(endpoint).await?;
-    json_output::success_envelope(crate::tasks_json_value(tasks))
+    crate::output::success_envelope(crate::tasks_json_value(tasks))
 }
 
 pub async fn run_transcript_json_command(endpoint: String, session_id: String) -> Result<String> {
     let snapshot = client::fetch_session_transcript(endpoint, session_id).await?;
-    json_output::success_envelope(crate::transcript_json_value(snapshot))
+    crate::output::success_envelope(crate::transcript_json_value(snapshot))
 }
 
 pub async fn run_inspect_session_json_command(
@@ -2409,7 +2409,7 @@ pub async fn run_inspect_session_json_command(
 ) -> Result<String> {
     let snapshot =
         client::get_session_diagnostics(endpoint, session_id, after_sequence_no, limit).await?;
-    json_output::success_envelope(crate::session_diagnostics_json_value(snapshot))
+    crate::output::success_envelope(crate::session_diagnostics_json_value(snapshot))
 }
 
 pub async fn run_inspect_task_json_command(
@@ -2420,7 +2420,7 @@ pub async fn run_inspect_task_json_command(
 ) -> Result<String> {
     let snapshot =
         client::get_task_diagnostics(endpoint, task_id, after_sequence_no, limit).await?;
-    json_output::success_envelope(crate::task_diagnostics_json_value(snapshot))
+    crate::output::success_envelope(crate::task_diagnostics_json_value(snapshot))
 }
 
 pub async fn run_task_graph_list_command(endpoint: String, limit: usize) -> Result<String> {
@@ -2796,7 +2796,7 @@ pub async fn run_skills_create_json_command(
         },
     )
     .await?;
-    crate::json_output::success_envelope(serde_json::json!(snapshot))
+    crate::output::success_envelope(serde_json::json!(snapshot))
 }
 
 pub async fn run_skills_check_command(endpoint: String, name: String) -> anyhow::Result<String> {
@@ -2823,7 +2823,7 @@ pub async fn run_skills_check_json_command(
         },
     )
     .await?;
-    crate::json_output::success_envelope(serde_json::json!(snapshot))
+    crate::output::success_envelope(serde_json::json!(snapshot))
 }
 
 pub async fn run_skills_dry_run_command(
@@ -3024,4 +3024,77 @@ pub async fn run_session_skill_detach_command(
     }
 }
 
+pub(crate) async fn request_skill_daily_plan(
+    endpoint: String,
+    focus_skill_name: Option<String>,
+    prompt_preview: Option<String>,
+    active_skill_names: Vec<String>,
+    limit: u32,
+) -> Result<client::SkillDailyPlanSnapshot> {
+    Ok(client::preview_skill_daily_plan(
+        endpoint,
+        client::PreviewSkillDailyPlanRequest {
+            workspace_id: "default".to_owned(),
+            focus_skill_name,
+            prompt_preview,
+            active_skill_names,
+            limit,
+        },
+    )
+    .await?)
+}
+
+pub async fn fetch_channel_delivery_worker_status(
+    endpoint: String,
+) -> Result<client::ChannelDeliveryWorkerStatusSnapshot> {
+    Ok(client::fetch_channel_delivery_worker_status(endpoint).await?)
+}
+
+pub(crate) async fn run_approval_command(
+    endpoint: String,
+    approval_request_id: String,
+    decision: String,
+    note: String,
+    remember_for_profile: bool,
+) -> Result<String> {
+    let snapshot = client::respond_approval(
+        endpoint.clone(),
+        approval_request_id,
+        decision,
+        note,
+        remember_for_profile,
+    )
+    .await?;
+
+    let next_pending = if snapshot
+        .task_lifecycle_state
+        .eq_ignore_ascii_case("WAITING_APPROVAL")
+    {
+        match client::get_session_diagnostics(endpoint, snapshot.session_id.clone(), 0, 8).await {
+            Ok(diagnostics) => diagnostics.latest_approval.and_then(|approval| {
+                if approval.approval_state.eq_ignore_ascii_case("PENDING")
+                    && !approval.approval_request_id.trim().is_empty()
+                    && approval.approval_request_id != snapshot.approval_request_id
+                {
+                    Some((
+                        approval.approval_request_id,
+                        approval.command.filter(|value| !value.trim().is_empty()),
+                    ))
+                } else {
+                    None
+                }
+            }),
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+
+    Ok(crate::format_approval_command_output(
+        &snapshot,
+        next_pending
+            .as_ref()
+            .map(|(id, command)| (id.as_str(), command.as_deref())),
+    ))
+}
 

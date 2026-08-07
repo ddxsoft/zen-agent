@@ -63,3 +63,34 @@ fn main_no_longer_defines_subcommand_derive_on_command_tree() {
         "Subcommand derives must leave main.rs after args+dispatch extraction"
     );
 }
+
+#[test]
+fn output_sources_do_not_initiate_client_rpc() {
+    let output_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/output");
+    let mut offenders = Vec::new();
+    for entry in std::fs::read_dir(&output_dir).expect("output dir") {
+        let entry = entry.expect("entry");
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read");
+        for needle in [
+            "client::get_",
+            "client::list_",
+            "client::start_",
+            "client::submit_",
+            "client::watch_",
+            "connect(",
+        ] {
+            if text.contains(needle) {
+                offenders.push(format!("{} contains {}", path.display(), needle));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "output must not initiate RPC:\n{}",
+        offenders.join("\n")
+    );
+}
