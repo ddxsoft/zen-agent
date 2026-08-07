@@ -10,9 +10,17 @@ fn get_workspace_root() -> PathBuf {
 
 fn read_cli_src_files() -> String {
     let root = get_workspace_root();
-    let main = fs::read_to_string(root.join("bins/zen-agent-cli/src/main.rs")).unwrap();
-    let lib = fs::read_to_string(root.join("bins/zen-agent-cli/src/lib.rs")).unwrap();
-    format!("{}\n{}", main, lib)
+    let paths = [
+        "bins/zen-agent-cli/src/main.rs",
+        "bins/zen-agent-cli/src/lib.rs",
+        "bins/zen-agent-cli/src/args/mod.rs",
+        "bins/zen-agent-cli/src/commands/mod.rs",
+    ];
+    paths
+        .iter()
+        .map(|path| fs::read_to_string(root.join(path)).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]
@@ -58,10 +66,10 @@ fn v0132_m4_cli_authoring_is_typed_and_has_no_local_authoring_capability() {
 #[test]
 fn v0132_m4_keeps_tui_chat_and_power_flags_out_of_authoring() {
     let root = get_workspace_root();
-    let main = fs::read_to_string(root.join("bins/zen-agent-cli/src/main.rs")).unwrap();
+    let args = fs::read_to_string(root.join("bins/zen-agent-cli/src/args/mod.rs")).unwrap();
     let tui = fs::read_to_string(root.join("bins/zen-agent-cli/src/tui.rs")).unwrap_or_default();
 
-    // Check main.rs around SkillsCommand definition
+    // Check args module around SkillsCommand definition
     // It should not contain power flags for Create/Check/DryRun
     let power_flags = [
         "--force",
@@ -71,9 +79,9 @@ fn v0132_m4_keeps_tui_chat_and_power_flags_out_of_authoring() {
         "--overwrite",
     ];
 
-    // Just search the whole CLI for power flags in the skills command variants.
+    // Just search the clap SkillsCommand variants.
     // They shouldn't be added back.
-    let skills_command_enum = &main[main.find("enum SkillsCommand").unwrap()..];
+    let skills_command_enum = &args[args.find("enum SkillsCommand").unwrap()..];
     let enum_end = skills_command_enum
         .find("enum SkillPackageCommand")
         .unwrap_or(skills_command_enum.len());

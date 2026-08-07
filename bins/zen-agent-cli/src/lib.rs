@@ -217,8 +217,17 @@ pub use commands::run_channel_trace_list_command;
 pub use commands::run_session_skill_status_command;
 pub use commands::run_session_skill_attach_command;
 pub use commands::run_session_skill_detach_command;
+pub use commands::fetch_channel_delivery_worker_status;
 
-pub use output::CliTerminalOutput;
+/// Terminal-facing model failure summary kept at crate root for public-API path stability.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CliTerminalOutput {
+    pub category: String,
+    pub message: String,
+    pub partial_output_preserved: bool,
+    pub recovery_path: String,
+}
+
 pub use output::model_recovery_progress;
 pub use output::model_terminal_output;
 pub use output::format_runtime_event_line;

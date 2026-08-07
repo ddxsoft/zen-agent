@@ -23,7 +23,6 @@ use anyhow::Result;
 use std::path::PathBuf;
 use tokio::time::{timeout, Duration};
 use crate::client;
-use crate::output::json;
 
 pub async fn run_scheduler_status_command(endpoint: String, json: bool) -> Result<String> {
     let status = client::get_scheduler_status(endpoint).await?;

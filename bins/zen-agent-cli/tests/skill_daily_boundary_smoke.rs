@@ -1,23 +1,30 @@
-const LIB_RS: &str = include_str!("../src/lib.rs");
-const MAIN_RS: &str = include_str!("../src/main.rs");
+const OUTPUT_RS: &str = include_str!("../src/output/mod.rs");
+const COMMANDS_RS: &str = include_str!("../src/commands/mod.rs");
+const DISPATCH_RS: &str = include_str!("../src/dispatch/mod.rs");
 const CHAT_REPL_RS: &str = include_str!("../src/chat_repl.rs");
 
 #[test]
 fn daily_plan_helpers_use_typed_client_only() {
-    let helpers = between(
-        LIB_RS,
+    let formatters = between(
+        OUTPUT_RS,
         "pub fn format_skill_daily_plan",
-        "pub async fn run_skills_list_command",
+        "pub fn format_skill_daily_plan_json",
+    );
+    let request_helper = between(
+        COMMANDS_RS,
+        "pub(crate) async fn request_skill_daily_plan",
+        "pub async fn fetch_channel_delivery_worker_status",
     );
 
-    assert!(helpers.contains("preview_skill_daily_plan"));
-    assert_no_forbidden_daily_capability(helpers);
+    assert!(request_helper.contains("preview_skill_daily_plan"));
+    assert_no_forbidden_daily_capability(formatters);
+    assert_no_forbidden_daily_capability(request_helper);
 }
 
 #[test]
 fn cli_and_chat_daily_discovery_do_not_gain_local_truth_or_execution() {
     let cli_skills = between(
-        MAIN_RS,
+        DISPATCH_RS,
         "Command::Skills { command } => match command",
         "Command::SkillPackages",
     );
@@ -58,9 +65,13 @@ fn chat_active_skill_mutation_stays_in_legacy_skill_arm() {
         "ChatSlashCommand::Skill(raw_directive)",
     );
 
-    assert!(legacy_skill_arm.contains("apply_directive"));
-    assert!(!recommend_arm.contains("apply_directive"));
-    assert!(!explain_arm.contains("apply_directive"));
+    // Mutation stays on the legacy directive arm via typed session skill RPCs.
+    assert!(legacy_skill_arm.contains("attach_session_skill"));
+    assert!(legacy_skill_arm.contains("detach_session_skill"));
+    assert!(!recommend_arm.contains("attach_session_skill"));
+    assert!(!recommend_arm.contains("detach_session_skill"));
+    assert!(!explain_arm.contains("attach_session_skill"));
+    assert!(!explain_arm.contains("detach_session_skill"));
 }
 
 fn assert_no_forbidden_daily_capability(source: &str) {

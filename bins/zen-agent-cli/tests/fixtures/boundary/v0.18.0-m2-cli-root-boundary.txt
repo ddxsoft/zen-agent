@@ -1,0 +1,7 @@
+src/main.rs :: cli-bin-bootstrap :: Cli::parse,Command::Completions,zen-cli-runtime,format_cli_error
+src/lib.rs :: module-root :: pub mod args,pub mod dispatch,pub mod commands,pub mod output
+src/lib.rs :: compatibility-reexports :: pub use commands::,pub use output::,pub mod json_output
+src/args/mod.rs :: clap-only :: Cli,Command
+src/dispatch/mod.rs :: routing-only :: run_cli,run_cli_command
+src/output/mod.rs :: formatting-only :: format_runtime_event_line,use crate::CliTerminalOutput
+src/lib.rs :: crate-root-terminal-type :: pub struct CliTerminalOutput

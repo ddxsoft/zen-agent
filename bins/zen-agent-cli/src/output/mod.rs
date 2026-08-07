@@ -7,16 +7,8 @@ pub mod error;
 pub use json::*;
 
 use anyhow::Result;
-use std::path::PathBuf;
 use crate::client;
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct CliTerminalOutput {
-    pub category: String,
-    pub message: String,
-    pub partial_output_preserved: bool,
-    pub recovery_path: String,
-}
+use crate::CliTerminalOutput;
 
 pub fn model_recovery_progress(event: &client::RuntimeEventSnapshot) -> Option<String> {
     let value = serde_json::from_str::<serde_json::Value>(&event.payload_json).ok()?;

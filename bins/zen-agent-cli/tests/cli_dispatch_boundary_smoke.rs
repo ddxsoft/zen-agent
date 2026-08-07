@@ -81,6 +81,9 @@ fn output_sources_do_not_initiate_client_rpc() {
             "client::start_",
             "client::submit_",
             "client::watch_",
+            "client::respond_",
+            "client::preview_",
+            "client::fetch_",
             "connect(",
         ] {
             if text.contains(needle) {
@@ -92,5 +95,34 @@ fn output_sources_do_not_initiate_client_rpc() {
         offenders.is_empty(),
         "output must not initiate RPC:\n{}",
         offenders.join("\n")
+    );
+}
+
+#[test]
+fn m2_root_responsibilities_match_fixture() {
+    let fixture = include_str!("fixtures/boundary/v0.18.0-m2-cli-root-boundary.txt");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for line in fixture.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let parts: Vec<_> = line.splitn(3, " :: ").collect();
+        assert_eq!(parts.len(), 3, "bad line: {line}");
+        let source = std::fs::read_to_string(root.join(parts[0]))
+            .unwrap_or_else(|err| panic!("{}: {err}", parts[0]));
+        for symbol in parts[2].split(',') {
+            let symbol = symbol.trim();
+            assert!(
+                source.contains(symbol),
+                "missing `{symbol}` in {}",
+                parts[0]
+            );
+        }
+    }
+}
+
+#[test]
+fn main_has_no_cfg_test_parsing_suite() {
+    let main = read("src/main.rs");
+    assert!(
+        !main.contains("#[cfg(test)]"),
+        "parsing tests must not remain in main.rs"
     );
 }

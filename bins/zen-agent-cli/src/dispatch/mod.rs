@@ -37,7 +37,7 @@ where
             let (code, message) = json_cli_error(&error);
             print!(
                 "{}",
-                crate::json_output::error_envelope(&code, &message)?
+                crate::output::error_envelope(&code, &message)?
             );
             std::process::exit(1);
         }
@@ -82,7 +82,7 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
                         let (code, message) = json_cli_error(&error);
                         print!(
                             "{}",
-                            crate::json_output::error_envelope(&code, &message)?
+                            crate::output::error_envelope(&code, &message)?
                         );
                         std::process::exit(1);
                     }
