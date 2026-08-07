@@ -1,0 +1,9 @@
+Zen Agent Dashboard
+[F1 Status] | F2 Tasks | F3 Chat | F4 Channels | F5 MCP | F6 Diagnostics | F7 Skills
+------------------------------------------------------------
+Active: Status
+Status panel will be implemented in V0.12.1-M2
+endpoint: http://127.0.0.1:9
+session: no session selected
+------------------------------------------------------------
+F1-F7 switch tabs | ? help | Ctrl+Q quit

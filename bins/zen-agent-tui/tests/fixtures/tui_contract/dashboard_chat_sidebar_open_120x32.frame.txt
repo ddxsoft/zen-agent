@@ -1,0 +1,14 @@
+Zen Agent Dashboard
+F1 Status | F2 Tasks | [F3 Chat] | F4 Channels | F5 MCP | F6 Diagnostics | F7 Skills
+------------------------------------------------------------------------------------------------------------------------
+Active: Chat
+watch: paused
+Session Sidebar
+keys: Up/Down select | Enter switch | n new | Esc close
+  session-2 IDLE events=1 at=2026-07-09T00:02:00Z AssistantTurnCompleted
+> session-1 IDLE events=1 at=2026-07-09T00:01:00Z SessionStarted
+n new
+no session selected; launch with --session-id to enable Chat tab (session-1)
+F1-F7 remain available while Chat waits for a session
+------------------------------------------------------------------------------------------------------------------------
+Session selection moved
