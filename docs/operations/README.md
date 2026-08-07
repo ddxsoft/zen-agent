@@ -31,7 +31,7 @@
 
 | 版本 | 主题 | 文档 |
 | --- | --- | --- |
-| v0.17.1 | ACP SubmitPrompt early-ack（prebuffer overflow 修复） | [operator note](2026-08-07-zen-agent-v0.17.1-acp-early-ack-operator-note.md) / [known limitations](2026-08-07-zen-agent-v0.17.1-known-limitations.md) / [rollback](2026-08-07-zen-agent-v0.17.1-rollback-boundary.md) |
+| v0.17.1 | ACP SubmitPrompt early-ack（prebuffer overflow 修复） | [operator note](2026-08-07-zen-agent-v0.17.1-acp-early-ack-operator-note.md) / [known limitations](2026-08-07-zen-agent-v0.17.1-known-limitations.md) / [rollback](2026-08-07-zen-agent-v0.17.1-rollback-boundary.md) / [release closure](../architecture/v0.17/v0.17.1/2026-08-07-zen-agent-v0.17.1-release-closure.md) |
 | v0.17.0 | 受治理的按需 Skill 发现与 session attachment | [operator guide](2026-07-31-zen-agent-v0.17.0-governed-skills-operator-guide.md) / [known limitations](2026-07-31-zen-agent-v0.17.0-known-limitations.md) / [rollback](2026-07-31-zen-agent-v0.17.0-rollback-boundary.md) / [release closure](../architecture/v0.17/v0.17.0/2026-07-31-zen-agent-v0.17.0-release-closure.md) |
 | v0.16.0 | 可插拔只读 Knowledge backend、检查证据与 operator surface | [operator guide](2026-07-27-zen-agent-v0.16.0-knowledge-operator-guide.md) / [known limitations](2026-07-27-zen-agent-v0.16.0-known-limitations.md) / [rollback](2026-07-27-zen-agent-v0.16.0-rollback-boundary.md) / [release closure](../architecture/v0.16/v0.16.0/2026-07-27-zen-agent-v0.16.0-release-closure.md) |
 | v0.15.6 | 有界模型调用恢复、显式终态与跨表面一致投影 | [design](../superpowers/specs/2026-07-22-v0.15.6-model-call-reliability-boundary-design.md) / [qualification evidence](../plans/v0.15.6/2026-07-22-zen-agent-v0.15.6-model-call-reliability-evidence.md) |

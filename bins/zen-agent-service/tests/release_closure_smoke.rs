@@ -60,6 +60,45 @@ fn v0_17_release_documents_freeze_governed_skill_contracts() {
     assert!(!closure.contains("release-ready"));
 }
 
+#[test]
+fn v0_17_1_release_documents_freeze_early_ack_contracts() {
+    const DOCUMENTS: [&str; 7] = [
+        "docs/operations/2026-08-07-zen-agent-v0.17.1-acp-early-ack-operator-note.md",
+        "docs/operations/2026-08-07-zen-agent-v0.17.1-known-limitations.md",
+        "docs/operations/2026-08-07-zen-agent-v0.17.1-rollback-boundary.md",
+        "docs/operations/README.md",
+        "docs/quality/test-coverage-matrix.md",
+        "docs/plans/v0.17.1/2026-08-07-zen-agent-v0.17.1-implementation-evidence.md",
+        "docs/architecture/v0.17/v0.17.1/2026-08-07-zen-agent-v0.17.1-release-closure.md",
+    ];
+    let corpus = DOCUMENTS
+        .iter()
+        .map(|path| read_workspace_file(path))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    for needle in [
+        "acp.event.prebuffer_overflow",
+        "0.17.1",
+        "PLANNED",
+        "early-ack",
+        "128",
+    ] {
+        assert!(corpus.contains(needle), "missing needle: {needle}");
+    }
+    assert!(
+        !corpus.contains("prebuffer_max_events = 256"),
+        "must not raise production prebuffer as the fix"
+    );
+
+    let closure = read_workspace_file(
+        "docs/architecture/v0.17/v0.17.1/2026-08-07-zen-agent-v0.17.1-release-closure.md",
+    );
+    assert!(closure.contains("Status: Implemented / Conditional"));
+    assert!(closure.contains("NOT RUN"));
+    assert!(!closure.contains("release-ready"));
+}
+
 #[tokio::test]
 async fn local_profile_release_validation_covers_status_extensions_compatibility_and_diagnostics(
 ) -> Result<()> {
