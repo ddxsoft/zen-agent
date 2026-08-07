@@ -41,3 +41,12 @@ async fn status_command_call_site(endpoint: String) -> anyhow::Result<String> {
 async fn tasks_command_call_site(endpoint: String) -> anyhow::Result<String> {
     run_tasks_command(endpoint).await
 }
+
+#[test]
+fn m1_frozen_public_api_lines_remain_present_in_fixture() {
+    let frozen = include_str!("fixtures/v0.17.1-public-api.txt");
+    assert!(frozen.contains("pub async fn zen_agent_cli::run_status_command"));
+    assert!(frozen.contains("pub fn zen_agent_cli::format_runtime_event_line"));
+    assert!(frozen.contains("pub mod zen_agent_cli::chat_repl"));
+    assert!(frozen.lines().count() >= 800);
+}
