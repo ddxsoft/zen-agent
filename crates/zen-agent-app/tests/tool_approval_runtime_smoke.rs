@@ -1698,6 +1698,7 @@ fn mutation_mcp_operator_catalog(
             timeout_secs: 10,
             connect_timeout_secs: 10,
             request_timeout_secs: 10,
+            tool_execution_timeout_secs: 30,
             max_response_bytes: 65536,
             allow_localhost: false,
             startup_policy: "manual".to_owned(),

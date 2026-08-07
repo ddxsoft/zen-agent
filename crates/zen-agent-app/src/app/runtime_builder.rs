@@ -723,7 +723,7 @@ where
     };
     let tool_executor = match runtime_options.mcp_client.clone() {
         Some(mcp_client) => {
-            NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client_and_transport_and_result_bound_maps(
+            NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client_and_transport_result_bound_and_timeout_maps(
                 mcp_client,
                 runtime_options
                     .mcp_operator_config_catalog
@@ -739,6 +739,17 @@ where
                         (
                             config.server_id.clone(),
                             usize::try_from(config.max_response_bytes).unwrap_or(64 * 1024),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+                runtime_options
+                    .mcp_operator_config_catalog
+                    .configs
+                    .iter()
+                    .map(|config| {
+                        (
+                            config.server_id.clone(),
+                            config.tool_execution_timeout_secs,
                         )
                     })
                     .collect::<BTreeMap<_, _>>(),

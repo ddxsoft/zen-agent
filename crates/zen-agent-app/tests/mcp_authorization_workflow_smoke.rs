@@ -1515,6 +1515,7 @@ fn non_oauth_operator_config() -> McpOperatorConfigInput {
         timeout_secs: 8,
         connect_timeout_secs: 3,
         request_timeout_secs: 8,
+        tool_execution_timeout_secs: 30,
         max_response_bytes: 65536,
         allow_localhost: false,
         startup_policy: "manual".to_owned(),

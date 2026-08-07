@@ -706,6 +706,7 @@ impl ControlPlaneGrpc {
                     timeout_secs: mcp.timeout_secs,
                     connect_timeout_secs: mcp.connect_timeout_secs,
                     request_timeout_secs: mcp.request_timeout_secs,
+                    tool_execution_timeout_secs: mcp.tool_execution_timeout_secs,
                     max_response_bytes: mcp.max_response_bytes,
                     allow_localhost: mcp.allow_localhost,
                     startup_policy: mcp.startup_policy.clone(),

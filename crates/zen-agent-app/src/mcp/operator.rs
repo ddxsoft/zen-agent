@@ -31,6 +31,7 @@ pub struct McpOperatorConfigInput {
     pub timeout_secs: u64,
     pub connect_timeout_secs: u64,
     pub request_timeout_secs: u64,
+    pub tool_execution_timeout_secs: u64,
     pub max_response_bytes: u64,
     pub allow_localhost: bool,
     pub startup_policy: String,
@@ -114,6 +115,7 @@ pub(crate) fn digest_mcp_config(config: &McpOperatorConfigInput) -> String {
         "timeout_secs": config.timeout_secs,
         "connect_timeout_secs": config.connect_timeout_secs,
         "request_timeout_secs": config.request_timeout_secs,
+        "tool_execution_timeout_secs": config.tool_execution_timeout_secs,
         "max_response_bytes": config.max_response_bytes,
         "allow_localhost": config.allow_localhost,
         "startup_policy": config.startup_policy,
@@ -317,6 +319,7 @@ mod tests {
             timeout_secs: 30,
             connect_timeout_secs: 8,
             request_timeout_secs: 30,
+            tool_execution_timeout_secs: 30,
             max_response_bytes: 1_048_576,
             allow_localhost: false,
             startup_policy: "manual".to_owned(),
@@ -335,6 +338,15 @@ mod tests {
         let mut config = sample_operator_config();
         let d1 = digest_mcp_config(&config);
         config.operator_attest_read_only = true;
+        let d2 = digest_mcp_config(&config);
+        assert_ne!(d1, d2);
+    }
+
+    #[test]
+    fn digest_mcp_config_changes_when_tool_execution_timeout_changes() {
+        let mut config = sample_operator_config();
+        let d1 = digest_mcp_config(&config);
+        config.tool_execution_timeout_secs = 300;
         let d2 = digest_mcp_config(&config);
         assert_ne!(d1, d2);
     }
