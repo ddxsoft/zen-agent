@@ -5,9 +5,7 @@ use zen_agent_domain::{ApprovalSource, SessionId, TaskLifecycleState, TaskRecord
 
 use super::super::contracts::PromptSubmitExecutor;
 use super::model_call_start::{ModelCallStartInput, ModelCallStartService};
-use super::prompt_continuation::{
-    InlinePromptContinuationScheduler, PromptContinuationScheduler,
-};
+use super::prompt_continuation::{InlinePromptContinuationScheduler, PromptContinuationScheduler};
 use crate::app::core_types::{
     ApprovedToolContinuationInput, ExecuteToolCallInput, PreparedBackgroundPromptSubmit,
     PreparedInlinePromptSubmit, PreparedModelCompletionAttempt,
@@ -166,140 +164,134 @@ impl PromptExecutionEngine {
             .prepare_submit_session(PreparedSubmitSessionInput { session_id })
             .await?;
         let session = prepared_session.session;
-        let skill_resolution = executor
-            .resolve_submit_skill_attachments(&session, &skill_names)
-            .await?;
-        let prompt_context = executor
-            .load_submit_prompt_context(PreparedSubmitPromptContextInput {
-                session: session.clone(),
-            })
-            .await?;
-        let prompt_context = prompt_context.prompt_context;
-        let planned_task = executor
-            .create_submit_prompt_task(&session, prompt_text.clone(), None, turn_id)
-            .await?;
         let branch = self.resolve_prepared_submit_branch(&prompt_text, PromptExecutionMode::Normal);
-        let turn_context = if matches!(branch, PreparedTaskSubmitBranch::Background { .. }) {
+        let reserved_foreground = if matches!(branch, PreparedTaskSubmitBranch::Background { .. }) {
             None
         } else {
-            Some(executor.register_foreground_turn(
-                &session.session_id,
-                &planned_task.turn_id,
-                &planned_task.task_id,
-            )?)
+            let task_id = zen_agent_domain::TaskId(Uuid::new_v4());
+            let context =
+                executor.register_foreground_turn(&session.session_id, &turn_id, &task_id)?;
+            Some((task_id, context))
         };
-        let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
-        next_sequence_no = match executor
-            .record_submit_user_prompt(PreparedSubmitUserPromptInput {
-                session: session.clone(),
-                planned_task: planned_task.clone(),
-                prompt_text: prompt_text.clone(),
-                next_sequence_no,
-            })
-            .await
-        {
-            Ok(value) => value,
-            Err(error) => {
-                if let Some(context) = &turn_context {
-                    executor.abandon_foreground_turn(context);
-                }
-                return Err(error);
-            }
-        };
-        let guard = match executor
-            .evaluate_prepared_submit_guard(PreparedPromptGuardInput {
-                session: session.clone(),
-                prompt_text: prompt_text.clone(),
-                planned_task,
-                next_sequence_no,
-                source_kind: zen_agent_domain::PromptGuardSourceKind::UserPrompt,
-            })
-            .await
-        {
-            Ok(value) => value,
-            Err(error) => {
-                if let Some(context) = &turn_context {
-                    executor.abandon_foreground_turn(context);
-                }
-                return Err(error);
-            }
-        };
-        next_sequence_no = guard.next_sequence_no;
-        let planned_task = guard.planned_task;
-        next_sequence_no = match executor
-            .record_submit_skill_context(PreparedSubmitSkillContextInput {
-                session: session.clone(),
-                planned_task: planned_task.clone(),
-                skill_resolution: skill_resolution.clone(),
-                next_sequence_no,
-                skill_section_selected: None,
-            })
-            .await
-        {
-            Ok(value) => value,
-            Err(error) => {
-                if let Some(context) = &turn_context {
-                    executor.abandon_foreground_turn(context);
-                }
-                return Err(error);
-            }
-        };
-        if let PreparedTaskSubmitBranch::Background {
-            job_type,
-            payload_json,
-        } = branch
-        {
-            let result = executor
-                .register_background_prompt(PreparedBackgroundPromptSubmit {
-                    session,
-                    planned_task,
-                    job_type,
-                    payload_json,
+        let cleanup_context = reserved_foreground
+            .as_ref()
+            .map(|(_, context)| context.clone());
+        let result = async {
+            let skill_resolution = executor
+                .resolve_submit_skill_attachments(&session, &skill_names)
+                .await?;
+            let prompt_context = executor
+                .load_submit_prompt_context(PreparedSubmitPromptContextInput {
+                    session: session.clone(),
+                })
+                .await?;
+            let prompt_context = prompt_context.prompt_context;
+            let planned_task = executor
+                .create_submit_prompt_task(
+                    &session,
+                    prompt_text.clone(),
+                    reserved_foreground
+                        .as_ref()
+                        .map(|(task_id, _)| task_id.clone()),
+                    turn_id,
+                )
+                .await?;
+            let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
+            next_sequence_no = executor
+                .record_submit_user_prompt(PreparedSubmitUserPromptInput {
+                    session: session.clone(),
+                    planned_task: planned_task.clone(),
+                    prompt_text: prompt_text.clone(),
                     next_sequence_no,
                 })
                 .await?;
-            return Ok(AdmitSubmitOutcome::Background(result));
-        }
-        let last_event_type = Some(
-            if skill_resolution.attached.is_empty() {
-                "SkillContextSkipped"
-            } else {
-                "SkillContextAttached"
+            let guard = executor
+                .evaluate_prepared_submit_guard(PreparedPromptGuardInput {
+                    session: session.clone(),
+                    prompt_text: prompt_text.clone(),
+                    planned_task,
+                    next_sequence_no,
+                    source_kind: zen_agent_domain::PromptGuardSourceKind::UserPrompt,
+                })
+                .await?;
+            next_sequence_no = guard.next_sequence_no;
+            let planned_task = guard.planned_task;
+            next_sequence_no = executor
+                .record_submit_skill_context(PreparedSubmitSkillContextInput {
+                    session: session.clone(),
+                    planned_task: planned_task.clone(),
+                    skill_resolution: skill_resolution.clone(),
+                    next_sequence_no,
+                    skill_section_selected: None,
+                })
+                .await?;
+            if let PreparedTaskSubmitBranch::Background {
+                job_type,
+                payload_json,
+            } = branch
+            {
+                let result = executor
+                    .register_background_prompt(PreparedBackgroundPromptSubmit {
+                        session,
+                        planned_task,
+                        job_type,
+                        payload_json,
+                        next_sequence_no,
+                    })
+                    .await?;
+                return Ok(AdmitSubmitOutcome::Background(result));
             }
-            .to_owned(),
-        );
-        let ack = crate::session::api::SubmitPromptResult {
-            session_id: session.session_id.0.to_string(),
-            turn_id: planned_task.turn_id.clone(),
-            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
-            workspace_id: session.workspace_id.clone(),
-            assistant_text: String::new(),
-            runtime_event_count: (next_sequence_no - 1) as usize,
-            last_event_type,
-            task_id: planned_task.task_id.0.to_string(),
-            task_lifecycle_state: planned_task.lifecycle_state.as_str().to_owned(),
-            approval_request_id: None,
-            approval_request_state: None,
-            background_job_id: None,
-            background_job_state: None,
-        };
-        Ok(AdmitSubmitOutcome::Foreground(AdmittedForegroundPrompt {
-            mode,
-            ack,
-            prepared: PreparedPromptSubmit {
-                turn_context: turn_context.expect("foreground branch has turn context"),
-                branch,
-                session,
-                prompt_text,
-                skill_resolution,
-                prompt_context,
-                planned_task,
-                next_sequence_no,
-                channel_evidence_snapshot: None,
-                prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
-                approval_source,
-            },
-        }))
+            let last_event_type = Some(
+                if skill_resolution.attached.is_empty() {
+                    "SkillContextSkipped"
+                } else {
+                    "SkillContextAttached"
+                }
+                .to_owned(),
+            );
+            let ack = crate::session::api::SubmitPromptResult {
+                session_id: session.session_id.0.to_string(),
+                turn_id: planned_task.turn_id.clone(),
+                lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+                workspace_id: session.workspace_id.clone(),
+                assistant_text: String::new(),
+                runtime_event_count: (next_sequence_no - 1) as usize,
+                last_event_type,
+                task_id: planned_task.task_id.0.to_string(),
+                task_lifecycle_state: planned_task.lifecycle_state.as_str().to_owned(),
+                approval_request_id: None,
+                approval_request_state: None,
+                background_job_id: None,
+                background_job_state: None,
+            };
+            Ok(AdmitSubmitOutcome::Foreground(AdmittedForegroundPrompt {
+                mode,
+                ack,
+                prepared: PreparedPromptSubmit {
+                    turn_context: reserved_foreground
+                        .as_ref()
+                        .map(|(_, context)| context.clone())
+                        .expect("foreground branch has turn context"),
+                    branch,
+                    session,
+                    prompt_text,
+                    skill_resolution,
+                    prompt_context,
+                    planned_task,
+                    next_sequence_no,
+                    channel_evidence_snapshot: None,
+                    prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
+                    approval_source,
+                },
+            }))
+        }
+        .await;
+        if result.is_err() {
+            if let Some(context) = cleanup_context {
+                executor.abandon_foreground_turn(&context);
+            }
+        }
+        result
     }
 
     pub(crate) async fn execute_prepared_submit_for_session(

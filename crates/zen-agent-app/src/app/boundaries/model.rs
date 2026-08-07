@@ -4,10 +4,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    ChannelPromptEvidenceRecordedPayload, ChatCompletionRequest, ChatCompletionResult,
-    CompactionCheckpointRecord, CompressionLayer, HookLifecycleEvent, ReductionInvocation,
-    ReductionOutcome, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
-    SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    AssistantTurnFailedPayload, ChannelPromptEvidenceRecordedPayload, ChatCompletionRequest,
+    ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer, HookLifecycleEvent,
+    ReductionInvocation, ReductionOutcome, RuntimeEventKind, RuntimeEventRecord, SessionId,
+    SessionLifecycleState, SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
     ToolNameProjectionSnapshot, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
 };
 use zen_agent_ports::{
@@ -22,7 +22,7 @@ use crate::{
             PreparedInlinePromptSubmit, PreparedModelCompletionAttempt,
             PreparedModelCompletionAttemptResult, PreparedModelCompletionContinuation,
             PreparedModelPromptContext, PreparedPromptGuardInput, PreparedPromptGuardOutcome,
-            PreparedSubmitEvidenceInput, PreparedSubmitEvidenceOutcome,
+            PreparedPromptSubmit, PreparedSubmitEvidenceInput, PreparedSubmitEvidenceOutcome,
             PreparedSubmitPromptContextInput, PreparedSubmitPromptContextOutcome,
             PreparedSubmitSessionInput, PreparedSubmitSessionOutcome,
             PreparedSubmitSkillContextInput, PreparedSubmitUserPromptInput,
@@ -769,6 +769,87 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         context: &crate::session::cancellation::TurnExecutionContext,
     ) {
         self.turn_cancellations.abandon(context);
+    }
+
+    async fn fail_prompt_continuation(
+        &self,
+        prepared: PreparedPromptSubmit,
+        _reason: &str,
+    ) -> anyhow::Result<()> {
+        use crate::session::cancellation::TurnTerminalOutcome;
+
+        let turn_context = prepared.turn_context;
+        if !turn_context.try_claim_terminal(TurnTerminalOutcome::Failed) {
+            return Ok(());
+        }
+        let result = async {
+            let task = self
+                .handles
+                .tasks
+                .get_task(&prepared.planned_task.task_id)
+                .await?
+                .ok_or_else(|| anyhow!("prompt.continuation.task_not_found"))?;
+            let previous_state = task.lifecycle_state.as_str().to_owned();
+            let mut task_events = self.list_task_event_records(&task.task_id).await?;
+            let failed_task = if task.lifecycle_state == TaskLifecycleState::Failed {
+                task
+            } else {
+                self.transition_task_record_with_runtime_effects(
+                    task,
+                    TaskLifecycleState::Failed,
+                    "prompt continuation failed after early acknowledgement",
+                    &mut task_events,
+                )
+                .await?
+            };
+            let mut next_sequence_no = self
+                .handles
+                .runtime_events
+                .list_session_events(&failed_task.session_id)
+                .await?
+                .into_iter()
+                .map(|event| event.sequence_no)
+                .max()
+                .unwrap_or(0)
+                + 1;
+            let failed_event = self
+                .append_runtime_event(
+                    &failed_task.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::AssistantTurnFailed,
+                    serde_json::to_string(&AssistantTurnFailedPayload {
+                        task_id: failed_task.task_id.0.to_string(),
+                        turn_id: failed_task.turn_id.clone(),
+                        category: "internal".to_owned(),
+                        exhausted: true,
+                        recovery_path: "early_ack_continuation".to_owned(),
+                        provider: String::new(),
+                        model: String::new(),
+                        display_message: "Prompt continuation failed.".to_owned(),
+                    })?,
+                )
+                .await?;
+            let terminal_sequence = if previous_state == TaskLifecycleState::Failed.as_str() {
+                failed_event.sequence_no
+            } else {
+                self.append_task_state_changed_event(
+                    &failed_task.session_id,
+                    &mut next_sequence_no,
+                    &failed_task.task_id,
+                    &previous_state,
+                    failed_task.lifecycle_state.as_str(),
+                    "prompt continuation failed after early acknowledgement",
+                )
+                .await?
+                .sequence_no
+            };
+            turn_context.persist_terminal(terminal_sequence as u64)
+        }
+        .await;
+        if result.is_err() {
+            turn_context.quarantine();
+        }
+        result
     }
 
     fn persist_foreground_terminal(

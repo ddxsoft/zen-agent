@@ -91,12 +91,32 @@ fn v0_17_1_release_documents_freeze_early_ack_contracts() {
         "must not raise production prebuffer as the fix"
     );
 
-    let closure = read_workspace_file(
-        "docs/architecture/v0.17/v0.17.1/2026-08-07-zen-agent-v0.17.1-release-closure.md",
-    );
+    let closure_relative =
+        "docs/architecture/v0.17/v0.17.1/2026-08-07-zen-agent-v0.17.1-release-closure.md";
+    let closure_path = workspace_root().join(closure_relative);
+    let closure = read_workspace_file(closure_relative);
     assert!(closure.contains("Status: Implemented / Conditional"));
     assert!(closure.contains("NOT RUN"));
     assert!(!closure.contains("release-ready"));
+    for target in [
+        "../../../plans/v0.17.1/2026-08-07-zen-agent-v0.17.1-implementation-evidence.md",
+        "../../../operations/2026-08-07-zen-agent-v0.17.1-acp-early-ack-operator-note.md",
+        "../../../operations/2026-08-07-zen-agent-v0.17.1-known-limitations.md",
+        "../../../operations/2026-08-07-zen-agent-v0.17.1-rollback-boundary.md",
+    ] {
+        assert!(
+            closure.contains(target),
+            "missing valid closure link: {target}"
+        );
+        assert!(
+            closure_path
+                .parent()
+                .expect("closure parent")
+                .join(target)
+                .exists(),
+            "closure link target does not exist: {target}"
+        );
+    }
 }
 
 #[tokio::test]

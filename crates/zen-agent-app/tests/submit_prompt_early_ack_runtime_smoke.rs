@@ -53,6 +53,37 @@ async fn explicit_turn_id_submit_returns_ack_before_terminal_event() -> Result<(
 }
 
 #[tokio::test]
+async fn continuation_error_emits_failed_terminal_and_releases_session() -> Result<()> {
+    let service = RuntimeTestBuilder::sqlite().build_app().await?;
+    let started = service.session().start_session().await?;
+    let ack = service
+        .session()
+        .submit_prompt_with_input(SubmitPromptInput {
+            session_id: started.session_id.clone(),
+            turn_id: Some(Uuid::new_v4().to_string()),
+            prompt_text: "tool:echo obsolete".to_owned(),
+            skill_names: Vec::new(),
+        })
+        .await?;
+    assert_eq!(ack.task_lifecycle_state, "PLANNED");
+
+    wait_for_event_kind(&service, &started.session_id, "AssistantTurnFailed").await?;
+    let failed = service
+        .task()
+        .get_task(ack.task_id)
+        .await?
+        .expect("failed task");
+    assert_eq!(failed.lifecycle_state, "FAILED");
+
+    let next = service
+        .session()
+        .submit_prompt(started.session_id, "after failed continuation".to_owned())
+        .await?;
+    assert_eq!(next.task_lifecycle_state, "COMPLETED");
+    Ok(())
+}
+
+#[tokio::test]
 async fn empty_turn_id_submit_still_sync_completed() -> Result<()> {
     let service = RuntimeTestBuilder::sqlite().build_app().await?;
     let started = service.session().start_session().await?;
@@ -83,6 +114,10 @@ async fn ack_on_accept_second_submit_is_turn_busy_while_approval_parked() -> Res
     assert_eq!(ack.task_lifecycle_state, "PLANNED");
     wait_for_event_kind(&service, &started.session_id, "ApprovalRequired").await?;
 
+    let tasks_before = service
+        .task()
+        .list_session_tasks(started.session_id.clone())
+        .await?;
     let busy = service
         .session()
         .submit_prompt_with_input(SubmitPromptInput {
@@ -93,9 +128,23 @@ async fn ack_on_accept_second_submit_is_turn_busy_while_approval_parked() -> Res
         })
         .await
         .expect_err("active turn must reject concurrent submit");
-    assert!(
-        busy.to_string().contains("prompt.turn_busy"),
-        "got {busy}"
+    assert!(busy.to_string().contains("prompt.turn_busy"), "got {busy}");
+    let tasks_after = service
+        .task()
+        .list_session_tasks(started.session_id.clone())
+        .await?;
+    assert_eq!(
+        tasks_after, tasks_before,
+        "busy submit must not persist an orphan task"
+    );
+    let snapshot = service
+        .session()
+        .get_session(started.session_id)
+        .await?
+        .expect("session");
+    assert_eq!(
+        snapshot.latest_task_id.as_deref(),
+        Some(ack.task_id.as_str())
     );
     Ok(())
 }

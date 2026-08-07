@@ -32,13 +32,14 @@ use super::core_types::{
     PolicyToolApprovalRequest, PreparedBackgroundPromptSubmit, PreparedInlinePromptSubmit,
     PreparedModelCompletionAttempt, PreparedModelCompletionAttemptResult,
     PreparedModelCompletionContinuation, PreparedModelPromptContext, PreparedPromptGuardInput,
-    PreparedPromptGuardOutcome, PreparedSubmitEvidenceInput, PreparedSubmitEvidenceOutcome,
-    PreparedSubmitPromptContextInput, PreparedSubmitPromptContextOutcome,
-    PreparedSubmitSessionInput, PreparedSubmitSessionOutcome, PreparedSubmitSkillContextInput,
-    PreparedSubmitUserPromptInput, PromptContextSourceData, PromptContextSourceRequest,
-    PromptExecutionMode, RegisteredToolExecutionResult, RuntimeTaskTransitionOutcome,
-    TaskExecutionState, TaskTransitionInput, TaskTransitionRecommendation,
-    ToolCallExecutionOutcome, ToolCallFailureOutcome, ToolTaskTransitionIntent,
+    PreparedPromptGuardOutcome, PreparedPromptSubmit, PreparedSubmitEvidenceInput,
+    PreparedSubmitEvidenceOutcome, PreparedSubmitPromptContextInput,
+    PreparedSubmitPromptContextOutcome, PreparedSubmitSessionInput, PreparedSubmitSessionOutcome,
+    PreparedSubmitSkillContextInput, PreparedSubmitUserPromptInput, PromptContextSourceData,
+    PromptContextSourceRequest, PromptExecutionMode, RegisteredToolExecutionResult,
+    RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionInput,
+    TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolCallFailureOutcome,
+    ToolTaskTransitionIntent,
 };
 use crate::mcp::diagnostics::McpRuntimeDiagnosticsInput;
 use crate::mcp::snapshot::McpToolInvokeOutcomeSnapshot;
@@ -976,6 +977,12 @@ pub(crate) trait PromptSubmitExecutor: ModelCallStartRuntimePort + Sync {
     ) -> Result<crate::session::cancellation::TurnExecutionContext>;
 
     fn abandon_foreground_turn(&self, context: &crate::session::cancellation::TurnExecutionContext);
+
+    async fn fail_prompt_continuation(
+        &self,
+        prepared: PreparedPromptSubmit,
+        reason: &str,
+    ) -> Result<()>;
 
     fn persist_foreground_terminal(
         &self,
