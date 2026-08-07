@@ -1,0 +1,817 @@
+pub mod zen_agent_cli
+pub mod zen_agent_cli::call
+pub async fn zen_agent_cli::call::run_call_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub mod zen_agent_cli::chat_repl
+pub enum zen_agent_cli::chat_repl::ChatEventModeArg
+pub zen_agent_cli::chat_repl::ChatEventModeArg::Poll
+pub zen_agent_cli::chat_repl::ChatEventModeArg::Stream
+impl clap_builder::derive::ValueEnum for zen_agent_cli::chat_repl::ChatEventModeArg
+pub fn zen_agent_cli::chat_repl::ChatEventModeArg::to_possible_value<'a>(&self) -> core::option::Option<clap_builder::builder::possible_value::PossibleValue>
+pub fn zen_agent_cli::chat_repl::ChatEventModeArg::value_variants<'a>() -> &'a [Self]
+impl core::clone::Clone for zen_agent_cli::chat_repl::ChatEventModeArg
+pub fn zen_agent_cli::chat_repl::ChatEventModeArg::clone(&self) -> zen_agent_cli::chat_repl::ChatEventModeArg
+impl core::cmp::Eq for zen_agent_cli::chat_repl::ChatEventModeArg
+impl core::cmp::PartialEq for zen_agent_cli::chat_repl::ChatEventModeArg
+pub fn zen_agent_cli::chat_repl::ChatEventModeArg::eq(&self, &zen_agent_cli::chat_repl::ChatEventModeArg) -> bool
+impl core::convert::From<zen_agent_cli::chat_repl::ChatEventModeArg> for zen_agent_client::chat_session::ChatEventMode
+pub fn zen_agent_client::chat_session::ChatEventMode::from(zen_agent_cli::chat_repl::ChatEventModeArg) -> Self
+impl core::default::Default for zen_agent_cli::chat_repl::ChatEventModeArg
+pub fn zen_agent_cli::chat_repl::ChatEventModeArg::default() -> Self
+impl core::fmt::Debug for zen_agent_cli::chat_repl::ChatEventModeArg
+pub fn zen_agent_cli::chat_repl::ChatEventModeArg::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zen_agent_cli::chat_repl::ChatEventModeArg
+impl core::marker::StructuralPartialEq for zen_agent_cli::chat_repl::ChatEventModeArg
+impl core::marker::Freeze for zen_agent_cli::chat_repl::ChatEventModeArg
+impl core::marker::Send for zen_agent_cli::chat_repl::ChatEventModeArg
+impl core::marker::Sync for zen_agent_cli::chat_repl::ChatEventModeArg
+impl core::marker::Unpin for zen_agent_cli::chat_repl::ChatEventModeArg
+impl core::marker::UnsafeUnpin for zen_agent_cli::chat_repl::ChatEventModeArg
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::chat_repl::ChatEventModeArg
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::chat_repl::ChatEventModeArg
+pub enum zen_agent_cli::chat_repl::ChatIoMode
+pub zen_agent_cli::chat_repl::ChatIoMode::FallbackError
+pub zen_agent_cli::chat_repl::ChatIoMode::OneShot(alloc::string::String)
+pub zen_agent_cli::chat_repl::ChatIoMode::Repl
+pub zen_agent_cli::chat_repl::ChatIoMode::StdinLine
+impl core::clone::Clone for zen_agent_cli::chat_repl::ChatIoMode
+pub fn zen_agent_cli::chat_repl::ChatIoMode::clone(&self) -> zen_agent_cli::chat_repl::ChatIoMode
+impl core::cmp::Eq for zen_agent_cli::chat_repl::ChatIoMode
+impl core::cmp::PartialEq for zen_agent_cli::chat_repl::ChatIoMode
+pub fn zen_agent_cli::chat_repl::ChatIoMode::eq(&self, &zen_agent_cli::chat_repl::ChatIoMode) -> bool
+impl core::fmt::Debug for zen_agent_cli::chat_repl::ChatIoMode
+pub fn zen_agent_cli::chat_repl::ChatIoMode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zen_agent_cli::chat_repl::ChatIoMode
+impl core::marker::Freeze for zen_agent_cli::chat_repl::ChatIoMode
+impl core::marker::Send for zen_agent_cli::chat_repl::ChatIoMode
+impl core::marker::Sync for zen_agent_cli::chat_repl::ChatIoMode
+impl core::marker::Unpin for zen_agent_cli::chat_repl::ChatIoMode
+impl core::marker::UnsafeUnpin for zen_agent_cli::chat_repl::ChatIoMode
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::chat_repl::ChatIoMode
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::chat_repl::ChatIoMode
+pub enum zen_agent_cli::chat_repl::ChatSlashCommand
+pub zen_agent_cli::chat_repl::ChatSlashCommand::Approve(core::option::Option<alloc::string::String>)
+pub zen_agent_cli::chat_repl::ChatSlashCommand::Cancel
+pub zen_agent_cli::chat_repl::ChatSlashCommand::Deny(core::option::Option<alloc::string::String>)
+pub zen_agent_cli::chat_repl::ChatSlashCommand::New
+pub zen_agent_cli::chat_repl::ChatSlashCommand::Quit
+pub zen_agent_cli::chat_repl::ChatSlashCommand::Session
+pub zen_agent_cli::chat_repl::ChatSlashCommand::Skill(alloc::string::String)
+pub zen_agent_cli::chat_repl::ChatSlashCommand::SkillConfirm(alloc::string::String)
+pub zen_agent_cli::chat_repl::ChatSlashCommand::SkillExplain(alloc::string::String)
+pub zen_agent_cli::chat_repl::ChatSlashCommand::SkillFeedback
+pub zen_agent_cli::chat_repl::ChatSlashCommand::SkillFeedback::choice: zen_agent_client::skill_effectiveness::ExplicitSkillFeedbackChoice
+pub zen_agent_cli::chat_repl::ChatSlashCommand::SkillFeedback::stable_skill_name: alloc::string::String
+pub zen_agent_cli::chat_repl::ChatSlashCommand::SkillPreview(alloc::string::String)
+pub zen_agent_cli::chat_repl::ChatSlashCommand::SkillRecommend(core::option::Option<alloc::string::String>)
+pub zen_agent_cli::chat_repl::ChatSlashCommand::SkillReject(alloc::string::String)
+pub zen_agent_cli::chat_repl::ChatSlashCommand::Skills
+pub zen_agent_cli::chat_repl::ChatSlashCommand::Status
+pub zen_agent_cli::chat_repl::ChatSlashCommand::Unknown(alloc::string::String)
+impl core::clone::Clone for zen_agent_cli::chat_repl::ChatSlashCommand
+pub fn zen_agent_cli::chat_repl::ChatSlashCommand::clone(&self) -> zen_agent_cli::chat_repl::ChatSlashCommand
+impl core::cmp::Eq for zen_agent_cli::chat_repl::ChatSlashCommand
+impl core::cmp::PartialEq for zen_agent_cli::chat_repl::ChatSlashCommand
+pub fn zen_agent_cli::chat_repl::ChatSlashCommand::eq(&self, &zen_agent_cli::chat_repl::ChatSlashCommand) -> bool
+impl core::fmt::Debug for zen_agent_cli::chat_repl::ChatSlashCommand
+pub fn zen_agent_cli::chat_repl::ChatSlashCommand::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zen_agent_cli::chat_repl::ChatSlashCommand
+impl core::marker::Freeze for zen_agent_cli::chat_repl::ChatSlashCommand
+impl core::marker::Send for zen_agent_cli::chat_repl::ChatSlashCommand
+impl core::marker::Sync for zen_agent_cli::chat_repl::ChatSlashCommand
+impl core::marker::Unpin for zen_agent_cli::chat_repl::ChatSlashCommand
+impl core::marker::UnsafeUnpin for zen_agent_cli::chat_repl::ChatSlashCommand
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::chat_repl::ChatSlashCommand
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::chat_repl::ChatSlashCommand
+pub struct zen_agent_cli::chat_repl::ChatCommandArgs
+pub zen_agent_cli::chat_repl::ChatCommandArgs::event_mode: zen_agent_cli::chat_repl::ChatEventModeArg
+pub zen_agent_cli::chat_repl::ChatCommandArgs::message: core::option::Option<alloc::string::String>
+pub zen_agent_cli::chat_repl::ChatCommandArgs::positional_message: core::option::Option<alloc::string::String>
+pub zen_agent_cli::chat_repl::ChatCommandArgs::session_id: core::option::Option<alloc::string::String>
+pub zen_agent_cli::chat_repl::ChatCommandArgs::skill_names: alloc::vec::Vec<alloc::string::String>
+impl core::clone::Clone for zen_agent_cli::chat_repl::ChatCommandArgs
+pub fn zen_agent_cli::chat_repl::ChatCommandArgs::clone(&self) -> zen_agent_cli::chat_repl::ChatCommandArgs
+impl core::cmp::Eq for zen_agent_cli::chat_repl::ChatCommandArgs
+impl core::cmp::PartialEq for zen_agent_cli::chat_repl::ChatCommandArgs
+pub fn zen_agent_cli::chat_repl::ChatCommandArgs::eq(&self, &zen_agent_cli::chat_repl::ChatCommandArgs) -> bool
+impl core::default::Default for zen_agent_cli::chat_repl::ChatCommandArgs
+pub fn zen_agent_cli::chat_repl::ChatCommandArgs::default() -> zen_agent_cli::chat_repl::ChatCommandArgs
+impl core::fmt::Debug for zen_agent_cli::chat_repl::ChatCommandArgs
+pub fn zen_agent_cli::chat_repl::ChatCommandArgs::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zen_agent_cli::chat_repl::ChatCommandArgs
+impl core::marker::Freeze for zen_agent_cli::chat_repl::ChatCommandArgs
+impl core::marker::Send for zen_agent_cli::chat_repl::ChatCommandArgs
+impl core::marker::Sync for zen_agent_cli::chat_repl::ChatCommandArgs
+impl core::marker::Unpin for zen_agent_cli::chat_repl::ChatCommandArgs
+impl core::marker::UnsafeUnpin for zen_agent_cli::chat_repl::ChatCommandArgs
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::chat_repl::ChatCommandArgs
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::chat_repl::ChatCommandArgs
+pub struct zen_agent_cli::chat_repl::ChatCommandOutput
+pub zen_agent_cli::chat_repl::ChatCommandOutput::exit_code: i32
+pub zen_agent_cli::chat_repl::ChatCommandOutput::stderr: alloc::string::String
+pub zen_agent_cli::chat_repl::ChatCommandOutput::stdout: alloc::string::String
+impl core::clone::Clone for zen_agent_cli::chat_repl::ChatCommandOutput
+pub fn zen_agent_cli::chat_repl::ChatCommandOutput::clone(&self) -> zen_agent_cli::chat_repl::ChatCommandOutput
+impl core::cmp::Eq for zen_agent_cli::chat_repl::ChatCommandOutput
+impl core::cmp::PartialEq for zen_agent_cli::chat_repl::ChatCommandOutput
+pub fn zen_agent_cli::chat_repl::ChatCommandOutput::eq(&self, &zen_agent_cli::chat_repl::ChatCommandOutput) -> bool
+impl core::fmt::Debug for zen_agent_cli::chat_repl::ChatCommandOutput
+pub fn zen_agent_cli::chat_repl::ChatCommandOutput::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zen_agent_cli::chat_repl::ChatCommandOutput
+impl core::marker::Freeze for zen_agent_cli::chat_repl::ChatCommandOutput
+impl core::marker::Send for zen_agent_cli::chat_repl::ChatCommandOutput
+impl core::marker::Sync for zen_agent_cli::chat_repl::ChatCommandOutput
+impl core::marker::Unpin for zen_agent_cli::chat_repl::ChatCommandOutput
+impl core::marker::UnsafeUnpin for zen_agent_cli::chat_repl::ChatCommandOutput
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::chat_repl::ChatCommandOutput
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::chat_repl::ChatCommandOutput
+pub struct zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+pub zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation::active_skill_names: alloc::vec::Vec<alloc::string::String>
+pub zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation::focus_skill_name: core::option::Option<alloc::string::String>
+pub zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation::limit: u32
+pub zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation::prompt_preview: core::option::Option<alloc::string::String>
+impl core::clone::Clone for zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+pub fn zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation::clone(&self) -> zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+impl core::cmp::Eq for zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+impl core::cmp::PartialEq for zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+pub fn zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation::eq(&self, &zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation) -> bool
+impl core::fmt::Debug for zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+pub fn zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+impl core::marker::Freeze for zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+impl core::marker::Send for zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+impl core::marker::Sync for zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+impl core::marker::Unpin for zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+impl core::marker::UnsafeUnpin for zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::chat_repl::ChatDailyPlanRequestObservation
+pub struct zen_agent_cli::chat_repl::ChatTerminalState
+pub zen_agent_cli::chat_repl::ChatTerminalState::stdin_is_terminal: bool
+pub zen_agent_cli::chat_repl::ChatTerminalState::stdout_is_terminal: bool
+impl zen_agent_cli::chat_repl::ChatTerminalState
+pub fn zen_agent_cli::chat_repl::ChatTerminalState::detect() -> Self
+impl core::clone::Clone for zen_agent_cli::chat_repl::ChatTerminalState
+pub fn zen_agent_cli::chat_repl::ChatTerminalState::clone(&self) -> zen_agent_cli::chat_repl::ChatTerminalState
+impl core::cmp::Eq for zen_agent_cli::chat_repl::ChatTerminalState
+impl core::cmp::PartialEq for zen_agent_cli::chat_repl::ChatTerminalState
+pub fn zen_agent_cli::chat_repl::ChatTerminalState::eq(&self, &zen_agent_cli::chat_repl::ChatTerminalState) -> bool
+impl core::fmt::Debug for zen_agent_cli::chat_repl::ChatTerminalState
+pub fn zen_agent_cli::chat_repl::ChatTerminalState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zen_agent_cli::chat_repl::ChatTerminalState
+impl core::marker::StructuralPartialEq for zen_agent_cli::chat_repl::ChatTerminalState
+impl core::marker::Freeze for zen_agent_cli::chat_repl::ChatTerminalState
+impl core::marker::Send for zen_agent_cli::chat_repl::ChatTerminalState
+impl core::marker::Sync for zen_agent_cli::chat_repl::ChatTerminalState
+impl core::marker::Unpin for zen_agent_cli::chat_repl::ChatTerminalState
+impl core::marker::UnsafeUnpin for zen_agent_cli::chat_repl::ChatTerminalState
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::chat_repl::ChatTerminalState
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::chat_repl::ChatTerminalState
+pub struct zen_agent_cli::chat_repl::RustylineChatLineReader
+impl zen_agent_cli::chat_repl::RustylineChatLineReader
+pub fn zen_agent_cli::chat_repl::RustylineChatLineReader::new() -> anyhow::Result<Self>
+impl zen_agent_cli::chat_repl::ChatLineReader for zen_agent_cli::chat_repl::RustylineChatLineReader
+pub fn zen_agent_cli::chat_repl::RustylineChatLineReader::add_history_entry(&mut self, &str) -> anyhow::Result<()>
+pub fn zen_agent_cli::chat_repl::RustylineChatLineReader::read_line(&mut self, &str) -> anyhow::Result<core::option::Option<alloc::string::String>>
+impl core::marker::Freeze for zen_agent_cli::chat_repl::RustylineChatLineReader
+impl core::marker::Send for zen_agent_cli::chat_repl::RustylineChatLineReader
+impl core::marker::Sync for zen_agent_cli::chat_repl::RustylineChatLineReader
+impl core::marker::Unpin for zen_agent_cli::chat_repl::RustylineChatLineReader
+impl core::marker::UnsafeUnpin for zen_agent_cli::chat_repl::RustylineChatLineReader
+impl !core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::chat_repl::RustylineChatLineReader
+impl !core::panic::unwind_safe::UnwindSafe for zen_agent_cli::chat_repl::RustylineChatLineReader
+pub trait zen_agent_cli::chat_repl::ChatLineReader
+pub fn zen_agent_cli::chat_repl::ChatLineReader::add_history_entry(&mut self, &str) -> anyhow::Result<()>
+pub fn zen_agent_cli::chat_repl::ChatLineReader::read_line(&mut self, &str) -> anyhow::Result<core::option::Option<alloc::string::String>>
+impl zen_agent_cli::chat_repl::ChatLineReader for zen_agent_cli::chat_repl::RustylineChatLineReader
+pub fn zen_agent_cli::chat_repl::RustylineChatLineReader::add_history_entry(&mut self, &str) -> anyhow::Result<()>
+pub fn zen_agent_cli::chat_repl::RustylineChatLineReader::read_line(&mut self, &str) -> anyhow::Result<core::option::Option<alloc::string::String>>
+pub fn zen_agent_cli::chat_repl::apply_approval_refresh_after_respond(&mut core::option::Option<alloc::string::String>, &str, anyhow::Result<core::option::Option<(alloc::string::String, core::option::Option<alloc::string::String>)>, alloc::string::String>) -> alloc::string::String
+pub fn zen_agent_cli::chat_repl::bounded_latest_prompt(&str) -> core::option::Option<alloc::string::String>
+pub fn zen_agent_cli::chat_repl::format_oneshot_approval_hint(&str, &str) -> alloc::string::String
+pub fn zen_agent_cli::chat_repl::parse_chat_slash_command(&str) -> core::option::Option<zen_agent_cli::chat_repl::ChatSlashCommand>
+pub fn zen_agent_cli::chat_repl::refresh_approval_cursor(&mut core::option::Option<alloc::string::String>, core::option::Option<(&str, core::option::Option<&str>)>) -> alloc::string::String
+pub fn zen_agent_cli::chat_repl::resolve_chat_io_mode(&zen_agent_cli::chat_repl::ChatCommandArgs, zen_agent_cli::chat_repl::ChatTerminalState) -> zen_agent_cli::chat_repl::ChatIoMode
+pub async fn zen_agent_cli::chat_repl::run_chat_command(alloc::string::String, zen_agent_cli::chat_repl::ChatCommandArgs) -> anyhow::Result<()>
+pub async fn zen_agent_cli::chat_repl::run_chat_command_captured(alloc::string::String, zen_agent_cli::chat_repl::ChatCommandArgs, &str, zen_agent_cli::chat_repl::ChatTerminalState) -> anyhow::Result<zen_agent_cli::chat_repl::ChatCommandOutput>
+pub async fn zen_agent_cli::chat_repl::run_chat_command_with_io<R, W, E>(alloc::string::String, zen_agent_cli::chat_repl::ChatCommandArgs, zen_agent_cli::chat_repl::ChatTerminalState, R, W, E) -> anyhow::Result<i32> where R: tokio::io::async_buf_read::AsyncBufRead + core::marker::Unpin, W: tokio::io::async_write::AsyncWrite + core::marker::Unpin, E: tokio::io::async_write::AsyncWrite + core::marker::Unpin
+pub async fn zen_agent_cli::chat_repl::run_repl_chat_with_reader<R, W, E>(alloc::string::String, zen_agent_cli::chat_repl::ChatCommandArgs, &mut R, &mut W, &mut E) -> anyhow::Result<()> where R: zen_agent_cli::chat_repl::ChatLineReader, W: tokio::io::async_write::AsyncWrite + core::marker::Unpin, E: tokio::io::async_write::AsyncWrite + core::marker::Unpin
+pub mod zen_agent_cli::client
+pub use zen_agent_cli::client::<<zen_agent_client::approval::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::autonomy::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::channel::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::compatibility::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::diagnostics::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::events::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::extension::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::health::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::knowledge::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::mcp::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::memory::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::profile::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::provider::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::scheduler::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::session::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::skill::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::skill_effectiveness::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::snapshots::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::stewardship::*>>
+pub use zen_agent_cli::client::<<zen_agent_client::task::*>>
+pub mod zen_agent_cli::config
+pub use zen_agent_cli::config::DEFAULT_SERVICE_ENDPOINT
+pub use zen_agent_cli::config::default_profile_dir
+pub use zen_agent_cli::config::service_endpoint
+pub use zen_agent_cli::config::service_endpoint_with_profile
+pub mod zen_agent_cli::doctor
+pub enum zen_agent_cli::doctor::DoctorCheckStatus
+pub zen_agent_cli::doctor::DoctorCheckStatus::Fail
+pub zen_agent_cli::doctor::DoctorCheckStatus::Pass
+pub zen_agent_cli::doctor::DoctorCheckStatus::Skipped
+pub zen_agent_cli::doctor::DoctorCheckStatus::Warn
+impl core::clone::Clone for zen_agent_cli::doctor::DoctorCheckStatus
+pub fn zen_agent_cli::doctor::DoctorCheckStatus::clone(&self) -> zen_agent_cli::doctor::DoctorCheckStatus
+impl core::cmp::Eq for zen_agent_cli::doctor::DoctorCheckStatus
+impl core::cmp::PartialEq for zen_agent_cli::doctor::DoctorCheckStatus
+pub fn zen_agent_cli::doctor::DoctorCheckStatus::eq(&self, &zen_agent_cli::doctor::DoctorCheckStatus) -> bool
+impl core::fmt::Debug for zen_agent_cli::doctor::DoctorCheckStatus
+pub fn zen_agent_cli::doctor::DoctorCheckStatus::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zen_agent_cli::doctor::DoctorCheckStatus
+impl core::marker::StructuralPartialEq for zen_agent_cli::doctor::DoctorCheckStatus
+impl serde_core::ser::Serialize for zen_agent_cli::doctor::DoctorCheckStatus
+pub fn zen_agent_cli::doctor::DoctorCheckStatus::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl core::marker::Freeze for zen_agent_cli::doctor::DoctorCheckStatus
+impl core::marker::Send for zen_agent_cli::doctor::DoctorCheckStatus
+impl core::marker::Sync for zen_agent_cli::doctor::DoctorCheckStatus
+impl core::marker::Unpin for zen_agent_cli::doctor::DoctorCheckStatus
+impl core::marker::UnsafeUnpin for zen_agent_cli::doctor::DoctorCheckStatus
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::doctor::DoctorCheckStatus
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::doctor::DoctorCheckStatus
+pub struct zen_agent_cli::doctor::DoctorCheckResult
+pub zen_agent_cli::doctor::DoctorCheckResult::message: alloc::string::String
+pub zen_agent_cli::doctor::DoctorCheckResult::name: &'static str
+pub zen_agent_cli::doctor::DoctorCheckResult::remediation: core::option::Option<alloc::string::String>
+pub zen_agent_cli::doctor::DoctorCheckResult::status: zen_agent_cli::doctor::DoctorCheckStatus
+impl zen_agent_cli::doctor::DoctorCheckResult
+pub fn zen_agent_cli::doctor::DoctorCheckResult::fail(&'static str, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn zen_agent_cli::doctor::DoctorCheckResult::pass(&'static str, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn zen_agent_cli::doctor::DoctorCheckResult::skipped(&'static str, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn zen_agent_cli::doctor::DoctorCheckResult::warn(&'static str, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for zen_agent_cli::doctor::DoctorCheckResult
+pub fn zen_agent_cli::doctor::DoctorCheckResult::clone(&self) -> zen_agent_cli::doctor::DoctorCheckResult
+impl core::cmp::Eq for zen_agent_cli::doctor::DoctorCheckResult
+impl core::cmp::PartialEq for zen_agent_cli::doctor::DoctorCheckResult
+pub fn zen_agent_cli::doctor::DoctorCheckResult::eq(&self, &zen_agent_cli::doctor::DoctorCheckResult) -> bool
+impl core::fmt::Debug for zen_agent_cli::doctor::DoctorCheckResult
+pub fn zen_agent_cli::doctor::DoctorCheckResult::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zen_agent_cli::doctor::DoctorCheckResult
+impl serde_core::ser::Serialize for zen_agent_cli::doctor::DoctorCheckResult
+pub fn zen_agent_cli::doctor::DoctorCheckResult::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl core::marker::Freeze for zen_agent_cli::doctor::DoctorCheckResult
+impl core::marker::Send for zen_agent_cli::doctor::DoctorCheckResult
+impl core::marker::Sync for zen_agent_cli::doctor::DoctorCheckResult
+impl core::marker::Unpin for zen_agent_cli::doctor::DoctorCheckResult
+impl core::marker::UnsafeUnpin for zen_agent_cli::doctor::DoctorCheckResult
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::doctor::DoctorCheckResult
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::doctor::DoctorCheckResult
+pub struct zen_agent_cli::doctor::DoctorOptions
+pub zen_agent_cli::doctor::DoctorOptions::continue_on_failure: bool
+pub zen_agent_cli::doctor::DoctorOptions::endpoint: core::option::Option<alloc::string::String>
+pub zen_agent_cli::doctor::DoctorOptions::profile_dir: core::option::Option<std::path::PathBuf>
+impl core::clone::Clone for zen_agent_cli::doctor::DoctorOptions
+pub fn zen_agent_cli::doctor::DoctorOptions::clone(&self) -> zen_agent_cli::doctor::DoctorOptions
+impl core::cmp::Eq for zen_agent_cli::doctor::DoctorOptions
+impl core::cmp::PartialEq for zen_agent_cli::doctor::DoctorOptions
+pub fn zen_agent_cli::doctor::DoctorOptions::eq(&self, &zen_agent_cli::doctor::DoctorOptions) -> bool
+impl core::fmt::Debug for zen_agent_cli::doctor::DoctorOptions
+pub fn zen_agent_cli::doctor::DoctorOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zen_agent_cli::doctor::DoctorOptions
+impl core::marker::Freeze for zen_agent_cli::doctor::DoctorOptions
+impl core::marker::Send for zen_agent_cli::doctor::DoctorOptions
+impl core::marker::Sync for zen_agent_cli::doctor::DoctorOptions
+impl core::marker::Unpin for zen_agent_cli::doctor::DoctorOptions
+impl core::marker::UnsafeUnpin for zen_agent_cli::doctor::DoctorOptions
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::doctor::DoctorOptions
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::doctor::DoctorOptions
+pub struct zen_agent_cli::doctor::DoctorReport
+pub zen_agent_cli::doctor::DoctorReport::checks: alloc::vec::Vec<zen_agent_cli::doctor::DoctorCheckResult>
+pub zen_agent_cli::doctor::DoctorReport::exit_code: i32
+pub zen_agent_cli::doctor::DoctorReport::ok: bool
+impl zen_agent_cli::doctor::DoctorReport
+pub fn zen_agent_cli::doctor::DoctorReport::from_checks(alloc::vec::Vec<zen_agent_cli::doctor::DoctorCheckResult>, bool) -> Self
+impl core::clone::Clone for zen_agent_cli::doctor::DoctorReport
+pub fn zen_agent_cli::doctor::DoctorReport::clone(&self) -> zen_agent_cli::doctor::DoctorReport
+impl core::cmp::Eq for zen_agent_cli::doctor::DoctorReport
+impl core::cmp::PartialEq for zen_agent_cli::doctor::DoctorReport
+pub fn zen_agent_cli::doctor::DoctorReport::eq(&self, &zen_agent_cli::doctor::DoctorReport) -> bool
+impl core::fmt::Debug for zen_agent_cli::doctor::DoctorReport
+pub fn zen_agent_cli::doctor::DoctorReport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zen_agent_cli::doctor::DoctorReport
+impl serde_core::ser::Serialize for zen_agent_cli::doctor::DoctorReport
+pub fn zen_agent_cli::doctor::DoctorReport::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl core::marker::Freeze for zen_agent_cli::doctor::DoctorReport
+impl core::marker::Send for zen_agent_cli::doctor::DoctorReport
+impl core::marker::Sync for zen_agent_cli::doctor::DoctorReport
+impl core::marker::Unpin for zen_agent_cli::doctor::DoctorReport
+impl core::marker::UnsafeUnpin for zen_agent_cli::doctor::DoctorReport
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::doctor::DoctorReport
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::doctor::DoctorReport
+pub struct zen_agent_cli::doctor::RealDoctorBackend
+impl zen_agent_cli::doctor::DoctorBackend for zen_agent_cli::doctor::RealDoctorBackend
+pub fn zen_agent_cli::doctor::RealDoctorBackend::knowledge_backends<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<zen_agent_client::snapshots::KnowledgeListSnapshot, zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::RealDoctorBackend::mcp_servers<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<zen_agent_client::snapshots::McpServerOperatorSnapshot>, zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::RealDoctorBackend::probe<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::RealDoctorBackend::provider_status<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<zen_agent_client::snapshots::ProviderStatusSnapshot, zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::RealDoctorBackend::readiness<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<zen_agent_client::snapshots::ReadinessSnapshot, zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+impl core::marker::Freeze for zen_agent_cli::doctor::RealDoctorBackend
+impl core::marker::Send for zen_agent_cli::doctor::RealDoctorBackend
+impl core::marker::Sync for zen_agent_cli::doctor::RealDoctorBackend
+impl core::marker::Unpin for zen_agent_cli::doctor::RealDoctorBackend
+impl core::marker::UnsafeUnpin for zen_agent_cli::doctor::RealDoctorBackend
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::doctor::RealDoctorBackend
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::doctor::RealDoctorBackend
+pub trait zen_agent_cli::doctor::DoctorBackend: core::marker::Send + core::marker::Sync
+pub fn zen_agent_cli::doctor::DoctorBackend::knowledge_backends<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<zen_agent_client::snapshots::KnowledgeListSnapshot, zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::DoctorBackend::mcp_servers<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<zen_agent_client::snapshots::McpServerOperatorSnapshot>, zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::DoctorBackend::probe<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::DoctorBackend::provider_status<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<zen_agent_client::snapshots::ProviderStatusSnapshot, zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::DoctorBackend::readiness<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<zen_agent_client::snapshots::ReadinessSnapshot, zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+impl zen_agent_cli::doctor::DoctorBackend for zen_agent_cli::doctor::RealDoctorBackend
+pub fn zen_agent_cli::doctor::RealDoctorBackend::knowledge_backends<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<zen_agent_client::snapshots::KnowledgeListSnapshot, zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::RealDoctorBackend::mcp_servers<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<zen_agent_client::snapshots::McpServerOperatorSnapshot>, zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::RealDoctorBackend::probe<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::RealDoctorBackend::provider_status<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<zen_agent_client::snapshots::ProviderStatusSnapshot, zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::RealDoctorBackend::readiness<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<zen_agent_client::snapshots::ReadinessSnapshot, zen_agent_client::error::ClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn zen_agent_cli::doctor::render_doctor_human(&zen_agent_cli::doctor::DoctorReport) -> alloc::string::String
+pub fn zen_agent_cli::doctor::render_doctor_json(&zen_agent_cli::doctor::DoctorReport) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::doctor::run_doctor_command(zen_agent_cli::doctor::DoctorOptions) -> zen_agent_cli::doctor::DoctorReport
+pub async fn zen_agent_cli::doctor::run_doctor_with_backend<B: zen_agent_cli::doctor::DoctorBackend>(zen_agent_cli::doctor::DoctorOptions, &B) -> zen_agent_cli::doctor::DoctorReport
+pub mod zen_agent_cli::json_output
+pub fn zen_agent_cli::json_output::error_envelope(&str, &str) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::json_output::error_value(&str, &str) -> serde_json::value::Value
+pub fn zen_agent_cli::json_output::success_envelope(serde_json::value::Value) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::json_output::success_value(serde_json::value::Value) -> serde_json::value::Value
+pub fn zen_agent_cli::json_output::terminal_value(&zen_agent_cli::CliTerminalOutput) -> serde_json::value::Value
+pub mod zen_agent_cli::skill_feedback
+pub struct zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView<'a>
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::attached_count: u64
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::failed_outcome_count: u64
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::generated_at: &'a str
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::helpful_count: u64
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::latest_negative_evidence: alloc::vec::Vec<zen_agent_cli::SkillFeedbackEvidenceView<'a>>
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::latest_positive_evidence: alloc::vec::Vec<zen_agent_cli::SkillFeedbackEvidenceView<'a>>
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::lifecycle_version_id: core::option::Option<&'a str>
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::needs_review_count: u64
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::next_action: &'a str
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::posture: &'a str
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::reason_codes: &'a [alloc::string::String]
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::recommended_count: u64
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::sample_count: u64
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::selected_count: u64
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::skipped_reason_histogram: &'a [zen_agent_client::skill_effectiveness::SkillFeedbackReasonCountSnapshot]
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::stable_skill_name: &'a str
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::succeeded_outcome_count: u64
+pub zen_agent_cli::skill_feedback::SkillEffectivenessFeedbackView::unhelpful_count: u64
+impl<'a> core::clone::Clone for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+pub fn zen_agent_cli::SkillEffectivenessFeedbackView<'a>::clone(&self) -> zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::convert::From<&'a zen_agent_client::skill_effectiveness::SkillEffectivenessFeedbackSnapshot> for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+pub fn zen_agent_cli::SkillEffectivenessFeedbackView<'a>::from(&'a zen_agent_client::skill_effectiveness::SkillEffectivenessFeedbackSnapshot) -> Self
+impl<'a> core::fmt::Debug for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+pub fn zen_agent_cli::SkillEffectivenessFeedbackView<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> serde_core::ser::Serialize for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+pub fn zen_agent_cli::SkillEffectivenessFeedbackView<'a>::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'a> core::marker::Freeze for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::marker::Send for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::marker::Sync for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::marker::Unpin for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::marker::UnsafeUnpin for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+pub struct zen_agent_cli::skill_feedback::SkillFeedbackEvidenceView<'a>
+pub zen_agent_cli::skill_feedback::SkillFeedbackEvidenceView::occurred_at: &'a str
+pub zen_agent_cli::skill_feedback::SkillFeedbackEvidenceView::reason_code: core::option::Option<&'a str>
+pub zen_agent_cli::skill_feedback::SkillFeedbackEvidenceView::signal_kind: &'a str
+impl<'a> core::clone::Clone for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+pub fn zen_agent_cli::SkillFeedbackEvidenceView<'a>::clone(&self) -> zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::convert::From<&'a zen_agent_client::skill_effectiveness::SkillFeedbackEvidenceSnapshot> for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+pub fn zen_agent_cli::SkillFeedbackEvidenceView<'a>::from(&'a zen_agent_client::skill_effectiveness::SkillFeedbackEvidenceSnapshot) -> Self
+impl<'a> core::fmt::Debug for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+pub fn zen_agent_cli::SkillFeedbackEvidenceView<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> serde_core::ser::Serialize for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+pub fn zen_agent_cli::SkillFeedbackEvidenceView<'a>::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'a> core::marker::Freeze for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::marker::Send for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::marker::Sync for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::marker::Unpin for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::marker::UnsafeUnpin for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+pub fn zen_agent_cli::skill_feedback::build_explicit_skill_feedback_request(alloc::string::String, core::option::Option<alloc::string::String>, zen_agent_client::skill_effectiveness::ExplicitSkillFeedbackChoice) -> anyhow::Result<zen_agent_client::skill_effectiveness::RecordExplicitSkillFeedbackRequest>
+pub fn zen_agent_cli::skill_feedback::format_skill_effectiveness_feedback(&zen_agent_client::skill_effectiveness::SkillEffectivenessFeedbackSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::skill_feedback::format_skill_effectiveness_feedback_json(&zen_agent_client::skill_effectiveness::SkillEffectivenessFeedbackSnapshot) -> anyhow::Result<serde_json::value::Value>
+pub async fn zen_agent_cli::skill_feedback::run_record_skill_feedback(alloc::string::String, zen_agent_client::skill_effectiveness::RecordExplicitSkillFeedbackRequest) -> anyhow::Result<zen_agent_client::skill_effectiveness::RecordExplicitSkillFeedbackSnapshot>
+pub async fn zen_agent_cli::skill_feedback::run_record_skill_feedback_command(alloc::string::String, zen_agent_client::skill_effectiveness::RecordExplicitSkillFeedbackRequest) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::skill_feedback::run_record_skill_feedback_json_command(alloc::string::String, zen_agent_client::skill_effectiveness::RecordExplicitSkillFeedbackRequest) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::skill_feedback::run_skill_feedback_summary(alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>) -> anyhow::Result<zen_agent_client::skill_effectiveness::SkillEffectivenessFeedbackSnapshot>
+pub async fn zen_agent_cli::skill_feedback::run_skill_feedback_summary_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::skill_feedback::run_skill_feedback_summary_json_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::skill_feedback::strip_skill_feedback_evidence_identifiers(&mut serde_json::value::Value)
+pub struct zen_agent_cli::CliTerminalOutput
+pub zen_agent_cli::CliTerminalOutput::category: alloc::string::String
+pub zen_agent_cli::CliTerminalOutput::message: alloc::string::String
+pub zen_agent_cli::CliTerminalOutput::partial_output_preserved: bool
+pub zen_agent_cli::CliTerminalOutput::recovery_path: alloc::string::String
+impl core::clone::Clone for zen_agent_cli::CliTerminalOutput
+pub fn zen_agent_cli::CliTerminalOutput::clone(&self) -> zen_agent_cli::CliTerminalOutput
+impl core::cmp::Eq for zen_agent_cli::CliTerminalOutput
+impl core::cmp::PartialEq for zen_agent_cli::CliTerminalOutput
+pub fn zen_agent_cli::CliTerminalOutput::eq(&self, &zen_agent_cli::CliTerminalOutput) -> bool
+impl core::fmt::Debug for zen_agent_cli::CliTerminalOutput
+pub fn zen_agent_cli::CliTerminalOutput::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zen_agent_cli::CliTerminalOutput
+impl serde_core::ser::Serialize for zen_agent_cli::CliTerminalOutput
+pub fn zen_agent_cli::CliTerminalOutput::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl core::marker::Freeze for zen_agent_cli::CliTerminalOutput
+impl core::marker::Send for zen_agent_cli::CliTerminalOutput
+impl core::marker::Sync for zen_agent_cli::CliTerminalOutput
+impl core::marker::Unpin for zen_agent_cli::CliTerminalOutput
+impl core::marker::UnsafeUnpin for zen_agent_cli::CliTerminalOutput
+impl core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::CliTerminalOutput
+impl core::panic::unwind_safe::UnwindSafe for zen_agent_cli::CliTerminalOutput
+pub struct zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+pub zen_agent_cli::SkillEffectivenessFeedbackView::attached_count: u64
+pub zen_agent_cli::SkillEffectivenessFeedbackView::failed_outcome_count: u64
+pub zen_agent_cli::SkillEffectivenessFeedbackView::generated_at: &'a str
+pub zen_agent_cli::SkillEffectivenessFeedbackView::helpful_count: u64
+pub zen_agent_cli::SkillEffectivenessFeedbackView::latest_negative_evidence: alloc::vec::Vec<zen_agent_cli::SkillFeedbackEvidenceView<'a>>
+pub zen_agent_cli::SkillEffectivenessFeedbackView::latest_positive_evidence: alloc::vec::Vec<zen_agent_cli::SkillFeedbackEvidenceView<'a>>
+pub zen_agent_cli::SkillEffectivenessFeedbackView::lifecycle_version_id: core::option::Option<&'a str>
+pub zen_agent_cli::SkillEffectivenessFeedbackView::needs_review_count: u64
+pub zen_agent_cli::SkillEffectivenessFeedbackView::next_action: &'a str
+pub zen_agent_cli::SkillEffectivenessFeedbackView::posture: &'a str
+pub zen_agent_cli::SkillEffectivenessFeedbackView::reason_codes: &'a [alloc::string::String]
+pub zen_agent_cli::SkillEffectivenessFeedbackView::recommended_count: u64
+pub zen_agent_cli::SkillEffectivenessFeedbackView::sample_count: u64
+pub zen_agent_cli::SkillEffectivenessFeedbackView::selected_count: u64
+pub zen_agent_cli::SkillEffectivenessFeedbackView::skipped_reason_histogram: &'a [zen_agent_client::skill_effectiveness::SkillFeedbackReasonCountSnapshot]
+pub zen_agent_cli::SkillEffectivenessFeedbackView::stable_skill_name: &'a str
+pub zen_agent_cli::SkillEffectivenessFeedbackView::succeeded_outcome_count: u64
+pub zen_agent_cli::SkillEffectivenessFeedbackView::unhelpful_count: u64
+impl<'a> core::clone::Clone for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+pub fn zen_agent_cli::SkillEffectivenessFeedbackView<'a>::clone(&self) -> zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::convert::From<&'a zen_agent_client::skill_effectiveness::SkillEffectivenessFeedbackSnapshot> for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+pub fn zen_agent_cli::SkillEffectivenessFeedbackView<'a>::from(&'a zen_agent_client::skill_effectiveness::SkillEffectivenessFeedbackSnapshot) -> Self
+impl<'a> core::fmt::Debug for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+pub fn zen_agent_cli::SkillEffectivenessFeedbackView<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> serde_core::ser::Serialize for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+pub fn zen_agent_cli::SkillEffectivenessFeedbackView<'a>::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'a> core::marker::Freeze for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::marker::Send for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::marker::Sync for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::marker::Unpin for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::marker::UnsafeUnpin for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for zen_agent_cli::SkillEffectivenessFeedbackView<'a>
+pub struct zen_agent_cli::SkillFeedbackEvidenceView<'a>
+pub zen_agent_cli::SkillFeedbackEvidenceView::occurred_at: &'a str
+pub zen_agent_cli::SkillFeedbackEvidenceView::reason_code: core::option::Option<&'a str>
+pub zen_agent_cli::SkillFeedbackEvidenceView::signal_kind: &'a str
+impl<'a> core::clone::Clone for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+pub fn zen_agent_cli::SkillFeedbackEvidenceView<'a>::clone(&self) -> zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::convert::From<&'a zen_agent_client::skill_effectiveness::SkillFeedbackEvidenceSnapshot> for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+pub fn zen_agent_cli::SkillFeedbackEvidenceView<'a>::from(&'a zen_agent_client::skill_effectiveness::SkillFeedbackEvidenceSnapshot) -> Self
+impl<'a> core::fmt::Debug for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+pub fn zen_agent_cli::SkillFeedbackEvidenceView<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> serde_core::ser::Serialize for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+pub fn zen_agent_cli::SkillFeedbackEvidenceView<'a>::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'a> core::marker::Freeze for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::marker::Send for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::marker::Sync for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::marker::Unpin for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::marker::UnsafeUnpin for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for zen_agent_cli::SkillFeedbackEvidenceView<'a>
+pub fn zen_agent_cli::build_explicit_skill_feedback_request(alloc::string::String, core::option::Option<alloc::string::String>, zen_agent_client::skill_effectiveness::ExplicitSkillFeedbackChoice) -> anyhow::Result<zen_agent_client::skill_effectiveness::RecordExplicitSkillFeedbackRequest>
+pub async fn zen_agent_cli::fetch_channel_delivery_worker_status(alloc::string::String) -> anyhow::Result<zen_agent_client::snapshots::ChannelDeliveryWorkerStatusSnapshot>
+pub fn zen_agent_cli::format_aggregated_diagnostics(&zen_agent_client::snapshots::AggregatedDiagnosticsSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_approval_command_output(&zen_agent_client::snapshots::ApprovalResponseSnapshot, core::option::Option<(&str, core::option::Option<&str>)>) -> alloc::string::String
+pub fn zen_agent_cli::format_autonomy_audit_events(&[zen_agent_client::snapshots::AutonomyAuditEventSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_autonomy_decision(&zen_agent_client::snapshots::AutonomyDecisionSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_autonomy_level(&zen_agent_client::snapshots::AutonomyLevelSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_canary_promotion_records(&[zen_agent_client::snapshots::CanaryPromotionRecordSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_channel_binding_decisions(&[zen_agent_client::snapshots::ChannelBindingDecisionSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_channel_bindings(&zen_agent_client::snapshots::ChannelBindingsSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_channel_delivery_attempts(&[zen_agent_client::snapshots::ChannelDeliveryAttemptSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_channel_delivery_tick_result(&zen_agent_client::snapshots::ChannelDeliveryTickSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_channel_delivery_worker_status(&zen_agent_client::snapshots::ChannelDeliveryWorkerStatusSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_channel_ingress_diagnostics(&[zen_agent_client::snapshots::ChannelIngressDiagnosticSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_channel_ingress_submit(&zen_agent_client::snapshots::ChannelIngressSubmitSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_channel_test_result(&zen_agent_client::snapshots::ChannelTestResultSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_channel_thread_bindings(&[zen_agent_client::snapshots::ChannelThreadBindingSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_channel_transport_poll_result(&zen_agent_client::snapshots::ChannelTransportPollSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_channel_transport_test_result(&zen_agent_client::snapshots::ChannelTransportTestResultSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_channels(&[zen_agent_client::snapshots::ChannelSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_delegated_task_plan(&zen_agent_client::snapshots::DelegatedTaskPlanSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_delegation_scopes(&[zen_agent_client::snapshots::DelegationScopeSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_dependency_preparation_proposal(&zen_agent_client::snapshots::DependencyPreparationProposalSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_dependency_preparation_run_result(&zen_agent_client::snapshots::DependencyPreparationRunResult) -> alloc::string::String
+pub fn zen_agent_cli::format_dependency_preparation_status(&zen_agent_client::snapshots::DependencyPreparationSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_diagnostics(&zen_agent_client::snapshots::SessionDiagnosticsSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_draft_follow_up_resume(&zen_agent_client::snapshots::DraftFollowUpResumeSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_executable_source_lifecycle(&zen_agent_client::snapshots::ExecutableSourceLifecycleSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_external_source_trust_policies(&[zen_agent_client::snapshots::ExternalSourceTrustPolicySnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_feishu_check(&zen_agent_client::snapshots::FeishuCheckSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_follow_up_explanation(&str, &str) -> alloc::string::String
+pub fn zen_agent_cli::format_follow_ups(&[zen_agent_client::snapshots::FollowUpTaskSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_goal_memory_links(&[zen_agent_client::snapshots::GoalMemoryLinkSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_knowledge_check(&zen_agent_client::snapshots::KnowledgeCheckSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_knowledge_check_json(&zen_agent_client::snapshots::KnowledgeCheckSnapshot) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::format_knowledge_inspect(&zen_agent_client::snapshots::KnowledgeBackendSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_knowledge_inspect_json(&zen_agent_client::snapshots::KnowledgeBackendSnapshot) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::format_knowledge_list(&zen_agent_client::snapshots::KnowledgeListSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_knowledge_list_json(&zen_agent_client::snapshots::KnowledgeListSnapshot) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::format_knowledge_search(&zen_agent_client::snapshots::KnowledgeSearchSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_knowledge_search_json(&zen_agent_client::snapshots::KnowledgeSearchSnapshot) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::format_learning_intents(&[zen_agent_client::snapshots::LearningIntentSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_managed_runtime_bootstrap_result(&str, &str) -> alloc::string::String
+pub fn zen_agent_cli::format_managed_runtime_statuses(&[zen_agent_client::snapshots::ManagedRuntimeStatusSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_mcp_authorization_start(&zen_agent_client::snapshots::McpServerAuthorizationStartSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_mcp_authorization_status(&zen_agent_client::snapshots::McpAuthorizationSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_mcp_check_evidence(&zen_agent_client::snapshots::McpServerCheckEvidenceSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_mcp_mutation_approval(&zen_agent_client::snapshots::ApprovalRequestSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_mcp_registry_apply(&zen_agent_client::snapshots::McpRegistryApplySnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_mcp_server_inspect(&zen_agent_client::snapshots::McpServerOperatorSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_mcp_server_list(&[zen_agent_client::snapshots::McpServerOperatorSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_memory_evidence(&[zen_agent_client::snapshots::MemoryEvidenceSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_memory_importance_records(&[zen_agent_client::snapshots::MemoryImportanceSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_memory_quality_snapshot(&zen_agent_client::snapshots::MemoryQualitySnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_memory_recall_on_demand(&zen_agent_client::snapshots::MemoryRecallOnDemandSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_memory_recall_on_demand_with_options(&zen_agent_client::snapshots::MemoryRecallOnDemandSnapshot, bool) -> alloc::string::String
+pub fn zen_agent_cli::format_models(&[zen_agent_client::snapshots::ModelDescriptorSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_operator_error(&str) -> alloc::string::String
+pub fn zen_agent_cli::format_profile_explanation(&str, &str, &[alloc::string::String]) -> alloc::string::String
+pub fn zen_agent_cli::format_profile_facts(&[zen_agent_client::snapshots::ProfileFactSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_provider_check(&zen_agent_client::snapshots::ProviderCheckEvidenceSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_provider_profiles(&str, &[zen_agent_client::snapshots::ProviderProfileSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_provider_status(&zen_agent_client::snapshots::ProviderStatusSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_readiness(&zen_agent_client::snapshots::ReadinessSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_readiness_json(&zen_agent_client::snapshots::ReadinessSnapshot) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::format_reduction_metrics_rollups(&[zen_agent_client::snapshots::ReductionMetricsRollupSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_remote_catalog_entries(&[zen_agent_client::snapshots::RemoteCatalogEntryOperatorSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_remote_catalog_entry_inspect(&zen_agent_client::snapshots::RemoteCatalogEntryOperatorSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_remote_registry_inspect(&zen_agent_client::snapshots::RemoteRegistrySourceOperatorSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_remote_registry_install_review(&zen_agent_client::snapshots::RemoteRegistryInstallReviewSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_remote_registry_list(&[zen_agent_client::snapshots::RemoteRegistrySourceOperatorSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_remote_registry_refresh(&zen_agent_client::snapshots::RemoteRegistryRefreshSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_remote_registry_staged_proposals(&[zen_agent_client::snapshots::RemoteRegistryStagedProposalSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_runtime_cache_cleanup_evidence(&zen_agent_client::snapshots::RuntimeCacheCleanupEvidenceSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_runtime_cache_entries(&[zen_agent_client::snapshots::RuntimeCacheEntrySnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_runtime_cache_prune_proposal(&zen_agent_client::snapshots::RuntimeCachePruneProposalSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_runtime_event_line(&zen_agent_client::snapshots::RuntimeEventSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_runtime_source_policies(&[zen_agent_client::snapshots::RuntimeSourcePolicySnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_schedule_intent_line(&zen_agent_client::snapshots::ScheduleIntentSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_schedule_intents(&[zen_agent_client::snapshots::ScheduleIntentSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_schedule_preview(&zen_agent_client::snapshots::ScheduleRunPreviewSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_schedule_previews(&[zen_agent_client::snapshots::ScheduleRunPreviewSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_scheduled_automation_runs(&[zen_agent_client::snapshots::ScheduledAutomationRunSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_scheduled_automation_tick_result(&zen_agent_client::snapshots::ScheduledAutomationTickResult) -> alloc::string::String
+pub fn zen_agent_cli::format_scheduler_health_label(&zen_agent_client::scheduler::SchedulerHealth) -> alloc::string::String
+pub fn zen_agent_cli::format_scheduler_operation(&zen_agent_client::scheduler::SchedulerOperation) -> alloc::string::String
+pub fn zen_agent_cli::format_scheduler_operation_json(&zen_agent_client::scheduler::SchedulerOperation) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::format_scheduler_queue(&[zen_agent_client::scheduler::SchedulerQueueItem]) -> alloc::string::String
+pub fn zen_agent_cli::format_scheduler_queue_json(&[zen_agent_client::scheduler::SchedulerQueueItem]) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::format_scheduler_recovery_previews(&[zen_agent_client::scheduler::SchedulerRecoveryPreview]) -> alloc::string::String
+pub fn zen_agent_cli::format_scheduler_recovery_previews_json(&[zen_agent_client::scheduler::SchedulerRecoveryPreview]) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::format_scheduler_status(&zen_agent_client::scheduler::SchedulerStatus) -> alloc::string::String
+pub fn zen_agent_cli::format_scheduler_status_json(&zen_agent_client::scheduler::SchedulerStatus) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::format_scheduler_work_detail(&zen_agent_client::scheduler::SchedulerWorkDetail) -> alloc::string::String
+pub fn zen_agent_cli::format_scheduler_work_detail_json(&zen_agent_client::scheduler::SchedulerWorkDetail) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::format_skill_authoring_check(&zen_agent_client::snapshots::SkillAuthoringCheckSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_skill_authoring_create(&zen_agent_client::snapshots::SkillAuthoringCreateSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_skill_authoring_dry_run(&zen_agent_client::snapshots::SkillAuthoringDryRunSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_skill_authoring_dry_run_json(&zen_agent_client::snapshots::SkillAuthoringDryRunSnapshot) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::format_skill_candidate_list(&[zen_agent_client::snapshots::SkillCandidateSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_skill_catalog_explain(&zen_agent_client::snapshots::SkillCatalogExplainSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_skill_catalog_list(&zen_agent_client::snapshots::SkillCatalogProjectionSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_skill_daily_plan(&zen_agent_client::snapshots::SkillDailyPlanSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_skill_daily_plan_json(&zen_agent_client::snapshots::SkillDailyPlanSnapshot) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::format_skill_effectiveness_feedback(&zen_agent_client::skill_effectiveness::SkillEffectivenessFeedbackSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_skill_effectiveness_feedback_json(&zen_agent_client::skill_effectiveness::SkillEffectivenessFeedbackSnapshot) -> anyhow::Result<serde_json::value::Value>
+pub fn zen_agent_cli::format_skill_package_export(&zen_agent_client::snapshots::SkillPackageExportSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_skill_registry_entries(&[zen_agent_client::snapshots::SkillRegistryEntrySnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_stewardship_goals(&[zen_agent_client::snapshots::StewardshipGoalSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::format_task_graph(&zen_agent_client::snapshots::TaskGraphDiagnosticsSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_task_graph_resume_projection(&zen_agent_client::snapshots::TaskGraphResumeProjectionSnapshot) -> alloc::string::String
+pub fn zen_agent_cli::format_watch_triggers(&[zen_agent_client::snapshots::WatchTriggerSnapshot]) -> alloc::string::String
+pub fn zen_agent_cli::model_recovery_progress(&zen_agent_client::snapshots::RuntimeEventSnapshot) -> core::option::Option<alloc::string::String>
+pub fn zen_agent_cli::model_terminal_output(&zen_agent_client::snapshots::RuntimeEventSnapshot) -> core::option::Option<zen_agent_cli::CliTerminalOutput>
+pub async fn zen_agent_cli::run_aggregated_diagnostics_command(alloc::string::String, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_approve_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_approve_command_with_remember(alloc::string::String, alloc::string::String, alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_autonomy_audit_list_command(alloc::string::String, alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_autonomy_decide_command(alloc::string::String, zen_agent_client::snapshots::DecideAutonomyCommand) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_autonomy_level_get_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_autonomy_level_set_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_call_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_canary_promotion_get_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_canary_promotion_list_command(alloc::string::String, alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_canary_promotion_record_command(alloc::string::String, zen_agent_client::snapshots::RecordCanaryPromotionAssessmentInput) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_cancel_task_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_approve_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_binding_status_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_bindings_command(alloc::string::String, core::option::Option<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_decisions_command(alloc::string::String, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_delivery_command(alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_delivery_tick_command(alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_ingress_diagnostics_command(alloc::string::String, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_list_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_pairing_list_command(alloc::string::String, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_pairing_submit_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_rebind_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_reject_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_reset_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_set_enabled_command(alloc::string::String, alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_submit_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_test_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_threads_command(alloc::string::String, core::option::Option<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_trace_inspect_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_trace_list_command(alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_transport_delivery_tick_command(alloc::string::String, alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_transport_poll_command(alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_channel_transport_test_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_compatibility_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_compatibility_command_with_profile(core::option::Option<alloc::string::String>, core::option::Option<std::path::PathBuf>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_delegation_grant_command(alloc::string::String, zen_agent_client::snapshots::GrantDelegationScopeCommand) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_delegation_list_command(alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_delegation_revoke_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_deny_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_dependency_inspect_command(alloc::string::String, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_dependency_prepare_command(alloc::string::String, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_dependency_review_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_dependency_run_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_executable_source_inspect_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_executable_source_lifecycle_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_extensions_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_extensions_command_with_profile(core::option::Option<alloc::string::String>, core::option::Option<std::path::PathBuf>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_external_source_trust_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_external_source_trust_upsert_command(alloc::string::String, zen_agent_client::snapshots::ExternalSourceTrustUpsertRequest) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_feishu_check_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_follow_up_cancel_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_follow_up_create_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_follow_up_draft_resume_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_follow_up_explain_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_follow_up_inspect_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_follow_up_list_command(alloc::string::String, alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_gateway_send_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_goal_memory_list_command(alloc::string::String, alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_inspect_session_command(alloc::string::String, alloc::string::String, u64, u32) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_inspect_session_command_with_profile(core::option::Option<alloc::string::String>, core::option::Option<std::path::PathBuf>, alloc::string::String, u64, u32) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_inspect_session_json_command(alloc::string::String, alloc::string::String, u64, u32) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_inspect_task_command(alloc::string::String, alloc::string::String, u64, u32) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_inspect_task_json_command(alloc::string::String, alloc::string::String, u64, u32) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_interrupt_session_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_knowledge_check_command(alloc::string::String, alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_knowledge_inspect_command(alloc::string::String, alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_knowledge_list_command(alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_knowledge_search_command(alloc::string::String, zen_agent_client::knowledge::KnowledgeSearchCommand, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_learning_intent_list_command(alloc::string::String, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_learning_intent_review_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_learning_intent_route_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_mcp_authorization_status_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_mcp_authorize_command(alloc::string::String, alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_mcp_check_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_mcp_inspect_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_mcp_list_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_mcp_registry_apply_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_mcp_revoke_authorization_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_mcp_set_enabled_command(alloc::string::String, alloc::string::String, bool, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_memory_evidence_list_command(alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>, alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_memory_importance_commit_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_memory_importance_list_command(alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_memory_importance_override_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_memory_quality_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_memory_recall_command(alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, alloc::string::String, alloc::vec::Vec<alloc::string::String>, usize, core::option::Option<u32>, core::option::Option<usize>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_memory_recall_command_with_options(alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, alloc::string::String, alloc::vec::Vec<alloc::string::String>, usize, core::option::Option<u32>, core::option::Option<usize>, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_models_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_profile_disable_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_profile_explain_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_profile_get_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_profile_list_command(alloc::string::String, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_profile_reset_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_prompt_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_prompt_command_with_profile(core::option::Option<alloc::string::String>, core::option::Option<std::path::PathBuf>, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_prompt_command_with_skills(alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_provider_check_command(alloc::string::String, core::option::Option<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_provider_profiles_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_provider_status_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_readiness_command(alloc::string::String, zen_agent_client::snapshots::ReadinessCommand, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_record_skill_feedback(alloc::string::String, zen_agent_client::skill_effectiveness::RecordExplicitSkillFeedbackRequest) -> anyhow::Result<zen_agent_client::skill_effectiveness::RecordExplicitSkillFeedbackSnapshot>
+pub async fn zen_agent_cli::run_record_skill_feedback_command(alloc::string::String, zen_agent_client::skill_effectiveness::RecordExplicitSkillFeedbackRequest) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_record_skill_feedback_json_command(alloc::string::String, zen_agent_client::skill_effectiveness::RecordExplicitSkillFeedbackRequest) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_reduction_metrics_command(alloc::string::String, alloc::string::String, i64, i64) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_registry_approve_review_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_registry_catalog_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_registry_entry_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_registry_inspect_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_registry_list_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_registry_proposals_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_registry_refresh_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_registry_reject_review_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_registry_review_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_remembered_approvals_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_resume_session_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_revoke_remembered_approval_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_runtime_bootstrap_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_runtime_cache_cleanup_command(alloc::string::String, core::option::Option<alloc::string::String>, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_runtime_cache_inspect_command(alloc::string::String, core::option::Option<alloc::string::String>, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_runtime_cache_list_command(alloc::string::String, core::option::Option<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_runtime_cache_prune_command(alloc::string::String, core::option::Option<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_runtime_cache_verify_command(alloc::string::String, core::option::Option<alloc::string::String>, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_runtime_list_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_runtime_source_policy_list_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_schedule_activate_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_schedule_approve_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_schedule_cancel_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_schedule_intent_cancel_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_schedule_intent_create_command(alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, alloc::string::String, core::option::Option<alloc::string::String>, alloc::vec::Vec<alloc::string::String>, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_schedule_intent_inspect_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_schedule_intent_list_command(alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_schedule_pause_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_schedule_preview_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_schedule_reject_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_schedule_resume_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_schedule_upcoming_command(alloc::string::String, alloc::string::String, alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_scheduled_automation_list_command(alloc::string::String, alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_scheduled_automation_tick_command(alloc::string::String, alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_scheduler_cancel_command(alloc::string::String, zen_agent_client::scheduler::SchedulerMutationRequest, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_scheduler_inspect_command(alloc::string::String, zen_agent_client::scheduler::SchedulerWorkRef, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_scheduler_queue_command(alloc::string::String, zen_agent_client::scheduler::SchedulerQueueQuery, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_scheduler_recover_stale_apply_command(alloc::string::String, alloc::string::String, alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_scheduler_recover_stale_preview_command(alloc::string::String, core::option::Option<alloc::string::String>, usize, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_scheduler_retry_command(alloc::string::String, zen_agent_client::scheduler::SchedulerMutationRequest, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_scheduler_status_command(alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_session_skill_attach_command(alloc::string::String, alloc::string::String, alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_session_skill_detach_command(alloc::string::String, alloc::string::String, alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_session_skill_status_command(alloc::string::String, alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_candidate_get_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_candidate_list_command(alloc::string::String, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_candidate_review_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_feedback_summary(alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>) -> anyhow::Result<zen_agent_client::skill_effectiveness::SkillEffectivenessFeedbackSnapshot>
+pub async fn zen_agent_cli::run_skill_feedback_summary_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_feedback_summary_json_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_lifecycle_activate_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_lifecycle_disable_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_lifecycle_export_package_command(alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, bool, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_lifecycle_import_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_lifecycle_import_package_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_lifecycle_list_command(alloc::string::String, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_lifecycle_retire_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_lifecycle_rollback_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_packages_disable_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_packages_enable_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_packages_explain_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_packages_inspect_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_packages_list_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skill_packages_view_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_check_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_check_json_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_create_command(alloc::string::String, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, alloc::vec::Vec<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_create_json_command(alloc::string::String, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, alloc::vec::Vec<alloc::string::String>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_dry_run_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_dry_run_json_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_explain_command(alloc::string::String, alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_explain_json_command(alloc::string::String, alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_focus_plan_command(alloc::string::String, alloc::string::String) -> anyhow::Result<zen_agent_client::snapshots::SkillDailyPlanSnapshot>
+pub async fn zen_agent_cli::run_skills_list_command(alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_list_json_command(alloc::string::String, bool) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_recommend_command(alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>, u32) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_recommend_json_command(alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>, u32) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_skills_recommend_plan_command(alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>, u32) -> anyhow::Result<zen_agent_client::snapshots::SkillDailyPlanSnapshot>
+pub async fn zen_agent_cli::run_start_session_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_status_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_status_command_with_profile(core::option::Option<alloc::string::String>, core::option::Option<std::path::PathBuf>) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_status_json_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_stewardship_goal_close_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_stewardship_goal_create_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_stewardship_goal_inspect_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_stewardship_goal_list_command(alloc::string::String, core::option::Option<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_streaming_prompt_command_with_skills(alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_switch_model_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_switch_provider_profile_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_task_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_task_graph_cancel_child_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_task_graph_cancel_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_task_graph_inspect_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_task_graph_list_command(alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_task_graph_plan_create_command(alloc::string::String, zen_agent_client::snapshots::CreateDelegatedTaskPlanCommand) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_task_graph_plan_review_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_task_graph_resume_parent_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_tasks_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_tasks_json_command(alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_transcript_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_transcript_command_with_profile(core::option::Option<alloc::string::String>, core::option::Option<std::path::PathBuf>, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_transcript_json_command(alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_trigger_create_time_command(alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_trigger_list_command(alloc::string::String, alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_trigger_resume_command(alloc::string::String, alloc::string::String, alloc::string::String) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_trigger_tick_command(alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_watch_events_command(alloc::string::String, alloc::string::String, u64, u32, usize) -> anyhow::Result<alloc::string::String>
+pub async fn zen_agent_cli::run_watch_task_command(alloc::string::String, alloc::string::String, usize) -> anyhow::Result<alloc::string::String>
+pub fn zen_agent_cli::strip_skill_feedback_evidence_identifiers(&mut serde_json::value::Value)
