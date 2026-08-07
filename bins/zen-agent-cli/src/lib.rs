@@ -1,3 +1,4 @@
+pub mod args;
 pub mod call;
 pub mod chat_repl;
 pub mod client;
@@ -7525,3 +7526,4 @@ fn format_session_skill_state_text(state: &zen_agent_client::SessionSkillStateSn
     }
     output
 }
+
