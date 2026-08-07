@@ -1,10 +1,34 @@
+use std::time::Duration;
+
 use anyhow::Result;
+use tokio::time::timeout;
 use uuid::{Uuid, Version};
 use zen_agent_app::SubmitPromptInput;
 use zen_agent_domain::{
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
     AssistantTurnCompletedPayload, UserPromptSubmittedPayload,
 };
+
+async fn wait_for_event_kind(
+    service: &zen_agent_app::ZenAgentApp,
+    session_id: &str,
+    kind: &str,
+) -> Result<()> {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let events = service
+                .session()
+                .list_runtime_events_after(session_id.to_owned(), 0)
+                .await?;
+            if events.iter().any(|event| event.event_kind == kind) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("timeout waiting for {kind}"))?
+}
 
 #[tokio::test]
 async fn admission_legacy_submit_generates_uuid_v4_turn_id() -> Result<()> {
@@ -31,7 +55,7 @@ async fn event_chain_correlates_approval_required_and_resolved_evidence() -> Res
         .await?;
     let started = service.session().start_session().await?;
     let turn_id = Uuid::new_v4().to_string();
-    let waiting = service
+    let ack = service
         .session()
         .submit_prompt_with_input(SubmitPromptInput {
             session_id: started.session_id.clone(),
@@ -40,17 +64,13 @@ async fn event_chain_correlates_approval_required_and_resolved_evidence() -> Res
             skill_names: Vec::new(),
         })
         .await?;
-    service
-        .task()
-        .respond_approval(
-            waiting.approval_request_id.clone().expect("approval id"),
-            "deny".to_owned(),
-            "not safe".to_owned(),
-        )
-        .await?;
+    assert_eq!(ack.task_lifecycle_state, "PLANNED");
+    assert!(ack.approval_request_id.is_none());
+
+    wait_for_event_kind(&service, &started.session_id, "ApprovalRequired").await?;
     let events = service
         .session()
-        .list_runtime_events_after(started.session_id, 0)
+        .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     let required: ApprovalRequiredPayload = serde_json::from_str(
         &events
@@ -59,6 +79,19 @@ async fn event_chain_correlates_approval_required_and_resolved_evidence() -> Res
             .expect("required event")
             .payload_json,
     )?;
+    service
+        .task()
+        .respond_approval(
+            required.approval_request_id.clone(),
+            "deny".to_owned(),
+            "not safe".to_owned(),
+        )
+        .await?;
+    wait_for_event_kind(&service, &started.session_id, "ApprovalResolved").await?;
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
     let resolved: ApprovalResolvedPayload = serde_json::from_str(
         &events
             .iter()
@@ -67,7 +100,7 @@ async fn event_chain_correlates_approval_required_and_resolved_evidence() -> Res
             .payload_json,
     )?;
 
-    assert_eq!(required.task_id, waiting.task_id);
+    assert_eq!(required.task_id, ack.task_id);
     assert_eq!(required.turn_id, turn_id);
     assert!(!required.tool_call_id.is_empty());
     assert_eq!(resolved.approval_request_id, required.approval_request_id);
@@ -155,6 +188,12 @@ async fn admission_duplicate_turn_id_conflicts_only_within_same_session() -> Res
             skill_names: Vec::new(),
         })
         .await?;
+    wait_for_event_kind(
+        &service,
+        &first_session.session_id,
+        "AssistantTurnCompleted",
+    )
+    .await?;
     let event_count = service
         .session()
         .list_runtime_events_after(first_session.session_id.clone(), 0)

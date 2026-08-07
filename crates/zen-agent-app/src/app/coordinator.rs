@@ -82,6 +82,7 @@ impl RuntimeCoordinator {
             .await
     }
 
+    #[allow(dead_code)] // retained for non-RA callers; production uses ModeAware on RuntimeArchitecture
     pub(crate) async fn submit_prompt_with_input(
         &self,
         executor: &dyn PromptSubmitExecutor,
