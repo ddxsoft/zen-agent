@@ -1,0 +1,65 @@
+//! M2 dispatch boundary smoke.
+
+use std::path::PathBuf;
+
+fn read(path: &str) -> String {
+    let full = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path);
+    std::fs::read_to_string(&full).unwrap_or_else(|err| panic!("read {}: {err}", full.display()))
+}
+
+#[test]
+fn dispatch_module_exists_and_main_has_no_full_command_match() {
+    let main = read("src/main.rs");
+    assert!(
+        !main.contains("async fn run_cli_command"),
+        "run_cli_command must leave main.rs"
+    );
+    assert!(
+        !main.contains("async fn run_cli("),
+        "run_cli must leave main.rs"
+    );
+    assert!(main.contains("fn main()"));
+    assert!(main.contains("Command::Completions"));
+}
+
+#[test]
+fn dispatch_sources_do_not_call_format_helpers_directly() {
+    let dispatch_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/dispatch");
+    assert!(
+        dispatch_dir.is_dir(),
+        "dispatch directory must exist"
+    );
+    let mut offenders = Vec::new();
+    for entry in std::fs::read_dir(&dispatch_dir).expect("dispatch dir") {
+        let entry = entry.expect("entry");
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read");
+        for needle in [
+            "format_diagnostics(",
+            "format_readiness(",
+            "format_runtime_event_line(",
+            "format_operator_error(",
+        ] {
+            if text.contains(needle) {
+                offenders.push(format!("{} contains {}", path.display(), needle));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "dispatch must not own formatting:\n{}",
+        offenders.join("\n")
+    );
+}
+
+#[test]
+fn main_no_longer_defines_subcommand_derive_on_command_tree() {
+    let main = read("src/main.rs");
+    assert!(
+        !main.contains("#[derive(Debug, Subcommand)]"),
+        "Subcommand derives must leave main.rs after args+dispatch extraction"
+    );
+}
