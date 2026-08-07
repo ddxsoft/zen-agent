@@ -19,6 +19,7 @@
 | 当前 v0.16.0 Knowledge 操作 | [Knowledge operator guide](2026-07-27-zen-agent-v0.16.0-knowledge-operator-guide.md) | 配置、list/inspect/check/search、readiness 与 Doctor |
 | 当前 v0.16.0 发布边界 | [release closure](../architecture/v0.16/v0.16.0/2026-07-27-zen-agent-v0.16.0-release-closure.md) | conditional 收口、门禁缺口与非声明 |
 | 当前 v0.15 ACP 操作 | [v0.15 ACP operator guide](2026-07-20-zen-agent-v0.15-acp-operator-guide.md) | Zed 本地 custom agent、权限/取消、诊断与回滚 |
+| v0.17.1 ACP early-ack | [early-ack operator note](2026-08-07-zen-agent-v0.17.1-acp-early-ack-operator-note.md) | `prebuffer_overflow` 诊断、修复边界与证据入口 |
 | 本地集成入口 | [integrations/acp](../../integrations/acp/README.md) | 可复制的 Zed 示例与 PATH/endpoint 说明 |
 | Registry 边界 | [ACP registry readiness](2026-07-20-zen-agent-v0.15-acp-registry-readiness.md) | 公开 Registry 缺口清单（非提交物） |
 | 当前里程碑 | [v0.15.3 development milestones](../architecture/v0.15/v0.15.3/2026-07-20-zen-agent-v0.15.3-development-milestones.md) | v0.15.3 M1–M5 范围与门禁 |
@@ -30,6 +31,7 @@
 
 | 版本 | 主题 | 文档 |
 | --- | --- | --- |
+| v0.17.1 | ACP SubmitPrompt early-ack（prebuffer overflow 修复） | [operator note](2026-08-07-zen-agent-v0.17.1-acp-early-ack-operator-note.md) / [known limitations](2026-08-07-zen-agent-v0.17.1-known-limitations.md) / [rollback](2026-08-07-zen-agent-v0.17.1-rollback-boundary.md) |
 | v0.17.0 | 受治理的按需 Skill 发现与 session attachment | [operator guide](2026-07-31-zen-agent-v0.17.0-governed-skills-operator-guide.md) / [known limitations](2026-07-31-zen-agent-v0.17.0-known-limitations.md) / [rollback](2026-07-31-zen-agent-v0.17.0-rollback-boundary.md) / [release closure](../architecture/v0.17/v0.17.0/2026-07-31-zen-agent-v0.17.0-release-closure.md) |
 | v0.16.0 | 可插拔只读 Knowledge backend、检查证据与 operator surface | [operator guide](2026-07-27-zen-agent-v0.16.0-knowledge-operator-guide.md) / [known limitations](2026-07-27-zen-agent-v0.16.0-known-limitations.md) / [rollback](2026-07-27-zen-agent-v0.16.0-rollback-boundary.md) / [release closure](../architecture/v0.16/v0.16.0/2026-07-27-zen-agent-v0.16.0-release-closure.md) |
 | v0.15.6 | 有界模型调用恢复、显式终态与跨表面一致投影 | [design](../superpowers/specs/2026-07-22-v0.15.6-model-call-reliability-boundary-design.md) / [qualification evidence](../plans/v0.15.6/2026-07-22-zen-agent-v0.15.6-model-call-reliability-evidence.md) |
