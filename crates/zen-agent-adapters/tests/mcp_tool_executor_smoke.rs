@@ -1,13 +1,17 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
+use async_trait::async_trait;
 use zen_agent_adapters::{
     build_mcp_mutation_preview, FakeMcpToolOutput, McpStdioClient, McpToolExecutor,
 };
 use zen_agent_domain::{SandboxProfile, ToolBackend};
 use zen_agent_ports::{
-    McpClientPort, McpInitializeRequest, McpToolDescriptor, ToolExecutionContext,
-    ToolExecutionRequest, ToolExecutorPort,
+    ExecutionCancellationSafety, McpClientPort, McpConnectionStatus, McpInitializeRequest,
+    McpInvokeToolRequest, McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest,
+    McpReadResourceRequest, McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
+    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
 };
 
 #[tokio::test]
@@ -257,4 +261,87 @@ fn mutation_input_with_preview(mut input: serde_json::Value) -> Result<String> {
     let preview = build_mcp_mutation_preview(&input.to_string())?;
     input["mcp_preview"] = serde_json::json!({ "input_digest": preview.input_digest });
     Ok(input.to_string())
+}
+
+#[derive(Debug)]
+struct HangingMcpClient;
+
+#[async_trait]
+impl McpClientPort for HangingMcpClient {
+    async fn initialize(&self, _: McpInitializeRequest) -> Result<McpConnectionStatus> {
+        Err(anyhow::anyhow!("unused"))
+    }
+
+    async fn list_tools(&self, _: McpListToolsRequest) -> Result<Vec<McpToolDescriptor>> {
+        Err(anyhow::anyhow!("unused"))
+    }
+
+    async fn list_resources(
+        &self,
+        _: McpListResourcesRequest,
+    ) -> Result<Vec<McpResourceDescriptor>> {
+        Err(anyhow::anyhow!("unused"))
+    }
+
+    async fn read_resource(&self, _: McpReadResourceRequest) -> Result<McpReadResourceResult> {
+        Err(anyhow::anyhow!("unused"))
+    }
+
+    async fn invoke_tool(&self, _: McpInvokeToolRequest) -> Result<McpInvokeToolResult> {
+        std::future::pending().await
+    }
+
+    async fn connection_status(&self, _: &str) -> Result<McpConnectionStatus> {
+        Err(anyhow::anyhow!("unused"))
+    }
+
+    async fn close(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn mcp_tool_executor_times_out_using_per_server_map() -> Result<()> {
+    tokio::time::pause();
+    let executor = McpToolExecutor::new_with_transport_result_bound_and_timeout_maps(
+        Arc::new(HangingMcpClient),
+        Default::default(),
+        Default::default(),
+        [("docs".to_owned(), 1_u64)].into(),
+    );
+    let request = ToolExecutionRequest {
+        tool_name: "mcp.docs.search_docs".to_owned(),
+        input_json: "{}".to_owned(),
+        context: ToolExecutionContext::test_default(),
+        backend: Some(ToolBackend::McpStdio),
+    };
+    let execution = tokio::spawn(async move { executor.execute_tool(request).await });
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let error = execution.await?.expect_err("must time out");
+    assert_eq!(error.to_string(), "mcp.tool.execution_timeout");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_tool_executor_cancellation_safety_uses_per_server_timeout() -> Result<()> {
+    let executor = McpToolExecutor::new_with_transport_result_bound_and_timeout_maps(
+        Arc::new(HangingMcpClient),
+        Default::default(),
+        Default::default(),
+        [("docs".to_owned(), 45_u64)].into(),
+    );
+    let request = ToolExecutionRequest {
+        tool_name: "mcp.docs.search_docs".to_owned(),
+        input_json: "{}".to_owned(),
+        context: ToolExecutionContext::test_default(),
+        backend: Some(ToolBackend::McpStdio),
+    };
+    assert_eq!(
+        executor.cancellation_safety(&request),
+        ExecutionCancellationSafety::BoundedOnly {
+            max_wait: Duration::from_secs(45)
+        }
+    );
+    Ok(())
 }

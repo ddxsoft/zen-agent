@@ -56,13 +56,28 @@ impl NativeAndLegacyToolExecutor {
         transports_by_server_id: BTreeMap<String, String>,
         max_result_bytes_by_server_id: BTreeMap<String, usize>,
     ) -> Self {
+        Self::for_p4_m3_with_mcp_client_and_transport_result_bound_and_timeout_maps(
+            mcp_client,
+            transports_by_server_id,
+            max_result_bytes_by_server_id,
+            BTreeMap::new(),
+        )
+    }
+
+    pub fn for_p4_m3_with_mcp_client_and_transport_result_bound_and_timeout_maps(
+        mcp_client: Arc<dyn McpClientPort>,
+        transports_by_server_id: BTreeMap<String, String>,
+        max_result_bytes_by_server_id: BTreeMap<String, usize>,
+        tool_execution_timeout_secs_by_server_id: BTreeMap<String, u64>,
+    ) -> Self {
         Self {
             native: NativeToolExecutor::for_p4_m3(),
             legacy: LegacyToolCompatibilityExecutor::for_p4_m3(),
-            mcp: Some(McpToolExecutor::new_with_transport_and_result_bound_maps(
+            mcp: Some(McpToolExecutor::new_with_transport_result_bound_and_timeout_maps(
                 mcp_client,
                 transports_by_server_id,
                 max_result_bytes_by_server_id,
+                tool_execution_timeout_secs_by_server_id,
             )),
             local_plugin: None,
             local_skill: None,

@@ -12,7 +12,7 @@ use zen_agent_ports::{
 use super::coder_paths::resolve_authorized_path;
 
 const DEFAULT_MCP_TOOL_MAX_RESULT_BYTES: usize = 64 * 1024;
-const MCP_TOOL_EXECUTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const DEFAULT_MCP_TOOL_EXECUTION_TIMEOUT_SECS: u64 = 30;
 const MCP_PREVIEW_FIELD: &str = "mcp_preview";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +27,7 @@ pub struct McpToolExecutor {
     mcp_client: Arc<dyn McpClientPort>,
     transports_by_server_id: Arc<BTreeMap<String, String>>,
     max_result_bytes_by_server_id: Arc<BTreeMap<String, usize>>,
+    tool_execution_timeout_secs_by_server_id: Arc<BTreeMap<String, u64>>,
 }
 
 impl McpToolExecutor {
@@ -35,6 +36,7 @@ impl McpToolExecutor {
             mcp_client,
             transports_by_server_id: Arc::new(BTreeMap::new()),
             max_result_bytes_by_server_id: Arc::new(BTreeMap::new()),
+            tool_execution_timeout_secs_by_server_id: Arc::new(BTreeMap::new()),
         }
     }
 
@@ -46,6 +48,7 @@ impl McpToolExecutor {
             mcp_client,
             transports_by_server_id: Arc::new(transports_by_server_id),
             max_result_bytes_by_server_id: Arc::new(BTreeMap::new()),
+            tool_execution_timeout_secs_by_server_id: Arc::new(BTreeMap::new()),
         }
     }
 
@@ -54,11 +57,38 @@ impl McpToolExecutor {
         transports_by_server_id: BTreeMap<String, String>,
         max_result_bytes_by_server_id: BTreeMap<String, usize>,
     ) -> Self {
+        Self::new_with_transport_result_bound_and_timeout_maps(
+            mcp_client,
+            transports_by_server_id,
+            max_result_bytes_by_server_id,
+            BTreeMap::new(),
+        )
+    }
+
+    pub fn new_with_transport_result_bound_and_timeout_maps(
+        mcp_client: Arc<dyn McpClientPort>,
+        transports_by_server_id: BTreeMap<String, String>,
+        max_result_bytes_by_server_id: BTreeMap<String, usize>,
+        tool_execution_timeout_secs_by_server_id: BTreeMap<String, u64>,
+    ) -> Self {
         Self {
             mcp_client,
             transports_by_server_id: Arc::new(transports_by_server_id),
             max_result_bytes_by_server_id: Arc::new(max_result_bytes_by_server_id),
+            tool_execution_timeout_secs_by_server_id: Arc::new(
+                tool_execution_timeout_secs_by_server_id,
+            ),
         }
+    }
+
+    fn tool_execution_timeout_for(&self, server_id: &str) -> std::time::Duration {
+        let secs = self
+            .tool_execution_timeout_secs_by_server_id
+            .get(server_id)
+            .copied()
+            .unwrap_or(DEFAULT_MCP_TOOL_EXECUTION_TIMEOUT_SECS)
+            .max(1);
+        std::time::Duration::from_secs(secs)
     }
 }
 
@@ -271,10 +301,13 @@ fn is_secret_like_key(key: &str) -> bool {
 
 #[async_trait]
 impl ToolExecutorPort for McpToolExecutor {
-    fn cancellation_safety(&self, _: &ToolExecutionRequest) -> ExecutionCancellationSafety {
-        ExecutionCancellationSafety::BoundedOnly {
-            max_wait: MCP_TOOL_EXECUTION_TIMEOUT,
-        }
+    fn cancellation_safety(&self, request: &ToolExecutionRequest) -> ExecutionCancellationSafety {
+        let max_wait = parse_normalized_mcp_tool_name(&request.tool_name)
+            .map(|(server_id, _)| self.tool_execution_timeout_for(&server_id))
+            .unwrap_or_else(|_| {
+                std::time::Duration::from_secs(DEFAULT_MCP_TOOL_EXECUTION_TIMEOUT_SECS)
+            });
+        ExecutionCancellationSafety::BoundedOnly { max_wait }
     }
 
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
@@ -313,8 +346,9 @@ impl ToolExecutorPort for McpToolExecutor {
             .get(&server_id)
             .copied()
             .unwrap_or(DEFAULT_MCP_TOOL_MAX_RESULT_BYTES);
+        let execution_timeout = self.tool_execution_timeout_for(&server_id);
         let result = tokio::time::timeout(
-            MCP_TOOL_EXECUTION_TIMEOUT,
+            execution_timeout,
             self.mcp_client.invoke_tool(McpInvokeToolRequest {
                 server_id: server_id.clone(),
                 raw_tool_name: raw_tool_name.clone(),
