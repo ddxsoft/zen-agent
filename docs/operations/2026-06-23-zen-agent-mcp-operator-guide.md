@@ -20,6 +20,13 @@ Use the operator-provided next action, or upsert trust explicitly:
 zen external-source-trust upsert --source-kind mcp --source-id mcp.<server-id> --transport stdio --allow-local-process --credential-scope mcp --permission read
 ```
 
+## Timeouts
+
+- Outer tool invoke / cancel wait: optional `tool_execution_timeout_secs` (default **30**, max **300**).
+- Protocol JSON-RPC read: `timeout_secs` / `request_timeout_secs` (default **8** / same as `timeout_secs`, max **120**).
+- Effective single-call wait is `min(protocol, tool_execution)`.
+- For slow tools (for example `tavily_research`), raise both; then restart `zen-agent-service` so the executor map reloads, and run `zen mcp check <server-id>`.
+
 ## Check, inspect, and invoke
 
 1. Run `zen mcp check <server-id>`.
