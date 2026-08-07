@@ -1,0 +1,2 @@
+category: unknown
+error: zen-agent-service not reachable at http://127.0.0.1:<PORT>; is it running?

@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "UNREACHABLE",
+    "message": "zen-agent-service not reachable at http://127.0.0.1:<PORT>; is it running?"
+  },
+  "ok": false
+}

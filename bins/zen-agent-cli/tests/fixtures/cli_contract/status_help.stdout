@@ -1,0 +1,5 @@
+Usage: zen.exe status [OPTIONS]
+
+Options:
+      --json  
+  -h, --help  Print help

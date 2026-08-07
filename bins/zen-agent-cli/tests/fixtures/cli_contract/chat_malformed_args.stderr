@@ -1,0 +1,4 @@
+error: invalid value 'not-a-mode' for '--event-mode <EVENT_MODE>'
+  [possible values: stream, poll]
+
+For more information, try '--help'.

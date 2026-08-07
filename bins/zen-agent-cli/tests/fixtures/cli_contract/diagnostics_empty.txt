@@ -1,0 +1,20 @@
+context: 
+context_effective_units before=unknown after=unknown apply=unknown degraded=none
+latest_experience: 
+profile context: 
+active skill versions: 
+skill context: 
+learning intents: 
+memory recall: 
+memory recall summary: 
+memory recall citations: 
+memory recall diagnostics: path= candidates=0 scored=0 post_min_score=0 selected=0 zero_match= degraded_reason=
+memory recall breakdown: 
+memory write: 
+recovery: 
+compression: 
+active_provider: 
+active_model: 
+active_capabilities: 
+provider_error: 
+streaming_evidence: thinking_count=0 thinking= usage= cost=

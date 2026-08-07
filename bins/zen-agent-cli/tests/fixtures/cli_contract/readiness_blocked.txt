@@ -1,0 +1,6 @@
+readiness: blocked
+summary: ready=0 warning=0 blocked=1
+side_effects: none
+blocked path.safety readiness.path.sensitive_path: path preview targets a sensitive path
+next_actions:
+- Choose a non-sensitive workspace path before execution.
