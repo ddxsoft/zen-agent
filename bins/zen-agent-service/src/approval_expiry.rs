@@ -101,18 +101,41 @@ mod tests {
             .build_app()
             .await?;
         let session = app.session().start_session().await?;
-        let waiting = app
+        let turn_id = Uuid::new_v4().to_string();
+        let ack = app
             .session()
             .submit_prompt_with_input(SubmitPromptInput {
-                session_id: session.session_id,
-                turn_id: Some(Uuid::new_v4().to_string()),
+                session_id: session.session_id.clone(),
+                turn_id: Some(turn_id),
                 prompt_text: "approval:supervised".to_owned(),
                 skill_names: Vec::new(),
             })
             .await?;
-        let approval_id = ApprovalRequestId(Uuid::parse_str(
-            waiting.approval_request_id.as_deref().expect("approval"),
-        )?);
+        assert_eq!(ack.task_lifecycle_state, "PLANNED");
+        assert!(ack.approval_request_id.is_none());
+
+        let approval_id = {
+            let mut found = None;
+            for _ in 0..50 {
+                let events = app
+                    .session()
+                    .list_runtime_events_after(session.session_id.clone(), 0)
+                    .await?;
+                if let Some(event) = events
+                    .iter()
+                    .find(|event| event.event_kind == "ApprovalRequired")
+                {
+                    let payload: zen_agent_domain::ApprovalRequiredPayload =
+                        serde_json::from_str(&event.payload_json)?;
+                    found = Some(ApprovalRequestId(Uuid::parse_str(
+                        &payload.approval_request_id,
+                    )?));
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            found.expect("ApprovalRequired after early-ack")
+        };
         let supervisor = ApprovalExpirySupervisor::start(app.clone()).await?;
 
         let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;

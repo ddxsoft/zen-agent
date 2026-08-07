@@ -211,12 +211,12 @@ prompt_retrieval = "disabled"
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn grpc_cancel_turn_resolves_waiting_approval_and_maps_typed_outcomes() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{sleep, Duration};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
-    let mut client = SessionControlClient::connect(endpoint).await?;
+    let mut client = SessionControlClient::connect(endpoint.clone()).await?;
     let started = client
         .start_session(StartSessionRequest {
             working_directory: String::new(),
@@ -233,7 +233,34 @@ async fn grpc_cancel_turn_resolves_waiting_approval_and_maps_typed_outcomes() ->
         })
         .await?
         .into_inner();
-    assert_eq!(submitted.task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(submitted.task_lifecycle_state, "PLANNED");
+    assert!(submitted.approval_request_id.is_empty());
+
+    // Wait for approval park via diagnostics poll before cancelling.
+    {
+        let mut saw_required = false;
+        for _ in 0..50 {
+            let diagnostics = DiagnosticsControlClient::connect(endpoint.clone())
+                .await?
+                .get_session_diagnostics(GetSessionDiagnosticsRequest {
+                    session_id: started.session_id.clone(),
+                    after_sequence_no: 0,
+                    limit: 100,
+                })
+                .await?
+                .into_inner();
+            if diagnostics
+                .runtime_events
+                .iter()
+                .any(|event| event.event_type == "ApprovalRequired")
+            {
+                saw_required = true;
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        assert!(saw_required, "expected ApprovalRequired before cancel");
+    }
 
     let request_id = Uuid::new_v4().to_string();
     let cancel_request = CancelTurnRequest {
@@ -250,28 +277,30 @@ async fn grpc_cancel_turn_resolves_waiting_approval_and_maps_typed_outcomes() ->
     assert_eq!(accepted.terminal_state, "CANCELLED");
     assert!(accepted.last_event_sequence > 0);
 
-    let mut events = client
-        .watch_session_events(WatchSessionEventsRequest {
-            session_id: started.session_id.clone(),
-            after_sequence_no: 0,
-            replay_limit: 100,
-        })
-        .await?
-        .into_inner();
     let mut saw_cancelled = false;
-    for _ in 0..20 {
-        let event = timeout(Duration::from_secs(2), events.message())
-            .await??
-            .expect("runtime event");
-        if event.event_type == "TurnCancelled" {
+    for _ in 0..50 {
+        let diagnostics = DiagnosticsControlClient::connect(endpoint.clone())
+            .await?
+            .get_session_diagnostics(GetSessionDiagnosticsRequest {
+                session_id: started.session_id.clone(),
+                after_sequence_no: 0,
+                limit: 100,
+            })
+            .await?
+            .into_inner();
+        if let Some(event) = diagnostics
+            .runtime_events
+            .iter()
+            .find(|event| event.event_type == "TurnCancelled")
+        {
             assert!(event.payload_json.contains(&turn_id));
             assert!(event.payload_json.contains(&request_id));
             saw_cancelled = true;
             break;
         }
+        sleep(Duration::from_millis(50)).await;
     }
     assert!(saw_cancelled);
-    drop(events);
 
     let duplicate = client.cancel_turn(cancel_request).await?.into_inner();
     assert_eq!(duplicate.outcome, ProtoCancelTurnOutcome::Accepted as i32);
@@ -4702,8 +4731,85 @@ async fn grpc_submit_prompt_returns_completed_task_snapshot() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grpc_submit_prompt_explicit_turn_id_acks_before_completion() -> Result<()> {
+    use tokio::time::{sleep, timeout, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = SessionControlClient::connect(endpoint.clone()).await?;
+
+    let started = client
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
+        .await?
+        .into_inner();
+    let turn_id = Uuid::new_v4().to_string();
+    let reply = timeout(
+        Duration::from_secs(3),
+        client.submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "hello early grpc".to_owned(),
+            skill_names: vec![],
+            turn_id: turn_id.clone(),
+        }),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("SubmitPrompt unary did not early-ack within 3s"))??
+    .into_inner();
+    assert_eq!(reply.turn_id, turn_id);
+    assert_eq!(reply.task_lifecycle_state, "PLANNED");
+    assert!(reply.assistant_text.is_empty());
+
+    // Poll session snapshot instead of watch stream so the assertion does not depend on
+    // stream scheduling against the AckOnAccept continuation task.
+    let mut saw_completed = false;
+    for _ in 0..50 {
+        let fetched = client
+            .get_session(GetSessionRequest {
+                session_id: started.session_id.clone(),
+            })
+            .await?
+            .into_inner();
+        if fetched.latest_task_lifecycle_state == "COMPLETED"
+            && fetched.last_event_type == "TaskStateChanged"
+        {
+            saw_completed = true;
+            break;
+        }
+        let diagnostics = DiagnosticsControlClient::connect(endpoint.clone())
+            .await?
+            .get_session_diagnostics(GetSessionDiagnosticsRequest {
+                session_id: started.session_id.clone(),
+                after_sequence_no: 0,
+                limit: 100,
+            })
+            .await?
+            .into_inner();
+        if diagnostics
+            .runtime_events
+            .iter()
+            .any(|event| event.event_type == "AssistantTurnCompleted")
+        {
+            saw_completed = true;
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        saw_completed,
+        "expected AssistantTurnCompleted after early-ack continuation"
+    );
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn grpc_submit_prompt_turn_correlation_validates_echoes_and_conflicts() -> Result<()> {
+    use tokio::time::{sleep, Duration};
+
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
     let started = client
@@ -4738,6 +4844,45 @@ async fn grpc_submit_prompt_turn_correlation_validates_echoes_and_conflicts() ->
         .await?
         .into_inner();
     assert_eq!(explicit.turn_id, requested);
+    assert_eq!(explicit.task_lifecycle_state, "PLANNED");
+    {
+        let mut saw_completed = false;
+        let mut stable_count = None;
+        for _ in 0..50 {
+            let fetched = client
+                .get_session(GetSessionRequest {
+                    session_id: started.session_id.clone(),
+                })
+                .await?
+                .into_inner();
+            let diagnostics = DiagnosticsControlClient::connect(endpoint.clone())
+                .await?
+                .get_session_diagnostics(GetSessionDiagnosticsRequest {
+                    session_id: started.session_id.clone(),
+                    after_sequence_no: 0,
+                    limit: 100,
+                })
+                .await?
+                .into_inner();
+            let completed = diagnostics
+                .runtime_events
+                .iter()
+                .any(|event| event.event_type == "AssistantTurnCompleted")
+                && fetched.latest_task_lifecycle_state == "COMPLETED";
+            if completed {
+                if stable_count == Some(fetched.runtime_event_count) {
+                    saw_completed = true;
+                    break;
+                }
+                stable_count = Some(fetched.runtime_event_count);
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            saw_completed,
+            "expected stable AssistantTurnCompleted before duplicate"
+        );
+    }
     let before_rejections = client
         .get_session(GetSessionRequest {
             session_id: started.session_id.clone(),
@@ -4804,32 +4949,45 @@ async fn grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts()
 
     let (endpoint, shutdown_tx, server_task) =
         spawn_service_with_resolved_config(config.clone()).await?;
-    let mut sessions = SessionControlClient::connect(endpoint).await?;
+    let mut sessions = SessionControlClient::connect(endpoint.clone()).await?;
     let started = sessions
         .start_session(StartSessionRequest {
             working_directory: String::new(),
         })
         .await?
         .into_inner();
-    let waiting = sessions
+    // Explicit UUID → AckOnAccept / ACP_V0150_FAIL_CLOSED (required for expiry sweep).
+    // Unary early-acks PLANNED; approval id comes from session snapshot after park.
+    // Second approval uses another session because the parked turn stays busy.
+    let waiting_ack = sessions
         .submit_prompt(SubmitPromptRequest {
-            session_id: started.session_id,
+            session_id: started.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: Vec::new(),
             turn_id: Uuid::new_v4().to_string(),
         })
         .await?
         .into_inner();
-    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
-    let crash_window = sessions
+    assert_eq!(waiting_ack.task_lifecycle_state, "PLANNED");
+    let waiting = wait_for_session_waiting_approval(&mut sessions, &started.session_id).await?;
+    let crash_session = sessions
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
+        .await?
+        .into_inner();
+    let crash_ack = sessions
         .submit_prompt(SubmitPromptRequest {
-            session_id: waiting.session_id.clone(),
+            session_id: crash_session.session_id.clone(),
             prompt_text: "approval:restart recovery".to_owned(),
             skill_names: Vec::new(),
             turn_id: Uuid::new_v4().to_string(),
         })
         .await?
         .into_inner();
+    assert_eq!(crash_ack.task_lifecycle_state, "PLANNED");
+    let crash_window =
+        wait_for_session_waiting_approval(&mut sessions, &crash_session.session_id).await?;
     let _ = shutdown_tx.send(());
     server_task.await??;
 
@@ -8611,6 +8769,40 @@ async fn wait_for_health(endpoint: String) -> Result<()> {
     }
     Err(anyhow::anyhow!(
         "grpc test server did not become healthy in time"
+    ))
+}
+
+struct WaitingApprovalSnapshot {
+    task_id: String,
+    approval_request_id: String,
+}
+
+async fn wait_for_session_waiting_approval(
+    sessions: &mut SessionControlClient<tonic::transport::Channel>,
+    session_id: &str,
+) -> Result<WaitingApprovalSnapshot> {
+    use tokio::time::{sleep, Duration};
+
+    for _ in 0..50 {
+        let fetched = sessions
+            .get_session(GetSessionRequest {
+                session_id: session_id.to_owned(),
+            })
+            .await?
+            .into_inner();
+        if fetched.latest_task_lifecycle_state == "WAITING_APPROVAL"
+            && !fetched.latest_approval_request_id.is_empty()
+            && !fetched.latest_task_id.is_empty()
+        {
+            return Ok(WaitingApprovalSnapshot {
+                task_id: fetched.latest_task_id,
+                approval_request_id: fetched.latest_approval_request_id,
+            });
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    Err(anyhow::anyhow!(
+        "session {session_id} did not reach WAITING_APPROVAL"
     ))
 }
 
