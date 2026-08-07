@@ -26,6 +26,7 @@ pub struct McpServerConfig {
     pub timeout_secs: u64,
     pub connect_timeout_secs: u64,
     pub request_timeout_secs: u64,
+    pub tool_execution_timeout_secs: u64,
     pub max_response_bytes: u64,
     pub allow_localhost: bool,
     pub startup_policy: String,
@@ -93,6 +94,7 @@ struct RawMcpServerConfig {
     timeout_secs: Option<u64>,
     connect_timeout_secs: Option<u64>,
     request_timeout_secs: Option<u64>,
+    tool_execution_timeout_secs: Option<u64>,
     max_response_bytes: Option<u64>,
     allow_localhost: Option<bool>,
     startup_policy: Option<String>,
@@ -189,8 +191,8 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         ));
     }
     let timeout_secs = raw.timeout_secs.unwrap_or(8);
-    if timeout_secs == 0 || timeout_secs > 60 {
-        return Err(anyhow!("mcp timeout_secs must be between 1 and 60"));
+    if timeout_secs == 0 || timeout_secs > 120 {
+        return Err(anyhow!("mcp timeout_secs must be between 1 and 120"));
     }
     let connect_timeout_secs = raw.connect_timeout_secs.unwrap_or(timeout_secs.min(8));
     if connect_timeout_secs == 0 || connect_timeout_secs > timeout_secs {
@@ -199,8 +201,14 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         ));
     }
     let request_timeout_secs = raw.request_timeout_secs.unwrap_or(timeout_secs);
-    if request_timeout_secs == 0 || request_timeout_secs > 60 {
-        return Err(anyhow!("mcp request_timeout_secs must be between 1 and 60"));
+    if request_timeout_secs == 0 || request_timeout_secs > 120 {
+        return Err(anyhow!("mcp request_timeout_secs must be between 1 and 120"));
+    }
+    let tool_execution_timeout_secs = raw.tool_execution_timeout_secs.unwrap_or(30);
+    if tool_execution_timeout_secs == 0 || tool_execution_timeout_secs > 300 {
+        return Err(anyhow!(
+            "mcp tool_execution_timeout_secs must be between 1 and 300"
+        ));
     }
     let max_response_bytes = raw.max_response_bytes.unwrap_or(1_048_576);
     if max_response_bytes == 0 || max_response_bytes > 10_485_760 {
@@ -296,6 +304,7 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         timeout_secs,
         connect_timeout_secs,
         request_timeout_secs,
+        tool_execution_timeout_secs,
         max_response_bytes,
         allow_localhost: raw.allow_localhost.unwrap_or(false),
         startup_policy: raw.startup_policy.unwrap_or_else(|| "manual".to_owned()),

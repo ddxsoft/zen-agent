@@ -667,3 +667,198 @@ allowed_tool_names = []
     );
     Ok(())
 }
+
+#[test]
+fn mcp_config_defaults_tool_execution_timeout_to_30() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("docs.toml"),
+        r#"
+server_id = "docs"
+enabled = true
+transport = "stdio"
+command = "node"
+args = ["server.js"]
+timeout_secs = 8
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+    assert_eq!(report.configs.len(), 1);
+    assert!(report.errors.is_empty());
+    assert_eq!(report.configs[0].tool_execution_timeout_secs, 30);
+    Ok(())
+}
+
+#[test]
+fn mcp_config_accepts_tool_execution_timeout_300() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("docs.toml"),
+        r#"
+server_id = "docs"
+enabled = true
+transport = "stdio"
+command = "node"
+args = ["server.js"]
+timeout_secs = 8
+tool_execution_timeout_secs = 300
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+    assert_eq!(report.configs.len(), 1);
+    assert!(report.errors.is_empty());
+    assert_eq!(report.configs[0].tool_execution_timeout_secs, 300);
+    Ok(())
+}
+
+#[test]
+fn mcp_config_rejects_tool_execution_timeout_zero_and_301() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    for value in [0_u64, 301_u64] {
+        fs::write(
+            mcp_dir.join("docs.toml"),
+            format!(
+                r#"
+server_id = "docs"
+enabled = true
+transport = "stdio"
+command = "node"
+args = ["server.js"]
+timeout_secs = 8
+tool_execution_timeout_secs = {value}
+startup_policy = "manual"
+read_only = true
+"#
+            ),
+        )?;
+        let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+        assert!(report.configs.is_empty(), "value={value}");
+        assert_eq!(report.errors.len(), 1, "value={value}");
+        assert!(
+            report.errors[0]
+                .message
+                .contains("tool_execution_timeout_secs"),
+            "value={value} message={}",
+            report.errors[0].message
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn mcp_config_accepts_timeout_secs_120_and_rejects_121() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("ok.toml"),
+        r#"
+server_id = "ok"
+enabled = true
+transport = "stdio"
+command = "node"
+args = ["server.js"]
+timeout_secs = 120
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+    let ok = load_mcp_server_configs_from_dir(&mcp_dir)?;
+    assert_eq!(ok.configs.len(), 1);
+    assert!(ok.errors.is_empty());
+    assert_eq!(ok.configs[0].timeout_secs, 120);
+
+    fs::write(
+        mcp_dir.join("bad.toml"),
+        r#"
+server_id = "bad"
+enabled = true
+transport = "stdio"
+command = "node"
+args = ["server.js"]
+timeout_secs = 121
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+    let bad = load_mcp_server_configs_from_dir(&mcp_dir)?;
+    assert!(
+        bad.errors
+            .iter()
+            .any(|error| error.message.contains("between 1 and 120"))
+    );
+    Ok(())
+}
+
+#[test]
+fn mcp_config_accepts_request_timeout_secs_120_and_rejects_121() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("ok.toml"),
+        r#"
+server_id = "ok"
+enabled = true
+transport = "http"
+endpoint_url = "https://example.com/mcp"
+timeout_secs = 120
+connect_timeout_secs = 8
+request_timeout_secs = 120
+startup_policy = "manual"
+read_only = true
+[[credentials]]
+credential_ref = "credential.mcp.ok"
+env_key = "OK_TOKEN"
+[[header_bindings]]
+name = "Authorization"
+credential_ref = "credential.mcp.ok"
+value_format = "bearer"
+"#,
+    )?;
+    let ok = load_mcp_server_configs_from_dir(&mcp_dir)?;
+    assert_eq!(ok.configs.len(), 1);
+    assert!(ok.errors.is_empty());
+    assert_eq!(ok.configs[0].request_timeout_secs, 120);
+
+    fs::write(
+        mcp_dir.join("bad.toml"),
+        r#"
+server_id = "bad"
+enabled = true
+transport = "http"
+endpoint_url = "https://example.com/mcp"
+timeout_secs = 120
+connect_timeout_secs = 8
+request_timeout_secs = 121
+startup_policy = "manual"
+read_only = true
+[[credentials]]
+credential_ref = "credential.mcp.bad"
+env_key = "BAD_TOKEN"
+[[header_bindings]]
+name = "Authorization"
+credential_ref = "credential.mcp.bad"
+value_format = "bearer"
+"#,
+    )?;
+    let bad = load_mcp_server_configs_from_dir(&mcp_dir)?;
+    assert!(
+        bad.errors
+            .iter()
+            .any(|error| error.message.contains("between 1 and 120"))
+    );
+    Ok(())
+}
