@@ -40,7 +40,7 @@ pub(crate) struct AdmittedForegroundPrompt {
     pub prepared: PreparedPromptSubmit,
 }
 
-enum AdmitSubmitOutcome {
+pub(crate) enum AdmitSubmitOutcome {
     Foreground(AdmittedForegroundPrompt),
     Background(crate::session::api::SubmitPromptResult),
 }
@@ -150,7 +150,7 @@ impl PromptExecutionEngine {
         self.execute_prepared_task_submit(executor, prepared).await
     }
 
-    async fn admit_submit_through_skills(
+    pub(crate) async fn admit_submit_through_skills(
         &self,
         executor: &dyn PromptSubmitExecutor,
         input: crate::session::api::SubmitPromptInput,
