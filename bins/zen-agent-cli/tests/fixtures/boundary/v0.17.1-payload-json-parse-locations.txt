@@ -1,0 +1,9 @@
+src/chat_repl.rs :: json_field :: serde_json::from_str
+src/chat_repl.rs :: preserved_partial_text :: serde_json::from_str
+src/lib.rs :: is_terminal_prompt_event :: serde_json::from_str
+src/lib.rs :: model_recovery_progress :: serde_json::from_str
+src/lib.rs :: model_terminal_output :: serde_json::from_str
+src/lib.rs :: runtime_event_summary :: serde_json::from_str
+src/lib.rs :: runtime_event_summary :: serde_json::from_str
+src/lib.rs :: runtime_event_summary :: serde_json::from_str
+src/lib.rs :: task_event_json_summary :: serde_json::from_str

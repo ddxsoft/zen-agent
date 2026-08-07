@@ -1,0 +1,4 @@
+src/main.rs :: tui-launch-runtime :: Cli,View,main
+src/lib.rs :: public-renderers :: render_interactive_chat_to_string,render_session_diagnostics_to_string
+src/lib.rs :: public-modules :: pub mod dashboard,pub mod ui
+src/dashboard/mod.rs :: dashboard-string-renderers :: render_dashboard_to_string,render_dashboard_with_panels_to_string
