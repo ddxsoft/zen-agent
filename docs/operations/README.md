@@ -1,9 +1,9 @@
 # Zen Agent 操作指南
 
-> 当前产品版本：**v0.17.0**（Governed On-Demand Skills）
-> 最后更新：2026-08-01
+> 当前产品版本：**v0.17.1**（ACP SubmitPrompt Early Ack）
+> 最后更新：2026-08-07
 
-本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.17.0 新增受治理的按需 Skill 发现、结构化预览、显式确认、service-owned session attachment、被动 readiness、清理/指标与独立回滚控制。详细边界以各子版本 operator guide / known limitations 为准。
+本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.17.1 修复 ACP 路径 `SubmitPrompt` 过晚回执导致的 `acp.event.prebuffer_overflow`；v0.17.0 的受治理按需 Skill 能力仍然适用。详细边界以各子版本 operator guide / known limitations 为准。
 
 ---
 
