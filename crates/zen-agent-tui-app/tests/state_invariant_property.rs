@@ -1,9 +1,37 @@
 use zen_agent_tui_app::app::{
-    AppNotice, AppNoticeCode, AppState, DirtyRegions, FocusTarget, NotificationQueue, Overlay,
-    OverlayKind, PendingUserProjection, Route, StateInvariantError, SubmissionState,
-    NOTIFICATION_CAPACITY,
+    reduce, Action, AppNotice, AppNoticeCode, AppState, ComposerAction, DirtyRegions, FocusTarget,
+    NavigationAction, NotificationQueue, Overlay, OverlayKind, PendingUserProjection, Route,
+    SessionAction, StateInvariantError, SubmissionState, NOTIFICATION_CAPACITY,
 };
 use zen_agent_tui_app::effect::EffectId;
+
+#[derive(Debug, Clone, Copy)]
+enum Operation {
+    FocusNext,
+    FocusPrevious,
+    OpenHelp,
+    CloseOverlay,
+    ReplaceBuffer,
+    Submit,
+    SelectFirst,
+    SelectSecond,
+}
+
+fn apply(state: &mut AppState, operation: Operation) {
+    let action = match operation {
+        Operation::FocusNext => Action::Navigation(NavigationAction::FocusNext),
+        Operation::FocusPrevious => Action::Navigation(NavigationAction::FocusPrevious),
+        Operation::OpenHelp => Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Help)),
+        Operation::CloseOverlay => Action::Navigation(NavigationAction::CloseOverlay),
+        Operation::ReplaceBuffer => {
+            Action::Composer(ComposerAction::ReplaceBuffer("hello".to_owned()))
+        }
+        Operation::Submit => Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+        Operation::SelectFirst => Action::Session(SessionAction::Select("session-1".to_owned())),
+        Operation::SelectSecond => Action::Session(SessionAction::Select("session-2".to_owned())),
+    };
+    reduce(state, action);
+}
 
 #[test]
 fn default_state_is_chat_focused_on_composer_and_valid() {
@@ -116,4 +144,49 @@ fn pending_projection_and_submission_identity_must_match() {
         state.validate(),
         Err(StateInvariantError::PendingSubmissionMismatch)
     );
+}
+
+#[test]
+fn every_four_action_sequence_preserves_state_invariants() {
+    const OPS: [Operation; 8] = [
+        Operation::FocusNext,
+        Operation::FocusPrevious,
+        Operation::OpenHelp,
+        Operation::CloseOverlay,
+        Operation::ReplaceBuffer,
+        Operation::Submit,
+        Operation::SelectFirst,
+        Operation::SelectSecond,
+    ];
+
+    for first in OPS {
+        for second in OPS {
+            for third in OPS {
+                for fourth in OPS {
+                    let mut state = AppState::default();
+                    for operation in [first, second, third, fourth] {
+                        apply(&mut state, operation);
+                        assert!(
+                            state.validate().is_ok(),
+                            "invalid after sequence: {first:?}, {second:?}, {third:?}, {fourth:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn session_generation_is_monotonic_across_distinct_switches() {
+    let mut state = AppState::default();
+    let mut observed = Vec::new();
+    for session_id in ["session-1", "session-2", "session-1", "session-3"] {
+        reduce(
+            &mut state,
+            Action::Session(SessionAction::Select(session_id.to_owned())),
+        );
+        observed.push(state.session.generation);
+    }
+    assert_eq!(observed, vec![1, 2, 3, 4]);
 }
