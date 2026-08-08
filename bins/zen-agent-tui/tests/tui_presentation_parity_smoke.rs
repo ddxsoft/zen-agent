@@ -116,3 +116,25 @@ fn task_tui_adapter_preserves_board_and_detail_lines() {
     assert!(lines.contains(&"task_id: task-2".to_owned()));
     assert!(lines.contains(&"input: do work".to_owned()));
 }
+
+#[test]
+fn diagnostics_tui_shadow_omits_raw_provider_error_and_keeps_legacy_production() {
+    let mut snapshot = zen_agent_client::SessionDiagnosticsSnapshot::empty_for_test();
+    snapshot.session.session_id = "session-1".to_owned();
+    snapshot.latest_provider_error_category = Some("future.code".to_owned());
+    snapshot.latest_provider_error_message = Some("raw-provider-sentinel".to_owned());
+    let legacy = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 40);
+    let mut session = zen_agent_presentation::ProjectionSession::new("tui-diagnostics-shadow");
+    let document = zen_agent_presentation::project_session_diagnostics(
+        &snapshot,
+        zen_agent_presentation::ProviderErrorProvenance::RawForwarded,
+        &mut session,
+    );
+    let shadow = zen_agent_tui::presentation::diagnostics_shadow_lines(&document)
+        .unwrap()
+        .join("\n");
+    assert!(legacy.contains("raw-provider-sentinel"));
+    assert!(!shadow.contains("raw-provider-sentinel"));
+    assert!(shadow.contains("code: future.code"));
+    assert_ne!(legacy.as_bytes(), shadow.as_bytes());
+}

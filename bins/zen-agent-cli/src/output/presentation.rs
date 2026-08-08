@@ -1,7 +1,7 @@
 //! Thin CLI adapters for shared presentation blocks.
 
 use zen_agent_presentation::{
-    PresentationBlock, PresentationDocument, StatusBlock, TaskStatusBlock,
+    DiagnosticsBlock, PresentationBlock, PresentationDocument, StatusBlock, TaskStatusBlock,
 };
 
 pub fn format_control_plane_status(
@@ -65,6 +65,24 @@ pub fn format_tasks(document: &PresentationDocument) -> Result<String, &'static 
         .map(|items| items.join("\n\n"))
 }
 
+pub fn format_diagnostics_shadow(
+    document: &PresentationDocument,
+) -> Result<String, &'static str> {
+    let block = diagnostics_block(document)?;
+    let mut lines = block
+        .codes
+        .iter()
+        .map(|code| format!("code: {code}"))
+        .collect::<Vec<_>>();
+    lines.extend(
+        block
+            .fields
+            .iter()
+            .map(|field| format!("{}: {}", field.key, field.value)),
+    );
+    Ok(lines.join("\n"))
+}
+
 fn status_block<'a>(
     document: &'a PresentationDocument,
     category: &str,
@@ -113,4 +131,15 @@ fn task_value<'a>(block: &'a TaskStatusBlock, key: &str) -> Option<&'a str> {
         .iter()
         .find(|field| field.key == key)
         .map(|field| field.value.as_str())
+}
+
+fn diagnostics_block(document: &PresentationDocument) -> Result<&DiagnosticsBlock, &'static str> {
+    document
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            PresentationBlock::Diagnostics(diagnostics) => Some(diagnostics),
+            _ => None,
+        })
+        .ok_or("missing diagnostics block")
 }

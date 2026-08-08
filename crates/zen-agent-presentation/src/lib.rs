@@ -4,6 +4,7 @@
 //! Domain projectors and adapters arrive in M4.
 
 pub mod identity;
+pub mod diagnostics;
 pub mod model;
 pub mod project;
 pub mod redact;
@@ -11,6 +12,7 @@ pub mod status;
 pub mod task;
 
 pub use identity::*;
+pub use diagnostics::*;
 pub use model::*;
 pub use project::*;
 pub use redact::*;

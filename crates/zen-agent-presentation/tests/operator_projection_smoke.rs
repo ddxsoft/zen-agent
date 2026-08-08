@@ -1,10 +1,12 @@
 use zen_agent_client::snapshots::{
     ControlPlaneStatusSnapshot, ReadinessSnapshot, RemoteRegistrySourceOperatorSnapshot,
-    RemoteRegistryStagedProposalSnapshot, TaskSnapshot,
+    RemoteRegistryStagedProposalSnapshot, SessionDiagnosticsSnapshot, TaskDiagnosticsSnapshot,
+    TaskSnapshot,
 };
 use zen_agent_presentation::{
-    project_control_plane_status, project_readiness, project_tasks, PresentationBlock,
-    ProjectionSession,
+    project_control_plane_status, project_readiness, project_session_diagnostics,
+    project_task_diagnostics, project_tasks, PresentationBlock, ProjectionSession,
+    ProviderErrorProvenance,
 };
 
 fn status_snapshot() -> ControlPlaneStatusSnapshot {
@@ -181,4 +183,82 @@ fn task_projection_redacts_credential_like_input_without_changing_identity() {
         panic!("expected task block");
     };
     assert_eq!(block.task_id, "task-1");
+}
+
+#[test]
+fn diagnostics_raw_forwarded_provider_error_is_omitted_but_code_is_preserved() {
+    let mut snapshot = SessionDiagnosticsSnapshot::empty_for_test();
+    snapshot.session.session_id = "session-1".to_owned();
+    snapshot.session.authorization_root = "C:/absolute/secret-root".into();
+    snapshot.latest_provider_error_category = Some("future.provider.code".to_owned());
+    snapshot.latest_provider_error_message = Some("provider-raw-sentinel".to_owned());
+    snapshot.latest_tool_message = "api_key=credential-sentinel".to_owned();
+    let mut session = ProjectionSession::new("diagnostics-raw");
+
+    let document = project_session_diagnostics(
+        &snapshot,
+        ProviderErrorProvenance::RawForwarded,
+        &mut session,
+    );
+    let debug = format!("{document:?}");
+    assert!(!debug.contains("provider-raw-sentinel"));
+    assert!(!debug.contains("credential-sentinel"));
+    assert!(!debug.contains("absolute/secret-root"));
+    let PresentationBlock::Diagnostics(block) = &document.blocks[0] else {
+        panic!("expected diagnostics block");
+    };
+    assert!(block.codes.contains(&"future.provider.code".to_owned()));
+    assert!(document.warnings.iter().any(|warning| matches!(
+        warning,
+        zen_agent_presentation::ProjectionWarning::RestrictedOmitted {
+            block_kind: "diagnostics.provider_error"
+        }
+    )));
+}
+
+#[test]
+fn diagnostics_safe_normalized_provider_error_is_allowlisted() {
+    let mut snapshot = SessionDiagnosticsSnapshot::empty_for_test();
+    snapshot.session.session_id = "session-1".to_owned();
+    snapshot.latest_provider_error_category = Some("timeout".to_owned());
+    snapshot.latest_provider_error_message = Some("normalized timeout".to_owned());
+    let mut session = ProjectionSession::new("diagnostics-safe");
+    let document = project_session_diagnostics(
+        &snapshot,
+        ProviderErrorProvenance::SafeNormalized,
+        &mut session,
+    );
+    let PresentationBlock::Diagnostics(block) = &document.blocks[0] else {
+        panic!("expected diagnostics block");
+    };
+    assert!(block.fields.iter().any(|field| {
+        field.key == "provider_error_message" && field.value == "normalized timeout"
+    }));
+}
+
+#[test]
+fn task_diagnostics_projection_preserves_typed_service_order_only() {
+    let snapshot = TaskDiagnosticsSnapshot {
+        task: task_snapshot("task-1", "RUNNING", "work"),
+        latest_approval: None,
+        background_jobs: Vec::new(),
+        tool_calls: Vec::new(),
+        task_events: Vec::new(),
+        channel_prompt_evidence: None,
+        draft_follow_up_resume: None,
+        latest_failure_chain: "C:/raw/failure/path".to_owned(),
+        latest_stuck_reason: "api_key=secret".to_owned(),
+        latest_recovery_path: "provider raw payload".to_owned(),
+        latest_replay_rebuild_source: "unsafe".to_owned(),
+    };
+    let mut session = ProjectionSession::new("task-diagnostics");
+    let document = project_task_diagnostics(&snapshot, &mut session);
+    let debug = format!("{document:?}");
+    assert!(!debug.contains("C:/raw/failure/path"));
+    assert!(!debug.contains("api_key=secret"));
+    let PresentationBlock::Diagnostics(block) = &document.blocks[0] else {
+        panic!("expected diagnostics block");
+    };
+    assert_eq!(block.fields[0].key, "task_id");
+    assert_eq!(block.fields[1].key, "task_state");
 }

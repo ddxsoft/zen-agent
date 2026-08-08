@@ -143,3 +143,24 @@ fn task_cli_adapter_is_byte_identical_to_legacy_formatter() {
     let projected = zen_agent_cli::output::presentation::format_tasks(&document).unwrap();
     assert_eq!(legacy.as_bytes(), projected.as_bytes());
 }
+
+#[test]
+fn diagnostics_cli_shadow_omits_raw_provider_error_and_keeps_legacy_production() {
+    let mut snapshot = zen_agent_client::SessionDiagnosticsSnapshot::empty_for_test();
+    snapshot.session.session_id = "session-1".to_owned();
+    snapshot.latest_provider_error_category = Some("future.code".to_owned());
+    snapshot.latest_provider_error_message = Some("raw-provider-sentinel".to_owned());
+    let legacy = zen_agent_cli::output::format_diagnostics(&snapshot);
+    let mut session = zen_agent_presentation::ProjectionSession::new("cli-diagnostics-shadow");
+    let document = zen_agent_presentation::project_session_diagnostics(
+        &snapshot,
+        zen_agent_presentation::ProviderErrorProvenance::RawForwarded,
+        &mut session,
+    );
+    let shadow =
+        zen_agent_cli::output::presentation::format_diagnostics_shadow(&document).unwrap();
+    assert!(legacy.contains("raw-provider-sentinel"));
+    assert!(!shadow.contains("raw-provider-sentinel"));
+    assert!(shadow.contains("code: future.code"));
+    assert_ne!(legacy.as_bytes(), shadow.as_bytes());
+}

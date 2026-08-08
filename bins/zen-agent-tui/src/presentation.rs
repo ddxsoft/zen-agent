@@ -1,7 +1,7 @@
 //! Thin TUI adapters for shared presentation blocks.
 
 use zen_agent_presentation::{
-    PresentationBlock, PresentationDocument, StatusBlock, TaskStatusBlock,
+    DiagnosticsBlock, PresentationBlock, PresentationDocument, StatusBlock, TaskStatusBlock,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +134,24 @@ pub fn task_tab_lines(
     Ok(lines)
 }
 
+pub fn diagnostics_shadow_lines(
+    document: &PresentationDocument,
+) -> Result<Vec<String>, &'static str> {
+    let block = diagnostics_block(document)?;
+    let mut lines = block
+        .codes
+        .iter()
+        .map(|code| format!("code: {code}"))
+        .collect::<Vec<_>>();
+    lines.extend(
+        block
+            .fields
+            .iter()
+            .map(|field| format!("{}: {}", field.key, field.value)),
+    );
+    Ok(lines)
+}
+
 fn status_block(document: &PresentationDocument) -> Result<&StatusBlock, &'static str> {
     document
         .blocks
@@ -201,4 +219,15 @@ fn truncate_dashboard_value(value: &str) -> String {
     let mut truncated = value.chars().take(MAX_LEN).collect::<String>();
     truncated.push_str("...");
     truncated
+}
+
+fn diagnostics_block(document: &PresentationDocument) -> Result<&DiagnosticsBlock, &'static str> {
+    document
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            PresentationBlock::Diagnostics(diagnostics) => Some(diagnostics),
+            _ => None,
+        })
+        .ok_or("missing diagnostics block")
 }
