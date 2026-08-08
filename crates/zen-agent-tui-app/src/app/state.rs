@@ -1,9 +1,11 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use zen_agent_presentation::{
     ApprovalBlock, ErrorBlock, MessageBlock, NoticeBlock, ReasoningBlock, TaskStatusBlock,
     ToolCallBlock, UnknownBlock,
 };
+
+use crate::effect::{EffectId, EffectScope};
 
 use super::{FocusTarget, Overlay, Route};
 
@@ -41,6 +43,8 @@ pub struct SessionState {
     pub selected_session_id: Option<String>,
     pub loading: SessionLoading,
     pub generation: u64,
+    pub(crate) next_effect_id: u64,
+    pub(crate) active_effects: BTreeSet<EffectId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +158,8 @@ impl Default for SessionState {
             selected_session_id: None,
             loading: SessionLoading::Idle,
             generation: 0,
+            next_effect_id: 1,
+            active_effects: BTreeSet::new(),
         }
     }
 }
@@ -197,6 +203,13 @@ impl NotificationQueue {
 }
 
 impl AppState {
+    pub fn effect_scope(&self) -> EffectScope {
+        EffectScope {
+            generation: self.session.generation,
+            session_id: self.session.selected_session_id.clone(),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), StateInvariantError> {
         if self.composer.cursor > self.composer.buffer.len()
             || !self.composer.buffer.is_char_boundary(self.composer.cursor)
