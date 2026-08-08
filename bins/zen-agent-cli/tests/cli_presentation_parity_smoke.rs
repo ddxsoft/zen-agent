@@ -47,6 +47,22 @@ fn legacy_format_readiness(snapshot: &zen_agent_client::ReadinessSnapshot) -> St
     lines.join("\n") + "\n"
 }
 
+fn task_snapshot(id: &str, state: &str) -> zen_agent_client::TaskSnapshot {
+    zen_agent_client::TaskSnapshot {
+        task_id: id.to_owned(),
+        session_id: "session-1".to_owned(),
+        lifecycle_state: state.to_owned(),
+        workspace_id: "workspace-1".to_owned(),
+        input_text: "do work".to_owned(),
+        task_event_count: 2,
+        last_event_type: "TaskStateChanged".to_owned(),
+        latest_approval_request_id: "approval-1".to_owned(),
+        latest_approval_request_state: "PENDING".to_owned(),
+        latest_background_job_id: "job-1".to_owned(),
+        latest_background_job_state: "RUNNING".to_owned(),
+    }
+}
+
 fn legacy_sentinel() -> Vec<u8> {
     b"legacy".to_vec()
 }
@@ -101,5 +117,29 @@ fn readiness_cli_adapter_is_byte_identical_to_legacy_formatter() {
     let mut session = zen_agent_presentation::ProjectionSession::new("cli-readiness");
     let document = zen_agent_presentation::project_readiness(&snapshot, &mut session);
     let projected = zen_agent_cli::output::presentation::format_readiness(&document).unwrap();
+    assert_eq!(legacy.as_bytes(), projected.as_bytes());
+}
+
+#[test]
+fn task_cli_adapter_is_byte_identical_to_legacy_formatter() {
+    let tasks = vec![task_snapshot("task-2", "RUNNING"), task_snapshot("task-1", "PENDING")];
+    let legacy = tasks
+        .iter()
+        .map(|task| {
+            format!(
+                "task_id: {}\nsession_id: {}\nstate: {}\ninput: {}\nlatest_approval_request_state: {}\nlatest_background_job_state: {}",
+                task.task_id,
+                task.session_id,
+                task.lifecycle_state,
+                task.input_text,
+                task.latest_approval_request_state,
+                task.latest_background_job_state
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let mut session = zen_agent_presentation::ProjectionSession::new("cli-tasks");
+    let document = zen_agent_presentation::project_tasks(&tasks, &mut session);
+    let projected = zen_agent_cli::output::presentation::format_tasks(&document).unwrap();
     assert_eq!(legacy.as_bytes(), projected.as_bytes());
 }

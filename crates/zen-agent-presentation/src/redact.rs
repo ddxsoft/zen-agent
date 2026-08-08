@@ -63,3 +63,31 @@ pub fn restricted_omitted_marker(reason_code: RestrictedReasonCode) -> String {
     };
     format!("[omitted:{code}]")
 }
+
+pub fn redact_operator_text(value: &str) -> (String, bool) {
+    let lower = value.to_ascii_lowercase();
+    let sensitive_markers = [
+        "tenant_access_token",
+        "app_secret",
+        "verification_token",
+        "encrypt_key",
+        "bearer ",
+        "access_token",
+        "api_key",
+        "password",
+        "secret",
+    ];
+    let has_url_credentials = value
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split('/').next())
+        .is_some_and(|authority| authority.contains('@'));
+    let restricted = has_url_credentials
+        || sensitive_markers
+            .iter()
+            .any(|marker| lower.contains(marker));
+    if restricted {
+        ("REDACTED".to_owned(), true)
+    } else {
+        (value.to_owned(), false)
+    }
+}

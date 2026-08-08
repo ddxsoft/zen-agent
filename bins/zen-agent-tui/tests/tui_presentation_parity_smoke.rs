@@ -19,6 +19,22 @@ fn status_snapshot() -> zen_agent_client::ControlPlaneStatusSnapshot {
     }
 }
 
+fn task_snapshot(id: &str, state: &str) -> zen_agent_client::TaskSnapshot {
+    zen_agent_client::TaskSnapshot {
+        task_id: id.to_owned(),
+        session_id: "session-1".to_owned(),
+        lifecycle_state: state.to_owned(),
+        workspace_id: "workspace-1".to_owned(),
+        input_text: "do work".to_owned(),
+        task_event_count: 2,
+        last_event_type: "TaskStateChanged".to_owned(),
+        latest_approval_request_id: "approval-1".to_owned(),
+        latest_approval_request_state: "PENDING".to_owned(),
+        latest_background_job_id: "job-1".to_owned(),
+        latest_background_job_state: "RUNNING".to_owned(),
+    }
+}
+
 fn legacy_sentinel() -> Vec<u8> {
     b"legacy-frame".to_vec()
 }
@@ -68,4 +84,35 @@ fn status_tui_adapter_preserves_legacy_semantic_lines() {
         sections.session_shell,
         "session_store_ready: true\nsupported_rpcs:\nHealth | Readiness"
     );
+}
+
+#[test]
+fn task_tui_adapter_preserves_board_and_detail_lines() {
+    let tasks = vec![task_snapshot("task-2", "RUNNING"), task_snapshot("task-1", "PENDING")];
+    let expected_body = tasks
+        .iter()
+        .map(|task| {
+            format!(
+                "{} | approval={} | background={} | {} | {} | {}",
+                task.lifecycle_state,
+                task.latest_approval_request_state,
+                task.latest_background_job_state,
+                task.task_id,
+                task.session_id,
+                task.last_event_type
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut session = zen_agent_presentation::ProjectionSession::new("tui-tasks");
+    let document = zen_agent_presentation::project_tasks(&tasks, &mut session);
+    assert_eq!(
+        expected_body,
+        zen_agent_tui::presentation::task_board_body(&document).unwrap()
+    );
+
+    let lines = zen_agent_tui::presentation::task_tab_lines(&document, 0, true).unwrap();
+    assert_eq!(lines[2], "> RUNNING | approval=PENDING | background=RUNNING | task-2 | session-1 | TaskStateChanged");
+    assert!(lines.contains(&"task_id: task-2".to_owned()));
+    assert!(lines.contains(&"input: do work".to_owned()));
 }

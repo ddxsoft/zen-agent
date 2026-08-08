@@ -831,21 +831,10 @@ pub fn render_status_to_string_with_catalog(
 }
 
 pub fn draw_task_board(frame: &mut Frame, tasks: &[TaskSnapshot]) {
-    let body = tasks
-        .iter()
-        .map(|task| {
-            format!(
-                "{} | approval={} | background={} | {} | {} | {}",
-                task.lifecycle_state,
-                task.latest_approval_request_state,
-                task.latest_background_job_state,
-                task.task_id,
-                task.session_id,
-                task.last_event_type
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut projection_session = zen_agent_presentation::ProjectionSession::new("tui:task-board");
+    let document = zen_agent_presentation::project_tasks(tasks, &mut projection_session);
+    let body = crate::presentation::task_board_body(&document)
+        .expect("task projector must emit task blocks");
 
     frame.render_widget(
         Paragraph::new(body).block(Block::default().title("Tasks").borders(Borders::ALL)),

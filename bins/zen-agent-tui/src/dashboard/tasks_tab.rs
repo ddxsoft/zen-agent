@@ -1,6 +1,4 @@
-use super::{
-    redact_dashboard_metadata, DashboardState, DashboardTab, DashboardTabPanel, TabAction,
-};
+use super::{DashboardState, DashboardTab, DashboardTabPanel, TabAction};
 use crate::client::TaskSnapshot;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use std::time::{Duration, Instant};
@@ -150,57 +148,8 @@ pub fn render_tasks_tab_lines(
     selected_index: usize,
     detail_open: bool,
 ) -> Vec<String> {
-    let mut lines = vec![
-        "Active: Tasks".to_owned(),
-        "keys: Up/Down select | Enter: detail | Esc: close detail | r: refresh".to_owned(),
-    ];
-
-    if tasks.is_empty() {
-        lines.push("no tasks reported by service".to_owned());
-        return lines;
-    }
-
-    for (index, task) in tasks.iter().enumerate() {
-        let marker = if index == selected_index { ">" } else { " " };
-        lines.push(format!(
-            "{marker} {} | approval={} | background={} | {} | {} | {}",
-            task.lifecycle_state,
-            task.latest_approval_request_state,
-            task.latest_background_job_state,
-            task.task_id,
-            task.session_id,
-            task.last_event_type
-        ));
-    }
-
-    if detail_open {
-        if let Some(task) = tasks.get(selected_index) {
-            lines.extend([
-                "Task Detail".to_owned(),
-                format!("task_id: {}", task.task_id),
-                format!("session_id: {}", task.session_id),
-                format!("workspace_id: {}", task.workspace_id),
-                format!("state: {}", task.lifecycle_state),
-                format!("events: {}", task.task_event_count),
-                format!("last_event_type: {}", task.last_event_type),
-                format!(
-                    "input: {}",
-                    truncate_dashboard_value(&redact_dashboard_metadata(&task.input_text))
-                ),
-            ]);
-        }
-    }
-
-    lines
-}
-
-fn truncate_dashboard_value(value: &str) -> String {
-    const MAX_LEN: usize = 120;
-    if value.chars().count() <= MAX_LEN {
-        return value.to_owned();
-    }
-
-    let mut truncated = value.chars().take(MAX_LEN).collect::<String>();
-    truncated.push_str("...");
-    truncated
+    let mut projection_session = zen_agent_presentation::ProjectionSession::new("tui:tasks-tab");
+    let document = zen_agent_presentation::project_tasks(tasks, &mut projection_session);
+    crate::presentation::task_tab_lines(&document, selected_index, detail_open)
+        .expect("task projector must emit task blocks")
 }

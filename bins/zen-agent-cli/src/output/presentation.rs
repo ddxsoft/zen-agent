@@ -1,6 +1,8 @@
 //! Thin CLI adapters for shared presentation blocks.
 
-use zen_agent_presentation::{PresentationBlock, PresentationDocument, StatusBlock};
+use zen_agent_presentation::{
+    PresentationBlock, PresentationDocument, StatusBlock, TaskStatusBlock,
+};
 
 pub fn format_control_plane_status(
     document: &PresentationDocument,
@@ -45,6 +47,24 @@ pub fn format_readiness(document: &PresentationDocument) -> Result<String, &'sta
     Ok(lines.join("\n") + "\n")
 }
 
+pub fn format_tasks(document: &PresentationDocument) -> Result<String, &'static str> {
+    task_blocks(document)
+        .into_iter()
+        .map(|task| {
+            Ok(format!(
+                "task_id: {}\nsession_id: {}\nstate: {}\ninput: {}\nlatest_approval_request_state: {}\nlatest_background_job_state: {}",
+                task.task_id,
+                task_value(task, "session_id").unwrap_or_default(),
+                task.state,
+                task_value(task, "input_text").unwrap_or_default(),
+                task_value(task, "latest_approval_request_state").unwrap_or_default(),
+                task_value(task, "latest_background_job_state").unwrap_or_default(),
+            ))
+        })
+        .collect::<Result<Vec<_>, &'static str>>()
+        .map(|items| items.join("\n\n"))
+}
+
 fn status_block<'a>(
     document: &'a PresentationDocument,
     category: &str,
@@ -74,4 +94,23 @@ fn values<'a>(block: &'a StatusBlock, key: &str) -> Vec<&'a str> {
         .filter(|field| field.key == key)
         .map(|field| field.value.as_str())
         .collect()
+}
+
+fn task_blocks(document: &PresentationDocument) -> Vec<&TaskStatusBlock> {
+    document
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            PresentationBlock::TaskStatus(task) => Some(task),
+            _ => None,
+        })
+        .collect()
+}
+
+fn task_value<'a>(block: &'a TaskStatusBlock, key: &str) -> Option<&'a str> {
+    block
+        .fields
+        .iter()
+        .find(|field| field.key == key)
+        .map(|field| field.value.as_str())
 }

@@ -1,6 +1,8 @@
 //! Thin TUI adapters for shared presentation blocks.
 
-use zen_agent_presentation::{PresentationBlock, PresentationDocument, StatusBlock};
+use zen_agent_presentation::{
+    PresentationBlock, PresentationDocument, StatusBlock, TaskStatusBlock,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusDashboardSections {
@@ -74,6 +76,64 @@ pub fn status_dashboard_sections(
     })
 }
 
+pub fn task_board_body(document: &PresentationDocument) -> Result<String, &'static str> {
+    Ok(task_blocks(document)
+        .into_iter()
+        .map(task_summary_line)
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+pub fn task_tab_lines(
+    document: &PresentationDocument,
+    selected_index: usize,
+    detail_open: bool,
+) -> Result<Vec<String>, &'static str> {
+    let tasks = task_blocks(document);
+    let mut lines = vec![
+        "Active: Tasks".to_owned(),
+        "keys: Up/Down select | Enter: detail | Esc: close detail | r: refresh".to_owned(),
+    ];
+    if tasks.is_empty() {
+        lines.push("no tasks reported by service".to_owned());
+        return Ok(lines);
+    }
+    for (index, task) in tasks.iter().enumerate() {
+        let marker = if index == selected_index { ">" } else { " " };
+        lines.push(format!("{marker} {}", task_summary_line(task)));
+    }
+    if detail_open {
+        if let Some(task) = tasks.get(selected_index) {
+            lines.extend([
+                "Task Detail".to_owned(),
+                format!("task_id: {}", task.task_id),
+                format!(
+                    "session_id: {}",
+                    task_value(task, "session_id").unwrap_or_default()
+                ),
+                format!(
+                    "workspace_id: {}",
+                    task_value(task, "workspace_id").unwrap_or_default()
+                ),
+                format!("state: {}", task.state),
+                format!(
+                    "events: {}",
+                    task_value(task, "task_event_count").unwrap_or_default()
+                ),
+                format!(
+                    "last_event_type: {}",
+                    task_value(task, "last_event_type").unwrap_or_default()
+                ),
+                format!(
+                    "input: {}",
+                    truncate_dashboard_value(task_value(task, "input_text").unwrap_or_default())
+                ),
+            ]);
+        }
+    }
+    Ok(lines)
+}
+
 fn status_block(document: &PresentationDocument) -> Result<&StatusBlock, &'static str> {
     document
         .blocks
@@ -100,4 +160,45 @@ fn values<'a>(block: &'a StatusBlock, key: &str) -> Vec<&'a str> {
         .filter(|field| field.key == key)
         .map(|field| field.value.as_str())
         .collect()
+}
+
+fn task_blocks(document: &PresentationDocument) -> Vec<&TaskStatusBlock> {
+    document
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            PresentationBlock::TaskStatus(task) => Some(task),
+            _ => None,
+        })
+        .collect()
+}
+
+fn task_value<'a>(block: &'a TaskStatusBlock, key: &str) -> Option<&'a str> {
+    block
+        .fields
+        .iter()
+        .find(|field| field.key == key)
+        .map(|field| field.value.as_str())
+}
+
+fn task_summary_line(task: &TaskStatusBlock) -> String {
+    format!(
+        "{} | approval={} | background={} | {} | {} | {}",
+        task.state,
+        task_value(task, "latest_approval_request_state").unwrap_or_default(),
+        task_value(task, "latest_background_job_state").unwrap_or_default(),
+        task.task_id,
+        task_value(task, "session_id").unwrap_or_default(),
+        task_value(task, "last_event_type").unwrap_or_default(),
+    )
+}
+
+fn truncate_dashboard_value(value: &str) -> String {
+    const MAX_LEN: usize = 120;
+    if value.chars().count() <= MAX_LEN {
+        return value.to_owned();
+    }
+    let mut truncated = value.chars().take(MAX_LEN).collect::<String>();
+    truncated.push_str("...");
+    truncated
 }

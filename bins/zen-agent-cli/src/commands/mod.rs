@@ -2355,21 +2355,9 @@ pub async fn run_resume_session_command(endpoint: String, session_id: String) ->
 
 pub async fn run_tasks_command(endpoint: String) -> Result<String> {
     let tasks = client::list_tasks(endpoint).await?;
-    Ok(tasks
-        .into_iter()
-        .map(|task| {
-            format!(
-                "task_id: {}\nsession_id: {}\nstate: {}\ninput: {}\nlatest_approval_request_state: {}\nlatest_background_job_state: {}",
-                task.task_id,
-                task.session_id,
-                task.lifecycle_state,
-                task.input_text,
-                task.latest_approval_request_state,
-                task.latest_background_job_state
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n"))
+    let mut session = zen_agent_presentation::ProjectionSession::new("cli:tasks");
+    let document = zen_agent_presentation::project_tasks(&tasks, &mut session);
+    crate::output::presentation::format_tasks(&document).map_err(anyhow::Error::msg)
 }
 
 pub async fn run_status_json_command(endpoint: String) -> Result<String> {
