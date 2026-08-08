@@ -8,6 +8,6 @@ license.workspace = true
 anyhow.workspace = true
 crossterm.workspace = true
 ratatui.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 zen-agent-client.workspace = true
 zen-agent-presentation.workspace = true

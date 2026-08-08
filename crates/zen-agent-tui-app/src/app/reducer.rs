@@ -1,4 +1,4 @@
-use crate::effect::{Effect, EffectKind};
+use crate::effect::{Effect, EffectCompletion, EffectKind, EffectResult};
 
 use super::*;
 
@@ -49,13 +49,64 @@ pub fn reduce(state: &mut AppState, action: Action) -> Reduction {
             state.dirty.status_bar = true;
             Reduction::changed(Vec::new())
         }
-        Action::Terminal(_) | Action::Chat(_) | Action::EffectCompleted(_) | Action::Tick(_) => {
-            Reduction::unchanged()
-        }
+        Action::EffectCompleted(completion) => reduce_completion(state, completion),
+        Action::Terminal(_) | Action::Chat(_) | Action::Tick(_) => Reduction::unchanged(),
     };
 
     debug_assert!(state.validate().is_ok());
     reduction
+}
+
+fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Reduction {
+    if completion.scope != state.effect_scope()
+        || !state.session.active_effects.contains(&completion.id)
+    {
+        return Reduction::unchanged();
+    }
+
+    let result_is_eligible = match &completion.result {
+        EffectResult::SessionLoaded { session_id, .. }
+        | EffectResult::Interrupted { session_id } => {
+            state.session.selected_session_id.as_deref() == Some(session_id.as_str())
+        }
+        EffectResult::SubmitReconciled { .. } => false,
+        _ => true,
+    };
+    if !result_is_eligible {
+        return Reduction::unchanged();
+    }
+
+    state.retire_effect(completion.id);
+    match completion.result {
+        EffectResult::Connected => {
+            state.connection = ConnectionState::Connected;
+            state.dirty.header = true;
+        }
+        EffectResult::SessionsListed(summaries) => {
+            state.session.summaries = summaries;
+            state.session.loading = SessionLoading::Idle;
+            state.dirty.sessions = true;
+        }
+        EffectResult::SessionLoaded { blocks, .. } => {
+            state.session.loading = SessionLoading::Idle;
+            state.conversation.blocks = blocks;
+            state.conversation.scroll_offset = 0;
+            state.conversation.follow = true;
+            state.dirty.conversation = true;
+            state.dirty.sessions = true;
+        }
+        EffectResult::Interrupted { .. } | EffectResult::ScopeCancelled => {}
+        EffectResult::Failed(code) => {
+            state.session.loading = SessionLoading::Idle;
+            state.notifications.push(AppNotice {
+                code: AppNoticeCode::EffectFailed(code),
+            });
+            state.dirty.status_bar = true;
+        }
+        EffectResult::SubmitReconciled { .. } => return Reduction::unchanged(),
+    }
+
+    Reduction::changed(Vec::new())
 }
 
 fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reduction {

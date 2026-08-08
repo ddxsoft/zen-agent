@@ -1,5 +1,7 @@
+mod executor;
 mod scope;
 
+pub use executor::*;
 pub use scope::*;
 
 use crate::app::{ConversationBlock, SessionSummary};

@@ -11,12 +11,17 @@ fn product_manifest_uses_only_approved_tui_dependencies() {
         "anyhow.workspace = true",
         "crossterm.workspace = true",
         "ratatui.workspace = true",
-        "tokio.workspace = true",
         "zen-agent-client.workspace = true",
         "zen-agent-presentation.workspace = true",
     ] {
         assert!(manifest.contains(required), "missing dependency {required}");
     }
+
+    let bounded_runtime_dependency = r#"tokio = { workspace = true, features = ["sync"] }"#;
+    assert!(
+        manifest.contains(bounded_runtime_dependency),
+        "missing dependency {bounded_runtime_dependency}"
+    );
 
     for forbidden in [
         "zen-agent-proto",

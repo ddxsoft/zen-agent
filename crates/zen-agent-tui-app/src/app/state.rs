@@ -5,7 +5,7 @@ use zen_agent_presentation::{
     ToolCallBlock, UnknownBlock,
 };
 
-use crate::effect::{Effect, EffectId, EffectKind, EffectScope};
+use crate::effect::{Effect, EffectFailureCode, EffectId, EffectKind, EffectScope};
 
 use super::{FocusTarget, Overlay, Route};
 
@@ -112,6 +112,7 @@ pub struct AppNotice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppNoticeCode {
     InvalidAction,
+    EffectFailed(EffectFailureCode),
     SubmitFailed,
 }
 
@@ -217,6 +218,10 @@ impl AppState {
             .expect("reducer checks effect identity capacity before issuing");
         self.session.active_effects.insert(id);
         Effect::new(id, self.effect_scope(), kind)
+    }
+
+    pub(crate) fn retire_effect(&mut self, id: EffectId) -> bool {
+        self.session.active_effects.remove(&id)
     }
 
     pub fn effect_scope(&self) -> EffectScope {
