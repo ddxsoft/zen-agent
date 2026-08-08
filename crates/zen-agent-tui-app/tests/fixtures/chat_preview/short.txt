@@ -1,0 +1,10 @@
++Conversation----------------------------------------------+
+|you Show the safe preview                                 |
+|assistant Streaming answer revision two                   |
+|notice [SAFE_PREVIEW_READY]                               |
+|                                                          |
++----------------------------------------------------------+
++Composer - interrupting-----------------------------------+
+|second line                                               |
++----------------------------------------------------------+
+focus: composer | follow: latest | submission: interrupting

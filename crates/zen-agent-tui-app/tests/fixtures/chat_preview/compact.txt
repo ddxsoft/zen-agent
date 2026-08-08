@@ -1,0 +1,20 @@
+╭Chat──────────────────────────────────────────────────────────────────╮
+│Zen Agent | connection: connected | session: Alpha | watch: stream | r│
+╰──────╭Commands────────────────────────────────────────────────╮──────╯
+╭Conver│Ctrl+K  Open commands                                   │──────╮
+│you Sh│Ctrl+E  Open sessions                                   │      │
+│assist│Ctrl+\  Open context                                    │      │
+│notice│F1  Open help                                           │      │
+│      │Ctrl+C  Interrupt or clear                              │      │
+│      │Ctrl+Q  Quit                                            │      │
+│      │                                                        │      │
+│      │                                                        │      │
+│      │                                                        │      │
+│      │                                                        │      │
+╰──────│                                                        │──────╯
+╭Compos│                                                        │──────╮
+│Type a│                                                        │      │
+│      │                                                        │      │
+│      ╰────────────────────────────────────────────────────────╯      │
+╰──────────────────────────────────────────────────────────────────────╯
+focus: composer | follow: latest | submission: idle | Tab focus | Ctrl+K

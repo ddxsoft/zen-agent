@@ -1,4 +1,6 @@
+mod composer;
 mod context;
+mod conversation;
 mod header;
 mod sessions;
 mod status_bar;
@@ -11,7 +13,7 @@ use ratatui::Frame;
 
 use crate::app::{AppState, OverlayKind};
 use crate::input::ActionRegistry;
-use crate::layout::ChatLayout;
+use crate::layout::{ChatLayout, ChatLayoutMode};
 use crate::terminal::{BorderSet, TerminalCapabilities};
 
 pub use header::safe_endpoint_label;
@@ -32,10 +34,22 @@ pub fn render_shell_regions(
     if let Some(area) = layout.header {
         header::render(frame, area, state, context);
     }
+    if let Some(area) = layout.conversation {
+        conversation::render(frame, area, state, context.capabilities);
+    }
+    if let Some(area) = layout.composer {
+        composer::render(frame, area, layout.mode, state, context);
+    }
     if let Some(area) = layout.sessions {
+        if layout.mode != ChatLayoutMode::Wide {
+            frame.render_widget(Clear, area);
+        }
         sessions::render(frame, area, state, context);
     }
     if let Some(area) = layout.context {
+        if layout.mode != ChatLayoutMode::Wide {
+            frame.render_widget(Clear, area);
+        }
         self::context::render(frame, area, state, context);
     }
     if let Some(area) = layout.status_bar {

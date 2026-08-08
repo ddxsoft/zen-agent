@@ -1,0 +1,105 @@
+use ratatui::layout::{Position, Rect};
+use ratatui::text::Line;
+use ratatui::widgets::Paragraph;
+use ratatui::Frame;
+
+use crate::app::{AppState, FocusTarget, SubmissionState};
+use crate::layout::ChatLayoutMode;
+
+use super::{panel, RenderContext};
+
+pub(crate) fn render(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    mode: ChatLayoutMode,
+    state: &AppState,
+    context: &RenderContext<'_>,
+) {
+    let posture = if state.composer.interrupt_pending {
+        Some("interrupting")
+    } else if matches!(state.composer.submission, SubmissionState::Pending { .. }) {
+        Some("pending")
+    } else {
+        None
+    };
+    let separator = if context.capabilities.unicode {
+        " · "
+    } else {
+        " - "
+    };
+    let title = posture.map_or_else(
+        || "Composer".to_owned(),
+        |posture| format!("Composer{separator}{posture}"),
+    );
+    let block = panel(&title, context.capabilities);
+    let inner = block.inner(area);
+
+    let cursor = safe_cursor(&state.composer.buffer, state.composer.cursor);
+    let before_cursor = &state.composer.buffer[..cursor];
+    let cursor_line = before_cursor.bytes().filter(|byte| *byte == b'\n').count();
+    let cursor_segment = before_cursor.rsplit('\n').next().unwrap_or_default();
+    let cursor_column = Line::from(cursor_segment).width();
+    let visible_height = usize::from(inner.height);
+    let (first_line, last_line) = if mode == ChatLayoutMode::Short {
+        (cursor_line, cursor_line.saturating_add(1))
+    } else {
+        let first = cursor_line.saturating_sub(visible_height.saturating_sub(1));
+        (first, first.saturating_add(visible_height))
+    };
+    let mut display_lines = state
+        .composer
+        .buffer
+        .split('\n')
+        .skip(first_line)
+        .take(last_line.saturating_sub(first_line))
+        .map(|line| Line::from(sanitize_line(line)))
+        .collect::<Vec<_>>();
+    if state.composer.buffer.is_empty() && visible_height > 0 {
+        display_lines.clear();
+        display_lines.push(Line::from("Type a message"));
+    }
+    frame.render_widget(Paragraph::new(display_lines).block(block), area);
+
+    if state.focus == FocusTarget::Composer
+        && state.overlay.is_none()
+        && inner.width > 0
+        && inner.height > 0
+    {
+        let visible_cursor_row = if mode == ChatLayoutMode::Short {
+            0
+        } else {
+            cursor_line.saturating_sub(first_line)
+        };
+        let x = inner.x.saturating_add(
+            u16::try_from(cursor_column)
+                .unwrap_or(u16::MAX)
+                .min(inner.width.saturating_sub(1)),
+        );
+        let y = inner.y.saturating_add(
+            u16::try_from(visible_cursor_row)
+                .unwrap_or(u16::MAX)
+                .min(inner.height.saturating_sub(1)),
+        );
+        frame.set_cursor_position(Position::new(x, y));
+    }
+}
+
+fn safe_cursor(buffer: &str, requested: usize) -> usize {
+    let mut cursor = requested.min(buffer.len());
+    while !buffer.is_char_boundary(cursor) {
+        cursor = cursor.saturating_sub(1);
+    }
+    cursor
+}
+
+fn sanitize_line(line: &str) -> String {
+    line.chars()
+        .map(|character| {
+            if character.is_control() && character != '\t' {
+                '�'
+            } else {
+                character
+            }
+        })
+        .collect()
+}
