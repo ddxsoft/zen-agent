@@ -54,6 +54,10 @@ fn presentation_block_variants_exist_without_terminal_types() {
             state: "pending".into(),
             summary: "approval required".into(),
             reason_code: Some("policy".into()),
+            fields: vec![PresentationField {
+                key: "target_kind",
+                value: "command".into(),
+            }],
         }),
         PresentationBlock::TaskStatus(TaskStatusBlock {
             meta: dummy_meta(),

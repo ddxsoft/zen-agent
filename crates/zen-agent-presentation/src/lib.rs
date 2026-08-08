@@ -5,6 +5,7 @@
 
 pub mod identity;
 pub mod diagnostics;
+pub mod approval;
 pub mod model;
 pub mod project;
 pub mod redact;
@@ -13,6 +14,7 @@ pub mod task;
 
 pub use identity::*;
 pub use diagnostics::*;
+pub use approval::*;
 pub use model::*;
 pub use project::*;
 pub use redact::*;

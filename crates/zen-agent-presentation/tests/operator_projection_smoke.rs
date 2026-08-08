@@ -1,12 +1,13 @@
 use zen_agent_client::snapshots::{
-    ControlPlaneStatusSnapshot, ReadinessSnapshot, RemoteRegistrySourceOperatorSnapshot,
+    ApprovalRequestSnapshot, ControlPlaneStatusSnapshot, ReadinessSnapshot,
+    RemoteRegistrySourceOperatorSnapshot,
     RemoteRegistryStagedProposalSnapshot, SessionDiagnosticsSnapshot, TaskDiagnosticsSnapshot,
     TaskSnapshot,
 };
 use zen_agent_presentation::{
-    project_control_plane_status, project_readiness, project_session_diagnostics,
-    project_task_diagnostics, project_tasks, PresentationBlock, ProjectionSession,
-    ProviderErrorProvenance,
+    project_approval, project_approval_event, project_control_plane_status, project_readiness,
+    project_session_diagnostics, project_task_diagnostics, project_tasks, PresentationBlock,
+    ProjectionSession, ProviderErrorProvenance,
 };
 
 fn status_snapshot() -> ControlPlaneStatusSnapshot {
@@ -261,4 +262,92 @@ fn task_diagnostics_projection_preserves_typed_service_order_only() {
     };
     assert_eq!(block.fields[0].key, "task_id");
     assert_eq!(block.fields[1].key, "task_state");
+}
+
+fn approval_snapshot() -> ApprovalRequestSnapshot {
+    ApprovalRequestSnapshot {
+        approval_request_id: "approval-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        approval_state: "PENDING".to_owned(),
+        requested_action: "native.fs.write".to_owned(),
+        reason: "policy".to_owned(),
+        resolution_note: String::new(),
+        command: Some("cargo fmt".to_owned()),
+        path: Some("src/lib.rs".to_owned()),
+        workspace_root: Some("E:/work".to_owned()),
+        authorization_root: Some("E:/work".to_owned()),
+        working_directory: Some("E:/work".to_owned()),
+        sandbox_profile_name: "WORKSPACE_WRITE".to_owned(),
+        estimated_tool_units: 1,
+        risk_reason: "writes file".to_owned(),
+        pattern_key: "native.fs.write".to_owned(),
+        operator_explanation: "file write requires approval".to_owned(),
+        remembered_decision_state: String::new(),
+    }
+}
+
+#[test]
+fn approval_projection_has_stable_digest_state_and_minimal_safe_summary() {
+    let snapshot = approval_snapshot();
+    let mut session = ProjectionSession::new("approval-safe");
+    let first = project_approval(&snapshot, &mut session);
+    let second = project_approval(&snapshot, &mut session);
+    let PresentationBlock::Approval(first) = &first.blocks[0] else {
+        panic!("expected approval block");
+    };
+    let PresentationBlock::Approval(second) = &second.blocks[0] else {
+        panic!("expected approval block");
+    };
+    assert_eq!(first.request_digest, second.request_digest);
+    assert_ne!(first.request_digest, snapshot.approval_request_id);
+    assert_eq!(first.state, "PENDING");
+    assert!(first.summary.contains("target=cargo fmt"));
+    assert_eq!(first.reason_code.as_deref(), Some("writes file"));
+    assert!(first
+        .fields
+        .iter()
+        .any(|field| field.key == "target_kind" && field.value == "command"));
+}
+
+#[test]
+fn approval_projection_omits_credentials_outside_paths_and_remembered_intent() {
+    let mut snapshot = approval_snapshot();
+    snapshot.command = Some("curl -H 'Authorization: Bearer secret-sentinel'".to_owned());
+    snapshot.path = Some("C:/outside/private.txt".to_owned());
+    snapshot.remembered_decision_state = "APPROVE_ALWAYS".to_owned();
+    snapshot.operator_explanation = "provider-payload-sentinel".to_owned();
+    let mut session = ProjectionSession::new("approval-restricted");
+    let document = project_approval(&snapshot, &mut session);
+    let debug = format!("{document:?}");
+    assert!(!debug.contains("secret-sentinel"));
+    assert!(!debug.contains("C:/outside/private.txt"));
+    assert!(!debug.contains("APPROVE_ALWAYS"));
+    assert!(!debug.contains("provider-payload-sentinel"));
+    assert!(document.warnings.iter().any(|warning| matches!(
+        warning,
+        zen_agent_presentation::ProjectionWarning::RestrictedOmitted {
+            block_kind: "approval"
+        }
+    )));
+}
+
+#[test]
+fn approval_event_projection_uses_only_allowlisted_request_fields() {
+    let value = serde_json::json!({
+        "approval_request_id": "approval-1",
+        "task_id": "task-1",
+        "requested_action": "native.fs.write",
+        "path": "src/lib.rs",
+        "sandbox_profile_name": "WORKSPACE_WRITE",
+        "estimated_tool_units": 1,
+        "risk_reason": "writes file",
+        "credential": "secret-sentinel",
+        "operator_explanation": "provider-payload-sentinel"
+    });
+    let mut session = ProjectionSession::new("approval-event");
+    let document = project_approval_event(&value, &mut session);
+    let debug = format!("{document:?}");
+    assert!(debug.contains("src/lib.rs"));
+    assert!(!debug.contains("secret-sentinel"));
+    assert!(!debug.contains("provider-payload-sentinel"));
 }

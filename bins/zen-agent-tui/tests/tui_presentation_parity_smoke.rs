@@ -138,3 +138,41 @@ fn diagnostics_tui_shadow_omits_raw_provider_error_and_keeps_legacy_production()
     assert!(shadow.contains("code: future.code"));
     assert_ne!(legacy.as_bytes(), shadow.as_bytes());
 }
+
+#[test]
+fn approval_tui_adapter_preserves_pending_description_for_safe_targets() {
+    let mut snapshot = zen_agent_client::ApprovalRequestSnapshot {
+        approval_request_id: "approval-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        approval_state: "PENDING".to_owned(),
+        requested_action: "native.fs.write".to_owned(),
+        reason: "policy".to_owned(),
+        resolution_note: String::new(),
+        command: None,
+        path: Some("src/lib.rs".to_owned()),
+        workspace_root: Some("E:/work".to_owned()),
+        authorization_root: Some("E:/work".to_owned()),
+        working_directory: Some("E:/work".to_owned()),
+        sandbox_profile_name: "WORKSPACE_WRITE".to_owned(),
+        estimated_tool_units: 1,
+        risk_reason: "writes file".to_owned(),
+        pattern_key: "native.fs.write".to_owned(),
+        operator_explanation: "file write".to_owned(),
+        remembered_decision_state: String::new(),
+    };
+    let mut session = zen_agent_presentation::ProjectionSession::new("tui-approval-path");
+    let document = zen_agent_presentation::project_approval(&snapshot, &mut session);
+    assert_eq!(
+        zen_agent_tui::presentation::pending_approval_description(&document).unwrap(),
+        "waiting for approval to write src/lib.rs"
+    );
+
+    snapshot.path = None;
+    snapshot.command = Some("cargo fmt".to_owned());
+    let mut session = zen_agent_presentation::ProjectionSession::new("tui-approval-command");
+    let document = zen_agent_presentation::project_approval(&snapshot, &mut session);
+    assert_eq!(
+        zen_agent_tui::presentation::pending_approval_description(&document).unwrap(),
+        "waiting for approval to run `cargo fmt`"
+    );
+}

@@ -4253,17 +4253,12 @@ fn parse_recovery_signal(note: &str) -> Option<String> {
 }
 
 fn describe_pending_approval(value: &serde_json::Value) -> String {
-    let action = value
-        .get("requested_action")
-        .and_then(|text| text.as_str())
-        .unwrap_or("approval required");
-    if let Some(path) = value.get("path").and_then(|text| text.as_str()) {
-        return format!("waiting for approval to write {path}");
-    }
-    if let Some(command) = value.get("command").and_then(|text| text.as_str()) {
-        return format!("waiting for approval to run `{command}`");
-    }
-    format!("waiting for approval to proceed with {action}")
+    let mut projection_session =
+        zen_agent_presentation::ProjectionSession::new("tui:approval-event");
+    let document =
+        zen_agent_presentation::project_approval_event(value, &mut projection_session);
+    crate::presentation::pending_approval_description(&document)
+        .unwrap_or_else(|_| "waiting for approval to proceed with approval required".to_owned())
 }
 
 fn safe_model_failure_message(category: &str) -> &'static str {

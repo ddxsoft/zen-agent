@@ -91,6 +91,7 @@ pub struct ApprovalBlock {
     pub state: String,
     pub summary: String,
     pub reason_code: Option<String>,
+    pub fields: Vec<PresentationField>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

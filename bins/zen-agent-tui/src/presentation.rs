@@ -1,7 +1,8 @@
 //! Thin TUI adapters for shared presentation blocks.
 
 use zen_agent_presentation::{
-    DiagnosticsBlock, PresentationBlock, PresentationDocument, StatusBlock, TaskStatusBlock,
+    ApprovalBlock, DiagnosticsBlock, PresentationBlock, PresentationDocument, StatusBlock,
+    TaskStatusBlock,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +153,18 @@ pub fn diagnostics_shadow_lines(
     Ok(lines)
 }
 
+pub fn pending_approval_description(
+    document: &PresentationDocument,
+) -> Result<String, &'static str> {
+    let block = approval_block(document)?;
+    let target = approval_value(block, "target").unwrap_or("approval required");
+    Ok(match approval_value(block, "target_kind") {
+        Some("path") => format!("waiting for approval to write {target}"),
+        Some("command") => format!("waiting for approval to run `{target}`"),
+        _ => format!("waiting for approval to proceed with {target}"),
+    })
+}
+
 fn status_block(document: &PresentationDocument) -> Result<&StatusBlock, &'static str> {
     document
         .blocks
@@ -230,4 +243,23 @@ fn diagnostics_block(document: &PresentationDocument) -> Result<&DiagnosticsBloc
             _ => None,
         })
         .ok_or("missing diagnostics block")
+}
+
+fn approval_block(document: &PresentationDocument) -> Result<&ApprovalBlock, &'static str> {
+    document
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            PresentationBlock::Approval(approval) => Some(approval),
+            _ => None,
+        })
+        .ok_or("missing approval block")
+}
+
+fn approval_value<'a>(block: &'a ApprovalBlock, key: &str) -> Option<&'a str> {
+    block
+        .fields
+        .iter()
+        .find(|field| field.key == key)
+        .map(|field| field.value.as_str())
 }

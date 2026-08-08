@@ -164,3 +164,32 @@ fn diagnostics_cli_shadow_omits_raw_provider_error_and_keeps_legacy_production()
     assert!(shadow.contains("code: future.code"));
     assert_ne!(legacy.as_bytes(), shadow.as_bytes());
 }
+
+#[test]
+fn approval_cli_adapter_renders_only_digest_state_and_safe_summary() {
+    let snapshot = zen_agent_client::ApprovalRequestSnapshot {
+        approval_request_id: "approval-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        approval_state: "PENDING".to_owned(),
+        requested_action: "native.fs.write".to_owned(),
+        reason: "policy".to_owned(),
+        resolution_note: String::new(),
+        command: None,
+        path: Some("src/lib.rs".to_owned()),
+        workspace_root: Some("E:/work".to_owned()),
+        authorization_root: Some("E:/work".to_owned()),
+        working_directory: Some("E:/work".to_owned()),
+        sandbox_profile_name: "WORKSPACE_WRITE".to_owned(),
+        estimated_tool_units: 1,
+        risk_reason: "writes file".to_owned(),
+        pattern_key: "native.fs.write".to_owned(),
+        operator_explanation: "file write".to_owned(),
+        remembered_decision_state: String::new(),
+    };
+    let mut session = zen_agent_presentation::ProjectionSession::new("cli-approval");
+    let document = zen_agent_presentation::project_approval(&snapshot, &mut session);
+    let rendered = zen_agent_cli::output::presentation::format_approval(&document).unwrap();
+    assert!(rendered.starts_with("approval_digest: "));
+    assert!(rendered.contains("\nstate: PENDING\nsummary: action=native.fs.write | target=src/lib.rs"));
+    assert!(!rendered.contains("approval-1"));
+}

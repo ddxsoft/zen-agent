@@ -1,7 +1,8 @@
 //! Thin CLI adapters for shared presentation blocks.
 
 use zen_agent_presentation::{
-    DiagnosticsBlock, PresentationBlock, PresentationDocument, StatusBlock, TaskStatusBlock,
+    ApprovalBlock, DiagnosticsBlock, PresentationBlock, PresentationDocument, StatusBlock,
+    TaskStatusBlock,
 };
 
 pub fn format_control_plane_status(
@@ -83,6 +84,14 @@ pub fn format_diagnostics_shadow(
     Ok(lines.join("\n"))
 }
 
+pub fn format_approval(document: &PresentationDocument) -> Result<String, &'static str> {
+    let block = approval_block(document)?;
+    Ok(format!(
+        "approval_digest: {}\nstate: {}\nsummary: {}",
+        block.request_digest, block.state, block.summary
+    ))
+}
+
 fn status_block<'a>(
     document: &'a PresentationDocument,
     category: &str,
@@ -142,4 +151,15 @@ fn diagnostics_block(document: &PresentationDocument) -> Result<&DiagnosticsBloc
             _ => None,
         })
         .ok_or("missing diagnostics block")
+}
+
+fn approval_block(document: &PresentationDocument) -> Result<&ApprovalBlock, &'static str> {
+    document
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            PresentationBlock::Approval(approval) => Some(approval),
+            _ => None,
+        })
+        .ok_or("missing approval block")
 }
