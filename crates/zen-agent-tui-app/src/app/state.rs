@@ -42,9 +42,32 @@ pub struct SessionState {
     pub summaries: Vec<SessionSummary>,
     pub selected_session_id: Option<String>,
     pub loading: SessionLoading,
+    pub watch_mode: WatchMode,
+    pub recovery: RecoveryState,
+    pub reconnect_attempt: Option<u32>,
     pub generation: u64,
     pub(crate) next_effect_id: u64,
     pub(crate) active_effects: BTreeSet<EffectId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WatchMode {
+    #[default]
+    Stream,
+    Poll,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecoveryState {
+    #[default]
+    Watching,
+    Resyncing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmitDisposition {
+    Completed,
+    WaitingApproval,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +108,29 @@ pub enum ConversationBlock {
     Notice(NoticeBlock),
     Error(ErrorBlock),
     Unknown(UnknownBlock),
+}
+
+impl ConversationBlock {
+    pub fn block_id(&self) -> &zen_agent_presentation::BlockId {
+        match self {
+            Self::User(block) | Self::Assistant(block) => &block.meta.id,
+            Self::Reasoning(block) => &block.meta.id,
+            Self::Notice(block) => &block.meta.id,
+            Self::Error(block) => &block.meta.id,
+            Self::Unknown(block) => &block.meta.id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectedServiceBatch {
+    pub scope: EffectScope,
+    pub session_id: String,
+    pub through_sequence: u64,
+    pub conversation: Vec<ConversationBlock>,
+    pub task: Option<TaskStatusBlock>,
+    pub tool: Option<ToolCallBlock>,
+    pub approval: Option<ApprovalBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -132,6 +178,9 @@ pub enum AppNoticeCode {
     InvalidAction,
     EffectFailed(EffectFailureCode),
     SubmitFailed,
+    SequenceGap,
+    WatchDegraded,
+    ApprovalRequiresLegacy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +201,7 @@ pub enum StateInvariantError {
     PendingScopeMismatch,
     PendingSubmissionMismatch,
     SubmissionWithoutPendingProjection,
+    ResyncingWithoutSelectedSession,
 }
 
 impl Default for AppState {
@@ -180,6 +230,9 @@ impl Default for SessionState {
             summaries: Vec::new(),
             selected_session_id: None,
             loading: SessionLoading::Idle,
+            watch_mode: WatchMode::Stream,
+            recovery: RecoveryState::Watching,
+            reconnect_attempt: None,
             generation: 0,
             next_effect_id: 1,
             active_effects: BTreeSet::new(),
@@ -279,6 +332,12 @@ impl AppState {
                 return Err(StateInvariantError::SubmissionWithoutPendingProjection);
             }
             (None, SubmissionState::Idle) => {}
+        }
+
+        if self.session.recovery == RecoveryState::Resyncing
+            && self.session.selected_session_id.is_none()
+        {
+            return Err(StateInvariantError::ResyncingWithoutSelectedSession);
         }
 
         Ok(())

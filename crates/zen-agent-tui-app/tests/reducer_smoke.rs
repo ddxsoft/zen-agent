@@ -1,9 +1,13 @@
+use zen_agent_presentation::{
+    BlockId, BlockMeta, CollapsePosture, MessageBlock, Sensitivity, StreamKey,
+};
 use zen_agent_tui_app::app::{
-    reduce, Action, AppNoticeCode, AppState, ComposerAction, ConnectionState, FocusTarget,
-    NavigationAction, OverlayKind, ServiceAction, SessionAction, SubmissionState,
+    reduce, Action, AppNoticeCode, AppState, ComposerAction, ConnectionState, ConversationBlock,
+    FocusTarget, NavigationAction, OverlayKind, ProjectedServiceBatch, RecoveryState,
+    ServiceAction, SessionAction, SubmissionState, SubmitDisposition, WatchMode,
 };
 use zen_agent_tui_app::effect::{
-    EffectCompletion, EffectFailureCode, EffectId, EffectKind, EffectResult,
+    Effect, EffectCompletion, EffectFailureCode, EffectId, EffectKind, EffectResult, EffectScope,
 };
 
 fn state_with_selected_session() -> AppState {
@@ -13,6 +17,339 @@ fn state_with_selected_session() -> AppState {
         Action::Session(SessionAction::Select("session-1".to_owned())),
     );
     state
+}
+
+fn selected_state_at_sequence(sequence: u64) -> (AppState, EffectScope) {
+    let mut state = AppState::default();
+    reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    state.conversation.applied_sequence = sequence;
+    let scope = state.effect_scope();
+    (state, scope)
+}
+
+fn assistant_block(id: &str, sequence: u64, text: &str) -> MessageBlock {
+    MessageBlock {
+        meta: BlockMeta {
+            id: BlockId(id.to_owned()),
+            revision: sequence,
+            stream_key: Some(StreamKey(id.to_owned())),
+            sequence_no: Some(sequence),
+            occurred_at: None,
+            sensitivity: Sensitivity::OperatorSafe,
+            collapse: CollapsePosture::NeverCollapse,
+        },
+        text: text.to_owned(),
+    }
+}
+
+fn pending_submit_state() -> (AppState, Effect) {
+    let (mut state, _) = selected_state_at_sequence(0);
+    state.composer.buffer = "hello".to_owned();
+    state.composer.cursor = 5;
+    let reduction = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    );
+    (state, reduction.effects[0].clone())
+}
+
+#[test]
+fn bootstrap_emits_connect_and_list_without_selecting_a_session() {
+    let mut state = AppState::default();
+    let reduction = reduce(
+        &mut state,
+        Action::Bootstrap {
+            watch_mode: WatchMode::Stream,
+        },
+    );
+
+    assert_eq!(state.connection, ConnectionState::Connecting);
+    assert_eq!(state.session.selected_session_id, None);
+    assert_eq!(reduction.effects.len(), 2);
+    assert!(matches!(reduction.effects[0].kind, EffectKind::Connect));
+    assert!(matches!(
+        reduction.effects[1].kind,
+        EffectKind::ListSessions
+    ));
+
+    let before = state.clone();
+    let second = reduce(
+        &mut state,
+        Action::Bootstrap {
+            watch_mode: WatchMode::Poll,
+        },
+    );
+    assert_eq!(state, before);
+    assert!(!second.state_changed);
+    assert!(second.effects.is_empty());
+}
+
+#[test]
+fn contiguous_projected_batches_advance_and_upsert_by_block_id() {
+    let (mut state, scope) = selected_state_at_sequence(4);
+    let first = assistant_block("stream-1", 5, "hel");
+    let reduction = reduce(
+        &mut state,
+        Action::Service(ServiceAction::EventsApplied(ProjectedServiceBatch {
+            scope: scope.clone(),
+            session_id: "session-1".to_owned(),
+            through_sequence: 5,
+            conversation: vec![ConversationBlock::Assistant(first)],
+            task: None,
+            tool: None,
+            approval: None,
+        })),
+    );
+
+    assert!(reduction.state_changed);
+    assert_eq!(state.conversation.applied_sequence, 5);
+    assert_eq!(state.conversation.blocks.len(), 1);
+
+    let updated = assistant_block("stream-1", 6, "hello");
+    reduce(
+        &mut state,
+        Action::Service(ServiceAction::EventsApplied(ProjectedServiceBatch {
+            scope,
+            session_id: "session-1".to_owned(),
+            through_sequence: 6,
+            conversation: vec![ConversationBlock::Assistant(updated.clone())],
+            task: None,
+            tool: None,
+            approval: None,
+        })),
+    );
+    assert_eq!(state.conversation.applied_sequence, 6);
+    assert_eq!(state.conversation.blocks.len(), 1);
+    assert_eq!(
+        state.conversation.blocks[0],
+        ConversationBlock::Assistant(updated)
+    );
+}
+
+#[test]
+fn wrong_scope_or_session_projected_batch_is_an_exact_noop() {
+    let (mut state, scope) = selected_state_at_sequence(4);
+    let cases = [
+        ProjectedServiceBatch {
+            scope: EffectScope::root(),
+            session_id: "session-1".to_owned(),
+            through_sequence: 5,
+            conversation: vec![ConversationBlock::Assistant(assistant_block(
+                "wrong-scope",
+                5,
+                "ignored",
+            ))],
+            task: None,
+            tool: None,
+            approval: None,
+        },
+        ProjectedServiceBatch {
+            scope,
+            session_id: "session-2".to_owned(),
+            through_sequence: 5,
+            conversation: vec![ConversationBlock::Assistant(assistant_block(
+                "wrong-session",
+                5,
+                "ignored",
+            ))],
+            task: None,
+            tool: None,
+            approval: None,
+        },
+    ];
+
+    for batch in cases {
+        let before = state.clone();
+        let reduction = reduce(
+            &mut state,
+            Action::Service(ServiceAction::EventsApplied(batch)),
+        );
+        assert_eq!(state, before);
+        assert!(!reduction.state_changed);
+        assert!(reduction.effects.is_empty());
+    }
+}
+
+#[test]
+fn matching_gap_pauses_watch_and_emits_exactly_one_resync() {
+    let (mut state, scope) = selected_state_at_sequence(4);
+    let first = reduce(
+        &mut state,
+        Action::Service(ServiceAction::SequenceGap {
+            scope: scope.clone(),
+            session_id: "session-1".to_owned(),
+            expected: 5,
+            observed: 8,
+        }),
+    );
+    let second = reduce(
+        &mut state,
+        Action::Service(ServiceAction::SequenceGap {
+            scope,
+            session_id: "session-1".to_owned(),
+            expected: 5,
+            observed: 9,
+        }),
+    );
+
+    assert_eq!(state.session.recovery, RecoveryState::Resyncing);
+    assert_eq!(state.connection, ConnectionState::Degraded);
+    assert_eq!(
+        state.notifications.back().map(|notice| notice.code),
+        Some(AppNoticeCode::SequenceGap)
+    );
+    assert_eq!(first.effects.len(), 1);
+    assert!(matches!(
+        &first.effects[0].kind,
+        EffectKind::ResyncSession { session_id } if session_id == "session-1"
+    ));
+    assert!(!second.state_changed);
+    assert!(second.effects.is_empty());
+}
+
+#[test]
+fn resync_replaces_service_truth_and_restarts_watch_from_exact_cursor() {
+    let (mut state, scope) = selected_state_at_sequence(4);
+    state.conversation.blocks = vec![ConversationBlock::Assistant(assistant_block(
+        "old", 4, "stale",
+    ))];
+    let gap = reduce(
+        &mut state,
+        Action::Service(ServiceAction::SequenceGap {
+            scope,
+            session_id: "session-1".to_owned(),
+            expected: 5,
+            observed: 8,
+        }),
+    );
+    let resync = gap.effects[0].clone();
+    let replacement = ConversationBlock::Assistant(assistant_block("new", 8, "truth"));
+
+    let completed = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: resync.id,
+            scope: resync.scope,
+            result: EffectResult::SessionResynced {
+                session_id: "session-1".to_owned(),
+                blocks: vec![replacement.clone()],
+                applied_sequence: 8,
+            },
+        }),
+    );
+
+    assert_eq!(state.conversation.blocks, vec![replacement]);
+    assert_eq!(state.conversation.applied_sequence, 8);
+    assert_eq!(state.session.recovery, RecoveryState::Watching);
+    assert_eq!(completed.effects.len(), 1);
+    assert!(matches!(
+        &completed.effects[0].kind,
+        EffectKind::WatchEvents { session_id, after_sequence }
+            if session_id == "session-1" && *after_sequence == 8
+    ));
+}
+
+#[test]
+fn poll_degradation_emits_one_reconnect_and_reconnected_restarts_watch() {
+    let (mut state, scope) = selected_state_at_sequence(11);
+    let degraded = reduce(
+        &mut state,
+        Action::Service(ServiceAction::WatchModeChanged {
+            scope: scope.clone(),
+            mode: WatchMode::Poll,
+        }),
+    );
+
+    assert_eq!(state.session.watch_mode, WatchMode::Poll);
+    assert_eq!(state.session.reconnect_attempt, Some(1));
+    assert_eq!(state.connection, ConnectionState::Degraded);
+    assert_eq!(
+        state.notifications.back().map(|notice| notice.code),
+        Some(AppNoticeCode::WatchDegraded)
+    );
+    assert_eq!(degraded.effects.len(), 1);
+    assert!(matches!(
+        &degraded.effects[0].kind,
+        EffectKind::Reconnect { session_id, after_sequence, attempt }
+            if session_id == "session-1" && *after_sequence == 11 && *attempt == 1
+    ));
+
+    let before_repeat = state.clone();
+    let repeated = reduce(
+        &mut state,
+        Action::Service(ServiceAction::WatchModeChanged {
+            scope,
+            mode: WatchMode::Poll,
+        }),
+    );
+    assert_eq!(state, before_repeat);
+    assert!(!repeated.state_changed);
+
+    let reconnect = degraded.effects[0].clone();
+    let completed = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: reconnect.id,
+            scope: reconnect.scope,
+            result: EffectResult::Reconnected {
+                session_id: "session-1".to_owned(),
+                after_sequence: 11,
+            },
+        }),
+    );
+    assert_eq!(state.session.reconnect_attempt, None);
+    assert_eq!(state.connection, ConnectionState::Connected);
+    assert!(matches!(
+        &completed.effects[0].kind,
+        EffectKind::WatchEvents { session_id, after_sequence }
+            if session_id == "session-1" && *after_sequence == 11
+    ));
+}
+
+#[test]
+fn session_switch_resets_watch_and_recovery_posture() {
+    let mut state = state_with_selected_session();
+    state.session.watch_mode = WatchMode::Poll;
+    state.session.recovery = RecoveryState::Resyncing;
+    state.session.reconnect_attempt = Some(3);
+
+    reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-2".to_owned())),
+    );
+
+    assert_eq!(state.session.watch_mode, WatchMode::Stream);
+    assert_eq!(state.session.recovery, RecoveryState::Watching);
+    assert_eq!(state.session.reconnect_attempt, None);
+}
+
+#[test]
+fn waiting_approval_reconcile_clears_pending_and_uses_safe_notice() {
+    let (mut state, submit) = pending_submit_state();
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: submit.id,
+            scope: submit.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 7,
+                disposition: SubmitDisposition::WaitingApproval,
+            },
+        }),
+    );
+
+    assert_eq!(state.composer.submission, SubmissionState::Idle);
+    assert_eq!(state.conversation.pending_user, None);
+    assert_eq!(state.conversation.applied_sequence, 7);
+    assert_eq!(
+        state.notifications.back().map(|notice| notice.code),
+        Some(AppNoticeCode::ApprovalRequiresLegacy)
+    );
 }
 
 #[test]
@@ -208,6 +545,8 @@ fn matching_submit_reconcile_clears_pending_posture() {
             result: EffectResult::SubmitReconciled {
                 session_id: "session-1".to_owned(),
                 blocks: Vec::new(),
+                applied_sequence: 0,
+                disposition: SubmitDisposition::Completed,
             },
         }),
     );
@@ -269,6 +608,8 @@ fn wrong_identity_submit_completion_cannot_clear_pending_state() {
             result: EffectResult::SubmitReconciled {
                 session_id: "session-1".to_owned(),
                 blocks: Vec::new(),
+                applied_sequence: 0,
+                disposition: SubmitDisposition::Completed,
             },
         }),
     );

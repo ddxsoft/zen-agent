@@ -1,7 +1,8 @@
 use zen_agent_tui_app::app::{
     reduce, Action, AppNotice, AppNoticeCode, AppState, ComposerAction, DirtyRegions, FocusTarget,
-    NavigationAction, NotificationQueue, Overlay, OverlayKind, PendingUserProjection, Route,
-    SessionAction, StateInvariantError, SubmissionState, NOTIFICATION_CAPACITY,
+    NavigationAction, NotificationQueue, Overlay, OverlayKind, PendingUserProjection,
+    ProjectedServiceBatch, RecoveryState, Route, ServiceAction, SessionAction, StateInvariantError,
+    SubmissionState, NOTIFICATION_CAPACITY,
 };
 use zen_agent_tui_app::effect::EffectId;
 
@@ -144,6 +145,45 @@ fn pending_projection_and_submission_identity_must_match() {
         state.validate(),
         Err(StateInvariantError::PendingSubmissionMismatch)
     );
+}
+
+#[test]
+fn resyncing_requires_a_selected_session() {
+    let mut state = AppState::default();
+    state.session.recovery = RecoveryState::Resyncing;
+
+    assert_eq!(
+        state.validate(),
+        Err(StateInvariantError::ResyncingWithoutSelectedSession)
+    );
+}
+
+#[test]
+fn applied_batches_never_reduce_the_sequence_cursor() {
+    let mut state = AppState::default();
+    reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    state.conversation.applied_sequence = 9;
+    let before = state.clone();
+
+    let reduction = reduce(
+        &mut state,
+        Action::Service(ServiceAction::EventsApplied(ProjectedServiceBatch {
+            scope: before.effect_scope(),
+            session_id: "session-1".to_owned(),
+            through_sequence: 8,
+            conversation: Vec::new(),
+            task: None,
+            tool: None,
+            approval: None,
+        })),
+    );
+
+    assert_eq!(state, before);
+    assert!(!reduction.state_changed);
+    assert!(reduction.effects.is_empty());
 }
 
 #[test]

@@ -4,7 +4,7 @@ mod scope;
 pub use executor::*;
 pub use scope::*;
 
-use crate::app::{ConversationBlock, SessionSummary};
+use crate::app::{ConversationBlock, SessionSummary, SubmitDisposition};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Effect {
@@ -38,7 +38,12 @@ pub enum EffectKind {
     InterruptSession {
         session_id: String,
     },
+    ResyncSession {
+        session_id: String,
+    },
     Reconnect {
+        session_id: String,
+        after_sequence: u64,
         attempt: u32,
     },
     CancelScope {
@@ -60,13 +65,27 @@ pub enum EffectResult {
     SessionLoaded {
         session_id: String,
         blocks: Vec<ConversationBlock>,
+        applied_sequence: u64,
+    },
+    SessionResynced {
+        session_id: String,
+        blocks: Vec<ConversationBlock>,
+        applied_sequence: u64,
     },
     SubmitReconciled {
         session_id: String,
         blocks: Vec<ConversationBlock>,
+        applied_sequence: u64,
+        disposition: SubmitDisposition,
+    },
+    Reconnected {
+        session_id: String,
+        after_sequence: u64,
     },
     Interrupted {
         session_id: String,
+        blocks: Vec<ConversationBlock>,
+        applied_sequence: u64,
     },
     ScopeCancelled,
     Failed(EffectFailureCode),
@@ -80,5 +99,7 @@ pub enum EffectFailureCode {
     SubmitFailed,
     InterruptFailed,
     ReconnectFailed,
+    WatchFailed,
+    ResyncFailed,
     Cancelled,
 }

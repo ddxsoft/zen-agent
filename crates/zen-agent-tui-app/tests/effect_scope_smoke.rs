@@ -1,6 +1,7 @@
 use tokio::sync::mpsc::error::TrySendError;
 use zen_agent_tui_app::app::{
-    reduce, Action, AppNoticeCode, AppState, SessionAction, SessionLoading,
+    reduce, Action, AppNoticeCode, AppState, ServiceAction, SessionAction, SessionLoading,
+    WatchMode,
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectExecutor, EffectFailureCode, EffectId, EffectKind,
@@ -128,6 +129,7 @@ fn old_scope_completion_is_a_strict_noop_after_session_switch() {
             result: EffectResult::SessionLoaded {
                 session_id: "session-1".to_owned(),
                 blocks: Vec::new(),
+                applied_sequence: 0,
             },
         }),
     );
@@ -135,6 +137,46 @@ fn old_scope_completion_is_a_strict_noop_after_session_switch() {
     assert_eq!(state, before);
     assert!(!reduction.state_changed);
     assert!(reduction.effects.is_empty());
+}
+
+#[test]
+fn old_scope_runtime_service_actions_are_strict_noops_after_session_switch() {
+    let mut state = AppState::default();
+    reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    let old_scope = state.effect_scope();
+    reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-2".to_owned())),
+    );
+
+    let before_gap = state.clone();
+    let gap = reduce(
+        &mut state,
+        Action::Service(ServiceAction::SequenceGap {
+            scope: old_scope.clone(),
+            session_id: "session-1".to_owned(),
+            expected: 1,
+            observed: 3,
+        }),
+    );
+    assert_eq!(state, before_gap);
+    assert!(!gap.state_changed);
+    assert!(gap.effects.is_empty());
+
+    let before_mode = state.clone();
+    let mode = reduce(
+        &mut state,
+        Action::Service(ServiceAction::WatchModeChanged {
+            scope: old_scope,
+            mode: WatchMode::Poll,
+        }),
+    );
+    assert_eq!(state, before_mode);
+    assert!(!mode.state_changed);
+    assert!(mode.effects.is_empty());
 }
 
 #[test]
@@ -154,12 +196,21 @@ fn matching_load_completion_retires_identity_and_updates_selected_projection() {
             result: EffectResult::SessionLoaded {
                 session_id: "session-1".to_owned(),
                 blocks: Vec::new(),
+                applied_sequence: 0,
             },
         }),
     );
 
     assert!(completed.state_changed);
     assert_eq!(state.session.loading, SessionLoading::Idle);
+    assert_eq!(completed.effects.len(), 1);
+    assert!(matches!(
+        &completed.effects[0].kind,
+        EffectKind::WatchEvents {
+            session_id,
+            after_sequence: 0
+        } if session_id == "session-1"
+    ));
     let after_first = state.clone();
     let current_scope = state.effect_scope();
 
@@ -171,6 +222,7 @@ fn matching_load_completion_retires_identity_and_updates_selected_projection() {
             result: EffectResult::SessionLoaded {
                 session_id: "session-1".to_owned(),
                 blocks: Vec::new(),
+                applied_sequence: 0,
             },
         }),
     );

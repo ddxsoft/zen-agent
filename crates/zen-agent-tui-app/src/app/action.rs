@@ -1,11 +1,14 @@
 use std::time::Instant;
 
-use crate::effect::EffectCompletion;
+use crate::effect::{EffectCompletion, EffectScope};
 
-use super::{ConnectionState, OverlayKind};
+use super::{ConnectionState, OverlayKind, ProjectedServiceBatch, WatchMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+// M3 freezes owned Action messages; boxing Service would change the public runtime contract.
+#[allow(clippy::large_enum_variant)]
 pub enum Action {
+    Bootstrap { watch_mode: WatchMode },
     Terminal(TerminalAction),
     Navigation(NavigationAction),
     Composer(ComposerAction),
@@ -49,6 +52,19 @@ pub enum SessionAction {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+// ProjectedServiceBatch intentionally owns all safe projections as one atomic reducer input.
+#[allow(clippy::large_enum_variant)]
 pub enum ServiceAction {
     ConnectionChanged(ConnectionState),
+    EventsApplied(ProjectedServiceBatch),
+    SequenceGap {
+        scope: EffectScope,
+        session_id: String,
+        expected: u64,
+        observed: u64,
+    },
+    WatchModeChanged {
+        scope: EffectScope,
+        mode: WatchMode,
+    },
 }
