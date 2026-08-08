@@ -1,8 +1,8 @@
 use zen_agent_tui_app::app::{
     reduce, Action, AppNotice, AppNoticeCode, AppState, ComposerAction, DirtyRegions, FocusTarget,
     NavigationAction, NotificationQueue, Overlay, OverlayKind, PendingUserProjection,
-    ProjectedServiceBatch, RecoveryState, Route, ServiceAction, SessionAction, StateInvariantError,
-    SubmissionState, NOTIFICATION_CAPACITY,
+    ProjectedServiceBatch, RecoveryState, Route, ServiceAction, SessionAction, SessionSummary,
+    StateInvariantError, SubmissionState, NOTIFICATION_CAPACITY,
 };
 use zen_agent_tui_app::effect::EffectId;
 
@@ -16,6 +16,14 @@ enum Operation {
     Submit,
     SelectFirst,
     SelectSecond,
+    InsertText,
+    Backspace,
+    MoveNext,
+    Activate,
+    Escape,
+    OpenSessions,
+    OpenContext,
+    InterruptOrClear,
 }
 
 fn apply(state: &mut AppState, operation: Operation) {
@@ -30,6 +38,18 @@ fn apply(state: &mut AppState, operation: Operation) {
         Operation::Submit => Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
         Operation::SelectFirst => Action::Session(SessionAction::Select("session-1".to_owned())),
         Operation::SelectSecond => Action::Session(SessionAction::Select("session-2".to_owned())),
+        Operation::InsertText => Action::Composer(ComposerAction::InsertText("好".to_owned())),
+        Operation::Backspace => Action::Composer(ComposerAction::Backspace),
+        Operation::MoveNext => Action::Navigation(NavigationAction::MoveNext),
+        Operation::Activate => Action::Navigation(NavigationAction::Activate),
+        Operation::Escape => Action::Navigation(NavigationAction::Escape),
+        Operation::OpenSessions => {
+            Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Sessions))
+        }
+        Operation::OpenContext => {
+            Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Context))
+        }
+        Operation::InterruptOrClear => Action::Navigation(NavigationAction::InterruptOrClear),
     };
     reduce(state, action);
 }
@@ -188,7 +208,7 @@ fn applied_batches_never_reduce_the_sequence_cursor() {
 
 #[test]
 fn every_four_action_sequence_preserves_state_invariants() {
-    const OPS: [Operation; 8] = [
+    const OPS: [Operation; 16] = [
         Operation::FocusNext,
         Operation::FocusPrevious,
         Operation::OpenHelp,
@@ -197,6 +217,14 @@ fn every_four_action_sequence_preserves_state_invariants() {
         Operation::Submit,
         Operation::SelectFirst,
         Operation::SelectSecond,
+        Operation::InsertText,
+        Operation::Backspace,
+        Operation::MoveNext,
+        Operation::Activate,
+        Operation::Escape,
+        Operation::OpenSessions,
+        Operation::OpenContext,
+        Operation::InterruptOrClear,
     ];
 
     for first in OPS {
@@ -215,6 +243,36 @@ fn every_four_action_sequence_preserves_state_invariants() {
             }
         }
     }
+}
+
+#[test]
+fn non_empty_session_summaries_require_an_in_bounds_highlight() {
+    let mut state = AppState::default();
+    state.session.summaries = vec![SessionSummary {
+        session_id: "session-1".to_owned(),
+        title: "one".to_owned(),
+    }];
+
+    assert_eq!(
+        state.validate(),
+        Err(StateInvariantError::SessionHighlightMissing)
+    );
+    state.session.highlighted_index = Some(1);
+    assert_eq!(
+        state.validate(),
+        Err(StateInvariantError::SessionHighlightOutOfBounds)
+    );
+}
+
+#[test]
+fn interrupt_posture_requires_a_pending_submission() {
+    let mut state = AppState::default();
+    state.composer.interrupt_pending = true;
+
+    assert_eq!(
+        state.validate(),
+        Err(StateInvariantError::InterruptWithoutPendingSubmission)
+    );
 }
 
 #[test]

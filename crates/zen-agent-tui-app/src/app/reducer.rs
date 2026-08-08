@@ -30,25 +30,12 @@ pub fn reduce(state: &mut AppState, action: Action) -> Reduction {
     let reduction = match action {
         Action::Bootstrap { watch_mode } => reduce_bootstrap(state, watch_mode),
         Action::Navigation(action) => reduce_navigation(state, action),
-        Action::Composer(ComposerAction::ReplaceBuffer(buffer)) => {
-            state.composer.cursor = buffer.len();
-            state.composer.buffer = buffer;
-            state.dirty.composer = true;
-            Reduction::changed(Vec::new())
-        }
-        Action::Composer(ComposerAction::Clear) => {
-            state.composer.buffer.clear();
-            state.composer.cursor = 0;
-            state.dirty.composer = true;
-            Reduction::changed(Vec::new())
-        }
-        Action::Composer(ComposerAction::Submit { skills }) => reduce_submit(state, skills),
-        Action::Session(SessionAction::Select(session_id)) => {
-            reduce_session_select(state, session_id)
-        }
+        Action::Composer(action) => reduce_composer(state, action),
+        Action::Chat(action) => reduce_chat(state, action),
+        Action::Session(action) => reduce_session(state, action),
         Action::Service(action) => reduce_service(state, action),
         Action::EffectCompleted(completion) => reduce_completion(state, completion),
-        Action::Terminal(_) | Action::Chat(_) | Action::Tick(_) => Reduction::unchanged(),
+        Action::Terminal(_) | Action::Tick(_) => Reduction::unchanged(),
     };
 
     debug_assert!(state.validate().is_ok());
@@ -123,6 +110,8 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
             state.dirty.conversation = true;
         }
     }
+    bound_conversation_projection(&mut state.conversation.blocks);
+    clamp_conversation_scroll(state);
 
     if let Some(task) = batch.task {
         if state.context.task.as_ref() != Some(&task) {
@@ -288,6 +277,8 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
         }
         EffectResult::SessionsListed(summaries) => {
             state.session.summaries = summaries;
+            state.session.highlighted_index = selected_summary_index(state)
+                .or_else(|| (!state.session.summaries.is_empty()).then_some(0));
             state.session.loading = SessionLoading::Idle;
             state.dirty.sessions = true;
         }
@@ -334,7 +325,16 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             blocks,
             applied_sequence,
             ..
-        } => replace_session_projection(state, blocks, applied_sequence),
+        } => {
+            if let Some(pending) = state.conversation.pending_user.take() {
+                state.retire_effect(pending.effect_id);
+            }
+            clear_interrupt_posture(state);
+            state.composer.submission = SubmissionState::Idle;
+            state.dirty.composer = true;
+            state.dirty.status_bar = true;
+            replace_session_projection(state, blocks, applied_sequence);
+        }
         EffectResult::ScopeCancelled => {}
         EffectResult::SubmitReconciled {
             blocks,
@@ -342,6 +342,7 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             disposition,
             ..
         } => {
+            clear_interrupt_posture(state);
             replace_session_projection(state, blocks, applied_sequence);
             state.conversation.pending_user = None;
             state.composer.submission = SubmissionState::Idle;
@@ -361,6 +362,7 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 .map(|pending| pending.effect_id)
                 == Some(completion.id) =>
         {
+            clear_interrupt_posture(state);
             let pending = state
                 .conversation
                 .pending_user
@@ -377,6 +379,9 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             state.dirty.status_bar = true;
         }
         EffectResult::Failed(code) => {
+            if code == EffectFailureCode::InterruptFailed {
+                clear_interrupt_posture(state);
+            }
             state.session.loading = SessionLoading::Idle;
             state.notifications.push(AppNotice {
                 code: AppNoticeCode::EffectFailed(code),
@@ -394,10 +399,124 @@ fn replace_session_projection(
     applied_sequence: u64,
 ) {
     state.conversation.blocks = blocks;
+    bound_conversation_projection(&mut state.conversation.blocks);
     state.conversation.applied_sequence = applied_sequence;
     state.conversation.scroll_offset = 0;
     state.conversation.follow = true;
     state.dirty.conversation = true;
+}
+
+fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
+    if matches!(action, ComposerAction::ConfigureSkills(_)) {
+        let ComposerAction::ConfigureSkills(skills) = action else {
+            unreachable!("configure match checked above");
+        };
+        if state.composer.configured_skills == skills {
+            return Reduction::unchanged();
+        }
+        state.composer.configured_skills = skills;
+        return Reduction::changed(Vec::new());
+    }
+    if state.overlay.is_some() {
+        return Reduction::unchanged();
+    }
+
+    match action {
+        ComposerAction::ConfigureSkills(_) => unreachable!("handled above"),
+        ComposerAction::ReplaceBuffer(buffer) => {
+            state.composer.cursor = buffer.len();
+            state.composer.buffer = buffer;
+            mark_composer_changed(state)
+        }
+        ComposerAction::InsertText(text) if state.focus == FocusTarget::Composer => {
+            if text.is_empty() {
+                return Reduction::unchanged();
+            }
+            state
+                .composer
+                .buffer
+                .insert_str(state.composer.cursor, &text);
+            state.composer.cursor += text.len();
+            mark_composer_changed(state)
+        }
+        ComposerAction::Backspace if state.focus == FocusTarget::Composer => {
+            let previous = previous_char_boundary(&state.composer.buffer, state.composer.cursor);
+            if previous == state.composer.cursor {
+                return Reduction::unchanged();
+            }
+            state.composer.buffer.drain(previous..state.composer.cursor);
+            state.composer.cursor = previous;
+            mark_composer_changed(state)
+        }
+        ComposerAction::Delete if state.focus == FocusTarget::Composer => {
+            let next = next_char_boundary(&state.composer.buffer, state.composer.cursor);
+            if next == state.composer.cursor {
+                return Reduction::unchanged();
+            }
+            state.composer.buffer.drain(state.composer.cursor..next);
+            mark_composer_changed(state)
+        }
+        ComposerAction::MoveLeft if state.focus == FocusTarget::Composer => {
+            let previous = previous_char_boundary(&state.composer.buffer, state.composer.cursor);
+            if previous == state.composer.cursor {
+                return Reduction::unchanged();
+            }
+            state.composer.cursor = previous;
+            mark_composer_changed(state)
+        }
+        ComposerAction::MoveRight if state.focus == FocusTarget::Composer => {
+            let next = next_char_boundary(&state.composer.buffer, state.composer.cursor);
+            if next == state.composer.cursor {
+                return Reduction::unchanged();
+            }
+            state.composer.cursor = next;
+            mark_composer_changed(state)
+        }
+        ComposerAction::InsertNewline if state.focus == FocusTarget::Composer => {
+            state.composer.buffer.insert(state.composer.cursor, '\n');
+            state.composer.cursor += 1;
+            mark_composer_changed(state)
+        }
+        ComposerAction::Clear => clear_composer(state),
+        ComposerAction::Submit { skills } => reduce_submit(state, skills),
+        ComposerAction::InsertText(_)
+        | ComposerAction::Backspace
+        | ComposerAction::Delete
+        | ComposerAction::MoveLeft
+        | ComposerAction::MoveRight
+        | ComposerAction::InsertNewline => Reduction::unchanged(),
+    }
+}
+
+fn reduce_chat(state: &mut AppState, action: ChatAction) -> Reduction {
+    if state.overlay.is_some() {
+        return Reduction::unchanged();
+    }
+    match action {
+        ChatAction::ScrollBy(delta) => scroll_conversation(state, delta),
+        ChatAction::FollowLatest => {
+            if state.conversation.scroll_offset == 0 && state.conversation.follow {
+                return Reduction::unchanged();
+            }
+            state.conversation.scroll_offset = 0;
+            state.conversation.follow = true;
+            state.dirty.conversation = true;
+            state.dirty.status_bar = true;
+            Reduction::changed(Vec::new())
+        }
+    }
+}
+
+fn reduce_session(state: &mut AppState, action: SessionAction) -> Reduction {
+    if state.overlay.is_some() {
+        return Reduction::unchanged();
+    }
+    match action {
+        SessionAction::HighlightPrevious => move_session_highlight(state, -1),
+        SessionAction::HighlightNext => move_session_highlight(state, 1),
+        SessionAction::ActivateHighlighted => activate_highlighted_session(state),
+        SessionAction::Select(session_id) => reduce_session_select(state, session_id),
+    }
 }
 
 fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
@@ -433,32 +552,59 @@ fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
 }
 
 fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reduction {
+    if let Some(overlay) = state.overlay {
+        return match (overlay.kind, action) {
+            (OverlayKind::Sessions, NavigationAction::MovePrevious) => {
+                move_session_highlight(state, -1)
+            }
+            (OverlayKind::Sessions, NavigationAction::MoveNext) => move_session_highlight(state, 1),
+            (OverlayKind::Sessions, NavigationAction::Activate) => {
+                activate_highlighted_session(state)
+            }
+            (_, NavigationAction::CloseOverlay | NavigationAction::Escape) => close_overlay(state),
+            _ => Reduction::unchanged(),
+        };
+    }
+
     match action {
-        NavigationAction::FocusNext if state.overlay.is_none() => {
+        NavigationAction::FocusNext => {
             state.focus = state.focus.next();
             state.dirty.status_bar = true;
             Reduction::changed(Vec::new())
         }
-        NavigationAction::FocusPrevious if state.overlay.is_none() => {
+        NavigationAction::FocusPrevious => {
             state.focus = state.focus.previous();
             state.dirty.status_bar = true;
             Reduction::changed(Vec::new())
         }
-        NavigationAction::OpenOverlay(kind) if state.overlay.is_none() => {
+        NavigationAction::MovePrevious => match state.focus {
+            FocusTarget::Sessions => move_session_highlight(state, -1),
+            FocusTarget::Conversation => scroll_conversation(state, 1),
+            FocusTarget::Context | FocusTarget::Composer => Reduction::unchanged(),
+        },
+        NavigationAction::MoveNext => match state.focus {
+            FocusTarget::Sessions => move_session_highlight(state, 1),
+            FocusTarget::Conversation => scroll_conversation(state, -1),
+            FocusTarget::Context | FocusTarget::Composer => Reduction::unchanged(),
+        },
+        NavigationAction::Activate => match state.focus {
+            FocusTarget::Sessions => activate_highlighted_session(state),
+            FocusTarget::Composer => reduce_submit(state, state.composer.configured_skills.clone()),
+            FocusTarget::Conversation | FocusTarget::Context => Reduction::unchanged(),
+        },
+        NavigationAction::OpenOverlay(kind) => {
             state.overlay = Some(Overlay::new(kind, state.focus));
-            state.dirty.overlay = true;
-            Reduction::changed(Vec::new())
-        }
-        NavigationAction::CloseOverlay => {
-            let Some(overlay) = state.overlay.take() else {
-                return Reduction::unchanged();
-            };
-            state.focus = overlay.return_focus;
+            match kind {
+                OverlayKind::Sessions => state.focus = FocusTarget::Sessions,
+                OverlayKind::Context => state.focus = FocusTarget::Context,
+                OverlayKind::Command | OverlayKind::Help => {}
+            }
             state.dirty.overlay = true;
             state.dirty.status_bar = true;
             Reduction::changed(Vec::new())
         }
-        _ => Reduction::unchanged(),
+        NavigationAction::CloseOverlay | NavigationAction::Escape => Reduction::unchanged(),
+        NavigationAction::InterruptOrClear => reduce_interrupt_or_clear(state),
     }
 }
 
@@ -483,12 +629,22 @@ fn reduce_session_select(state: &mut AppState, session_id: String) -> Reduction 
     };
     state.session.generation = next_generation;
     state.session.selected_session_id = Some(session_id.clone());
+    if let Some(index) = state
+        .session
+        .summaries
+        .iter()
+        .position(|summary| summary.session_id == session_id)
+    {
+        state.session.highlighted_index = Some(index);
+    }
     state.session.loading = SessionLoading::LoadingSelected;
     state.session.watch_mode = WatchMode::Stream;
     state.session.recovery = RecoveryState::Watching;
     state.session.reconnect_attempt = None;
     state.session.active_effects.clear();
     state.composer.submission = SubmissionState::Idle;
+    state.composer.interrupt_pending = false;
+    state.composer.interrupt_effect_id = None;
     state.conversation = ConversationState {
         follow: true,
         ..ConversationState::default()
@@ -498,6 +654,169 @@ fn reduce_session_select(state: &mut AppState, session_id: String) -> Reduction 
     let cancel = state.issue_effect(EffectKind::CancelScope { cancelled_scope });
     let load = state.issue_effect(EffectKind::LoadSession { session_id });
     Reduction::changed(vec![cancel, load])
+}
+
+fn close_overlay(state: &mut AppState) -> Reduction {
+    let Some(overlay) = state.overlay.take() else {
+        return Reduction::unchanged();
+    };
+    state.focus = overlay.return_focus;
+    state.dirty.overlay = true;
+    state.dirty.status_bar = true;
+    Reduction::changed(Vec::new())
+}
+
+fn reduce_interrupt_or_clear(state: &mut AppState) -> Reduction {
+    match state.composer.submission {
+        SubmissionState::Pending { .. } => {
+            if state.composer.interrupt_pending || !state.can_issue_effects(1) {
+                return Reduction::unchanged();
+            }
+            let Some(session_id) = state.session.selected_session_id.clone() else {
+                return invalid_action(state);
+            };
+            let effect = state.issue_effect(EffectKind::InterruptSession { session_id });
+            state.composer.interrupt_pending = true;
+            state.composer.interrupt_effect_id = Some(effect.id);
+            state.dirty.status_bar = true;
+            Reduction::changed(vec![effect])
+        }
+        SubmissionState::Idle if !state.composer.buffer.is_empty() => clear_composer(state),
+        SubmissionState::Idle => {
+            state.notifications.push(AppNotice {
+                code: AppNoticeCode::UseCtrlQToQuit,
+            });
+            state.dirty.status_bar = true;
+            Reduction::changed(Vec::new())
+        }
+    }
+}
+
+fn clear_interrupt_posture(state: &mut AppState) {
+    if let Some(interrupt_id) = state.composer.interrupt_effect_id.take() {
+        state.retire_effect(interrupt_id);
+    }
+    state.composer.interrupt_pending = false;
+}
+
+fn clear_composer(state: &mut AppState) -> Reduction {
+    if state.composer.buffer.is_empty() && state.composer.cursor == 0 {
+        return Reduction::unchanged();
+    }
+    state.composer.buffer.clear();
+    state.composer.cursor = 0;
+    mark_composer_changed(state)
+}
+
+fn mark_composer_changed(state: &mut AppState) -> Reduction {
+    state.dirty.composer = true;
+    Reduction::changed(Vec::new())
+}
+
+fn previous_char_boundary(buffer: &str, cursor: usize) -> usize {
+    buffer[..cursor]
+        .char_indices()
+        .next_back()
+        .map_or(cursor, |(index, _)| index)
+}
+
+fn next_char_boundary(buffer: &str, cursor: usize) -> usize {
+    buffer[cursor..]
+        .chars()
+        .next()
+        .map_or(cursor, |character| cursor + character.len_utf8())
+}
+
+fn move_session_highlight(state: &mut AppState, direction: i32) -> Reduction {
+    let len = state.session.summaries.len();
+    if len == 0 {
+        return Reduction::unchanged();
+    }
+    let current = state.session.highlighted_index.unwrap_or(0);
+    let next = if direction < 0 {
+        current.checked_sub(1).unwrap_or(len - 1)
+    } else {
+        (current + 1) % len
+    };
+    if state.session.highlighted_index == Some(next) {
+        return Reduction::unchanged();
+    }
+    state.session.highlighted_index = Some(next);
+    state.dirty.sessions = true;
+    Reduction::changed(Vec::new())
+}
+
+fn activate_highlighted_session(state: &mut AppState) -> Reduction {
+    let Some(index) = state.session.highlighted_index else {
+        return Reduction::unchanged();
+    };
+    let Some(session_id) = state
+        .session
+        .summaries
+        .get(index)
+        .map(|summary| summary.session_id.clone())
+    else {
+        return invalid_action(state);
+    };
+    reduce_session_select(state, session_id)
+}
+
+fn scroll_conversation(state: &mut AppState, delta: i32) -> Reduction {
+    let maximum = state.conversation.blocks.len().saturating_sub(1);
+    let next = if delta >= 0 {
+        state
+            .conversation
+            .scroll_offset
+            .saturating_add(delta as usize)
+            .min(maximum)
+    } else {
+        state
+            .conversation
+            .scroll_offset
+            .saturating_sub(delta.unsigned_abs() as usize)
+    };
+    if next == state.conversation.scroll_offset {
+        return Reduction::unchanged();
+    }
+    state.conversation.scroll_offset = next;
+    state.conversation.follow = next == 0;
+    state.dirty.conversation = true;
+    state.dirty.status_bar = true;
+    Reduction::changed(Vec::new())
+}
+
+fn selected_summary_index(state: &AppState) -> Option<usize> {
+    let selected = state.session.selected_session_id.as_deref()?;
+    state
+        .session
+        .summaries
+        .iter()
+        .position(|summary| summary.session_id == selected)
+}
+
+fn bound_conversation_projection(blocks: &mut Vec<ConversationBlock>) {
+    let had_omission = blocks
+        .first()
+        .is_some_and(|block| block.block_id().0 == OMITTED_BLOCKS_NOTICE_ID);
+    if had_omission {
+        blocks.remove(0);
+    }
+
+    let must_omit = had_omission || blocks.len() > CONVERSATION_BLOCK_CAPACITY;
+    if !must_omit {
+        return;
+    }
+    let retained_service_blocks = CONVERSATION_BLOCK_CAPACITY - 1;
+    if blocks.len() > retained_service_blocks {
+        blocks.drain(..blocks.len() - retained_service_blocks);
+    }
+    blocks.insert(0, omission_notice());
+}
+
+fn clamp_conversation_scroll(state: &mut AppState) {
+    let maximum = state.conversation.blocks.len().saturating_sub(1);
+    state.conversation.scroll_offset = state.conversation.scroll_offset.min(maximum);
+    state.conversation.follow = state.conversation.scroll_offset == 0;
 }
 
 fn invalid_action(state: &mut AppState) -> Reduction {

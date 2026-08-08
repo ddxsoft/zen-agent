@@ -4,7 +4,7 @@ use zen_agent_presentation::{
 use zen_agent_tui_app::app::{
     reduce, Action, AppNoticeCode, AppState, ComposerAction, ConnectionState, ConversationBlock,
     FocusTarget, NavigationAction, OverlayKind, ProjectedServiceBatch, RecoveryState,
-    ServiceAction, SessionAction, SubmissionState, SubmitDisposition, WatchMode,
+    ServiceAction, SessionAction, SessionSummary, SubmissionState, SubmitDisposition, WatchMode,
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectFailureCode, EffectId, EffectKind, EffectResult, EffectScope,
@@ -616,4 +616,393 @@ fn wrong_identity_submit_completion_cannot_clear_pending_state() {
 
     assert_eq!(state, before);
     assert!(!reduction.state_changed);
+}
+
+#[test]
+fn composer_insert_delete_and_cursor_moves_preserve_utf8_boundaries() {
+    let mut state = AppState::default();
+    reduce(
+        &mut state,
+        Action::Composer(ComposerAction::ReplaceBuffer("a好b".to_owned())),
+    );
+
+    reduce(&mut state, Action::Composer(ComposerAction::MoveLeft));
+    reduce(&mut state, Action::Composer(ComposerAction::Backspace));
+    assert_eq!(state.composer.buffer, "ab");
+    assert_eq!(state.composer.cursor, 1);
+
+    reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("你".to_owned())),
+    );
+    assert_eq!(state.composer.buffer, "a你b");
+    assert_eq!(state.composer.cursor, "a你".len());
+
+    reduce(&mut state, Action::Composer(ComposerAction::MoveLeft));
+    reduce(&mut state, Action::Composer(ComposerAction::Delete));
+    assert_eq!(state.composer.buffer, "ab");
+    assert_eq!(state.composer.cursor, 1);
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn alt_enter_action_inserts_a_newline_without_submitting() {
+    let mut state = state_with_selected_session();
+    reduce(
+        &mut state,
+        Action::Composer(ComposerAction::ReplaceBuffer("hello".to_owned())),
+    );
+
+    let reduction = reduce(&mut state, Action::Composer(ComposerAction::InsertNewline));
+
+    assert_eq!(state.composer.buffer, "hello\n");
+    assert_eq!(state.composer.submission, SubmissionState::Idle);
+    assert!(reduction.effects.is_empty());
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn activate_on_composer_submits_with_configured_preview_skills() {
+    let mut state = state_with_selected_session();
+    reduce(
+        &mut state,
+        Action::Composer(ComposerAction::ConfigureSkills(vec![
+            "skill.safe".to_owned()
+        ])),
+    );
+    reduce(
+        &mut state,
+        Action::Composer(ComposerAction::ReplaceBuffer("hello".to_owned())),
+    );
+
+    let reduction = reduce(&mut state, Action::Navigation(NavigationAction::Activate));
+
+    assert!(matches!(
+        &reduction.effects[0].kind,
+        EffectKind::SubmitPrompt { skills, .. } if skills == &["skill.safe".to_owned()]
+    ));
+    assert!(matches!(
+        state.composer.submission,
+        SubmissionState::Pending { .. }
+    ));
+}
+
+#[test]
+fn session_highlight_wraps_and_activate_selects_the_highlighted_session() {
+    let mut state = AppState::default();
+    state.session.summaries = vec![
+        SessionSummary {
+            session_id: "session-1".to_owned(),
+            title: "one".to_owned(),
+        },
+        SessionSummary {
+            session_id: "session-2".to_owned(),
+            title: "two".to_owned(),
+        },
+    ];
+    state.session.highlighted_index = Some(0);
+    state.focus = FocusTarget::Sessions;
+
+    reduce(
+        &mut state,
+        Action::Session(SessionAction::HighlightPrevious),
+    );
+    assert_eq!(state.session.highlighted_index, Some(1));
+    reduce(&mut state, Action::Session(SessionAction::HighlightNext));
+    assert_eq!(state.session.highlighted_index, Some(0));
+    reduce(&mut state, Action::Session(SessionAction::HighlightNext));
+
+    let reduction = reduce(
+        &mut state,
+        Action::Session(SessionAction::ActivateHighlighted),
+    );
+    assert_eq!(
+        state.session.selected_session_id.as_deref(),
+        Some("session-2")
+    );
+    assert!(matches!(
+        &reduction.effects[1].kind,
+        EffectKind::LoadSession { session_id } if session_id == "session-2"
+    ));
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn sessions_list_completion_highlights_the_selected_summary() {
+    let mut state = AppState::default();
+    state.session.selected_session_id = Some("session-2".to_owned());
+    let bootstrap = reduce(
+        &mut state,
+        Action::Bootstrap {
+            watch_mode: WatchMode::Stream,
+        },
+    );
+    let list = bootstrap
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::ListSessions))
+        .expect("bootstrap emits list");
+
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: list.id,
+            scope: list.scope,
+            result: EffectResult::SessionsListed(vec![
+                SessionSummary {
+                    session_id: "session-1".to_owned(),
+                    title: "one".to_owned(),
+                },
+                SessionSummary {
+                    session_id: "session-2".to_owned(),
+                    title: "two".to_owned(),
+                },
+            ]),
+        }),
+    );
+
+    assert_eq!(state.session.highlighted_index, Some(1));
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn escape_closes_command_help_and_drawer_overlays_before_chat() {
+    for kind in [
+        OverlayKind::Command,
+        OverlayKind::Help,
+        OverlayKind::Sessions,
+        OverlayKind::Context,
+    ] {
+        let mut state = AppState::default();
+        let original_focus = state.focus;
+        reduce(
+            &mut state,
+            Action::Navigation(NavigationAction::OpenOverlay(kind)),
+        );
+        assert_eq!(state.overlay.map(|overlay| overlay.kind), Some(kind));
+
+        let closed = reduce(&mut state, Action::Navigation(NavigationAction::Escape));
+        assert!(closed.state_changed);
+        assert_eq!(state.overlay, None);
+        assert_eq!(state.focus, original_focus);
+
+        let before = state.clone();
+        let idle_escape = reduce(&mut state, Action::Navigation(NavigationAction::Escape));
+        assert_eq!(state, before);
+        assert!(!idle_escape.state_changed);
+    }
+}
+
+#[test]
+fn overlay_blocks_composer_session_and_conversation_actions() {
+    let mut state = AppState::default();
+    state.session.summaries = vec![SessionSummary {
+        session_id: "session-1".to_owned(),
+        title: "one".to_owned(),
+    }];
+    state.session.highlighted_index = Some(0);
+    state.conversation.blocks = vec![ConversationBlock::Assistant(assistant_block(
+        "block-1", 1, "hello",
+    ))];
+    reduce(
+        &mut state,
+        Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Help)),
+    );
+    let before = state.clone();
+
+    for action in [
+        Action::Composer(ComposerAction::InsertText("x".to_owned())),
+        Action::Session(SessionAction::HighlightNext),
+        Action::Chat(zen_agent_tui_app::app::ChatAction::ScrollBy(1)),
+        Action::Navigation(NavigationAction::MoveNext),
+    ] {
+        let reduction = reduce(&mut state, action);
+        assert!(!reduction.state_changed);
+        assert!(reduction.effects.is_empty());
+        assert_eq!(state, before);
+    }
+}
+
+#[test]
+fn sessions_drawer_allows_its_own_highlight_and_activate_actions() {
+    let mut state = AppState::default();
+    state.session.summaries = vec![
+        SessionSummary {
+            session_id: "session-1".to_owned(),
+            title: "one".to_owned(),
+        },
+        SessionSummary {
+            session_id: "session-2".to_owned(),
+            title: "two".to_owned(),
+        },
+    ];
+    state.session.highlighted_index = Some(0);
+    reduce(
+        &mut state,
+        Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Sessions)),
+    );
+
+    reduce(&mut state, Action::Navigation(NavigationAction::MoveNext));
+    assert_eq!(state.session.highlighted_index, Some(1));
+
+    let activated = reduce(&mut state, Action::Navigation(NavigationAction::Activate));
+    assert_eq!(
+        state.session.selected_session_id.as_deref(),
+        Some("session-2")
+    );
+    assert!(matches!(
+        &activated.effects[1].kind,
+        EffectKind::LoadSession { session_id } if session_id == "session-2"
+    ));
+}
+
+#[test]
+fn scroll_offset_saturates_and_follow_resumes_at_zero() {
+    let mut state = AppState {
+        focus: FocusTarget::Conversation,
+        ..AppState::default()
+    };
+    state.conversation.blocks = (0..3)
+        .map(|index| {
+            ConversationBlock::Assistant(assistant_block(&format!("block-{index}"), index, "text"))
+        })
+        .collect();
+
+    reduce(
+        &mut state,
+        Action::Chat(zen_agent_tui_app::app::ChatAction::ScrollBy(8)),
+    );
+    assert_eq!(state.conversation.scroll_offset, 2);
+    assert!(!state.conversation.follow);
+
+    reduce(&mut state, Action::Navigation(NavigationAction::MoveNext));
+    assert_eq!(state.conversation.scroll_offset, 1);
+    reduce(
+        &mut state,
+        Action::Chat(zen_agent_tui_app::app::ChatAction::ScrollBy(-8)),
+    );
+    assert_eq!(state.conversation.scroll_offset, 0);
+    assert!(state.conversation.follow);
+}
+
+#[test]
+fn ctrl_c_interrupts_once_while_pending() {
+    let (mut state, _) = pending_submit_state();
+
+    let first = reduce(
+        &mut state,
+        Action::Navigation(NavigationAction::InterruptOrClear),
+    );
+    assert!(state.composer.interrupt_pending);
+    assert_eq!(first.effects.len(), 1);
+    assert!(matches!(
+        &first.effects[0].kind,
+        EffectKind::InterruptSession { session_id } if session_id == "session-1"
+    ));
+
+    let before = state.clone();
+    let second = reduce(
+        &mut state,
+        Action::Navigation(NavigationAction::InterruptOrClear),
+    );
+    assert_eq!(state, before);
+    assert!(!second.state_changed);
+    assert!(second.effects.is_empty());
+}
+
+#[test]
+fn ctrl_c_clears_idle_non_empty_composer() {
+    let mut state = AppState::default();
+    state.composer.buffer = "draft".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+
+    reduce(
+        &mut state,
+        Action::Navigation(NavigationAction::InterruptOrClear),
+    );
+
+    assert!(state.composer.buffer.is_empty());
+    assert_eq!(state.composer.cursor, 0);
+}
+
+#[test]
+fn ctrl_c_on_idle_empty_composer_emits_use_ctrl_q_notice() {
+    let mut state = AppState::default();
+
+    reduce(
+        &mut state,
+        Action::Navigation(NavigationAction::InterruptOrClear),
+    );
+
+    assert_eq!(
+        state.notifications.back().map(|notice| notice.code),
+        Some(AppNoticeCode::UseCtrlQToQuit)
+    );
+}
+
+#[test]
+fn interrupt_completion_and_failure_clear_interrupt_pending() {
+    let (mut interrupted_state, submit) = pending_submit_state();
+    let interrupt = reduce(
+        &mut interrupted_state,
+        Action::Navigation(NavigationAction::InterruptOrClear),
+    )
+    .effects[0]
+        .clone();
+
+    reduce(
+        &mut interrupted_state,
+        Action::EffectCompleted(EffectCompletion {
+            id: interrupt.id,
+            scope: interrupt.scope.clone(),
+            result: EffectResult::Interrupted {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 1,
+            },
+        }),
+    );
+    assert!(!interrupted_state.composer.interrupt_pending);
+    assert_eq!(interrupted_state.composer.submission, SubmissionState::Idle);
+    assert_eq!(interrupted_state.conversation.pending_user, None);
+    let late_submit = reduce(
+        &mut interrupted_state,
+        Action::EffectCompleted(EffectCompletion {
+            id: submit.id,
+            scope: submit.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: vec![ConversationBlock::Assistant(assistant_block(
+                    "late", 2, "late",
+                ))],
+                applied_sequence: 2,
+                disposition: SubmitDisposition::Completed,
+            },
+        }),
+    );
+    assert!(!late_submit.state_changed);
+    assert!(interrupted_state.conversation.blocks.is_empty());
+
+    let (mut failed_state, _) = pending_submit_state();
+    let interrupt = reduce(
+        &mut failed_state,
+        Action::Navigation(NavigationAction::InterruptOrClear),
+    )
+    .effects[0]
+        .clone();
+    reduce(
+        &mut failed_state,
+        Action::EffectCompleted(EffectCompletion {
+            id: interrupt.id,
+            scope: interrupt.scope,
+            result: EffectResult::Failed(EffectFailureCode::InterruptFailed),
+        }),
+    );
+    assert!(!failed_state.composer.interrupt_pending);
+    assert!(matches!(
+        failed_state.composer.submission,
+        SubmissionState::Pending { .. }
+    ));
+    assert!(failed_state.conversation.pending_user.is_some());
+    assert!(failed_state.validate().is_ok());
 }

@@ -29,13 +29,25 @@ pub enum TerminalAction {
 pub enum NavigationAction {
     FocusNext,
     FocusPrevious,
+    MovePrevious,
+    MoveNext,
+    Activate,
     OpenOverlay(OverlayKind),
     CloseOverlay,
+    Escape,
+    InterruptOrClear,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ComposerAction {
+    ConfigureSkills(Vec<String>),
     ReplaceBuffer(String),
+    InsertText(String),
+    Backspace,
+    Delete,
+    MoveLeft,
+    MoveRight,
+    InsertNewline,
     Clear,
     Submit { skills: Vec<String> },
 }
@@ -48,6 +60,9 @@ pub enum ChatAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionAction {
+    HighlightPrevious,
+    HighlightNext,
+    ActivateHighlighted,
     Select(String),
 }
 

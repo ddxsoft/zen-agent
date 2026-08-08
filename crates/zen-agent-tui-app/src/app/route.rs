@@ -10,6 +10,8 @@ pub enum Route {
 pub enum OverlayKind {
     Command,
     Help,
+    Sessions,
+    Context,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,8 +1,8 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use zen_agent_presentation::{
-    ApprovalBlock, ErrorBlock, MessageBlock, NoticeBlock, ReasoningBlock, TaskStatusBlock,
-    ToolCallBlock, UnknownBlock,
+    ApprovalBlock, BlockId, BlockMeta, CollapsePosture, ErrorBlock, MessageBlock, NoticeBlock,
+    ReasoningBlock, Sensitivity, TaskStatusBlock, ToolCallBlock, UnknownBlock,
 };
 
 use crate::effect::{Effect, EffectFailureCode, EffectId, EffectKind, EffectScope};
@@ -10,6 +10,9 @@ use crate::effect::{Effect, EffectFailureCode, EffectId, EffectKind, EffectScope
 use super::{FocusTarget, Overlay, Route};
 
 pub const NOTIFICATION_CAPACITY: usize = 32;
+pub const CONVERSATION_BLOCK_CAPACITY: usize = 512;
+pub(crate) const OMITTED_BLOCKS_NOTICE_ID: &str = "tui-preview:older-preview-blocks-omitted";
+pub(crate) const OMITTED_BLOCKS_NOTICE_CODE: &str = "older_preview_blocks_omitted";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppState {
@@ -40,6 +43,7 @@ pub enum ConnectionState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionState {
     pub summaries: Vec<SessionSummary>,
+    pub highlighted_index: Option<usize>,
     pub selected_session_id: Option<String>,
     pub loading: SessionLoading,
     pub watch_mode: WatchMode,
@@ -138,6 +142,9 @@ pub struct ComposerState {
     pub buffer: String,
     pub cursor: usize,
     pub submission: SubmissionState,
+    pub configured_skills: Vec<String>,
+    pub interrupt_pending: bool,
+    pub(crate) interrupt_effect_id: Option<EffectId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -181,6 +188,7 @@ pub enum AppNoticeCode {
     SequenceGap,
     WatchDegraded,
     ApprovalRequiresLegacy,
+    UseCtrlQToQuit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,6 +210,10 @@ pub enum StateInvariantError {
     PendingSubmissionMismatch,
     SubmissionWithoutPendingProjection,
     ResyncingWithoutSelectedSession,
+    SessionHighlightMissing,
+    SessionHighlightOutOfBounds,
+    InterruptWithoutPendingSubmission,
+    InterruptIdentityMismatch,
 }
 
 impl Default for AppState {
@@ -228,6 +240,7 @@ impl Default for SessionState {
     fn default() -> Self {
         Self {
             summaries: Vec::new(),
+            highlighted_index: None,
             selected_session_id: None,
             loading: SessionLoading::Idle,
             watch_mode: WatchMode::Stream,
@@ -340,6 +353,43 @@ impl AppState {
             return Err(StateInvariantError::ResyncingWithoutSelectedSession);
         }
 
+        match (
+            self.session.summaries.is_empty(),
+            self.session.highlighted_index,
+        ) {
+            (true, None) => {}
+            (false, None) => return Err(StateInvariantError::SessionHighlightMissing),
+            (_, Some(index)) if index >= self.session.summaries.len() => {
+                return Err(StateInvariantError::SessionHighlightOutOfBounds);
+            }
+            (true, Some(_)) => return Err(StateInvariantError::SessionHighlightOutOfBounds),
+            (false, Some(_)) => {}
+        }
+
+        if self.composer.interrupt_pending
+            && !matches!(self.composer.submission, SubmissionState::Pending { .. })
+        {
+            return Err(StateInvariantError::InterruptWithoutPendingSubmission);
+        }
+        if self.composer.interrupt_pending != self.composer.interrupt_effect_id.is_some() {
+            return Err(StateInvariantError::InterruptIdentityMismatch);
+        }
+
         Ok(())
     }
+}
+
+pub(crate) fn omission_notice() -> ConversationBlock {
+    ConversationBlock::Notice(NoticeBlock {
+        meta: BlockMeta {
+            id: BlockId(OMITTED_BLOCKS_NOTICE_ID.to_owned()),
+            revision: 0,
+            stream_key: None,
+            sequence_no: None,
+            occurred_at: None,
+            sensitivity: Sensitivity::OperatorSafe,
+            collapse: CollapsePosture::NeverCollapse,
+        },
+        code: OMITTED_BLOCKS_NOTICE_CODE.to_owned(),
+    })
 }
