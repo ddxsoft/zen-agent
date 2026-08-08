@@ -67,15 +67,17 @@ fn status_tui_adapter_preserves_legacy_semantic_lines() {
         format!("supported_rpcs: {}", snapshot.supported_rpcs.join(" | ")),
     ];
     let mut session = zen_agent_presentation::ProjectionSession::new("tui-status");
-    let document =
-        zen_agent_presentation::project_control_plane_status(&snapshot, &mut session);
+    let document = zen_agent_presentation::project_control_plane_status(&snapshot, &mut session);
     assert_eq!(
         expected_tab_lines,
         zen_agent_tui::presentation::status_tab_lines(&document).unwrap()
     );
 
     let sections = zen_agent_tui::presentation::status_dashboard_sections(&document).unwrap();
-    assert_eq!(sections.connection, "service: zen-agent-service\nstatus: SERVING");
+    assert_eq!(
+        sections.connection,
+        "service: zen-agent-service\nstatus: SERVING"
+    );
     assert_eq!(
         sections.version,
         "phase: FOUNDATION | protocol: v1 | crate: 0.18.0"
@@ -88,7 +90,10 @@ fn status_tui_adapter_preserves_legacy_semantic_lines() {
 
 #[test]
 fn task_tui_adapter_preserves_board_and_detail_lines() {
-    let tasks = vec![task_snapshot("task-2", "RUNNING"), task_snapshot("task-1", "PENDING")];
+    let tasks = vec![
+        task_snapshot("task-2", "RUNNING"),
+        task_snapshot("task-1", "PENDING"),
+    ];
     let expected_body = tasks
         .iter()
         .map(|task| {
@@ -112,7 +117,10 @@ fn task_tui_adapter_preserves_board_and_detail_lines() {
     );
 
     let lines = zen_agent_tui::presentation::task_tab_lines(&document, 0, true).unwrap();
-    assert_eq!(lines[2], "> RUNNING | approval=PENDING | background=RUNNING | task-2 | session-1 | TaskStateChanged");
+    assert_eq!(
+        lines[2],
+        "> RUNNING | approval=PENDING | background=RUNNING | task-2 | session-1 | TaskStateChanged"
+    );
     assert!(lines.contains(&"task_id: task-2".to_owned()));
     assert!(lines.contains(&"input: do work".to_owned()));
 }
@@ -223,4 +231,33 @@ fn tool_tui_adapter_renders_call_while_result_contract_stays_legacy() {
         zen_agent_tui::presentation::tool_call_name(&document).unwrap(),
         "native.fs.read"
     );
+}
+
+#[test]
+fn chat_tui_adapter_emits_typed_activity_without_raw_payload() {
+    let input = zen_agent_presentation::ChatEventInput {
+        session_id: "session-1".to_owned(),
+        sequence_no: 8,
+        event_type: "AssistantTurnFailed".to_owned(),
+        recorded_at: "2026-08-08T00:00:00Z".to_owned(),
+        payload: zen_agent_presentation::ChatEventPayload::TurnFailed {
+            category: "unavailable".to_owned(),
+        },
+    };
+    let mut session = zen_agent_presentation::ProjectionSession::new("tui-chat");
+    let document = zen_agent_presentation::project_chat_event(&input, &mut session);
+    assert_eq!(
+        zen_agent_tui::presentation::chat_event_activity(&document).unwrap(),
+        "assistant_turn_failed:unavailable"
+    );
+
+    let unknown = zen_agent_presentation::ChatEventInput {
+        payload: zen_agent_presentation::ChatEventPayload::Unknown {
+            event_type: "FutureEvent".to_owned(),
+        },
+        ..input
+    };
+    let document = zen_agent_presentation::project_chat_event(&unknown, &mut session);
+    let rendered = zen_agent_tui::presentation::chat_event_activity(&document).unwrap();
+    assert!(rendered.contains(zen_agent_presentation::UNKNOWN_PAYLOAD_OMITTED_MARKER));
 }

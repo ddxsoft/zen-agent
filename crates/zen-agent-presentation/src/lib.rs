@@ -3,9 +3,10 @@
 //! M3 delivers model, identity, redaction, and unknown-safe projection only.
 //! Domain projectors and adapters arrive in M4.
 
-pub mod identity;
-pub mod diagnostics;
 pub mod approval;
+pub mod chat;
+pub mod diagnostics;
+pub mod identity;
 pub mod model;
 pub mod project;
 pub mod redact;
@@ -13,9 +14,10 @@ pub mod status;
 pub mod task;
 pub mod tool;
 
-pub use identity::*;
-pub use diagnostics::*;
 pub use approval::*;
+pub use chat::*;
+pub use diagnostics::*;
+pub use identity::*;
 pub use model::*;
 pub use project::*;
 pub use redact::*;

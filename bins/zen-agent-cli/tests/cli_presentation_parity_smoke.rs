@@ -42,7 +42,12 @@ fn legacy_format_readiness(snapshot: &zen_agent_client::ReadinessSnapshot) -> St
     }
     if !snapshot.next_actions.is_empty() {
         lines.push("next_actions:".to_owned());
-        lines.extend(snapshot.next_actions.iter().map(|action| format!("- {action}")));
+        lines.extend(
+            snapshot
+                .next_actions
+                .iter()
+                .map(|action| format!("- {action}")),
+        );
     }
     lines.join("\n") + "\n"
 }
@@ -103,8 +108,7 @@ fn status_cli_adapter_is_byte_identical_to_legacy_formatter() {
         supported_rpcs = snapshot.supported_rpcs.join(","),
     );
     let mut session = zen_agent_presentation::ProjectionSession::new("cli-status");
-    let document =
-        zen_agent_presentation::project_control_plane_status(&snapshot, &mut session);
+    let document = zen_agent_presentation::project_control_plane_status(&snapshot, &mut session);
     let projected =
         zen_agent_cli::output::presentation::format_control_plane_status(&document).unwrap();
     assert_eq!(legacy.as_bytes(), projected.as_bytes());
@@ -122,7 +126,10 @@ fn readiness_cli_adapter_is_byte_identical_to_legacy_formatter() {
 
 #[test]
 fn task_cli_adapter_is_byte_identical_to_legacy_formatter() {
-    let tasks = vec![task_snapshot("task-2", "RUNNING"), task_snapshot("task-1", "PENDING")];
+    let tasks = vec![
+        task_snapshot("task-2", "RUNNING"),
+        task_snapshot("task-1", "PENDING"),
+    ];
     let legacy = tasks
         .iter()
         .map(|task| {
@@ -157,8 +164,7 @@ fn diagnostics_cli_shadow_omits_raw_provider_error_and_keeps_legacy_production()
         zen_agent_presentation::ProviderErrorProvenance::RawForwarded,
         &mut session,
     );
-    let shadow =
-        zen_agent_cli::output::presentation::format_diagnostics_shadow(&document).unwrap();
+    let shadow = zen_agent_cli::output::presentation::format_diagnostics_shadow(&document).unwrap();
     assert!(legacy.contains("raw-provider-sentinel"));
     assert!(!shadow.contains("raw-provider-sentinel"));
     assert!(shadow.contains("code: future.code"));
@@ -190,7 +196,9 @@ fn approval_cli_adapter_renders_only_digest_state_and_safe_summary() {
     let document = zen_agent_presentation::project_approval(&snapshot, &mut session);
     let rendered = zen_agent_cli::output::presentation::format_approval(&document).unwrap();
     assert!(rendered.starts_with("approval_digest: "));
-    assert!(rendered.contains("\nstate: PENDING\nsummary: action=native.fs.write | target=src/lib.rs"));
+    assert!(
+        rendered.contains("\nstate: PENDING\nsummary: action=native.fs.write | target=src/lib.rs")
+    );
     assert!(!rendered.contains("approval-1"));
 }
 
@@ -216,5 +224,62 @@ fn tool_cli_adapter_renders_call_while_result_stays_legacy() {
     assert_eq!(
         zen_agent_cli::output::tool_result_legacy::output_text(&snapshot),
         snapshot.output_json
+    );
+}
+
+#[test]
+fn chat_cli_adapter_preserves_safe_delta_bytes_and_rejects_raw_unknown_fallback() {
+    let event = zen_agent_cli::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 7,
+        event_type: "AssistantDelta".to_owned(),
+        payload_json: r#"{"delta_text":"hello-delta"}"#.to_owned(),
+        recorded_at: "2026-08-08T00:00:00Z".to_owned(),
+        requested_after_sequence_no: 6,
+        latest_sequence_no: 7,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    };
+    let input = zen_agent_presentation::ChatEventInput {
+        session_id: event.session_id.clone(),
+        sequence_no: event.sequence_no,
+        event_type: event.event_type.clone(),
+        recorded_at: event.recorded_at.clone(),
+        payload: zen_agent_presentation::ChatEventPayload::AssistantDelta {
+            stream_id: "turn-1".to_owned(),
+            accumulated_text: "hello-delta".to_owned(),
+        },
+    };
+    let mut session = zen_agent_presentation::ProjectionSession::new("cli-chat");
+    let document = zen_agent_presentation::project_chat_event(&input, &mut session);
+    assert_eq!(
+        zen_agent_cli::output::presentation::format_chat_runtime_event_line(&event, &document)
+            .unwrap(),
+        zen_agent_cli::format_runtime_event_line(&event)
+    );
+
+    let sentinel = "ZEN_NONSECRET_PAYLOAD_SENTINEL_v0_18_0";
+    let mut unknown_event = event;
+    unknown_event.event_type = "TotallyUnknownEvent".to_owned();
+    unknown_event.payload_json = format!(r#"{{"sentinel":"{sentinel}"}}"#);
+    let unknown_input = zen_agent_presentation::ChatEventInput {
+        session_id: unknown_event.session_id.clone(),
+        sequence_no: unknown_event.sequence_no,
+        event_type: unknown_event.event_type.clone(),
+        recorded_at: unknown_event.recorded_at.clone(),
+        payload: zen_agent_presentation::ChatEventPayload::Unknown {
+            event_type: unknown_event.event_type.clone(),
+        },
+    };
+    let document = zen_agent_presentation::project_chat_event(&unknown_input, &mut session);
+    let safe = zen_agent_cli::output::presentation::format_chat_runtime_event_line(
+        &unknown_event,
+        &document,
+    )
+    .unwrap();
+    assert!(!safe.contains(sentinel));
+    assert_ne!(
+        safe,
+        zen_agent_cli::format_runtime_event_line(&unknown_event)
     );
 }

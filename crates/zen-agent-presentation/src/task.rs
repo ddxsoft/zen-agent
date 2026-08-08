@@ -2,9 +2,8 @@ use zen_agent_client::snapshots::TaskSnapshot;
 
 use crate::{
     block_id_from_parts, redact_operator_text, semantic_digest_of_redacted_fields, BlockMeta,
-    CollapsePosture, PresentationBlock, PresentationDocument, PresentationField,
-    ProjectionSession, ProjectionWarning, Sensitivity, TaskStatusBlock,
-    PRESENTATION_SCHEMA_VERSION,
+    CollapsePosture, PresentationBlock, PresentationDocument, PresentationField, ProjectionSession,
+    ProjectionWarning, Sensitivity, TaskStatusBlock, PRESENTATION_SCHEMA_VERSION,
 };
 
 pub fn project_tasks(
@@ -18,9 +17,7 @@ pub fn project_tasks(
         .map(|(index, snapshot)| {
             let (input_text, restricted) = redact_operator_text(&snapshot.input_text);
             if restricted {
-                warnings.push(ProjectionWarning::RestrictedOmitted {
-                    block_kind: "task",
-                });
+                warnings.push(ProjectionWarning::RestrictedOmitted { block_kind: "task" });
             }
             let fields = vec![
                 field("session_id", &snapshot.session_id),
@@ -56,7 +53,8 @@ pub fn project_tasks(
                 snapshot.task_id.as_str()
             };
             let block_id = block_id_from_parts(&["task", identity]);
-            let mut digest_fields = vec![snapshot.task_id.as_str(), snapshot.lifecycle_state.as_str()];
+            let mut digest_fields =
+                vec![snapshot.task_id.as_str(), snapshot.lifecycle_state.as_str()];
             for field in &fields {
                 digest_fields.push(field.key);
                 digest_fields.push(field.value.as_str());

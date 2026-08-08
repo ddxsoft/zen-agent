@@ -122,7 +122,9 @@ pub fn project_readiness(
         .collect::<Vec<_>>();
     let summary = format!(
         "ready={} warning={} blocked={}",
-        snapshot.summary.ready_count, snapshot.summary.warning_count, snapshot.summary.blocked_count
+        snapshot.summary.ready_count,
+        snapshot.summary.warning_count,
+        snapshot.summary.blocked_count
     );
 
     document(StatusBlock {

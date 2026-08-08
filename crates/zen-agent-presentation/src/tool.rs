@@ -164,8 +164,7 @@ fn safe_tool_name(value: &str) -> (String, bool) {
     let allowlisted = !value.trim().is_empty()
         && value.len() <= 128
         && value.chars().all(|character| {
-            character.is_ascii_alphanumeric()
-                || matches!(character, '_' | '-' | '.' | ':' | '/')
+            character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.' | ':' | '/')
         });
     if allowlisted {
         (value.to_owned(), false)
@@ -181,10 +180,7 @@ fn json_str<'a>(value: &'a serde_json::Value, key: &str) -> &'a str {
         .unwrap_or_default()
 }
 
-fn document(
-    block: PresentationBlock,
-    warning: Option<ProjectionWarning>,
-) -> PresentationDocument {
+fn document(block: PresentationBlock, warning: Option<ProjectionWarning>) -> PresentationDocument {
     PresentationDocument {
         schema_version: PRESENTATION_SCHEMA_VERSION,
         blocks: vec![block],

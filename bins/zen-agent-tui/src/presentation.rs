@@ -188,11 +188,28 @@ pub fn tool_event_activity(
     if legacy_contract.is_empty() {
         Ok(format!("{event_type} {}", block.summary))
     } else {
-        Ok(format!(
-            "{event_type} {} {legacy_contract}",
-            block.summary
-        ))
+        Ok(format!("{event_type} {} {legacy_contract}", block.summary))
     }
+}
+
+pub fn chat_event_activity(document: &PresentationDocument) -> Result<String, &'static str> {
+    document
+        .blocks
+        .first()
+        .map(|block| match block {
+            PresentationBlock::UserMessage(message)
+            | PresentationBlock::AssistantMessage(message) => message.text.clone(),
+            PresentationBlock::Notice(notice) => notice.code.clone(),
+            PresentationBlock::Error(error) => error.code.clone(),
+            PresentationBlock::Approval(approval) => approval.summary.clone(),
+            PresentationBlock::ToolCall(tool) => tool.summary.clone(),
+            PresentationBlock::TaskStatus(task) => task.state.clone(),
+            PresentationBlock::Unknown(unknown) => {
+                format!("{} {}", unknown.event_type, unknown.omission_marker)
+            }
+            _ => String::new(),
+        })
+        .ok_or("missing chat block")
 }
 
 fn status_block(document: &PresentationDocument) -> Result<&StatusBlock, &'static str> {

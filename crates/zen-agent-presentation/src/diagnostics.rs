@@ -35,11 +35,31 @@ pub fn project_session_diagnostics(
             snapshot.budget_usage.max_tool_units.to_string(),
         ),
     ];
-    push_optional(&mut fields, "context_state", snapshot.latest_context_pressure_state.as_deref());
-    push_optional_u32(&mut fields, "context_used_units", snapshot.latest_context_used_units);
-    push_optional_u32(&mut fields, "context_max_units", snapshot.latest_context_max_units);
-    push_optional(&mut fields, "active_provider", snapshot.active_provider.as_deref());
-    push_optional(&mut fields, "active_model", snapshot.active_model.as_deref());
+    push_optional(
+        &mut fields,
+        "context_state",
+        snapshot.latest_context_pressure_state.as_deref(),
+    );
+    push_optional_u32(
+        &mut fields,
+        "context_used_units",
+        snapshot.latest_context_used_units,
+    );
+    push_optional_u32(
+        &mut fields,
+        "context_max_units",
+        snapshot.latest_context_max_units,
+    );
+    push_optional(
+        &mut fields,
+        "active_provider",
+        snapshot.active_provider.as_deref(),
+    );
+    push_optional(
+        &mut fields,
+        "active_model",
+        snapshot.active_model.as_deref(),
+    );
     push_optional(
         &mut fields,
         "provider_error_category",
@@ -63,7 +83,10 @@ pub fn project_session_diagnostics(
     fields.extend([
         field("latest_tool_name", &snapshot.latest_tool_name),
         field("latest_tool_outcome", &snapshot.latest_tool_outcome),
-        field("latest_tool_contract_kind", &snapshot.latest_tool_contract_kind),
+        field(
+            "latest_tool_contract_kind",
+            &snapshot.latest_tool_contract_kind,
+        ),
         field(
             "latest_tool_not_executed",
             snapshot.latest_tool_not_executed.to_string(),
@@ -126,7 +149,10 @@ pub fn project_task_diagnostics(
                 .map(|approval| approval.approval_state.as_str())
                 .unwrap_or_default(),
         ),
-        field("background_job_count", snapshot.background_jobs.len().to_string()),
+        field(
+            "background_job_count",
+            snapshot.background_jobs.len().to_string(),
+        ),
         field("tool_call_count", snapshot.tool_calls.len().to_string()),
     ];
     fields.extend(snapshot.background_jobs.iter().map(|job| {
@@ -220,10 +246,7 @@ fn field(key: &'static str, value: impl Into<String>) -> PresentationField {
     }
 }
 
-fn document(
-    block: DiagnosticsBlock,
-    warnings: Vec<ProjectionWarning>,
-) -> PresentationDocument {
+fn document(block: DiagnosticsBlock, warnings: Vec<ProjectionWarning>) -> PresentationDocument {
     PresentationDocument {
         schema_version: PRESENTATION_SCHEMA_VERSION,
         blocks: vec![PresentationBlock::Diagnostics(block)],

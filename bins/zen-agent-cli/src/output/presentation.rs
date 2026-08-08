@@ -66,9 +66,7 @@ pub fn format_tasks(document: &PresentationDocument) -> Result<String, &'static 
         .map(|items| items.join("\n\n"))
 }
 
-pub fn format_diagnostics_shadow(
-    document: &PresentationDocument,
-) -> Result<String, &'static str> {
+pub fn format_diagnostics_shadow(document: &PresentationDocument) -> Result<String, &'static str> {
     let block = diagnostics_block(document)?;
     let mut lines = block
         .codes
@@ -100,11 +98,48 @@ pub fn format_tool_call(document: &PresentationDocument) -> Result<String, &'sta
     ))
 }
 
-pub fn format_tool_call_list_item(
-    document: &PresentationDocument,
-) -> Result<String, &'static str> {
+pub fn format_tool_call_list_item(document: &PresentationDocument) -> Result<String, &'static str> {
     let block = tool_call_block(document)?;
     Ok(format!("- {} {}", block.tool_name, block.state))
+}
+
+pub fn format_chat_runtime_event_line(
+    event: &zen_agent_client::snapshots::RuntimeEventSnapshot,
+    document: &PresentationDocument,
+) -> Result<String, &'static str> {
+    let summary = chat_summary(document)?;
+    let replay = if event.replay_kind.is_empty() {
+        "SNAPSHOT"
+    } else {
+        event.replay_kind.as_str()
+    };
+    let terminal = if event.stream_terminal {
+        " terminal"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "{}/{} {}{} {} {}",
+        event.sequence_no, event.latest_sequence_no, replay, terminal, event.event_type, summary
+    ))
+}
+
+fn chat_summary(document: &PresentationDocument) -> Result<&str, &'static str> {
+    document
+        .blocks
+        .first()
+        .map(|block| match block {
+            PresentationBlock::UserMessage(message)
+            | PresentationBlock::AssistantMessage(message) => message.text.as_str(),
+            PresentationBlock::Notice(notice) => notice.code.as_str(),
+            PresentationBlock::Error(error) => error.code.as_str(),
+            PresentationBlock::Approval(approval) => approval.summary.as_str(),
+            PresentationBlock::ToolCall(tool) => tool.summary.as_str(),
+            PresentationBlock::TaskStatus(task) => task.state.as_str(),
+            PresentationBlock::Unknown(unknown) => unknown.omission_marker.as_str(),
+            _ => "",
+        })
+        .ok_or("missing chat block")
 }
 
 fn status_block<'a>(

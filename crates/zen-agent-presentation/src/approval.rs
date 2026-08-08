@@ -34,9 +34,17 @@ pub fn project_approval(
         .filter(|value| !value.trim().is_empty())
         .or_else(|| path.filter(|value| !value.trim().is_empty()))
         .unwrap_or_else(|| action.clone());
-    let target_kind = if snapshot.command.as_deref().is_some_and(|value| !value.trim().is_empty()) {
+    let target_kind = if snapshot
+        .command
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty())
+    {
         "command"
-    } else if snapshot.path.as_deref().is_some_and(|value| !value.trim().is_empty()) {
+    } else if snapshot
+        .path
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty())
+    {
         "path"
     } else {
         "action"
@@ -73,11 +81,8 @@ pub fn project_approval(
     if !risk.trim().is_empty() {
         fields.push(field("risk", risk));
     }
-    let request_digest = block_id_from_parts(&[
-        "approval-request",
-        snapshot.approval_request_id.as_str(),
-    ])
-    .0;
+    let request_digest =
+        block_id_from_parts(&["approval-request", snapshot.approval_request_id.as_str()]).0;
     let semantic_digest = semantic_digest_of_redacted_fields(&[
         request_digest.as_str(),
         snapshot.approval_state.as_str(),
