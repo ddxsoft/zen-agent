@@ -1,0 +1,242 @@
+use zen_agent_client::snapshots::{RuntimeEventSnapshot, SessionTranscriptSnapshot};
+use zen_agent_presentation::{
+    classify_runtime_event_for_safe_line, project_chat_event, project_chat_transcript,
+    ApprovalBlock, ChatEventInput, ChatEventPayload, PresentationBlock, ProjectionSession,
+    TaskStatusBlock, ToolCallBlock,
+};
+
+use crate::app::{ConversationBlock, ProjectedServiceBatch};
+use crate::effect::EffectScope;
+
+use super::ScopedServiceBatch;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+// M3 freezes an owned Applied batch so the scheduler can reduce it without a second allocation.
+#[allow(clippy::large_enum_variant)]
+pub enum SequenceOutcome {
+    Stale,
+    Duplicate,
+    Applied(ProjectedServiceBatch),
+    Gap {
+        scope: EffectScope,
+        session_id: String,
+        expected: u64,
+        observed: u64,
+    },
+}
+
+#[derive(Debug)]
+pub struct SequenceProcessor {
+    scope: EffectScope,
+    applied_sequence: u64,
+    paused_gap: Option<(u64, u64)>,
+    projection: ProjectionSession,
+}
+
+impl SequenceProcessor {
+    pub fn new(scope: EffectScope, applied_sequence: u64) -> Self {
+        let projection = ProjectionSession::new(projection_key(&scope));
+        Self {
+            scope,
+            applied_sequence,
+            paused_gap: None,
+            projection,
+        }
+    }
+
+    pub const fn applied_sequence(&self) -> u64 {
+        self.applied_sequence
+    }
+
+    pub const fn is_paused(&self) -> bool {
+        self.paused_gap.is_some()
+    }
+
+    pub fn push(&mut self, batch: ScopedServiceBatch) -> SequenceOutcome {
+        if !self.accepts(&batch) {
+            return SequenceOutcome::Stale;
+        }
+        if let Some((expected, observed)) = self.paused_gap {
+            return self.gap_outcome(batch.session_id, expected, observed);
+        }
+
+        let mut local_cursor = self.applied_sequence;
+        let mut accepted_indices = Vec::new();
+        for (index, event) in batch.events.iter().enumerate() {
+            if event.sequence_no <= local_cursor {
+                continue;
+            }
+            let Some(expected) = local_cursor.checked_add(1) else {
+                continue;
+            };
+            if event.sequence_no != expected {
+                self.paused_gap = Some((expected, event.sequence_no));
+                return self.gap_outcome(batch.session_id, expected, event.sequence_no);
+            }
+            local_cursor = event.sequence_no;
+            accepted_indices.push(index);
+        }
+
+        if accepted_indices.is_empty() {
+            return SequenceOutcome::Duplicate;
+        }
+
+        let mut frame = ProjectionFrame::default();
+        let mut accepted = accepted_indices.into_iter().peekable();
+        for (index, event) in batch.events.into_iter().enumerate() {
+            if accepted.peek().copied() != Some(index) {
+                continue;
+            }
+            accepted.next();
+            let document = project_chat_event(&event, &mut self.projection);
+            frame.extend(document.blocks);
+        }
+
+        self.applied_sequence = local_cursor;
+        SequenceOutcome::Applied(frame.into_batch(batch.scope, batch.session_id, local_cursor))
+    }
+
+    pub fn reset_from_transcript(
+        &mut self,
+        scope: EffectScope,
+        snapshot: &SessionTranscriptSnapshot,
+    ) -> ProjectedServiceBatch {
+        self.projection = ProjectionSession::new(projection_key(&scope));
+        let document = project_chat_transcript(snapshot, &mut self.projection);
+        let mut frame = ProjectionFrame::default();
+        frame.extend(document.blocks);
+
+        self.scope = scope.clone();
+        self.applied_sequence = snapshot.runtime_event_count;
+        self.paused_gap = None;
+        frame.into_batch(
+            scope,
+            snapshot.session_id.clone(),
+            snapshot.runtime_event_count,
+        )
+    }
+
+    fn accepts(&self, batch: &ScopedServiceBatch) -> bool {
+        batch.scope == self.scope
+            && self.scope.session_id.as_deref() == Some(batch.session_id.as_str())
+            && batch
+                .events
+                .iter()
+                .all(|event| event.session_id == batch.session_id)
+    }
+
+    fn gap_outcome(&self, session_id: String, expected: u64, observed: u64) -> SequenceOutcome {
+        SequenceOutcome::Gap {
+            scope: self.scope.clone(),
+            session_id,
+            expected,
+            observed,
+        }
+    }
+}
+
+pub fn classify_safe_runtime_event(event: &RuntimeEventSnapshot) -> ChatEventInput {
+    if event.event_type == "AssistantDelta" {
+        if let Some(input) = classify_runtime_event_for_safe_line(event) {
+            return input;
+        }
+    }
+
+    let payload = match event.event_type.as_str() {
+        "AssistantTurnCompleted" => ChatEventPayload::TurnCompleted,
+        "AssistantTurnInterrupted" => ChatEventPayload::TurnInterrupted,
+        "AssistantTurnFailed" => ChatEventPayload::TurnFailed {
+            category: "service_failure".to_owned(),
+        },
+        "ModelRetryScheduled" => ChatEventPayload::ModelRetryScheduled,
+        "ProviderClientRebuilt" => ChatEventPayload::ProviderClientRebuilt,
+        "ModelFallbackSelected" => ChatEventPayload::ModelFallbackSelected,
+        event_type => ChatEventPayload::Unknown {
+            event_type: event_type.to_owned(),
+        },
+    };
+
+    ChatEventInput {
+        session_id: event.session_id.clone(),
+        sequence_no: event.sequence_no,
+        event_type: event.event_type.clone(),
+        recorded_at: event.recorded_at.clone(),
+        payload,
+    }
+}
+
+#[derive(Default)]
+struct ProjectionFrame {
+    conversation: Vec<ConversationBlock>,
+    task: Option<TaskStatusBlock>,
+    tool: Option<ToolCallBlock>,
+    approval: Option<ApprovalBlock>,
+}
+
+impl ProjectionFrame {
+    fn extend(&mut self, blocks: impl IntoIterator<Item = PresentationBlock>) {
+        for block in blocks {
+            match block {
+                PresentationBlock::UserMessage(block) => {
+                    self.conversation.push(ConversationBlock::User(block));
+                }
+                PresentationBlock::AssistantMessage(block) => {
+                    self.upsert_assistant(block);
+                }
+                PresentationBlock::Reasoning(block) => {
+                    self.conversation.push(ConversationBlock::Reasoning(block));
+                }
+                PresentationBlock::TaskStatus(block) => self.task = Some(block),
+                PresentationBlock::ToolCall(block) => self.tool = Some(block),
+                PresentationBlock::Approval(block) => self.approval = Some(block),
+                PresentationBlock::Notice(block) => {
+                    self.conversation.push(ConversationBlock::Notice(block));
+                }
+                PresentationBlock::Error(block) => {
+                    self.conversation.push(ConversationBlock::Error(block));
+                }
+                PresentationBlock::Unknown(block) => {
+                    self.conversation.push(ConversationBlock::Unknown(block));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn upsert_assistant(&mut self, block: zen_agent_presentation::MessageBlock) {
+        if let Some(index) = self
+            .conversation
+            .iter()
+            .position(|current| current.block_id() == &block.meta.id)
+        {
+            self.conversation[index] = ConversationBlock::Assistant(block);
+        } else {
+            self.conversation.push(ConversationBlock::Assistant(block));
+        }
+    }
+
+    fn into_batch(
+        self,
+        scope: EffectScope,
+        session_id: String,
+        through_sequence: u64,
+    ) -> ProjectedServiceBatch {
+        ProjectedServiceBatch {
+            scope,
+            session_id,
+            through_sequence,
+            conversation: self.conversation,
+            task: self.task,
+            tool: self.tool,
+            approval: self.approval,
+        }
+    }
+}
+
+fn projection_key(scope: &EffectScope) -> String {
+    format!(
+        "{}:{}",
+        scope.generation,
+        scope.session_id.as_deref().unwrap_or_default()
+    )
+}

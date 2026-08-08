@@ -1,6 +1,8 @@
 mod event;
+mod sequence;
 
 pub use event::*;
+pub use sequence::*;
 
 use tokio::sync::{mpsc, watch};
 
