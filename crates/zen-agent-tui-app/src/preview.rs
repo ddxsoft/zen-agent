@@ -6,37 +6,21 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, Result};
 use crossterm::event::{self, Event};
 use ratatui::backend::CrosstermBackend;
-use ratatui::symbols::border;
-use ratatui::text::{Line, Text};
-use ratatui::widgets::{Block, Paragraph};
 use ratatui::{Frame, Terminal};
 use zen_agent_client::{ChatEventLoopConfig, ChatEventMode};
 
-use crate::app::{
-    Action, AppState, ComposerAction, ConnectionState, RecoveryState, SessionAction,
-    TerminalAction, WatchMode,
-};
+use crate::app::{Action, AppState, ComposerAction, SessionAction, TerminalAction, WatchMode};
 use crate::effect::{EffectExecutor, EffectRuntime, TypedClientEffectHandler};
-use crate::input::{map_key_event, ActionRegistry};
+use crate::input::{map_key_event, map_paste, ActionRegistry};
+use crate::layout::{ChatLayout, LayoutContext};
 use crate::runtime::{
     EffectDispatcher, RuntimeDriver, RuntimeIngress, RuntimeInput, RuntimeRenderer, RuntimeStats,
     TimerEvent,
 };
-use crate::terminal::{
-    detect_terminal_capabilities, BorderSet, TerminalCapabilities, TerminalGuard,
-};
-
-const ASCII_BORDER: border::Set = border::Set {
-    top_left: "+",
-    top_right: "+",
-    bottom_left: "+",
-    bottom_right: "+",
-    vertical_left: "|",
-    vertical_right: "|",
-    horizontal_top: "-",
-    horizontal_bottom: "-",
-};
+use crate::terminal::{detect_terminal_capabilities, TerminalCapabilities, TerminalGuard};
+use crate::widgets::{render_shell_regions, safe_endpoint_label, RenderContext};
 const PRODUCER_POLL_INTERVAL: Duration = Duration::from_millis(50);
+static ACTION_REGISTRY: ActionRegistry = ActionRegistry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewEventMode {
@@ -104,13 +88,21 @@ where
     }
 }
 
-pub fn map_terminal_event(event: Event) -> Option<TerminalAction> {
+pub fn map_terminal_event(event: Event) -> Option<RuntimeInput> {
+    map_terminal_event_with_registry(&ACTION_REGISTRY, event)
+}
+
+fn map_terminal_event_with_registry(
+    registry: &ActionRegistry,
+    event: Event,
+) -> Option<RuntimeInput> {
     match event {
-        Event::Resize(width, height) => Some(TerminalAction::Resized { width, height }),
-        Event::Key(key) => match map_key_event(&ActionRegistry, key) {
-            Some(RuntimeInput::Terminal(action)) => Some(action),
-            Some(RuntimeInput::Action(_)) | None => None,
-        },
+        Event::Resize(width, height) => Some(RuntimeInput::Terminal(TerminalAction::Resized {
+            width,
+            height,
+        })),
+        Event::Key(key) => map_key_event(registry, key),
+        Event::Paste(text) => map_paste(text),
         _ => None,
     }
 }
@@ -119,40 +111,19 @@ pub fn render_runtime_preview(
     frame: &mut Frame<'_>,
     state: &AppState,
     capabilities: TerminalCapabilities,
+    endpoint_label: &str,
 ) {
-    let border_set = match capabilities.border_set {
-        BorderSet::Unicode => border::PLAIN,
-        BorderSet::Ascii => ASCII_BORDER,
+    let layout_context = LayoutContext {
+        overlay: state.overlay.map(|overlay| overlay.kind),
     };
-    let session = state
-        .session
-        .selected_session_id
-        .as_deref()
-        .unwrap_or("not selected");
-    let block = Block::bordered()
-        .title(" Zen Agent Next Preview ")
-        .border_set(border_set);
-    let text = Text::from(vec![
-        Line::from(format!(
-            "connection: {}",
-            connection_label(&state.connection)
-        )),
-        Line::from(format!("session: {session}")),
-        Line::from(format!(
-            "watch mode: {}",
-            watch_label(state.session.watch_mode)
-        )),
-        Line::from(format!(
-            "recovery: {}",
-            recovery_label(state.session.recovery)
-        )),
-        Line::from(format!(
-            "applied sequence: {}",
-            state.conversation.applied_sequence
-        )),
-        Line::from("Ctrl+Q quits; M4 owns the final shell"),
-    ]);
-    frame.render_widget(Paragraph::new(text).block(block), frame.area());
+    let layout = ChatLayout::compute(frame.area(), &layout_context);
+    let render_context = RenderContext {
+        capabilities,
+        registry: &ACTION_REGISTRY,
+        workspace_label: "current",
+        endpoint_label,
+    };
+    render_shell_regions(frame, state, &layout, &render_context);
 }
 
 async fn run_preview_runtime(
@@ -161,9 +132,11 @@ async fn run_preview_runtime(
 ) -> Result<RuntimeStats> {
     let backend = CrosstermBackend::new(stdout());
     let terminal = Terminal::new(backend)?;
+    let endpoint_label = safe_endpoint_label(&config.endpoint);
     let renderer = PreviewRuntimeRenderer {
         terminal,
         capabilities,
+        endpoint_label,
     };
     let (executor, completion_rx) = EffectExecutor::new();
     let (ingress, queues) = RuntimeIngress::new(completion_rx);
@@ -178,7 +151,8 @@ async fn run_preview_runtime(
     dispatch_preview_bootstrap(&mut driver, &config);
 
     let stopped = Arc::new(AtomicBool::new(false));
-    let terminal_task = start_terminal_producer(ingress.clone(), Arc::clone(&stopped));
+    let terminal_task =
+        start_terminal_producer(ingress.clone(), &ACTION_REGISTRY, Arc::clone(&stopped));
     let timer_task = start_timer_producer(ingress, Arc::clone(&stopped));
     let result = driver.run_until_exit().await.map_err(Into::into);
     stopped.store(true, Ordering::Release);
@@ -189,6 +163,7 @@ async fn run_preview_runtime(
 
 fn start_terminal_producer(
     ingress: RuntimeIngress,
+    registry: &'static ActionRegistry,
     stopped: Arc<AtomicBool>,
 ) -> tokio::task::JoinHandle<io::Result<()>> {
     tokio::task::spawn_blocking(move || {
@@ -196,13 +171,19 @@ fn start_terminal_producer(
             if !event::poll(PRODUCER_POLL_INTERVAL)? {
                 continue;
             }
-            let Some(action) = map_terminal_event(event::read()?) else {
+            let Some(input) = map_terminal_event_with_registry(registry, event::read()?) else {
                 continue;
             };
-            let is_quit = action == TerminalAction::QuitRequested;
-            tokio::runtime::Handle::current()
-                .block_on(ingress.send_terminal(action))
-                .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "runtime stopped"))?;
+            let is_quit = input == RuntimeInput::Terminal(TerminalAction::QuitRequested);
+            let sent = match input {
+                RuntimeInput::Terminal(action) => tokio::runtime::Handle::current()
+                    .block_on(ingress.send_terminal(action))
+                    .map_err(|_| ()),
+                RuntimeInput::Action(action) => tokio::runtime::Handle::current()
+                    .block_on(ingress.send_action(action))
+                    .map_err(|_| ()),
+            };
+            sent.map_err(|()| io::Error::new(io::ErrorKind::BrokenPipe, "runtime stopped"))?;
             if is_quit {
                 break;
             }
@@ -227,38 +208,16 @@ fn start_timer_producer(
 struct PreviewRuntimeRenderer {
     terminal: Terminal<CrosstermBackend<io::Stdout>>,
     capabilities: TerminalCapabilities,
+    endpoint_label: String,
 }
 
 impl RuntimeRenderer for PreviewRuntimeRenderer {
     type Error = io::Error;
 
     fn draw(&mut self, state: &AppState) -> Result<(), Self::Error> {
-        self.terminal
-            .draw(|frame| render_runtime_preview(frame, state, self.capabilities))?;
+        self.terminal.draw(|frame| {
+            render_runtime_preview(frame, state, self.capabilities, &self.endpoint_label)
+        })?;
         Ok(())
-    }
-}
-
-const fn connection_label(connection: &ConnectionState) -> &'static str {
-    match connection {
-        ConnectionState::Disconnected => "disconnected",
-        ConnectionState::Connecting => "connecting",
-        ConnectionState::Connected => "connected",
-        ConnectionState::Degraded => "degraded",
-        ConnectionState::Reconnecting { .. } => "reconnecting",
-    }
-}
-
-const fn watch_label(mode: WatchMode) -> &'static str {
-    match mode {
-        WatchMode::Stream => "stream",
-        WatchMode::Poll => "poll",
-    }
-}
-
-const fn recovery_label(recovery: RecoveryState) -> &'static str {
-    match recovery {
-        RecoveryState::Watching => "watching",
-        RecoveryState::Resyncing => "resyncing",
     }
 }

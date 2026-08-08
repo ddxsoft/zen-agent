@@ -1,19 +1,26 @@
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
+};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
-use zen_agent_tui_app::app::{AppState, ConnectionState, RecoveryState, TerminalAction, WatchMode};
+use zen_agent_tui_app::app::{
+    Action, AppState, ComposerAction, ConnectionState, NavigationAction, OverlayKind,
+    RecoveryState, TerminalAction, WatchMode,
+};
 use zen_agent_tui_app::effect::{Effect, EffectExecutor, EffectKind};
 use zen_agent_tui_app::preview::{
     dispatch_preview_bootstrap, map_terminal_event, render_runtime_preview, run_preview,
     PreviewConfig, PreviewEventMode,
 };
 use zen_agent_tui_app::runtime::{
-    EffectDispatcher, RuntimeDriver, RuntimeIngress, RuntimeRenderer,
+    EffectDispatcher, RuntimeDriver, RuntimeIngress, RuntimeInput, RuntimeRenderer,
 };
 use zen_agent_tui_app::terminal::{BorderSet, TerminalCapabilities};
+use zen_agent_tui_app::widgets::safe_endpoint_label;
 
 fn rendered_text(terminal: &Terminal<TestBackend>) -> String {
     let buffer = terminal.backend().buffer();
@@ -76,21 +83,18 @@ fn runtime_preview_uses_safe_typed_state_projection_and_ascii_fallback() {
         unicode: false,
         border_set: BorderSet::Ascii,
     };
-    let backend = TestBackend::new(80, 8);
+    let backend = TestBackend::new(160, 30);
     let mut terminal = Terminal::new(backend).expect("test terminal should build");
 
     terminal
-        .draw(|frame| render_runtime_preview(frame, &state, capabilities))
+        .draw(|frame| render_runtime_preview(frame, &state, capabilities, "safe-host:50051"))
         .expect("preview should render");
     let rendered = rendered_text(&terminal);
 
-    assert!(rendered.contains("Zen Agent Next Preview"));
-    assert!(rendered.contains("connection: degraded"));
-    assert!(rendered.contains("session: session-1"));
-    assert!(rendered.contains("watch mode: poll"));
-    assert!(rendered.contains("recovery: resyncing"));
-    assert!(rendered.contains("applied sequence: 17"));
-    assert!(rendered.contains("M4 owns the final shell"));
+    assert!(rendered.contains("Zen Agent"));
+    assert!(rendered.contains("safe-host:50051"));
+    assert!(rendered.contains("session-1"));
+    assert!(!rendered.contains("M4 owns the final shell"));
     assert!(rendered.contains('+'));
     assert!(!rendered.contains(&config.endpoint));
     assert!(!rendered.contains(&config.skill_names[0]));
@@ -129,33 +133,119 @@ fn bootstrap_and_optional_selection_are_reduced_in_order() {
 }
 
 #[test]
-fn only_ctrl_q_and_resize_map_directly_to_m3_terminal_actions() {
-    let ctrl_q = Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+fn terminal_events_map_to_owned_runtime_inputs_through_the_registry() {
+    let key = |code, modifiers| Event::Key(KeyEvent::new(code, modifiers));
+    let action = |action| Some(RuntimeInput::Action(action));
+
     assert_eq!(
-        map_terminal_event(ctrl_q),
-        Some(TerminalAction::QuitRequested)
+        map_terminal_event(key(KeyCode::Char('q'), KeyModifiers::CONTROL)),
+        Some(RuntimeInput::Terminal(TerminalAction::QuitRequested))
     );
     assert_eq!(
         map_terminal_event(Event::Resize(101, 39)),
-        Some(TerminalAction::Resized {
+        Some(RuntimeInput::Terminal(TerminalAction::Resized {
             width: 101,
             height: 39
-        })
+        }))
     );
     assert_eq!(
-        map_terminal_event(Event::Key(KeyEvent::new(
-            KeyCode::Char('q'),
-            KeyModifiers::NONE
-        ))),
-        None
+        map_terminal_event(key(KeyCode::Tab, KeyModifiers::NONE)),
+        action(Action::Navigation(NavigationAction::FocusNext))
     );
     assert_eq!(
-        map_terminal_event(Event::Key(KeyEvent::new(
-            KeyCode::Char('x'),
-            KeyModifiers::CONTROL
-        ))),
-        None
+        map_terminal_event(key(KeyCode::BackTab, KeyModifiers::SHIFT)),
+        action(Action::Navigation(NavigationAction::FocusPrevious))
     );
+    for (event, kind) in [
+        (
+            key(KeyCode::Char('k'), KeyModifiers::CONTROL),
+            OverlayKind::Command,
+        ),
+        (
+            key(KeyCode::Char('e'), KeyModifiers::CONTROL),
+            OverlayKind::Sessions,
+        ),
+        (
+            key(KeyCode::Char('\\'), KeyModifiers::CONTROL),
+            OverlayKind::Context,
+        ),
+        (key(KeyCode::F(1), KeyModifiers::NONE), OverlayKind::Help),
+    ] {
+        assert_eq!(
+            map_terminal_event(event),
+            action(Action::Navigation(NavigationAction::OpenOverlay(kind)))
+        );
+    }
+    assert_eq!(
+        map_terminal_event(key(KeyCode::Esc, KeyModifiers::NONE)),
+        action(Action::Navigation(NavigationAction::Escape))
+    );
+    assert_eq!(
+        map_terminal_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+        action(Action::Navigation(NavigationAction::InterruptOrClear))
+    );
+    assert_eq!(
+        map_terminal_event(key(KeyCode::Enter, KeyModifiers::NONE)),
+        action(Action::Navigation(NavigationAction::Activate))
+    );
+    assert_eq!(
+        map_terminal_event(key(KeyCode::Enter, KeyModifiers::ALT)),
+        action(Action::Composer(ComposerAction::InsertNewline))
+    );
+    assert_eq!(
+        map_terminal_event(key(KeyCode::Char('界'), KeyModifiers::NONE)),
+        action(Action::Composer(ComposerAction::InsertText(
+            "界".to_owned()
+        )))
+    );
+    assert_eq!(
+        map_terminal_event(Event::Paste("a\nb".to_owned())),
+        action(Action::Composer(ComposerAction::InsertText(
+            "a\nb".to_owned()
+        )))
+    );
+
+    let release = Event::Key(KeyEvent {
+        code: KeyCode::Char('x'),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Release,
+        state: KeyEventState::NONE,
+    });
+    let mouse = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 1,
+        row: 1,
+        modifiers: KeyModifiers::NONE,
+    });
+    for ignored in [release, mouse, Event::FocusGained, Event::FocusLost] {
+        assert_eq!(map_terminal_event(ignored), None);
+    }
+}
+
+#[test]
+fn runtime_preview_never_renders_raw_endpoint_components() {
+    let state = AppState::default();
+    let capabilities = TerminalCapabilities {
+        stdout_is_terminal: true,
+        unicode: true,
+        border_set: BorderSet::Unicode,
+    };
+    let backend = TestBackend::new(160, 30);
+    let mut terminal = Terminal::new(backend).expect("test terminal should build");
+    let raw_endpoint =
+        "https://operator:secret@api.example.test:7443/private?token=secret#fragment";
+    let safe_label = safe_endpoint_label(raw_endpoint);
+
+    terminal
+        .draw(|frame| render_runtime_preview(frame, &state, capabilities, &safe_label))
+        .expect("preview should render");
+    let rendered = rendered_text(&terminal);
+
+    assert!(rendered.contains("endpoint: configured"));
+    assert!(!rendered.contains(raw_endpoint));
+    for secret in ["operator", "secret", "/private", "token", "fragment"] {
+        assert!(!rendered.contains(secret));
+    }
 }
 
 #[tokio::test]

@@ -6,7 +6,8 @@
 //! bootstrap. M2 adds independently testable application state contracts;
 //! typed effects now carry mandatory identity and scope. M3 adds bounded
 //! runtime ingress, fair scheduling, typed effects, and the explicit preview
-//! runtime bridge. M4 owns the final interactive shell.
+//! runtime bridge. M4 provides the responsive interactive chat shell through
+//! that same bounded runtime ingress and draw loop.
 
 pub mod app;
 pub mod effect;

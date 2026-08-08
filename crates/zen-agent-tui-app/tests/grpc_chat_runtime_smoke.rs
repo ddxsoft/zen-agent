@@ -20,8 +20,8 @@ use zen_agent_proto::control::{
     ValidateSessionResourcePathRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
 };
 use zen_agent_tui_app::app::{
-    reduce, Action, AppState, ComposerAction, SessionAction, SubmitDisposition, TerminalAction,
-    WatchMode,
+    reduce, Action, AppState, ComposerAction, NavigationAction, SessionAction, SubmissionState,
+    SubmitDisposition, TerminalAction, WatchMode,
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectExecutor, EffectFailureCode, EffectId, EffectKind,
@@ -51,6 +51,7 @@ struct RuntimeCaptureService {
     watch_mode: WatchReplyMode,
     calls: Arc<Mutex<Vec<&'static str>>>,
     submits: Arc<Mutex<Vec<SubmitPromptRequest>>>,
+    interrupts: Arc<Mutex<Vec<InterruptSessionRequest>>>,
     watch_count: Arc<Mutex<usize>>,
     submit_started: Arc<Notify>,
     release_submit: Arc<Notify>,
@@ -63,6 +64,7 @@ impl RuntimeCaptureService {
             watch_mode,
             calls: Arc::new(Mutex::new(Vec::new())),
             submits: Arc::new(Mutex::new(Vec::new())),
+            interrupts: Arc::new(Mutex::new(Vec::new())),
             watch_count: Arc::new(Mutex::new(0)),
             submit_started: Arc::new(Notify::new()),
             release_submit: Arc::new(Notify::new()),
@@ -183,9 +185,11 @@ impl SessionControl for RuntimeCaptureService {
     }
     async fn interrupt_session(
         &self,
-        _: Request<InterruptSessionRequest>,
+        request: Request<InterruptSessionRequest>,
     ) -> Result<Response<InterruptSessionReply>, Status> {
-        Err(Status::unimplemented("unused"))
+        self.calls.lock().unwrap().push("interrupt");
+        self.interrupts.lock().unwrap().push(request.into_inner());
+        Ok(Response::new(InterruptSessionReply::default()))
     }
     async fn cancel_turn(
         &self,
@@ -276,6 +280,10 @@ impl RuntimeGrpcFixture {
 
     fn captured_submit(&self) -> SubmitPromptRequest {
         self.service.submits.lock().unwrap()[0].clone()
+    }
+
+    fn captured_interrupts(&self) -> Vec<InterruptSessionRequest> {
+        self.service.interrupts.lock().unwrap().clone()
     }
 }
 
@@ -428,18 +436,25 @@ async fn pending_real_unary_keeps_resize_redraw_and_quit_responsive() -> Result<
             applied_sequence: 0,
         },
     }));
-    driver.dispatch_action(Action::Composer(ComposerAction::ReplaceBuffer(
-        "hello".to_owned(),
-    )));
-    driver.dispatch_action(Action::Composer(ComposerAction::Submit {
-        skills: Vec::new(),
-    }));
+    ingress
+        .send_action(Action::Composer(ComposerAction::ReplaceBuffer(
+            "hello".to_owned(),
+        )))
+        .await?;
+    driver.run_cycle().await?;
+    ingress
+        .send_action(Action::Composer(ComposerAction::Submit {
+            skills: Vec::new(),
+        }))
+        .await?;
+    driver.run_cycle().await?;
     timeout(
         Duration::from_secs(3),
         fixture.service.submit_started.notified(),
     )
     .await?;
 
+    let draws_before_resize = *draws.lock().unwrap();
     ingress
         .send_terminal(TerminalAction::Resized {
             width: 100,
@@ -449,7 +464,37 @@ async fn pending_real_unary_keeps_resize_redraw_and_quit_responsive() -> Result<
     let resize = driver.run_cycle().await?;
     assert_eq!(resize.draws, 1);
     assert_eq!(driver.terminal_size(), Some((100, 40)));
-    assert_eq!(*draws.lock().unwrap(), 1);
+    assert_eq!(*draws.lock().unwrap(), draws_before_resize + 1);
+
+    ingress
+        .send_action(Action::Composer(ComposerAction::InsertText(
+            "queued while pending".to_owned(),
+        )))
+        .await?;
+    let input = driver.run_cycle().await?;
+    assert_eq!(input.draws, 1);
+    assert_eq!(driver.state().composer.buffer, "queued while pending");
+
+    ingress
+        .send_action(Action::Navigation(NavigationAction::InterruptOrClear))
+        .await?;
+    driver.run_cycle().await?;
+    timeout(Duration::from_secs(3), async {
+        loop {
+            driver.run_cycle().await.unwrap();
+            if matches!(driver.state().composer.submission, SubmissionState::Idle) {
+                break;
+            }
+        }
+    })
+    .await?;
+    let interrupts = fixture.captured_interrupts();
+    assert_eq!(interrupts.len(), 1);
+    assert_eq!(interrupts[0].session_id, "session-1");
+    assert!(!driver.state().composer.interrupt_pending);
+    assert_eq!(driver.state().conversation.applied_sequence, 1);
+    assert_eq!(driver.state().conversation.blocks.len(), 1);
+    fixture.service.release_submit.notify_waiters();
 
     ingress.send_terminal(TerminalAction::QuitRequested).await?;
     let quit = driver.run_cycle().await?;
