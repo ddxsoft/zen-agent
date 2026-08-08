@@ -5355,6 +5355,19 @@ dependencies = [
  "zen-agent-presentation",
  "zen-agent-proto",
  "zen-agent-service",
+ "zen-agent-tui-app",
+]
+
+[[package]]
+name = "zen-agent-tui-app"
+version = "0.18.0"
+dependencies = [
+ "anyhow",
+ "crossterm",
+ "ratatui",
+ "tokio",
+ "zen-agent-client",
+ "zen-agent-presentation",
 ]
 
 [[package]]

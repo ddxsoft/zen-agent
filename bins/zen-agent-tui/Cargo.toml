@@ -17,6 +17,7 @@ uuid.workspace = true
 zen-agent-client = { path = "../../crates/zen-agent-client" }
 zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-presentation.workspace = true
+zen-agent-tui-app.workspace = true
 
 [dev-dependencies]
 criterion = { workspace = true }
