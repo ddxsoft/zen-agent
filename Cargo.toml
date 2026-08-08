@@ -14,6 +14,7 @@ members = [
   "crates/zen-agent-llm-bridge",
   "crates/zen-agent-app",
   "crates/zen-agent-client",
+  "crates/zen-agent-presentation",
   "crates/zen-agent-proto",
 ]
 
@@ -24,6 +25,7 @@ version = "0.17.1"
 
 [workspace.dependencies]
 zen-agent-client = { path = "crates/zen-agent-client" }
+zen-agent-presentation = { path = "crates/zen-agent-presentation" }
 agent-client-protocol = "=1.2.0"
 futures = "0.3"
 anyhow = "1"

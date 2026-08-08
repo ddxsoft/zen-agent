@@ -5276,6 +5276,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "zen-agent-presentation"
+version = "0.17.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "time",
+ "zen-agent-client",
+]
+
+[[package]]
 name = "zen-agent-proto"
 version = "0.17.1"
 dependencies = [
