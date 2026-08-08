@@ -166,6 +166,39 @@ pub struct RuntimeEventSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssistantDeltaSnapshot {
+    pub stream_id: String,
+    pub accumulated_text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeEventPayloadError {
+    Malformed,
+    MissingField(&'static str),
+}
+
+impl RuntimeEventSnapshot {
+    pub fn parse_assistant_delta(
+        &self,
+    ) -> Result<AssistantDeltaSnapshot, RuntimeEventPayloadError> {
+        let value = serde_json::from_str::<serde_json::Value>(&self.payload_json)
+            .map_err(|_| RuntimeEventPayloadError::Malformed)?;
+        let accumulated_text = value
+            .get("delta_text")
+            .and_then(|text| text.as_str())
+            .ok_or(RuntimeEventPayloadError::MissingField("delta_text"))?;
+        let stream_id = value
+            .get("stream_id")
+            .and_then(|item| item.as_str())
+            .unwrap_or("turn-default");
+        Ok(AssistantDeltaSnapshot {
+            stream_id: stream_id.to_owned(),
+            accumulated_text: accumulated_text.to_owned(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSnapshot {
     pub session_id: String,
     pub lifecycle_state: String,

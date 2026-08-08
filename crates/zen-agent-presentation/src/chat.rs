@@ -1,4 +1,6 @@
-use zen_agent_client::snapshots::{ChatWorkflowSnapshot, SessionTranscriptSnapshot};
+use zen_agent_client::snapshots::{
+    ChatWorkflowSnapshot, RuntimeEventPayloadError, RuntimeEventSnapshot, SessionTranscriptSnapshot,
+};
 
 use crate::{
     block_id_from_parts, project_malformed_payload, project_unknown_runtime_event,
@@ -149,6 +151,66 @@ pub fn project_chat_transcript(
         }
     }
     document
+}
+
+/// Event types that keep legacy human-readable runtime line summaries.
+const LEGACY_TYPED_RUNTIME_EVENT_TYPES: &[&str] = &[
+    "WatchCursorOutOfRange",
+    "TaskStateChanged",
+    "ModelRetryScheduled",
+    "ProviderClientRebuilt",
+    "ModelFallbackSelected",
+    "AssistantTurnFailed",
+    "AssistantTurnInterrupted",
+    "ToolCallCompleted",
+];
+
+/// Classifies runtime events that must use shared safe projection for CLI/TUI line output.
+pub fn classify_runtime_event_for_safe_line(
+    event: &RuntimeEventSnapshot,
+) -> Option<ChatEventInput> {
+    match event.event_type.as_str() {
+        "AssistantDelta" => Some(classify_assistant_delta_line(event)),
+        ty if !LEGACY_TYPED_RUNTIME_EVENT_TYPES.contains(&ty) => {
+            Some(chat_event_input_from_snapshot(
+                event,
+                ChatEventPayload::Unknown {
+                    event_type: event.event_type.clone(),
+                },
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn classify_assistant_delta_line(event: &RuntimeEventSnapshot) -> ChatEventInput {
+    let payload = match event.parse_assistant_delta() {
+        Ok(delta) => ChatEventPayload::AssistantDelta {
+            stream_id: delta.stream_id,
+            accumulated_text: delta.accumulated_text,
+        },
+        Err(RuntimeEventPayloadError::Malformed) => ChatEventPayload::Malformed {
+            event_type: event.event_type.clone(),
+        },
+        Err(RuntimeEventPayloadError::MissingField(field)) => ChatEventPayload::MissingField {
+            event_type: event.event_type.clone(),
+            field,
+        },
+    };
+    chat_event_input_from_snapshot(event, payload)
+}
+
+fn chat_event_input_from_snapshot(
+    event: &RuntimeEventSnapshot,
+    payload: ChatEventPayload,
+) -> ChatEventInput {
+    ChatEventInput {
+        session_id: event.session_id.clone(),
+        sequence_no: event.sequence_no,
+        event_type: event.event_type.clone(),
+        recorded_at: event.recorded_at.clone(),
+        payload,
+    }
 }
 
 pub fn project_chat_event(
