@@ -261,3 +261,18 @@ fn chat_tui_adapter_emits_typed_activity_without_raw_payload() {
     let rendered = zen_agent_tui::presentation::chat_event_activity(&document).unwrap();
     assert!(rendered.contains(zen_agent_presentation::UNKNOWN_PAYLOAD_OMITTED_MARKER));
 }
+
+#[test]
+fn tui_source_boundary_excludes_raw_payload_from_migrated_formatters() {
+    let migrated = include_str!("../src/presentation.rs");
+    for forbidden in [
+        "payload_json",
+        "output_json",
+        "latest_provider_error_message",
+        "serde_json::from_str",
+    ] {
+        assert!(!migrated.contains(forbidden), "forbidden token: {forbidden}");
+    }
+    let legacy = include_str!("../src/tool_result_legacy.rs");
+    assert!(legacy.contains("output_json"));
+}
