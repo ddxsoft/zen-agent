@@ -2,13 +2,13 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::error::TrySendError;
 use zen_agent_presentation::{ChatEventInput, ChatEventPayload};
-use zen_agent_tui_app::app::{TerminalAction, WatchMode};
+use zen_agent_tui_app::app::{Action, NavigationAction, TerminalAction, WatchMode};
 use zen_agent_tui_app::effect::{
     EffectCompletion, EffectExecutor, EffectId, EffectResult, EffectScope,
     COMPLETION_CHANNEL_CAPACITY,
 };
 use zen_agent_tui_app::runtime::{
-    RuntimeIngress, ScopedServiceBatch, TimerEvent, SERVICE_QUEUE_CAPACITY,
+    RuntimeIngress, RuntimeInput, ScopedServiceBatch, TimerEvent, SERVICE_QUEUE_CAPACITY,
     TERMINAL_QUEUE_CAPACITY, TIMER_QUEUE_CAPACITY,
 };
 
@@ -18,6 +18,34 @@ fn completion(id: u64) -> EffectCompletion {
         scope: EffectScope::root(),
         result: EffectResult::ScopeCancelled,
     }
+}
+
+#[test]
+fn semantic_actions_and_terminal_lifecycle_share_one_bounded_queue() {
+    let (_executor, completion_rx) = EffectExecutor::new();
+    let (ingress, _queues) = RuntimeIngress::new(completion_rx);
+
+    for index in 0..TERMINAL_QUEUE_CAPACITY {
+        if index % 2 == 0 {
+            ingress
+                .try_send_terminal(TerminalAction::Resized {
+                    width: index as u16,
+                    height: 20,
+                })
+                .expect("mixed terminal lifecycle input must fit");
+        } else {
+            ingress
+                .try_send_action(Action::Navigation(NavigationAction::FocusNext))
+                .expect("mixed semantic input must fit");
+        }
+    }
+
+    assert!(matches!(
+        ingress.try_send_action(Action::Navigation(NavigationAction::FocusPrevious)),
+        Err(TrySendError::Full(RuntimeInput::Action(
+            Action::Navigation(NavigationAction::FocusPrevious)
+        )))
+    ));
 }
 
 fn safe_event(sequence_no: u64) -> ChatEventInput {

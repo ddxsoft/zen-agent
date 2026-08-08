@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
-use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use crossterm::event::{self, Event};
 use ratatui::backend::CrosstermBackend;
 use ratatui::symbols::border;
 use ratatui::text::{Line, Text};
@@ -13,11 +13,14 @@ use ratatui::{Frame, Terminal};
 use zen_agent_client::{ChatEventLoopConfig, ChatEventMode};
 
 use crate::app::{
-    Action, AppState, ConnectionState, RecoveryState, SessionAction, TerminalAction, WatchMode,
+    Action, AppState, ComposerAction, ConnectionState, RecoveryState, SessionAction,
+    TerminalAction, WatchMode,
 };
 use crate::effect::{EffectExecutor, EffectRuntime, TypedClientEffectHandler};
+use crate::input::{map_key_event, ActionRegistry};
 use crate::runtime::{
-    EffectDispatcher, RuntimeDriver, RuntimeIngress, RuntimeRenderer, RuntimeStats, TimerEvent,
+    EffectDispatcher, RuntimeDriver, RuntimeIngress, RuntimeInput, RuntimeRenderer, RuntimeStats,
+    TimerEvent,
 };
 use crate::terminal::{
     detect_terminal_capabilities, BorderSet, TerminalCapabilities, TerminalGuard,
@@ -93,6 +96,9 @@ where
     driver.dispatch_action(Action::Bootstrap {
         watch_mode: config.event_mode.watch_mode(),
     });
+    driver.dispatch_action(Action::Composer(ComposerAction::ConfigureSkills(
+        config.skill_names.clone(),
+    )));
     if let Some(session_id) = &config.session_id {
         driver.dispatch_action(Action::Session(SessionAction::Select(session_id.clone())));
     }
@@ -101,11 +107,10 @@ where
 pub fn map_terminal_event(event: Event) -> Option<TerminalAction> {
     match event {
         Event::Resize(width, height) => Some(TerminalAction::Resized { width, height }),
-        Event::Key(key)
-            if key.code == KeyCode::Char('q') && key.modifiers == KeyModifiers::CONTROL =>
-        {
-            Some(TerminalAction::QuitRequested)
-        }
+        Event::Key(key) => match map_key_event(&ActionRegistry, key) {
+            Some(RuntimeInput::Terminal(action)) => Some(action),
+            Some(RuntimeInput::Action(_)) | None => None,
+        },
         _ => None,
     }
 }

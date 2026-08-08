@@ -10,6 +10,7 @@
 
 pub mod app;
 pub mod effect;
+pub mod input;
 pub mod preview;
 pub mod runtime;
 pub mod terminal;

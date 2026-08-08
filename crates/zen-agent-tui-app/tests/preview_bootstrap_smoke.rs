@@ -118,6 +118,10 @@ fn bootstrap_and_optional_selection_are_reduced_in_order() {
     );
     assert_eq!(driver.state().session.watch_mode, WatchMode::Stream);
     assert_eq!(
+        driver.state().composer.configured_skills,
+        vec!["skill.safe-execution".to_owned()]
+    );
+    assert_eq!(
         driver.state().session.selected_session_id.as_deref(),
         Some("session-1")
     );

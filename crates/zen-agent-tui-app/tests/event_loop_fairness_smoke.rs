@@ -4,8 +4,8 @@ use std::time::Instant;
 
 use zen_agent_presentation::{ChatEventInput, ChatEventPayload};
 use zen_agent_tui_app::app::{
-    reduce, Action, AppState, ComposerAction, ConnectionState, DirtyRegions, RecoveryState,
-    SessionAction, TerminalAction, WatchMode,
+    reduce, Action, AppState, ComposerAction, ConnectionState, DirtyRegions, FocusTarget,
+    NavigationAction, RecoveryState, SessionAction, TerminalAction, WatchMode,
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectExecutor, EffectFailureCode, EffectId, EffectKind,
@@ -162,6 +162,28 @@ async fn terminal_is_checked_before_and_after_at_most_sixty_four_service_events(
     assert_eq!(report.service_events, SERVICE_EVENTS_PER_CYCLE);
     assert_eq!(SERVICE_EVENTS_PER_CYCLE, 64);
     assert_eq!(harness.driver.terminal_size(), Some((90, 30)));
+}
+
+#[tokio::test]
+async fn semantic_navigation_is_reduced_during_service_flood() {
+    let mut harness = RuntimeHarness::new().await;
+    for sequence in 1..=128 {
+        harness
+            .ingress
+            .try_send_service(harness.batch(vec![delta(sequence)]))
+            .unwrap();
+    }
+    harness
+        .ingress
+        .send_action(Action::Navigation(NavigationAction::FocusNext))
+        .await
+        .unwrap();
+
+    let report = harness.driver.run_cycle().await.unwrap();
+
+    assert!(report.terminal_checks >= 2);
+    assert_eq!(report.service_events, SERVICE_EVENTS_PER_CYCLE);
+    assert_eq!(harness.driver.state().focus, FocusTarget::Sessions);
 }
 
 #[tokio::test]

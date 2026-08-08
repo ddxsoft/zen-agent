@@ -1,0 +1,280 @@
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CommandId {
+    FocusNext,
+    FocusPrevious,
+    OpenCommand,
+    OpenSessions,
+    OpenContext,
+    OpenHelp,
+    InterruptOrClear,
+    Quit,
+    Escape,
+    Activate,
+    InsertNewline,
+    Backspace,
+    Delete,
+    MoveLeft,
+    MoveRight,
+    MovePrevious,
+    MoveNext,
+    PageUp,
+    PageDown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KeyChord {
+    pub code: KeyCode,
+    pub modifiers: KeyModifiers,
+}
+
+impl KeyChord {
+    pub const fn new(code: KeyCode, modifiers: KeyModifiers) -> Self {
+        Self { code, modifiers }
+    }
+
+    pub fn to_key_event(self) -> KeyEvent {
+        KeyEvent::new(self.code, self.modifiers)
+    }
+
+    fn matches(self, event: KeyEvent) -> bool {
+        self.code == event.code && self.modifiers == event.modifiers
+    }
+}
+
+#[derive(Debug)]
+pub struct ActionDescriptor {
+    pub id: CommandId,
+    pub key: &'static str,
+    pub label: &'static str,
+    pub bindings: &'static [KeyChord],
+    pub show_in_help: bool,
+    pub show_in_command_overlay: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ActionRegistry;
+
+impl ActionRegistry {
+    pub fn descriptors(&self) -> &'static [ActionDescriptor] {
+        DESCRIPTORS
+    }
+
+    pub fn resolve(&self, key: KeyEvent) -> Option<CommandId> {
+        if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
+            return None;
+        }
+        self.descriptors()
+            .iter()
+            .find(|descriptor| {
+                descriptor
+                    .bindings
+                    .iter()
+                    .any(|binding| binding.matches(key))
+            })
+            .map(|descriptor| descriptor.id)
+    }
+
+    pub fn help_rows(&self) -> Vec<(&'static str, &'static str)> {
+        self.descriptors()
+            .iter()
+            .filter(|descriptor| descriptor.show_in_help)
+            .map(|descriptor| (descriptor.key, descriptor.label))
+            .collect()
+    }
+
+    pub fn command_rows(&self) -> Vec<(&'static str, &'static str)> {
+        self.descriptors()
+            .iter()
+            .filter(|descriptor| descriptor.show_in_command_overlay)
+            .map(|descriptor| (descriptor.key, descriptor.label))
+            .collect()
+    }
+}
+
+const NONE: KeyModifiers = KeyModifiers::NONE;
+const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
+const CONTROL: KeyModifiers = KeyModifiers::CONTROL;
+const ALT: KeyModifiers = KeyModifiers::ALT;
+
+static DESCRIPTORS: &[ActionDescriptor] = &[
+    descriptor(
+        CommandId::FocusNext,
+        "Tab",
+        "Focus next",
+        &[chord(KeyCode::Tab, NONE)],
+        true,
+        false,
+    ),
+    descriptor(
+        CommandId::FocusPrevious,
+        "Shift+Tab",
+        "Focus previous",
+        &[
+            chord(KeyCode::Tab, SHIFT),
+            chord(KeyCode::BackTab, SHIFT),
+            chord(KeyCode::BackTab, NONE),
+        ],
+        true,
+        false,
+    ),
+    descriptor(
+        CommandId::OpenCommand,
+        "Ctrl+K",
+        "Open commands",
+        &[chord(KeyCode::Char('k'), CONTROL)],
+        true,
+        true,
+    ),
+    descriptor(
+        CommandId::OpenSessions,
+        "Ctrl+E",
+        "Open sessions",
+        &[chord(KeyCode::Char('e'), CONTROL)],
+        true,
+        true,
+    ),
+    descriptor(
+        CommandId::OpenContext,
+        "Ctrl+\\",
+        "Open context",
+        &[chord(KeyCode::Char('\\'), CONTROL)],
+        true,
+        true,
+    ),
+    descriptor(
+        CommandId::OpenHelp,
+        "F1",
+        "Open help",
+        &[chord(KeyCode::F(1), NONE)],
+        true,
+        true,
+    ),
+    descriptor(
+        CommandId::InterruptOrClear,
+        "Ctrl+C",
+        "Interrupt or clear",
+        &[chord(KeyCode::Char('c'), CONTROL)],
+        true,
+        true,
+    ),
+    descriptor(
+        CommandId::Quit,
+        "Ctrl+Q",
+        "Quit",
+        &[chord(KeyCode::Char('q'), CONTROL)],
+        true,
+        true,
+    ),
+    descriptor(
+        CommandId::Escape,
+        "Esc",
+        "Close current layer",
+        &[chord(KeyCode::Esc, NONE)],
+        true,
+        false,
+    ),
+    descriptor(
+        CommandId::Activate,
+        "Enter",
+        "Activate or submit",
+        &[chord(KeyCode::Enter, NONE)],
+        true,
+        false,
+    ),
+    descriptor(
+        CommandId::InsertNewline,
+        "Alt+Enter",
+        "Insert newline",
+        &[chord(KeyCode::Enter, ALT)],
+        true,
+        false,
+    ),
+    descriptor(
+        CommandId::Backspace,
+        "Backspace",
+        "Delete previous character",
+        &[chord(KeyCode::Backspace, NONE)],
+        false,
+        false,
+    ),
+    descriptor(
+        CommandId::Delete,
+        "Delete",
+        "Delete next character",
+        &[chord(KeyCode::Delete, NONE)],
+        false,
+        false,
+    ),
+    descriptor(
+        CommandId::MoveLeft,
+        "Left",
+        "Move cursor left",
+        &[chord(KeyCode::Left, NONE)],
+        false,
+        false,
+    ),
+    descriptor(
+        CommandId::MoveRight,
+        "Right",
+        "Move cursor right",
+        &[chord(KeyCode::Right, NONE)],
+        false,
+        false,
+    ),
+    descriptor(
+        CommandId::MovePrevious,
+        "Up",
+        "Move to previous item",
+        &[chord(KeyCode::Up, NONE)],
+        false,
+        false,
+    ),
+    descriptor(
+        CommandId::MoveNext,
+        "Down",
+        "Move to next item",
+        &[chord(KeyCode::Down, NONE)],
+        false,
+        false,
+    ),
+    descriptor(
+        CommandId::PageUp,
+        "PageUp",
+        "Scroll toward older blocks",
+        &[chord(KeyCode::PageUp, NONE)],
+        true,
+        false,
+    ),
+    descriptor(
+        CommandId::PageDown,
+        "PageDown",
+        "Scroll toward latest blocks",
+        &[chord(KeyCode::PageDown, NONE)],
+        true,
+        false,
+    ),
+];
+
+const fn chord(code: KeyCode, modifiers: KeyModifiers) -> KeyChord {
+    KeyChord::new(code, modifiers)
+}
+
+const fn descriptor(
+    id: CommandId,
+    key: &'static str,
+    label: &'static str,
+    bindings: &'static [KeyChord],
+    show_in_help: bool,
+    show_in_command_overlay: bool,
+) -> ActionDescriptor {
+    ActionDescriptor {
+        id,
+        key,
+        label,
+        bindings,
+        show_in_help,
+        show_in_command_overlay,
+    }
+}

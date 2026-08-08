@@ -5,7 +5,9 @@ use crate::app::{
 };
 use crate::effect::{Effect, EffectCompletion, EffectId, EffectKind, EffectResult};
 
-use super::{RuntimeQueues, ScopedServiceBatch, SequenceOutcome, SequenceProcessor, TimerEvent};
+use super::{
+    RuntimeInput, RuntimeQueues, ScopedServiceBatch, SequenceOutcome, SequenceProcessor, TimerEvent,
+};
 
 pub const SERVICE_EVENTS_PER_CYCLE: usize = 64;
 
@@ -183,11 +185,9 @@ where
     fn try_terminal(&mut self, report: &mut CycleReport, effects: &mut Vec<Effect>) -> bool {
         report.terminal_checks += 1;
         match self.queues.terminal_rx.try_recv() {
-            Ok(action) => {
-                report.control = merge_control(
-                    report.control,
-                    self.apply_action(Action::Terminal(action), effects),
-                );
+            Ok(input) => {
+                report.control =
+                    merge_control(report.control, self.apply_runtime_input(input, effects));
                 true
             }
             Err(TryRecvError::Empty | TryRecvError::Disconnected) => false,
@@ -220,8 +220,10 @@ where
     }
 
     async fn await_one(&mut self, report: &mut CycleReport, effects: &mut Vec<Effect>) {
+        // RuntimeInput intentionally owns the frozen Action contract.
+        #[allow(clippy::large_enum_variant)]
         enum ReadyInput {
-            Terminal(Option<TerminalAction>),
+            Terminal(Option<RuntimeInput>),
             Service(Option<ScopedServiceBatch>),
             Completion(Option<EffectCompletion>),
             Timer(Result<(), tokio::sync::watch::error::RecvError>),
@@ -235,11 +237,9 @@ where
         };
 
         match ready {
-            ReadyInput::Terminal(Some(action)) => {
-                report.control = merge_control(
-                    report.control,
-                    self.apply_action(Action::Terminal(action), effects),
-                );
+            ReadyInput::Terminal(Some(input)) => {
+                report.control =
+                    merge_control(report.control, self.apply_runtime_input(input, effects));
             }
             ReadyInput::Service(Some(batch)) => {
                 report.service_events += 1;
@@ -373,6 +373,17 @@ where
                 self.apply_reducer(action, effects);
                 CycleControl::Continue
             }
+        }
+    }
+
+    fn apply_runtime_input(
+        &mut self,
+        input: RuntimeInput,
+        effects: &mut Vec<Effect>,
+    ) -> CycleControl {
+        match input {
+            RuntimeInput::Terminal(action) => self.apply_action(Action::Terminal(action), effects),
+            RuntimeInput::Action(action) => self.apply_action(action, effects),
         }
     }
 
