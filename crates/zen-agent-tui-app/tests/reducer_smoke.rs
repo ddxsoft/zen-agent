@@ -1,8 +1,19 @@
 use zen_agent_tui_app::app::{
     reduce, Action, AppNoticeCode, AppState, ComposerAction, ConnectionState, FocusTarget,
-    NavigationAction, OverlayKind, ServiceAction, SessionAction,
+    NavigationAction, OverlayKind, ServiceAction, SessionAction, SubmissionState,
 };
-use zen_agent_tui_app::effect::EffectKind;
+use zen_agent_tui_app::effect::{
+    EffectCompletion, EffectFailureCode, EffectId, EffectKind, EffectResult,
+};
+
+fn state_with_selected_session() -> AppState {
+    let mut state = AppState::default();
+    reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    state
+}
 
 #[test]
 fn focus_cycles_and_overlay_restores_previous_focus() {
@@ -132,4 +143,136 @@ fn selecting_current_session_again_is_an_exact_noop() {
     assert!(!reduction.state_changed);
     assert!(reduction.effects.is_empty());
     assert_eq!(state, before);
+}
+
+#[test]
+fn submit_moves_buffer_to_pending_projection_and_emits_exact_effect() {
+    let mut state = state_with_selected_session();
+    reduce(
+        &mut state,
+        Action::Composer(ComposerAction::ReplaceBuffer("hello".to_owned())),
+    );
+
+    let reduction = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit {
+            skills: vec!["skill.safe".to_owned()],
+        }),
+    );
+
+    assert!(reduction.state_changed);
+    assert_eq!(reduction.effects.len(), 1);
+    let effect = &reduction.effects[0];
+    assert!(matches!(
+        &effect.kind,
+        EffectKind::SubmitPrompt { session_id, text, skills }
+            if session_id == "session-1"
+                && text == "hello"
+                && skills.len() == 1
+                && skills[0] == "skill.safe"
+    ));
+    assert_eq!(state.composer.buffer, "");
+    assert_eq!(
+        state.composer.submission,
+        SubmissionState::Pending {
+            effect_id: effect.id
+        }
+    );
+    assert_eq!(
+        state
+            .conversation
+            .pending_user
+            .as_ref()
+            .map(|pending| pending.text.as_str()),
+        Some("hello")
+    );
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn matching_submit_reconcile_clears_pending_posture() {
+    let mut state = state_with_selected_session();
+    state.composer.buffer = "hello".to_owned();
+    state.composer.cursor = 5;
+    let submitted = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    );
+    let effect = submitted.effects[0].clone();
+
+    let reduction = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: effect.id,
+            scope: effect.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+            },
+        }),
+    );
+
+    assert!(reduction.state_changed);
+    assert_eq!(state.composer.submission, SubmissionState::Idle);
+    assert_eq!(state.conversation.pending_user, None);
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn matching_submit_failure_restores_draft_and_emits_typed_notice() {
+    let mut state = state_with_selected_session();
+    state.composer.buffer = "retry me".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+    let submitted = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    );
+    let effect = submitted.effects[0].clone();
+
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: effect.id,
+            scope: effect.scope,
+            result: EffectResult::Failed(EffectFailureCode::SubmitFailed),
+        }),
+    );
+
+    assert_eq!(state.composer.buffer, "retry me");
+    assert_eq!(state.composer.cursor, "retry me".len());
+    assert_eq!(state.composer.submission, SubmissionState::Idle);
+    assert_eq!(state.conversation.pending_user, None);
+    assert_eq!(
+        state.notifications.back().map(|notice| notice.code),
+        Some(AppNoticeCode::SubmitFailed)
+    );
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn wrong_identity_submit_completion_cannot_clear_pending_state() {
+    let mut state = state_with_selected_session();
+    state.composer.buffer = "hello".to_owned();
+    state.composer.cursor = 5;
+    let submitted = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    );
+    let effect = submitted.effects[0].clone();
+    let before = state.clone();
+
+    let reduction = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: EffectId(effect.id.0 + 1000),
+            scope: effect.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+            },
+        }),
+    );
+
+    assert_eq!(state, before);
+    assert!(!reduction.state_changed);
 }

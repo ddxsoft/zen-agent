@@ -1,7 +1,9 @@
 use zen_agent_tui_app::app::{
     AppNotice, AppNoticeCode, AppState, DirtyRegions, FocusTarget, NotificationQueue, Overlay,
-    OverlayKind, Route, StateInvariantError, NOTIFICATION_CAPACITY,
+    OverlayKind, PendingUserProjection, Route, StateInvariantError, SubmissionState,
+    NOTIFICATION_CAPACITY,
 };
+use zen_agent_tui_app::effect::EffectId;
 
 #[test]
 fn default_state_is_chat_focused_on_composer_and_valid() {
@@ -94,5 +96,24 @@ fn dirty_region_constants_cover_none_and_all() {
             status_bar: true,
             overlay: true,
         }
+    );
+}
+
+#[test]
+fn pending_projection_and_submission_identity_must_match() {
+    let mut state = AppState::default();
+    state.session.selected_session_id = Some("session-1".to_owned());
+    state.conversation.pending_user = Some(PendingUserProjection {
+        effect_id: EffectId(41),
+        scope: state.effect_scope(),
+        text: "hello".to_owned(),
+    });
+    state.composer.submission = SubmissionState::Pending {
+        effect_id: EffectId(42),
+    };
+
+    assert_eq!(
+        state.validate(),
+        Err(StateInvariantError::PendingSubmissionMismatch)
     );
 }

@@ -1,4 +1,4 @@
-use crate::effect::{Effect, EffectCompletion, EffectKind, EffectResult};
+use crate::effect::{Effect, EffectCompletion, EffectFailureCode, EffectKind, EffectResult};
 
 use super::*;
 
@@ -39,7 +39,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Reduction {
             state.dirty.composer = true;
             Reduction::changed(Vec::new())
         }
-        Action::Composer(ComposerAction::Submit { .. }) => invalid_action(state),
+        Action::Composer(ComposerAction::Submit { skills }) => reduce_submit(state, skills),
         Action::Session(SessionAction::Select(session_id)) => {
             reduce_session_select(state, session_id)
         }
@@ -69,7 +69,23 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
         | EffectResult::Interrupted { session_id } => {
             state.session.selected_session_id.as_deref() == Some(session_id.as_str())
         }
-        EffectResult::SubmitReconciled { .. } => false,
+        EffectResult::SubmitReconciled { session_id, .. } => {
+            state.session.selected_session_id.as_deref() == Some(session_id.as_str())
+                && state
+                    .conversation
+                    .pending_user
+                    .as_ref()
+                    .is_some_and(|pending| {
+                        pending.effect_id == completion.id && pending.scope == completion.scope
+                    })
+        }
+        EffectResult::Failed(EffectFailureCode::SubmitFailed) => state
+            .conversation
+            .pending_user
+            .as_ref()
+            .is_some_and(|pending| {
+                pending.effect_id == completion.id && pending.scope == completion.scope
+            }),
         _ => true,
     };
     if !result_is_eligible {
@@ -96,6 +112,37 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             state.dirty.sessions = true;
         }
         EffectResult::Interrupted { .. } | EffectResult::ScopeCancelled => {}
+        EffectResult::SubmitReconciled { blocks, .. } => {
+            state.conversation.blocks = blocks;
+            state.conversation.pending_user = None;
+            state.composer.submission = SubmissionState::Idle;
+            state.dirty.conversation = true;
+            state.dirty.composer = true;
+            state.dirty.status_bar = true;
+        }
+        EffectResult::Failed(EffectFailureCode::SubmitFailed)
+            if state
+                .conversation
+                .pending_user
+                .as_ref()
+                .map(|pending| pending.effect_id)
+                == Some(completion.id) =>
+        {
+            let pending = state
+                .conversation
+                .pending_user
+                .take()
+                .expect("eligibility checked pending projection");
+            state.composer.buffer = pending.text;
+            state.composer.cursor = state.composer.buffer.len();
+            state.composer.submission = SubmissionState::Idle;
+            state.notifications.push(AppNotice {
+                code: AppNoticeCode::SubmitFailed,
+            });
+            state.dirty.conversation = true;
+            state.dirty.composer = true;
+            state.dirty.status_bar = true;
+        }
         EffectResult::Failed(code) => {
             state.session.loading = SessionLoading::Idle;
             state.notifications.push(AppNotice {
@@ -103,10 +150,41 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             });
             state.dirty.status_bar = true;
         }
-        EffectResult::SubmitReconciled { .. } => return Reduction::unchanged(),
     }
 
     Reduction::changed(Vec::new())
+}
+
+fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
+    let Some(session_id) = state.session.selected_session_id.clone() else {
+        return invalid_action(state);
+    };
+    if state.composer.submission != SubmissionState::Idle
+        || state.composer.buffer.trim().is_empty()
+        || !state.can_issue_effects(1)
+    {
+        return invalid_action(state);
+    }
+
+    let text = std::mem::take(&mut state.composer.buffer);
+    state.composer.cursor = 0;
+    let effect = state.issue_effect(EffectKind::SubmitPrompt {
+        session_id,
+        text: text.clone(),
+        skills,
+    });
+    state.composer.submission = SubmissionState::Pending {
+        effect_id: effect.id,
+    };
+    state.conversation.pending_user = Some(PendingUserProjection {
+        effect_id: effect.id,
+        scope: effect.scope.clone(),
+        text,
+    });
+    state.dirty.composer = true;
+    state.dirty.conversation = true;
+    state.dirty.status_bar = true;
+    Reduction::changed(vec![effect])
 }
 
 fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reduction {
@@ -162,6 +240,7 @@ fn reduce_session_select(state: &mut AppState, session_id: String) -> Reduction 
     state.session.selected_session_id = Some(session_id.clone());
     state.session.loading = SessionLoading::LoadingSelected;
     state.session.active_effects.clear();
+    state.composer.submission = SubmissionState::Idle;
     state.conversation = ConversationState {
         follow: true,
         ..ConversationState::default()

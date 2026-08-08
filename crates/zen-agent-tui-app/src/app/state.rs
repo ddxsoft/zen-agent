@@ -64,9 +64,17 @@ pub enum SessionLoading {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ConversationState {
     pub blocks: Vec<ConversationBlock>,
+    pub pending_user: Option<PendingUserProjection>,
     pub applied_sequence: u64,
     pub scroll_offset: usize,
     pub follow: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingUserProjection {
+    pub effect_id: EffectId,
+    pub scope: EffectScope,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +91,16 @@ pub enum ConversationBlock {
 pub struct ComposerState {
     pub buffer: String,
     pub cursor: usize,
+    pub submission: SubmissionState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SubmissionState {
+    #[default]
+    Idle,
+    Pending {
+        effect_id: EffectId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -130,6 +148,10 @@ pub struct DirtyRegions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateInvariantError {
     ComposerCursorOutOfBounds,
+    PendingWithoutSelectedSession,
+    PendingScopeMismatch,
+    PendingSubmissionMismatch,
+    SubmissionWithoutPendingProjection,
 }
 
 impl Default for AppState {
@@ -236,6 +258,27 @@ impl AppState {
             || !self.composer.buffer.is_char_boundary(self.composer.cursor)
         {
             return Err(StateInvariantError::ComposerCursorOutOfBounds);
+        }
+
+        match (&self.conversation.pending_user, self.composer.submission) {
+            (Some(pending), SubmissionState::Pending { effect_id }) => {
+                if self.session.selected_session_id.is_none() {
+                    return Err(StateInvariantError::PendingWithoutSelectedSession);
+                }
+                if pending.scope != self.effect_scope() {
+                    return Err(StateInvariantError::PendingScopeMismatch);
+                }
+                if pending.effect_id != effect_id {
+                    return Err(StateInvariantError::PendingSubmissionMismatch);
+                }
+            }
+            (Some(_), SubmissionState::Idle) => {
+                return Err(StateInvariantError::PendingSubmissionMismatch);
+            }
+            (None, SubmissionState::Pending { .. }) => {
+                return Err(StateInvariantError::SubmissionWithoutPendingProjection);
+            }
+            (None, SubmissionState::Idle) => {}
         }
 
         Ok(())
