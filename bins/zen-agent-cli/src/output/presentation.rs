@@ -1,1 +1,77 @@
 //! Thin CLI adapters for shared presentation blocks.
+
+use zen_agent_presentation::{PresentationBlock, PresentationDocument, StatusBlock};
+
+pub fn format_control_plane_status(
+    document: &PresentationDocument,
+) -> Result<String, &'static str> {
+    let block = status_block(document, "status")?;
+    Ok(format!(
+        concat!(
+            "service: {service}\n",
+            "status: {status}\n",
+            "phase: {phase}\n",
+            "protocol: {protocol}\n",
+            "crate_version: {crate_version}\n",
+            "session_store_ready: {session_store_ready}\n",
+            "supported_rpcs: {supported_rpcs}\n"
+        ),
+        service = value(block, "service_name").unwrap_or_default(),
+        status = block.state,
+        phase = value(block, "phase").unwrap_or_default(),
+        protocol = value(block, "protocol_version").unwrap_or_default(),
+        crate_version = value(block, "crate_version").unwrap_or_default(),
+        session_store_ready = value(block, "session_store_ready").unwrap_or_default(),
+        supported_rpcs = values(block, "supported_rpc").join(","),
+    ))
+}
+
+pub fn format_readiness(document: &PresentationDocument) -> Result<String, &'static str> {
+    let block = status_block(document, "readiness")?;
+    let mut lines = vec![
+        format!("readiness: {}", block.state),
+        format!("summary: {}", block.summary),
+        format!(
+            "side_effects: {}",
+            value(block, "side_effects").unwrap_or_default()
+        ),
+    ];
+    lines.extend(values(block, "check").into_iter().map(str::to_owned));
+    let next_actions = values(block, "next_action");
+    if !next_actions.is_empty() {
+        lines.push("next_actions:".to_owned());
+        lines.extend(next_actions.into_iter().map(|action| format!("- {action}")));
+    }
+    Ok(lines.join("\n") + "\n")
+}
+
+fn status_block<'a>(
+    document: &'a PresentationDocument,
+    category: &str,
+) -> Result<&'a StatusBlock, &'static str> {
+    document
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            PresentationBlock::Status(status) if status.category == category => Some(status),
+            _ => None,
+        })
+        .ok_or("missing status block")
+}
+
+fn value<'a>(block: &'a StatusBlock, key: &str) -> Option<&'a str> {
+    block
+        .fields
+        .iter()
+        .find(|field| field.key == key)
+        .map(|field| field.value.as_str())
+}
+
+fn values<'a>(block: &'a StatusBlock, key: &str) -> Vec<&'a str> {
+    block
+        .fields
+        .iter()
+        .filter(|field| field.key == key)
+        .map(|field| field.value.as_str())
+        .collect()
+}

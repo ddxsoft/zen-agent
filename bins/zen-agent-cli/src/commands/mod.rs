@@ -166,24 +166,11 @@ pub async fn run_knowledge_search_command(
 
 pub async fn run_status_command(endpoint: String) -> Result<String> {
     let snapshot = client::fetch_status_snapshot(endpoint).await?;
-    Ok(format!(
-        concat!(
-            "service: {service}\n",
-            "status: {status}\n",
-            "phase: {phase}\n",
-            "protocol: {protocol}\n",
-            "crate_version: {crate_version}\n",
-            "session_store_ready: {session_store_ready}\n",
-            "supported_rpcs: {supported_rpcs}\n"
-        ),
-        service = snapshot.service_name,
-        status = snapshot.status,
-        phase = snapshot.phase,
-        protocol = snapshot.protocol_version,
-        crate_version = snapshot.crate_version,
-        session_store_ready = snapshot.session_store_ready,
-        supported_rpcs = snapshot.supported_rpcs.join(","),
-    ))
+    let mut session = zen_agent_presentation::ProjectionSession::new("cli:status");
+    let document =
+        zen_agent_presentation::project_control_plane_status(&snapshot, &mut session);
+    crate::output::presentation::format_control_plane_status(&document)
+        .map_err(anyhow::Error::msg)
 }
 
 pub async fn run_runtime_list_command(endpoint: String) -> Result<String> {
@@ -3096,4 +3083,3 @@ pub(crate) async fn run_approval_command(
             .map(|(id, command)| (id.as_str(), command.as_deref())),
     ))
 }
-

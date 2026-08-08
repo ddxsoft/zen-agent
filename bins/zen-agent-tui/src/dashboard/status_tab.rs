@@ -161,16 +161,16 @@ pub fn render_status_tab_lines(
     ];
 
     if let Some(snapshot) = snapshot {
-        lines.extend([
-            format!("service: {}", snapshot.service_name),
-            format!("status: {}", snapshot.status),
-            format!(
-                "phase: {} | protocol: {} | crate: {}",
-                snapshot.phase, snapshot.protocol_version, snapshot.crate_version
-            ),
-            format!("session_store_ready: {}", snapshot.session_store_ready),
-            format!("supported_rpcs: {}", snapshot.supported_rpcs.join(" | ")),
-        ]);
+        let mut projection_session =
+            zen_agent_presentation::ProjectionSession::new("tui:status-tab");
+        let document = zen_agent_presentation::project_control_plane_status(
+            snapshot,
+            &mut projection_session,
+        );
+        lines.extend(
+            crate::presentation::status_tab_lines(&document)
+                .expect("status projector must emit a status block"),
+        );
     } else {
         lines.push("status snapshot has not been loaded".to_owned());
     }

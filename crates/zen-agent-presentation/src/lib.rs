@@ -7,8 +7,10 @@ pub mod identity;
 pub mod model;
 pub mod project;
 pub mod redact;
+pub mod status;
 
 pub use identity::*;
 pub use model::*;
 pub use project::*;
 pub use redact::*;
+pub use status::*;

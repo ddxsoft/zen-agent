@@ -673,14 +673,15 @@ pub fn draw_status_dashboard_with_catalog(
     snapshot: &ControlPlaneStatusSnapshot,
     skill_catalog: Option<&crate::client::SkillCatalogProjectionSnapshot>,
 ) {
-    let rpc_lines = snapshot
-        .supported_rpcs
-        .chunks(5)
-        .map(|chunk| chunk.join(" | "))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut projection_session =
+        zen_agent_presentation::ProjectionSession::new("tui:status-dashboard");
+    let document = zen_agent_presentation::project_control_plane_status(
+        snapshot,
+        &mut projection_session,
+    );
+    let sections = crate::presentation::status_dashboard_sections(&document)
+        .expect("status projector must emit a status block");
     let skill_catalog_lines = render_skill_catalog_summary_lines(skill_catalog, None).join("\n");
-    let registry_lines = render_remote_registry_lines(snapshot);
 
     let areas = Layout::vertical([
         Constraint::Length(4),
@@ -692,19 +693,13 @@ pub fn draw_status_dashboard_with_catalog(
     .split(frame.area());
 
     frame.render_widget(
-        Paragraph::new(format!(
-            "service: {}\nstatus: {}",
-            snapshot.service_name, snapshot.status
-        ))
+        Paragraph::new(sections.connection)
         .block(Block::default().title("Connection").borders(Borders::ALL)),
         areas[0],
     );
 
     frame.render_widget(
-        Paragraph::new(format!(
-            "phase: {} | protocol: {} | crate: {}",
-            snapshot.phase, snapshot.protocol_version, snapshot.crate_version
-        ))
+        Paragraph::new(sections.version)
         .block(Block::default().title("Version").borders(Borders::ALL)),
         areas[1],
     );
@@ -719,7 +714,7 @@ pub fn draw_status_dashboard_with_catalog(
     );
 
     frame.render_widget(
-        Paragraph::new(registry_lines).block(
+        Paragraph::new(sections.registry).block(
             Block::default()
                 .title("Remote Registry")
                 .borders(Borders::ALL),
@@ -728,10 +723,7 @@ pub fn draw_status_dashboard_with_catalog(
     );
 
     frame.render_widget(
-        Paragraph::new(format!(
-            "session_store_ready: {}\nsupported_rpcs:\n{}",
-            snapshot.session_store_ready, rpc_lines
-        ))
+        Paragraph::new(sections.session_shell)
         .block(
             Block::default()
                 .title("Session Shell")
@@ -787,41 +779,6 @@ pub fn render_skill_catalog_summary_lines(
     }
     lines
 }
-fn render_remote_registry_lines(snapshot: &ControlPlaneStatusSnapshot) -> String {
-    let mut lines = Vec::new();
-    if snapshot.remote_registries.is_empty() {
-        lines.push("no remote registries reported by service".to_owned());
-    } else {
-        lines.extend(snapshot.remote_registries.iter().map(|registry| {
-            format!(
-                "{} | enabled={} | transport={} | latest={} | entries={} | blocked={} | next={}",
-                registry.registry_id,
-                registry.enabled,
-                registry.transport,
-                registry
-                    .latest_refresh_reason_code
-                    .as_deref()
-                    .unwrap_or("none"),
-                registry.latest_refresh_entry_count,
-                registry.latest_refresh_blocked_entry_count,
-                registry.next_action.as_deref().unwrap_or("none")
-            )
-        }));
-    }
-    lines.extend(snapshot.remote_staged_proposals.iter().map(|proposal| {
-        format!(
-            "{} | registry={} | entry={} | target={} | state={} | redaction={}",
-            proposal.proposal_id,
-            proposal.registry_id,
-            proposal.entry_id,
-            proposal.target_kind,
-            proposal.state,
-            proposal.redaction_marker
-        )
-    }));
-    lines.join("\n")
-}
-
 pub fn render_status_to_terminal(snapshot: &ControlPlaneStatusSnapshot) -> Result<()> {
     render_status_to_terminal_with_catalog(snapshot, None)
 }

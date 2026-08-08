@@ -4,6 +4,49 @@ struct ParityCase {
     projected: fn() -> Vec<u8>,
 }
 
+fn status_snapshot() -> zen_agent_client::ControlPlaneStatusSnapshot {
+    zen_agent_client::ControlPlaneStatusSnapshot {
+        service_name: "zen-agent-service".to_owned(),
+        status: "SERVING".to_owned(),
+        crate_version: "0.18.0".to_owned(),
+        protocol_version: "v1".to_owned(),
+        phase: "FOUNDATION".to_owned(),
+        session_store_ready: true,
+        supported_rpcs: vec!["Health".to_owned(), "Readiness".to_owned()],
+        skill_packages: Vec::new(),
+        remote_registries: Vec::new(),
+        remote_staged_proposals: Vec::new(),
+    }
+}
+
+fn legacy_format_readiness(snapshot: &zen_agent_client::ReadinessSnapshot) -> String {
+    let mut lines = vec![
+        format!("readiness: {}", snapshot.overall_state),
+        format!(
+            "summary: ready={} warning={} blocked={}",
+            snapshot.summary.ready_count,
+            snapshot.summary.warning_count,
+            snapshot.summary.blocked_count
+        ),
+        format!("side_effects: {}", snapshot.side_effects),
+    ];
+    for check in snapshot
+        .checks
+        .iter()
+        .filter(|check| check.state == "warning" || check.state == "blocked")
+    {
+        lines.push(format!(
+            "{} {} {}: {}",
+            check.state, check.check_id, check.reason_code, check.message
+        ));
+    }
+    if !snapshot.next_actions.is_empty() {
+        lines.push("next_actions:".to_owned());
+        lines.extend(snapshot.next_actions.iter().map(|action| format!("- {action}")));
+    }
+    lines.join("\n") + "\n"
+}
+
 fn legacy_sentinel() -> Vec<u8> {
     b"legacy".to_vec()
 }
@@ -20,4 +63,43 @@ fn cli_parity_harness_compares_complete_bytes() {
         projected: projected_sentinel,
     };
     assert_eq!((case.legacy)(), (case.projected)(), "{}", case.name);
+}
+
+#[test]
+fn status_cli_adapter_is_byte_identical_to_legacy_formatter() {
+    let snapshot = status_snapshot();
+    let legacy = format!(
+        concat!(
+            "service: {service}\n",
+            "status: {status}\n",
+            "phase: {phase}\n",
+            "protocol: {protocol}\n",
+            "crate_version: {crate_version}\n",
+            "session_store_ready: {session_store_ready}\n",
+            "supported_rpcs: {supported_rpcs}\n"
+        ),
+        service = snapshot.service_name,
+        status = snapshot.status,
+        phase = snapshot.phase,
+        protocol = snapshot.protocol_version,
+        crate_version = snapshot.crate_version,
+        session_store_ready = snapshot.session_store_ready,
+        supported_rpcs = snapshot.supported_rpcs.join(","),
+    );
+    let mut session = zen_agent_presentation::ProjectionSession::new("cli-status");
+    let document =
+        zen_agent_presentation::project_control_plane_status(&snapshot, &mut session);
+    let projected =
+        zen_agent_cli::output::presentation::format_control_plane_status(&document).unwrap();
+    assert_eq!(legacy.as_bytes(), projected.as_bytes());
+}
+
+#[test]
+fn readiness_cli_adapter_is_byte_identical_to_legacy_formatter() {
+    let snapshot = zen_agent_client::ReadinessSnapshot::for_test_blocked();
+    let legacy = legacy_format_readiness(&snapshot);
+    let mut session = zen_agent_presentation::ProjectionSession::new("cli-readiness");
+    let document = zen_agent_presentation::project_readiness(&snapshot, &mut session);
+    let projected = zen_agent_cli::output::presentation::format_readiness(&document).unwrap();
+    assert_eq!(legacy.as_bytes(), projected.as_bytes());
 }

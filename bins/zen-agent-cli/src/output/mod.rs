@@ -2616,36 +2616,10 @@ fn optional_u32(value: Option<u32>) -> String {
 }
 
 pub fn format_readiness(snapshot: &client::ReadinessSnapshot) -> String {
-    let mut lines = vec![
-        format!("readiness: {}", snapshot.overall_state),
-        format!(
-            "summary: ready={} warning={} blocked={}",
-            snapshot.summary.ready_count,
-            snapshot.summary.warning_count,
-            snapshot.summary.blocked_count
-        ),
-        format!("side_effects: {}", snapshot.side_effects),
-    ];
-    for check in snapshot
-        .checks
-        .iter()
-        .filter(|check| check.state == "warning" || check.state == "blocked")
-    {
-        lines.push(format!(
-            "{} {} {}: {}",
-            check.state, check.check_id, check.reason_code, check.message
-        ));
-    }
-    if !snapshot.next_actions.is_empty() {
-        lines.push("next_actions:".to_owned());
-        lines.extend(
-            snapshot
-                .next_actions
-                .iter()
-                .map(|action| format!("- {action}")),
-        );
-    }
-    lines.join("\n") + "\n"
+    let mut session = zen_agent_presentation::ProjectionSession::new("cli:readiness");
+    let document = zen_agent_presentation::project_readiness(snapshot, &mut session);
+    presentation::format_readiness(&document)
+        .expect("readiness projector must emit a readiness status block")
 }
 
 pub fn format_readiness_json(snapshot: &client::ReadinessSnapshot) -> Result<String> {

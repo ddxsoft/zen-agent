@@ -1,0 +1,188 @@
+use zen_agent_client::snapshots::{ControlPlaneStatusSnapshot, ReadinessSnapshot};
+
+use crate::{
+    block_id_from_parts, semantic_digest_of_redacted_fields, BlockMeta, CollapsePosture,
+    PresentationBlock, PresentationDocument, PresentationField, ProjectionSession, Sensitivity,
+    StatusBlock, PRESENTATION_SCHEMA_VERSION,
+};
+
+pub fn project_control_plane_status(
+    snapshot: &ControlPlaneStatusSnapshot,
+    session: &mut ProjectionSession,
+) -> PresentationDocument {
+    let mut fields = vec![
+        field("service_name", &snapshot.service_name),
+        field("crate_version", &snapshot.crate_version),
+        field("protocol_version", &snapshot.protocol_version),
+        field("phase", &snapshot.phase),
+        field(
+            "session_store_ready",
+            snapshot.session_store_ready.to_string(),
+        ),
+    ];
+    fields.extend(
+        snapshot
+            .supported_rpcs
+            .iter()
+            .map(|rpc| field("supported_rpc", rpc)),
+    );
+    fields.extend(snapshot.remote_registries.iter().map(|registry| {
+        field(
+            "remote_registry",
+            format!(
+                "{} | enabled={} | transport={} | latest={} | entries={} | blocked={} | next={}",
+                registry.registry_id,
+                registry.enabled,
+                registry.transport,
+                registry
+                    .latest_refresh_reason_code
+                    .as_deref()
+                    .unwrap_or("none"),
+                registry.latest_refresh_entry_count,
+                registry.latest_refresh_blocked_entry_count,
+                registry.next_action.as_deref().unwrap_or("none")
+            ),
+        )
+    }));
+    fields.extend(snapshot.remote_staged_proposals.iter().map(|proposal| {
+        field(
+            "remote_staged_proposal",
+            format!(
+                "{} | registry={} | entry={} | target={} | state={} | redaction={}",
+                proposal.proposal_id,
+                proposal.registry_id,
+                proposal.entry_id,
+                proposal.target_kind,
+                proposal.state,
+                proposal.redaction_marker
+            ),
+        )
+    }));
+
+    document(StatusBlock {
+        meta: snapshot_meta(
+            session,
+            &["status", "control-plane"],
+            &snapshot.status,
+            &snapshot.service_name,
+            &fields,
+            &[],
+        ),
+        category: "status",
+        state: snapshot.status.clone(),
+        summary: snapshot.service_name.clone(),
+        fields,
+        reason_codes: Vec::new(),
+    })
+}
+
+pub fn project_readiness(
+    snapshot: &ReadinessSnapshot,
+    session: &mut ProjectionSession,
+) -> PresentationDocument {
+    let mut fields = vec![
+        field("snapshot_id", &snapshot.snapshot_id),
+        field("generated_at", &snapshot.generated_at),
+        field("workspace_id", &snapshot.workspace_id),
+    ];
+    if let Some(session_id) = snapshot.session_id.as_deref() {
+        fields.push(field("session_id", session_id));
+    }
+    fields.extend([
+        field("ready_count", snapshot.summary.ready_count.to_string()),
+        field("warning_count", snapshot.summary.warning_count.to_string()),
+        field("blocked_count", snapshot.summary.blocked_count.to_string()),
+        field("side_effects", &snapshot.side_effects),
+    ]);
+    fields.extend(
+        snapshot
+            .checks
+            .iter()
+            .filter(|check| matches!(check.state.as_str(), "warning" | "blocked"))
+            .map(|check| {
+                field(
+                    "check",
+                    format!(
+                        "{} {} {}: {}",
+                        check.state, check.check_id, check.reason_code, check.message
+                    ),
+                )
+            }),
+    );
+    fields.extend(
+        snapshot
+            .next_actions
+            .iter()
+            .map(|action| field("next_action", action)),
+    );
+    let reason_codes = snapshot
+        .checks
+        .iter()
+        .map(|check| check.reason_code.clone())
+        .collect::<Vec<_>>();
+    let summary = format!(
+        "ready={} warning={} blocked={}",
+        snapshot.summary.ready_count, snapshot.summary.warning_count, snapshot.summary.blocked_count
+    );
+
+    document(StatusBlock {
+        meta: snapshot_meta(
+            session,
+            &["status", "readiness", &snapshot.snapshot_id],
+            &snapshot.overall_state,
+            &summary,
+            &fields,
+            &reason_codes,
+        ),
+        category: "readiness",
+        state: snapshot.overall_state.clone(),
+        summary,
+        fields,
+        reason_codes,
+    })
+}
+
+fn field(key: &'static str, value: impl Into<String>) -> PresentationField {
+    PresentationField {
+        key,
+        value: value.into(),
+    }
+}
+
+fn snapshot_meta(
+    session: &mut ProjectionSession,
+    id_parts: &[&str],
+    state: &str,
+    summary: &str,
+    fields: &[PresentationField],
+    reason_codes: &[String],
+) -> BlockMeta {
+    let block_id = block_id_from_parts(id_parts);
+    let mut digest_fields = Vec::with_capacity(2 + fields.len() * 2 + reason_codes.len());
+    digest_fields.push(state);
+    digest_fields.push(summary);
+    for field in fields {
+        digest_fields.push(field.key);
+        digest_fields.push(field.value.as_str());
+    }
+    digest_fields.extend(reason_codes.iter().map(String::as_str));
+    let digest = semantic_digest_of_redacted_fields(&digest_fields);
+    let update = session.observe_snapshot_block(&block_id, &digest);
+    BlockMeta {
+        id: update.block_id,
+        revision: update.revision,
+        stream_key: None,
+        sequence_no: None,
+        occurred_at: None,
+        sensitivity: Sensitivity::OperatorSafe,
+        collapse: CollapsePosture::Expanded,
+    }
+}
+
+fn document(block: StatusBlock) -> PresentationDocument {
+    PresentationDocument {
+        schema_version: PRESENTATION_SCHEMA_VERSION,
+        blocks: vec![PresentationBlock::Status(block)],
+        warnings: Vec::new(),
+    }
+}
