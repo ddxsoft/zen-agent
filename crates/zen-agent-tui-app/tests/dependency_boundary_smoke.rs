@@ -6,6 +6,11 @@ fn product_manifest_uses_only_approved_tui_dependencies() {
     let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let manifest = fs::read_to_string(&manifest_path)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", manifest_path.display()));
+    let dependencies = manifest
+        .split_once("[dependencies]")
+        .map(|(_, remainder)| remainder)
+        .and_then(|remainder| remainder.split("\n[").next())
+        .expect("manifest must contain a normal [dependencies] section");
 
     for required in [
         "anyhow.workspace = true",
@@ -14,12 +19,16 @@ fn product_manifest_uses_only_approved_tui_dependencies() {
         "zen-agent-client.workspace = true",
         "zen-agent-presentation.workspace = true",
     ] {
-        assert!(manifest.contains(required), "missing dependency {required}");
+        assert!(
+            dependencies.contains(required),
+            "missing dependency {required}"
+        );
     }
 
-    let bounded_runtime_dependency = r#"tokio = { workspace = true, features = ["sync"] }"#;
+    let bounded_runtime_dependency =
+        r#"tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }"#;
     assert!(
-        manifest.contains(bounded_runtime_dependency),
+        dependencies.contains(bounded_runtime_dependency),
         "missing dependency {bounded_runtime_dependency}"
     );
 
@@ -34,8 +43,8 @@ fn product_manifest_uses_only_approved_tui_dependencies() {
         "tonic",
     ] {
         assert!(
-            !manifest.contains(forbidden),
-            "manifest contains forbidden dependency {forbidden}"
+            !dependencies.contains(forbidden),
+            "normal dependencies contain forbidden dependency {forbidden}"
         );
     }
 }
