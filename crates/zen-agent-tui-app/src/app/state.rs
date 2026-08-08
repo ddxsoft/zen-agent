@@ -5,7 +5,7 @@ use zen_agent_presentation::{
     ToolCallBlock, UnknownBlock,
 };
 
-use crate::effect::{EffectId, EffectScope};
+use crate::effect::{Effect, EffectId, EffectKind, EffectScope};
 
 use super::{FocusTarget, Overlay, Route};
 
@@ -203,6 +203,22 @@ impl NotificationQueue {
 }
 
 impl AppState {
+    pub(crate) fn can_issue_effects(&self, count: u64) -> bool {
+        self.session.next_effect_id.checked_add(count).is_some()
+    }
+
+    pub(crate) fn issue_effect(&mut self, kind: EffectKind) -> Effect {
+        debug_assert!(self.can_issue_effects(1));
+        let id = EffectId(self.session.next_effect_id);
+        self.session.next_effect_id = self
+            .session
+            .next_effect_id
+            .checked_add(1)
+            .expect("reducer checks effect identity capacity before issuing");
+        self.session.active_effects.insert(id);
+        Effect::new(id, self.effect_scope(), kind)
+    }
+
     pub fn effect_scope(&self) -> EffectScope {
         EffectScope {
             generation: self.session.generation,
