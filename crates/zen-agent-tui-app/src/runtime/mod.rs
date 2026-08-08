@@ -1,7 +1,9 @@
 mod event;
+mod event_loop;
 mod sequence;
 
 pub use event::*;
+pub use event_loop::*;
 pub use sequence::*;
 
 use tokio::sync::{mpsc, watch};
