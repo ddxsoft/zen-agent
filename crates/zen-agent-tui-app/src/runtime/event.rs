@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use tokio::sync::mpsc;
 use zen_agent_presentation::ChatEventInput;
 
 use crate::app::WatchMode;
@@ -22,4 +23,10 @@ pub struct ScopedServiceBatch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimerEvent {
     Tick(Instant),
+}
+
+impl super::RuntimeIngress {
+    pub fn service_sender(&self) -> mpsc::Sender<ScopedServiceBatch> {
+        self.service_tx.clone()
+    }
 }

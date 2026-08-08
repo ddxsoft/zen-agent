@@ -1,8 +1,25 @@
-use tokio::sync::mpsc;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
 
-use super::EffectCompletion;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
+use zen_agent_client::{
+    fetch_session_transcript, interrupt_session, list_sessions, ChatEventLoopConfig, ChatEventMode,
+    ChatSessionDriver, ZenAgentClient,
+};
+
+use crate::app::{SessionSummary, SubmitDisposition, WatchMode};
+use crate::runtime::{
+    classify_safe_runtime_event, EffectDispatcher, ScopedServiceBatch, SequenceProcessor,
+};
+
+use super::{
+    Effect, EffectCompletion, EffectFailureCode, EffectId, EffectKind, EffectResult, EffectScope,
+};
 
 pub const COMPLETION_CHANNEL_CAPACITY: usize = 128;
+const RECONNECT_DELAY_CAP: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct EffectExecutor {
@@ -27,5 +44,486 @@ impl EffectExecutor {
         completion: EffectCompletion,
     ) -> Result<(), mpsc::error::SendError<EffectCompletion>> {
         self.completion_tx.send(completion).await
+    }
+}
+
+#[async_trait::async_trait]
+pub trait EffectHandler: Send + Sync + 'static {
+    async fn run(
+        &self,
+        effect: Effect,
+        service_tx: mpsc::Sender<ScopedServiceBatch>,
+        watch_ready: Option<watch::Sender<bool>>,
+    ) -> Option<EffectCompletion>;
+}
+
+struct RunningEffect {
+    scope: EffectScope,
+    is_watch: bool,
+    handle: JoinHandle<()>,
+}
+
+pub struct EffectRuntime<H> {
+    handler: Arc<H>,
+    completion: EffectExecutor,
+    service_tx: mpsc::Sender<ScopedServiceBatch>,
+    tasks: HashMap<EffectId, RunningEffect>,
+    watch_ready: HashMap<EffectScope, watch::Sender<bool>>,
+}
+
+impl<H> EffectRuntime<H>
+where
+    H: EffectHandler,
+{
+    pub fn new(
+        handler: H,
+        completion: EffectExecutor,
+        service_tx: mpsc::Sender<ScopedServiceBatch>,
+    ) -> Self {
+        Self {
+            handler: Arc::new(handler),
+            completion,
+            service_tx,
+            tasks: HashMap::new(),
+            watch_ready: HashMap::new(),
+        }
+    }
+
+    pub fn dispatch(&mut self, effect: Effect) {
+        self.reap_finished();
+        if let EffectKind::CancelScope { cancelled_scope } = &effect.kind {
+            self.cancel_scope(cancelled_scope);
+            self.spawn_completion(effect, EffectResult::ScopeCancelled);
+            return;
+        }
+
+        let watch_ready = match effect.kind {
+            EffectKind::WatchEvents { .. } => {
+                self.cancel_watch(&effect.scope);
+                let sender = if let Some(sender) = self.watch_ready.get(&effect.scope) {
+                    let sender = sender.clone();
+                    sender.send_replace(false);
+                    sender
+                } else {
+                    let (sender, _receiver) = watch::channel(false);
+                    self.watch_ready
+                        .insert(effect.scope.clone(), sender.clone());
+                    sender
+                };
+                Some(sender)
+            }
+            EffectKind::SubmitPrompt { .. } => self.watch_ready.get(&effect.scope).cloned(),
+            _ => None,
+        };
+        self.spawn_handler(effect, watch_ready);
+    }
+
+    pub fn running_task_count(&mut self) -> usize {
+        self.reap_finished();
+        self.tasks.len()
+    }
+
+    fn spawn_handler(&mut self, effect: Effect, watch_ready: Option<watch::Sender<bool>>) {
+        let handler = Arc::clone(&self.handler);
+        let completion = self.completion.clone();
+        let service_tx = self.service_tx.clone();
+        let id = effect.id;
+        let scope = effect.scope.clone();
+        let wait_for_watch = matches!(effect.kind, EffectKind::SubmitPrompt { .. });
+        let is_watch = matches!(effect.kind, EffectKind::WatchEvents { .. });
+        let task_scope = scope.clone();
+        let handle = tokio::spawn(async move {
+            if wait_for_watch {
+                let Some(sender) = watch_ready.as_ref() else {
+                    let _ = completion
+                        .complete(EffectCompletion {
+                            id,
+                            scope,
+                            result: EffectResult::Failed(EffectFailureCode::SubmitFailed),
+                        })
+                        .await;
+                    return;
+                };
+                let mut receiver = sender.subscribe();
+                loop {
+                    if *receiver.borrow_and_update() {
+                        break;
+                    }
+                    if receiver.changed().await.is_err() {
+                        let _ = completion
+                            .complete(EffectCompletion {
+                                id,
+                                scope,
+                                result: EffectResult::Failed(EffectFailureCode::SubmitFailed),
+                            })
+                            .await;
+                        return;
+                    }
+                }
+            }
+
+            if let Some(outcome) = handler.run(effect, service_tx, watch_ready).await {
+                let canonical = EffectCompletion {
+                    id,
+                    scope,
+                    result: outcome.result,
+                };
+                let _ = completion.complete(canonical).await;
+            }
+        });
+        self.tasks.insert(
+            id,
+            RunningEffect {
+                scope: task_scope,
+                is_watch,
+                handle,
+            },
+        );
+    }
+
+    fn spawn_completion(&mut self, effect: Effect, result: EffectResult) {
+        let completion = self.completion.clone();
+        let id = effect.id;
+        let scope = effect.scope;
+        let task_scope = scope.clone();
+        let handle = tokio::spawn(async move {
+            let _ = completion
+                .complete(EffectCompletion { id, scope, result })
+                .await;
+        });
+        self.tasks.insert(
+            id,
+            RunningEffect {
+                scope: task_scope,
+                is_watch: false,
+                handle,
+            },
+        );
+    }
+
+    fn cancel_scope(&mut self, cancelled_scope: &EffectScope) {
+        let cancelled: Vec<_> = self
+            .tasks
+            .iter()
+            .filter_map(|(id, running)| (running.scope == *cancelled_scope).then_some(*id))
+            .collect();
+        for id in cancelled {
+            if let Some(running) = self.tasks.remove(&id) {
+                running.handle.abort();
+            }
+        }
+        self.watch_ready.remove(cancelled_scope);
+    }
+
+    fn cancel_watch(&mut self, scope: &EffectScope) {
+        let watchers: Vec<_> = self
+            .tasks
+            .iter()
+            .filter_map(|(id, running)| {
+                (running.is_watch && running.scope == *scope).then_some(*id)
+            })
+            .collect();
+        for id in watchers {
+            if let Some(running) = self.tasks.remove(&id) {
+                running.handle.abort();
+            }
+        }
+    }
+
+    fn reap_finished(&mut self) {
+        let finished: Vec<_> = self
+            .tasks
+            .iter()
+            .filter_map(|(id, running)| {
+                running.handle.is_finished().then_some((
+                    *id,
+                    running.scope.clone(),
+                    running.is_watch,
+                ))
+            })
+            .collect();
+        for (id, scope, is_watch) in finished {
+            self.tasks.remove(&id);
+            if is_watch
+                && !self
+                    .tasks
+                    .values()
+                    .any(|running| running.is_watch && running.scope == scope)
+            {
+                self.watch_ready.remove(&scope);
+            }
+        }
+    }
+}
+
+impl<H> Drop for EffectRuntime<H> {
+    fn drop(&mut self) {
+        for (_, running) in self.tasks.drain() {
+            running.handle.abort();
+        }
+    }
+}
+
+impl<H> EffectDispatcher for EffectRuntime<H>
+where
+    H: EffectHandler,
+{
+    fn dispatch(&mut self, effect: Effect) {
+        Self::dispatch(self, effect);
+    }
+}
+
+pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
+    match kind {
+        EffectKind::Connect => EffectFailureCode::ConnectFailed,
+        EffectKind::ListSessions => EffectFailureCode::ListSessionsFailed,
+        EffectKind::LoadSession { .. } => EffectFailureCode::LoadSessionFailed,
+        EffectKind::WatchEvents { .. } => EffectFailureCode::WatchFailed,
+        EffectKind::SubmitPrompt { .. } => EffectFailureCode::SubmitFailed,
+        EffectKind::InterruptSession { .. } => EffectFailureCode::InterruptFailed,
+        EffectKind::ResyncSession { .. } => EffectFailureCode::ResyncFailed,
+        EffectKind::Reconnect { .. } => EffectFailureCode::ReconnectFailed,
+        EffectKind::CancelScope { .. } => EffectFailureCode::Cancelled,
+    }
+}
+
+pub fn reconnect_delay(attempt: u32) -> Duration {
+    let exponent = attempt.saturating_sub(1).min(6);
+    let base_ms = 100_u64.saturating_mul(1_u64 << exponent);
+    let jitter_ms = u64::from(attempt).wrapping_mul(37) % 101;
+    Duration::from_millis((base_ms + jitter_ms).clamp(1, 5_000)).min(RECONNECT_DELAY_CAP)
+}
+
+#[derive(Debug, Clone)]
+pub struct TypedClientEffectHandler {
+    endpoint: String,
+    watch_config: ChatEventLoopConfig,
+}
+
+impl TypedClientEffectHandler {
+    pub fn new(endpoint: impl Into<String>) -> Self {
+        Self {
+            endpoint: endpoint.into(),
+            watch_config: ChatEventLoopConfig::default(),
+        }
+    }
+
+    pub fn with_watch_config(mut self, config: ChatEventLoopConfig) -> Self {
+        self.watch_config = config;
+        self
+    }
+
+    fn project_transcript(
+        scope: EffectScope,
+        snapshot: &zen_agent_client::SessionTranscriptSnapshot,
+    ) -> crate::app::ProjectedServiceBatch {
+        let mut projector = SequenceProcessor::new(scope.clone(), 0);
+        projector.reset_from_transcript(scope, snapshot)
+    }
+}
+
+#[async_trait::async_trait]
+impl EffectHandler for TypedClientEffectHandler {
+    async fn run(
+        &self,
+        effect: Effect,
+        service_tx: mpsc::Sender<ScopedServiceBatch>,
+        watch_ready: Option<watch::Sender<bool>>,
+    ) -> Option<EffectCompletion> {
+        let id = effect.id;
+        let scope = effect.scope;
+        let failure = effect_failure_code(&effect.kind);
+        let result = match effect.kind {
+            EffectKind::Connect => ZenAgentClient::connect(self.endpoint.clone())
+                .await
+                .map(|_| EffectResult::Connected),
+            EffectKind::Reconnect {
+                session_id,
+                after_sequence,
+                attempt,
+            } => {
+                tokio::time::sleep(reconnect_delay(attempt)).await;
+                ZenAgentClient::connect(self.endpoint.clone())
+                    .await
+                    .map(|_| EffectResult::Reconnected {
+                        session_id,
+                        after_sequence,
+                    })
+            }
+            EffectKind::ListSessions => {
+                list_sessions(self.endpoint.clone(), 100, None)
+                    .await
+                    .map(|snapshot| {
+                        EffectResult::SessionsListed(
+                            snapshot
+                                .items
+                                .into_iter()
+                                .map(|item| SessionSummary {
+                                    session_id: item.session_id,
+                                    title: item.title_summary,
+                                })
+                                .collect(),
+                        )
+                    })
+            }
+            EffectKind::LoadSession { session_id } => {
+                match fetch_session_transcript(self.endpoint.clone(), session_id.clone()).await {
+                    Ok(snapshot) => {
+                        let projected = Self::project_transcript(scope.clone(), &snapshot);
+                        Ok(EffectResult::SessionLoaded {
+                            session_id,
+                            blocks: projected.conversation,
+                            applied_sequence: projected.through_sequence,
+                        })
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            EffectKind::ResyncSession { session_id } => {
+                match fetch_session_transcript(self.endpoint.clone(), session_id.clone()).await {
+                    Ok(snapshot) => {
+                        let projected = Self::project_transcript(scope.clone(), &snapshot);
+                        Ok(EffectResult::SessionResynced {
+                            session_id,
+                            blocks: projected.conversation,
+                            applied_sequence: projected.through_sequence,
+                        })
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            EffectKind::WatchEvents {
+                session_id,
+                after_sequence,
+            } => {
+                let driver = ChatSessionDriver::new(self.endpoint.clone(), session_id.clone());
+                match driver
+                    .watch_events(after_sequence, self.watch_config.clone())
+                    .await
+                {
+                    Ok(mut watcher) => {
+                        if watcher.establish().await.is_err() {
+                            return Some(EffectCompletion {
+                                id,
+                                scope,
+                                result: EffectResult::Failed(EffectFailureCode::WatchFailed),
+                            });
+                        }
+                        if let Some(sender) = watch_ready {
+                            sender.send_replace(true);
+                        }
+                        loop {
+                            let batch = match watcher.next_batch().await {
+                                Ok(batch) => batch,
+                                Err(_) => {
+                                    return Some(EffectCompletion {
+                                        id,
+                                        scope,
+                                        result: EffectResult::Failed(
+                                            EffectFailureCode::WatchFailed,
+                                        ),
+                                    });
+                                }
+                            };
+                            let effective_mode = match batch.effective_event_mode {
+                                ChatEventMode::Stream => WatchMode::Stream,
+                                ChatEventMode::Poll => WatchMode::Poll,
+                            };
+                            let notice_code = batch.notice.as_ref().and_then(|notice| {
+                                (notice.code == "stream_fallback_to_poll")
+                                    .then_some("stream_fallback_to_poll")
+                            });
+                            let service = ScopedServiceBatch {
+                                effect_id: id,
+                                scope: scope.clone(),
+                                session_id: batch.session_id,
+                                effective_mode,
+                                notice_code,
+                                events: batch
+                                    .events
+                                    .iter()
+                                    .map(classify_safe_runtime_event)
+                                    .collect(),
+                            };
+                            if service_tx.send(service).await.is_err() {
+                                return None;
+                            }
+                        }
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            EffectKind::SubmitPrompt {
+                session_id,
+                text,
+                skills,
+            } => {
+                let driver = ChatSessionDriver::new(self.endpoint.clone(), session_id.clone())
+                    .with_active_skills(skills);
+                match driver.submit_prompt(text).await {
+                    Ok(submitted)
+                        if matches!(
+                            submitted.lifecycle_state.as_str(),
+                            "COMPLETED" | "WAITING_APPROVAL"
+                        ) =>
+                    {
+                        let disposition = if submitted.lifecycle_state == "WAITING_APPROVAL" {
+                            SubmitDisposition::WaitingApproval
+                        } else {
+                            SubmitDisposition::Completed
+                        };
+                        match fetch_session_transcript(self.endpoint.clone(), session_id.clone())
+                            .await
+                        {
+                            Ok(snapshot) => {
+                                let projected = Self::project_transcript(scope.clone(), &snapshot);
+                                Ok(EffectResult::SubmitReconciled {
+                                    session_id,
+                                    blocks: projected.conversation,
+                                    applied_sequence: projected.through_sequence,
+                                    disposition,
+                                })
+                            }
+                            Err(error) => Err(error),
+                        }
+                    }
+                    Ok(_) => {
+                        return Some(EffectCompletion {
+                            id,
+                            scope,
+                            result: EffectResult::Failed(EffectFailureCode::SubmitFailed),
+                        });
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            EffectKind::InterruptSession { session_id } => {
+                match interrupt_session(self.endpoint.clone(), session_id.clone()).await {
+                    Ok(_) => {
+                        match fetch_session_transcript(self.endpoint.clone(), session_id.clone())
+                            .await
+                        {
+                            Ok(snapshot) => {
+                                let projected = Self::project_transcript(scope.clone(), &snapshot);
+                                Ok(EffectResult::Interrupted {
+                                    session_id,
+                                    blocks: projected.conversation,
+                                    applied_sequence: projected.through_sequence,
+                                })
+                            }
+                            Err(error) => Err(error),
+                        }
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            EffectKind::CancelScope { .. } => Ok(EffectResult::ScopeCancelled),
+        };
+
+        Some(EffectCompletion {
+            id,
+            scope,
+            result: result.unwrap_or(EffectResult::Failed(failure)),
+        })
     }
 }
