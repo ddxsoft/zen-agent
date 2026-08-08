@@ -6,4 +6,7 @@
 //! bootstrap. State, reducers, effects, and the fair event loop arrive in
 //! later milestones.
 
+pub mod preview;
 pub mod terminal;
+
+pub use preview::{run_preview, PreviewConfig, PreviewEventMode};
