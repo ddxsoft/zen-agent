@@ -5194,6 +5194,7 @@ dependencies = [
  "uuid",
  "zen-agent-client",
  "zen-agent-core",
+ "zen-agent-presentation",
  "zen-agent-proto",
  "zen-agent-service",
 ]
@@ -5351,6 +5352,7 @@ dependencies = [
  "uuid",
  "zen-agent-client",
  "zen-agent-core",
+ "zen-agent-presentation",
  "zen-agent-proto",
  "zen-agent-service",
 ]

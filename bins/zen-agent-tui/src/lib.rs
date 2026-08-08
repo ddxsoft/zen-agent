@@ -2,6 +2,7 @@ pub mod client;
 pub mod composer;
 pub mod config;
 pub mod dashboard;
+pub mod presentation;
 #[cfg(any(test, feature = "test-helpers"))]
 pub mod test_support;
 pub mod ui;

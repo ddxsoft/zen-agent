@@ -1,6 +1,7 @@
 //! CLI output formatters and JSON helpers.
 pub mod human;
 pub mod json;
+pub mod presentation;
 pub mod events;
 pub mod error;
 

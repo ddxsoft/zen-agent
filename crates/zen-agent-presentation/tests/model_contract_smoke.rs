@@ -1,9 +1,10 @@
 use zen_agent_presentation::{
     block_id_from_parts, semantic_digest_of_redacted_fields, stream_key_from_parts, ApprovalBlock,
     BlockId, BlockMeta, CollapsePosture, DiagnosticsBlock, ErrorBlock, MessageBlock, NoticeBlock,
-    PresentationBlock, PresentationDocument, ProjectionRevisionTracker, ProjectionSession,
-    ProjectionWarning, ReasoningBlock, Sensitivity, StatusBlock, TaskStatusBlock, ToolCallBlock,
-    ToolResultBlock, UnknownBlock, PRESENTATION_SCHEMA_VERSION, UNKNOWN_PAYLOAD_OMITTED_MARKER,
+    PresentationBlock, PresentationDocument, PresentationField, ProjectionRevisionTracker,
+    ProjectionSession, ProjectionWarning, ReasoningBlock, Sensitivity, StatusBlock,
+    TaskStatusBlock, ToolCallBlock, ToolResultBlock, UnknownBlock, PRESENTATION_SCHEMA_VERSION,
+    UNKNOWN_PAYLOAD_OMITTED_MARKER,
 };
 
 #[test]
@@ -38,6 +39,7 @@ fn presentation_block_variants_exist_without_terminal_types() {
         PresentationBlock::ToolCall(ToolCallBlock {
             meta: dummy_meta(),
             tool_name: "tool".into(),
+            state: "running".into(),
             summary: "safe".into(),
         }),
         PresentationBlock::ToolResult(ToolResultBlock {
@@ -50,19 +52,36 @@ fn presentation_block_variants_exist_without_terminal_types() {
             meta: dummy_meta(),
             request_digest: "00".repeat(16),
             state: "pending".into(),
+            summary: "approval required".into(),
+            reason_code: Some("policy".into()),
         }),
         PresentationBlock::TaskStatus(TaskStatusBlock {
             meta: dummy_meta(),
             task_id: "task-1".into(),
             state: "running".into(),
+            fields: vec![PresentationField {
+                key: "session_id",
+                value: "session-1".into(),
+            }],
         }),
         PresentationBlock::Status(StatusBlock {
             meta: dummy_meta(),
+            category: "readiness",
+            state: "ready".into(),
             summary: "ok".into(),
+            fields: vec![PresentationField {
+                key: "provider",
+                value: "openai".into(),
+            }],
+            reason_codes: vec!["READY".into()],
         }),
         PresentationBlock::Diagnostics(DiagnosticsBlock {
             meta: dummy_meta(),
             codes: vec!["SAFE_CODE".into()],
+            fields: vec![PresentationField {
+                key: "budget",
+                value: "1/10".into(),
+            }],
         }),
         PresentationBlock::Notice(NoticeBlock {
             meta: dummy_meta(),
@@ -84,6 +103,22 @@ fn presentation_block_variants_exist_without_terminal_types() {
     let _ = CollapsePosture::Expanded;
     let _ = CollapsePosture::Collapsed;
     let _ = CollapsePosture::NeverCollapse;
+}
+
+#[test]
+fn presentation_fields_preserve_projector_defined_order() {
+    let fields = [
+        PresentationField {
+            key: "service",
+            value: "zen-agent".to_owned(),
+        },
+        PresentationField {
+            key: "version",
+            value: "0.18.0".to_owned(),
+        },
+    ];
+    assert_eq!(fields[0].key, "service");
+    assert_eq!(fields[1].key, "version");
 }
 
 fn dummy_meta() -> BlockMeta {

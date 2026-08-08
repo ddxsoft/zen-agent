@@ -51,6 +51,12 @@ pub enum PresentationBlock {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresentationField {
+    pub key: &'static str,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageBlock {
     pub meta: BlockMeta,
     pub text: String,
@@ -66,6 +72,7 @@ pub struct ReasoningBlock {
 pub struct ToolCallBlock {
     pub meta: BlockMeta,
     pub tool_name: String,
+    pub state: String,
     pub summary: String,
 }
 
@@ -82,6 +89,8 @@ pub struct ApprovalBlock {
     pub meta: BlockMeta,
     pub request_digest: String,
     pub state: String,
+    pub summary: String,
+    pub reason_code: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,18 +98,24 @@ pub struct TaskStatusBlock {
     pub meta: BlockMeta,
     pub task_id: String,
     pub state: String,
+    pub fields: Vec<PresentationField>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusBlock {
     pub meta: BlockMeta,
+    pub category: &'static str,
+    pub state: String,
     pub summary: String,
+    pub fields: Vec<PresentationField>,
+    pub reason_codes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiagnosticsBlock {
     pub meta: BlockMeta,
     pub codes: Vec<String>,
+    pub fields: Vec<PresentationField>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
