@@ -14,14 +14,14 @@ use zen_agent_tui_app::runtime::{RuntimeIngress, ScopedServiceBatch};
 
 #[derive(Clone)]
 struct FakeHandler {
-    calls: mpsc::UnboundedSender<Effect>,
+    calls: mpsc::Sender<Effect>,
     gates: Arc<Mutex<HashMap<EffectId, Arc<Semaphore>>>>,
     results: Arc<Mutex<HashMap<EffectId, EffectResult>>>,
 }
 
 impl FakeHandler {
-    fn new() -> (Self, mpsc::UnboundedReceiver<Effect>) {
-        let (calls, receiver) = mpsc::unbounded_channel();
+    fn new() -> (Self, mpsc::Receiver<Effect>) {
+        let (calls, receiver) = mpsc::channel(128);
         (
             Self {
                 calls,
@@ -51,7 +51,7 @@ impl EffectHandler for FakeHandler {
         _service_tx: mpsc::Sender<ScopedServiceBatch>,
         watch_ready: Option<watch::Sender<bool>>,
     ) -> Option<EffectCompletion> {
-        self.calls.send(effect.clone()).unwrap();
+        self.calls.send(effect.clone()).await.unwrap();
         let gate = self.gates.lock().unwrap().get(&effect.id).cloned();
         if let Some(gate) = gate {
             gate.acquire().await.unwrap().forget();
