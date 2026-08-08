@@ -112,7 +112,7 @@
       ]
     },
     "runtime": {
-      "crate_version": "0.17.1",
+      "crate_version": "0.18.0",
       "phase": "p5-m5",
       "protocol_version": "zenagent.control.v1"
     },
