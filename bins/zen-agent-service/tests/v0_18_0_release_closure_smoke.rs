@@ -13,6 +13,22 @@ fn read(relative: &str) -> String {
         .unwrap_or_else(|error| panic!("failed to read {relative}: {error}"))
 }
 
+fn rust_files_below(relative: &str) -> Vec<PathBuf> {
+    fn visit(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).expect("read source directory") {
+            let path = entry.expect("source entry").path();
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().and_then(|value| value.to_str()) == Some("rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    visit(&workspace_root().join(relative), &mut files);
+    files
+}
+
 #[test]
 fn v0_18_0_release_bundle_is_complete_and_conditional() {
     let required = [
@@ -74,4 +90,15 @@ fn v0_18_0_source_boundaries_remain_explicit() {
     let tui_legacy = read("bins/zen-agent-tui/src/tool_result_legacy.rs");
     assert!(cli_legacy.contains("output_json"));
     assert!(tui_legacy.contains("output_json"));
+
+    let tool_result_readers: Vec<_> = rust_files_below("bins")
+        .into_iter()
+        .filter(|path| {
+            let body = fs::read_to_string(path).expect("read Rust source");
+            body.contains("output_json")
+                && path.file_name().and_then(|value| value.to_str())
+                    == Some("tool_result_legacy.rs")
+        })
+        .collect();
+    assert_eq!(tool_result_readers.len(), 2);
 }
