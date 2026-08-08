@@ -2,6 +2,7 @@
 pub mod human;
 pub mod json;
 pub mod presentation;
+pub mod tool_result_legacy;
 pub mod events;
 pub mod error;
 
@@ -143,6 +144,7 @@ fn runtime_event_summary(event: &client::RuntimeEventSnapshot) -> String {
                 )
             })
             .unwrap_or_else(|| "model terminal event".to_owned()),
+        "ToolCallCompleted" => tool_result_legacy::runtime_event_payload(event),
         _ => event.payload_json.clone(),
     }
 }

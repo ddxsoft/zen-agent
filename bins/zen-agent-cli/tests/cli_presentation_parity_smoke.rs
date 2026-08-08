@@ -193,3 +193,28 @@ fn approval_cli_adapter_renders_only_digest_state_and_safe_summary() {
     assert!(rendered.contains("\nstate: PENDING\nsummary: action=native.fs.write | target=src/lib.rs"));
     assert!(!rendered.contains("approval-1"));
 }
+
+#[test]
+fn tool_cli_adapter_renders_call_while_result_stays_legacy() {
+    let snapshot = zen_agent_client::ToolCallSnapshot {
+        tool_call_id: "tool-call-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        tool_name: "native.fs.read".to_owned(),
+        lifecycle_state: "REQUESTED".to_owned(),
+        output_json: r#"{"result":"legacy-only"}"#.to_owned(),
+    };
+    let mut session = zen_agent_presentation::ProjectionSession::new("cli-tool");
+    let document = zen_agent_presentation::project_tool_call(&snapshot, &mut session);
+    assert_eq!(
+        zen_agent_cli::output::presentation::format_tool_call(&document).unwrap(),
+        "tool: native.fs.read\nstate: REQUESTED\nsummary: native.fs.read REQUESTED"
+    );
+    assert_eq!(
+        zen_agent_cli::output::presentation::format_tool_call_list_item(&document).unwrap(),
+        "- native.fs.read REQUESTED"
+    );
+    assert_eq!(
+        zen_agent_cli::output::tool_result_legacy::output_text(&snapshot),
+        snapshot.output_json
+    );
+}

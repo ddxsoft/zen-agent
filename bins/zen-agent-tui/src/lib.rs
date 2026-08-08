@@ -3,6 +3,7 @@ pub mod composer;
 pub mod config;
 pub mod dashboard;
 pub mod presentation;
+pub mod tool_result_legacy;
 #[cfg(any(test, feature = "test-helpers"))]
 pub mod test_support;
 pub mod ui;

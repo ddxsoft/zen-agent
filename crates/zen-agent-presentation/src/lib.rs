@@ -11,6 +11,7 @@ pub mod project;
 pub mod redact;
 pub mod status;
 pub mod task;
+pub mod tool;
 
 pub use identity::*;
 pub use diagnostics::*;
@@ -20,3 +21,4 @@ pub use project::*;
 pub use redact::*;
 pub use status::*;
 pub use task::*;
+pub use tool::*;

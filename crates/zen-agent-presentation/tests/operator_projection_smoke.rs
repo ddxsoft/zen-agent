@@ -2,12 +2,13 @@ use zen_agent_client::snapshots::{
     ApprovalRequestSnapshot, ControlPlaneStatusSnapshot, ReadinessSnapshot,
     RemoteRegistrySourceOperatorSnapshot,
     RemoteRegistryStagedProposalSnapshot, SessionDiagnosticsSnapshot, TaskDiagnosticsSnapshot,
-    TaskSnapshot,
+    TaskSnapshot, ToolCallSnapshot,
 };
 use zen_agent_presentation::{
     project_approval, project_approval_event, project_control_plane_status, project_readiness,
     project_session_diagnostics, project_task_diagnostics, project_tasks, PresentationBlock,
-    ProjectionSession, ProviderErrorProvenance,
+    project_tool_call, project_tool_event, project_tool_result_shadow, ProjectionSession,
+    ProviderErrorProvenance, TOOL_RESULT_MAX_BYTES,
 };
 
 fn status_snapshot() -> ControlPlaneStatusSnapshot {
@@ -350,4 +351,86 @@ fn approval_event_projection_uses_only_allowlisted_request_fields() {
     assert!(debug.contains("src/lib.rs"));
     assert!(!debug.contains("secret-sentinel"));
     assert!(!debug.contains("provider-payload-sentinel"));
+}
+
+fn tool_snapshot(name: &str, state: &str, output: &str) -> ToolCallSnapshot {
+    ToolCallSnapshot {
+        tool_call_id: "tool-call-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        tool_name: name.to_owned(),
+        lifecycle_state: state.to_owned(),
+        output_json: output.to_owned(),
+    }
+}
+
+#[test]
+fn tool_call_projection_preserves_allowlisted_name_and_service_state() {
+    for state in ["REQUESTED", "STARTED", "COMPLETED", "FAILED", "FUTURE_STATE"] {
+        let snapshot = tool_snapshot("native.fs.read", state, "provider-raw-output");
+        let mut session = ProjectionSession::new(format!("tool-{state}"));
+        let document = project_tool_call(&snapshot, &mut session);
+        let PresentationBlock::ToolCall(block) = &document.blocks[0] else {
+            panic!("expected tool call block");
+        };
+        assert_eq!(block.tool_name, "native.fs.read");
+        assert_eq!(block.state, state);
+        assert!(!format!("{document:?}").contains("provider-raw-output"));
+    }
+}
+
+#[test]
+fn tool_call_projection_omits_credential_like_name() {
+    let snapshot = tool_snapshot("api_key=secret-sentinel", "REQUESTED", "");
+    let mut session = ProjectionSession::new("tool-restricted");
+    let document = project_tool_call(&snapshot, &mut session);
+    let debug = format!("{document:?}");
+    assert!(!debug.contains("secret-sentinel"));
+    assert!(debug.contains("REDACTED"));
+}
+
+#[test]
+fn tool_result_shadow_bounds_text_and_never_becomes_tool_call_summary() {
+    let output = "x".repeat(TOOL_RESULT_MAX_BYTES + 1);
+    let snapshot = tool_snapshot("native.fs.read", "COMPLETED", &output);
+    let mut session = ProjectionSession::new("tool-result-bound");
+    let document = project_tool_result_shadow(&snapshot, &mut session);
+    let PresentationBlock::ToolResult(block) = &document.blocks[0] else {
+        panic!("expected tool result block");
+    };
+    assert!(block.truncated);
+    assert_eq!(block.original_bytes, TOOL_RESULT_MAX_BYTES + 1);
+    assert!(block.text.len() <= TOOL_RESULT_MAX_BYTES);
+}
+
+#[test]
+fn tool_result_shadow_omits_credential_payload() {
+    let snapshot = tool_snapshot(
+        "native.fs.read",
+        "COMPLETED",
+        r#"{"api_key":"secret-sentinel"}"#,
+    );
+    let mut session = ProjectionSession::new("tool-result-secret");
+    let document = project_tool_result_shadow(&snapshot, &mut session);
+    let debug = format!("{document:?}");
+    assert!(!debug.contains("secret-sentinel"));
+    assert!(debug.contains("REDACTED"));
+}
+
+#[test]
+fn tool_event_projection_classifies_state_without_copying_result_payload() {
+    let value = serde_json::json!({
+        "tool_call_id": "tool-call-1",
+        "task_id": "task-1",
+        "tool_name": "native.fs.read",
+        "outcome": "SUCCESS",
+        "output_json": "{\"credential\":\"secret-sentinel\"}"
+    });
+    let mut session = ProjectionSession::new("tool-event");
+    let document = project_tool_event("ToolCallCompleted", &value, &mut session);
+    let PresentationBlock::ToolCall(block) = &document.blocks[0] else {
+        panic!("expected tool call block");
+    };
+    assert_eq!(block.state, "COMPLETED");
+    assert_eq!(block.summary, "native.fs.read SUCCESS");
+    assert!(!format!("{document:?}").contains("secret-sentinel"));
 }

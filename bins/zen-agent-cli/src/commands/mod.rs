@@ -2560,10 +2560,17 @@ pub async fn run_inspect_task_command(
         .map(|job| format!("- {} {}", job.job_type, job.lifecycle_state))
         .collect::<Vec<_>>()
         .join("\n");
+    let mut tool_projection_session =
+        zen_agent_presentation::ProjectionSession::new("cli:task-tool-calls");
     let tool_calls = snapshot
         .tool_calls
-        .into_iter()
-        .map(|call| format!("- {} {}", call.tool_name, call.lifecycle_state))
+        .iter()
+        .map(|call| {
+            let document =
+                zen_agent_presentation::project_tool_call(call, &mut tool_projection_session);
+            crate::output::presentation::format_tool_call_list_item(&document)
+                .expect("tool projector must emit a tool call block")
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let task_events = snapshot

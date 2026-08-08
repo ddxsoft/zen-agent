@@ -176,3 +176,51 @@ fn approval_tui_adapter_preserves_pending_description_for_safe_targets() {
         "waiting for approval to run `cargo fmt`"
     );
 }
+
+#[test]
+fn tool_tui_adapter_renders_call_while_result_contract_stays_legacy() {
+    let snapshot = zen_agent_client::ToolCallSnapshot {
+        tool_call_id: "tool-call-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        tool_name: "native.fs.read".to_owned(),
+        lifecycle_state: "STARTED".to_owned(),
+        output_json: r#"{"contract_kind":"LEGACY_RESULT"}"#.to_owned(),
+    };
+    let mut session = zen_agent_presentation::ProjectionSession::new("tui-tool");
+    let document = zen_agent_presentation::project_tool_call(&snapshot, &mut session);
+    assert_eq!(
+        zen_agent_tui::presentation::tool_call_activity(&document).unwrap(),
+        "STARTED native.fs.read"
+    );
+    assert_eq!(
+        zen_agent_tui::presentation::tool_diagnostics_item(&document).unwrap(),
+        "native.fs.read STARTED"
+    );
+    assert_eq!(
+        zen_agent_tui::tool_result_legacy::contract_kind(&snapshot.output_json),
+        "LEGACY_RESULT"
+    );
+
+    let event = serde_json::json!({
+        "tool_call_id": "tool-call-1",
+        "task_id": "task-1",
+        "tool_name": "native.fs.read",
+        "outcome": "SUCCESS"
+    });
+    let mut session = zen_agent_presentation::ProjectionSession::new("tui-tool-event");
+    let document =
+        zen_agent_presentation::project_tool_event("ToolCallCompleted", &event, &mut session);
+    assert_eq!(
+        zen_agent_tui::presentation::tool_event_activity(
+            "ToolCallCompleted",
+            &document,
+            "LEGACY_RESULT"
+        )
+        .unwrap(),
+        "ToolCallCompleted native.fs.read SUCCESS LEGACY_RESULT"
+    );
+    assert_eq!(
+        zen_agent_tui::presentation::tool_call_name(&document).unwrap(),
+        "native.fs.read"
+    );
+}

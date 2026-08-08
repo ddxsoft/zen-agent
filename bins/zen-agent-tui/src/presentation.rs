@@ -2,7 +2,7 @@
 
 use zen_agent_presentation::{
     ApprovalBlock, DiagnosticsBlock, PresentationBlock, PresentationDocument, StatusBlock,
-    TaskStatusBlock,
+    TaskStatusBlock, ToolCallBlock,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,6 +165,36 @@ pub fn pending_approval_description(
     })
 }
 
+pub fn tool_call_activity(document: &PresentationDocument) -> Result<String, &'static str> {
+    let block = tool_call_block(document)?;
+    Ok(format!("{} {}", block.state, block.tool_name))
+}
+
+pub fn tool_diagnostics_item(document: &PresentationDocument) -> Result<String, &'static str> {
+    let block = tool_call_block(document)?;
+    Ok(format!("{} {}", block.tool_name, block.state))
+}
+
+pub fn tool_call_name(document: &PresentationDocument) -> Result<&str, &'static str> {
+    Ok(tool_call_block(document)?.tool_name.as_str())
+}
+
+pub fn tool_event_activity(
+    event_type: &str,
+    document: &PresentationDocument,
+    legacy_contract: &str,
+) -> Result<String, &'static str> {
+    let block = tool_call_block(document)?;
+    if legacy_contract.is_empty() {
+        Ok(format!("{event_type} {}", block.summary))
+    } else {
+        Ok(format!(
+            "{event_type} {} {legacy_contract}",
+            block.summary
+        ))
+    }
+}
+
 fn status_block(document: &PresentationDocument) -> Result<&StatusBlock, &'static str> {
     document
         .blocks
@@ -262,4 +292,15 @@ fn approval_value<'a>(block: &'a ApprovalBlock, key: &str) -> Option<&'a str> {
         .iter()
         .find(|field| field.key == key)
         .map(|field| field.value.as_str())
+}
+
+fn tool_call_block(document: &PresentationDocument) -> Result<&ToolCallBlock, &'static str> {
+    document
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            PresentationBlock::ToolCall(tool) => Some(tool),
+            _ => None,
+        })
+        .ok_or("missing tool call block")
 }

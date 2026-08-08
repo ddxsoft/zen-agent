@@ -2,7 +2,7 @@
 
 use zen_agent_presentation::{
     ApprovalBlock, DiagnosticsBlock, PresentationBlock, PresentationDocument, StatusBlock,
-    TaskStatusBlock,
+    TaskStatusBlock, ToolCallBlock,
 };
 
 pub fn format_control_plane_status(
@@ -92,6 +92,21 @@ pub fn format_approval(document: &PresentationDocument) -> Result<String, &'stat
     ))
 }
 
+pub fn format_tool_call(document: &PresentationDocument) -> Result<String, &'static str> {
+    let block = tool_call_block(document)?;
+    Ok(format!(
+        "tool: {}\nstate: {}\nsummary: {}",
+        block.tool_name, block.state, block.summary
+    ))
+}
+
+pub fn format_tool_call_list_item(
+    document: &PresentationDocument,
+) -> Result<String, &'static str> {
+    let block = tool_call_block(document)?;
+    Ok(format!("- {} {}", block.tool_name, block.state))
+}
+
 fn status_block<'a>(
     document: &'a PresentationDocument,
     category: &str,
@@ -162,4 +177,15 @@ fn approval_block(document: &PresentationDocument) -> Result<&ApprovalBlock, &'s
             _ => None,
         })
         .ok_or("missing approval block")
+}
+
+fn tool_call_block(document: &PresentationDocument) -> Result<&ToolCallBlock, &'static str> {
+    document
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            PresentationBlock::ToolCall(tool) => Some(tool),
+            _ => None,
+        })
+        .ok_or("missing tool call block")
 }

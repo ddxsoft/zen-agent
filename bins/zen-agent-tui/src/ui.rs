@@ -328,24 +328,25 @@ impl InteractiveChatState {
                 }
             }
             "ToolCallCompleted" => {
-                if let Some(tool_name) = value.get("tool_name").and_then(|text| text.as_str()) {
-                    let outcome = value
-                        .get("outcome")
-                        .and_then(|text| text.as_str())
-                        .unwrap_or("");
-                    let output = value
-                        .get("output_json")
-                        .and_then(|text| text.as_str())
-                        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
-                    let contract = output
-                        .as_ref()
-                        .and_then(|value| value.get("contract_kind"))
-                        .and_then(|text| text.as_str())
-                        .unwrap_or("");
-                    self.push_semantic_activity(format!(
-                        "{} {tool_name} {outcome} {contract}",
-                        event.event_type
-                    ));
+                let mut projection_session =
+                    zen_agent_presentation::ProjectionSession::new("tui:tool-completed");
+                let document = zen_agent_presentation::project_tool_event(
+                    event.event_type.as_str(),
+                    &value,
+                    &mut projection_session,
+                );
+                if document.warnings.is_empty() {
+                    let tool_name = crate::presentation::tool_call_name(&document)
+                        .expect("tool event projector must emit a tool call block");
+                    let contract = crate::tool_result_legacy::contract_kind_from_event(&value);
+                    self.push_semantic_activity(
+                        crate::presentation::tool_event_activity(
+                            event.event_type.as_str(),
+                            &document,
+                            &contract,
+                        )
+                        .expect("tool event projector must emit a tool call block"),
+                    );
                     self.apply_status_if_higher(
                         format!("工具执行完成：{tool_name}"),
                         ChatStatusPriority::ToolActivity,
@@ -360,8 +361,24 @@ impl InteractiveChatState {
                 }
             }
             "ToolCallRequested" | "ToolCallStarted" => {
-                if let Some(tool_name) = value.get("tool_name").and_then(|text| text.as_str()) {
-                    self.push_semantic_activity(format!("{} {}", event.event_type, tool_name));
+                let mut projection_session =
+                    zen_agent_presentation::ProjectionSession::new("tui:tool-active");
+                let document = zen_agent_presentation::project_tool_event(
+                    event.event_type.as_str(),
+                    &value,
+                    &mut projection_session,
+                );
+                if document.warnings.is_empty() {
+                    let tool_name = crate::presentation::tool_call_name(&document)
+                        .expect("tool event projector must emit a tool call block");
+                    self.push_semantic_activity(
+                        crate::presentation::tool_event_activity(
+                            event.event_type.as_str(),
+                            &document,
+                            "",
+                        )
+                        .expect("tool event projector must emit a tool call block"),
+                    );
                     self.apply_status_if_higher(
                         format!("正在执行工具：{tool_name}"),
                         ChatStatusPriority::ToolActivity,
@@ -1734,12 +1751,23 @@ pub fn draw_task_diagnostics_dashboard(frame: &mut Frame, snapshot: &TaskDiagnos
                 .map(|job| format!("{} {}", job.job_type, job.lifecycle_state))
                 .collect::<Vec<_>>()
                 .join(", "),
-            snapshot
-                .tool_calls
-                .iter()
-                .map(|call| format!("{} {}", call.tool_name, call.lifecycle_state))
-                .collect::<Vec<_>>()
-                .join(", ")
+            {
+                let mut projection_session =
+                    zen_agent_presentation::ProjectionSession::new("tui:task-tool-calls");
+                snapshot
+                    .tool_calls
+                    .iter()
+                    .map(|call| {
+                        let document = zen_agent_presentation::project_tool_call(
+                            call,
+                            &mut projection_session,
+                        );
+                        crate::presentation::tool_diagnostics_item(&document)
+                            .expect("tool projector must emit a tool call block")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
         ))
         .block(Block::default().title("Diagnostics").borders(Borders::ALL)),
         areas[1],
