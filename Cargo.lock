@@ -5130,7 +5130,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-acp"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -5154,7 +5154,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-adapters"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "aes",
  "anyhow",
@@ -5180,7 +5180,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-app"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5210,7 +5210,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-channel-composition"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5225,7 +5225,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-channeld"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5250,7 +5250,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-cli"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5275,7 +5275,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-client"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "http",
  "serde",
@@ -5291,7 +5291,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-core"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -5303,7 +5303,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-domain"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "chrono-tz",
@@ -5317,7 +5317,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-llm-bridge"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5337,7 +5337,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-ports"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5352,7 +5352,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-presentation"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5363,7 +5363,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-proto"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "prost",
  "protoc-bin-vendored",
@@ -5373,7 +5373,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-service"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5409,7 +5409,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-tui"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -5435,7 +5435,7 @@ dependencies = [
 
 [[package]]
 name = "zen-agent-tui-app"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "async-trait",
