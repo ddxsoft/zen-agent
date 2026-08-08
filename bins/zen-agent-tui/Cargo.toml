@@ -21,6 +21,7 @@ zen-agent-tui-app.workspace = true
 
 [dev-dependencies]
 criterion = { workspace = true }
+portable-pty.workspace = true
 quote = "1"
 syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
@@ -30,9 +31,19 @@ zen-agent-service = { path = "../zen-agent-service" }
 [features]
 test-helpers = []
 
+[[bin]]
+name = "zen-agent-tui-terminal-restore-probe"
+path = "src/bin/terminal_restore_probe.rs"
+required-features = ["test-helpers"]
+
 [[bench]]
 name = "render_baseline"
 harness = false
+
+[[test]]
+name = "preview_pty_smoke"
+path = "tests/preview_pty_smoke.rs"
+required-features = ["test-helpers"]
 
 [[test]]
 name = "dashboard_chat_embed_smoke"
