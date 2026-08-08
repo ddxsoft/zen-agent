@@ -5,7 +5,8 @@
 //! v0.18.1 M1 establishes terminal lifecycle and the explicit preview
 //! bootstrap. M2 adds independently testable application state contracts;
 //! typed effects now carry mandatory identity and scope. M3 adds bounded
-//! runtime ingress before wiring the fair event loop.
+//! runtime ingress, fair scheduling, typed effects, and the explicit preview
+//! runtime bridge. M4 owns the final interactive shell.
 
 pub mod app;
 pub mod effect;
@@ -13,4 +14,7 @@ pub mod preview;
 pub mod runtime;
 pub mod terminal;
 
-pub use preview::{run_preview, PreviewConfig, PreviewEventMode};
+pub use preview::{
+    dispatch_preview_bootstrap, map_terminal_event, render_runtime_preview, run_preview,
+    PreviewConfig, PreviewEventMode,
+};

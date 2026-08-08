@@ -12,3 +12,8 @@ ratatui.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 zen-agent-client.workspace = true
 zen-agent-presentation.workspace = true
+
+[dev-dependencies]
+tokio-stream.workspace = true
+tonic.workspace = true
+zen-agent-proto = { path = "../zen-agent-proto" }

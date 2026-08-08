@@ -1,12 +1,24 @@
 use std::io::{self, stdout};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
+use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use ratatui::backend::CrosstermBackend;
 use ratatui::symbols::border;
 use ratatui::text::{Line, Text};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::{Frame, Terminal};
+use zen_agent_client::{ChatEventLoopConfig, ChatEventMode};
 
+use crate::app::{
+    Action, AppState, ConnectionState, RecoveryState, SessionAction, TerminalAction, WatchMode,
+};
+use crate::effect::{EffectExecutor, EffectRuntime, TypedClientEffectHandler};
+use crate::runtime::{
+    EffectDispatcher, RuntimeDriver, RuntimeIngress, RuntimeRenderer, RuntimeStats, TimerEvent,
+};
 use crate::terminal::{
     detect_terminal_capabilities, BorderSet, TerminalCapabilities, TerminalGuard,
 };
@@ -21,6 +33,7 @@ const ASCII_BORDER: border::Set = border::Set {
     horizontal_top: "-",
     horizontal_bottom: "-",
 };
+const PRODUCER_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewEventMode {
@@ -29,10 +42,17 @@ pub enum PreviewEventMode {
 }
 
 impl PreviewEventMode {
-    fn label(self) -> &'static str {
+    const fn watch_mode(self) -> WatchMode {
         match self {
-            Self::Stream => "stream",
-            Self::Poll => "poll",
+            Self::Stream => WatchMode::Stream,
+            Self::Poll => WatchMode::Poll,
+        }
+    }
+
+    const fn client_mode(self) -> ChatEventMode {
+        match self {
+            Self::Stream => ChatEventMode::Stream,
+            Self::Poll => ChatEventMode::Poll,
         }
     }
 }
@@ -52,44 +72,188 @@ pub async fn run_preview(config: PreviewConfig) -> Result<()> {
     }
 
     let guard = TerminalGuard::enter()?;
-    let render_result = render_to_stdout(&config, capabilities);
+    let render_result = run_preview_runtime(config, capabilities).await;
     let restore_result = guard.restore();
 
     match (render_result, restore_result) {
-        (Ok(()), Ok(())) => Ok(()),
-        (Err(render_error), Ok(())) => Err(render_error.into()),
-        (Ok(()), Err(restore_error)) => Err(restore_error.into()),
+        (Ok(_), Ok(())) => Ok(()),
+        (Err(render_error), Ok(())) => Err(render_error),
+        (Ok(_), Err(restore_error)) => Err(restore_error.into()),
         (Err(render_error), Err(restore_error)) => Err(anyhow!(
             "tui.preview.render_and_restore_failed: render={render_error}; restore={restore_error}"
         )),
     }
 }
 
-pub fn render_preview(
+pub fn dispatch_preview_bootstrap<D, R>(driver: &mut RuntimeDriver<D, R>, config: &PreviewConfig)
+where
+    D: EffectDispatcher,
+    R: RuntimeRenderer,
+{
+    driver.dispatch_action(Action::Bootstrap {
+        watch_mode: config.event_mode.watch_mode(),
+    });
+    if let Some(session_id) = &config.session_id {
+        driver.dispatch_action(Action::Session(SessionAction::Select(session_id.clone())));
+    }
+}
+
+pub fn map_terminal_event(event: Event) -> Option<TerminalAction> {
+    match event {
+        Event::Resize(width, height) => Some(TerminalAction::Resized { width, height }),
+        Event::Key(key)
+            if key.code == KeyCode::Char('q') && key.modifiers == KeyModifiers::CONTROL =>
+        {
+            Some(TerminalAction::QuitRequested)
+        }
+        _ => None,
+    }
+}
+
+pub fn render_runtime_preview(
     frame: &mut Frame<'_>,
-    config: &PreviewConfig,
+    state: &AppState,
     capabilities: TerminalCapabilities,
 ) {
     let border_set = match capabilities.border_set {
         BorderSet::Unicode => border::PLAIN,
         BorderSet::Ascii => ASCII_BORDER,
     };
-    let session = config.session_id.as_deref().unwrap_or("not selected");
+    let session = state
+        .session
+        .selected_session_id
+        .as_deref()
+        .unwrap_or("not selected");
     let block = Block::bordered()
         .title(" Zen Agent Next Preview ")
         .border_set(border_set);
     let text = Text::from(vec![
-        Line::from("Application core bootstrap"),
+        Line::from(format!(
+            "connection: {}",
+            connection_label(&state.connection)
+        )),
         Line::from(format!("session: {session}")),
-        Line::from(format!("event mode: {}", config.event_mode.label())),
-        Line::from("M1 static frame; returns after terminal restoration"),
+        Line::from(format!(
+            "watch mode: {}",
+            watch_label(state.session.watch_mode)
+        )),
+        Line::from(format!(
+            "recovery: {}",
+            recovery_label(state.session.recovery)
+        )),
+        Line::from(format!(
+            "applied sequence: {}",
+            state.conversation.applied_sequence
+        )),
+        Line::from("Ctrl+Q quits; M4 owns the final shell"),
     ]);
     frame.render_widget(Paragraph::new(text).block(block), frame.area());
 }
 
-fn render_to_stdout(config: &PreviewConfig, capabilities: TerminalCapabilities) -> io::Result<()> {
+async fn run_preview_runtime(
+    config: PreviewConfig,
+    capabilities: TerminalCapabilities,
+) -> Result<RuntimeStats> {
     let backend = CrosstermBackend::new(stdout());
-    let mut terminal = Terminal::new(backend)?;
-    terminal.draw(|frame| render_preview(frame, config, capabilities))?;
-    Ok(())
+    let terminal = Terminal::new(backend)?;
+    let renderer = PreviewRuntimeRenderer {
+        terminal,
+        capabilities,
+    };
+    let (executor, completion_rx) = EffectExecutor::new();
+    let (ingress, queues) = RuntimeIngress::new(completion_rx);
+    let watch_config = ChatEventLoopConfig {
+        event_mode: config.event_mode.client_mode(),
+        ..Default::default()
+    };
+    let handler =
+        TypedClientEffectHandler::new(config.endpoint.clone()).with_watch_config(watch_config);
+    let runtime = EffectRuntime::new(handler, executor, ingress.service_sender());
+    let mut driver = RuntimeDriver::new(AppState::default(), queues, runtime, renderer);
+    dispatch_preview_bootstrap(&mut driver, &config);
+
+    let stopped = Arc::new(AtomicBool::new(false));
+    let terminal_task = start_terminal_producer(ingress.clone(), Arc::clone(&stopped));
+    let timer_task = start_timer_producer(ingress, Arc::clone(&stopped));
+    let result = driver.run_until_exit().await.map_err(Into::into);
+    stopped.store(true, Ordering::Release);
+    let _ = terminal_task.await;
+    let _ = timer_task.await;
+    result
+}
+
+fn start_terminal_producer(
+    ingress: RuntimeIngress,
+    stopped: Arc<AtomicBool>,
+) -> tokio::task::JoinHandle<io::Result<()>> {
+    tokio::task::spawn_blocking(move || {
+        while !stopped.load(Ordering::Acquire) {
+            if !event::poll(PRODUCER_POLL_INTERVAL)? {
+                continue;
+            }
+            let Some(action) = map_terminal_event(event::read()?) else {
+                continue;
+            };
+            let is_quit = action == TerminalAction::QuitRequested;
+            tokio::runtime::Handle::current()
+                .block_on(ingress.send_terminal(action))
+                .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "runtime stopped"))?;
+            if is_quit {
+                break;
+            }
+        }
+        Ok(())
+    })
+}
+
+fn start_timer_producer(
+    ingress: RuntimeIngress,
+    stopped: Arc<AtomicBool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_millis(250));
+        while !stopped.load(Ordering::Acquire) {
+            interval.tick().await;
+            ingress.publish_timer(TimerEvent::Tick(Instant::now()));
+        }
+    })
+}
+
+struct PreviewRuntimeRenderer {
+    terminal: Terminal<CrosstermBackend<io::Stdout>>,
+    capabilities: TerminalCapabilities,
+}
+
+impl RuntimeRenderer for PreviewRuntimeRenderer {
+    type Error = io::Error;
+
+    fn draw(&mut self, state: &AppState) -> Result<(), Self::Error> {
+        self.terminal
+            .draw(|frame| render_runtime_preview(frame, state, self.capabilities))?;
+        Ok(())
+    }
+}
+
+const fn connection_label(connection: &ConnectionState) -> &'static str {
+    match connection {
+        ConnectionState::Disconnected => "disconnected",
+        ConnectionState::Connecting => "connecting",
+        ConnectionState::Connected => "connected",
+        ConnectionState::Degraded => "degraded",
+        ConnectionState::Reconnecting { .. } => "reconnecting",
+    }
+}
+
+const fn watch_label(mode: WatchMode) -> &'static str {
+    match mode {
+        WatchMode::Stream => "stream",
+        WatchMode::Poll => "poll",
+    }
+}
+
+const fn recovery_label(recovery: RecoveryState) -> &'static str {
+    match recovery {
+        RecoveryState::Watching => "watching",
+        RecoveryState::Resyncing => "resyncing",
+    }
 }

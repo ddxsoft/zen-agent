@@ -27,6 +27,9 @@ fn workspace_contains_one_way_tui_app_crate_dependency() {
     assert!(tui_manifest.contains("zen-agent-tui-app.workspace = true"));
 
     let app_manifest = read(crate_dir.join("Cargo.toml"));
+    let (normal_manifest, dev_dependencies) = app_manifest
+        .split_once("[dev-dependencies]")
+        .expect("new TUI app manifest must separate dev-only dependencies");
     for forbidden in [
         "zen-agent-proto",
         "zen-agent-service",
@@ -38,10 +41,12 @@ fn workspace_contains_one_way_tui_app_crate_dependency() {
         "tonic",
     ] {
         assert!(
-            !app_manifest.contains(forbidden),
-            "new TUI app manifest must not contain forbidden dependency {forbidden}"
+            !normal_manifest.contains(forbidden),
+            "new TUI app normal manifest must not contain forbidden dependency {forbidden}"
         );
     }
+    assert!(dev_dependencies.contains("zen-agent-proto"));
+    assert!(dev_dependencies.contains("tonic.workspace = true"));
 }
 
 #[test]
