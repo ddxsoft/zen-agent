@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -25,30 +26,33 @@ fn append_rust_sources(dir: &Path, blob: &mut String) {
     }
 }
 
+fn dependency_names(manifest: &str) -> BTreeSet<&str> {
+    let mut in_dependencies = false;
+    let mut names = BTreeSet::new();
+    for line in manifest.lines().map(str::trim) {
+        if line == "[dependencies]" {
+            in_dependencies = true;
+            continue;
+        }
+        if in_dependencies && line.starts_with('[') {
+            break;
+        }
+        if in_dependencies && !line.is_empty() && !line.starts_with('#') {
+            let (name, _) = line
+                .split_once('=')
+                .expect("dependency entries must contain `=`");
+            names.insert(name.trim());
+        }
+    }
+    names
+}
+
 #[test]
 fn cargo_toml_allows_only_approved_direct_deps() {
     let manifest = read("Cargo.toml");
-    for forbidden in [
-        "ratatui",
-        "crossterm",
-        "tokio",
-        "tonic",
-        "zen-agent-proto",
-        "zen-agent-app",
-        "zen-agent-adapters",
-        "zen-agent-service",
-    ] {
-        assert!(
-            !manifest.contains(forbidden),
-            "forbidden direct dependency marker `{forbidden}` in Cargo.toml"
-        );
-    }
-    for required in ["zen-agent-client", "serde", "serde_json", "sha2"] {
-        assert!(
-            manifest.contains(required),
-            "required direct dependency `{required}` missing from Cargo.toml"
-        );
-    }
+    let actual = dependency_names(&manifest);
+    let expected = BTreeSet::from(["serde", "serde_json", "sha2", "time", "zen-agent-client"]);
+    assert_eq!(actual, expected, "direct dependency allowlist changed");
 }
 
 #[test]
@@ -68,6 +72,7 @@ fn source_tree_has_no_forbidden_imports_or_client_rpc_calls() {
         "std::net::",
         "tokio::fs",
         "tokio::net",
+        "payload_json",
     ] {
         assert!(
             !blob.contains(forbidden),
@@ -85,6 +90,15 @@ fn source_tree_has_no_forbidden_imports_or_client_rpc_calls() {
         assert!(
             !blob.contains(rpc),
             "presentation must not call client RPC `{rpc}`"
+        );
+    }
+    for line in blob
+        .lines()
+        .filter(|line| line.contains("zen_agent_client::"))
+    {
+        assert!(
+            line.contains("zen_agent_client::snapshots::"),
+            "presentation may import only zen_agent_client::snapshots data: `{line}`"
         );
     }
 }

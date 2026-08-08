@@ -237,3 +237,26 @@ fn lru_eviction_notifies_at_default_capacity() {
     assert_eq!(overflow.evicted_block_ids, vec![first_id]);
     assert!(overflow.local_epoch >= 1);
 }
+
+#[test]
+fn lru_access_refreshes_recency_before_eviction() {
+    let mut session = ProjectionSession::new("sess-1");
+    let first_id = block_id_from_parts(&["recent", "0"]);
+    let second_id = block_id_from_parts(&["recent", "1"]);
+    for index in 0..ProjectionSession::DEFAULT_CAPACITY {
+        let value = index.to_string();
+        let id = block_id_from_parts(&["recent", &value]);
+        let digest = semantic_digest_of_redacted_fields(&[&value]);
+        session.observe_snapshot_block(&id, &digest);
+    }
+
+    let first_digest = semantic_digest_of_redacted_fields(&["0"]);
+    let refresh = session.observe_snapshot_block(&first_id, &first_digest);
+    assert!(!refresh.content_changed);
+
+    let overflow_value = ProjectionSession::DEFAULT_CAPACITY.to_string();
+    let overflow_id = block_id_from_parts(&["recent", &overflow_value]);
+    let overflow_digest = semantic_digest_of_redacted_fields(&[&overflow_value]);
+    let overflow = session.observe_snapshot_block(&overflow_id, &overflow_digest);
+    assert_eq!(overflow.evicted_block_ids, vec![second_id]);
+}
