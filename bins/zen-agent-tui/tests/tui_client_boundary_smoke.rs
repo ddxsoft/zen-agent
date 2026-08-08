@@ -70,7 +70,7 @@ fn tui_status_catalog_path_uses_thin_client_without_local_truth() {
     let catalog_renderer = function_source(
         &ui,
         "pub fn render_skill_catalog_summary_lines",
-        "fn render_remote_registry_lines",
+        "pub fn render_status_to_terminal",
     );
     for forbidden in [
         "relative_package_path",
