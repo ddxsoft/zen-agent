@@ -1,0 +1,209 @@
+use std::collections::VecDeque;
+
+use zen_agent_presentation::{
+    ApprovalBlock, ErrorBlock, MessageBlock, NoticeBlock, ReasoningBlock, TaskStatusBlock,
+    ToolCallBlock, UnknownBlock,
+};
+
+use super::{FocusTarget, Overlay, Route};
+
+pub const NOTIFICATION_CAPACITY: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppState {
+    pub route: Route,
+    pub focus: FocusTarget,
+    pub overlay: Option<Overlay>,
+    pub connection: ConnectionState,
+    pub session: SessionState,
+    pub conversation: ConversationState,
+    pub composer: ComposerState,
+    pub context: ContextState,
+    pub notifications: NotificationQueue,
+    pub dirty: DirtyRegions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ConnectionState {
+    #[default]
+    Disconnected,
+    Connecting,
+    Connected,
+    Degraded,
+    Reconnecting {
+        attempt: u32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionState {
+    pub summaries: Vec<SessionSummary>,
+    pub selected_session_id: Option<String>,
+    pub loading: SessionLoading,
+    pub generation: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSummary {
+    pub session_id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SessionLoading {
+    #[default]
+    Idle,
+    Listing,
+    LoadingSelected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ConversationState {
+    pub blocks: Vec<ConversationBlock>,
+    pub applied_sequence: u64,
+    pub scroll_offset: usize,
+    pub follow: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversationBlock {
+    User(MessageBlock),
+    Assistant(MessageBlock),
+    Reasoning(ReasoningBlock),
+    Notice(NoticeBlock),
+    Error(ErrorBlock),
+    Unknown(UnknownBlock),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ComposerState {
+    pub buffer: String,
+    pub cursor: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ContextState {
+    pub task: Option<TaskStatusBlock>,
+    pub tool: Option<ToolCallBlock>,
+    pub approval: Option<ApprovalBlock>,
+    pub skills: Vec<SkillSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillSummary {
+    pub name: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NotificationQueue {
+    items: VecDeque<AppNotice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppNotice {
+    pub code: AppNoticeCode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppNoticeCode {
+    InvalidAction,
+    SubmitFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirtyRegions {
+    pub header: bool,
+    pub sessions: bool,
+    pub conversation: bool,
+    pub context: bool,
+    pub composer: bool,
+    pub status_bar: bool,
+    pub overlay: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateInvariantError {
+    ComposerCursorOutOfBounds,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            route: Route::Chat,
+            focus: FocusTarget::Composer,
+            overlay: None,
+            connection: ConnectionState::Disconnected,
+            session: SessionState::default(),
+            conversation: ConversationState {
+                follow: true,
+                ..ConversationState::default()
+            },
+            composer: ComposerState::default(),
+            context: ContextState::default(),
+            notifications: NotificationQueue::default(),
+            dirty: DirtyRegions::ALL,
+        }
+    }
+}
+
+impl Default for SessionState {
+    fn default() -> Self {
+        Self {
+            summaries: Vec::new(),
+            selected_session_id: None,
+            loading: SessionLoading::Idle,
+            generation: 0,
+        }
+    }
+}
+
+impl DirtyRegions {
+    pub const NONE: Self = Self::new(false);
+    pub const ALL: Self = Self::new(true);
+
+    const fn new(value: bool) -> Self {
+        Self {
+            header: value,
+            sessions: value,
+            conversation: value,
+            context: value,
+            composer: value,
+            status_bar: value,
+            overlay: value,
+        }
+    }
+}
+
+impl NotificationQueue {
+    pub fn push(&mut self, notice: AppNotice) {
+        if self.items.len() == NOTIFICATION_CAPACITY {
+            self.items.pop_front();
+        }
+        self.items.push_back(notice);
+    }
+
+    pub fn back(&self) -> Option<&AppNotice> {
+        self.items.back()
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+}
+
+impl AppState {
+    pub fn validate(&self) -> Result<(), StateInvariantError> {
+        if self.composer.cursor > self.composer.buffer.len()
+            || !self.composer.buffer.is_char_boundary(self.composer.cursor)
+        {
+            return Err(StateInvariantError::ComposerCursorOutOfBounds);
+        }
+
+        Ok(())
+    }
+}
