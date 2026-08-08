@@ -1,0 +1,110 @@
+mod context;
+mod header;
+mod sessions;
+mod status_bar;
+
+use ratatui::layout::Rect;
+use ratatui::symbols::border;
+use ratatui::text::Line;
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::Frame;
+
+use crate::app::{AppState, OverlayKind};
+use crate::input::ActionRegistry;
+use crate::layout::ChatLayout;
+use crate::terminal::{BorderSet, TerminalCapabilities};
+
+pub use header::safe_endpoint_label;
+
+pub struct RenderContext<'a> {
+    pub capabilities: TerminalCapabilities,
+    pub registry: &'a ActionRegistry,
+    pub workspace_label: &'a str,
+    pub endpoint_label: &'a str,
+}
+
+pub fn render_shell_regions(
+    frame: &mut Frame<'_>,
+    state: &AppState,
+    layout: &ChatLayout,
+    context: &RenderContext<'_>,
+) {
+    if let Some(area) = layout.header {
+        header::render(frame, area, state, context);
+    }
+    if let Some(area) = layout.sessions {
+        sessions::render(frame, area, state, context);
+    }
+    if let Some(area) = layout.context {
+        self::context::render(frame, area, state, context);
+    }
+    if let Some(area) = layout.status_bar {
+        status_bar::render(frame, area, state);
+    }
+    if let (Some(area), Some(overlay)) = (layout.overlay, state.overlay) {
+        render_registry_overlay(frame, area, overlay.kind, context);
+    }
+}
+
+pub(crate) fn panel<'a>(title: &'a str, capabilities: TerminalCapabilities) -> Block<'a> {
+    let border_set = match capabilities.border_set {
+        BorderSet::Unicode => border::ROUNDED,
+        BorderSet::Ascii => ASCII_BORDER,
+    };
+    Block::default()
+        .borders(Borders::ALL)
+        .border_set(border_set)
+        .title(title)
+}
+
+pub(crate) fn inner_width(area: Rect) -> usize {
+    usize::from(area.width.saturating_sub(2))
+}
+
+pub(crate) fn truncate_line(value: &str, width: usize) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .take(width)
+        .collect()
+}
+
+fn render_registry_overlay(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    kind: OverlayKind,
+    context: &RenderContext<'_>,
+) {
+    let (title, rows) = match kind {
+        OverlayKind::Command => ("Commands", context.registry.command_rows()),
+        OverlayKind::Help => ("Help", context.registry.help_rows()),
+        OverlayKind::Sessions | OverlayKind::Context => return,
+    };
+    let width = inner_width(area);
+    let lines = rows
+        .into_iter()
+        .map(|(key, label)| Line::from(truncate_line(&format!("{key}  {label}"), width)))
+        .collect::<Vec<_>>();
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(panel(title, context.capabilities)),
+        area,
+    );
+}
+
+const ASCII_BORDER: border::Set = border::Set {
+    top_left: "+",
+    top_right: "+",
+    bottom_left: "+",
+    bottom_right: "+",
+    vertical_left: "|",
+    vertical_right: "|",
+    horizontal_top: "-",
+    horizontal_bottom: "-",
+};

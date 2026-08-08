@@ -15,6 +15,7 @@ pub mod layout;
 pub mod preview;
 pub mod runtime;
 pub mod terminal;
+pub mod widgets;
 
 pub use preview::{
     dispatch_preview_bootstrap, map_terminal_event, render_runtime_preview, run_preview,

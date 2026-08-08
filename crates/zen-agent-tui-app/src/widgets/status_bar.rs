@@ -1,0 +1,77 @@
+use ratatui::layout::Rect;
+use ratatui::widgets::Paragraph;
+use ratatui::Frame;
+
+use crate::app::{AppNoticeCode, AppState, FocusTarget, SubmissionState};
+use crate::effect::EffectFailureCode;
+
+use super::truncate_line;
+
+pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
+    let scroll = if state.conversation.follow && state.conversation.scroll_offset == 0 {
+        "follow: latest".to_owned()
+    } else {
+        format!("scroll: {}", state.conversation.scroll_offset)
+    };
+    let submission = if state.composer.interrupt_pending {
+        "interrupting"
+    } else {
+        match state.composer.submission {
+            SubmissionState::Idle => "idle",
+            SubmissionState::Pending { .. } => "pending",
+        }
+    };
+    let mut labels = vec![
+        format!("focus: {}", focus_label(state.focus)),
+        scroll,
+        format!("submission: {submission}"),
+    ];
+    if let Some(notice) = state.notifications.back() {
+        labels.push(format!("notice: {}", notice_label(notice.code)));
+    }
+    labels.extend([
+        "Tab focus".to_owned(),
+        "Ctrl+K commands".to_owned(),
+        "F1 help".to_owned(),
+        "Ctrl+Q quit".to_owned(),
+    ]);
+    frame.render_widget(
+        Paragraph::new(truncate_line(&labels.join(" | "), usize::from(area.width))),
+        area,
+    );
+}
+
+const fn focus_label(focus: FocusTarget) -> &'static str {
+    match focus {
+        FocusTarget::Sessions => "sessions",
+        FocusTarget::Conversation => "conversation",
+        FocusTarget::Context => "context",
+        FocusTarget::Composer => "composer",
+    }
+}
+
+fn notice_label(code: AppNoticeCode) -> &'static str {
+    match code {
+        AppNoticeCode::InvalidAction => "invalid_action",
+        AppNoticeCode::EffectFailed(failure) => effect_failure_label(failure),
+        AppNoticeCode::SubmitFailed => "submit_failed",
+        AppNoticeCode::SequenceGap => "sequence_gap",
+        AppNoticeCode::WatchDegraded => "watch_degraded",
+        AppNoticeCode::ApprovalRequiresLegacy => "approval_requires_legacy",
+        AppNoticeCode::UseCtrlQToQuit => "use_ctrl_q_to_quit",
+    }
+}
+
+const fn effect_failure_label(code: EffectFailureCode) -> &'static str {
+    match code {
+        EffectFailureCode::ConnectFailed => "effect_connect_failed",
+        EffectFailureCode::ListSessionsFailed => "effect_list_sessions_failed",
+        EffectFailureCode::LoadSessionFailed => "effect_load_session_failed",
+        EffectFailureCode::SubmitFailed => "effect_submit_failed",
+        EffectFailureCode::InterruptFailed => "effect_interrupt_failed",
+        EffectFailureCode::ReconnectFailed => "effect_reconnect_failed",
+        EffectFailureCode::WatchFailed => "effect_watch_failed",
+        EffectFailureCode::ResyncFailed => "effect_resync_failed",
+        EffectFailureCode::Cancelled => "effect_cancelled",
+    }
+}
