@@ -43,3 +43,25 @@ fn workspace_contains_one_way_tui_app_crate_dependency() {
         );
     }
 }
+
+#[test]
+fn binary_dispatches_next_preview_without_embedding_app_internals() {
+    let root = workspace_root();
+    let main = read(root.join("bins/zen-agent-tui/src/main.rs"));
+    assert!(main.contains("UiModeArg::Next"));
+    assert!(main.contains("zen_agent_tui_app::run_preview"));
+    assert!(main.contains("zen_agent_tui_app::PreviewConfig"));
+    assert!(main.contains("resolve_launch_mode"));
+
+    for forbidden in [
+        "TerminalGuard",
+        "enable_raw_mode",
+        "EnterAlternateScreen",
+        "Terminal::new",
+    ] {
+        assert!(
+            !main.contains(forbidden),
+            "binary main must not embed preview terminal internals: {forbidden}"
+        );
+    }
+}

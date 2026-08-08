@@ -31,6 +31,11 @@ impl From<View> for zen_agent_tui::dashboard::DashboardView {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum UiModeArg {
+    Next,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum EventModeArg {
     Stream,
     Poll,
@@ -45,12 +50,39 @@ impl From<EventModeArg> for zen_agent_tui::client::ChatEventMode {
     }
 }
 
+impl From<EventModeArg> for zen_agent_tui_app::PreviewEventMode {
+    fn from(value: EventModeArg) -> Self {
+        match value {
+            EventModeArg::Stream => Self::Stream,
+            EventModeArg::Poll => Self::Poll,
+        }
+    }
+}
+
 #[derive(Debug, Parser)]
 struct Cli {
     #[arg(long)]
     endpoint: Option<String>,
     #[arg(long)]
     profile_dir: Option<std::path::PathBuf>,
+    #[arg(
+        long,
+        value_enum,
+        conflicts_with_all = [
+            "view",
+            "tab",
+            "task_id",
+            "adapter_id",
+            "goal_id",
+            "workspace_id",
+            "channel_adapter_id",
+            "server_id",
+            "scope",
+            "limit",
+            "once"
+        ]
+    )]
+    ui: Option<UiModeArg>,
     #[arg(long, value_enum)]
     view: Option<View>,
     #[arg(long, value_enum)]
@@ -86,6 +118,17 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     let endpoint =
         zen_agent_tui::config::service_endpoint_with_profile(cli.endpoint, cli.profile_dir)?;
+
+    if cli.ui == Some(UiModeArg::Next) {
+        return zen_agent_tui_app::run_preview(zen_agent_tui_app::PreviewConfig {
+            endpoint,
+            session_id: cli.session_id,
+            skill_names: cli.skill_names,
+            event_mode: cli.event_mode.into(),
+        })
+        .await;
+    }
+
     let launch_mode =
         zen_agent_tui::dashboard::resolve_launch_mode(cli.view.map(Into::into), cli.tab);
     let event_mode = cli.event_mode.into();
@@ -235,6 +278,60 @@ mod tests {
         assert_eq!(
             zen_agent_tui::client::ChatEventMode::from(poll_cli.event_mode),
             zen_agent_tui::client::ChatEventMode::Poll
+        );
+    }
+
+    #[test]
+    fn next_ui_parses_with_supported_preview_inputs() {
+        let cli = Cli::try_parse_from([
+            "zen-agent-tui",
+            "--ui",
+            "next",
+            "--session-id",
+            "session-1",
+            "--skill",
+            "skill.safe-execution",
+            "--event-mode",
+            "poll",
+        ])
+        .expect("next preview arguments should parse");
+
+        assert_eq!(cli.ui, Some(UiModeArg::Next));
+        assert_eq!(cli.session_id.as_deref(), Some("session-1"));
+        assert_eq!(cli.event_mode, EventModeArg::Poll);
+    }
+
+    #[test]
+    fn next_ui_rejects_every_legacy_route_argument() {
+        for legacy_args in [
+            vec!["--view", "chat"],
+            vec!["--tab", "chat"],
+            vec!["--task-id", "task-1"],
+            vec!["--adapter-id", "adapter-1"],
+            vec!["--goal-id", "goal-1"],
+            vec!["--workspace-id", "workspace-1"],
+            vec!["--channel-adapter-id", "channel-1"],
+            vec!["--server-id", "server-1"],
+            vec!["--scope", "GOAL"],
+            vec!["--limit", "5"],
+            vec!["--once"],
+        ] {
+            let mut args = vec!["zen-agent-tui", "--ui", "next"];
+            args.extend(legacy_args);
+            let error = Cli::try_parse_from(args).expect_err("legacy route must conflict");
+            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+    }
+
+    #[test]
+    fn omitted_ui_preserves_dashboard_default() {
+        let cli = Cli::try_parse_from(["zen-agent-tui"]).expect("default cli should parse");
+        assert_eq!(cli.ui, None);
+        assert_eq!(
+            zen_agent_tui::dashboard::resolve_launch_mode(cli.view.map(Into::into), cli.tab),
+            zen_agent_tui::dashboard::LaunchMode::Dashboard(
+                zen_agent_tui::dashboard::DashboardTab::Status
+            )
         );
     }
 }
