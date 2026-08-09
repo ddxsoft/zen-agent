@@ -18,6 +18,7 @@ pub(crate) fn label_for_width(block: &ConversationBlock, width: u16) -> &'static
     }
 }
 
+#[allow(dead_code)] // Retained through T5 for M1 characterization; T6 removes this module.
 pub fn layout_basic_text(
     text: &str,
     source_start: usize,

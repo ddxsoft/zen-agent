@@ -1,5 +1,7 @@
 use std::time::Instant;
 
+use zen_agent_presentation::BlockId;
+
 use crate::effect::{EffectCompletion, EffectScope};
 
 use super::{ConnectionState, OverlayKind, ProjectedServiceBatch, WatchMode};
@@ -52,10 +54,11 @@ pub enum ComposerAction {
     Submit { skills: Vec<String> },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatAction {
     ScrollBy(i32),
     FollowLatest,
+    ToggleFold(BlockId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

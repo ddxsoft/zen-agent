@@ -524,6 +524,14 @@ fn reduce_chat(state: &mut AppState, action: ChatAction) -> Reduction {
             state.dirty.status_bar = true;
             Reduction::changed(Vec::new())
         }
+        ChatAction::ToggleFold(block_id) => {
+            if !state.conversation.scrollback.toggle_fold(block_id) {
+                return Reduction::unchanged();
+            }
+            state.dirty.conversation = true;
+            state.dirty.status_bar = true;
+            Reduction::changed(Vec::new())
+        }
     }
 }
 
@@ -610,7 +618,19 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
         NavigationAction::Activate => match state.focus {
             FocusTarget::Sessions => activate_highlighted_session(state),
             FocusTarget::Composer => reduce_submit(state, state.composer.configured_skills.clone()),
-            FocusTarget::Conversation | FocusTarget::Context => Reduction::unchanged(),
+            FocusTarget::Conversation => {
+                let Some(block_id) = state
+                    .conversation
+                    .scrollback
+                    .viewport
+                    .anchor()
+                    .map(|anchor| anchor.segment_id.block_id.clone())
+                else {
+                    return Reduction::unchanged();
+                };
+                reduce_chat(state, ChatAction::ToggleFold(block_id))
+            }
+            FocusTarget::Context => Reduction::unchanged(),
         },
         NavigationAction::OpenOverlay(kind) => {
             state.overlay = Some(Overlay::new(kind, state.focus));

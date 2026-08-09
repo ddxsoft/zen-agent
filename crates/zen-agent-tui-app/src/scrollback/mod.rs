@@ -6,8 +6,10 @@ mod viewport;
 
 use std::collections::HashSet;
 
+use crate::app::FoldPolicy;
+use crate::render::{layout_segment, BlockRenderContext};
+use crate::theme::{ColorDepth, Theme};
 pub(crate) use basic_text::label_for_width;
-use basic_text::layout_basic_text;
 pub use height_cache::{HeightCache, HeightCacheKey, LayoutKey, SegmentLayout};
 pub use prefix_index::{HeightLookup, PrefixHeightIndex};
 pub use store::{RenderSegment, ScrollbackStore, SegmentId, StoreChange, MAX_SEGMENT_BYTES};
@@ -61,6 +63,12 @@ impl Default for ScrollbackState {
 
 impl ScrollbackState {
     pub fn replace_all(&mut self, blocks: Vec<crate::app::ConversationBlock>) -> StoreChange {
+        let old_ids = self
+            .store
+            .blocks()
+            .iter()
+            .map(|block| block.block_id().clone())
+            .collect::<HashSet<_>>();
         let mut anchor = self.capture_anchor();
         if let Some(captured) = anchor.as_mut() {
             captured.fallback = self.snapshot_fallback(&captured.anchor, &blocks);
@@ -74,6 +82,19 @@ impl ScrollbackState {
             .map(|block| block.block_id().clone())
             .collect::<HashSet<_>>();
         self.viewport.retain_folded_blocks(&existing);
+        let postures = self
+            .store
+            .blocks()
+            .iter()
+            .map(|block| (block.block_id().clone(), block.fold_policy()))
+            .collect::<Vec<_>>();
+        for (block_id, policy) in postures {
+            if policy == FoldPolicy::NeverCollapse {
+                self.viewport.set_folded(block_id, false);
+            } else if !old_ids.contains(&block_id) && policy == FoldPolicy::DefaultCollapsed {
+                self.viewport.set_folded(block_id, true);
+            }
+        }
         self.invalidate_change(&change);
         self.reflow_all();
         if was_following {
@@ -85,11 +106,18 @@ impl ScrollbackState {
     }
 
     pub fn upsert(&mut self, block: crate::app::ConversationBlock) -> StoreChange {
+        let block_id = block.block_id().clone();
+        let fold_policy = block.fold_policy();
         let anchor = self.capture_anchor();
         let was_following = self.viewport.follow();
         let change = self.store.upsert(block);
         if !change.changed {
             return change;
+        }
+        if fold_policy == FoldPolicy::NeverCollapse {
+            self.viewport.set_folded(block_id, false);
+        } else if change.inserted_blocks == 1 && fold_policy == FoldPolicy::DefaultCollapsed {
+            self.viewport.set_folded(block_id, true);
         }
         self.invalidate_change(&change);
         self.reflow_all();
@@ -137,11 +165,15 @@ impl ScrollbackState {
     }
 
     pub fn set_folded(&mut self, block_id: zen_agent_presentation::BlockId, folded: bool) -> bool {
-        if !self
+        let Some(block) = self
             .store
             .blocks()
             .iter()
-            .any(|block| block.block_id() == &block_id)
+            .find(|block| block.block_id() == &block_id)
+        else {
+            return false;
+        };
+        if (folded && block.fold_policy() == FoldPolicy::NeverCollapse)
             || self.viewport.is_folded(&block_id) == folded
         {
             return false;
@@ -198,6 +230,11 @@ impl ScrollbackState {
         true
     }
 
+    pub fn toggle_fold(&mut self, block_id: zen_agent_presentation::BlockId) -> bool {
+        let folded = !self.viewport.is_folded(&block_id);
+        self.set_folded(block_id, folded)
+    }
+
     fn invalidate_change(&mut self, change: &StoreChange) {
         self.heights.invalidate_segments(&change.removed_segments);
         self.heights.invalidate_segments(&change.changed_segments);
@@ -216,15 +253,16 @@ impl ScrollbackState {
                     .store
                     .block(segment.block_index)
                     .expect("store maintains segment block indexes");
-                let text = &block.safe_text()[segment.source_range.clone()];
-                let label = if segment.source_range.start == 0 {
-                    label_for_width(block, self.layout.width)
-                } else {
-                    ""
+                let context = BlockRenderContext {
+                    width: self.layout.width,
+                    theme: Theme::default_dark(),
+                    color_depth: ColorDepth::from_cache_code(self.layout.color_depth)
+                        .expect("layout color depth is reducer validated"),
+                    folded: self.viewport.is_folded(block.block_id()),
                 };
                 self.heights.insert(
                     key.clone(),
-                    layout_basic_text(text, segment.source_range.start, self.layout.width, label),
+                    layout_segment(block, segment, &context).metrics,
                 );
             }
             heights.push(self.heights.get(&key).expect("layout inserted").height);
