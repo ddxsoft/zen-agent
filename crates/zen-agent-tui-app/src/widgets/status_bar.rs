@@ -27,6 +27,12 @@ pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
         scroll,
         format!("submission: {submission}"),
     ];
+    if viewport.unseen_blocks() > 0 {
+        labels.push(format!(
+            "{} new blocks · End to follow",
+            viewport.unseen_blocks()
+        ));
+    }
     if let Some(notice) = state.notifications.back() {
         labels.push(format!("notice: {}", notice_label(notice.code)));
     }

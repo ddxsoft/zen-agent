@@ -4,7 +4,7 @@
 ╭Sessions────────────────────────╮╭Conversation─────────────────────────────────────────────────────╮╭Context──────────────────────────────╮
 │ * Alpha                        ││you Show the safe preview                                        ││task: task-preview [running]         │
 │>  Beta                         ││assistant Streaming answer revision two                          ││tool: safe-tool [running] bounded sum│
-│                                ││notice [SAFE_PREVIEW_READY]                                      ││skill: safe-skill [ready]            │
+│                                ││notice SAFE_PREVIEW_READY                                        ││skill: safe-skill [ready]            │
 │                                ││pending Pending local message                                    ││approval: [pending] review in legacy │
 │                                ││                                                                 ││                                     │
 │                                ││                                                                 ││                                     │

@@ -6,9 +6,9 @@ use zen_agent_presentation::{
     Sensitivity, TaskStatusBlock, ToolCallBlock, UnknownBlock,
 };
 use zen_agent_tui_app::app::{
-    AppNotice, AppNoticeCode, AppState, ConnectionState, ConversationBlock, FocusTarget, Overlay,
-    OverlayKind, PendingUserProjection, RecoveryState, SessionSummary, SkillSummary,
-    SubmissionState, WatchMode,
+    reduce, Action, AppNotice, AppNoticeCode, AppState, ConnectionState, ConversationBlock,
+    FocusTarget, Overlay, OverlayKind, PendingUserProjection, RecoveryState, SessionSummary,
+    SkillSummary, SubmissionState, TerminalAction, WatchMode,
 };
 use zen_agent_tui_app::effect::{EffectId, EffectScope};
 use zen_agent_tui_app::input::ActionRegistry;
@@ -66,6 +66,15 @@ fn draw_state(
 ) -> (Terminal<TestBackend>, ChatLayout) {
     let overlay = state.overlay.map(|overlay| overlay.kind);
     let layout = ChatLayout::compute(Rect::new(0, 0, width, height), &LayoutContext { overlay });
+    let mut prepared = state.clone();
+    let (inner_width, inner_height) = layout
+        .conversation
+        .map(|area| (area.width.saturating_sub(2), area.height.saturating_sub(2)))
+        .unwrap_or((0, 0));
+    prepared
+        .conversation
+        .scrollback
+        .resize(inner_width, inner_height);
     let registry = ActionRegistry;
     let context = RenderContext {
         capabilities: capabilities(border_set),
@@ -81,7 +90,7 @@ fn draw_state(
             .expect("initial cursor should set");
     }
     terminal
-        .draw(|frame| render_shell_regions(frame, state, &layout, &context))
+        .draw(|frame| render_shell_regions(frame, &prepared, &layout, &context))
         .expect("chat preview should render");
     (terminal, layout)
 }
@@ -147,6 +156,54 @@ fn conversation_window_selects_only_visible_blocks_and_scrolls_toward_older() {
 }
 
 #[test]
+fn virtual_window_paints_only_visible_tail_and_reports_unseen_blocks() {
+    let mut state = AppState::default();
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 100,
+            height: 30,
+        }),
+    );
+    state.conversation.scrollback.replace_all(
+        (0..10_000)
+            .map(|index| {
+                message(
+                    &format!("virtual-{index}"),
+                    1,
+                    &format!("message-{index}"),
+                    true,
+                )
+            })
+            .collect(),
+    );
+
+    let visible = state
+        .conversation
+        .scrollback
+        .viewport
+        .visible_range(&state.conversation.scrollback.index);
+    assert!(visible.paint_segments.len() <= 30 + 64);
+    assert!(visible.paint_segments.len() < 10_000);
+    let (latest, _) = draw_state(&state, 100, 30, BorderSet::Ascii, None);
+    let rendered = rendered_text(&latest);
+    assert!(rendered.contains("message-9999"));
+    assert!(!rendered.contains("message-0"));
+
+    state.conversation.scrollback.scroll_by_rows(3);
+    for index in 10_000..10_003 {
+        state.conversation.scrollback.upsert(message(
+            &format!("virtual-{index}"),
+            1,
+            &format!("message-{index}"),
+            true,
+        ));
+    }
+    let (upscrolled, _) = draw_state(&state, 100, 30, BorderSet::Ascii, None);
+    assert!(rendered_text(&upscrolled).contains("3 new blocks"));
+}
+
+#[test]
 fn conversation_formats_safe_variants_pending_and_reconciliation_without_duplication() {
     let mut state = AppState::default();
     state.conversation.scrollback.replace_all(vec![
@@ -177,9 +234,9 @@ fn conversation_formats_safe_variants_pending_and_reconciliation_without_duplica
     for expected in [
         "you reconciled text",
         "reason safe�reason",
-        "notice [older preview blocks omitted]",
-        "notice [SAFE_NOTICE]",
-        "error [SAFE_ERROR]",
+        "notice older_preview_blocks_omitted",
+        "notice SAFE_NOTICE",
+        "error SAFE_ERROR",
         "omitted [safe unknown omitted]",
         "pending pending text",
     ] {

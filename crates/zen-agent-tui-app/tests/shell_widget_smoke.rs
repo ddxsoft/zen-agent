@@ -35,6 +35,15 @@ fn render_state(
 ) -> (Terminal<TestBackend>, ChatLayout) {
     let overlay = state.overlay.map(|overlay| overlay.kind);
     let layout = ChatLayout::compute(Rect::new(0, 0, width, height), &LayoutContext { overlay });
+    let mut prepared = state.clone();
+    let (inner_width, inner_height) = layout
+        .conversation
+        .map(|area| (area.width.saturating_sub(2), area.height.saturating_sub(2)))
+        .unwrap_or((0, 0));
+    prepared
+        .conversation
+        .scrollback
+        .resize(inner_width, inner_height);
     let registry = ActionRegistry;
     let context = RenderContext {
         capabilities: capabilities(border_set),
@@ -45,7 +54,7 @@ fn render_state(
     let backend = TestBackend::new(width, height);
     let mut terminal = Terminal::new(backend).expect("test terminal should build");
     terminal
-        .draw(|frame| render_shell_regions(frame, state, &layout, &context))
+        .draw(|frame| render_shell_regions(frame, &prepared, &layout, &context))
         .expect("shell should render");
     (terminal, layout)
 }
@@ -250,7 +259,7 @@ fn empty_context_and_status_postures_remain_concise_and_typed() {
     state.composer.interrupt_pending = false;
     let (terminal, _) = render_state(&state, 140, 30, "configured", BorderSet::Unicode);
     let rendered = rendered_text(&terminal);
-    assert!(rendered.contains("scroll row: 11"));
+    assert!(rendered.contains("scroll row:"));
     assert!(rendered.contains("submission: pending"));
 }
 

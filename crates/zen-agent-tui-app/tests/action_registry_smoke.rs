@@ -116,6 +116,10 @@ fn required_chords_resolve_to_the_frozen_commands() {
             key(KeyCode::PageDown, KeyModifiers::NONE),
             CommandId::PageDown,
         ),
+        (
+            key(KeyCode::End, KeyModifiers::NONE),
+            CommandId::FollowLatest,
+        ),
     ];
 
     for (event, command) in cases {
@@ -190,6 +194,10 @@ fn key_mapping_emits_only_semantic_actions_or_terminal_lifecycle() {
         (
             key(KeyCode::PageDown, KeyModifiers::NONE),
             RuntimeInput::Action(Action::Chat(ChatAction::ScrollBy(-8))),
+        ),
+        (
+            key(KeyCode::End, KeyModifiers::NONE),
+            RuntimeInput::Action(Action::Chat(ChatAction::FollowLatest)),
         ),
         (
             key(KeyCode::Char('你'), KeyModifiers::NONE),

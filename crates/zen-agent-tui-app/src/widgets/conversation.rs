@@ -1,28 +1,16 @@
 use std::collections::VecDeque;
-use std::ops::Range;
 
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
+use unicode_width::UnicodeWidthChar;
 
 use crate::app::{AppState, ConversationBlock};
+use crate::scrollback::{label_for_width, HeightCacheKey, RenderSegment, SegmentLayout};
 use crate::terminal::TerminalCapabilities;
 
 use super::panel;
-
-const OMITTED_BLOCKS_NOTICE_CODE: &str = "older_preview_blocks_omitted";
-
-pub(crate) fn visible_block_range(
-    block_count: usize,
-    viewport_rows: usize,
-    scroll_offset: usize,
-) -> Range<usize> {
-    let window = block_count.min(viewport_rows);
-    let offset = scroll_offset.min(block_count.saturating_sub(window));
-    let end = block_count.saturating_sub(offset);
-    end.saturating_sub(window)..end
-}
 
 pub(crate) fn render(
     frame: &mut Frame<'_>,
@@ -32,58 +20,55 @@ pub(crate) fn render(
 ) {
     let block = panel("Conversation", capabilities);
     let inner = block.inner(area);
-    let viewport_rows = usize::from(inner.height);
+    let capacity = usize::from(inner.height);
     let width = usize::from(inner.width);
-    let blocks = state.conversation.scrollback.store.blocks();
-    let range = visible_block_range(
-        blocks.len(),
-        viewport_rows,
-        state.conversation.scrollback.viewport.top_row() as usize,
-    );
-    let mut lines = VecDeque::with_capacity(viewport_rows);
+    let mut lines = VecDeque::with_capacity(capacity);
+    let scrollback = &state.conversation.scrollback;
+    let visible = scrollback.viewport.visible_range(&scrollback.index);
+    let segments = &scrollback.store.segments()[visible.paint_segments.clone()];
 
-    for conversation_block in &blocks[range] {
-        match conversation_block {
-            ConversationBlock::User(message) => {
-                push_text(&mut lines, "you", &message.text, width, viewport_rows);
+    'segments: for (visible_segment_index, segment) in segments.iter().enumerate() {
+        let conversation_block = scrollback
+            .store
+            .block(segment.block_index)
+            .expect("segment block index is validated");
+        let key = HeightCacheKey {
+            segment_id: segment.id.clone(),
+            revision: segment.revision,
+            layout: scrollback.layout,
+        };
+        let metrics = scrollback
+            .heights
+            .get(&key)
+            .expect("visible layout is prepared");
+        for (row_index, row) in segment_rows(conversation_block, segment, metrics).enumerate() {
+            if visible_segment_index == 0 && row_index < visible.first_row_offset as usize {
+                continue;
             }
-            ConversationBlock::Assistant(message) => {
-                push_text(&mut lines, "assistant", &message.text, width, viewport_rows);
+            if lines.len() == capacity {
+                break 'segments;
             }
-            ConversationBlock::Reasoning(reasoning) => {
-                push_text(&mut lines, "reason", &reasoning.text, width, viewport_rows);
-            }
-            ConversationBlock::Notice(notice) => {
-                let label = if notice.code == OMITTED_BLOCKS_NOTICE_CODE {
-                    "older preview blocks omitted"
-                } else {
-                    notice.code.as_str()
-                };
+            let prefix = if row_index == 0 && segment.source_range.start == 0 {
+                label_for_width(conversation_block, inner.width)
+            } else {
+                ""
+            };
+            push_line(&mut lines, bounded_prefixed(prefix, row, width), capacity);
+        }
+    }
+
+    if scrollback.viewport.follow() {
+        if let Some(pending) = &state.conversation.pending_user {
+            for logical_line in pending.text.split('\n') {
                 push_line(
                     &mut lines,
-                    bounded_code("notice", label, width),
-                    viewport_rows,
+                    bounded_prefixed("pending", logical_line, width),
+                    capacity,
                 );
             }
-            ConversationBlock::Error(error) => push_line(
-                &mut lines,
-                bounded_code("error", &error.code, width),
-                viewport_rows,
-            ),
-            ConversationBlock::Unknown(unknown) => push_line(
-                &mut lines,
-                bounded_prefixed("omitted", &unknown.omission_marker, width),
-                viewport_rows,
-            ),
         }
     }
-
-    if state.conversation.scrollback.viewport.follow() {
-        if let Some(pending) = &state.conversation.pending_user {
-            push_text(&mut lines, "pending", &pending.text, width, viewport_rows);
-        }
-    }
-    if lines.is_empty() && viewport_rows > 0 {
+    if lines.is_empty() && capacity > 0 {
         lines.push_back("No conversation yet".to_owned());
     }
 
@@ -93,20 +78,26 @@ pub(crate) fn render(
     );
 }
 
-fn push_text(
-    lines: &mut VecDeque<String>,
-    prefix: &str,
-    text: &str,
-    width: usize,
-    capacity: usize,
-) {
-    for logical_line in text.split('\n') {
-        push_line(
-            lines,
-            bounded_prefixed(prefix, logical_line, width),
-            capacity,
-        );
-    }
+fn segment_rows<'a>(
+    block: &'a ConversationBlock,
+    segment: &'a RenderSegment,
+    layout: &'a SegmentLayout,
+) -> impl Iterator<Item = &'a str> + 'a {
+    let text = block.safe_text();
+    layout
+        .row_source_offsets
+        .iter()
+        .copied()
+        .enumerate()
+        .map(move |(row, start)| {
+            let end = layout
+                .row_source_offsets
+                .get(row + 1)
+                .copied()
+                .unwrap_or(segment.source_range.end);
+            let row = &text[start.min(text.len())..end.min(text.len())];
+            row.strip_suffix('\n').unwrap_or(row)
+        })
 }
 
 fn push_line(lines: &mut VecDeque<String>, line: String, capacity: usize) {
@@ -120,39 +111,32 @@ fn push_line(lines: &mut VecDeque<String>, line: String, capacity: usize) {
 }
 
 fn bounded_prefixed(prefix: &str, value: &str, width: usize) -> String {
-    bounded_chars(prefix, value.chars().map(safe_character), width)
-}
-
-fn bounded_code(prefix: &str, code: &str, width: usize) -> String {
-    bounded_chars(
-        prefix,
-        std::iter::once('[')
-            .chain(code.chars().map(safe_character))
-            .chain(std::iter::once(']')),
-        width,
-    )
+    let separator = (!prefix.is_empty()).then_some(' ');
+    let mut line = String::with_capacity(width);
+    let mut columns = 0_usize;
+    for character in prefix
+        .chars()
+        .chain(separator)
+        .chain(value.chars().map(safe_character))
+    {
+        let character_width = character.width().unwrap_or(1);
+        if character_width > width.saturating_sub(columns) {
+            if columns < width {
+                line.push('�');
+                columns += 1;
+            }
+            continue;
+        }
+        line.push(character);
+        columns += character_width;
+    }
+    line
 }
 
 fn safe_character(character: char) -> char {
-    if character.is_control() && character != '\t' {
+    if character.is_control() {
         '�'
     } else {
         character
     }
-}
-
-fn bounded_chars(prefix: &str, value: impl Iterator<Item = char>, width: usize) -> String {
-    let mut line = String::with_capacity(width);
-    for (character_count, character) in prefix
-        .chars()
-        .chain(std::iter::once(' '))
-        .chain(value)
-        .enumerate()
-    {
-        if character_count == width {
-            break;
-        }
-        line.push(character);
-    }
-    line
 }

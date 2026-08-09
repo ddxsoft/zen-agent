@@ -21,6 +21,7 @@ pub enum CommandId {
     MoveNext,
     PageUp,
     PageDown,
+    FollowLatest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -252,6 +253,14 @@ static DESCRIPTORS: &[ActionDescriptor] = &[
         "PageDown",
         "Scroll toward latest blocks",
         &[chord(KeyCode::PageDown, NONE)],
+        true,
+        false,
+    ),
+    descriptor(
+        CommandId::FollowLatest,
+        "End",
+        "Follow latest",
+        &[chord(KeyCode::End, NONE)],
         true,
         false,
     ),

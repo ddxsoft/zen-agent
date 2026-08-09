@@ -60,6 +60,7 @@ fn map_command(command: CommandId) -> RuntimeInput {
         CommandId::MoveNext => Action::Navigation(NavigationAction::MoveNext),
         CommandId::PageUp => Action::Chat(ChatAction::ScrollBy(8)),
         CommandId::PageDown => Action::Chat(ChatAction::ScrollBy(-8)),
+        CommandId::FollowLatest => Action::Chat(ChatAction::FollowLatest),
     };
     RuntimeInput::Action(action)
 }

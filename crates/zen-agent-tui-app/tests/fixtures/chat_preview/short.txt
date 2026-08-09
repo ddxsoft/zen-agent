@@ -1,7 +1,7 @@
 +Conversation----------------------------------------------+
 |you Show the safe preview                                 |
 |assistant Streaming answer revision two                   |
-|notice [SAFE_PREVIEW_READY]                               |
+|notice SAFE_PREVIEW_READY                                 |
 |                                                          |
 +----------------------------------------------------------+
 +Composer - interrupting-----------------------------------+
