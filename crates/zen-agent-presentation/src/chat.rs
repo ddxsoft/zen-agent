@@ -39,6 +39,11 @@ pub enum ChatEventPayload {
         state: String,
         summary: String,
     },
+    ApprovalSnapshot(zen_agent_client::ApprovalRequestSnapshot),
+    ApprovalResolved {
+        request_id: String,
+        state: String,
+    },
     ToolCall {
         tool_call_id: String,
         tool_name: String,
@@ -76,6 +81,8 @@ impl ChatEventPayload {
                 "ApprovalRequired"
             }
             Self::Approval { .. } => "ApprovalResolved",
+            Self::ApprovalSnapshot(_) => "ApprovalRequired",
+            Self::ApprovalResolved { .. } => "ApprovalResolved",
             Self::ToolCall { state, .. } if state.eq_ignore_ascii_case("REQUESTED") => {
                 "ToolCallRequested"
             }
@@ -240,6 +247,10 @@ pub fn project_chat_event(
             state,
             summary,
         } => project_approval_event(event, request_id, state, summary, session),
+        ChatEventPayload::ApprovalSnapshot(snapshot) => crate::project_approval(snapshot, session),
+        ChatEventPayload::ApprovalResolved { request_id, state } => {
+            project_approval_event(event, request_id, state, "approval resolved", session)
+        }
         ChatEventPayload::ToolCall {
             tool_call_id,
             tool_name,

@@ -1,3 +1,4 @@
+mod approval;
 mod composer;
 mod context;
 mod conversation;
@@ -58,7 +59,12 @@ pub fn render_shell_regions(
         status_bar::render(frame, area, state, context);
     }
     if let (Some(area), Some(overlay)) = (layout.overlay, state.overlay) {
-        render_registry_overlay(frame, area, overlay.kind, context);
+        match overlay.kind {
+            OverlayKind::Approval | OverlayKind::Confirmation => {
+                approval::render(frame, area, state, context)
+            }
+            _ => render_registry_overlay(frame, area, overlay.kind, context),
+        }
     }
 }
 
@@ -110,7 +116,10 @@ fn render_registry_overlay(
     let (title, rows) = match kind {
         OverlayKind::Command => ("Commands", context.registry.command_rows()),
         OverlayKind::Help => ("Help", context.registry.help_rows()),
-        OverlayKind::Sessions | OverlayKind::Context => return,
+        OverlayKind::Sessions
+        | OverlayKind::Context
+        | OverlayKind::Approval
+        | OverlayKind::Confirmation => return,
     };
     let width = inner_width(area);
     let lines = rows

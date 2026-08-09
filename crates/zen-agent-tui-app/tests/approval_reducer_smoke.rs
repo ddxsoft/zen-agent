@@ -1,0 +1,338 @@
+use ratatui::backend::TestBackend;
+use ratatui::layout::Rect;
+use ratatui::Terminal;
+use zen_agent_client::snapshots::RuntimeEventSnapshot;
+use zen_agent_presentation::{
+    ApprovalBlock, BlockId, BlockMeta, CollapsePosture, PresentationField, Sensitivity,
+};
+use zen_agent_tui_app::app::{
+    reduce, Action, AppState, ApprovalAction, ApprovalDecision, ApprovalEventKind,
+    ApprovalEventUpdate, ApprovalPosture, ComposerAction, ConfirmationAction, NavigationAction,
+    OverlayKind, ProjectedServiceBatch, ServiceAction, SessionAction, WatchMode,
+};
+use zen_agent_tui_app::effect::{EffectCompletion, EffectKind, EffectResult, LoadedApproval};
+use zen_agent_tui_app::input::ActionRegistry;
+use zen_agent_tui_app::layout::{ChatLayout, LayoutContext};
+use zen_agent_tui_app::runtime::{
+    classify_safe_runtime_event, ScopedServiceBatch, SequenceOutcome, SequenceProcessor,
+};
+use zen_agent_tui_app::terminal::{BorderSet, TerminalCapabilities};
+use zen_agent_tui_app::theme::{ColorDepth, Theme};
+use zen_agent_tui_app::widgets::{render_shell_regions, RenderContext};
+
+const REQUEST_ID: &str = "approval-request-raw-42";
+const SECRET: &str = "api_key=secret-must-not-render";
+
+fn meta(id: &str) -> BlockMeta {
+    BlockMeta {
+        id: BlockId(id.to_owned()),
+        revision: 1,
+        stream_key: None,
+        sequence_no: Some(1),
+        occurred_at: None,
+        sensitivity: Sensitivity::OperatorSafe,
+        collapse: CollapsePosture::Expanded,
+    }
+}
+
+fn safe_approval() -> ApprovalBlock {
+    ApprovalBlock {
+        meta: meta("approval"),
+        request_digest: "safe-digest".to_owned(),
+        state: "PENDING".to_owned(),
+        summary: "action=shell | target=cargo test".to_owned(),
+        reason_code: Some("workspace command".to_owned()),
+        fields: vec![PresentationField {
+            key: "target",
+            value: "cargo test".to_owned(),
+        }],
+    }
+}
+
+fn selected_state() -> AppState {
+    let mut state = AppState::default();
+    state.session.selected_session_id = Some("session-1".to_owned());
+    state
+}
+
+fn required_runtime_event() -> RuntimeEventSnapshot {
+    RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 1,
+        event_type: "ApprovalRequired".to_owned(),
+        payload_json: format!(
+            r#"{{"approval_request_id":"{REQUEST_ID}","task_id":"task-1","session_id":"session-1","approval_state":"PENDING","requested_action":"native.shell.run","reason":"review","command":"cargo test","path":null,"workspace_root":"E:/taiyi-soft/zen-agent","authorization_root":"E:/taiyi-soft/zen-agent","working_directory":"E:/taiyi-soft/zen-agent","sandbox_profile_name":"WORKSPACE_SHELL","estimated_tool_units":1,"risk_reason":"workspace command","pattern_key":"","operator_explanation":"{SECRET}"}}"#
+        ),
+        recorded_at: "2026-08-09T00:00:00Z".to_owned(),
+        requested_after_sequence_no: 0,
+        latest_sequence_no: 1,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    }
+}
+
+fn apply_required(state: &mut AppState) {
+    let scope = state.effect_scope();
+    let mut processor = SequenceProcessor::new(scope.clone(), 0);
+    let event = classify_safe_runtime_event(&required_runtime_event());
+    let SequenceOutcome::Applied(batch) = processor.push(ScopedServiceBatch {
+        effect_id: zen_agent_tui_app::effect::EffectId(1),
+        scope,
+        session_id: "session-1".to_owned(),
+        effective_mode: WatchMode::Stream,
+        notice_code: None,
+        events: vec![event],
+    }) else {
+        panic!("required approval should project");
+    };
+    reduce(state, Action::Service(ServiceAction::EventsApplied(batch)));
+}
+
+fn rendered_text(state: &AppState) -> String {
+    let layout = ChatLayout::compute(
+        Rect::new(0, 0, 100, 28),
+        &LayoutContext {
+            overlay: state.overlay.map(|overlay| overlay.kind),
+        },
+    );
+    let registry = ActionRegistry;
+    let context = RenderContext {
+        capabilities: TerminalCapabilities {
+            stdout_is_terminal: true,
+            unicode: false,
+            border_set: BorderSet::Ascii,
+            color_depth: ColorDepth::NoColor,
+        },
+        theme: Theme::default_dark(),
+        registry: &registry,
+        workspace_label: "workspace",
+        endpoint_label: "endpoint",
+    };
+    let mut terminal = Terminal::new(TestBackend::new(100, 28)).expect("terminal");
+    terminal
+        .draw(|frame| render_shell_regions(frame, state, &layout, &context))
+        .expect("draw");
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect()
+}
+
+#[test]
+fn approval_required_opens_typed_overlay_with_safe_fields_only() {
+    let mut state = selected_state();
+    apply_required(&mut state);
+
+    assert_eq!(
+        state.overlay.map(|overlay| overlay.kind),
+        Some(OverlayKind::Approval)
+    );
+    assert!(matches!(
+        state.approval.as_ref().map(|ui| ui.posture),
+        Some(ApprovalPosture::AwaitingDecision)
+    ));
+    let frame = rendered_text(&state);
+    assert!(frame.contains("Approval required"));
+    assert!(frame.contains("cargo test"));
+    assert!(frame.contains("workspace command"));
+    assert!(!frame.contains(REQUEST_ID));
+    assert!(!frame.contains(SECRET));
+}
+
+#[test]
+fn loaded_pending_approval_restores_typed_overlay() {
+    let mut state = AppState::default();
+    let selected = reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    let load = selected
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::LoadSession { .. }))
+        .expect("load effect");
+
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: load.id,
+            scope: load.scope,
+            result: EffectResult::SessionLoaded {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 0,
+                pending_approval: Some(LoadedApproval {
+                    approval_request_id: REQUEST_ID.to_owned(),
+                    block: safe_approval(),
+                }),
+            },
+        }),
+    );
+
+    assert_eq!(
+        state.overlay.map(|overlay| overlay.kind),
+        Some(OverlayKind::Approval)
+    );
+    assert_eq!(
+        state.approval.as_ref().map(|ui| &ui.block),
+        Some(&safe_approval())
+    );
+}
+
+#[test]
+fn approval_overlay_captures_navigation_and_composer_input() {
+    let mut state = selected_state();
+    apply_required(&mut state);
+    let composer_before = state.composer.clone();
+    let viewport_before = state.conversation.scrollback.viewport.clone();
+
+    for action in [
+        Action::Composer(ComposerAction::Paste("blocked".to_owned())),
+        Action::Chat(zen_agent_tui_app::app::ChatAction::ScrollBy(8)),
+        Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Context)),
+    ] {
+        let reduction = reduce(&mut state, action);
+        assert!(!reduction.state_changed);
+        assert!(reduction.effects.is_empty());
+        assert_eq!(state.composer, composer_before);
+        assert_eq!(state.conversation.scrollback.viewport, viewport_before);
+        assert_eq!(
+            state.overlay.map(|overlay| overlay.kind),
+            Some(OverlayKind::Approval)
+        );
+    }
+}
+
+#[test]
+fn pending_submit_rejects_duplicate_decision() {
+    let mut state = selected_state();
+    apply_required(&mut state);
+
+    let first = reduce(&mut state, Action::Approval(ApprovalAction::Submit));
+    let second = reduce(&mut state, Action::Approval(ApprovalAction::Submit));
+
+    assert_eq!(first.effects.len(), 1);
+    assert!(matches!(
+        &first.effects[0].kind,
+        EffectKind::RespondApproval { approval_request_id, decision, .. }
+            if approval_request_id == REQUEST_ID && *decision == ApprovalDecision::Approve
+    ));
+    assert!(second.effects.is_empty());
+}
+
+#[test]
+fn cancel_closes_overlay_without_sending_decision() {
+    let mut state = selected_state();
+    apply_required(&mut state);
+
+    let cancelled = reduce(&mut state, Action::Approval(ApprovalAction::Cancel));
+    assert!(cancelled.effects.is_empty());
+    assert!(state.approval.is_none());
+    assert!(state.overlay.is_none());
+
+    reduce(&mut state, Action::Approval(ApprovalAction::Open));
+    assert!(
+        state.approval.is_some(),
+        "retained correlation can reopen overlay"
+    );
+}
+
+#[test]
+fn session_switch_requires_explicit_abandon_confirmation() {
+    let mut state = selected_state();
+    apply_required(&mut state);
+    let generation = state.session.generation;
+
+    let requested = reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-2".to_owned())),
+    );
+    assert!(requested.effects.is_empty());
+    assert_eq!(
+        state.session.selected_session_id.as_deref(),
+        Some("session-1")
+    );
+    assert_eq!(state.session.generation, generation);
+    assert_eq!(
+        state.overlay.map(|overlay| overlay.kind),
+        Some(OverlayKind::Confirmation)
+    );
+
+    let confirmed = reduce(
+        &mut state,
+        Action::Confirmation(ConfirmationAction::Confirm),
+    );
+    assert_eq!(
+        state.session.selected_session_id.as_deref(),
+        Some("session-2")
+    );
+    assert_eq!(state.session.generation, generation + 1);
+    assert_eq!(confirmed.effects.len(), 2);
+}
+
+#[test]
+fn confirmation_cancel_restores_approval_layer() {
+    let mut state = selected_state();
+    apply_required(&mut state);
+    reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-2".to_owned())),
+    );
+
+    let cancelled = reduce(&mut state, Action::Confirmation(ConfirmationAction::Cancel));
+
+    assert!(cancelled.effects.is_empty());
+    assert_eq!(
+        state.session.selected_session_id.as_deref(),
+        Some("session-1")
+    );
+    assert_eq!(
+        state.overlay.map(|overlay| overlay.kind),
+        Some(OverlayKind::Approval)
+    );
+    assert!(state.approval.is_some());
+}
+
+fn resolved_batch(state: &AppState, request_id: &str, sequence: u64) -> ProjectedServiceBatch {
+    ProjectedServiceBatch {
+        scope: state.effect_scope(),
+        session_id: "session-1".to_owned(),
+        through_sequence: sequence,
+        conversation: Vec::new(),
+        stream_postures: Vec::new(),
+        task: None,
+        tool: None,
+        approval: None,
+        error: None,
+        approval_event: Some(ApprovalEventUpdate {
+            request_id: request_id.to_owned(),
+            kind: ApprovalEventKind::Resolved,
+        }),
+    }
+}
+
+#[test]
+fn resolved_event_clears_matching_pending_approval_only() {
+    let mut state = selected_state();
+    apply_required(&mut state);
+    let approval_before = state.approval.clone();
+
+    let wrong = resolved_batch(&state, "other-request", 2);
+    reduce(
+        &mut state,
+        Action::Service(ServiceAction::EventsApplied(wrong)),
+    );
+    assert_eq!(state.approval, approval_before);
+
+    let matching = resolved_batch(&state, REQUEST_ID, 3);
+    reduce(
+        &mut state,
+        Action::Service(ServiceAction::EventsApplied(matching)),
+    );
+    assert!(state.approval.is_none());
+    assert!(state.overlay.is_none());
+    assert!(state.validate().is_ok());
+}

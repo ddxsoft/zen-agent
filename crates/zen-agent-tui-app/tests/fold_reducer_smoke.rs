@@ -101,10 +101,8 @@ fn expanded_override_survives_revision_and_snapshot_reconcile() {
 
 #[test]
 fn conversation_activate_toggles_the_anchor_block() {
-    let mut state = AppState {
-        focus: FocusTarget::Conversation,
-        ..AppState::default()
-    };
+    let mut state = AppState::default();
+    state.focus = FocusTarget::Conversation;
     state.conversation.scrollback.resize(40, 10);
     state
         .conversation

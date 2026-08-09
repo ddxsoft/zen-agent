@@ -1,11 +1,15 @@
 use zen_agent_client::snapshots::{RuntimeEventSnapshot, SessionTranscriptSnapshot};
+use zen_agent_client::RuntimeApprovalEventSnapshot;
 use zen_agent_presentation::{
     classify_runtime_event_for_safe_line, project_chat_event, project_chat_transcript,
     ApprovalBlock, ChatEventInput, ChatEventPayload, ErrorBlock, PresentationBlock,
     ProjectionSession, TaskStatusBlock, ToolCallBlock,
 };
 
-use crate::app::{ConversationBlock, ProjectedServiceBatch, StreamPostureUpdate};
+use crate::app::{
+    ApprovalEventKind, ApprovalEventUpdate, ConversationBlock, ProjectedServiceBatch,
+    StreamPostureUpdate,
+};
 use crate::effect::EffectScope;
 use crate::render::StreamPosture;
 
@@ -97,6 +101,21 @@ impl SequenceProcessor {
                 _ => None,
             };
             let is_delta = matches!(&event.payload, ChatEventPayload::AssistantDelta { .. });
+            match &event.payload {
+                ChatEventPayload::ApprovalSnapshot(snapshot) => {
+                    frame.approval_event = Some(ApprovalEventUpdate {
+                        request_id: snapshot.approval_request_id.clone(),
+                        kind: ApprovalEventKind::Required,
+                    });
+                }
+                ChatEventPayload::ApprovalResolved { request_id, .. } => {
+                    frame.approval_event = Some(ApprovalEventUpdate {
+                        request_id: request_id.clone(),
+                        kind: ApprovalEventKind::Resolved,
+                    });
+                }
+                _ => {}
+            }
             let document = project_chat_event(&event, &mut self.projection);
             if is_delta {
                 if let Some(block_id) = document.blocks.iter().find_map(|block| match block {
@@ -168,6 +187,29 @@ pub fn classify_safe_runtime_event(event: &RuntimeEventSnapshot) -> ChatEventInp
     }
 
     let payload = match event.event_type.as_str() {
+        "ApprovalRequired" | "ApprovalResolved" => match event.parse_approval_event() {
+            Ok(RuntimeApprovalEventSnapshot::Required(snapshot)) => {
+                ChatEventPayload::ApprovalSnapshot(snapshot)
+            }
+            Ok(RuntimeApprovalEventSnapshot::Resolved {
+                approval_request_id,
+                approval_state,
+            }) => ChatEventPayload::ApprovalResolved {
+                request_id: approval_request_id,
+                state: approval_state,
+            },
+            Err(zen_agent_client::RuntimeEventPayloadError::Malformed) => {
+                ChatEventPayload::Malformed {
+                    event_type: event.event_type.clone(),
+                }
+            }
+            Err(zen_agent_client::RuntimeEventPayloadError::MissingField(field)) => {
+                ChatEventPayload::MissingField {
+                    event_type: event.event_type.clone(),
+                    field,
+                }
+            }
+        },
         "AssistantTurnCompleted" => ChatEventPayload::TurnCompleted,
         "AssistantTurnInterrupted" => ChatEventPayload::TurnInterrupted,
         "AssistantTurnFailed" => ChatEventPayload::TurnFailed {
@@ -198,6 +240,7 @@ struct ProjectionFrame {
     tool: Option<ToolCallBlock>,
     approval: Option<ApprovalBlock>,
     error: Option<ErrorBlock>,
+    approval_event: Option<ApprovalEventUpdate>,
 }
 
 impl ProjectionFrame {
@@ -276,6 +319,7 @@ impl ProjectionFrame {
             tool: self.tool,
             approval: self.approval,
             error: self.error,
+            approval_event: self.approval_event,
         }
     }
 }

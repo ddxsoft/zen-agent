@@ -67,6 +67,7 @@ fn loaded_snapshot_retains_all_ten_thousand_safe_blocks() {
                 session_id: "session-1".to_owned(),
                 blocks: long_snapshot(),
                 applied_sequence: 10_000,
+                pending_approval: None,
             },
         }),
     );
@@ -94,6 +95,7 @@ fn resync_and_incremental_merge_keep_the_complete_store() {
                 session_id: "session-1".to_owned(),
                 blocks: long_snapshot(),
                 applied_sequence: 10_000,
+                pending_approval: None,
             },
         }),
     );
@@ -141,6 +143,7 @@ fn resync_and_incremental_merge_keep_the_complete_store() {
             tool: None,
             approval: None,
             error: None,
+            approval_event: None,
         })),
     );
     assert_eq!(state.conversation.scrollback.store.blocks().len(), 10_001);
@@ -170,6 +173,7 @@ fn resync_and_incremental_merge_keep_the_complete_store() {
             tool: None,
             approval: None,
             error: None,
+            approval_event: None,
         })),
     );
     assert_eq!(state.conversation.scrollback.store.blocks().len(), 10_001);

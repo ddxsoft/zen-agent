@@ -65,10 +65,8 @@ fn config(session_id: Option<&str>, event_mode: PreviewEventMode) -> PreviewConf
 
 #[test]
 fn runtime_preview_uses_safe_typed_state_projection_and_ascii_fallback() {
-    let mut state = AppState {
-        connection: ConnectionState::Degraded,
-        ..AppState::default()
-    };
+    let mut state = AppState::default();
+    state.connection = ConnectionState::Degraded;
     state.session.selected_session_id = Some("session-1".to_owned());
     state.session.watch_mode = WatchMode::Poll;
     state.session.recovery = RecoveryState::Resyncing;

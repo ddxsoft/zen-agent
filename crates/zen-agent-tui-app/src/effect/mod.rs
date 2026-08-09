@@ -4,7 +4,7 @@ mod scope;
 pub use executor::*;
 pub use scope::*;
 
-use crate::app::{ConversationBlock, SessionSummary, SubmitDisposition};
+use crate::app::{ApprovalDecision, ConversationBlock, SessionSummary, SubmitDisposition};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Effect {
@@ -49,6 +49,11 @@ pub enum EffectKind {
     CancelScope {
         cancelled_scope: EffectScope,
     },
+    RespondApproval {
+        session_id: String,
+        approval_request_id: String,
+        decision: ApprovalDecision,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +71,7 @@ pub enum EffectResult {
         session_id: String,
         blocks: Vec<ConversationBlock>,
         applied_sequence: u64,
+        pending_approval: Option<LoadedApproval>,
     },
     SessionResynced {
         session_id: String,
@@ -91,6 +97,12 @@ pub enum EffectResult {
     Failed(EffectFailureCode),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedApproval {
+    pub approval_request_id: String,
+    pub block: zen_agent_presentation::ApprovalBlock,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectFailureCode {
     ConnectFailed,
@@ -101,5 +113,6 @@ pub enum EffectFailureCode {
     ReconnectFailed,
     WatchFailed,
     ResyncFailed,
+    ApprovalFailed,
     Cancelled,
 }

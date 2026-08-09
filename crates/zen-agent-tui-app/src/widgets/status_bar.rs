@@ -90,6 +90,7 @@ const fn effect_failure_label(code: EffectFailureCode) -> &'static str {
         EffectFailureCode::ReconnectFailed => "effect_reconnect_failed",
         EffectFailureCode::WatchFailed => "effect_watch_failed",
         EffectFailureCode::ResyncFailed => "effect_resync_failed",
+        EffectFailureCode::ApprovalFailed => "effect_approval_failed",
         EffectFailureCode::Cancelled => "effect_cancelled",
     }
 }

@@ -14,6 +14,8 @@ pub enum Action {
     Terminal(TerminalAction),
     Navigation(NavigationAction),
     Composer(ComposerAction),
+    Approval(ApprovalAction),
+    Confirmation(ConfirmationAction),
     Chat(ChatAction),
     Session(SessionAction),
     Service(ServiceAction),
@@ -47,6 +49,35 @@ pub enum LocalSlashCommand {
     Sessions,
     Context,
     Clear,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalDecision {
+    Approve,
+    Deny,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalChoice {
+    Approve,
+    Deny,
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalAction {
+    Open,
+    MovePrevious,
+    MoveNext,
+    Submit,
+    Retry,
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmationAction {
+    Confirm,
+    Cancel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

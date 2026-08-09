@@ -1,8 +1,11 @@
+use zen_agent_presentation::{ApprovalBlock, BlockId, BlockMeta, CollapsePosture, Sensitivity};
 use zen_agent_tui_app::app::{
-    reduce, Action, AppNotice, AppNoticeCode, AppState, ComposerAction, DirtyRegions, FocusTarget,
-    NavigationAction, NotificationQueue, Overlay, OverlayKind, PendingUserProjection,
-    ProjectedServiceBatch, RecoveryState, Route, ServiceAction, SessionAction, SessionSummary,
-    StateInvariantError, SubmissionState, NOTIFICATION_CAPACITY,
+    reduce, Action, AppNotice, AppNoticeCode, AppState, ApprovalChoice, ApprovalEventKind,
+    ApprovalEventUpdate, ApprovalPosture, ApprovalUiState, CompletionState, ComposerAction,
+    DirtyRegions, FocusTarget, LocalSlashCommand, NavigationAction, NotificationQueue, Overlay,
+    OverlayKind, PendingUserProjection, ProjectedServiceBatch, RecoveryState, Route, ServiceAction,
+    SessionAction, SessionSummary, StateInvariantError, SubmissionState, MAX_COMPOSER_BYTES,
+    NOTIFICATION_CAPACITY,
 };
 use zen_agent_tui_app::effect::EffectId;
 
@@ -83,6 +86,109 @@ fn composer_cursor_must_be_on_a_utf8_boundary() {
     assert_eq!(
         state.validate(),
         Err(StateInvariantError::ComposerCursorOutOfBounds)
+    );
+}
+
+fn approval_block() -> ApprovalBlock {
+    ApprovalBlock {
+        meta: BlockMeta {
+            id: BlockId("approval".to_owned()),
+            revision: 1,
+            stream_key: None,
+            sequence_no: Some(1),
+            occurred_at: None,
+            sensitivity: Sensitivity::OperatorSafe,
+            collapse: CollapsePosture::Expanded,
+        },
+        request_digest: "digest".to_owned(),
+        state: "PENDING".to_owned(),
+        summary: "safe".to_owned(),
+        reason_code: None,
+        fields: Vec::new(),
+    }
+}
+
+#[test]
+fn composer_collections_and_buffer_are_bounded() {
+    let mut buffer = AppState::default();
+    buffer.composer.buffer = "x".repeat(MAX_COMPOSER_BYTES + 1);
+    buffer.composer.cursor = buffer.composer.buffer.len();
+    assert_eq!(
+        buffer.validate(),
+        Err(StateInvariantError::ComposerBufferTooLarge)
+    );
+
+    let mut history = AppState::default();
+    history.composer.history.entries = (0..65).map(|index| index.to_string()).collect();
+    assert_eq!(
+        history.validate(),
+        Err(StateInvariantError::ComposerHistoryTooLarge)
+    );
+
+    let mut completion = AppState::default();
+    completion.composer.completion = Some(CompletionState {
+        candidates: vec![LocalSlashCommand::Help; 17],
+        selected: 0,
+    });
+    assert_eq!(
+        completion.validate(),
+        Err(StateInvariantError::ComposerCompletionTooLarge)
+    );
+}
+
+fn state_with_correlated_approval() -> AppState {
+    let mut state = AppState::default();
+    state.session.selected_session_id = Some("session-1".to_owned());
+    let scope = state.effect_scope();
+    reduce(
+        &mut state,
+        Action::Service(ServiceAction::EventsApplied(ProjectedServiceBatch {
+            scope,
+            session_id: "session-1".to_owned(),
+            through_sequence: 1,
+            conversation: Vec::new(),
+            stream_postures: Vec::new(),
+            task: None,
+            tool: None,
+            approval: Some(approval_block()),
+            error: None,
+            approval_event: Some(ApprovalEventUpdate {
+                request_id: "request-1".to_owned(),
+                kind: ApprovalEventKind::Required,
+            }),
+        })),
+    );
+    state
+}
+
+#[test]
+fn approval_ui_requires_same_session_correlation_and_active_submit_effect() {
+    let mut missing = AppState::default();
+    missing.approval = Some(ApprovalUiState {
+        block: approval_block(),
+        selected: ApprovalChoice::Approve,
+        posture: ApprovalPosture::AwaitingDecision,
+    });
+    assert_eq!(
+        missing.validate(),
+        Err(StateInvariantError::ApprovalMissingCorrelation)
+    );
+
+    let mut wrong_session = state_with_correlated_approval();
+    wrong_session.session.selected_session_id = Some("session-2".to_owned());
+    assert_eq!(
+        wrong_session.validate(),
+        Err(StateInvariantError::ApprovalSessionMismatch)
+    );
+
+    let mut inactive = state_with_correlated_approval();
+    inactive.approval.as_mut().expect("approval").posture = ApprovalPosture::Submitting {
+        effect_id: EffectId(999),
+        decision: zen_agent_tui_app::app::ApprovalDecision::Approve,
+    };
+    assert_eq!(
+        inactive.validate(),
+        Err(StateInvariantError::ApprovalSubmittingEffectInactive)
     );
 }
 
@@ -200,6 +306,7 @@ fn applied_batches_never_reduce_the_sequence_cursor() {
             tool: None,
             approval: None,
             error: None,
+            approval_event: None,
         })),
     );
 

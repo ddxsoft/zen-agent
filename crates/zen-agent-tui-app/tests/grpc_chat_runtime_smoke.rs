@@ -434,6 +434,7 @@ async fn pending_real_unary_keeps_resize_redraw_and_quit_responsive() -> Result<
             session_id: "session-1".to_owned(),
             blocks: Vec::new(),
             applied_sequence: 0,
+            pending_approval: None,
         },
     }));
     ingress

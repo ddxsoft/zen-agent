@@ -12,6 +12,8 @@ pub enum OverlayKind {
     Help,
     Sessions,
     Context,
+    Approval,
+    Confirmation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

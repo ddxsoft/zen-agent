@@ -84,7 +84,12 @@ impl ChatLayout {
 
         layout.assign_center_panels(center, context.overlay);
         layout.overlay = match context.overlay {
-            Some(OverlayKind::Command | OverlayKind::Help) => non_empty(centered_overlay(area)),
+            Some(
+                OverlayKind::Command
+                | OverlayKind::Help
+                | OverlayKind::Approval
+                | OverlayKind::Confirmation,
+            ) => non_empty(centered_overlay(area)),
             Some(OverlayKind::Sessions | OverlayKind::Context) | None => None,
         };
         layout
@@ -155,7 +160,13 @@ impl ChatLayout {
                         .areas(center);
                         self.context = non_empty(drawer);
                     }
-                    Some(OverlayKind::Command | OverlayKind::Help) | None => {}
+                    Some(
+                        OverlayKind::Command
+                        | OverlayKind::Help
+                        | OverlayKind::Approval
+                        | OverlayKind::Confirmation,
+                    )
+                    | None => {}
                 }
             }
             ChatLayoutMode::Compact => {
@@ -163,7 +174,13 @@ impl ChatLayout {
                 match overlay {
                     Some(OverlayKind::Sessions) => self.sessions = Some(center),
                     Some(OverlayKind::Context) => self.context = Some(center),
-                    Some(OverlayKind::Command | OverlayKind::Help) | None => {}
+                    Some(
+                        OverlayKind::Command
+                        | OverlayKind::Help
+                        | OverlayKind::Approval
+                        | OverlayKind::Confirmation,
+                    )
+                    | None => {}
                 }
             }
             ChatLayoutMode::Short => {

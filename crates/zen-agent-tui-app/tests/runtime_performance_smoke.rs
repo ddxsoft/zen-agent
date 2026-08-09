@@ -84,6 +84,7 @@ impl PerfHarness {
                     session_id: session_id.to_owned(),
                     blocks: Vec::new(),
                     applied_sequence: 0,
+                    pending_approval: None,
                 },
             })),
             CycleControl::Continue
@@ -320,6 +321,7 @@ async fn session_switch_latency_rejects_retired_scope() {
                     session_id: next_id.clone(),
                     blocks: Vec::new(),
                     applied_sequence: 0,
+                    pending_approval: None,
                 },
             }));
         harness.driver.run_cycle().await.expect("switch cycle");

@@ -1,6 +1,7 @@
 use crate::effect::{
     Effect, EffectCompletion, EffectFailureCode, EffectKind, EffectResult, EffectScope,
 };
+use zen_agent_presentation::ApprovalBlock;
 
 use super::*;
 
@@ -27,10 +28,16 @@ impl Reduction {
 }
 
 pub fn reduce(state: &mut AppState, action: Action) -> Reduction {
+    if let Some(reduction) = reduce_modal_input(state, &action) {
+        debug_assert!(state.validate().is_ok());
+        return reduction;
+    }
     let reduction = match action {
         Action::Bootstrap { watch_mode } => reduce_bootstrap(state, watch_mode),
         Action::Navigation(action) => reduce_navigation(state, action),
         Action::Composer(action) => reduce_composer(state, action),
+        Action::Approval(action) => reduce_approval(state, action),
+        Action::Confirmation(action) => reduce_confirmation(state, action),
         Action::Chat(action) => reduce_chat(state, action),
         Action::Session(action) => reduce_session(state, action),
         Action::Service(action) => reduce_service(state, action),
@@ -115,6 +122,9 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
         return Reduction::unchanged();
     }
 
+    let approval_block = batch.approval.clone();
+    let approval_event = batch.approval_event.clone();
+
     for incoming in batch.conversation {
         let change = state.conversation.scrollback.upsert(incoming);
         if change.changed {
@@ -156,6 +166,21 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
         if state.context.error.as_ref() != Some(&error) {
             state.context.error = Some(error);
             state.dirty.context = true;
+        }
+    }
+    if let Some(update) = approval_event {
+        match update.kind {
+            ApprovalEventKind::Required => {
+                if let Some(block) = approval_block {
+                    install_pending_approval(
+                        state,
+                        batch.session_id.clone(),
+                        update.request_id,
+                        block,
+                    );
+                }
+            }
+            ApprovalEventKind::Resolved => clear_resolved_approval(state, &update.request_id),
         }
     }
 
@@ -313,6 +338,7 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             session_id,
             blocks,
             applied_sequence,
+            pending_approval,
         } => {
             state.session.loading = SessionLoading::Idle;
             replace_session_projection(
@@ -323,6 +349,14 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             );
             state.session.recovery = RecoveryState::Watching;
             state.dirty.sessions = true;
+            if let Some(pending) = pending_approval {
+                install_pending_approval(
+                    state,
+                    session_id.clone(),
+                    pending.approval_request_id,
+                    pending.block,
+                );
+            }
             effects.push(state.issue_effect(EffectKind::WatchEvents {
                 session_id,
                 after_sequence: applied_sequence,
@@ -660,7 +694,13 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
             (OverlayKind::Sessions, NavigationAction::Activate) => {
                 activate_highlighted_session(state)
             }
-            (_, NavigationAction::CloseOverlay | NavigationAction::Escape) => close_overlay(state),
+            (
+                OverlayKind::Command
+                | OverlayKind::Help
+                | OverlayKind::Sessions
+                | OverlayKind::Context,
+                NavigationAction::CloseOverlay | NavigationAction::Escape,
+            ) => close_overlay(state),
             _ => Reduction::unchanged(),
         };
     }
@@ -720,6 +760,9 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
                 OverlayKind::Sessions => state.focus = FocusTarget::Sessions,
                 OverlayKind::Context => state.focus = FocusTarget::Context,
                 OverlayKind::Command | OverlayKind::Help => {}
+                OverlayKind::Approval | OverlayKind::Confirmation => {
+                    return Reduction::unchanged();
+                }
             }
             state.dirty.overlay = true;
             state.dirty.status_bar = true;
@@ -739,6 +782,10 @@ fn reduce_session_select(state: &mut AppState, session_id: String) -> Reduction 
         } else {
             Reduction::unchanged()
         };
+    }
+
+    if state.approval_correlation.is_some() {
+        return begin_abandon_confirmation(state, session_id);
     }
 
     if !state.can_issue_effects(2) {
@@ -768,6 +815,15 @@ fn reduce_session_select(state: &mut AppState, session_id: String) -> Reduction 
     state.composer.interrupt_pending = false;
     state.composer.interrupt_effect_id = None;
     state.conversation = ConversationState::default();
+    state.approval = None;
+    state.confirmation = None;
+    state.approval_correlation = None;
+    if matches!(
+        state.overlay.map(|overlay| overlay.kind),
+        Some(OverlayKind::Approval | OverlayKind::Confirmation)
+    ) {
+        state.overlay = None;
+    }
     state.dirty = DirtyRegions::ALL;
 
     let cancel = state.issue_effect(EffectKind::CancelScope { cancelled_scope });
@@ -991,6 +1047,241 @@ fn execute_local_slash(state: &mut AppState, command: LocalSlashCommand) -> Redu
             reduce_navigation(state, NavigationAction::OpenOverlay(OverlayKind::Context))
         }
         LocalSlashCommand::Clear => Reduction::changed(Vec::new()),
+    }
+}
+
+fn reduce_modal_input(state: &mut AppState, action: &Action) -> Option<Reduction> {
+    if state.confirmation.is_some() {
+        return match action {
+            Action::Confirmation(action) => Some(reduce_confirmation(state, *action)),
+            Action::Navigation(NavigationAction::Activate) => {
+                Some(reduce_confirmation(state, ConfirmationAction::Confirm))
+            }
+            Action::Navigation(
+                NavigationAction::Escape
+                | NavigationAction::CloseOverlay
+                | NavigationAction::InterruptOrClear,
+            ) => Some(reduce_confirmation(state, ConfirmationAction::Cancel)),
+            Action::Terminal(_)
+            | Action::Service(_)
+            | Action::EffectCompleted(_)
+            | Action::Tick(_) => None,
+            _ => Some(Reduction::unchanged()),
+        };
+    }
+    if state.approval.is_some() {
+        return match action {
+            Action::Approval(action) => Some(reduce_approval(state, *action)),
+            Action::Navigation(NavigationAction::MovePrevious) => {
+                Some(reduce_approval(state, ApprovalAction::MovePrevious))
+            }
+            Action::Navigation(NavigationAction::MoveNext) => {
+                Some(reduce_approval(state, ApprovalAction::MoveNext))
+            }
+            Action::Navigation(NavigationAction::Activate) => {
+                Some(reduce_approval(state, ApprovalAction::Submit))
+            }
+            Action::Navigation(
+                NavigationAction::Escape
+                | NavigationAction::CloseOverlay
+                | NavigationAction::InterruptOrClear,
+            ) => Some(reduce_approval(state, ApprovalAction::Cancel)),
+            Action::Session(SessionAction::Select(target)) => {
+                Some(begin_abandon_confirmation(state, target.clone()))
+            }
+            Action::Terminal(_)
+            | Action::Service(_)
+            | Action::EffectCompleted(_)
+            | Action::Tick(_) => None,
+            _ => Some(Reduction::unchanged()),
+        };
+    }
+    None
+}
+
+fn install_pending_approval(
+    state: &mut AppState,
+    session_id: String,
+    request_id: String,
+    block: ApprovalBlock,
+) {
+    state.approval_correlation = Some(ApprovalCorrelation {
+        request_id,
+        session_id,
+    });
+    state.approval = Some(ApprovalUiState {
+        block,
+        selected: ApprovalChoice::Approve,
+        posture: ApprovalPosture::AwaitingDecision,
+    });
+    state.confirmation = None;
+    state.overlay = Some(Overlay::new(OverlayKind::Approval, state.focus));
+    state.dirty.overlay = true;
+    state.dirty.context = true;
+    state.dirty.status_bar = true;
+}
+
+fn clear_resolved_approval(state: &mut AppState, request_id: &str) {
+    if state
+        .approval_correlation
+        .as_ref()
+        .is_none_or(|correlation| correlation.request_id != request_id)
+    {
+        return;
+    }
+    state.approval = None;
+    state.confirmation = None;
+    state.approval_correlation = None;
+    if matches!(
+        state.overlay.map(|overlay| overlay.kind),
+        Some(OverlayKind::Approval | OverlayKind::Confirmation)
+    ) {
+        state.overlay = None;
+    }
+    state.dirty.overlay = true;
+    state.dirty.status_bar = true;
+}
+
+fn reduce_approval(state: &mut AppState, action: ApprovalAction) -> Reduction {
+    if action == ApprovalAction::Open {
+        if state.approval.is_some() {
+            return Reduction::unchanged();
+        }
+        let (Some(_), Some(block)) = (
+            state.approval_correlation.as_ref(),
+            state.context.approval.clone(),
+        ) else {
+            return Reduction::unchanged();
+        };
+        state.approval = Some(ApprovalUiState {
+            block,
+            selected: ApprovalChoice::Approve,
+            posture: ApprovalPosture::AwaitingDecision,
+        });
+        state.overlay = Some(Overlay::new(OverlayKind::Approval, state.focus));
+        state.dirty.overlay = true;
+        return Reduction::changed(Vec::new());
+    }
+    let Some(ui) = state.approval.as_mut() else {
+        return Reduction::unchanged();
+    };
+    match action {
+        ApprovalAction::Open => unreachable!("handled above"),
+        ApprovalAction::MovePrevious if ui.posture == ApprovalPosture::AwaitingDecision => {
+            ui.selected = match ui.selected {
+                ApprovalChoice::Approve => ApprovalChoice::Approve,
+                ApprovalChoice::Deny => ApprovalChoice::Approve,
+                ApprovalChoice::Cancel => ApprovalChoice::Deny,
+            };
+            state.dirty.overlay = true;
+            Reduction::changed(Vec::new())
+        }
+        ApprovalAction::MoveNext if ui.posture == ApprovalPosture::AwaitingDecision => {
+            ui.selected = match ui.selected {
+                ApprovalChoice::Approve => ApprovalChoice::Deny,
+                ApprovalChoice::Deny | ApprovalChoice::Cancel => ApprovalChoice::Cancel,
+            };
+            state.dirty.overlay = true;
+            Reduction::changed(Vec::new())
+        }
+        ApprovalAction::Submit if ui.posture == ApprovalPosture::AwaitingDecision => {
+            match ui.selected {
+                ApprovalChoice::Approve => {
+                    submit_approval_decision(state, ApprovalDecision::Approve)
+                }
+                ApprovalChoice::Deny => submit_approval_decision(state, ApprovalDecision::Deny),
+                ApprovalChoice::Cancel => close_approval_locally(state),
+            }
+        }
+        ApprovalAction::Retry => {
+            let ApprovalPosture::Failed { decision } = ui.posture else {
+                return Reduction::unchanged();
+            };
+            submit_approval_decision(state, decision)
+        }
+        ApprovalAction::Cancel => close_approval_locally(state),
+        ApprovalAction::MovePrevious | ApprovalAction::MoveNext | ApprovalAction::Submit => {
+            Reduction::unchanged()
+        }
+    }
+}
+
+fn submit_approval_decision(state: &mut AppState, decision: ApprovalDecision) -> Reduction {
+    let Some(correlation) = state.approval_correlation.clone() else {
+        return Reduction::unchanged();
+    };
+    if !state.can_issue_effects(1) {
+        return invalid_action(state);
+    }
+    let effect = state.issue_effect(EffectKind::RespondApproval {
+        session_id: correlation.session_id,
+        approval_request_id: correlation.request_id,
+        decision,
+    });
+    let Some(ui) = state.approval.as_mut() else {
+        state.retire_effect(effect.id);
+        return Reduction::unchanged();
+    };
+    ui.posture = ApprovalPosture::Submitting {
+        effect_id: effect.id,
+        decision,
+    };
+    state.dirty.overlay = true;
+    state.dirty.status_bar = true;
+    Reduction::changed(vec![effect])
+}
+
+fn close_approval_locally(state: &mut AppState) -> Reduction {
+    state.approval = None;
+    if state.overlay.map(|overlay| overlay.kind) == Some(OverlayKind::Approval) {
+        state.overlay = None;
+    }
+    state.dirty.overlay = true;
+    state.dirty.status_bar = true;
+    Reduction::changed(Vec::new())
+}
+
+fn begin_abandon_confirmation(state: &mut AppState, target_session_id: String) -> Reduction {
+    if target_session_id.is_empty()
+        || state.session.selected_session_id.as_deref() == Some(target_session_id.as_str())
+    {
+        return Reduction::unchanged();
+    }
+    state.confirmation = Some(Confirmation::AbandonApprovalAndSwitch { target_session_id });
+    state.overlay = Some(Overlay::new(OverlayKind::Confirmation, state.focus));
+    state.dirty.overlay = true;
+    state.dirty.status_bar = true;
+    Reduction::changed(Vec::new())
+}
+
+fn reduce_confirmation(state: &mut AppState, action: ConfirmationAction) -> Reduction {
+    let Some(Confirmation::AbandonApprovalAndSwitch { target_session_id }) =
+        state.confirmation.take()
+    else {
+        return Reduction::unchanged();
+    };
+    match action {
+        ConfirmationAction::Cancel => {
+            if state.approval.is_none() {
+                if let Some(block) = state.context.approval.clone() {
+                    state.approval = Some(ApprovalUiState {
+                        block,
+                        selected: ApprovalChoice::Approve,
+                        posture: ApprovalPosture::AwaitingDecision,
+                    });
+                }
+            }
+            state.overlay = Some(Overlay::new(OverlayKind::Approval, state.focus));
+            state.dirty.overlay = true;
+            Reduction::changed(Vec::new())
+        }
+        ConfirmationAction::Confirm => {
+            state.approval = None;
+            state.approval_correlation = None;
+            state.context.approval = None;
+            state.overlay = None;
+            reduce_session_select(state, target_session_id)
+        }
     }
 }
 

@@ -110,11 +110,9 @@ fn secret_meta() -> BlockMeta {
 }
 
 fn context_rich_state() -> AppState {
-    let mut state = AppState {
-        connection: ConnectionState::Connected,
-        focus: FocusTarget::Composer,
-        ..AppState::default()
-    };
+    let mut state = AppState::default();
+    state.connection = ConnectionState::Connected;
+    state.focus = FocusTarget::Composer;
     state.session.summaries = vec![SessionSummary {
         session_id: "session-42".to_owned(),
         title: "Primary session".to_owned(),
@@ -277,10 +275,8 @@ fn registry_overlays_are_exact_descriptor_projections() {
         (OverlayKind::Command, registry.command_rows()),
         (OverlayKind::Help, registry.help_rows()),
     ] {
-        let state = AppState {
-            overlay: Some(Overlay::new(kind, FocusTarget::Composer)),
-            ..AppState::default()
-        };
+        let mut state = AppState::default();
+        state.overlay = Some(Overlay::new(kind, FocusTarget::Composer));
         let (terminal, layout) = render_state(&state, 140, 30, "configured", BorderSet::Unicode);
         let rows = overlay_rows(&terminal, layout.overlay.expect("registry overlay rect"));
         let expected = expected

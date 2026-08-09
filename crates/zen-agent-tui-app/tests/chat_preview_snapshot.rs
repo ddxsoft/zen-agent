@@ -124,10 +124,8 @@ fn normalized_snapshot(terminal: &Terminal<TestBackend>) -> String {
 
 #[test]
 fn conversation_window_selects_only_visible_blocks_and_scrolls_toward_older() {
-    let mut state = AppState {
-        focus: FocusTarget::Conversation,
-        ..AppState::default()
-    };
+    let mut state = AppState::default();
+    state.focus = FocusTarget::Conversation;
     state.conversation.scrollback.replace_all(
         (0..12)
             .map(|index| {
@@ -306,10 +304,8 @@ fn short_composer_uses_current_line_and_overlay_suppresses_cursor_move() {
 }
 
 fn representative_state() -> AppState {
-    let mut state = AppState {
-        connection: ConnectionState::Connected,
-        ..AppState::default()
-    };
+    let mut state = AppState::default();
+    state.connection = ConnectionState::Connected;
     state.session.summaries = vec![
         SessionSummary {
             session_id: "session-a".to_owned(),

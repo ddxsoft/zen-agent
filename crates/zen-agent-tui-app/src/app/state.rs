@@ -8,7 +8,7 @@ use zen_agent_presentation::{
 
 use crate::effect::{Effect, EffectFailureCode, EffectId, EffectKind, EffectScope};
 
-use super::{FocusTarget, LocalSlashCommand, Overlay, Route};
+use super::{ApprovalChoice, ApprovalDecision, FocusTarget, LocalSlashCommand, Overlay, Route};
 
 pub const NOTIFICATION_CAPACITY: usize = 32;
 pub const MAX_COMPOSER_BYTES: usize = 65_536;
@@ -25,6 +25,9 @@ pub struct AppState {
     pub conversation: ConversationState,
     pub composer: ComposerState,
     pub context: ContextState,
+    pub approval: Option<ApprovalUiState>,
+    pub confirmation: Option<Confirmation>,
+    pub(crate) approval_correlation: Option<ApprovalCorrelation>,
     pub notifications: NotificationQueue,
     pub dirty: DirtyRegions,
 }
@@ -242,6 +245,19 @@ pub struct ProjectedServiceBatch {
     pub tool: Option<ToolCallBlock>,
     pub approval: Option<ApprovalBlock>,
     pub error: Option<ErrorBlock>,
+    pub approval_event: Option<ApprovalEventUpdate>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalEventKind {
+    Required,
+    Resolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalEventUpdate {
+    pub request_id: String,
+    pub kind: ApprovalEventKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,6 +315,36 @@ pub struct SkillSummary {
     pub state: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ApprovalCorrelation {
+    pub(crate) request_id: String,
+    pub(crate) session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalUiState {
+    pub block: ApprovalBlock,
+    pub selected: ApprovalChoice,
+    pub posture: ApprovalPosture,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalPosture {
+    AwaitingDecision,
+    Submitting {
+        effect_id: EffectId,
+        decision: ApprovalDecision,
+    },
+    Failed {
+        decision: ApprovalDecision,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Confirmation {
+    AbandonApprovalAndSwitch { target_session_id: String },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NotificationQueue {
     items: VecDeque<AppNotice>,
@@ -335,6 +381,12 @@ pub struct DirtyRegions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateInvariantError {
     ComposerCursorOutOfBounds,
+    ComposerBufferTooLarge,
+    ComposerHistoryTooLarge,
+    ComposerCompletionTooLarge,
+    ApprovalMissingCorrelation,
+    ApprovalSessionMismatch,
+    ApprovalSubmittingEffectInactive,
     PendingWithoutSelectedSession,
     PendingScopeMismatch,
     PendingSubmissionMismatch,
@@ -361,6 +413,9 @@ impl Default for AppState {
             conversation: ConversationState::default(),
             composer: ComposerState::default(),
             context: ContextState::default(),
+            approval: None,
+            confirmation: None,
+            approval_correlation: None,
             notifications: NotificationQueue::default(),
             dirty: DirtyRegions::ALL,
         }
@@ -451,10 +506,38 @@ impl AppState {
     }
 
     pub fn validate(&self) -> Result<(), StateInvariantError> {
+        if self.composer.buffer.len() > MAX_COMPOSER_BYTES {
+            return Err(StateInvariantError::ComposerBufferTooLarge);
+        }
         if self.composer.cursor > self.composer.buffer.len()
             || !self.composer.buffer.is_char_boundary(self.composer.cursor)
         {
             return Err(StateInvariantError::ComposerCursorOutOfBounds);
+        }
+        if self.composer.history.entries.len() > COMPOSER_HISTORY_CAPACITY {
+            return Err(StateInvariantError::ComposerHistoryTooLarge);
+        }
+        if self
+            .composer
+            .completion
+            .as_ref()
+            .is_some_and(|completion| completion.candidates.len() > COMPLETION_LIMIT)
+        {
+            return Err(StateInvariantError::ComposerCompletionTooLarge);
+        }
+        if let Some(approval) = &self.approval {
+            let Some(correlation) = &self.approval_correlation else {
+                return Err(StateInvariantError::ApprovalMissingCorrelation);
+            };
+            if self.session.selected_session_id.as_deref() != Some(correlation.session_id.as_str())
+            {
+                return Err(StateInvariantError::ApprovalSessionMismatch);
+            }
+            if let ApprovalPosture::Submitting { effect_id, .. } = approval.posture {
+                if !self.session.active_effects.contains(&effect_id) {
+                    return Err(StateInvariantError::ApprovalSubmittingEffectInactive);
+                }
+            }
         }
 
         match (&self.conversation.pending_user, self.composer.submission) {

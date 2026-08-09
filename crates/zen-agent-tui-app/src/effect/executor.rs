@@ -8,6 +8,7 @@ use zen_agent_client::{
     fetch_session_transcript, interrupt_session, list_sessions, ChatEventLoopConfig, ChatEventMode,
     ChatSessionDriver, ZenAgentClient,
 };
+use zen_agent_presentation::{project_approval, PresentationBlock, ProjectionSession};
 
 use crate::app::{SessionSummary, SubmitDisposition, WatchMode};
 use crate::runtime::{
@@ -16,6 +17,7 @@ use crate::runtime::{
 
 use super::{
     Effect, EffectCompletion, EffectFailureCode, EffectId, EffectKind, EffectResult, EffectScope,
+    LoadedApproval,
 };
 
 pub const COMPLETION_CHANNEL_CAPACITY: usize = 128;
@@ -284,6 +286,7 @@ pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
         EffectKind::ResyncSession { .. } => EffectFailureCode::ResyncFailed,
         EffectKind::Reconnect { .. } => EffectFailureCode::ReconnectFailed,
         EffectKind::CancelScope { .. } => EffectFailureCode::Cancelled,
+        EffectKind::RespondApproval { .. } => EffectFailureCode::ApprovalFailed,
     }
 }
 
@@ -319,6 +322,30 @@ impl TypedClientEffectHandler {
     ) -> crate::app::ProjectedServiceBatch {
         let mut projector = SequenceProcessor::new(scope.clone(), 0);
         projector.reset_from_transcript(scope, snapshot)
+    }
+
+    fn project_loaded_approval(
+        scope: &EffectScope,
+        snapshot: Option<&zen_agent_client::ApprovalRequestSnapshot>,
+    ) -> Option<LoadedApproval> {
+        let snapshot =
+            snapshot.filter(|approval| approval.approval_state.eq_ignore_ascii_case("PENDING"))?;
+        let mut projection = ProjectionSession::new(format!(
+            "approval:{}:{}",
+            scope.generation,
+            scope.session_id.as_deref().unwrap_or_default()
+        ));
+        let block = project_approval(snapshot, &mut projection)
+            .blocks
+            .into_iter()
+            .find_map(|block| match block {
+                PresentationBlock::Approval(block) => Some(block),
+                _ => None,
+            })?;
+        Some(LoadedApproval {
+            approval_request_id: snapshot.approval_request_id.clone(),
+            block,
+        })
     }
 }
 
@@ -367,13 +394,24 @@ impl EffectHandler for TypedClientEffectHandler {
                     })
             }
             EffectKind::LoadSession { session_id } => {
-                match fetch_session_transcript(self.endpoint.clone(), session_id.clone()).await {
+                match zen_agent_client::tui::fetch_chat_workflow_snapshot(
+                    self.endpoint.clone(),
+                    session_id.clone(),
+                )
+                .await
+                {
                     Ok(snapshot) => {
-                        let projected = Self::project_transcript(scope.clone(), &snapshot);
+                        let projected =
+                            Self::project_transcript(scope.clone(), &snapshot.transcript);
+                        let pending_approval = Self::project_loaded_approval(
+                            &scope,
+                            snapshot.latest_approval.as_ref(),
+                        );
                         Ok(EffectResult::SessionLoaded {
                             session_id,
                             blocks: projected.conversation,
                             applied_sequence: projected.through_sequence,
+                            pending_approval,
                         })
                     }
                     Err(error) => Err(error),
@@ -518,6 +556,13 @@ impl EffectHandler for TypedClientEffectHandler {
                 }
             }
             EffectKind::CancelScope { .. } => Ok(EffectResult::ScopeCancelled),
+            EffectKind::RespondApproval { .. } => {
+                return Some(EffectCompletion {
+                    id,
+                    scope,
+                    result: EffectResult::Failed(EffectFailureCode::ApprovalFailed),
+                });
+            }
         };
 
         Some(EffectCompletion {

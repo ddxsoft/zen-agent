@@ -166,6 +166,15 @@ pub struct RuntimeEventSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeApprovalEventSnapshot {
+    Required(ApprovalRequestSnapshot),
+    Resolved {
+        approval_request_id: String,
+        approval_state: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssistantDeltaSnapshot {
     pub stream_id: String,
     pub accumulated_text: String,
@@ -178,6 +187,71 @@ pub enum RuntimeEventPayloadError {
 }
 
 impl RuntimeEventSnapshot {
+    pub fn parse_approval_event(
+        &self,
+    ) -> Result<RuntimeApprovalEventSnapshot, RuntimeEventPayloadError> {
+        let value = serde_json::from_str::<serde_json::Value>(&self.payload_json)
+            .map_err(|_| RuntimeEventPayloadError::Malformed)?;
+        let string = |key: &'static str| {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or(RuntimeEventPayloadError::MissingField(key))
+        };
+        let optional_string = |key: &str| {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_owned)
+        };
+        let approval_request_id = string("approval_request_id")?;
+        if approval_request_id.trim().is_empty() {
+            return Err(RuntimeEventPayloadError::MissingField(
+                "approval_request_id",
+            ));
+        }
+        if self.event_type == "ApprovalResolved" {
+            let approval_state = optional_string("approval_state")
+                .or_else(|| optional_string("decision"))
+                .unwrap_or_else(|| "RESOLVED".to_owned());
+            return Ok(RuntimeApprovalEventSnapshot::Resolved {
+                approval_request_id,
+                approval_state,
+            });
+        }
+        if self.event_type != "ApprovalRequired" {
+            return Err(RuntimeEventPayloadError::Malformed);
+        }
+        Ok(RuntimeApprovalEventSnapshot::Required(
+            ApprovalRequestSnapshot {
+                approval_request_id,
+                task_id: optional_string("task_id").unwrap_or_default(),
+                approval_state: optional_string("approval_state")
+                    .unwrap_or_else(|| "PENDING".to_owned()),
+                requested_action: optional_string("requested_action").unwrap_or_default(),
+                reason: optional_string("reason").unwrap_or_default(),
+                resolution_note: String::new(),
+                command: optional_string("command"),
+                path: optional_string("path"),
+                workspace_root: optional_string("workspace_root"),
+                authorization_root: optional_string("authorization_root"),
+                working_directory: optional_string("working_directory"),
+                sandbox_profile_name: optional_string("sandbox_profile_name").unwrap_or_default(),
+                estimated_tool_units: value
+                    .get("estimated_tool_units")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or_default()
+                    .min(u64::from(u32::MAX)) as u32,
+                risk_reason: optional_string("risk_reason").unwrap_or_default(),
+                pattern_key: optional_string("pattern_key").unwrap_or_default(),
+                operator_explanation: String::new(),
+                remembered_decision_state: String::new(),
+            },
+        ))
+    }
+
     pub fn parse_assistant_delta(
         &self,
     ) -> Result<AssistantDeltaSnapshot, RuntimeEventPayloadError> {

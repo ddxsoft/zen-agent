@@ -130,6 +130,7 @@ fn old_scope_completion_is_a_strict_noop_after_session_switch() {
                 session_id: "session-1".to_owned(),
                 blocks: Vec::new(),
                 applied_sequence: 0,
+                pending_approval: None,
             },
         }),
     );
@@ -197,6 +198,7 @@ fn matching_load_completion_retires_identity_and_updates_selected_projection() {
                 session_id: "session-1".to_owned(),
                 blocks: Vec::new(),
                 applied_sequence: 0,
+                pending_approval: None,
             },
         }),
     );
@@ -223,6 +225,7 @@ fn matching_load_completion_retires_identity_and_updates_selected_projection() {
                 session_id: "session-1".to_owned(),
                 blocks: Vec::new(),
                 applied_sequence: 0,
+                pending_approval: None,
             },
         }),
     );

@@ -83,6 +83,7 @@ impl RuntimeHarness {
                     session_id: "session-1".to_owned(),
                     blocks: Vec::new(),
                     applied_sequence: 0,
+                    pending_approval: None,
                 },
             })),
             CycleControl::Continue

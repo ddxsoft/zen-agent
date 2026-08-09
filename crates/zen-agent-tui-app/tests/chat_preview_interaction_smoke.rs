@@ -134,6 +134,7 @@ async fn semantic_preview_interaction_runs_through_bounded_runtime_ingress() {
                 session_id: "session-2".to_owned(),
                 blocks: Vec::new(),
                 applied_sequence: 0,
+                pending_approval: None,
             },
         })
         .await
