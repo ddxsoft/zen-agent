@@ -65,3 +65,46 @@ fn product_manifest_uses_only_approved_tui_dependencies() {
         );
     }
 }
+
+#[test]
+fn virtual_scrollback_keeps_safe_projection_and_visible_only_boundaries() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let scrollback_source = [
+        "src/scrollback/mod.rs",
+        "src/scrollback/store.rs",
+        "src/scrollback/height_cache.rs",
+        "src/scrollback/prefix_index.rs",
+        "src/scrollback/viewport.rs",
+        "src/scrollback/basic_text.rs",
+    ]
+    .into_iter()
+    .map(|relative| {
+        let path = crate_root.join(relative);
+        fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
+    })
+    .collect::<Vec<_>>()
+    .join("\n");
+    let conversation_path = crate_root.join("src/widgets/conversation.rs");
+    let conversation_source = fs::read_to_string(&conversation_path)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", conversation_path.display()));
+
+    for forbidden in [
+        "zen_agent_proto",
+        "zen_agent_service",
+        "zen_agent_app",
+        "payload_json",
+        "latest_provider_error_message",
+        "tool_result_legacy",
+    ] {
+        assert!(
+            !scrollback_source.contains(forbidden),
+            "forbidden {forbidden}"
+        );
+    }
+    assert!(!conversation_source.contains("CONVERSATION_BLOCK_CAPACITY"));
+    assert!(!conversation_source.contains("older_preview_blocks_omitted"));
+    assert!(conversation_source.contains("visible.paint_segments"));
+    assert!(!conversation_source.contains("for block in scrollback.store.blocks()"));
+    assert!(!conversation_source.contains("for segment in scrollback.store.segments()"));
+}

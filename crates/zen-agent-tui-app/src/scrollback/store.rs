@@ -63,6 +63,9 @@ impl ScrollbackStore {
             if self.blocks[index].revision() >= incoming.revision() {
                 return StoreChange::default();
             }
+            if index + 1 == self.blocks.len() {
+                return self.replace_tail(index, incoming);
+            }
             self.blocks[index] = incoming;
             return self.rebuild_segments(false);
         }
@@ -70,7 +73,14 @@ impl ScrollbackStore {
         let index = self.blocks.len();
         self.block_index.insert(id, index);
         self.blocks.push(incoming);
-        self.rebuild_segments(true)
+        let changed_segments = self.append_block_segments(index);
+        StoreChange {
+            changed: true,
+            inserted_blocks: 1,
+            changed_segments,
+            examined_blocks: 1,
+            ..StoreChange::default()
+        }
     }
 
     pub fn replace_all(&mut self, blocks: Vec<ConversationBlock>) -> StoreChange {
@@ -82,6 +92,54 @@ impl ScrollbackStore {
             .map(|(index, block)| (block.block_id().clone(), index))
             .collect();
         self.rebuild_segments(false)
+    }
+
+    fn replace_tail(&mut self, block_index: usize, incoming: ConversationBlock) -> StoreChange {
+        let first = self
+            .segments
+            .partition_point(|segment| segment.block_index < block_index);
+        let old = self.segments[first..]
+            .iter()
+            .map(|segment| segment.id.clone())
+            .collect::<HashSet<_>>();
+        for id in &old {
+            self.segment_index.remove(id);
+        }
+        self.segments.truncate(first);
+        self.blocks[block_index] = incoming;
+        let changed_segments = self.append_block_segments(block_index);
+        let removed_segments = old
+            .difference(&changed_segments)
+            .cloned()
+            .collect::<HashSet<_>>();
+        StoreChange {
+            changed: true,
+            inserted_blocks: 0,
+            removed_segments,
+            changed_segments,
+            examined_blocks: 1,
+        }
+    }
+
+    fn append_block_segments(&mut self, block_index: usize) -> HashSet<SegmentId> {
+        let block = &self.blocks[block_index];
+        let mut changed = HashSet::new();
+        for source_range in segment_ranges(block.safe_text()) {
+            let id = SegmentId {
+                block_id: block.block_id().clone(),
+                sanitized_content_start_byte: source_range.start,
+            };
+            let segment_index = self.segments.len();
+            self.segment_index.insert(id.clone(), segment_index);
+            changed.insert(id.clone());
+            self.segments.push(RenderSegment {
+                id,
+                revision: block.revision(),
+                block_index,
+                source_range,
+            });
+        }
+        changed
     }
 
     fn rebuild_segments(&mut self, inserted: bool) -> StoreChange {
