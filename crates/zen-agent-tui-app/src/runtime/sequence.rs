@@ -1,8 +1,8 @@
 use zen_agent_client::snapshots::{RuntimeEventSnapshot, SessionTranscriptSnapshot};
 use zen_agent_presentation::{
     classify_runtime_event_for_safe_line, project_chat_event, project_chat_transcript,
-    ApprovalBlock, ChatEventInput, ChatEventPayload, PresentationBlock, ProjectionSession,
-    TaskStatusBlock, ToolCallBlock,
+    ApprovalBlock, ChatEventInput, ChatEventPayload, ErrorBlock, PresentationBlock,
+    ProjectionSession, TaskStatusBlock, ToolCallBlock,
 };
 
 use crate::app::{ConversationBlock, ProjectedServiceBatch, StreamPostureUpdate};
@@ -197,6 +197,7 @@ struct ProjectionFrame {
     task: Option<TaskStatusBlock>,
     tool: Option<ToolCallBlock>,
     approval: Option<ApprovalBlock>,
+    error: Option<ErrorBlock>,
 }
 
 impl ProjectionFrame {
@@ -237,6 +238,7 @@ impl ProjectionFrame {
                     self.conversation.push(ConversationBlock::Notice(block));
                 }
                 PresentationBlock::Error(block) => {
+                    self.error = Some(block.clone());
                     self.conversation.push(ConversationBlock::Error(block));
                 }
                 PresentationBlock::Unknown(block) => {
@@ -273,6 +275,7 @@ impl ProjectionFrame {
             task: self.task,
             tool: self.tool,
             approval: self.approval,
+            error: self.error,
         }
     }
 }

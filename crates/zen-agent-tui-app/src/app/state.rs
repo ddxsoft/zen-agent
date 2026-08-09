@@ -241,6 +241,7 @@ pub struct ProjectedServiceBatch {
     pub task: Option<TaskStatusBlock>,
     pub tool: Option<ToolCallBlock>,
     pub approval: Option<ApprovalBlock>,
+    pub error: Option<ErrorBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,6 +289,7 @@ pub struct ContextState {
     pub task: Option<TaskStatusBlock>,
     pub tool: Option<ToolCallBlock>,
     pub approval: Option<ApprovalBlock>,
+    pub error: Option<ErrorBlock>,
     pub skills: Vec<SkillSummary>,
 }
 

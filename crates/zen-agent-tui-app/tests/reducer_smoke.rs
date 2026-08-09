@@ -103,6 +103,7 @@ fn contiguous_projected_batches_advance_and_upsert_by_block_id() {
             task: None,
             tool: None,
             approval: None,
+            error: None,
         })),
     );
 
@@ -122,6 +123,7 @@ fn contiguous_projected_batches_advance_and_upsert_by_block_id() {
             task: None,
             tool: None,
             approval: None,
+            error: None,
         })),
     );
     assert_eq!(state.conversation.applied_sequence, 6);
@@ -149,6 +151,7 @@ fn wrong_scope_or_session_projected_batch_is_an_exact_noop() {
             task: None,
             tool: None,
             approval: None,
+            error: None,
         },
         ProjectedServiceBatch {
             scope,
@@ -163,6 +166,7 @@ fn wrong_scope_or_session_projected_batch_is_an_exact_noop() {
             task: None,
             tool: None,
             approval: None,
+            error: None,
         },
     ];
 

@@ -152,6 +152,12 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
             state.dirty.context = true;
         }
     }
+    if let Some(error) = batch.error {
+        if state.context.error.as_ref() != Some(&error) {
+            state.context.error = Some(error);
+            state.dirty.context = true;
+        }
+    }
 
     state.conversation.applied_sequence = batch.through_sequence;
     Reduction::changed(Vec::new())
@@ -463,7 +469,15 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
         if state.composer.configured_skills == skills {
             return Reduction::unchanged();
         }
+        state.context.skills = skills
+            .iter()
+            .map(|name| SkillSummary {
+                name: name.clone(),
+                state: "configured".to_owned(),
+            })
+            .collect();
         state.composer.configured_skills = skills;
+        state.dirty.context = true;
         return Reduction::changed(Vec::new());
     }
     if state.overlay.is_some() {

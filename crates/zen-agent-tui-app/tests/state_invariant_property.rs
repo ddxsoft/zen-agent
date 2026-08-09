@@ -199,6 +199,7 @@ fn applied_batches_never_reduce_the_sequence_cursor() {
             task: None,
             tool: None,
             approval: None,
+            error: None,
         })),
     );
 

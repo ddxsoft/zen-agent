@@ -140,6 +140,7 @@ fn resync_and_incremental_merge_keep_the_complete_store() {
             task: None,
             tool: None,
             approval: None,
+            error: None,
         })),
     );
     assert_eq!(state.conversation.scrollback.store.blocks().len(), 10_001);
@@ -168,6 +169,7 @@ fn resync_and_incremental_merge_keep_the_complete_store() {
             task: None,
             tool: None,
             approval: None,
+            error: None,
         })),
     );
     assert_eq!(state.conversation.scrollback.store.blocks().len(), 10_001);

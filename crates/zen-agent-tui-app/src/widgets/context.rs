@@ -40,6 +40,9 @@ pub(crate) fn render(
             ThemeRole::Approval,
         ));
     }
+    if let Some(error) = &state.context.error {
+        lines.push((format!("error: {}", error.code), ThemeRole::Error));
+    }
     if lines.is_empty() {
         lines.push(("No active context".to_owned(), ThemeRole::Muted));
     }
