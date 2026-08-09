@@ -18,6 +18,13 @@ pub use viewport::{SegmentAnchor, ViewportState, VisibleSegmentRange, OVERSCAN_R
 pub const BASE_THEME_ID: u64 = 0;
 pub const BASE_COLOR_DEPTH: u8 = 0;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RenderWorkCounters {
+    pub projected_blocks: u64,
+    pub laid_out_segments: u64,
+    pub painted_rows: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScrollbackState {
     pub store: ScrollbackStore,
@@ -25,6 +32,7 @@ pub struct ScrollbackState {
     pub index: PrefixHeightIndex,
     pub viewport: ViewportState,
     pub layout: LayoutKey,
+    render_work: RenderWorkCounters,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,11 +65,16 @@ impl Default for ScrollbackState {
                 theme_id: BASE_THEME_ID,
                 color_depth: BASE_COLOR_DEPTH,
             },
+            render_work: RenderWorkCounters::default(),
         }
     }
 }
 
 impl ScrollbackState {
+    pub const fn render_work_counters(&self) -> RenderWorkCounters {
+        self.render_work
+    }
+
     pub fn replace_all(&mut self, blocks: Vec<crate::app::ConversationBlock>) -> StoreChange {
         let old_ids = self
             .store
@@ -102,6 +115,10 @@ impl ScrollbackState {
         } else {
             self.restore_anchor(anchor);
         }
+        self.render_work.projected_blocks = self
+            .render_work
+            .projected_blocks
+            .saturating_add(self.store.blocks().len() as u64);
         change
     }
 
@@ -128,6 +145,10 @@ impl ScrollbackState {
             self.viewport
                 .note_appended_blocks(change.inserted_blocks, &self.index);
         }
+        self.render_work.projected_blocks = self
+            .render_work
+            .projected_blocks
+            .saturating_add(change.examined_blocks.max(1) as u64);
         change
     }
 
@@ -307,10 +328,14 @@ impl ScrollbackState {
                         .expect("layout color depth is reducer validated"),
                     folded: self.viewport.is_folded(block.block_id()),
                 };
-                self.heights.insert(
-                    key.clone(),
-                    layout_segment(block, segment, &context).metrics,
-                );
+                let layout = layout_segment(block, segment, &context);
+                self.render_work.laid_out_segments =
+                    self.render_work.laid_out_segments.saturating_add(1);
+                self.render_work.painted_rows = self
+                    .render_work
+                    .painted_rows
+                    .saturating_add(u64::from(layout.metrics.height));
+                self.heights.insert(key.clone(), layout.metrics);
             }
             heights.push(self.heights.get(&key).expect("layout inserted").height);
         }
