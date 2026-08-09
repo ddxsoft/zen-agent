@@ -38,6 +38,24 @@ pub fn reduce(state: &mut AppState, action: Action) -> Reduction {
         Action::Terminal(TerminalAction::Resized { width, height }) => {
             reduce_terminal_resize(state, width, height)
         }
+        Action::Terminal(TerminalAction::RenderProfileChanged {
+            theme_id,
+            color_depth,
+        }) => {
+            let Some(color_depth) = crate::theme::ColorDepth::from_cache_code(color_depth) else {
+                return invalid_action(state);
+            };
+            if !state
+                .conversation
+                .scrollback
+                .set_render_profile(crate::theme::ThemeId(theme_id), color_depth)
+            {
+                Reduction::unchanged()
+            } else {
+                state.dirty.conversation = true;
+                Reduction::changed(Vec::new())
+            }
+        }
         Action::Terminal(TerminalAction::QuitRequested) | Action::Tick(_) => Reduction::unchanged(),
     };
 

@@ -4,6 +4,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::app::{AppState, SessionLoading};
+use crate::theme::ThemeRole;
 
 use super::{inner_width, panel, truncate_line, RenderContext};
 
@@ -47,15 +48,28 @@ pub(crate) fn render(
                     } else {
                         summary.title.as_str()
                     };
-                    Line::from(truncate_line(
+                    let line = Line::from(truncate_line(
                         &format!("{highlighted}{selected} {label}"),
                         width,
-                    ))
+                    ));
+                    if state.session.highlighted_index == Some(index) {
+                        line.style(
+                            context
+                                .theme
+                                .style(ThemeRole::Selection, context.capabilities.color_depth),
+                        )
+                    } else {
+                        line.style(
+                            context
+                                .theme
+                                .style(ThemeRole::Text, context.capabilities.color_depth),
+                        )
+                    }
                 }),
         );
     }
     frame.render_widget(
-        Paragraph::new(lines).block(panel("Sessions", context.capabilities)),
+        Paragraph::new(lines).block(panel("Sessions", context)),
         area,
     );
 }

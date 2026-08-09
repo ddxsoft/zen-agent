@@ -1,4 +1,3 @@
-mod basic_text;
 mod height_cache;
 mod prefix_index;
 mod store;
@@ -9,7 +8,6 @@ use std::collections::HashSet;
 use crate::app::FoldPolicy;
 use crate::render::{layout_segment, BlockRenderContext};
 use crate::theme::{ColorDepth, Theme};
-pub(crate) use basic_text::label_for_width;
 pub use height_cache::{HeightCache, HeightCacheKey, LayoutKey, SegmentLayout};
 pub use prefix_index::{HeightLookup, PrefixHeightIndex};
 pub use store::{RenderSegment, ScrollbackStore, SegmentId, StoreChange, MAX_SEGMENT_BYTES};
@@ -134,8 +132,8 @@ impl ScrollbackState {
     pub fn resize(&mut self, width: u16, height: u16) -> bool {
         let next = LayoutKey {
             width,
-            theme_id: BASE_THEME_ID,
-            color_depth: BASE_COLOR_DEPTH,
+            theme_id: self.layout.theme_id,
+            color_depth: self.layout.color_depth,
         };
         if self.layout == next && self.viewport.height == height {
             return false;
@@ -146,6 +144,32 @@ impl ScrollbackState {
         self.heights.retain_layout(next);
         self.reflow_all();
         self.viewport.resize(height, &self.index);
+        if was_following {
+            self.follow_latest();
+        } else {
+            self.restore_anchor(anchor);
+        }
+        true
+    }
+
+    pub fn set_render_profile(
+        &mut self,
+        theme_id: crate::theme::ThemeId,
+        color_depth: crate::theme::ColorDepth,
+    ) -> bool {
+        let next = LayoutKey {
+            width: self.layout.width,
+            theme_id: theme_id.0,
+            color_depth: color_depth.cache_code(),
+        };
+        if self.layout == next {
+            return false;
+        }
+        let anchor = self.capture_anchor();
+        let was_following = self.viewport.follow();
+        self.layout = next;
+        self.heights.retain_layout(next);
+        self.reflow_all();
         if was_following {
             self.follow_latest();
         } else {

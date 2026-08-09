@@ -15,11 +15,13 @@ use crate::app::{AppState, OverlayKind};
 use crate::input::ActionRegistry;
 use crate::layout::{ChatLayout, ChatLayoutMode};
 use crate::terminal::{BorderSet, TerminalCapabilities};
+use crate::theme::{Theme, ThemeRole};
 
 pub use header::safe_endpoint_label;
 
 pub struct RenderContext<'a> {
     pub capabilities: TerminalCapabilities,
+    pub theme: Theme,
     pub registry: &'a ActionRegistry,
     pub workspace_label: &'a str,
     pub endpoint_label: &'a str,
@@ -35,7 +37,7 @@ pub fn render_shell_regions(
         header::render(frame, area, state, context);
     }
     if let Some(area) = layout.conversation {
-        conversation::render(frame, area, state, context.capabilities);
+        conversation::render(frame, area, state, context);
     }
     if let Some(area) = layout.composer {
         composer::render(frame, area, layout.mode, state, context);
@@ -53,21 +55,31 @@ pub fn render_shell_regions(
         self::context::render(frame, area, state, context);
     }
     if let Some(area) = layout.status_bar {
-        status_bar::render(frame, area, state);
+        status_bar::render(frame, area, state, context);
     }
     if let (Some(area), Some(overlay)) = (layout.overlay, state.overlay) {
         render_registry_overlay(frame, area, overlay.kind, context);
     }
 }
 
-pub(crate) fn panel<'a>(title: &'a str, capabilities: TerminalCapabilities) -> Block<'a> {
-    let border_set = match capabilities.border_set {
+pub(crate) fn panel<'a>(title: &'a str, context: &RenderContext<'_>) -> Block<'a> {
+    let border_set = match context.capabilities.border_set {
         BorderSet::Unicode => border::ROUNDED,
         BorderSet::Ascii => ASCII_BORDER,
     };
     Block::default()
         .borders(Borders::ALL)
         .border_set(border_set)
+        .border_style(
+            context
+                .theme
+                .style(ThemeRole::Border, context.capabilities.color_depth),
+        )
+        .title_style(
+            context
+                .theme
+                .style(ThemeRole::Text, context.capabilities.color_depth),
+        )
         .title(title)
 }
 
@@ -107,7 +119,13 @@ fn render_registry_overlay(
         .collect::<Vec<_>>();
     frame.render_widget(Clear, area);
     frame.render_widget(
-        Paragraph::new(lines).block(panel(title, context.capabilities)),
+        Paragraph::new(lines)
+            .style(
+                context
+                    .theme
+                    .style(ThemeRole::Text, context.capabilities.color_depth),
+            )
+            .block(panel(title, context)),
         area,
     );
 }

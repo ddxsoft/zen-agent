@@ -14,7 +14,7 @@ use zen_agent_tui_app::effect::EffectId;
 use zen_agent_tui_app::input::ActionRegistry;
 use zen_agent_tui_app::layout::{ChatLayout, LayoutContext};
 use zen_agent_tui_app::terminal::{BorderSet, TerminalCapabilities};
-use zen_agent_tui_app::theme::ColorDepth;
+use zen_agent_tui_app::theme::{ColorDepth, Theme};
 use zen_agent_tui_app::widgets::{render_shell_regions, safe_endpoint_label, RenderContext};
 
 const SECRET_SENTINEL: &str = "M4_SECRET_SENTINEL_MUST_NOT_RENDER";
@@ -42,6 +42,10 @@ fn render_state(
         .conversation
         .map(|area| (area.width.saturating_sub(2), area.height.saturating_sub(2)))
         .unwrap_or((0, 0));
+    prepared.conversation.scrollback.set_render_profile(
+        Theme::default_dark().id(),
+        capabilities(border_set).color_depth,
+    );
     prepared
         .conversation
         .scrollback
@@ -49,6 +53,7 @@ fn render_state(
     let registry = ActionRegistry;
     let context = RenderContext {
         capabilities: capabilities(border_set),
+        theme: Theme::default_dark(),
         registry: &registry,
         workspace_label: "current",
         endpoint_label,

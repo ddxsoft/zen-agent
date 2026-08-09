@@ -5,6 +5,7 @@ use ratatui::Frame;
 
 use crate::app::{AppState, FocusTarget, SubmissionState};
 use crate::layout::ChatLayoutMode;
+use crate::theme::ThemeRole;
 
 use super::{panel, RenderContext};
 
@@ -31,7 +32,7 @@ pub(crate) fn render(
         || "Composer".to_owned(),
         |posture| format!("Composer{separator}{posture}"),
     );
-    let block = panel(&title, context.capabilities);
+    let block = panel(&title, context);
     let inner = block.inner(area);
 
     let cursor = safe_cursor(&state.composer.buffer, state.composer.cursor);
@@ -58,7 +59,16 @@ pub(crate) fn render(
         display_lines.clear();
         display_lines.push(Line::from("Type a message"));
     }
-    frame.render_widget(Paragraph::new(display_lines).block(block), area);
+    frame.render_widget(
+        Paragraph::new(display_lines)
+            .style(
+                context
+                    .theme
+                    .style(ThemeRole::Text, context.capabilities.color_depth),
+            )
+            .block(block),
+        area,
+    );
 
     if state.focus == FocusTarget::Composer
         && state.overlay.is_none()

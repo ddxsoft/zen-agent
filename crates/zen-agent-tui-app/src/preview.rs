@@ -18,6 +18,7 @@ use crate::runtime::{
     TimerEvent,
 };
 use crate::terminal::{detect_terminal_capabilities, TerminalCapabilities, TerminalGuard};
+use crate::theme::Theme;
 use crate::widgets::{render_shell_regions, safe_endpoint_label, RenderContext};
 const PRODUCER_POLL_INTERVAL: Duration = Duration::from_millis(50);
 static ACTION_REGISTRY: ActionRegistry = ActionRegistry;
@@ -119,6 +120,7 @@ pub fn render_runtime_preview(
     let layout = ChatLayout::compute(frame.area(), &layout_context);
     let render_context = RenderContext {
         capabilities,
+        theme: Theme::default_dark(),
         registry: &ACTION_REGISTRY,
         workspace_label: "current",
         endpoint_label,
@@ -150,6 +152,10 @@ async fn run_preview_runtime(
     let runtime = EffectRuntime::new(handler, executor, ingress.service_sender());
     let mut driver = RuntimeDriver::new(AppState::default(), queues, runtime, renderer);
     dispatch_preview_bootstrap(&mut driver, &config);
+    driver.dispatch_action(Action::Terminal(TerminalAction::RenderProfileChanged {
+        theme_id: Theme::default_dark().id().0,
+        color_depth: capabilities.color_depth.cache_code(),
+    }));
     driver.dispatch_action(Action::Terminal(TerminalAction::Resized {
         width: initial_size.width,
         height: initial_size.height,

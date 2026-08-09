@@ -14,7 +14,7 @@ use zen_agent_tui_app::effect::{EffectId, EffectScope};
 use zen_agent_tui_app::input::ActionRegistry;
 use zen_agent_tui_app::layout::{ChatLayout, ChatLayoutMode, LayoutContext};
 use zen_agent_tui_app::terminal::{BorderSet, TerminalCapabilities};
-use zen_agent_tui_app::theme::ColorDepth;
+use zen_agent_tui_app::theme::{ColorDepth, Theme};
 use zen_agent_tui_app::widgets::{render_shell_regions, RenderContext};
 
 const SECRET_SENTINEL: &str = "M4_CHAT_SECRET_MUST_NOT_RENDER";
@@ -73,6 +73,10 @@ fn draw_state(
         .conversation
         .map(|area| (area.width.saturating_sub(2), area.height.saturating_sub(2)))
         .unwrap_or((0, 0));
+    prepared.conversation.scrollback.set_render_profile(
+        Theme::default_dark().id(),
+        capabilities(border_set).color_depth,
+    );
     prepared
         .conversation
         .scrollback
@@ -80,6 +84,7 @@ fn draw_state(
     let registry = ActionRegistry;
     let context = RenderContext {
         capabilities: capabilities(border_set),
+        theme: Theme::default_dark(),
         registry: &registry,
         workspace_label: "current",
         endpoint_label: "api.example.com:443",
@@ -235,11 +240,12 @@ fn conversation_formats_safe_variants_pending_and_reconciliation_without_duplica
     let rendered = rendered_text(&pending);
     for expected in [
         "you reconciled text",
-        "reason safe�reason",
+        "reason · collapsed",
         "notice older_preview_blocks_omitted",
         "notice SAFE_NOTICE",
         "error SAFE_ERROR",
-        "omitted [safe unknown omitted]",
+        "omitted",
+        "[safe unknown omitted]",
         "pending pending text",
     ] {
         assert!(rendered.contains(expected), "missing {expected:?}");
@@ -421,5 +427,79 @@ fn short_snapshot() {
         "short",
         normalized_snapshot(&terminal),
         include_str!("fixtures/chat_preview/short.txt"),
+    );
+}
+
+#[test]
+fn capability_change_rekeys_layout_and_preserves_source_anchor() {
+    let mut state = AppState::default();
+    state.conversation.scrollback.resize(20, 2);
+    state.conversation.scrollback.replace_all(
+        (0..8)
+            .map(|index| message(&format!("message-{index}"), 1, "one\ntwo", true))
+            .collect(),
+    );
+    state.conversation.scrollback.scroll_by_rows(5);
+    let before = state
+        .conversation
+        .scrollback
+        .viewport
+        .anchor()
+        .cloned()
+        .expect("upscrolled source anchor");
+    let reduction = reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::RenderProfileChanged {
+            theme_id: 1,
+            color_depth: ColorDepth::NoColor.cache_code(),
+        }),
+    );
+    assert!(reduction.state_changed);
+    assert_eq!(state.conversation.scrollback.layout.theme_id, 1);
+    assert_eq!(state.conversation.scrollback.layout.color_depth, 0);
+    assert_eq!(
+        state.conversation.scrollback.viewport.anchor(),
+        Some(&before)
+    );
+}
+
+#[test]
+fn widget_paints_cached_semantic_rows_for_visible_segments() {
+    let mut state = AppState::default();
+    state
+        .conversation
+        .scrollback
+        .replace_all(vec![ConversationBlock::ToolCall(ToolCallBlock {
+            meta: meta("tool-semantic", 1),
+            tool_name: "shell".to_owned(),
+            state: "RUNNING".to_owned(),
+            summary: "safe summary".to_owned(),
+        })]);
+    state
+        .conversation
+        .scrollback
+        .toggle_fold(BlockId("tool-semantic".to_owned()));
+    let (terminal, _) = draw_state(&state, 100, 20, BorderSet::Unicode, None);
+    let rendered = rendered_text(&terminal);
+    assert!(rendered.contains("tool shell · RUNNING"), "{rendered}");
+    assert!(rendered.contains("safe summary"), "{rendered}");
+}
+
+#[test]
+fn unknown_color_depth_code_is_a_typed_invalid_action_without_profile_fallback() {
+    let mut state = AppState::default();
+    let before = state.conversation.scrollback.layout;
+    let reduction = reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::RenderProfileChanged {
+            theme_id: 99,
+            color_depth: u8::MAX,
+        }),
+    );
+    assert!(reduction.state_changed);
+    assert_eq!(state.conversation.scrollback.layout, before);
+    assert_eq!(
+        state.notifications.back().map(|notice| notice.code),
+        Some(AppNoticeCode::InvalidAction)
     );
 }

@@ -25,6 +25,7 @@ pub enum Action {
 pub enum TerminalAction {
     QuitRequested,
     Resized { width: u16, height: u16 },
+    RenderProfileChanged { theme_id: u64, color_depth: u8 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

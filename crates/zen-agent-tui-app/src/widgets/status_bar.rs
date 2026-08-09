@@ -4,10 +4,16 @@ use ratatui::Frame;
 
 use crate::app::{AppNoticeCode, AppState, FocusTarget, SubmissionState};
 use crate::effect::EffectFailureCode;
+use crate::theme::ThemeRole;
 
-use super::truncate_line;
+use super::{truncate_line, RenderContext};
 
-pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
+pub(crate) fn render(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &AppState,
+    context: &RenderContext<'_>,
+) {
     let viewport = &state.conversation.scrollback.viewport;
     let scroll = if viewport.follow() {
         "follow: latest".to_owned()
@@ -43,7 +49,11 @@ pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
         "Ctrl+Q quit".to_owned(),
     ]);
     frame.render_widget(
-        Paragraph::new(truncate_line(&labels.join(" | "), usize::from(area.width))),
+        Paragraph::new(truncate_line(&labels.join(" | "), usize::from(area.width))).style(
+            context
+                .theme
+                .style(ThemeRole::Status, context.capabilities.color_depth),
+        ),
         area,
     );
 }

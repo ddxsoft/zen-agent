@@ -3,6 +3,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::app::{AppState, ConnectionState, RecoveryState, WatchMode};
+use crate::theme::ThemeRole;
 
 use super::{inner_width, panel, truncate_line, RenderContext};
 
@@ -70,7 +71,13 @@ pub(crate) fn render(
     labels.push(format!("endpoint: {endpoint}"));
     let line = truncate_line(&labels.join(" | "), inner_width(area));
     frame.render_widget(
-        Paragraph::new(line).block(panel("Chat", context.capabilities)),
+        Paragraph::new(line)
+            .style(
+                context
+                    .theme
+                    .style(ThemeRole::Text, context.capabilities.color_depth),
+            )
+            .block(panel("Chat", context)),
         area,
     );
 }

@@ -5,6 +5,10 @@ use crate::theme::ThemeRole;
 
 use super::{BlockLayout, RenderedRow};
 
+pub(crate) fn layout_pending_text(text: &str, width: u16) -> BlockLayout {
+    layout_plain_text(text, 0, width, "pending", ThemeRole::User)
+}
+
 pub(crate) fn layout_plain_text(
     text: &str,
     source_start: usize,

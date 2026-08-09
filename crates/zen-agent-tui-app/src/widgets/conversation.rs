@@ -4,28 +4,34 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
-use unicode_width::UnicodeWidthChar;
 
-use crate::app::{AppState, ConversationBlock};
-use crate::scrollback::{label_for_width, HeightCacheKey, RenderSegment, SegmentLayout};
-use crate::terminal::TerminalCapabilities;
+use crate::render::fallback::layout_pending_text;
+use crate::render::{layout_segment, BlockRenderContext};
+use crate::scrollback::HeightCacheKey;
+use crate::theme::ThemeRole;
 
-use super::panel;
+use super::{panel, RenderContext};
+use crate::app::AppState;
 
 pub(crate) fn render(
     frame: &mut Frame<'_>,
     area: Rect,
     state: &AppState,
-    capabilities: TerminalCapabilities,
+    context: &RenderContext<'_>,
 ) {
-    let block = panel("Conversation", capabilities);
+    let block = panel("Conversation", context);
     let inner = block.inner(area);
     let capacity = usize::from(inner.height);
-    let width = usize::from(inner.width);
     let mut lines = VecDeque::with_capacity(capacity);
     let scrollback = &state.conversation.scrollback;
     let visible = scrollback.viewport.visible_range(&scrollback.index);
     let segments = &scrollback.store.segments()[visible.paint_segments.clone()];
+    let render_context = BlockRenderContext {
+        width: inner.width,
+        theme: context.theme,
+        color_depth: context.capabilities.color_depth,
+        folded: false,
+    };
 
     'segments: for (visible_segment_index, segment) in segments.iter().enumerate() {
         let conversation_block = scrollback
@@ -37,70 +43,62 @@ pub(crate) fn render(
             revision: segment.revision,
             layout: scrollback.layout,
         };
-        let metrics = scrollback
+        let cached_metrics = scrollback
             .heights
             .get(&key)
             .expect("visible layout is prepared");
-        for (row_index, row) in segment_rows(conversation_block, segment, metrics).enumerate() {
+        let mut segment_context = render_context;
+        segment_context.folded = scrollback.viewport.is_folded(conversation_block.block_id());
+        let layout = layout_segment(conversation_block, segment, &segment_context);
+        debug_assert_eq!(&layout.metrics, cached_metrics);
+        for (row_index, row) in layout.rows.into_iter().enumerate() {
             if visible_segment_index == 0 && row_index < visible.first_row_offset as usize {
                 continue;
             }
             if lines.len() == capacity {
                 break 'segments;
             }
-            let prefix = if row_index == 0 && segment.source_range.start == 0 {
-                label_for_width(conversation_block, inner.width)
-            } else {
-                ""
-            };
-            push_line(&mut lines, bounded_prefixed(prefix, row, width), capacity);
+            lines.push_back(Line::styled(
+                row.text,
+                context
+                    .theme
+                    .style(row.role, context.capabilities.color_depth),
+            ));
         }
     }
 
     if scrollback.viewport.follow() {
         if let Some(pending) = &state.conversation.pending_user {
-            for logical_line in pending.text.split('\n') {
+            for row in layout_pending_text(&pending.text, inner.width).rows {
                 push_line(
                     &mut lines,
-                    bounded_prefixed("pending", logical_line, width),
+                    Line::styled(
+                        row.text,
+                        context
+                            .theme
+                            .style(row.role, context.capabilities.color_depth),
+                    ),
                     capacity,
                 );
             }
         }
     }
     if lines.is_empty() && capacity > 0 {
-        lines.push_back("No conversation yet".to_owned());
+        lines.push_back(Line::styled(
+            "No conversation yet",
+            context
+                .theme
+                .style(ThemeRole::Muted, context.capabilities.color_depth),
+        ));
     }
 
     frame.render_widget(
-        Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>()).block(block),
+        Paragraph::new(lines.into_iter().collect::<Vec<_>>()).block(block),
         area,
     );
 }
 
-fn segment_rows<'a>(
-    block: &'a ConversationBlock,
-    segment: &'a RenderSegment,
-    layout: &'a SegmentLayout,
-) -> impl Iterator<Item = &'a str> + 'a {
-    let text = block.safe_text();
-    layout
-        .row_source_offsets
-        .iter()
-        .copied()
-        .enumerate()
-        .map(move |(row, start)| {
-            let end = layout
-                .row_source_offsets
-                .get(row + 1)
-                .copied()
-                .unwrap_or(segment.source_range.end);
-            let row = &text[start.min(text.len())..end.min(text.len())];
-            row.strip_suffix('\n').unwrap_or(row)
-        })
-}
-
-fn push_line(lines: &mut VecDeque<String>, line: String, capacity: usize) {
+fn push_line(lines: &mut VecDeque<Line<'static>>, line: Line<'static>, capacity: usize) {
     if capacity == 0 {
         return;
     }
@@ -108,35 +106,4 @@ fn push_line(lines: &mut VecDeque<String>, line: String, capacity: usize) {
         lines.pop_front();
     }
     lines.push_back(line);
-}
-
-fn bounded_prefixed(prefix: &str, value: &str, width: usize) -> String {
-    let separator = (!prefix.is_empty()).then_some(' ');
-    let mut line = String::with_capacity(width);
-    let mut columns = 0_usize;
-    for character in prefix
-        .chars()
-        .chain(separator)
-        .chain(value.chars().map(safe_character))
-    {
-        let character_width = character.width().unwrap_or(1);
-        if character_width > width.saturating_sub(columns) {
-            if columns < width {
-                line.push('�');
-                columns += 1;
-            }
-            continue;
-        }
-        line.push(character);
-        columns += character_width;
-    }
-    line
-}
-
-fn safe_character(character: char) -> char {
-    if character.is_control() {
-        '�'
-    } else {
-        character
-    }
 }
