@@ -2,7 +2,7 @@ use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::app::{AppState, ConnectionState, RecoveryState, WatchMode};
+use crate::app::{AppState, ConnectionState, RecoveryState, Route, WatchMode, WorkViewKind};
 use crate::theme::ThemeRole;
 
 use super::{inner_width, panel, truncate_line, RenderContext};
@@ -77,9 +77,21 @@ pub(crate) fn render(
                     .theme
                     .style(ThemeRole::Text, context.capabilities.color_depth),
             )
-            .block(panel("Chat", context)),
+            .block(panel(route_title(state.route), context)),
         area,
     );
+}
+
+const fn route_title(route: Route) -> &'static str {
+    match route {
+        Route::Chat => "Chat",
+        Route::WorkView(WorkViewKind::Status) => "Status",
+        Route::WorkView(WorkViewKind::Tasks) => "Tasks",
+        Route::WorkView(WorkViewKind::Skills) => "Skills",
+        Route::WorkView(WorkViewKind::Mcp) => "MCP",
+        Route::WorkView(WorkViewKind::Channels) => "Channels",
+        Route::WorkView(WorkViewKind::Diagnostics) => "Diagnostics",
+    }
 }
 
 fn safe_authority_label(authority: &str) -> Option<String> {

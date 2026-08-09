@@ -8,7 +8,10 @@ use zen_agent_client::{
     fetch_session_transcript, interrupt_session, list_sessions, ChatEventLoopConfig, ChatEventMode,
     ChatSessionDriver, ZenAgentClient,
 };
-use zen_agent_presentation::{project_approval, PresentationBlock, ProjectionSession};
+use zen_agent_presentation::{
+    project_approval, project_control_plane_status, project_skill_catalog_status,
+    PresentationBlock, ProjectionSession, StatusBlock,
+};
 
 use crate::app::{SessionSummary, SubmitDisposition, WatchMode};
 use crate::runtime::{
@@ -28,6 +31,17 @@ fn service_decision(decision: crate::app::ApprovalDecision) -> &'static str {
         crate::app::ApprovalDecision::Approve => "APPROVED",
         crate::app::ApprovalDecision::Deny => "DENIED",
     }
+}
+
+fn status_blocks(document: zen_agent_presentation::PresentationDocument) -> Vec<StatusBlock> {
+    document
+        .blocks
+        .into_iter()
+        .filter_map(|block| match block {
+            PresentationBlock::Status(status) => Some(status),
+            _ => None,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -294,6 +308,9 @@ pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
         EffectKind::Reconnect { .. } => EffectFailureCode::ReconnectFailed,
         EffectKind::CancelScope { .. } => EffectFailureCode::Cancelled,
         EffectKind::RespondApproval { .. } => EffectFailureCode::ApprovalFailed,
+        EffectKind::FetchStatusSnapshot | EffectKind::FetchStatusSkillCatalog => {
+            EffectFailureCode::OperatorFetchFailed
+        }
     }
 }
 
@@ -592,6 +609,28 @@ impl EffectHandler for TypedClientEffectHandler {
                 },
                 Err(error) => Err(error),
             },
+            EffectKind::FetchStatusSnapshot => {
+                zen_agent_client::tui::fetch_status_snapshot(self.endpoint.clone())
+                    .await
+                    .map(|snapshot| {
+                        let mut projection =
+                            ProjectionSession::new("operator:status:control-plane");
+                        EffectResult::StatusSnapshotFetched(status_blocks(
+                            project_control_plane_status(&snapshot, &mut projection),
+                        ))
+                    })
+            }
+            EffectKind::FetchStatusSkillCatalog => {
+                zen_agent_client::skill::list_skill_catalog(self.endpoint.clone(), false)
+                    .await
+                    .map(|catalog| {
+                        let mut projection =
+                            ProjectionSession::new("operator:status:skill-catalog");
+                        EffectResult::StatusSkillCatalogFetched(status_blocks(
+                            project_skill_catalog_status(&catalog, &mut projection),
+                        ))
+                    })
+            }
         };
 
         Some(EffectCompletion {

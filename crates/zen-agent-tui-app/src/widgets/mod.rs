@@ -14,7 +14,7 @@ use ratatui::Frame;
 
 use crate::app::{AppState, OverlayKind};
 use crate::input::ActionRegistry;
-use crate::layout::{ChatLayout, ChatLayoutMode};
+use crate::layout::{ChatLayout, ChatLayoutMode, WorkLayout};
 use crate::terminal::{BorderSet, TerminalCapabilities};
 use crate::theme::{Theme, ThemeRole};
 
@@ -54,6 +54,31 @@ pub fn render_shell_regions(
             frame.render_widget(Clear, area);
         }
         self::context::render(frame, area, state, context);
+    }
+    if let Some(area) = layout.status_bar {
+        status_bar::render(frame, area, state, context);
+    }
+    if let (Some(area), Some(overlay)) = (layout.overlay, state.overlay) {
+        match overlay.kind {
+            OverlayKind::Approval | OverlayKind::Confirmation => {
+                approval::render(frame, area, state, context)
+            }
+            _ => render_registry_overlay(frame, area, overlay.kind, context),
+        }
+    }
+}
+
+pub fn render_work_shell_regions(
+    frame: &mut Frame<'_>,
+    state: &AppState,
+    layout: &WorkLayout,
+    context: &RenderContext<'_>,
+) {
+    if let Some(area) = layout.header {
+        header::render(frame, area, state, context);
+    }
+    if let Some(area) = layout.work_view {
+        crate::views::render(frame, area, state, context);
     }
     if let Some(area) = layout.status_bar {
         status_bar::render(frame, area, state, context);

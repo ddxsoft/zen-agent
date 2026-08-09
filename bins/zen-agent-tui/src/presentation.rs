@@ -38,6 +38,31 @@ pub fn status_tab_lines(document: &PresentationDocument) -> Result<Vec<String>, 
     ])
 }
 
+pub fn status_blocks_lines(document: &PresentationDocument) -> Vec<String> {
+    document
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            PresentationBlock::Status(status) => Some(status),
+            _ => None,
+        })
+        .flat_map(|status| {
+            let mut lines = if status.category == "skill_catalog_summary" {
+                vec![status.summary.clone()]
+            } else {
+                vec![format!("{} availability={}", status.summary, status.state)]
+            };
+            lines.extend(
+                status
+                    .fields
+                    .iter()
+                    .map(|field| format!("{}: {}", field.key, field.value)),
+            );
+            lines
+        })
+        .collect()
+}
+
 pub fn status_dashboard_sections(
     document: &PresentationDocument,
 ) -> Result<StatusDashboardSections, &'static str> {

@@ -163,10 +163,8 @@ pub fn render_status_tab_lines(
     if let Some(snapshot) = snapshot {
         let mut projection_session =
             zen_agent_presentation::ProjectionSession::new("tui:status-tab");
-        let document = zen_agent_presentation::project_control_plane_status(
-            snapshot,
-            &mut projection_session,
-        );
+        let document =
+            zen_agent_presentation::project_control_plane_status(snapshot, &mut projection_session);
         lines.extend(
             crate::presentation::status_tab_lines(&document)
                 .expect("status projector must emit a status block"),
@@ -175,9 +173,24 @@ pub fn render_status_tab_lines(
         lines.push("status snapshot has not been loaded".to_owned());
     }
 
-    lines.extend(crate::ui::render_skill_catalog_summary_lines(
-        skill_catalog,
-        catalog_error,
-    ));
+    lines.push("Unified Skills".to_owned());
+    if let Some(catalog) = skill_catalog {
+        let mut projection_session =
+            zen_agent_presentation::ProjectionSession::new("tui:status-tab:skill-catalog");
+        let document =
+            zen_agent_presentation::project_skill_catalog_status(catalog, &mut projection_session);
+        let mut projected = crate::presentation::status_blocks_lines(&document);
+        if projected
+            .first()
+            .is_some_and(|line| line == "Unified Skills")
+        {
+            projected.remove(0);
+        }
+        lines.extend(projected);
+    } else if catalog_error.is_some() {
+        lines.push("skill catalog error: operator_fetch_failed".to_owned());
+    } else {
+        lines.push("skill catalog has not been loaded".to_owned());
+    }
     lines
 }

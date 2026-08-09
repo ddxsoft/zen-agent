@@ -5601,6 +5601,7 @@ dependencies = [
  "zen-agent-client",
  "zen-agent-presentation",
  "zen-agent-proto",
+ "zen-agent-service",
 ]
 
 [[package]]

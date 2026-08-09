@@ -5,6 +5,7 @@ pub use executor::*;
 pub use scope::*;
 
 use crate::app::{ApprovalDecision, ConversationBlock, SessionSummary, SubmitDisposition};
+use zen_agent_presentation::StatusBlock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Effect {
@@ -54,6 +55,8 @@ pub enum EffectKind {
         approval_request_id: String,
         decision: ApprovalDecision,
     },
+    FetchStatusSnapshot,
+    FetchStatusSkillCatalog,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +104,8 @@ pub enum EffectResult {
         applied_sequence: u64,
     },
     ScopeCancelled,
+    StatusSnapshotFetched(Vec<StatusBlock>),
+    StatusSkillCatalogFetched(Vec<StatusBlock>),
     Failed(EffectFailureCode),
 }
 
@@ -122,4 +127,5 @@ pub enum EffectFailureCode {
     ResyncFailed,
     ApprovalFailed,
     Cancelled,
+    OperatorFetchFailed,
 }

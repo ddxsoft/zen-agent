@@ -1,4 +1,6 @@
-use zen_agent_client::snapshots::{ControlPlaneStatusSnapshot, ReadinessSnapshot};
+use zen_agent_client::snapshots::{
+    ControlPlaneStatusSnapshot, ReadinessSnapshot, SkillCatalogProjectionSnapshot,
+};
 
 use crate::{
     block_id_from_parts, semantic_digest_of_redacted_fields, BlockMeta, CollapsePosture,
@@ -142,6 +144,70 @@ pub fn project_readiness(
         fields,
         reason_codes,
     })
+}
+
+pub fn project_skill_catalog_status(
+    snapshot: &SkillCatalogProjectionSnapshot,
+    session: &mut ProjectionSession,
+) -> PresentationDocument {
+    let summary_fields = vec![
+        field("catalog_generated_at", &snapshot.generated_at),
+        field("catalog_workspace", &snapshot.scope.workspace_id),
+    ];
+    let mut blocks = vec![PresentationBlock::Status(StatusBlock {
+        meta: snapshot_meta(
+            session,
+            &["status", "skill-catalog", "summary"],
+            "ready",
+            "Unified Skills",
+            &summary_fields,
+            &[],
+        ),
+        category: "skill_catalog_summary",
+        state: "ready".to_owned(),
+        summary: "Unified Skills".to_owned(),
+        fields: summary_fields,
+        reason_codes: Vec::new(),
+    })];
+    blocks.extend(snapshot.entries.iter().map(|entry| {
+        let reason_codes = entry
+            .reason_codes
+            .iter()
+            .map(|reason| reason.as_str().to_owned())
+            .collect::<Vec<_>>();
+        let fields = vec![
+            field("availability", entry.availability.as_str()),
+            field(
+                "reason",
+                reason_codes.first().map(String::as_str).unwrap_or("none"),
+            ),
+            field("next_action", entry.next_action.as_str()),
+        ];
+        PresentationBlock::Status(StatusBlock {
+            meta: snapshot_meta(
+                session,
+                &[
+                    "status",
+                    "skill-catalog",
+                    entry.identity.stable_name.as_str(),
+                ],
+                entry.availability.as_str(),
+                entry.identity.stable_name.as_str(),
+                &fields,
+                &reason_codes,
+            ),
+            category: "skill_catalog",
+            state: entry.availability.as_str().to_owned(),
+            summary: entry.identity.stable_name.clone(),
+            fields,
+            reason_codes,
+        })
+    }));
+    PresentationDocument {
+        schema_version: PRESENTATION_SCHEMA_VERSION,
+        blocks,
+        warnings: Vec::new(),
+    }
 }
 
 fn field(key: &'static str, value: impl Into<String>) -> PresentationField {

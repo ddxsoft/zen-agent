@@ -38,6 +38,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Reduction {
         Action::Composer(action) => reduce_composer(state, action),
         Action::Approval(action) => reduce_approval(state, action),
         Action::Confirmation(action) => reduce_confirmation(state, action),
+        Action::Operator(action) => reduce_operator(state, action),
         Action::Chat(action) => reduce_chat(state, action),
         Action::Session(action) => reduce_session(state, action),
         Action::Service(action) => reduce_service(state, action),
@@ -467,6 +468,24 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             state.dirty.status_bar = true;
         }
         EffectResult::ScopeCancelled => {}
+        EffectResult::StatusSnapshotFetched(blocks) => {
+            if matches!(
+                state.status_view.control_plane,
+                LoadState::Loading { effect_id } if effect_id == completion.id
+            ) {
+                state.status_view.control_plane = LoadState::Ready(blocks);
+                state.dirty.work_view = true;
+            }
+        }
+        EffectResult::StatusSkillCatalogFetched(blocks) => {
+            if matches!(
+                state.status_view.skill_catalog,
+                LoadState::Loading { effect_id } if effect_id == completion.id
+            ) {
+                state.status_view.skill_catalog = LoadState::Ready(blocks);
+                state.dirty.work_view = true;
+            }
+        }
         EffectResult::SubmitReconciled {
             blocks,
             applied_sequence,
@@ -526,6 +545,27 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 code: AppNoticeCode::EffectFailed(EffectFailureCode::ApprovalFailed),
             });
             state.dirty.overlay = true;
+            state.dirty.status_bar = true;
+        }
+        EffectResult::Failed(EffectFailureCode::OperatorFetchFailed) => {
+            if matches!(
+                state.status_view.control_plane,
+                LoadState::Loading { effect_id } if effect_id == completion.id
+            ) {
+                state.status_view.control_plane =
+                    LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
+                state.dirty.work_view = true;
+            } else if matches!(
+                state.status_view.skill_catalog,
+                LoadState::Loading { effect_id } if effect_id == completion.id
+            ) {
+                state.status_view.skill_catalog =
+                    LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
+                state.dirty.work_view = true;
+            }
+            state.notifications.push(AppNotice {
+                code: AppNoticeCode::EffectFailed(EffectFailureCode::OperatorFetchFailed),
+            });
             state.dirty.status_bar = true;
         }
         EffectResult::Failed(code) => {
@@ -837,7 +877,11 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
             state.dirty.status_bar = true;
             Reduction::changed(Vec::new())
         }
-        NavigationAction::CloseOverlay | NavigationAction::Escape => Reduction::unchanged(),
+        NavigationAction::CloseOverlay => Reduction::unchanged(),
+        NavigationAction::Escape if matches!(state.route, Route::WorkView(_)) => {
+            reduce_operator(state, OperatorAction::ReturnToChat)
+        }
+        NavigationAction::Escape => Reduction::unchanged(),
         NavigationAction::InterruptOrClear => reduce_interrupt_or_clear(state),
     }
 }
@@ -1116,6 +1160,84 @@ fn execute_local_slash(state: &mut AppState, command: LocalSlashCommand) -> Redu
             reduce_navigation(state, NavigationAction::OpenOverlay(OverlayKind::Context))
         }
         LocalSlashCommand::Clear => Reduction::changed(Vec::new()),
+        LocalSlashCommand::Status => {
+            reduce_operator(state, OperatorAction::Open(WorkViewKind::Status))
+        }
+    }
+}
+
+fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
+    match action {
+        OperatorAction::Open(WorkViewKind::Diagnostics) => invalid_action(state),
+        OperatorAction::Open(WorkViewKind::Status) => {
+            if state.approval.is_some() || state.confirmation.is_some() {
+                return Reduction::unchanged();
+            }
+            if !state.can_issue_effects(2) {
+                return invalid_action(state);
+            }
+            if state.overlay.map(|overlay| overlay.kind) == Some(OverlayKind::Command) {
+                state.overlay = None;
+            }
+            state.route = Route::WorkView(WorkViewKind::Status);
+            let control_plane = state.issue_effect(EffectKind::FetchStatusSnapshot);
+            let skill_catalog = state.issue_effect(EffectKind::FetchStatusSkillCatalog);
+            state.status_view.control_plane = LoadState::Loading {
+                effect_id: control_plane.id,
+            };
+            state.status_view.skill_catalog = LoadState::Loading {
+                effect_id: skill_catalog.id,
+            };
+            state.dirty = DirtyRegions::ALL;
+            Reduction::changed(vec![control_plane, skill_catalog])
+        }
+        OperatorAction::Open(_) => invalid_action(state),
+        OperatorAction::ReturnToChat => {
+            if state.route == Route::Chat {
+                return Reduction::unchanged();
+            }
+            state.route = Route::Chat;
+            state.dirty = DirtyRegions::ALL;
+            Reduction::changed(Vec::new())
+        }
+        OperatorAction::Refresh if state.route == Route::WorkView(WorkViewKind::Status) => {
+            let needed = usize::from(!matches!(
+                state.status_view.control_plane,
+                LoadState::Loading { .. }
+            )) + usize::from(!matches!(
+                state.status_view.skill_catalog,
+                LoadState::Loading { .. }
+            ));
+            if needed == 0 {
+                return Reduction::unchanged();
+            }
+            if !state.can_issue_effects(needed as u64) {
+                return invalid_action(state);
+            }
+            let mut effects = Vec::with_capacity(needed);
+            if !matches!(state.status_view.control_plane, LoadState::Loading { .. }) {
+                let effect = state.issue_effect(EffectKind::FetchStatusSnapshot);
+                state.status_view.control_plane = LoadState::Loading {
+                    effect_id: effect.id,
+                };
+                effects.push(effect);
+            }
+            if !matches!(state.status_view.skill_catalog, LoadState::Loading { .. }) {
+                let effect = state.issue_effect(EffectKind::FetchStatusSkillCatalog);
+                state.status_view.skill_catalog = LoadState::Loading {
+                    effect_id: effect.id,
+                };
+                effects.push(effect);
+            }
+            state.dirty.work_view = true;
+            Reduction::changed(effects)
+        }
+        OperatorAction::Escape => reduce_operator(state, OperatorAction::ReturnToChat),
+        OperatorAction::Refresh
+        | OperatorAction::MovePrevious
+        | OperatorAction::MoveNext
+        | OperatorAction::Activate
+        | OperatorAction::SetFilter(_) => Reduction::unchanged(),
     }
 }
 

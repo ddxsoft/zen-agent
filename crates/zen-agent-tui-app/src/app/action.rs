@@ -16,6 +16,7 @@ pub enum Action {
     Composer(ComposerAction),
     Approval(ApprovalAction),
     Confirmation(ConfirmationAction),
+    Operator(OperatorAction),
     Chat(ChatAction),
     Session(SessionAction),
     Service(ServiceAction),
@@ -49,6 +50,19 @@ pub enum LocalSlashCommand {
     Sessions,
     Context,
     Clear,
+    Status,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperatorAction {
+    Open(super::WorkViewKind),
+    ReturnToChat,
+    Refresh,
+    MovePrevious,
+    MoveNext,
+    Activate,
+    Escape,
+    SetFilter(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

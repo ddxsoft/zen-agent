@@ -1,7 +1,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::{
-    Action, ChatAction, ComposerAction, NavigationAction, OverlayKind, TerminalAction,
+    Action, ChatAction, ComposerAction, NavigationAction, OperatorAction, OverlayKind,
+    TerminalAction, WorkViewKind,
 };
 use crate::runtime::RuntimeInput;
 
@@ -41,6 +42,7 @@ fn map_command(command: CommandId) -> RuntimeInput {
         CommandId::OpenCommand => {
             Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Command))
         }
+        CommandId::OpenStatus => Action::Operator(OperatorAction::Open(WorkViewKind::Status)),
         CommandId::OpenSessions => {
             Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Sessions))
         }

@@ -4,6 +4,17 @@ use super::FocusTarget;
 pub enum Route {
     #[default]
     Chat,
+    WorkView(WorkViewKind),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkViewKind {
+    Status,
+    Tasks,
+    Skills,
+    Mcp,
+    Channels,
+    Diagnostics,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

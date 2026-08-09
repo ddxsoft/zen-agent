@@ -9,17 +9,21 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::{Frame, Terminal};
 use zen_agent_client::{ChatEventLoopConfig, ChatEventMode};
 
-use crate::app::{Action, AppState, ComposerAction, SessionAction, TerminalAction, WatchMode};
+use crate::app::{
+    Action, AppState, ComposerAction, Route, SessionAction, TerminalAction, WatchMode,
+};
 use crate::effect::{EffectExecutor, EffectRuntime, TypedClientEffectHandler};
 use crate::input::{map_key_event, map_paste, ActionRegistry};
-use crate::layout::{ChatLayout, LayoutContext};
+use crate::layout::{ChatLayout, LayoutContext, WorkLayout};
 use crate::runtime::{
     EffectDispatcher, RuntimeDriver, RuntimeIngress, RuntimeInput, RuntimeRenderer, RuntimeStats,
     TimerEvent,
 };
 use crate::terminal::{detect_terminal_capabilities, TerminalCapabilities, TerminalGuard};
 use crate::theme::Theme;
-use crate::widgets::{render_shell_regions, safe_endpoint_label, RenderContext};
+use crate::widgets::{
+    render_shell_regions, render_work_shell_regions, safe_endpoint_label, RenderContext,
+};
 const PRODUCER_POLL_INTERVAL: Duration = Duration::from_millis(50);
 static ACTION_REGISTRY: ActionRegistry = ActionRegistry;
 
@@ -117,7 +121,6 @@ pub fn render_runtime_preview(
     let layout_context = LayoutContext {
         overlay: state.overlay.map(|overlay| overlay.kind),
     };
-    let layout = ChatLayout::compute(frame.area(), &layout_context);
     let render_context = RenderContext {
         capabilities,
         theme: Theme::default_dark(),
@@ -125,7 +128,16 @@ pub fn render_runtime_preview(
         workspace_label: "current",
         endpoint_label,
     };
-    render_shell_regions(frame, state, &layout, &render_context);
+    match state.route {
+        Route::Chat => {
+            let layout = ChatLayout::compute(frame.area(), &layout_context);
+            render_shell_regions(frame, state, &layout, &render_context);
+        }
+        Route::WorkView(_) => {
+            let layout = WorkLayout::compute(frame.area(), &layout_context);
+            render_work_shell_regions(frame, state, &layout, &render_context);
+        }
+    }
 }
 
 async fn run_preview_runtime(

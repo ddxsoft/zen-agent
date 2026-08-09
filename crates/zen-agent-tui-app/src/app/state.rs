@@ -27,6 +27,7 @@ pub struct AppState {
     pub context: ContextState,
     pub approval: Option<ApprovalUiState>,
     pub confirmation: Option<Confirmation>,
+    pub status_view: StatusViewState,
     pub(crate) approval_correlation: Option<ApprovalCorrelation>,
     pub notifications: NotificationQueue,
     pub dirty: DirtyRegions,
@@ -345,6 +346,32 @@ pub enum Confirmation {
     AbandonApprovalAndSwitch { target_session_id: String },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadState<T> {
+    Idle,
+    Loading {
+        effect_id: EffectId,
+    },
+    Ready(T),
+    Degraded {
+        last_good: T,
+        code: EffectFailureCode,
+    },
+    Failed(EffectFailureCode),
+}
+
+impl<T> Default for LoadState<T> {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StatusViewState {
+    pub control_plane: LoadState<Vec<StatusBlock>>,
+    pub skill_catalog: LoadState<Vec<StatusBlock>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NotificationQueue {
     items: VecDeque<AppNotice>,
@@ -376,6 +403,7 @@ pub struct DirtyRegions {
     pub composer: bool,
     pub status_bar: bool,
     pub overlay: bool,
+    pub work_view: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -415,6 +443,7 @@ impl Default for AppState {
             context: ContextState::default(),
             approval: None,
             confirmation: None,
+            status_view: StatusViewState::default(),
             approval_correlation: None,
             notifications: NotificationQueue::default(),
             dirty: DirtyRegions::ALL,
@@ -452,6 +481,7 @@ impl DirtyRegions {
             composer: value,
             status_bar: value,
             overlay: value,
+            work_view: value,
         }
     }
 }

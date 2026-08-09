@@ -705,7 +705,15 @@ fn status_tab_catalog_error_shows_in_content_area() {
     );
     let lines = zen_agent_tui::dashboard::DashboardTabPanel::draw_lines(&tab, &state).join("\n");
     assert!(lines.contains("skill catalog error"));
-    assert!(lines.contains("connection refused"));
+    assert!(lines.contains("operator_fetch_failed"));
+    assert!(!lines.contains("connection refused"));
+}
+
+#[test]
+fn status_tab_uses_shared_skill_catalog_projector_not_legacy_ui_formatter() {
+    let source = read("src/dashboard/status_tab.rs");
+    assert!(source.contains("project_skill_catalog_status"));
+    assert!(!source.contains("ui::render_skill_catalog_summary_lines"));
 }
 
 #[test]

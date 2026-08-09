@@ -2,7 +2,7 @@ use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::app::{AppNoticeCode, AppState, FocusTarget, SubmissionState};
+use crate::app::{AppNoticeCode, AppState, FocusTarget, Route, SubmissionState};
 use crate::effect::EffectFailureCode;
 use crate::theme::ThemeRole;
 
@@ -14,6 +14,21 @@ pub(crate) fn render(
     state: &AppState,
     context: &RenderContext<'_>,
 ) {
+    if matches!(state.route, Route::WorkView(_)) {
+        frame.render_widget(
+            Paragraph::new(truncate_line(
+                "Esc Chat | r refresh | Ctrl+K commands | Ctrl+Q quit",
+                usize::from(area.width),
+            ))
+            .style(
+                context
+                    .theme
+                    .style(ThemeRole::Status, context.capabilities.color_depth),
+            ),
+            area,
+        );
+        return;
+    }
     let viewport = &state.conversation.scrollback.viewport;
     let scroll = if viewport.follow() {
         "follow: latest".to_owned()
@@ -92,5 +107,6 @@ const fn effect_failure_label(code: EffectFailureCode) -> &'static str {
         EffectFailureCode::ResyncFailed => "effect_resync_failed",
         EffectFailureCode::ApprovalFailed => "effect_approval_failed",
         EffectFailureCode::Cancelled => "effect_cancelled",
+        EffectFailureCode::OperatorFetchFailed => "effect_operator_fetch_failed",
     }
 }
