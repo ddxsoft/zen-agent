@@ -25,6 +25,7 @@ pub enum CommandId {
     PageDown,
     FollowLatest,
     OpenStatus,
+    OpenTasks,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -150,6 +151,16 @@ static DESCRIPTORS: &[ActionDescriptor] = &[
         true,
         LocalSlashCommand::Status,
         "/status",
+    ),
+    slash_descriptor(
+        CommandId::OpenTasks,
+        "Alt+2",
+        "Tasks",
+        &[chord(KeyCode::Char('2'), ALT)],
+        true,
+        true,
+        LocalSlashCommand::Tasks,
+        "/tasks",
     ),
     slash_descriptor(
         CommandId::OpenSessions,

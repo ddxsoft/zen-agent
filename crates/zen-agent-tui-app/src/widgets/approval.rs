@@ -17,15 +17,23 @@ pub(crate) fn render(
     frame.render_widget(Clear, area);
     let width = inner_width(area);
     let (title, rows) = if let Some(confirmation) = &state.confirmation {
-        let Confirmation::AbandonApprovalAndSwitch { target_session_id } = confirmation;
-        (
-            "Confirm session switch",
-            vec![
-                "An unresolved approval will be abandoned locally.".to_owned(),
-                format!("target session: {target_session_id}"),
-                "> Confirm | Cancel".to_owned(),
-            ],
-        )
+        match confirmation {
+            Confirmation::AbandonApprovalAndSwitch { target_session_id } => (
+                "Confirm session switch",
+                vec![
+                    "An unresolved approval will be abandoned locally.".to_owned(),
+                    format!("target session: {target_session_id}"),
+                    "> Confirm | Cancel".to_owned(),
+                ],
+            ),
+            Confirmation::OperatorMutation(pending) => (
+                "Confirm operator action",
+                vec![
+                    format!("action: {}", pending.summary_code),
+                    "> Confirm | Cancel".to_owned(),
+                ],
+            ),
+        }
     } else if let Some(approval) = &state.approval {
         let mut rows = vec![approval.block.summary.clone()];
         if let Some(reason) = &approval.block.reason_code {

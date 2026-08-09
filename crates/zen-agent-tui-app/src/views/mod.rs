@@ -1,4 +1,5 @@
 mod status;
+pub(crate) mod tasks;
 
 use ratatui::layout::Rect;
 use ratatui::Frame;
@@ -9,6 +10,7 @@ use crate::widgets::RenderContext;
 pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, context: &RenderContext<'_>) {
     match state.route {
         Route::WorkView(WorkViewKind::Status) => status::render(frame, area, state, context),
+        Route::WorkView(WorkViewKind::Tasks) => tasks::render(frame, area, state, context),
         Route::Chat | Route::WorkView(_) => {}
     }
 }

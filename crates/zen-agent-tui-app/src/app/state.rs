@@ -8,7 +8,10 @@ use zen_agent_presentation::{
 
 use crate::effect::{Effect, EffectFailureCode, EffectId, EffectKind, EffectScope};
 
-use super::{ApprovalChoice, ApprovalDecision, FocusTarget, LocalSlashCommand, Overlay, Route};
+use super::{
+    ApprovalChoice, ApprovalDecision, FocusTarget, LocalSlashCommand, OperatorMutation, Overlay,
+    PendingOperatorMutation, Route,
+};
 
 pub const NOTIFICATION_CAPACITY: usize = 32;
 pub const MAX_COMPOSER_BYTES: usize = 65_536;
@@ -28,6 +31,8 @@ pub struct AppState {
     pub approval: Option<ApprovalUiState>,
     pub confirmation: Option<Confirmation>,
     pub status_view: StatusViewState,
+    pub tasks_view: WorkViewState<Vec<TaskStatusBlock>>,
+    pub operator_mutation: OperatorMutationState,
     pub(crate) approval_correlation: Option<ApprovalCorrelation>,
     pub notifications: NotificationQueue,
     pub dirty: DirtyRegions,
@@ -344,6 +349,7 @@ pub enum ApprovalPosture {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirmation {
     AbandonApprovalAndSwitch { target_session_id: String },
+    OperatorMutation(PendingOperatorMutation),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -366,10 +372,56 @@ impl<T> Default for LoadState<T> {
     }
 }
 
+impl<T> LoadState<T> {
+    pub(crate) fn is_loading_effect(&self, id: EffectId) -> bool {
+        matches!(self, Self::Loading { effect_id } if *effect_id == id)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StatusViewState {
     pub control_plane: LoadState<Vec<StatusBlock>>,
     pub skill_catalog: LoadState<Vec<StatusBlock>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkViewState<T> {
+    pub data: LoadState<T>,
+    pub selected: usize,
+    pub detail_open: bool,
+}
+
+impl<T> Default for WorkViewState<T> {
+    fn default() -> Self {
+        Self {
+            data: LoadState::Idle,
+            selected: 0,
+            detail_open: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum OperatorMutationState {
+    #[default]
+    Idle,
+    Submitting {
+        pending: PendingOperatorMutation,
+        effect_id: EffectId,
+    },
+    Failed {
+        pending: PendingOperatorMutation,
+    },
+}
+
+impl OperatorMutationState {
+    pub(crate) fn matches_submission(&self, id: EffectId, intent: &OperatorMutation) -> bool {
+        matches!(
+            self,
+            Self::Submitting { pending, effect_id }
+                if *effect_id == id && pending.intent == *intent
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -415,6 +467,7 @@ pub enum StateInvariantError {
     ApprovalMissingCorrelation,
     ApprovalSessionMismatch,
     ApprovalSubmittingEffectInactive,
+    OperatorMutationEffectInactive,
     PendingWithoutSelectedSession,
     PendingScopeMismatch,
     PendingSubmissionMismatch,
@@ -444,6 +497,8 @@ impl Default for AppState {
             approval: None,
             confirmation: None,
             status_view: StatusViewState::default(),
+            tasks_view: WorkViewState::default(),
+            operator_mutation: OperatorMutationState::Idle,
             approval_correlation: None,
             notifications: NotificationQueue::default(),
             dirty: DirtyRegions::ALL,
@@ -567,6 +622,11 @@ impl AppState {
                 if !self.session.active_effects.contains(&effect_id) {
                     return Err(StateInvariantError::ApprovalSubmittingEffectInactive);
                 }
+            }
+        }
+        if let OperatorMutationState::Submitting { effect_id, .. } = self.operator_mutation {
+            if !self.session.active_effects.contains(&effect_id) {
+                return Err(StateInvariantError::OperatorMutationEffectInactive);
             }
         }
 

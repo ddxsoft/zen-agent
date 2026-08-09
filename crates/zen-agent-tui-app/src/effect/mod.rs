@@ -4,7 +4,10 @@ mod scope;
 pub use executor::*;
 pub use scope::*;
 
-use crate::app::{ApprovalDecision, ConversationBlock, SessionSummary, SubmitDisposition};
+use crate::app::{
+    ApprovalDecision, ConversationBlock, OperatorMutation, PendingOperatorMutation, SessionSummary,
+    SubmitDisposition,
+};
 use zen_agent_presentation::StatusBlock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +60,10 @@ pub enum EffectKind {
     },
     FetchStatusSnapshot,
     FetchStatusSkillCatalog,
+    FetchTasks,
+    ExecuteOperatorMutation {
+        pending: PendingOperatorMutation,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +113,10 @@ pub enum EffectResult {
     ScopeCancelled,
     StatusSnapshotFetched(Vec<StatusBlock>),
     StatusSkillCatalogFetched(Vec<StatusBlock>),
+    TasksFetched(Vec<zen_agent_presentation::TaskStatusBlock>),
+    OperatorMutationApplied {
+        intent: OperatorMutation,
+    },
     Failed(EffectFailureCode),
 }
 
@@ -128,4 +139,5 @@ pub enum EffectFailureCode {
     ApprovalFailed,
     Cancelled,
     OperatorFetchFailed,
+    OperatorMutationFailed,
 }

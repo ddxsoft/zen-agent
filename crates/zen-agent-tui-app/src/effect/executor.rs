@@ -9,11 +9,13 @@ use zen_agent_client::{
     ChatSessionDriver, ZenAgentClient,
 };
 use zen_agent_presentation::{
-    project_approval, project_control_plane_status, project_skill_catalog_status,
+    project_approval, project_control_plane_status, project_skill_catalog_status, project_tasks,
     PresentationBlock, ProjectionSession, StatusBlock,
 };
 
-use crate::app::{SessionSummary, SubmitDisposition, WatchMode};
+use crate::app::{
+    OperatorMutation, SessionSummary, SubmitDisposition, TaskMutationIntent, WatchMode,
+};
 use crate::runtime::{
     classify_safe_runtime_event, EffectDispatcher, ScopedServiceBatch, SequenceProcessor,
 };
@@ -311,6 +313,8 @@ pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
         EffectKind::FetchStatusSnapshot | EffectKind::FetchStatusSkillCatalog => {
             EffectFailureCode::OperatorFetchFailed
         }
+        EffectKind::FetchTasks => EffectFailureCode::OperatorFetchFailed,
+        EffectKind::ExecuteOperatorMutation { .. } => EffectFailureCode::OperatorMutationFailed,
     }
 }
 
@@ -631,6 +635,42 @@ impl EffectHandler for TypedClientEffectHandler {
                         ))
                     })
             }
+            EffectKind::FetchTasks => {
+                zen_agent_client::tui::fetch_tasks_snapshot(self.endpoint.clone())
+                    .await
+                    .map(|snapshots| {
+                        let mut projection = ProjectionSession::new("operator:tasks");
+                        let blocks = project_tasks(&snapshots, &mut projection)
+                            .blocks
+                            .into_iter()
+                            .filter_map(|block| match block {
+                                PresentationBlock::TaskStatus(task) => Some(task),
+                                _ => None,
+                            })
+                            .collect();
+                        EffectResult::TasksFetched(blocks)
+                    })
+            }
+            EffectKind::ExecuteOperatorMutation { pending } => match pending.intent.clone() {
+                OperatorMutation::Task(TaskMutationIntent::Cancel { task_id, reason }) => {
+                    zen_agent_client::task::cancel_task(
+                        self.endpoint.clone(),
+                        task_id,
+                        reason.as_service_note().to_owned(),
+                    )
+                    .await
+                    .map(|_| EffectResult::OperatorMutationApplied {
+                        intent: pending.intent,
+                    })
+                }
+                _ => {
+                    return Some(EffectCompletion {
+                        id,
+                        scope,
+                        result: EffectResult::Failed(EffectFailureCode::OperatorMutationFailed),
+                    });
+                }
+            },
         };
 
         Some(EffectCompletion {

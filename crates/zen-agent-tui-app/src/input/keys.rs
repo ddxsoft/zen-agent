@@ -43,6 +43,7 @@ fn map_command(command: CommandId) -> RuntimeInput {
             Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Command))
         }
         CommandId::OpenStatus => Action::Operator(OperatorAction::Open(WorkViewKind::Status)),
+        CommandId::OpenTasks => Action::Operator(OperatorAction::Open(WorkViewKind::Tasks)),
         CommandId::OpenSessions => {
             Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Sessions))
         }

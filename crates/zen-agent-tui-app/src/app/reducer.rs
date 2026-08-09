@@ -320,6 +320,14 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                         })
                 })
         }
+        EffectResult::TasksFetched(_) => state.tasks_view.data.is_loading_effect(completion.id),
+        EffectResult::OperatorMutationApplied { intent } => state
+            .operator_mutation
+            .matches_submission(completion.id, intent),
+        EffectResult::Failed(EffectFailureCode::OperatorMutationFailed) => matches!(
+            state.operator_mutation,
+            OperatorMutationState::Submitting { effect_id, .. } if effect_id == completion.id
+        ),
         EffectResult::Failed(EffectFailureCode::SubmitFailed) => state
             .conversation
             .pending_user
@@ -486,6 +494,24 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 state.dirty.work_view = true;
             }
         }
+        EffectResult::TasksFetched(tasks) => {
+            state.tasks_view.data = LoadState::Ready(tasks);
+            clamp_tasks_selection(state);
+            state.dirty.work_view = true;
+        }
+        EffectResult::OperatorMutationApplied { .. } => {
+            state.operator_mutation = OperatorMutationState::Idle;
+            state.dirty.overlay = true;
+            state.dirty.status_bar = true;
+            if state.route == Route::WorkView(WorkViewKind::Tasks) && state.can_issue_effects(1) {
+                let refresh = state.issue_effect(EffectKind::FetchTasks);
+                state.tasks_view.data = LoadState::Loading {
+                    effect_id: refresh.id,
+                };
+                state.dirty.work_view = true;
+                effects.push(refresh);
+            }
+        }
         EffectResult::SubmitReconciled {
             blocks,
             applied_sequence,
@@ -562,10 +588,26 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 state.status_view.skill_catalog =
                     LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
                 state.dirty.work_view = true;
+            } else if state.tasks_view.data.is_loading_effect(completion.id) {
+                state.tasks_view.data = LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
+                state.dirty.work_view = true;
             }
             state.notifications.push(AppNotice {
                 code: AppNoticeCode::EffectFailed(EffectFailureCode::OperatorFetchFailed),
             });
+            state.dirty.status_bar = true;
+        }
+        EffectResult::Failed(EffectFailureCode::OperatorMutationFailed) => {
+            let OperatorMutationState::Submitting { pending, .. } =
+                std::mem::take(&mut state.operator_mutation)
+            else {
+                return Reduction::unchanged();
+            };
+            state.operator_mutation = OperatorMutationState::Failed { pending };
+            state.notifications.push(AppNotice {
+                code: AppNoticeCode::EffectFailed(EffectFailureCode::OperatorMutationFailed),
+            });
+            state.dirty.overlay = true;
             state.dirty.status_bar = true;
         }
         EffectResult::Failed(code) => {
@@ -622,6 +664,14 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
         state.composer.configured_skills = skills;
         state.dirty.context = true;
         return Reduction::changed(Vec::new());
+    }
+    if matches!(state.route, Route::WorkView(_)) {
+        return match action {
+            ComposerAction::InsertText(text) if text == "r" => {
+                reduce_operator(state, OperatorAction::Refresh)
+            }
+            _ => Reduction::unchanged(),
+        };
     }
     if state.overlay.is_some() {
         return Reduction::unchanged();
@@ -814,6 +864,21 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
         };
     }
 
+    if matches!(state.route, Route::WorkView(_)) {
+        return match action {
+            NavigationAction::MovePrevious => reduce_operator(state, OperatorAction::MovePrevious),
+            NavigationAction::MoveNext => reduce_operator(state, OperatorAction::MoveNext),
+            NavigationAction::Activate => reduce_operator(state, OperatorAction::Activate),
+            NavigationAction::Escape | NavigationAction::CloseOverlay => {
+                reduce_operator(state, OperatorAction::Escape)
+            }
+            NavigationAction::FocusNext
+            | NavigationAction::FocusPrevious
+            | NavigationAction::OpenOverlay(_)
+            | NavigationAction::InterruptOrClear => Reduction::unchanged(),
+        };
+    }
+
     match action {
         NavigationAction::FocusNext => {
             if state.focus == FocusTarget::Composer && state.composer.completion.is_some() {
@@ -878,9 +943,6 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
             Reduction::changed(Vec::new())
         }
         NavigationAction::CloseOverlay => Reduction::unchanged(),
-        NavigationAction::Escape if matches!(state.route, Route::WorkView(_)) => {
-            reduce_operator(state, OperatorAction::ReturnToChat)
-        }
         NavigationAction::Escape => Reduction::unchanged(),
         NavigationAction::InterruptOrClear => reduce_interrupt_or_clear(state),
     }
@@ -895,6 +957,14 @@ fn reduce_session_select(state: &mut AppState, session_id: String) -> Reduction 
         } else {
             Reduction::unchanged()
         };
+    }
+
+    if matches!(
+        state.operator_mutation,
+        OperatorMutationState::Submitting { .. }
+    ) || matches!(state.confirmation, Some(Confirmation::OperatorMutation(_)))
+    {
+        return invalid_action(state);
     }
 
     if state.approval_correlation.is_some() {
@@ -1163,6 +1233,9 @@ fn execute_local_slash(state: &mut AppState, command: LocalSlashCommand) -> Redu
         LocalSlashCommand::Status => {
             reduce_operator(state, OperatorAction::Open(WorkViewKind::Status))
         }
+        LocalSlashCommand::Tasks => {
+            reduce_operator(state, OperatorAction::Open(WorkViewKind::Tasks))
+        }
     }
 }
 
@@ -1170,7 +1243,7 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
     match action {
         OperatorAction::Open(WorkViewKind::Diagnostics) => invalid_action(state),
         OperatorAction::Open(WorkViewKind::Status) => {
-            if state.approval.is_some() || state.confirmation.is_some() {
+            if operator_navigation_blocked(state) {
                 return Reduction::unchanged();
             }
             if !state.can_issue_effects(2) {
@@ -1191,8 +1264,30 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
             state.dirty = DirtyRegions::ALL;
             Reduction::changed(vec![control_plane, skill_catalog])
         }
+        OperatorAction::Open(WorkViewKind::Tasks) => {
+            if operator_navigation_blocked(state) {
+                return Reduction::unchanged();
+            }
+            if !state.can_issue_effects(1) {
+                return invalid_action(state);
+            }
+            if state.overlay.map(|overlay| overlay.kind) == Some(OverlayKind::Command) {
+                state.overlay = None;
+            }
+            state.route = Route::WorkView(WorkViewKind::Tasks);
+            let effect = state.issue_effect(EffectKind::FetchTasks);
+            state.tasks_view.data = LoadState::Loading {
+                effect_id: effect.id,
+            };
+            state.tasks_view.detail_open = false;
+            state.dirty = DirtyRegions::ALL;
+            Reduction::changed(vec![effect])
+        }
         OperatorAction::Open(_) => invalid_action(state),
         OperatorAction::ReturnToChat => {
+            if operator_navigation_blocked(state) {
+                return invalid_action(state);
+            }
             if state.route == Route::Chat {
                 return Reduction::unchanged();
             }
@@ -1232,13 +1327,194 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
             state.dirty.work_view = true;
             Reduction::changed(effects)
         }
+        OperatorAction::Refresh if state.route == Route::WorkView(WorkViewKind::Tasks) => {
+            issue_tasks_fetch(state)
+        }
+        OperatorAction::MovePrevious if state.route == Route::WorkView(WorkViewKind::Tasks) => {
+            move_task_selection(state, -1)
+        }
+        OperatorAction::MoveNext if state.route == Route::WorkView(WorkViewKind::Tasks) => {
+            move_task_selection(state, 1)
+        }
+        OperatorAction::Activate if state.route == Route::WorkView(WorkViewKind::Tasks) => {
+            activate_task(state)
+        }
+        OperatorAction::Escape
+            if state.route == Route::WorkView(WorkViewKind::Tasks)
+                && state.tasks_view.detail_open =>
+        {
+            state.tasks_view.detail_open = false;
+            state.dirty.work_view = true;
+            Reduction::changed(Vec::new())
+        }
         OperatorAction::Escape => reduce_operator(state, OperatorAction::ReturnToChat),
+        OperatorAction::RequestMutation(intent) => request_operator_mutation(state, intent),
+        OperatorAction::RetryMutation => retry_operator_mutation(state),
+        OperatorAction::CancelMutation => cancel_failed_operator_mutation(state),
         OperatorAction::Refresh
         | OperatorAction::MovePrevious
         | OperatorAction::MoveNext
         | OperatorAction::Activate
         | OperatorAction::SetFilter(_) => Reduction::unchanged(),
     }
+}
+
+fn operator_navigation_blocked(state: &AppState) -> bool {
+    state.approval.is_some()
+        || state.confirmation.is_some()
+        || matches!(
+            state.operator_mutation,
+            OperatorMutationState::Submitting { .. }
+        )
+}
+
+fn issue_tasks_fetch(state: &mut AppState) -> Reduction {
+    if matches!(state.tasks_view.data, LoadState::Loading { .. }) {
+        return Reduction::unchanged();
+    }
+    if !state.can_issue_effects(1) {
+        return invalid_action(state);
+    }
+    let effect = state.issue_effect(EffectKind::FetchTasks);
+    state.tasks_view.data = LoadState::Loading {
+        effect_id: effect.id,
+    };
+    state.dirty.work_view = true;
+    Reduction::changed(vec![effect])
+}
+
+fn task_data(state: &AppState) -> Option<&Vec<zen_agent_presentation::TaskStatusBlock>> {
+    match &state.tasks_view.data {
+        LoadState::Ready(tasks) => Some(tasks),
+        LoadState::Degraded { last_good, .. } => Some(last_good),
+        _ => None,
+    }
+}
+
+fn clamp_tasks_selection(state: &mut AppState) {
+    let len = task_data(state).map_or(0, Vec::len);
+    if len == 0 {
+        state.tasks_view.selected = 0;
+        state.tasks_view.detail_open = false;
+    } else if state.tasks_view.selected >= len {
+        state.tasks_view.selected = len - 1;
+    }
+}
+
+fn move_task_selection(state: &mut AppState, delta: i32) -> Reduction {
+    let len = task_data(state).map_or(0, Vec::len);
+    if len == 0 {
+        return Reduction::unchanged();
+    }
+    let next = if delta < 0 {
+        state
+            .tasks_view
+            .selected
+            .saturating_sub(delta.unsigned_abs() as usize)
+    } else {
+        state
+            .tasks_view
+            .selected
+            .saturating_add(delta as usize)
+            .min(len - 1)
+    };
+    if next == state.tasks_view.selected {
+        return Reduction::unchanged();
+    }
+    state.tasks_view.selected = next;
+    state.tasks_view.detail_open = false;
+    state.dirty.work_view = true;
+    Reduction::changed(Vec::new())
+}
+
+fn activate_task(state: &mut AppState) -> Reduction {
+    let selected = task_data(state)
+        .and_then(|tasks| tasks.get(state.tasks_view.selected))
+        .cloned();
+    let Some(task) = selected else {
+        return Reduction::unchanged();
+    };
+    if !state.tasks_view.detail_open {
+        state.tasks_view.detail_open = true;
+        state.dirty.work_view = true;
+        return Reduction::changed(Vec::new());
+    }
+    if !crate::views::tasks::is_cancelable(&task) {
+        return invalid_action(state);
+    }
+    request_operator_mutation(
+        state,
+        OperatorMutation::Task(TaskMutationIntent::Cancel {
+            task_id: task.task_id,
+            reason: TaskOperatorReason::Cancel,
+        }),
+    )
+}
+
+fn request_operator_mutation(state: &mut AppState, intent: OperatorMutation) -> Reduction {
+    if state.approval.is_some()
+        || state.confirmation.is_some()
+        || !matches!(state.operator_mutation, OperatorMutationState::Idle)
+    {
+        return invalid_action(state);
+    }
+    if matches!(
+        &intent,
+        OperatorMutation::Task(TaskMutationIntent::Cancel { task_id, .. }) if task_id.trim().is_empty()
+    ) {
+        return invalid_action(state);
+    }
+    let summary_code = match intent {
+        OperatorMutation::Task(_) => "operator.task.cancel",
+        OperatorMutation::Skill(_) => "operator.skill.mutation",
+        OperatorMutation::Mcp(_) => "operator.mcp.set_enabled",
+        OperatorMutation::Channel(_) => "operator.channel.mutation",
+    };
+    state.confirmation = Some(Confirmation::OperatorMutation(PendingOperatorMutation {
+        intent,
+        summary_code,
+    }));
+    state.overlay = Some(Overlay::new(OverlayKind::Confirmation, state.focus));
+    state.dirty.overlay = true;
+    state.dirty.status_bar = true;
+    Reduction::changed(Vec::new())
+}
+
+fn retry_operator_mutation(state: &mut AppState) -> Reduction {
+    let OperatorMutationState::Failed { pending } = state.operator_mutation.clone() else {
+        return Reduction::unchanged();
+    };
+    submit_operator_mutation(state, pending)
+}
+
+fn cancel_failed_operator_mutation(state: &mut AppState) -> Reduction {
+    if !matches!(
+        state.operator_mutation,
+        OperatorMutationState::Failed { .. }
+    ) {
+        return Reduction::unchanged();
+    }
+    state.operator_mutation = OperatorMutationState::Idle;
+    state.dirty.status_bar = true;
+    Reduction::changed(Vec::new())
+}
+
+fn submit_operator_mutation(state: &mut AppState, pending: PendingOperatorMutation) -> Reduction {
+    if !state.can_issue_effects(1) {
+        return invalid_action(state);
+    }
+    let effect = state.issue_effect(EffectKind::ExecuteOperatorMutation {
+        pending: pending.clone(),
+    });
+    state.operator_mutation = OperatorMutationState::Submitting {
+        pending,
+        effect_id: effect.id,
+    };
+    state.confirmation = None;
+    state.overlay = None;
+    state.dirty.overlay = true;
+    state.dirty.status_bar = true;
+    Reduction::changed(vec![effect])
 }
 
 fn reduce_modal_input(state: &mut AppState, action: &Action) -> Option<Reduction> {
@@ -1279,6 +1555,22 @@ fn reduce_modal_input(state: &mut AppState, action: &Action) -> Option<Reduction
             ) => Some(reduce_approval(state, ApprovalAction::Cancel)),
             Action::Session(SessionAction::Select(target)) => {
                 Some(begin_abandon_confirmation(state, target.clone()))
+            }
+            Action::Terminal(_)
+            | Action::Service(_)
+            | Action::EffectCompleted(_)
+            | Action::Tick(_) => None,
+            _ => Some(Reduction::unchanged()),
+        };
+    }
+    if matches!(
+        state.overlay.map(|overlay| overlay.kind),
+        Some(OverlayKind::Command | OverlayKind::Help)
+    ) {
+        return match action {
+            Action::Operator(OperatorAction::Open(_)) => None,
+            Action::Navigation(NavigationAction::Escape | NavigationAction::CloseOverlay) => {
+                Some(close_overlay(state))
             }
             Action::Terminal(_)
             | Action::Service(_)
@@ -1446,10 +1738,22 @@ fn begin_abandon_confirmation(state: &mut AppState, target_session_id: String) -
 }
 
 fn reduce_confirmation(state: &mut AppState, action: ConfirmationAction) -> Reduction {
-    let Some(Confirmation::AbandonApprovalAndSwitch { target_session_id }) =
-        state.confirmation.take()
-    else {
+    let Some(confirmation) = state.confirmation.take() else {
         return Reduction::unchanged();
+    };
+    if let Confirmation::OperatorMutation(pending) = confirmation {
+        return match action {
+            ConfirmationAction::Cancel => {
+                state.overlay = None;
+                state.dirty.overlay = true;
+                state.dirty.status_bar = true;
+                Reduction::changed(Vec::new())
+            }
+            ConfirmationAction::Confirm => submit_operator_mutation(state, pending),
+        };
+    }
+    let Confirmation::AbandonApprovalAndSwitch { target_session_id } = confirmation else {
+        unreachable!("operator confirmation handled above")
     };
     match action {
         ConfirmationAction::Cancel => {

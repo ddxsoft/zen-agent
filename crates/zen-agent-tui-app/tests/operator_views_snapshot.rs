@@ -131,6 +131,44 @@ fn skill_catalog_projection_keeps_only_stable_operator_fields() {
         .all(|block| matches!(block, PresentationBlock::Status(_))));
 }
 
+#[test]
+fn tasks_view_renders_redacted_detail_and_terminal_tasks_have_no_cancel_action() {
+    let mut state = AppState::default();
+    state.route = Route::WorkView(WorkViewKind::Tasks);
+    state.tasks_view.data = LoadState::Ready(vec![zen_agent_presentation::TaskStatusBlock {
+        meta: meta("task-complete"),
+        task_id: "task-complete".to_owned(),
+        state: "COMPLETED".to_owned(),
+        fields: vec![PresentationField {
+            key: "input_text",
+            value: "REDACTED".to_owned(),
+        }],
+    }]);
+    state.tasks_view.detail_open = true;
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| {
+            render_runtime_preview(
+                frame,
+                &state,
+                capabilities(ColorDepth::Ansi16),
+                "api.example.com:443",
+            )
+        })
+        .expect("render tasks");
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("task-complete"));
+    assert!(rendered.contains("REDACTED"));
+    assert!(!rendered.contains("Cancel task"));
+}
+
 fn catalog_entry() -> SkillCatalogEntrySnapshot {
     SkillCatalogEntrySnapshot {
         identity: SkillCatalogEntryIdentitySnapshot {

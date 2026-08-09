@@ -3,6 +3,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
+use zen_agent_tui_app::app::{
+    OperatorMutation, PendingOperatorMutation, TaskMutationIntent, TaskOperatorReason,
+};
 use zen_agent_tui_app::effect::{
     Effect, EffectHandler, EffectId, EffectKind, EffectResult, EffectScope,
     TypedClientEffectHandler,
@@ -102,4 +105,78 @@ async fn spawn_service() -> (
 
 fn sqlite_url(path: PathBuf) -> String {
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+#[tokio::test]
+async fn tasks_fetch_and_cancel_effect_use_typed_task_id_and_fixed_note() {
+    let (endpoint, shutdown, server) = spawn_service().await;
+    let session = zen_agent_client::session::start_session(endpoint.clone())
+        .await
+        .expect("start session");
+    let submitted = zen_agent_client::session::submit_prompt(
+        endpoint.clone(),
+        session.session_id,
+        "approval:deploy prod".to_owned(),
+    )
+    .await
+    .expect("create cancellable task");
+    assert!(!submitted.task_id.is_empty());
+
+    let handler = TypedClientEffectHandler::new(endpoint.clone());
+    let (service_tx, _service_rx) = mpsc::channel(1);
+    let fetched = handler
+        .run(
+            Effect::new(EffectId(10), EffectScope::root(), EffectKind::FetchTasks),
+            service_tx.clone(),
+            None,
+        )
+        .await
+        .expect("tasks completion");
+    match fetched.result {
+        EffectResult::TasksFetched(tasks) => {
+            assert!(tasks.iter().any(|task| task.task_id == submitted.task_id));
+        }
+        other => panic!("unexpected tasks result: {other:?}"),
+    }
+
+    let intent = OperatorMutation::Task(TaskMutationIntent::Cancel {
+        task_id: submitted.task_id.clone(),
+        reason: TaskOperatorReason::Cancel,
+    });
+    let cancelled = handler
+        .run(
+            Effect::new(
+                EffectId(11),
+                EffectScope::root(),
+                EffectKind::ExecuteOperatorMutation {
+                    pending: PendingOperatorMutation {
+                        intent: intent.clone(),
+                        summary_code: "operator.task.cancel",
+                    },
+                },
+            ),
+            service_tx,
+            None,
+        )
+        .await
+        .expect("cancel completion");
+    assert_eq!(
+        cancelled.result,
+        EffectResult::OperatorMutationApplied { intent }
+    );
+    assert_eq!(
+        TaskOperatorReason::Cancel.as_service_note(),
+        "canceled from tui dashboard"
+    );
+    let task = zen_agent_client::task::get_task(endpoint, submitted.task_id)
+        .await
+        .expect("fetch cancelled task")
+        .expect("task exists");
+    assert_eq!(task.lifecycle_state, "CANCELED");
+
+    let _ = shutdown.send(());
+    server
+        .await
+        .expect("service task join")
+        .expect("service stop");
 }

@@ -51,6 +51,7 @@ pub enum LocalSlashCommand {
     Context,
     Clear,
     Status,
+    Tasks,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +64,134 @@ pub enum OperatorAction {
     Activate,
     Escape,
     SetFilter(String),
+    RequestMutation(OperatorMutation),
+    RetryMutation,
+    CancelMutation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskOperatorReason {
+    Cancel,
+}
+
+impl TaskOperatorReason {
+    pub const fn as_service_note(self) -> &'static str {
+        match self {
+            Self::Cancel => "canceled from tui dashboard",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskMutationIntent {
+    Cancel {
+        task_id: String,
+        reason: TaskOperatorReason,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpOperatorReason {
+    Enable,
+    Disable,
+}
+
+impl McpOperatorReason {
+    pub const fn as_service_reason(self) -> &'static str {
+        match self {
+            Self::Enable => "enabled from tui dashboard",
+            Self::Disable => "disabled from tui dashboard",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpMutationIntent {
+    SetEnabled {
+        server_id: String,
+        enabled: bool,
+        reason: McpOperatorReason,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelOperatorReason {
+    Approve,
+    Reject,
+    Reset,
+}
+
+impl ChannelOperatorReason {
+    pub const fn as_service_reason(self) -> &'static str {
+        match self {
+            Self::Approve => "approved from tui dashboard",
+            Self::Reject => "rejected from tui dashboard",
+            Self::Reset => "reset from tui dashboard",
+        }
+    }
+}
+
+pub const OPERATOR_ID: &str = "tui-dashboard";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelMutationIntent {
+    Approve {
+        adapter_id: String,
+        external_user_id: String,
+        external_thread_id: String,
+        workspace_id: String,
+        session_id: Option<String>,
+    },
+    Reject {
+        adapter_id: String,
+        external_user_id: String,
+        external_thread_id: String,
+        workspace_id: String,
+    },
+    Reset {
+        binding_kind: String,
+        binding_id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillMutationIntent {
+    Attach {
+        session_id: String,
+        skill_name: String,
+        expected_revision: u64,
+    },
+    ResolveProposal {
+        session_id: String,
+        proposal_id: String,
+        accept: bool,
+        expected_revision: u64,
+    },
+    Detach {
+        session_id: String,
+        skill_name: String,
+        expected_revision: u64,
+    },
+    RecordFeedback {
+        workspace_id: String,
+        skill_name: String,
+        lifecycle_version_id: Option<String>,
+        choice: zen_agent_client::ExplicitSkillFeedbackChoice,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperatorMutation {
+    Task(TaskMutationIntent),
+    Skill(SkillMutationIntent),
+    Mcp(McpMutationIntent),
+    Channel(ChannelMutationIntent),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingOperatorMutation {
+    pub intent: OperatorMutation,
+    pub summary_code: &'static str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,7 +1,9 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use zen_agent_presentation::{BlockId, BlockMeta, CollapsePosture, Sensitivity, StatusBlock};
 use zen_agent_tui_app::app::{
-    reduce, Action, AppState, ComposerAction, NavigationAction, Route, WorkViewKind,
+    reduce, Action, AppState, ComposerAction, Confirmation, NavigationAction, OperatorAction,
+    OperatorMutation, OperatorMutationState, Route, TaskMutationIntent, TaskOperatorReason,
+    WorkViewKind,
 };
 use zen_agent_tui_app::effect::EffectKind;
 use zen_agent_tui_app::effect::{EffectCompletion, EffectFailureCode, EffectResult};
@@ -159,5 +161,169 @@ fn status_completions_are_independent_and_reject_duplicates() {
     assert!(matches!(
         state.status_view.skill_catalog,
         zen_agent_tui_app::app::LoadState::Failed(EffectFailureCode::OperatorFetchFailed)
+    ));
+}
+
+#[test]
+fn tasks_selection_detail_and_cancel_reuse_confirmation_lifecycle() {
+    let mut state = AppState::default();
+    let opened = reduce(
+        &mut state,
+        Action::Operator(OperatorAction::Open(WorkViewKind::Tasks)),
+    );
+    assert!(matches!(
+        opened.effects.as_slice(),
+        [zen_agent_tui_app::effect::Effect {
+            kind: EffectKind::FetchTasks,
+            ..
+        }]
+    ));
+    let fetch = opened.effects[0].clone();
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: fetch.id,
+            scope: fetch.scope,
+            result: EffectResult::TasksFetched(vec![task_block("task-1", "RUNNING")]),
+        }),
+    );
+
+    reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    assert!(state.tasks_view.detail_open);
+    let requested = reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    assert!(requested.effects.is_empty());
+    let pending = match state.confirmation.as_ref() {
+        Some(Confirmation::OperatorMutation(pending)) => pending.clone(),
+        other => panic!("expected operator confirmation, got {other:?}"),
+    };
+    assert_eq!(
+        pending.intent,
+        OperatorMutation::Task(TaskMutationIntent::Cancel {
+            task_id: "task-1".to_owned(),
+            reason: TaskOperatorReason::Cancel,
+        })
+    );
+
+    let submitted = reduce(
+        &mut state,
+        Action::Confirmation(zen_agent_tui_app::app::ConfirmationAction::Confirm),
+    );
+    assert!(matches!(
+        submitted.effects.as_slice(),
+        [zen_agent_tui_app::effect::Effect {
+            kind: EffectKind::ExecuteOperatorMutation { .. },
+            ..
+        }]
+    ));
+    assert!(matches!(
+        state.operator_mutation,
+        OperatorMutationState::Submitting { .. }
+    ));
+    let blocked_route_change = reduce(&mut state, Action::Operator(OperatorAction::ReturnToChat));
+    assert!(blocked_route_change.effects.is_empty());
+    assert_eq!(state.route, Route::WorkView(WorkViewKind::Tasks));
+    let duplicate = reduce(&mut state, Action::Operator(OperatorAction::RetryMutation));
+    assert!(duplicate.effects.is_empty());
+
+    let mutation = submitted.effects[0].clone();
+    let completed = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: mutation.id,
+            scope: mutation.scope,
+            result: EffectResult::OperatorMutationApplied {
+                intent: pending.intent,
+            },
+        }),
+    );
+    assert!(matches!(
+        state.operator_mutation,
+        OperatorMutationState::Idle
+    ));
+    assert!(matches!(
+        completed.effects.as_slice(),
+        [zen_agent_tui_app::effect::Effect {
+            kind: EffectKind::FetchTasks,
+            ..
+        }]
+    ));
+}
+
+fn task_block(task_id: &str, state: &str) -> zen_agent_presentation::TaskStatusBlock {
+    zen_agent_presentation::TaskStatusBlock {
+        meta: BlockMeta {
+            id: BlockId(format!("task-{task_id}")),
+            revision: 1,
+            stream_key: None,
+            sequence_no: None,
+            occurred_at: None,
+            sensitivity: Sensitivity::OperatorSafe,
+            collapse: CollapsePosture::Expanded,
+        },
+        task_id: task_id.to_owned(),
+        state: state.to_owned(),
+        fields: vec![],
+    }
+}
+
+#[test]
+fn failed_task_cancel_retries_same_typed_intent_and_can_be_cleared() {
+    let mut state = AppState::default();
+    let fetch = reduce(
+        &mut state,
+        Action::Operator(OperatorAction::Open(WorkViewKind::Tasks)),
+    )
+    .effects
+    .remove(0);
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: fetch.id,
+            scope: fetch.scope,
+            result: EffectResult::TasksFetched(vec![task_block("task-retry", "RUNNING")]),
+        }),
+    );
+    reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    let first = reduce(
+        &mut state,
+        Action::Confirmation(zen_agent_tui_app::app::ConfirmationAction::Confirm),
+    )
+    .effects
+    .remove(0);
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: first.id,
+            scope: first.scope,
+            result: EffectResult::Failed(EffectFailureCode::OperatorMutationFailed),
+        }),
+    );
+    let failed_pending = match &state.operator_mutation {
+        OperatorMutationState::Failed { pending } => pending.clone(),
+        other => panic!("expected failed mutation, got {other:?}"),
+    };
+
+    let retried = reduce(&mut state, Action::Operator(OperatorAction::RetryMutation));
+    assert!(matches!(
+        retried.effects.as_slice(),
+        [zen_agent_tui_app::effect::Effect {
+            kind: EffectKind::ExecuteOperatorMutation { pending },
+            ..
+        }] if *pending == failed_pending
+    ));
+    let retry = retried.effects[0].clone();
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: retry.id,
+            scope: retry.scope,
+            result: EffectResult::Failed(EffectFailureCode::OperatorMutationFailed),
+        }),
+    );
+    reduce(&mut state, Action::Operator(OperatorAction::CancelMutation));
+    assert!(matches!(
+        state.operator_mutation,
+        OperatorMutationState::Idle
     ));
 }

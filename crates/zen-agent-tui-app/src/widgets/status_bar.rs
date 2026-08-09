@@ -108,5 +108,6 @@ const fn effect_failure_label(code: EffectFailureCode) -> &'static str {
         EffectFailureCode::ApprovalFailed => "effect_approval_failed",
         EffectFailureCode::Cancelled => "effect_cancelled",
         EffectFailureCode::OperatorFetchFailed => "effect_operator_fetch_failed",
+        EffectFailureCode::OperatorMutationFailed => "effect_operator_mutation_failed",
     }
 }
