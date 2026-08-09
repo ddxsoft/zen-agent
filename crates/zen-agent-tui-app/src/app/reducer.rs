@@ -322,6 +322,7 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
         }
         EffectResult::TasksFetched(_) => state.tasks_view.data.is_loading_effect(completion.id),
         EffectResult::SkillsFetched(_) => state.skills_view.data.is_loading_effect(completion.id),
+        EffectResult::McpFetched(_) => state.mcp_view.data.is_loading_effect(completion.id),
         EffectResult::OperatorMutationApplied { intent } => state
             .operator_mutation
             .matches_submission(completion.id, intent),
@@ -505,6 +506,11 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             clamp_skills_selection(state);
             state.dirty.work_view = true;
         }
+        EffectResult::McpFetched(data) => {
+            state.mcp_view.data = LoadState::Ready(data);
+            clamp_mcp_selection(state);
+            state.dirty.work_view = true;
+        }
         EffectResult::OperatorMutationApplied { .. } => {
             state.operator_mutation = OperatorMutationState::Idle;
             state.dirty.overlay = true;
@@ -512,6 +518,15 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             if state.route == Route::WorkView(WorkViewKind::Tasks) && state.can_issue_effects(1) {
                 let refresh = state.issue_effect(EffectKind::FetchTasks);
                 state.tasks_view.data = LoadState::Loading {
+                    effect_id: refresh.id,
+                };
+                state.dirty.work_view = true;
+                effects.push(refresh);
+            } else if state.route == Route::WorkView(WorkViewKind::Mcp)
+                && state.can_issue_effects(1)
+            {
+                let refresh = state.issue_effect(EffectKind::FetchMcp);
+                state.mcp_view.data = LoadState::Loading {
                     effect_id: refresh.id,
                 };
                 state.dirty.work_view = true;
@@ -610,6 +625,9 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 state.dirty.work_view = true;
             } else if state.skills_view.data.is_loading_effect(completion.id) {
                 state.skills_view.data = LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
+                state.dirty.work_view = true;
+            } else if state.mcp_view.data.is_loading_effect(completion.id) {
+                state.mcp_view.data = LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
                 state.dirty.work_view = true;
             }
             state.notifications.push(AppNotice {
@@ -1259,6 +1277,7 @@ fn execute_local_slash(state: &mut AppState, command: LocalSlashCommand) -> Redu
         LocalSlashCommand::Skills => {
             reduce_operator(state, OperatorAction::Open(WorkViewKind::Skills))
         }
+        LocalSlashCommand::Mcp => reduce_operator(state, OperatorAction::Open(WorkViewKind::Mcp)),
     }
 }
 
@@ -1322,6 +1341,20 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
             state.dirty = DirtyRegions::ALL;
             Reduction::changed(vec![effect])
         }
+        OperatorAction::Open(WorkViewKind::Mcp) => {
+            if operator_navigation_blocked(state) || !state.can_issue_effects(1) {
+                return invalid_action(state);
+            }
+            state.route = Route::WorkView(WorkViewKind::Mcp);
+            state.mcp_view.selected = 0;
+            state.mcp_view.detail_open = false;
+            let effect = state.issue_effect(EffectKind::FetchMcp);
+            state.mcp_view.data = LoadState::Loading {
+                effect_id: effect.id,
+            };
+            state.dirty = DirtyRegions::ALL;
+            Reduction::changed(vec![effect])
+        }
         OperatorAction::Open(_) => invalid_action(state),
         OperatorAction::ReturnToChat => {
             if operator_navigation_blocked(state) {
@@ -1372,6 +1405,9 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
         OperatorAction::Refresh if state.route == Route::WorkView(WorkViewKind::Skills) => {
             issue_skills_fetch(state, true)
         }
+        OperatorAction::Refresh if state.route == Route::WorkView(WorkViewKind::Mcp) => {
+            issue_mcp_fetch(state)
+        }
         OperatorAction::MovePrevious if state.route == Route::WorkView(WorkViewKind::Tasks) => {
             move_task_selection(state, -1)
         }
@@ -1390,6 +1426,15 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
         OperatorAction::Activate if state.route == Route::WorkView(WorkViewKind::Skills) => {
             activate_skill(state)
         }
+        OperatorAction::MovePrevious if state.route == Route::WorkView(WorkViewKind::Mcp) => {
+            move_mcp_selection(state, -1)
+        }
+        OperatorAction::MoveNext if state.route == Route::WorkView(WorkViewKind::Mcp) => {
+            move_mcp_selection(state, 1)
+        }
+        OperatorAction::Activate if state.route == Route::WorkView(WorkViewKind::Mcp) => {
+            activate_mcp(state)
+        }
         OperatorAction::Escape
             if state.route == Route::WorkView(WorkViewKind::Tasks)
                 && state.tasks_view.detail_open =>
@@ -1403,6 +1448,13 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
                 && state.skills_view.detail_open =>
         {
             state.skills_view.detail_open = false;
+            state.dirty.work_view = true;
+            Reduction::changed(Vec::new())
+        }
+        OperatorAction::Escape
+            if state.route == Route::WorkView(WorkViewKind::Mcp) && state.mcp_view.detail_open =>
+        {
+            state.mcp_view.detail_open = false;
             state.dirty.work_view = true;
             Reduction::changed(Vec::new())
         }
@@ -1515,6 +1567,81 @@ fn activate_skill(state: &mut AppState) -> Reduction {
         return Reduction::changed(vec![]);
     }
     request_operator_mutation(state, pending.expect("checked").intent)
+}
+
+fn issue_mcp_fetch(state: &mut AppState) -> Reduction {
+    if matches!(state.mcp_view.data, LoadState::Loading { .. }) {
+        return Reduction::unchanged();
+    }
+    if !state.can_issue_effects(1) {
+        return invalid_action(state);
+    }
+    let effect = state.issue_effect(EffectKind::FetchMcp);
+    state.mcp_view.data = LoadState::Loading {
+        effect_id: effect.id,
+    };
+    state.dirty.work_view = true;
+    Reduction::changed(vec![effect])
+}
+
+fn mcp_data(state: &AppState) -> Option<&McpViewData> {
+    match &state.mcp_view.data {
+        LoadState::Ready(data) => Some(data),
+        LoadState::Degraded { last_good, .. } => Some(last_good),
+        _ => None,
+    }
+}
+
+fn clamp_mcp_selection(state: &mut AppState) {
+    let len = mcp_data(state).map_or(0, |data| data.rows.len());
+    if len == 0 {
+        state.mcp_view.selected = 0;
+        state.mcp_view.detail_open = false;
+    } else if state.mcp_view.selected >= len {
+        state.mcp_view.selected = len - 1;
+    }
+}
+
+fn move_mcp_selection(state: &mut AppState, delta: i32) -> Reduction {
+    let len = mcp_data(state).map_or(0, |data| data.rows.len());
+    if len == 0 {
+        return Reduction::unchanged();
+    }
+    let next = if delta < 0 {
+        state
+            .mcp_view
+            .selected
+            .saturating_sub(delta.unsigned_abs() as usize)
+    } else {
+        state
+            .mcp_view
+            .selected
+            .saturating_add(delta as usize)
+            .min(len - 1)
+    };
+    if next == state.mcp_view.selected {
+        return Reduction::unchanged();
+    }
+    state.mcp_view.selected = next;
+    state.mcp_view.detail_open = false;
+    state.dirty.work_view = true;
+    Reduction::changed(vec![])
+}
+
+fn activate_mcp(state: &mut AppState) -> Reduction {
+    let pending = mcp_data(state)
+        .and_then(|data| data.rows.get(state.mcp_view.selected))
+        .and_then(|row| row.intents.first())
+        .cloned();
+    let Some(pending) = pending else {
+        return Reduction::unchanged();
+    };
+    if !state.mcp_view.detail_open {
+        state.mcp_view.detail_open = true;
+        state.dirty.work_view = true;
+        return Reduction::changed(vec![]);
+    }
+    request_operator_mutation(state, pending.intent)
 }
 
 fn task_data(state: &AppState) -> Option<&Vec<zen_agent_presentation::TaskStatusBlock>> {

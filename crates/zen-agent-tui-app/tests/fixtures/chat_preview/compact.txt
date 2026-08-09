@@ -5,12 +5,12 @@
 │you Sh│Alt+1  Status                                           │      │
 │assist│Alt+2  Tasks                                            │      │
 │notice│Alt+3  Skills                                           │      │
+│      │Alt+4  MCP                                              │      │
 │      │Ctrl+E  Open sessions                                   │      │
 │      │Ctrl+\  Open context                                    │      │
 │      │F1  Open help                                           │      │
 │      │Ctrl+C  Interrupt or clear                              │      │
 │      │Ctrl+Q  Quit                                            │      │
-│      │                                                        │      │
 ╰──────│                                                        │──────╯
 ╭Compos│                                                        │──────╮
 │Type a│                                                        │      │

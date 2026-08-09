@@ -33,6 +33,7 @@ pub struct AppState {
     pub status_view: StatusViewState,
     pub tasks_view: WorkViewState<Vec<TaskStatusBlock>>,
     pub skills_view: WorkViewState<SkillsViewData>,
+    pub mcp_view: WorkViewState<McpViewData>,
     pub operator_mutation: OperatorMutationState,
     pub(crate) approval_correlation: Option<ApprovalCorrelation>,
     pub notifications: NotificationQueue,
@@ -404,6 +405,11 @@ pub struct SkillsViewData {
     pub rows: Vec<OperatorRow<StatusBlock>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct McpViewData {
+    pub rows: Vec<OperatorRow<StatusBlock>>,
+}
+
 impl<T> Default for WorkViewState<T> {
     fn default() -> Self {
         Self {
@@ -512,6 +518,7 @@ impl Default for AppState {
             status_view: StatusViewState::default(),
             tasks_view: WorkViewState::default(),
             skills_view: WorkViewState::default(),
+            mcp_view: WorkViewState::default(),
             operator_mutation: OperatorMutationState::Idle,
             approval_correlation: None,
             notifications: NotificationQueue::default(),

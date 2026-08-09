@@ -9,13 +9,14 @@ use zen_agent_client::{
     ChatSessionDriver, ZenAgentClient,
 };
 use zen_agent_presentation::{
-    project_approval, project_control_plane_status, project_operator_skills,
+    project_approval, project_control_plane_status, project_operator_mcp, project_operator_skills,
     project_skill_catalog_status, project_tasks, PresentationBlock, ProjectionSession, StatusBlock,
 };
 
 use crate::app::{
-    OperatorMutation, OperatorRow, PendingOperatorMutation, SessionSummary, SkillMutationIntent,
-    SkillsViewData, SubmitDisposition, TaskMutationIntent, WatchMode,
+    McpMutationIntent, McpViewData, OperatorMutation, OperatorRow, PendingOperatorMutation,
+    SessionSummary, SkillMutationIntent, SkillsViewData, SubmitDisposition, TaskMutationIntent,
+    WatchMode,
 };
 use crate::runtime::{
     classify_safe_runtime_event, EffectDispatcher, ScopedServiceBatch, SequenceProcessor,
@@ -316,6 +317,7 @@ pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
         }
         EffectKind::FetchTasks => EffectFailureCode::OperatorFetchFailed,
         EffectKind::FetchSkills { .. } => EffectFailureCode::OperatorFetchFailed,
+        EffectKind::FetchMcp => EffectFailureCode::OperatorFetchFailed,
         EffectKind::ExecuteOperatorMutation { .. } => EffectFailureCode::OperatorMutationFailed,
     }
 }
@@ -817,6 +819,60 @@ impl EffectHandler for TypedClientEffectHandler {
                     Err(error) => Err(error),
                 }
             }
+            EffectKind::FetchMcp => {
+                match zen_agent_client::mcp::list_mcp_servers(self.endpoint.clone()).await {
+                    Ok(servers) => {
+                        let mut authorizations = Vec::new();
+                        for server in &servers {
+                            if let Ok(Some(authorization)) =
+                                zen_agent_client::mcp::get_mcp_authorization_status(
+                                    self.endpoint.clone(),
+                                    server.server_id.clone(),
+                                )
+                                .await
+                            {
+                                authorizations.push(authorization);
+                            }
+                        }
+                        let mut projection = ProjectionSession::new("operator:mcp");
+                        let blocks = status_blocks(project_operator_mcp(
+                            &servers,
+                            &authorizations,
+                            &mut projection,
+                        ));
+                        let rows = blocks
+                            .into_iter()
+                            .zip(servers.iter())
+                            .map(|(block, server)| {
+                                let enabled = !server.enabled;
+                                OperatorRow {
+                                    block,
+                                    intents: vec![PendingOperatorMutation {
+                                        intent: OperatorMutation::Mcp(
+                                            McpMutationIntent::SetEnabled {
+                                                server_id: server.server_id.clone(),
+                                                enabled,
+                                                reason: if enabled {
+                                                    crate::app::McpOperatorReason::Enable
+                                                } else {
+                                                    crate::app::McpOperatorReason::Disable
+                                                },
+                                            },
+                                        ),
+                                        summary_code: if enabled {
+                                            "operator.mcp.enable"
+                                        } else {
+                                            "operator.mcp.disable"
+                                        },
+                                    }],
+                                }
+                            })
+                            .collect();
+                        Ok(EffectResult::McpFetched(McpViewData { rows }))
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             EffectKind::ExecuteOperatorMutation { pending } => match pending.intent.clone() {
                 OperatorMutation::Task(TaskMutationIntent::Cancel { task_id, reason }) => {
                     zen_agent_client::task::cancel_task(
@@ -901,7 +957,7 @@ impl EffectHandler for TypedClientEffectHandler {
                         self.endpoint.clone(),
                         zen_agent_client::RecordExplicitSkillFeedbackRequest {
                             workspace_id,
-                        request_id: uuid::Uuid::new_v4().to_string(),
+                            request_id: uuid::Uuid::new_v4().to_string(),
                             stable_skill_name: skill_name,
                             lifecycle_version_id,
                             session_id: scope.session_id.clone(),
@@ -915,6 +971,20 @@ impl EffectHandler for TypedClientEffectHandler {
                         intent: pending.intent,
                     })
                 }
+                OperatorMutation::Mcp(McpMutationIntent::SetEnabled {
+                    server_id,
+                    enabled,
+                    reason,
+                }) => zen_agent_client::mcp::set_mcp_server_enabled(
+                    self.endpoint.clone(),
+                    server_id,
+                    enabled,
+                    reason.as_service_reason().to_owned(),
+                )
+                .await
+                .map(|_| EffectResult::OperatorMutationApplied {
+                    intent: pending.intent,
+                }),
                 _ => {
                     return Some(EffectCompletion {
                         id,

@@ -45,6 +45,7 @@ fn map_command(command: CommandId) -> RuntimeInput {
         CommandId::OpenStatus => Action::Operator(OperatorAction::Open(WorkViewKind::Status)),
         CommandId::OpenTasks => Action::Operator(OperatorAction::Open(WorkViewKind::Tasks)),
         CommandId::OpenSkills => Action::Operator(OperatorAction::Open(WorkViewKind::Skills)),
+        CommandId::OpenMcp => Action::Operator(OperatorAction::Open(WorkViewKind::Mcp)),
         CommandId::OpenSessions => {
             Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Sessions))
         }

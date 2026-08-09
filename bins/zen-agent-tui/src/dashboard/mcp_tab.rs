@@ -140,7 +140,7 @@ impl DashboardTabPanel for McpTab {
     }
 
     fn draw_lines(&self, _state: &DashboardState) -> Vec<String> {
-        render_mcp_tab_lines(self, self.focused)
+        projected_mcp_lines(self, self.focused)
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> TabAction {
@@ -187,7 +187,7 @@ impl DashboardTabPanel for McpTab {
     }
 }
 
-pub fn render_mcp_tab_lines(tab: &McpTab, focused: bool) -> Vec<String> {
+pub fn projected_mcp_lines(tab: &McpTab, focused: bool) -> Vec<String> {
     let mut lines = vec![
         "Active: MCP".to_owned(),
         format!("watch: {}", if focused { "focused" } else { "paused" }),
@@ -199,7 +199,18 @@ pub fn render_mcp_tab_lines(tab: &McpTab, focused: bool) -> Vec<String> {
         return lines;
     }
 
-    for (index, server) in tab.servers.iter().enumerate().take(12) {
+    let authorizations = tab
+        .authorization
+        .as_ref()
+        .map(std::slice::from_ref)
+        .unwrap_or(&[]);
+    let mut projection = zen_agent_presentation::ProjectionSession::new("legacy:operator:mcp");
+    let document =
+        zen_agent_presentation::project_operator_mcp(&tab.servers, authorizations, &mut projection);
+    for (index, block) in document.blocks.into_iter().enumerate().take(12) {
+        let zen_agent_presentation::PresentationBlock::Status(block) = block else {
+            continue;
+        };
         let marker = if index == tab.selected_index {
             ">"
         } else {
@@ -207,17 +218,32 @@ pub fn render_mcp_tab_lines(tab: &McpTab, focused: bool) -> Vec<String> {
         };
         lines.push(format!(
             "{marker} {} enabled={} transport={} runtime={} auth={} marker={}",
-            redact(&server.server_id),
-            server.enabled,
-            redact(&server.transport),
-            redact(&server.runtime_state),
-            redact(server.authorization_state.as_deref().unwrap_or("")),
-            redact(
-                server
-                    .authorization_redaction_marker
-                    .as_deref()
-                    .unwrap_or("")
-            )
+            redact(&block.summary),
+            block.state == "enabled",
+            block
+                .fields
+                .iter()
+                .find(|field| field.key == "transport")
+                .map(|field| field.value.as_str())
+                .unwrap_or(""),
+            block
+                .fields
+                .iter()
+                .find(|field| field.key == "runtime_state")
+                .map(|field| field.value.as_str())
+                .unwrap_or(""),
+            block
+                .fields
+                .iter()
+                .find(|field| field.key == "authorization_state")
+                .map(|field| field.value.as_str())
+                .unwrap_or(""),
+            block
+                .fields
+                .iter()
+                .find(|field| field.key == "authorization_server_marker")
+                .map(|field| field.value.as_str())
+                .unwrap_or("")
         ));
     }
 

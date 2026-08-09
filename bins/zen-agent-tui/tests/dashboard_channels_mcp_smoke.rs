@@ -668,7 +668,7 @@ fn mcp_tab_shows_redacted_auth_state() {
     )]);
     tab.set_authorization_status(Some(mcp_authorization("docs_http")));
 
-    let rendered = zen_agent_tui::dashboard::mcp_tab::render_mcp_tab_lines(&tab, true).join("\n");
+    let rendered = zen_agent_tui::dashboard::mcp_tab::projected_mcp_lines(&tab, true).join("\n");
 
     assert!(rendered.contains("docs_http"));
     assert!(rendered.contains("REDACTED_AUTH"));
@@ -730,7 +730,7 @@ fn mcp_enter_opens_detail_and_queues_authorization_inspect() {
             server_id: "docs_http".to_owned(),
         }
     );
-    let rendered = zen_agent_tui::dashboard::mcp_tab::render_mcp_tab_lines(&tab, true).join("\n");
+    let rendered = zen_agent_tui::dashboard::mcp_tab::projected_mcp_lines(&tab, true).join("\n");
     assert!(rendered.contains("MCP Detail"));
     assert!(rendered.contains("docs_http"));
 }
@@ -747,14 +747,14 @@ fn mcp_selection_moves_between_servers() {
         tab.handle_key(key(KeyCode::Down, KeyModifiers::NONE)),
         zen_agent_tui::dashboard::TabAction::Status("selected MCP server beta".to_owned())
     );
-    let rendered = zen_agent_tui::dashboard::mcp_tab::render_mcp_tab_lines(&tab, true).join("\n");
+    let rendered = zen_agent_tui::dashboard::mcp_tab::projected_mcp_lines(&tab, true).join("\n");
     assert!(rendered.contains("> beta"));
 }
 
 #[test]
 fn mcp_tab_empty_state_is_operator_readable() {
     let tab = zen_agent_tui::dashboard::mcp_tab::McpTab::new();
-    let rendered = zen_agent_tui::dashboard::mcp_tab::render_mcp_tab_lines(&tab, true).join("\n");
+    let rendered = zen_agent_tui::dashboard::mcp_tab::projected_mcp_lines(&tab, true).join("\n");
 
     assert!(rendered.contains("Active: MCP"));
     assert!(rendered.contains("no MCP servers reported by service"));

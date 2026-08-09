@@ -1,9 +1,10 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use zen_agent_presentation::{BlockId, BlockMeta, CollapsePosture, Sensitivity, StatusBlock};
 use zen_agent_tui_app::app::{
-    reduce, Action, AppState, ComposerAction, Confirmation, NavigationAction, OperatorAction,
-    OperatorMutation, OperatorMutationState, OperatorRow, PendingOperatorMutation, Route,
-    SkillMutationIntent, SkillsViewData, TaskMutationIntent, TaskOperatorReason, WorkViewKind,
+    reduce, Action, AppState, ComposerAction, Confirmation, McpMutationIntent, McpOperatorReason,
+    McpViewData, NavigationAction, OperatorAction, OperatorMutation, OperatorMutationState,
+    OperatorRow, PendingOperatorMutation, Route, SkillMutationIntent, SkillsViewData,
+    TaskMutationIntent, TaskOperatorReason, WorkViewKind,
 };
 use zen_agent_tui_app::effect::EffectKind;
 use zen_agent_tui_app::effect::{EffectCompletion, EffectFailureCode, EffectResult};
@@ -428,4 +429,60 @@ fn alt_three_and_skills_slash_open_skills() {
         .slash_candidates("/skills")
         .iter()
         .any(|(_, slash)| *slash == "/skills"));
+}
+
+#[test]
+fn mcp_selection_uses_projected_server_id_for_confirmation() {
+    let mut state = AppState::default();
+    let opened = reduce(
+        &mut state,
+        Action::Operator(OperatorAction::Open(WorkViewKind::Mcp)),
+    );
+    assert!(matches!(opened.effects[0].kind, EffectKind::FetchMcp));
+    let intent = OperatorMutation::Mcp(McpMutationIntent::SetEnabled {
+        server_id: "mcp.safe".to_owned(),
+        enabled: false,
+        reason: McpOperatorReason::Disable,
+    });
+    let fetch = opened.effects[0].clone();
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: fetch.id,
+            scope: fetch.scope,
+            result: EffectResult::McpFetched(McpViewData {
+                rows: vec![OperatorRow {
+                    block: status_block("mcp_server", "mcp.safe"),
+                    intents: vec![PendingOperatorMutation {
+                        intent: intent.clone(),
+                        summary_code: "operator.mcp.disable",
+                    }],
+                }],
+            }),
+        }),
+    );
+    reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    assert!(
+        matches!(state.confirmation.as_ref(), Some(Confirmation::OperatorMutation(pending)) if pending.intent == intent)
+    );
+}
+
+#[test]
+fn alt_four_and_mcp_slash_open_mcp() {
+    let registry = ActionRegistry;
+    assert_eq!(
+        map_key_event(
+            &registry,
+            KeyEvent::new(KeyCode::Char('4'), KeyModifiers::ALT)
+        ),
+        Some(RuntimeInput::Action(Action::Operator(
+            OperatorAction::Open(WorkViewKind::Mcp)
+        )))
+    );
+    assert!(registry.command_rows().contains(&("Alt+4", "MCP")));
+    assert!(registry
+        .slash_candidates("/mcp")
+        .iter()
+        .any(|(_, slash)| *slash == "/mcp"));
 }

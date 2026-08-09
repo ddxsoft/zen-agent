@@ -222,3 +222,27 @@ async fn skills_effect_uses_real_typed_grpc_and_returns_safe_rows() {
         .expect("service task join")
         .expect("service stop");
 }
+
+#[tokio::test]
+async fn mcp_effect_uses_real_typed_grpc_and_safe_projection() {
+    let (endpoint, shutdown, server) = spawn_service().await;
+    let handler = TypedClientEffectHandler::new(endpoint);
+    let (service_tx, _service_rx) = mpsc::channel(1);
+    let completion = handler
+        .run(
+            Effect::new(EffectId(30), EffectScope::root(), EffectKind::FetchMcp),
+            service_tx,
+            None,
+        )
+        .await
+        .expect("mcp completion");
+    match completion.result {
+        EffectResult::McpFetched(data) => assert!(!format!("{data:?}").contains("credential_refs")),
+        other => panic!("unexpected mcp result: {other:?}"),
+    }
+    let _ = shutdown.send(());
+    server
+        .await
+        .expect("service task join")
+        .expect("service stop");
+}

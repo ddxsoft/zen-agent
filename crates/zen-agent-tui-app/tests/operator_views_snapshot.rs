@@ -6,7 +6,7 @@ use zen_agent_presentation::{
     PresentationBlock, PresentationField, ProjectionSession, Sensitivity, StatusBlock,
 };
 use zen_agent_tui_app::app::{
-    AppState, LoadState, OperatorRow, Route, SkillsViewData, WorkViewKind,
+    AppState, LoadState, McpViewData, OperatorRow, Route, SkillsViewData, WorkViewKind,
 };
 use zen_agent_tui_app::preview::render_runtime_preview;
 use zen_agent_tui_app::terminal::{BorderSet, TerminalCapabilities};
@@ -268,4 +268,44 @@ fn skills_view_renders_only_allowlisted_projected_fields() {
     assert!(rendered.contains("next_action"));
     assert!(!rendered.contains(SECRET));
     assert!(!rendered.contains("SKILL.md"));
+}
+
+#[test]
+fn mcp_view_renders_authorization_posture_without_credentials() {
+    let mut state = AppState::default();
+    state.route = Route::WorkView(WorkViewKind::Mcp);
+    state.mcp_view.data = LoadState::Ready(McpViewData {
+        rows: vec![OperatorRow {
+            block: StatusBlock {
+                meta: meta("mcp.safe"),
+                category: "mcp_server",
+                state: "enabled".to_owned(),
+                summary: "mcp.safe".to_owned(),
+                fields: vec![PresentationField {
+                    key: "authorization_state",
+                    value: "authorized".to_owned(),
+                }],
+                reason_codes: vec![],
+            },
+            intents: vec![],
+        }],
+    });
+    state.mcp_view.detail_open = true;
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| {
+            render_runtime_preview(frame, &state, capabilities(ColorDepth::Ansi16), "safe")
+        })
+        .expect("render mcp");
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("mcp.safe"));
+    assert!(rendered.contains("authorization_state"));
+    assert!(!rendered.contains(SECRET));
 }

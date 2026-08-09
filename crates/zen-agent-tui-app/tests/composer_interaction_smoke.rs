@@ -210,6 +210,7 @@ fn slash_candidates_are_bounded_and_come_from_action_registry() {
             LocalSlashCommand::Status,
             LocalSlashCommand::Tasks,
             LocalSlashCommand::Skills,
+            LocalSlashCommand::Mcp,
             LocalSlashCommand::Sessions,
             LocalSlashCommand::Context,
             LocalSlashCommand::Help,
