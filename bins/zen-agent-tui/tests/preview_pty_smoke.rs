@@ -218,7 +218,17 @@ fn strip_csi(input: &str) -> String {
 }
 
 fn output_contains(output: &str, needle: &str) -> bool {
-    output.contains(needle) || strip_csi(output).contains(needle)
+    if output.contains(needle) {
+        return true;
+    }
+    let stripped = strip_csi(output);
+    if stripped.contains(needle) {
+        return true;
+    }
+    // Native PTY/ConPTY often place glyphs with CUP/CUF instead of literal spaces.
+    let compact_output: String = stripped.chars().filter(|c| !c.is_whitespace()).collect();
+    let compact_needle: String = needle.chars().filter(|c| !c.is_whitespace()).collect();
+    !compact_needle.is_empty() && compact_output.contains(&compact_needle)
 }
 
 fn wait_for_output(output: &Arc<Mutex<String>>, needle: &str, started: Instant) {
