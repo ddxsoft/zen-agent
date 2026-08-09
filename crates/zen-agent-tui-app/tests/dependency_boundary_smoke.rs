@@ -152,3 +152,30 @@ fn semantic_renderer_stays_typed_visible_only_and_single_layout_source() {
     assert!(!widget.contains("store.blocks().iter()"));
     assert!(!widget.contains("store.segments().iter()"));
 }
+
+#[test]
+fn dependency_scan_rejects_widget_client_and_raw_payload_access() {
+    let widget_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/widgets");
+    let widget_source = fs::read_dir(&widget_root)
+        .expect("widget directory")
+        .map(|entry| {
+            let path = entry.expect("widget entry").path();
+            fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    for forbidden in [
+        "zen_agent_client",
+        "zen_agent_proto",
+        "payload_json",
+        "approval_correlation",
+        "respond_approval",
+    ] {
+        assert!(
+            !widget_source.contains(forbidden),
+            "widget source contains forbidden dependency {forbidden}"
+        );
+    }
+}
