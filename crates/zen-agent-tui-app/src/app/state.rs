@@ -124,6 +124,26 @@ impl ConversationBlock {
             Self::Unknown(block) => &block.meta.id,
         }
     }
+
+    pub fn revision(&self) -> u64 {
+        match self {
+            Self::User(block) | Self::Assistant(block) => block.meta.revision,
+            Self::Reasoning(block) => block.meta.revision,
+            Self::Notice(block) => block.meta.revision,
+            Self::Error(block) => block.meta.revision,
+            Self::Unknown(block) => block.meta.revision,
+        }
+    }
+
+    pub fn safe_text(&self) -> &str {
+        match self {
+            Self::User(block) | Self::Assistant(block) => &block.text,
+            Self::Reasoning(block) => &block.text,
+            Self::Notice(block) => &block.code,
+            Self::Error(block) => &block.code,
+            Self::Unknown(block) => &block.omission_marker,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
