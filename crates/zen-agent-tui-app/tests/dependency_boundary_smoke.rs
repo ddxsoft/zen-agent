@@ -75,7 +75,6 @@ fn virtual_scrollback_keeps_safe_projection_and_visible_only_boundaries() {
         "src/scrollback/height_cache.rs",
         "src/scrollback/prefix_index.rs",
         "src/scrollback/viewport.rs",
-        "src/scrollback/basic_text.rs",
     ]
     .into_iter()
     .map(|relative| {
@@ -107,4 +106,42 @@ fn virtual_scrollback_keeps_safe_projection_and_visible_only_boundaries() {
     assert!(conversation_source.contains("visible.paint_segments"));
     assert!(!conversation_source.contains("for block in scrollback.store.blocks()"));
     assert!(!conversation_source.contains("for segment in scrollback.store.segments()"));
+}
+
+#[test]
+fn semantic_renderer_stays_typed_visible_only_and_single_layout_source() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read_tree = |relative: &str| {
+        let root = crate_root.join(relative);
+        fs::read_dir(&root)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", root.display()))
+            .map(|entry| {
+                let path = entry.expect("directory entry").path();
+                fs::read_to_string(&path)
+                    .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let render = read_tree("src/render");
+    let theme = read_tree("src/theme");
+    let widget = fs::read_to_string(crate_root.join("src/widgets/conversation.rs"))
+        .expect("conversation widget source");
+    for forbidden in [
+        "payload_json",
+        "zen_agent_proto",
+        "zen_agent_service",
+        "zen_agent_app",
+        "latest_provider_error_message",
+        "tool_result_legacy",
+        "std::process::Command",
+    ] {
+        assert!(!render.contains(forbidden), "render contains {forbidden}");
+        assert!(!theme.contains(forbidden), "theme contains {forbidden}");
+    }
+    assert!(widget.contains("visible.paint_segments"));
+    assert!(widget.contains("layout_segment"));
+    assert!(!widget.contains("layout_basic_text"));
+    assert!(!widget.contains("store.blocks().iter()"));
+    assert!(!widget.contains("store.segments().iter()"));
 }
