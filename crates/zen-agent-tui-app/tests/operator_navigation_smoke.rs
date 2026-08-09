@@ -45,14 +45,20 @@ fn status_route_issues_two_independent_fetches_and_returns_to_chat() {
     );
     assert!(duplicate.effects.is_empty());
 
-    let blocked = reduce(
+    let diagnostics = reduce(
         &mut state,
         Action::Operator(zen_agent_tui_app::app::OperatorAction::Open(
             WorkViewKind::Diagnostics,
         )),
     );
-    assert_eq!(state.route, Route::WorkView(WorkViewKind::Status));
-    assert!(blocked.effects.is_empty());
+    assert_eq!(state.route, Route::WorkView(WorkViewKind::Diagnostics));
+    assert!(matches!(
+        diagnostics.effects.as_slice(),
+        [zen_agent_tui_app::effect::Effect {
+            kind: EffectKind::FetchDiagnostics { .. },
+            ..
+        }]
+    ));
 
     reduce(
         &mut state,

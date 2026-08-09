@@ -179,3 +179,35 @@ fn dependency_scan_rejects_widget_client_and_raw_payload_access() {
         );
     }
 }
+
+#[test]
+fn work_views_stay_render_only_and_do_not_reintroduce_legacy_runtime_dependencies() {
+    let views_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/views");
+    let views_source = fs::read_dir(&views_root)
+        .expect("views directory")
+        .map(|entry| {
+            let path = entry.expect("view entry").path();
+            fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    for forbidden in [
+        "zen_agent_client",
+        "zen_agent_proto",
+        "zen_agent_service",
+        "zen_agent_app",
+        "zen_agent_adapters",
+        "zen_agent_tui",
+        "dashboard::",
+        "event::poll",
+        "Terminal::new",
+        "EnterAlternateScreen",
+    ] {
+        assert!(
+            !views_source.contains(forbidden),
+            "work-view source contains forbidden dependency {forbidden}"
+        );
+    }
+}
