@@ -6,7 +6,7 @@ pub use scope::*;
 
 use crate::app::{
     ApprovalDecision, ConversationBlock, OperatorMutation, PendingOperatorMutation, SessionSummary,
-    SubmitDisposition,
+    SkillsViewData, SubmitDisposition,
 };
 use zen_agent_presentation::StatusBlock;
 
@@ -61,6 +61,9 @@ pub enum EffectKind {
     FetchStatusSnapshot,
     FetchStatusSkillCatalog,
     FetchTasks,
+    FetchSkills {
+        refresh_catalog: bool,
+    },
     ExecuteOperatorMutation {
         pending: PendingOperatorMutation,
     },
@@ -114,6 +117,7 @@ pub enum EffectResult {
     StatusSnapshotFetched(Vec<StatusBlock>),
     StatusSkillCatalogFetched(Vec<StatusBlock>),
     TasksFetched(Vec<zen_agent_presentation::TaskStatusBlock>),
+    SkillsFetched(SkillsViewData),
     OperatorMutationApplied {
         intent: OperatorMutation,
     },

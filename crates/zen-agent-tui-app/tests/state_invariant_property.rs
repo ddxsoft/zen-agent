@@ -238,6 +238,7 @@ fn dirty_region_constants_cover_none_and_all() {
             composer: false,
             status_bar: false,
             overlay: false,
+            work_view: false,
         }
     );
     assert_eq!(
@@ -250,6 +251,7 @@ fn dirty_region_constants_cover_none_and_all() {
             composer: true,
             status_bar: true,
             overlay: true,
+            work_view: true,
         }
     );
 }

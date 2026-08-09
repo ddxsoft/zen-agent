@@ -12,7 +12,9 @@ pulldown-cmark.workspace = true
 ratatui.workspace = true
 syntect.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+time.workspace = true
 unicode-width.workspace = true
+uuid.workspace = true
 zen-agent-client.workspace = true
 zen-agent-presentation.workspace = true
 

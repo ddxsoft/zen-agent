@@ -2,14 +2,14 @@
 │Zen Agent | connection: connected | session: Alpha | watch: stream | r│
 ╰──────╭Commands────────────────────────────────────────────────╮──────╯
 ╭Conver│Ctrl+K  Open commands                                   │──────╮
-│you Sh│Ctrl+E  Open sessions                                   │      │
-│assist│Ctrl+\  Open context                                    │      │
-│notice│F1  Open help                                           │      │
+│you Sh│Alt+1  Status                                           │      │
+│assist│Alt+2  Tasks                                            │      │
+│notice│Alt+3  Skills                                           │      │
+│      │Ctrl+E  Open sessions                                   │      │
+│      │Ctrl+\  Open context                                    │      │
+│      │F1  Open help                                           │      │
 │      │Ctrl+C  Interrupt or clear                              │      │
 │      │Ctrl+Q  Quit                                            │      │
-│      │                                                        │      │
-│      │                                                        │      │
-│      │                                                        │      │
 │      │                                                        │      │
 ╰──────│                                                        │──────╯
 ╭Compos│                                                        │──────╮

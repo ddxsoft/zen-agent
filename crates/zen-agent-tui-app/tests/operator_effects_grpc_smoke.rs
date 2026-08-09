@@ -180,3 +180,45 @@ async fn tasks_fetch_and_cancel_effect_use_typed_task_id_and_fixed_note() {
         .expect("service task join")
         .expect("service stop");
 }
+
+#[tokio::test]
+async fn skills_effect_uses_real_typed_grpc_and_returns_safe_rows() {
+    let (endpoint, shutdown, server) = spawn_service().await;
+    let session = zen_agent_client::session::start_session(endpoint.clone())
+        .await
+        .expect("start skills session");
+    let handler = TypedClientEffectHandler::new(endpoint);
+    let (service_tx, _service_rx) = mpsc::channel(1);
+    let completion = handler
+        .run(
+            Effect::new(
+                EffectId(20),
+                EffectScope {
+                    generation: 0,
+                    session_id: Some(session.session_id),
+                },
+                EffectKind::FetchSkills {
+                    refresh_catalog: true,
+                },
+            ),
+            service_tx,
+            None,
+        )
+        .await
+        .expect("bounded skills completion");
+    match completion.result {
+        EffectResult::SkillsFetched(data) => {
+            assert!(!data.summary.is_empty());
+            let rendered = format!("{data:?}");
+            assert!(!rendered.contains("SKILL.md"));
+            assert!(!rendered.contains("human_summary"));
+            assert!(!rendered.contains("source_root_identity"));
+        }
+        other => panic!("unexpected skills result: {other:?}"),
+    }
+    let _ = shutdown.send(());
+    server
+        .await
+        .expect("service task join")
+        .expect("service stop");
+}

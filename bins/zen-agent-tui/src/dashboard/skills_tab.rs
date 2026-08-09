@@ -360,7 +360,7 @@ impl SkillsTab {
         ))
     }
 
-    fn render_lines(&self) -> Vec<String> {
+    fn projected_lines(&self) -> Vec<String> {
         let mut lines = vec![
             "Active: Skills".to_owned(),
             "keys: Up/Down select | Enter detail/confirm | Esc list/cancel | r refresh | u use | h/x/n feedback".to_owned(),
@@ -390,7 +390,31 @@ impl SkillsTab {
             lines.push("no skills reported by service".to_owned());
             return lines;
         }
-        for entry in &catalog.entries {
+        let daily = self
+            .focus_plan
+            .as_ref()
+            .map(|(_, plan)| plan)
+            .or(self.recommendation_plan.as_ref());
+        let mut projection =
+            zen_agent_presentation::ProjectionSession::new("legacy:operator:skills");
+        let document = zen_agent_presentation::project_operator_skills(
+            catalog,
+            self.session_skill_state.as_ref(),
+            daily,
+            self.session_skill_preview.as_ref(),
+            &mut projection,
+        );
+        for block in document.blocks.into_iter().skip(1) {
+            let zen_agent_presentation::PresentationBlock::Status(block) = block else {
+                continue;
+            };
+            let Some(entry) = catalog
+                .entries
+                .iter()
+                .find(|entry| entry.identity.stable_name == block.summary)
+            else {
+                continue;
+            };
             let name = &entry.identity.stable_name;
             let marker = if self.selected_name.as_deref() == Some(name) {
                 ">"
@@ -418,7 +442,7 @@ impl SkillsTab {
                 .unwrap_or_default();
             lines.push(format!(
                 "{marker} {name}{active} | {}{recommendation}",
-                entry.availability.as_str()
+                block.state
             ));
         }
         if self.pane == SkillsPane::Detail {
@@ -550,7 +574,7 @@ impl DashboardTabPanel for SkillsTab {
         DashboardTab::Skills
     }
     fn draw_lines(&self, _state: &DashboardState) -> Vec<String> {
-        self.render_lines()
+        self.projected_lines()
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> TabAction {

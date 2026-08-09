@@ -2,10 +2,12 @@ use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use zen_agent_client::snapshots::*;
 use zen_agent_presentation::{
-    project_skill_catalog_status, BlockId, BlockMeta, CollapsePosture, PresentationBlock,
-    PresentationField, ProjectionSession, Sensitivity, StatusBlock,
+    project_operator_skills, project_skill_catalog_status, BlockId, BlockMeta, CollapsePosture,
+    PresentationBlock, PresentationField, ProjectionSession, Sensitivity, StatusBlock,
 };
-use zen_agent_tui_app::app::{AppState, LoadState, Route, WorkViewKind};
+use zen_agent_tui_app::app::{
+    AppState, LoadState, OperatorRow, Route, SkillsViewData, WorkViewKind,
+};
 use zen_agent_tui_app::preview::render_runtime_preview;
 use zen_agent_tui_app::terminal::{BorderSet, TerminalCapabilities};
 use zen_agent_tui_app::theme::ColorDepth;
@@ -129,6 +131,12 @@ fn skill_catalog_projection_keeps_only_stable_operator_fields() {
         .blocks
         .iter()
         .all(|block| matches!(block, PresentationBlock::Status(_))));
+
+    let operator = project_operator_skills(&catalog, None, None, None, &mut session);
+    let operator_debug = format!("{operator:?}");
+    assert!(operator_debug.contains("skill.demo"));
+    assert!(!operator_debug.contains(SECRET));
+    assert!(!operator_debug.contains("skills/demo/SKILL.md"));
 }
 
 #[test]
@@ -218,4 +226,46 @@ fn catalog_entry() -> SkillCatalogEntrySnapshot {
         shadowed_sources: vec![],
         human_summary: SECRET.to_owned(),
     }
+}
+
+#[test]
+fn skills_view_renders_only_allowlisted_projected_fields() {
+    let mut state = AppState::default();
+    state.route = Route::WorkView(WorkViewKind::Skills);
+    state.skills_view.data = LoadState::Ready(SkillsViewData {
+        summary: vec![status_block("skills_summary", "Unified Skills")],
+        rows: vec![OperatorRow {
+            block: StatusBlock {
+                meta: meta("skill.demo"),
+                category: "skill",
+                state: "ready".to_owned(),
+                summary: "skill.demo".to_owned(),
+                fields: vec![PresentationField {
+                    key: "next_action",
+                    value: "attach".to_owned(),
+                }],
+                reason_codes: vec!["skill.ready".to_owned()],
+            },
+            intents: vec![],
+        }],
+    });
+    state.skills_view.detail_open = true;
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| {
+            render_runtime_preview(frame, &state, capabilities(ColorDepth::Ansi16), "safe")
+        })
+        .expect("render skills");
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("skill.demo"));
+    assert!(rendered.contains("next_action"));
+    assert!(!rendered.contains(SECRET));
+    assert!(!rendered.contains("SKILL.md"));
 }

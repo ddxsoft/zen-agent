@@ -52,6 +52,7 @@ pub enum LocalSlashCommand {
     Clear,
     Status,
     Tasks,
+    Skills,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

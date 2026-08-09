@@ -2,8 +2,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use zen_agent_presentation::{BlockId, BlockMeta, CollapsePosture, Sensitivity, StatusBlock};
 use zen_agent_tui_app::app::{
     reduce, Action, AppState, ComposerAction, Confirmation, NavigationAction, OperatorAction,
-    OperatorMutation, OperatorMutationState, Route, TaskMutationIntent, TaskOperatorReason,
-    WorkViewKind,
+    OperatorMutation, OperatorMutationState, OperatorRow, PendingOperatorMutation, Route,
+    SkillMutationIntent, SkillsViewData, TaskMutationIntent, TaskOperatorReason, WorkViewKind,
 };
 use zen_agent_tui_app::effect::EffectKind;
 use zen_agent_tui_app::effect::{EffectCompletion, EffectFailureCode, EffectResult};
@@ -326,4 +326,106 @@ fn failed_task_cancel_retries_same_typed_intent_and_can_be_cleared() {
         state.operator_mutation,
         OperatorMutationState::Idle
     ));
+}
+
+#[test]
+fn skills_route_preserves_snapshot_identity_through_confirmation() {
+    let mut state = AppState::default();
+    state.session.selected_session_id = Some("session-skill".to_owned());
+    let opened = reduce(
+        &mut state,
+        Action::Operator(OperatorAction::Open(WorkViewKind::Skills)),
+    );
+    assert!(matches!(
+        opened.effects.as_slice(),
+        [zen_agent_tui_app::effect::Effect {
+            kind: EffectKind::FetchSkills {
+                refresh_catalog: false
+            },
+            ..
+        }]
+    ));
+    let fetch = opened.effects[0].clone();
+    let intent = OperatorMutation::Skill(SkillMutationIntent::Attach {
+        session_id: "session-skill".to_owned(),
+        skill_name: "skill.demo".to_owned(),
+        expected_revision: 7,
+    });
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: fetch.id,
+            scope: fetch.scope,
+            result: EffectResult::SkillsFetched(SkillsViewData {
+                summary: vec![status_block("skills_summary", "1 skill")],
+                rows: vec![OperatorRow {
+                    block: status_block("skill", "skill.demo"),
+                    intents: vec![PendingOperatorMutation {
+                        intent: intent.clone(),
+                        summary_code: "operator.skill.attach",
+                    }],
+                }],
+            }),
+        }),
+    );
+    reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    assert!(state.skills_view.detail_open);
+    reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    let pending = match state.confirmation.as_ref() {
+        Some(Confirmation::OperatorMutation(pending)) => pending,
+        other => panic!("expected skill confirmation, got {other:?}"),
+    };
+    assert_eq!(pending.intent, intent);
+
+    let duplicate = reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    assert!(duplicate.effects.is_empty());
+    let submitted = reduce(
+        &mut state,
+        Action::Confirmation(zen_agent_tui_app::app::ConfirmationAction::Confirm),
+    );
+    assert!(matches!(
+        submitted.effects.as_slice(),
+        [zen_agent_tui_app::effect::Effect {
+            kind: EffectKind::ExecuteOperatorMutation { pending },
+            ..
+        }] if pending.intent == intent
+    ));
+}
+
+fn status_block(category: &'static str, summary: &str) -> StatusBlock {
+    StatusBlock {
+        meta: BlockMeta {
+            id: BlockId(format!("{category}-{summary}")),
+            revision: 1,
+            stream_key: None,
+            sequence_no: None,
+            occurred_at: None,
+            sensitivity: Sensitivity::OperatorSafe,
+            collapse: CollapsePosture::Expanded,
+        },
+        category,
+        state: "ready".to_owned(),
+        summary: summary.to_owned(),
+        fields: vec![],
+        reason_codes: vec![],
+    }
+}
+
+#[test]
+fn alt_three_and_skills_slash_open_skills() {
+    let registry = ActionRegistry;
+    assert_eq!(
+        map_key_event(
+            &registry,
+            KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT),
+        ),
+        Some(RuntimeInput::Action(Action::Operator(
+            OperatorAction::Open(WorkViewKind::Skills)
+        )))
+    );
+    assert!(registry.command_rows().contains(&("Alt+3", "Skills")));
+    assert!(registry
+        .slash_candidates("/skills")
+        .iter()
+        .any(|(_, slash)| *slash == "/skills"));
 }

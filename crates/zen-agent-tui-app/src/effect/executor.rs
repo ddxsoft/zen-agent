@@ -9,12 +9,13 @@ use zen_agent_client::{
     ChatSessionDriver, ZenAgentClient,
 };
 use zen_agent_presentation::{
-    project_approval, project_control_plane_status, project_skill_catalog_status, project_tasks,
-    PresentationBlock, ProjectionSession, StatusBlock,
+    project_approval, project_control_plane_status, project_operator_skills,
+    project_skill_catalog_status, project_tasks, PresentationBlock, ProjectionSession, StatusBlock,
 };
 
 use crate::app::{
-    OperatorMutation, SessionSummary, SubmitDisposition, TaskMutationIntent, WatchMode,
+    OperatorMutation, OperatorRow, PendingOperatorMutation, SessionSummary, SkillMutationIntent,
+    SkillsViewData, SubmitDisposition, TaskMutationIntent, WatchMode,
 };
 use crate::runtime::{
     classify_safe_runtime_event, EffectDispatcher, ScopedServiceBatch, SequenceProcessor,
@@ -314,6 +315,7 @@ pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
             EffectFailureCode::OperatorFetchFailed
         }
         EffectKind::FetchTasks => EffectFailureCode::OperatorFetchFailed,
+        EffectKind::FetchSkills { .. } => EffectFailureCode::OperatorFetchFailed,
         EffectKind::ExecuteOperatorMutation { .. } => EffectFailureCode::OperatorMutationFailed,
     }
 }
@@ -651,6 +653,170 @@ impl EffectHandler for TypedClientEffectHandler {
                         EffectResult::TasksFetched(blocks)
                     })
             }
+            EffectKind::FetchSkills { refresh_catalog } => {
+                match zen_agent_client::skill::list_skill_catalog(
+                    self.endpoint.clone(),
+                    refresh_catalog,
+                )
+                .await
+                {
+                    Ok(catalog) => {
+                        let session_state = match scope.session_id.as_ref() {
+                            Some(session_id) => zen_agent_client::skill::get_session_skill_state(
+                                self.endpoint.clone(),
+                                session_id.clone(),
+                            )
+                            .await
+                            .ok(),
+                            None => None,
+                        };
+                        let active_skill_names = session_state
+                            .as_ref()
+                            .map(|value| {
+                                value
+                                    .active
+                                    .iter()
+                                    .map(|item| item.stable_skill_name.clone())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let daily = zen_agent_client::skill::preview_skill_daily_plan(
+                            self.endpoint.clone(),
+                            zen_agent_client::skill::PreviewSkillDailyPlanRequest {
+                                workspace_id: catalog.scope.workspace_id.clone(),
+                                focus_skill_name: None,
+                                prompt_preview: None,
+                                active_skill_names,
+                                limit: 100,
+                            },
+                        )
+                        .await
+                        .ok();
+                        let preview = match (scope.session_id.as_ref(), catalog.entries.first()) {
+                            (Some(session_id), Some(entry)) => {
+                                zen_agent_client::skill::preview_skill_for_session(
+                                    self.endpoint.clone(),
+                                    zen_agent_client::skill::PreviewSkillForSessionRequest {
+                                        session_id: session_id.clone(),
+                                        skill_name: entry.identity.stable_name.clone(),
+                                        intent_summary: None,
+                                    },
+                                )
+                                .await
+                                .ok()
+                            }
+                            _ => None,
+                        };
+                        let mut projection = ProjectionSession::new("operator:skills");
+                        let document = project_operator_skills(
+                            &catalog,
+                            session_state.as_ref(),
+                            daily.as_ref(),
+                            preview.as_ref(),
+                            &mut projection,
+                        );
+                        let mut statuses = status_blocks(document).into_iter();
+                        let summary = statuses.next().into_iter().collect();
+                        let rows = statuses
+                            .zip(catalog.entries.iter())
+                            .map(|(block, entry)| {
+                                let mut intents = Vec::new();
+                                if let (Some(session_id), Some(current)) =
+                                    (scope.session_id.as_ref(), session_state.as_ref())
+                                {
+                                    if current.active.iter().any(|item| {
+                                        item.stable_skill_name == entry.identity.stable_name
+                                    }) {
+                                        intents.push(PendingOperatorMutation {
+                                            intent: OperatorMutation::Skill(
+                                                SkillMutationIntent::Detach {
+                                                    session_id: session_id.clone(),
+                                                    skill_name: entry.identity.stable_name.clone(),
+                                                    expected_revision: current.revision,
+                                                },
+                                            ),
+                                            summary_code: "operator.skill.detach",
+                                        });
+                                    } else if entry.is_attachable {
+                                        intents.push(PendingOperatorMutation {
+                                            intent: OperatorMutation::Skill(
+                                                SkillMutationIntent::Attach {
+                                                    session_id: session_id.clone(),
+                                                    skill_name: entry.identity.stable_name.clone(),
+                                                    expected_revision: current.revision,
+                                                },
+                                            ),
+                                            summary_code: "operator.skill.attach",
+                                        });
+                                    }
+                                    for proposal in current.pending.iter().filter(|proposal| {
+                                        proposal.stable_skill_name == entry.identity.stable_name
+                                    }) {
+                                        for accept in [true, false] {
+                                            intents.push(PendingOperatorMutation {
+                                                intent: OperatorMutation::Skill(
+                                                    SkillMutationIntent::ResolveProposal {
+                                                        session_id: session_id.clone(),
+                                                        proposal_id: proposal.proposal_id.clone(),
+                                                        accept,
+                                                        expected_revision: current.revision,
+                                                    },
+                                                ),
+                                                summary_code: if accept {
+                                                    "operator.skill.proposal.accept"
+                                                } else {
+                                                    "operator.skill.proposal.reject"
+                                                },
+                                            });
+                                        }
+                                    }
+                                }
+                                let lifecycle_version_id = preview
+                                    .as_ref()
+                                    .filter(|value| {
+                                        value.content_identity.stable_skill_name
+                                            == entry.identity.stable_name
+                                    })
+                                    .and_then(|value| {
+                                        value.content_identity.lifecycle_version_id.clone()
+                                    });
+                                for (choice, summary_code) in [
+                                    (
+                                        zen_agent_client::ExplicitSkillFeedbackChoice::Helpful,
+                                        "operator.skill.feedback.helpful",
+                                    ),
+                                    (
+                                        zen_agent_client::ExplicitSkillFeedbackChoice::Unhelpful,
+                                        "operator.skill.feedback.unhelpful",
+                                    ),
+                                    (
+                                        zen_agent_client::ExplicitSkillFeedbackChoice::NeedsReview,
+                                        "operator.skill.feedback.needs_review",
+                                    ),
+                                ] {
+                                    intents.push(PendingOperatorMutation {
+                                        intent: OperatorMutation::Skill(
+                                            SkillMutationIntent::RecordFeedback {
+                                                workspace_id: catalog.scope.workspace_id.clone(),
+                                                skill_name: entry.identity.stable_name.clone(),
+                                                lifecycle_version_id: lifecycle_version_id.clone(),
+                                                choice,
+                                            },
+                                        ),
+                                        summary_code,
+                                    });
+                                }
+                                OperatorRow { block, intents }
+                            })
+                            .collect();
+                        Ok(EffectResult::SkillsFetched(SkillsViewData {
+                            summary,
+                            rows,
+                        }))
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             EffectKind::ExecuteOperatorMutation { pending } => match pending.intent.clone() {
                 OperatorMutation::Task(TaskMutationIntent::Cancel { task_id, reason }) => {
                     zen_agent_client::task::cancel_task(
@@ -663,12 +829,98 @@ impl EffectHandler for TypedClientEffectHandler {
                         intent: pending.intent,
                     })
                 }
+                OperatorMutation::Skill(SkillMutationIntent::Attach {
+                    session_id,
+                    skill_name,
+                    expected_revision,
+                }) => zen_agent_client::skill::attach_session_skill(
+                    self.endpoint.clone(),
+                    zen_agent_client::skill::AttachSessionSkillRequest {
+                        session_id,
+                        skill_name,
+                        expected_revision,
+                        operator_source: "operator_tui".to_owned(),
+                    },
+                )
+                .await
+                .map(|_| EffectResult::OperatorMutationApplied {
+                    intent: pending.intent,
+                }),
+                OperatorMutation::Skill(SkillMutationIntent::ResolveProposal {
+                    session_id,
+                    proposal_id,
+                    accept,
+                    expected_revision,
+                }) => zen_agent_client::skill::resolve_skill_attachment_proposal(
+                    self.endpoint.clone(),
+                    zen_agent_client::skill::ResolveSkillAttachmentProposalRequest {
+                        session_id,
+                        proposal_id,
+                        decision: if accept { "accept" } else { "reject" }.to_owned(),
+                        expected_revision,
+                        operator_source: "operator_tui".to_owned(),
+                    },
+                )
+                .await
+                .map(|_| EffectResult::OperatorMutationApplied {
+                    intent: pending.intent,
+                }),
+                OperatorMutation::Skill(SkillMutationIntent::Detach {
+                    session_id,
+                    skill_name,
+                    expected_revision,
+                }) => zen_agent_client::skill::detach_session_skill(
+                    self.endpoint.clone(),
+                    zen_agent_client::skill::DetachSessionSkillRequest {
+                        session_id,
+                        skill_name,
+                        expected_revision,
+                        operator_source: "operator_tui".to_owned(),
+                    },
+                )
+                .await
+                .map(|_| EffectResult::OperatorMutationApplied {
+                    intent: pending.intent,
+                }),
+                OperatorMutation::Skill(SkillMutationIntent::RecordFeedback {
+                    workspace_id,
+                    skill_name,
+                    lifecycle_version_id,
+                    choice,
+                }) => {
+                    let Ok(occurred_at) = time::OffsetDateTime::now_utc()
+                        .format(&time::format_description::well_known::Rfc3339)
+                    else {
+                        return Some(EffectCompletion {
+                            id,
+                            scope,
+                            result: EffectResult::Failed(EffectFailureCode::OperatorMutationFailed),
+                        });
+                    };
+                    zen_agent_client::record_explicit_skill_feedback(
+                        self.endpoint.clone(),
+                        zen_agent_client::RecordExplicitSkillFeedbackRequest {
+                            workspace_id,
+                        request_id: uuid::Uuid::new_v4().to_string(),
+                            stable_skill_name: skill_name,
+                            lifecycle_version_id,
+                            session_id: scope.session_id.clone(),
+                            task_id: None,
+                            choice,
+                            occurred_at,
+                        },
+                    )
+                    .await
+                    .map(|_| EffectResult::OperatorMutationApplied {
+                        intent: pending.intent,
+                    })
+                }
                 _ => {
                     return Some(EffectCompletion {
                         id,
                         scope,
                         result: EffectResult::Failed(EffectFailureCode::OperatorMutationFailed),
-                    });
+                    })
                 }
             },
         };

@@ -321,6 +321,7 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 })
         }
         EffectResult::TasksFetched(_) => state.tasks_view.data.is_loading_effect(completion.id),
+        EffectResult::SkillsFetched(_) => state.skills_view.data.is_loading_effect(completion.id),
         EffectResult::OperatorMutationApplied { intent } => state
             .operator_mutation
             .matches_submission(completion.id, intent),
@@ -499,6 +500,11 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             clamp_tasks_selection(state);
             state.dirty.work_view = true;
         }
+        EffectResult::SkillsFetched(skills) => {
+            state.skills_view.data = LoadState::Ready(skills);
+            clamp_skills_selection(state);
+            state.dirty.work_view = true;
+        }
         EffectResult::OperatorMutationApplied { .. } => {
             state.operator_mutation = OperatorMutationState::Idle;
             state.dirty.overlay = true;
@@ -506,6 +512,17 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             if state.route == Route::WorkView(WorkViewKind::Tasks) && state.can_issue_effects(1) {
                 let refresh = state.issue_effect(EffectKind::FetchTasks);
                 state.tasks_view.data = LoadState::Loading {
+                    effect_id: refresh.id,
+                };
+                state.dirty.work_view = true;
+                effects.push(refresh);
+            } else if state.route == Route::WorkView(WorkViewKind::Skills)
+                && state.can_issue_effects(1)
+            {
+                let refresh = state.issue_effect(EffectKind::FetchSkills {
+                    refresh_catalog: false,
+                });
+                state.skills_view.data = LoadState::Loading {
                     effect_id: refresh.id,
                 };
                 state.dirty.work_view = true;
@@ -590,6 +607,9 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 state.dirty.work_view = true;
             } else if state.tasks_view.data.is_loading_effect(completion.id) {
                 state.tasks_view.data = LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
+                state.dirty.work_view = true;
+            } else if state.skills_view.data.is_loading_effect(completion.id) {
+                state.skills_view.data = LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
                 state.dirty.work_view = true;
             }
             state.notifications.push(AppNotice {
@@ -1236,6 +1256,9 @@ fn execute_local_slash(state: &mut AppState, command: LocalSlashCommand) -> Redu
         LocalSlashCommand::Tasks => {
             reduce_operator(state, OperatorAction::Open(WorkViewKind::Tasks))
         }
+        LocalSlashCommand::Skills => {
+            reduce_operator(state, OperatorAction::Open(WorkViewKind::Skills))
+        }
     }
 }
 
@@ -1280,6 +1303,22 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
                 effect_id: effect.id,
             };
             state.tasks_view.detail_open = false;
+            state.dirty = DirtyRegions::ALL;
+            Reduction::changed(vec![effect])
+        }
+        OperatorAction::Open(WorkViewKind::Skills) => {
+            if operator_navigation_blocked(state) || !state.can_issue_effects(1) {
+                return invalid_action(state);
+            }
+            state.route = Route::WorkView(WorkViewKind::Skills);
+            state.skills_view.selected = 0;
+            state.skills_view.detail_open = false;
+            let effect = state.issue_effect(EffectKind::FetchSkills {
+                refresh_catalog: false,
+            });
+            state.skills_view.data = LoadState::Loading {
+                effect_id: effect.id,
+            };
             state.dirty = DirtyRegions::ALL;
             Reduction::changed(vec![effect])
         }
@@ -1330,6 +1369,9 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
         OperatorAction::Refresh if state.route == Route::WorkView(WorkViewKind::Tasks) => {
             issue_tasks_fetch(state)
         }
+        OperatorAction::Refresh if state.route == Route::WorkView(WorkViewKind::Skills) => {
+            issue_skills_fetch(state, true)
+        }
         OperatorAction::MovePrevious if state.route == Route::WorkView(WorkViewKind::Tasks) => {
             move_task_selection(state, -1)
         }
@@ -1339,11 +1381,28 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
         OperatorAction::Activate if state.route == Route::WorkView(WorkViewKind::Tasks) => {
             activate_task(state)
         }
+        OperatorAction::MovePrevious if state.route == Route::WorkView(WorkViewKind::Skills) => {
+            move_skill_selection(state, -1)
+        }
+        OperatorAction::MoveNext if state.route == Route::WorkView(WorkViewKind::Skills) => {
+            move_skill_selection(state, 1)
+        }
+        OperatorAction::Activate if state.route == Route::WorkView(WorkViewKind::Skills) => {
+            activate_skill(state)
+        }
         OperatorAction::Escape
             if state.route == Route::WorkView(WorkViewKind::Tasks)
                 && state.tasks_view.detail_open =>
         {
             state.tasks_view.detail_open = false;
+            state.dirty.work_view = true;
+            Reduction::changed(Vec::new())
+        }
+        OperatorAction::Escape
+            if state.route == Route::WorkView(WorkViewKind::Skills)
+                && state.skills_view.detail_open =>
+        {
+            state.skills_view.detail_open = false;
             state.dirty.work_view = true;
             Reduction::changed(Vec::new())
         }
@@ -1381,6 +1440,81 @@ fn issue_tasks_fetch(state: &mut AppState) -> Reduction {
     };
     state.dirty.work_view = true;
     Reduction::changed(vec![effect])
+}
+
+fn issue_skills_fetch(state: &mut AppState, refresh_catalog: bool) -> Reduction {
+    if matches!(state.skills_view.data, LoadState::Loading { .. }) {
+        return Reduction::unchanged();
+    }
+    if !state.can_issue_effects(1) {
+        return invalid_action(state);
+    }
+    let effect = state.issue_effect(EffectKind::FetchSkills { refresh_catalog });
+    state.skills_view.data = LoadState::Loading {
+        effect_id: effect.id,
+    };
+    state.dirty.work_view = true;
+    Reduction::changed(vec![effect])
+}
+
+fn skill_data(state: &AppState) -> Option<&SkillsViewData> {
+    match &state.skills_view.data {
+        LoadState::Ready(data) => Some(data),
+        LoadState::Degraded { last_good, .. } => Some(last_good),
+        _ => None,
+    }
+}
+
+fn clamp_skills_selection(state: &mut AppState) {
+    let len = skill_data(state).map_or(0, |data| data.rows.len());
+    if len == 0 {
+        state.skills_view.selected = 0;
+        state.skills_view.detail_open = false;
+    } else if state.skills_view.selected >= len {
+        state.skills_view.selected = len - 1;
+    }
+}
+
+fn move_skill_selection(state: &mut AppState, delta: i32) -> Reduction {
+    let len = skill_data(state).map_or(0, |data| data.rows.len());
+    if len == 0 {
+        return Reduction::unchanged();
+    }
+    let next = if delta < 0 {
+        state
+            .skills_view
+            .selected
+            .saturating_sub(delta.unsigned_abs() as usize)
+    } else {
+        state
+            .skills_view
+            .selected
+            .saturating_add(delta as usize)
+            .min(len - 1)
+    };
+    if next == state.skills_view.selected {
+        return Reduction::unchanged();
+    }
+    state.skills_view.selected = next;
+    state.skills_view.detail_open = false;
+    state.dirty.work_view = true;
+    Reduction::changed(vec![])
+}
+
+fn activate_skill(state: &mut AppState) -> Reduction {
+    let pending = skill_data(state)
+        .and_then(|data| data.rows.get(state.skills_view.selected))
+        .and_then(|row| row.intents.first())
+        .cloned();
+    if pending.is_none() {
+        return Reduction::unchanged();
+    }
+    if !state.skills_view.detail_open {
+        state.skills_view.detail_open = true;
+        state.dirty.work_view = true;
+        return Reduction::changed(vec![]);
+    }
+    request_operator_mutation(state, pending.expect("checked").intent)
 }
 
 fn task_data(state: &AppState) -> Option<&Vec<zen_agent_presentation::TaskStatusBlock>> {

@@ -26,6 +26,7 @@ pub enum CommandId {
     FollowLatest,
     OpenStatus,
     OpenTasks,
+    OpenSkills,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -161,6 +162,16 @@ static DESCRIPTORS: &[ActionDescriptor] = &[
         true,
         LocalSlashCommand::Tasks,
         "/tasks",
+    ),
+    slash_descriptor(
+        CommandId::OpenSkills,
+        "Alt+3",
+        "Skills",
+        &[chord(KeyCode::Char('3'), ALT)],
+        true,
+        true,
+        LocalSlashCommand::Skills,
+        "/skills",
     ),
     slash_descriptor(
         CommandId::OpenSessions,
