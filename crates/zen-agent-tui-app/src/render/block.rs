@@ -1,6 +1,6 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
 use crate::app::{ConversationBlock, FoldPolicy};
@@ -22,6 +22,13 @@ pub struct RenderedRow {
     pub text: String,
     pub role: ThemeRole,
     pub source_byte_offset: usize,
+    pub spans: Vec<RenderedSpan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedSpan {
+    pub text: String,
+    pub role: ThemeRole,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,9 +92,21 @@ impl RenderableBlock for SemanticBlock<'_> {
             .enumerate()
         {
             let row_area = Rect::new(area.x, area.y + index as u16, area.width, 1);
-            Line::styled(row.text, ctx.theme.style(row.role, ctx.color_depth))
-                .render(row_area, buf);
+            paint_row(&row, ctx.theme, ctx.color_depth).render(row_area, buf);
         }
+    }
+}
+
+pub fn paint_row(row: &RenderedRow, theme: Theme, depth: ColorDepth) -> Line<'static> {
+    if row.spans.is_empty() {
+        Line::styled(row.text.clone(), theme.style(row.role, depth))
+    } else {
+        Line::from(
+            row.spans
+                .iter()
+                .map(|span| Span::styled(span.text.clone(), theme.style(span.role, depth)))
+                .collect::<Vec<_>>(),
+        )
     }
 }
 

@@ -92,5 +92,6 @@ fn push_row(
         text: std::mem::take(row),
         role,
         source_byte_offset,
+        spans: Vec::new(),
     });
 }

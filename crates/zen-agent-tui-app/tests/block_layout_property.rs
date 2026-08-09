@@ -1,6 +1,5 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::text::Line;
 use ratatui::widgets::Widget;
 use unicode_width::UnicodeWidthStr;
 use zen_agent_presentation::{
@@ -10,7 +9,7 @@ use zen_agent_presentation::{
 };
 use zen_agent_tui_app::app::{ConversationBlock, FoldPolicy};
 use zen_agent_tui_app::render::{
-    layout_segment, BlockRenderContext, RenderableBlock, SemanticBlock,
+    layout_segment, paint_row, BlockRenderContext, RenderableBlock, SemanticBlock,
 };
 use zen_agent_tui_app::scrollback::{RenderSegment, SegmentId};
 use zen_agent_tui_app::theme::{ColorDepth, Theme};
@@ -205,7 +204,7 @@ fn every_core_block_matches_height_and_render_for_all_widths_and_profiles() {
                     );
                     let mut expected = Buffer::empty(Rect::new(0, 0, width, height));
                     for (row_index, row) in layout.rows.iter().enumerate() {
-                        Line::styled(row.text.clone(), ctx.theme.style(row.role, depth))
+                        paint_row(row, ctx.theme, depth)
                             .render(Rect::new(0, row_index as u16, width, 1), &mut expected);
                     }
                     assert_eq!(buffer, expected, "block={}", block.block_id().0);

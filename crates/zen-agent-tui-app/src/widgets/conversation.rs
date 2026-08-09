@@ -6,7 +6,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::render::fallback::layout_pending_text;
-use crate::render::{layout_segment, BlockRenderContext};
+use crate::render::{layout_segment, paint_row, BlockRenderContext};
 use crate::scrollback::HeightCacheKey;
 use crate::theme::ThemeRole;
 
@@ -58,11 +58,10 @@ pub(crate) fn render(
             if lines.len() == capacity {
                 break 'segments;
             }
-            lines.push_back(Line::styled(
-                row.text,
-                context
-                    .theme
-                    .style(row.role, context.capabilities.color_depth),
+            lines.push_back(paint_row(
+                &row,
+                context.theme,
+                context.capabilities.color_depth,
             ));
         }
     }
@@ -72,12 +71,7 @@ pub(crate) fn render(
             for row in layout_pending_text(&pending.text, inner.width).rows {
                 push_line(
                     &mut lines,
-                    Line::styled(
-                        row.text,
-                        context
-                            .theme
-                            .style(row.role, context.capabilities.color_depth),
-                    ),
+                    paint_row(&row, context.theme, context.capabilities.color_depth),
                     capacity,
                 );
             }
