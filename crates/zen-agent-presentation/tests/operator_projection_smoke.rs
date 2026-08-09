@@ -1,14 +1,13 @@
 use zen_agent_client::snapshots::{
     ApprovalRequestSnapshot, ControlPlaneStatusSnapshot, ReadinessSnapshot,
-    RemoteRegistrySourceOperatorSnapshot,
-    RemoteRegistryStagedProposalSnapshot, SessionDiagnosticsSnapshot, TaskDiagnosticsSnapshot,
-    TaskSnapshot, ToolCallSnapshot,
+    RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
+    SessionDiagnosticsSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot, ToolCallSnapshot,
 };
 use zen_agent_presentation::{
     project_approval, project_approval_event, project_control_plane_status, project_readiness,
-    project_session_diagnostics, project_task_diagnostics, project_tasks, PresentationBlock,
-    project_tool_call, project_tool_event, project_tool_result_shadow, ProjectionSession,
-    ProviderErrorProvenance, TOOL_RESULT_MAX_BYTES,
+    project_safe_session_diagnostics, project_session_diagnostics, project_task_diagnostics,
+    project_tasks, project_tool_call, project_tool_event, project_tool_result_shadow,
+    PresentationBlock, ProjectionSession, ProviderErrorProvenance, TOOL_RESULT_MAX_BYTES,
 };
 
 fn status_snapshot() -> ControlPlaneStatusSnapshot {
@@ -59,10 +58,7 @@ fn readiness_projection_keeps_service_state_and_reason_codes_without_recomputati
     assert_eq!(block.category, "readiness");
     assert_eq!(block.state, "service-defined-state");
     assert_eq!(block.reason_codes, vec!["readiness.future.reason"]);
-    assert!(block
-        .fields
-        .iter()
-        .any(|field| field.key == "next_action"));
+    assert!(block.fields.iter().any(|field| field.key == "next_action"));
     assert!(document.warnings.is_empty());
 }
 
@@ -219,23 +215,24 @@ fn diagnostics_raw_forwarded_provider_error_is_omitted_but_code_is_preserved() {
 }
 
 #[test]
-fn diagnostics_safe_normalized_provider_error_is_allowlisted() {
+fn diagnostics_safe_provider_error_is_closed_and_raw_detail_is_omitted() {
     let mut snapshot = SessionDiagnosticsSnapshot::empty_for_test();
     snapshot.session.session_id = "session-1".to_owned();
     snapshot.latest_provider_error_category = Some("timeout".to_owned());
     snapshot.latest_provider_error_message = Some("normalized timeout".to_owned());
     let mut session = ProjectionSession::new("diagnostics-safe");
-    let document = project_session_diagnostics(
-        &snapshot,
-        ProviderErrorProvenance::SafeNormalized,
-        &mut session,
-    );
+    let document = project_safe_session_diagnostics(&snapshot, &mut session);
     let PresentationBlock::Diagnostics(block) = &document.blocks[0] else {
         panic!("expected diagnostics block");
     };
-    assert!(block.fields.iter().any(|field| {
-        field.key == "provider_error_message" && field.value == "normalized timeout"
-    }));
+    assert!(block
+        .fields
+        .iter()
+        .any(|field| field.key == "provider_error_code" && field.value == "provider.timeout"));
+    assert!(!block
+        .fields
+        .iter()
+        .any(|field| field.value == "normalized timeout"));
 }
 
 #[test]
@@ -365,7 +362,13 @@ fn tool_snapshot(name: &str, state: &str, output: &str) -> ToolCallSnapshot {
 
 #[test]
 fn tool_call_projection_preserves_allowlisted_name_and_service_state() {
-    for state in ["REQUESTED", "STARTED", "COMPLETED", "FAILED", "FUTURE_STATE"] {
+    for state in [
+        "REQUESTED",
+        "STARTED",
+        "COMPLETED",
+        "FAILED",
+        "FUTURE_STATE",
+    ] {
         let snapshot = tool_snapshot("native.fs.read", state, "provider-raw-output");
         let mut session = ProjectionSession::new(format!("tool-{state}"));
         let document = project_tool_call(&snapshot, &mut session);
