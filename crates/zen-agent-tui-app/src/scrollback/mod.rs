@@ -10,7 +10,9 @@ use crate::render::{layout_segment, BlockRenderContext};
 use crate::theme::{ColorDepth, Theme};
 pub use height_cache::{HeightCache, HeightCacheKey, LayoutKey, SegmentLayout};
 pub use prefix_index::{HeightLookup, PrefixHeightIndex};
-pub use store::{RenderSegment, ScrollbackStore, SegmentId, StoreChange, MAX_SEGMENT_BYTES};
+pub use store::{
+    RenderSegment, RichStoreStats, ScrollbackStore, SegmentId, StoreChange, MAX_SEGMENT_BYTES,
+};
 pub use viewport::{SegmentAnchor, ViewportState, VisibleSegmentRange, OVERSCAN_ROWS};
 
 pub const BASE_THEME_ID: u64 = 0;
@@ -127,6 +129,27 @@ impl ScrollbackState {
                 .note_appended_blocks(change.inserted_blocks, &self.index);
         }
         change
+    }
+
+    pub fn set_stream_posture(
+        &mut self,
+        block_id: zen_agent_presentation::BlockId,
+        posture: crate::render::StreamPosture,
+    ) -> bool {
+        let anchor = self.capture_anchor();
+        let was_following = self.viewport.follow();
+        let change = self.store.set_stream_posture(&block_id, posture);
+        if !change.changed {
+            return false;
+        }
+        self.invalidate_change(&change);
+        self.reflow_all();
+        if was_following {
+            self.follow_latest();
+        } else {
+            self.restore_anchor(anchor);
+        }
+        true
     }
 
     pub fn resize(&mut self, width: u16, height: u16) -> bool {

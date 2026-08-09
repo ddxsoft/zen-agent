@@ -2,6 +2,7 @@ use zen_agent_presentation::{
     BlockId, BlockMeta, CollapsePosture, MessageBlock, Sensitivity, StreamKey,
 };
 use zen_agent_tui_app::app::ConversationBlock;
+use zen_agent_tui_app::render::{StreamPosture, INTERRUPTED_VISIBLE_PREFIX};
 use zen_agent_tui_app::scrollback::ScrollbackState;
 
 fn assistant(id: &str, revision: u64, text: impl Into<String>) -> ConversationBlock {
@@ -112,4 +113,62 @@ fn zero_width_round_trip_preserves_anchor_and_does_not_panic() {
     assert_eq!(state.viewport.anchor(), Some(&before));
     state.resize(20, 3);
     assert_eq!(state.viewport.anchor(), Some(&before));
+}
+
+fn rich_segment_text(state: &ScrollbackState) -> String {
+    state
+        .store
+        .segments()
+        .iter()
+        .filter_map(|segment| segment.rich.as_ref())
+        .flat_map(|segment| &segment.lines)
+        .flat_map(|line| &line.spans)
+        .map(|span| span.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn final_and_interrupted_stream_postures_are_typed_and_idempotent() {
+    let mut completed = ScrollbackState::default();
+    completed.upsert(assistant("stream", 1, "first\n\n```rust\npartial"));
+    assert!(completed.set_stream_posture(BlockId("stream".to_owned()), StreamPosture::Completed,));
+    let completed_once = completed.clone();
+    assert!(!completed.set_stream_posture(BlockId("stream".to_owned()), StreamPosture::Completed,));
+    assert_eq!(completed, completed_once);
+
+    let mut interrupted = ScrollbackState::default();
+    interrupted.upsert(assistant("stream", 1, "first\n\n```rust\npartial"));
+    assert!(
+        interrupted.set_stream_posture(BlockId("stream".to_owned()), StreamPosture::Interrupted,)
+    );
+    assert!(rich_segment_text(&interrupted).contains(INTERRUPTED_VISIBLE_PREFIX));
+}
+
+#[test]
+fn posture_update_preserves_segments_for_later_blocks() {
+    let mut state = ScrollbackState::default();
+    state.replace_all(vec![
+        assistant("stream", 1, "first\n\n```rust\npartial"),
+        assistant("later", 1, "later block"),
+    ]);
+    let later_before = state
+        .store
+        .segments()
+        .iter()
+        .filter(|segment| segment.id.block_id == BlockId("later".to_owned()))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert!(!later_before.is_empty());
+
+    assert!(state.set_stream_posture(BlockId("stream".to_owned()), StreamPosture::Completed,));
+
+    let later_after = state
+        .store
+        .segments()
+        .iter()
+        .filter(|segment| segment.id.block_id == BlockId("later".to_owned()))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(later_after, later_before);
 }

@@ -5,8 +5,9 @@ use zen_agent_presentation::{
     TaskStatusBlock, ToolCallBlock,
 };
 
-use crate::app::{ConversationBlock, ProjectedServiceBatch};
+use crate::app::{ConversationBlock, ProjectedServiceBatch, StreamPostureUpdate};
 use crate::effect::EffectScope;
+use crate::render::StreamPosture;
 
 use super::ScopedServiceBatch;
 
@@ -31,6 +32,7 @@ pub struct SequenceProcessor {
     applied_sequence: u64,
     paused_gap: Option<(u64, u64)>,
     projection: ProjectionSession,
+    active_stream_block: Option<zen_agent_presentation::BlockId>,
 }
 
 impl SequenceProcessor {
@@ -41,6 +43,7 @@ impl SequenceProcessor {
             applied_sequence,
             paused_gap: None,
             projection,
+            active_stream_block: None,
         }
     }
 
@@ -88,7 +91,28 @@ impl SequenceProcessor {
                 continue;
             }
             accepted.next();
+            let terminal_posture = match &event.payload {
+                ChatEventPayload::TurnCompleted => Some(StreamPosture::Completed),
+                ChatEventPayload::TurnInterrupted => Some(StreamPosture::Interrupted),
+                _ => None,
+            };
+            let is_delta = matches!(&event.payload, ChatEventPayload::AssistantDelta { .. });
             let document = project_chat_event(&event, &mut self.projection);
+            if is_delta {
+                if let Some(block_id) = document.blocks.iter().find_map(|block| match block {
+                    PresentationBlock::AssistantMessage(block) => Some(block.meta.id.clone()),
+                    _ => None,
+                }) {
+                    self.active_stream_block = Some(block_id);
+                }
+            }
+            if let Some(posture) = terminal_posture {
+                if let Some(block_id) = self.active_stream_block.take() {
+                    frame
+                        .stream_postures
+                        .push(StreamPostureUpdate { block_id, posture });
+                }
+            }
             frame.extend(document.blocks);
         }
 
@@ -109,6 +133,7 @@ impl SequenceProcessor {
         self.scope = scope.clone();
         self.applied_sequence = snapshot.runtime_event_count;
         self.paused_gap = None;
+        self.active_stream_block = None;
         frame.into_batch(
             scope,
             snapshot.session_id.clone(),
@@ -168,6 +193,7 @@ pub fn classify_safe_runtime_event(event: &RuntimeEventSnapshot) -> ChatEventInp
 #[derive(Default)]
 struct ProjectionFrame {
     conversation: Vec<ConversationBlock>,
+    stream_postures: Vec<StreamPostureUpdate>,
     task: Option<TaskStatusBlock>,
     tool: Option<ToolCallBlock>,
     approval: Option<ApprovalBlock>,
@@ -243,6 +269,7 @@ impl ProjectionFrame {
             session_id,
             through_sequence,
             conversation: self.conversation,
+            stream_postures: self.stream_postures,
             task: self.task,
             tool: self.tool,
             approval: self.approval,

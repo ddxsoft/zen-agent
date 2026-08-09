@@ -195,6 +195,7 @@ fn applied_batches_never_reduce_the_sequence_cursor() {
             session_id: "session-1".to_owned(),
             through_sequence: 8,
             conversation: Vec::new(),
+            stream_postures: Vec::new(),
             task: None,
             tool: None,
             approval: None,

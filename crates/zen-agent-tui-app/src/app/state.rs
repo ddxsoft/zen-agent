@@ -234,9 +234,16 @@ pub struct ProjectedServiceBatch {
     pub session_id: String,
     pub through_sequence: u64,
     pub conversation: Vec<ConversationBlock>,
+    pub stream_postures: Vec<StreamPostureUpdate>,
     pub task: Option<TaskStatusBlock>,
     pub tool: Option<ToolCallBlock>,
     pub approval: Option<ApprovalBlock>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamPostureUpdate {
+    pub block_id: zen_agent_presentation::BlockId,
+    pub posture: crate::render::StreamPosture,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

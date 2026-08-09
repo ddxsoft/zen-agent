@@ -80,3 +80,31 @@ fn revision_change_reports_only_segments_for_the_changed_block() {
         .all(|id| id.block_id.0 == "a"));
     assert!(!change.changed_segments.is_empty());
 }
+
+#[test]
+fn one_character_delta_reuses_frozen_segments_and_invalidates_only_mutable_tail() {
+    let mut store = ScrollbackStore::default();
+    store.upsert(assistant(
+        "stream",
+        1,
+        "first paragraph\n\n```rust\nlet x = 1;".to_owned(),
+    ));
+    assert!(store.segments().len() >= 2);
+    let frozen = store.segments()[0].clone();
+    assert!(frozen.rich.is_some());
+
+    let change = store.upsert(assistant(
+        "stream",
+        2,
+        "first paragraph\n\n```rust\nlet x = 1;x".to_owned(),
+    ));
+
+    assert_eq!(store.segments()[0].id, frozen.id);
+    assert_eq!(store.segments()[0].revision, frozen.revision);
+    assert_eq!(store.segments()[0].rich, frozen.rich);
+    assert!(!change.changed_segments.contains(&frozen.id));
+    assert!(!change.removed_segments.contains(&frozen.id));
+    assert!(change.rich_stats.parsed_bytes <= MAX_SEGMENT_BYTES + 4);
+    assert!(change.rich_stats.reused_frozen_segments >= 1);
+    assert!(!change.rich_stats.rebuilt_all);
+}

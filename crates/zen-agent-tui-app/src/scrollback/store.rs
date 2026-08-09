@@ -4,6 +4,7 @@ use std::ops::Range;
 use zen_agent_presentation::BlockId;
 
 use crate::app::ConversationBlock;
+use crate::render::{MarkdownStreamState, RichSegment, SemanticDocument, StreamPosture};
 
 pub const MAX_SEGMENT_BYTES: usize = 16 * 1024;
 
@@ -19,6 +20,14 @@ pub struct RenderSegment {
     pub revision: u64,
     pub block_index: usize,
     pub source_range: Range<usize>,
+    pub rich: Option<RichSegment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RichStoreStats {
+    pub parsed_bytes: usize,
+    pub reused_frozen_segments: usize,
+    pub rebuilt_all: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -28,6 +37,18 @@ pub struct StoreChange {
     pub removed_segments: HashSet<SegmentId>,
     pub changed_segments: HashSet<SegmentId>,
     pub examined_blocks: usize,
+    pub rich_stats: RichStoreStats,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct RichBlockState {
+    parser: MarkdownStreamState,
+    code_checkpoints: HashMap<usize, ()>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct RichContentStore {
+    by_block: HashMap<BlockId, RichBlockState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -36,6 +57,7 @@ pub struct ScrollbackStore {
     block_index: HashMap<BlockId, usize>,
     segments: Vec<RenderSegment>,
     segment_index: HashMap<SegmentId, usize>,
+    rich: RichContentStore,
 }
 
 impl ScrollbackStore {
@@ -94,7 +116,34 @@ impl ScrollbackStore {
         self.rebuild_segments(false)
     }
 
+    pub fn set_stream_posture(
+        &mut self,
+        block_id: &BlockId,
+        posture: StreamPosture,
+    ) -> StoreChange {
+        let Some(block_index) = self.block_index.get(block_id).copied() else {
+            return StoreChange::default();
+        };
+        if !uses_rich_markdown(&self.blocks[block_index]) {
+            return StoreChange::default();
+        }
+        let Some(rich_state) = self.rich.by_block.get_mut(block_id) else {
+            return StoreChange::default();
+        };
+        if rich_state.parser.semantic_document().posture == posture {
+            return StoreChange::default();
+        }
+        let text = self.blocks[block_index].safe_text().to_owned();
+        let update = rich_state.parser.update_next(&text, posture);
+        let document = rich_state.parser.semantic_document();
+        self.replace_rich_projection(block_index, update, document, 0)
+    }
+
     fn replace_tail(&mut self, block_index: usize, incoming: ConversationBlock) -> StoreChange {
+        if uses_rich_markdown(&incoming) && self.rich.by_block.contains_key(incoming.block_id()) {
+            return self.replace_tail_rich(block_index, incoming);
+        }
+        self.rich.by_block.remove(incoming.block_id());
         let first = self
             .segments
             .partition_point(|segment| segment.block_index < block_index);
@@ -118,15 +167,142 @@ impl ScrollbackStore {
             removed_segments,
             changed_segments,
             examined_blocks: 1,
+            rich_stats: RichStoreStats::default(),
+        }
+    }
+
+    fn replace_tail_rich(
+        &mut self,
+        block_index: usize,
+        incoming: ConversationBlock,
+    ) -> StoreChange {
+        let block_id = incoming.block_id().clone();
+        let revision = incoming.revision();
+        let text = incoming.safe_text().to_owned();
+        let rich_state = self
+            .rich
+            .by_block
+            .get_mut(&block_id)
+            .expect("rich block state exists");
+        let update = rich_state
+            .parser
+            .update(revision, &text, StreamPosture::Streaming);
+        let document = rich_state.parser.semantic_document();
+        self.blocks[block_index] = incoming;
+        self.replace_rich_projection(block_index, update, document, 0)
+    }
+
+    fn replace_rich_projection(
+        &mut self,
+        block_index: usize,
+        update: crate::render::MarkdownUpdate,
+        document: SemanticDocument,
+        inserted_blocks: usize,
+    ) -> StoreChange {
+        let block_id = self.blocks[block_index].block_id().clone();
+        let incoming_revision = self.blocks[block_index].revision();
+        let first = self
+            .segments
+            .partition_point(|segment| segment.block_index < block_index);
+        let mut keep_end = first;
+        while keep_end < self.segments.len()
+            && self.segments[keep_end].block_index == block_index
+            && self.segments[keep_end].source_range.end <= update.changed_from
+        {
+            keep_end += 1;
+        }
+
+        let block_end = self
+            .segments
+            .partition_point(|segment| segment.block_index <= block_index);
+        let later_segments = self.segments[block_end..].to_vec();
+
+        let old_suffix = self.segments[keep_end..block_end]
+            .iter()
+            .map(|segment| segment.id.clone())
+            .collect::<HashSet<_>>();
+        for id in &old_suffix {
+            self.segment_index.remove(id);
+        }
+        self.segments.truncate(keep_end);
+
+        let mut changed_segments = HashSet::new();
+        for rich in document
+            .segments
+            .into_iter()
+            .filter(|segment| segment.source_range.start >= update.changed_from)
+        {
+            let id = SegmentId {
+                block_id: block_id.clone(),
+                sanitized_content_start_byte: rich.source_range.start,
+            };
+            self.segment_index.insert(id.clone(), self.segments.len());
+            changed_segments.insert(id.clone());
+            self.segments.push(RenderSegment {
+                id,
+                revision: incoming_revision,
+                block_index,
+                source_range: rich.source_range.clone(),
+                rich: Some(rich),
+            });
+        }
+        for segment in later_segments {
+            self.segment_index
+                .insert(segment.id.clone(), self.segments.len());
+            self.segments.push(segment);
+        }
+        let removed_segments = old_suffix.difference(&changed_segments).cloned().collect();
+        StoreChange {
+            changed: true,
+            inserted_blocks,
+            removed_segments,
+            changed_segments,
+            examined_blocks: 1,
+            rich_stats: RichStoreStats {
+                parsed_bytes: update.stats.parsed_bytes,
+                reused_frozen_segments: keep_end.saturating_sub(first),
+                rebuilt_all: update.stats.rebuilt_all,
+            },
         }
     }
 
     fn append_block_segments(&mut self, block_index: usize) -> HashSet<SegmentId> {
-        let block = &self.blocks[block_index];
+        let block_id = self.blocks[block_index].block_id().clone();
+        let revision = self.blocks[block_index].revision();
+        let text = self.blocks[block_index].safe_text().to_owned();
+        if uses_rich_markdown(&self.blocks[block_index]) {
+            let parser = MarkdownStreamState::from_streaming(&text);
+            let document = parser.semantic_document();
+            self.rich.by_block.insert(
+                block_id.clone(),
+                RichBlockState {
+                    parser,
+                    code_checkpoints: HashMap::new(),
+                },
+            );
+            let mut changed = HashSet::new();
+            for rich in document.segments {
+                let id = SegmentId {
+                    block_id: block_id.clone(),
+                    sanitized_content_start_byte: rich.source_range.start,
+                };
+                self.segment_index.insert(id.clone(), self.segments.len());
+                changed.insert(id.clone());
+                self.segments.push(RenderSegment {
+                    id,
+                    revision,
+                    block_index,
+                    source_range: rich.source_range.clone(),
+                    rich: Some(rich),
+                });
+            }
+            return changed;
+        }
+
         let mut changed = HashSet::new();
-        for source_range in segment_ranges(block.safe_text()) {
+        for source_range in segment_ranges(&text) {
             let id = SegmentId {
-                block_id: block.block_id().clone(),
+                block_id: block_id.clone(),
                 sanitized_content_start_byte: source_range.start,
             };
             let segment_index = self.segments.len();
@@ -134,9 +310,10 @@ impl ScrollbackStore {
             changed.insert(id.clone());
             self.segments.push(RenderSegment {
                 id,
-                revision: block.revision(),
+                revision,
                 block_index,
                 source_range,
+                rich: None,
             });
         }
         changed
@@ -149,25 +326,11 @@ impl ScrollbackStore {
             .map(|segment| (segment.id.clone(), segment.revision))
             .collect::<HashMap<_, _>>();
         self.segments.clear();
-        for (block_index, block) in self.blocks.iter().enumerate() {
-            for source_range in segment_ranges(block.safe_text()) {
-                self.segments.push(RenderSegment {
-                    id: SegmentId {
-                        block_id: block.block_id().clone(),
-                        sanitized_content_start_byte: source_range.start,
-                    },
-                    revision: block.revision(),
-                    block_index,
-                    source_range,
-                });
-            }
+        self.segment_index.clear();
+        self.rich.by_block.clear();
+        for block_index in 0..self.blocks.len() {
+            self.append_block_segments(block_index);
         }
-        self.segment_index = self
-            .segments
-            .iter()
-            .enumerate()
-            .map(|(index, segment)| (segment.id.clone(), index))
-            .collect();
         let new = self.segment_index.keys().cloned().collect::<HashSet<_>>();
         StoreChange {
             changed: true,
@@ -184,8 +347,19 @@ impl ScrollbackStore {
                 .map(|segment| segment.id.clone())
                 .collect(),
             examined_blocks: self.blocks.len(),
+            rich_stats: RichStoreStats {
+                rebuilt_all: true,
+                ..RichStoreStats::default()
+            },
         }
     }
+}
+
+fn uses_rich_markdown(block: &ConversationBlock) -> bool {
+    matches!(
+        block,
+        ConversationBlock::Assistant(_) | ConversationBlock::Reasoning(_)
+    )
 }
 
 fn segment_ranges(text: &str) -> Vec<Range<usize>> {

@@ -123,6 +123,17 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
         }
     }
 
+    for update in batch.stream_postures {
+        if state
+            .conversation
+            .scrollback
+            .set_stream_posture(update.block_id, update.posture)
+        {
+            state.dirty.conversation = true;
+            state.dirty.status_bar = true;
+        }
+    }
+
     if let Some(task) = batch.task {
         if state.context.task.as_ref() != Some(&task) {
             state.context.task = Some(task);

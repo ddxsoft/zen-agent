@@ -114,6 +114,7 @@ fn only_segment(block: &ConversationBlock) -> RenderSegment {
         revision: block.revision(),
         block_index: 0,
         source_range: 0..block.safe_text().len(),
+        rich: None,
     }
 }
 

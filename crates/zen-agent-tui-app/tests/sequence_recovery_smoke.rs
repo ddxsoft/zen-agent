@@ -4,6 +4,7 @@ use zen_agent_client::snapshots::{
 use zen_agent_presentation::{ChatEventInput, ChatEventPayload, UNKNOWN_PAYLOAD_OMITTED_MARKER};
 use zen_agent_tui_app::app::{ConversationBlock, WatchMode};
 use zen_agent_tui_app::effect::{EffectId, EffectScope};
+use zen_agent_tui_app::render::StreamPosture;
 use zen_agent_tui_app::runtime::{
     classify_safe_runtime_event, ScopedServiceBatch, SequenceOutcome, SequenceProcessor,
 };
@@ -236,4 +237,32 @@ fn old_scope_and_wrong_session_batches_are_stale_without_cursor_mutation() {
 fn typed_client_boundary_exposes_one_safe_snapshot_classifier() {
     let classifier: fn(&RuntimeEventSnapshot) -> ChatEventInput = classify_safe_runtime_event;
     let _ = classifier;
+}
+
+#[test]
+fn completed_and_interrupted_events_emit_typed_posture_for_the_active_stream() {
+    for (payload, expected) in [
+        (ChatEventPayload::TurnCompleted, StreamPosture::Completed),
+        (
+            ChatEventPayload::TurnInterrupted,
+            StreamPosture::Interrupted,
+        ),
+    ] {
+        let mut processor = SequenceProcessor::new(scope(), 0);
+        let projected = applied(processor.push(batch(vec![
+            delta(1, "turn-1", "partial"),
+            event(2, payload),
+        ])));
+        let assistant_id = projected
+            .conversation
+            .iter()
+            .find_map(|block| match block {
+                ConversationBlock::Assistant(block) => Some(block.meta.id.clone()),
+                _ => None,
+            })
+            .expect("assistant projection");
+        assert_eq!(projected.stream_postures.len(), 1);
+        assert_eq!(projected.stream_postures[0].block_id, assistant_id);
+        assert_eq!(projected.stream_postures[0].posture, expected);
+    }
 }
