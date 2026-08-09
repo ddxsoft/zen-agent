@@ -96,9 +96,56 @@ pub fn layout_segment(
     segment: &RenderSegment,
     ctx: &BlockRenderContext,
 ) -> BlockLayout {
+    if ctx.folded && !matches!(block, ConversationBlock::Error(_)) {
+        if segment.source_range.start > 0 {
+            return empty_layout();
+        }
+        let summary = format!("{} · collapsed", block.semantic_label());
+        let mut layout = layout_plain_text(
+            &summary,
+            segment.source_range.start,
+            ctx.width,
+            "",
+            block.semantic_role(),
+        );
+        layout.rows.truncate(usize::from(ctx.width > 0));
+        layout.metrics = SegmentLayout::new(
+            layout
+                .rows
+                .iter()
+                .map(|row| row.source_byte_offset)
+                .collect(),
+        );
+        return layout;
+    }
+    if matches!(block, ConversationBlock::Unknown(_)) && segment.source_range.start == 0 {
+        let mut header = layout_plain_text(
+            block.semantic_label(),
+            segment.source_range.start,
+            ctx.width,
+            "",
+            block.semantic_role(),
+        );
+        let body = layout_plain_text(
+            &block.safe_text()[segment.source_range.clone()],
+            segment.source_range.start,
+            ctx.width,
+            "",
+            block.semantic_role(),
+        );
+        header.rows.extend(body.rows);
+        header.metrics = SegmentLayout::new(
+            header
+                .rows
+                .iter()
+                .map(|row| row.source_byte_offset)
+                .collect(),
+        );
+        return header;
+    }
     let text = &block.safe_text()[segment.source_range.clone()];
     let prefix = if segment.source_range.start == 0 {
-        basic_label(block)
+        block.semantic_label()
     } else {
         ""
     };
@@ -107,17 +154,13 @@ pub fn layout_segment(
         segment.source_range.start,
         ctx.width,
         prefix,
-        ThemeRole::Text,
+        block.semantic_role(),
     )
 }
 
-fn basic_label(block: &ConversationBlock) -> &'static str {
-    match block {
-        ConversationBlock::User(_) => "you",
-        ConversationBlock::Assistant(_) => "assistant",
-        ConversationBlock::Reasoning(_) => "reason",
-        ConversationBlock::Notice(_) => "notice",
-        ConversationBlock::Error(_) => "error",
-        ConversationBlock::Unknown(_) => "omitted",
+fn empty_layout() -> BlockLayout {
+    BlockLayout {
+        metrics: SegmentLayout::new(Vec::new()),
+        rows: Vec::new(),
     }
 }

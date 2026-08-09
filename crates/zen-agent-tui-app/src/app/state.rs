@@ -110,6 +110,28 @@ pub enum ConversationBlock {
 }
 
 impl ConversationBlock {
+    pub fn semantic_label(&self) -> &'static str {
+        match self {
+            Self::User(_) => "you",
+            Self::Assistant(_) => "assistant",
+            Self::Reasoning(_) => "reason",
+            Self::Notice(_) => "notice",
+            Self::Error(_) => "error",
+            Self::Unknown(_) => "omitted",
+        }
+    }
+
+    pub fn semantic_role(&self) -> crate::theme::ThemeRole {
+        match self {
+            Self::User(_) => crate::theme::ThemeRole::User,
+            Self::Assistant(_) => crate::theme::ThemeRole::Assistant,
+            Self::Reasoning(_) => crate::theme::ThemeRole::Reasoning,
+            Self::Notice(_) => crate::theme::ThemeRole::Notice,
+            Self::Error(_) => crate::theme::ThemeRole::Error,
+            Self::Unknown(_) => crate::theme::ThemeRole::Unknown,
+        }
+    }
+
     pub fn block_id(&self) -> &zen_agent_presentation::BlockId {
         match self {
             Self::User(block) | Self::Assistant(block) => &block.meta.id,
