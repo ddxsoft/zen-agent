@@ -186,9 +186,27 @@ impl ProjectionFrame {
                 PresentationBlock::Reasoning(block) => {
                     self.conversation.push(ConversationBlock::Reasoning(block));
                 }
-                PresentationBlock::TaskStatus(block) => self.task = Some(block),
-                PresentationBlock::ToolCall(block) => self.tool = Some(block),
-                PresentationBlock::Approval(block) => self.approval = Some(block),
+                PresentationBlock::TaskStatus(block) => {
+                    self.task = Some(block.clone());
+                    self.conversation.push(ConversationBlock::TaskStatus(block));
+                }
+                PresentationBlock::ToolCall(block) => {
+                    self.tool = Some(block.clone());
+                    self.conversation.push(ConversationBlock::ToolCall(block));
+                }
+                PresentationBlock::Approval(block) => {
+                    self.approval = Some(block.clone());
+                    self.conversation.push(ConversationBlock::Approval(block));
+                }
+                PresentationBlock::ToolResult(block) => {
+                    self.conversation.push(ConversationBlock::ToolResult(block))
+                }
+                PresentationBlock::Status(block) => {
+                    self.conversation.push(ConversationBlock::Status(block));
+                }
+                PresentationBlock::Diagnostics(block) => self
+                    .conversation
+                    .push(ConversationBlock::Diagnostics(block)),
                 PresentationBlock::Notice(block) => {
                     self.conversation.push(ConversationBlock::Notice(block));
                 }
@@ -198,7 +216,6 @@ impl ProjectionFrame {
                 PresentationBlock::Unknown(block) => {
                     self.conversation.push(ConversationBlock::Unknown(block));
                 }
-                _ => {}
             }
         }
     }

@@ -1,8 +1,9 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use zen_agent_presentation::{
-    ApprovalBlock, ErrorBlock, MessageBlock, NoticeBlock, ReasoningBlock, TaskStatusBlock,
-    ToolCallBlock, UnknownBlock,
+    ApprovalBlock, BlockMeta, DiagnosticsBlock, ErrorBlock, MessageBlock, NoticeBlock,
+    PresentationBlock, ReasoningBlock, StatusBlock, TaskStatusBlock, ToolCallBlock,
+    ToolResultBlock, UnknownBlock,
 };
 
 use crate::effect::{Effect, EffectFailureCode, EffectId, EffectKind, EffectScope};
@@ -104,9 +105,22 @@ pub enum ConversationBlock {
     User(MessageBlock),
     Assistant(MessageBlock),
     Reasoning(ReasoningBlock),
+    ToolCall(ToolCallBlock),
+    ToolResult(ToolResultBlock),
+    Approval(ApprovalBlock),
+    TaskStatus(TaskStatusBlock),
+    Status(StatusBlock),
+    Diagnostics(DiagnosticsBlock),
     Notice(NoticeBlock),
     Error(ErrorBlock),
     Unknown(UnknownBlock),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoldPolicy {
+    DefaultExpanded,
+    DefaultCollapsed,
+    NeverCollapse,
 }
 
 impl ConversationBlock {
@@ -115,6 +129,12 @@ impl ConversationBlock {
             Self::User(_) => "you",
             Self::Assistant(_) => "assistant",
             Self::Reasoning(_) => "reason",
+            Self::ToolCall(_) => "tool",
+            Self::ToolResult(_) => "tool result",
+            Self::Approval(_) => "approval",
+            Self::TaskStatus(_) => "task",
+            Self::Status(_) => "status",
+            Self::Diagnostics(_) => "diagnostics",
             Self::Notice(_) => "notice",
             Self::Error(_) => "error",
             Self::Unknown(_) => "omitted",
@@ -126,6 +146,12 @@ impl ConversationBlock {
             Self::User(_) => crate::theme::ThemeRole::User,
             Self::Assistant(_) => crate::theme::ThemeRole::Assistant,
             Self::Reasoning(_) => crate::theme::ThemeRole::Reasoning,
+            Self::ToolCall(_) => crate::theme::ThemeRole::Tool,
+            Self::ToolResult(_) => crate::theme::ThemeRole::ToolResult,
+            Self::Approval(_) => crate::theme::ThemeRole::Approval,
+            Self::TaskStatus(_) => crate::theme::ThemeRole::Task,
+            Self::Status(_) => crate::theme::ThemeRole::Status,
+            Self::Diagnostics(_) => crate::theme::ThemeRole::Diagnostics,
             Self::Notice(_) => crate::theme::ThemeRole::Notice,
             Self::Error(_) => crate::theme::ThemeRole::Error,
             Self::Unknown(_) => crate::theme::ThemeRole::Unknown,
@@ -133,22 +159,36 @@ impl ConversationBlock {
     }
 
     pub fn block_id(&self) -> &zen_agent_presentation::BlockId {
-        match self {
-            Self::User(block) | Self::Assistant(block) => &block.meta.id,
-            Self::Reasoning(block) => &block.meta.id,
-            Self::Notice(block) => &block.meta.id,
-            Self::Error(block) => &block.meta.id,
-            Self::Unknown(block) => &block.meta.id,
-        }
+        &self.meta().id
     }
 
     pub fn revision(&self) -> u64 {
+        self.meta().revision
+    }
+
+    pub fn meta(&self) -> &BlockMeta {
         match self {
-            Self::User(block) | Self::Assistant(block) => block.meta.revision,
-            Self::Reasoning(block) => block.meta.revision,
-            Self::Notice(block) => block.meta.revision,
-            Self::Error(block) => block.meta.revision,
-            Self::Unknown(block) => block.meta.revision,
+            Self::User(block) | Self::Assistant(block) => &block.meta,
+            Self::Reasoning(block) => &block.meta,
+            Self::ToolCall(block) => &block.meta,
+            Self::ToolResult(block) => &block.meta,
+            Self::Approval(block) => &block.meta,
+            Self::TaskStatus(block) => &block.meta,
+            Self::Status(block) => &block.meta,
+            Self::Diagnostics(block) => &block.meta,
+            Self::Notice(block) => &block.meta,
+            Self::Error(block) => &block.meta,
+            Self::Unknown(block) => &block.meta,
+        }
+    }
+
+    pub fn fold_policy(&self) -> FoldPolicy {
+        match self {
+            Self::Reasoning(_) | Self::ToolCall(_) | Self::ToolResult(_) => {
+                FoldPolicy::DefaultCollapsed
+            }
+            Self::Approval(_) | Self::Error(_) => FoldPolicy::NeverCollapse,
+            _ => FoldPolicy::DefaultExpanded,
         }
     }
 
@@ -156,9 +196,34 @@ impl ConversationBlock {
         match self {
             Self::User(block) | Self::Assistant(block) => &block.text,
             Self::Reasoning(block) => &block.text,
+            Self::ToolCall(block) => &block.summary,
+            Self::ToolResult(block) => &block.text,
+            Self::Approval(block) => &block.summary,
+            Self::TaskStatus(block) => &block.task_id,
+            Self::Status(block) => &block.summary,
+            Self::Diagnostics(block) => block.codes.first().map(String::as_str).unwrap_or(""),
             Self::Notice(block) => &block.code,
             Self::Error(block) => &block.code,
             Self::Unknown(block) => &block.omission_marker,
+        }
+    }
+}
+
+impl From<PresentationBlock> for ConversationBlock {
+    fn from(block: PresentationBlock) -> Self {
+        match block {
+            PresentationBlock::UserMessage(block) => Self::User(block),
+            PresentationBlock::AssistantMessage(block) => Self::Assistant(block),
+            PresentationBlock::Reasoning(block) => Self::Reasoning(block),
+            PresentationBlock::ToolCall(block) => Self::ToolCall(block),
+            PresentationBlock::ToolResult(block) => Self::ToolResult(block),
+            PresentationBlock::Approval(block) => Self::Approval(block),
+            PresentationBlock::TaskStatus(block) => Self::TaskStatus(block),
+            PresentationBlock::Status(block) => Self::Status(block),
+            PresentationBlock::Diagnostics(block) => Self::Diagnostics(block),
+            PresentationBlock::Notice(block) => Self::Notice(block),
+            PresentationBlock::Error(block) => Self::Error(block),
+            PresentationBlock::Unknown(block) => Self::Unknown(block),
         }
     }
 }

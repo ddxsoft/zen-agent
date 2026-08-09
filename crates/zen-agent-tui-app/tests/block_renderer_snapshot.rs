@@ -1,7 +1,8 @@
 use unicode_width::UnicodeWidthStr;
 use zen_agent_presentation::{
-    BlockId, BlockMeta, CollapsePosture, ErrorBlock, MessageBlock, NoticeBlock, ReasoningBlock,
-    Sensitivity, UnknownBlock,
+    ApprovalBlock, BlockId, BlockMeta, CollapsePosture, DiagnosticsBlock, ErrorBlock, MessageBlock,
+    NoticeBlock, PresentationField, ReasoningBlock, Sensitivity, StatusBlock, TaskStatusBlock,
+    ToolCallBlock, ToolResultBlock, UnknownBlock,
 };
 use zen_agent_tui_app::app::ConversationBlock;
 use zen_agent_tui_app::render::{layout_segment, BlockRenderContext};
@@ -169,6 +170,136 @@ fn widths_zero_through_three_hundred_never_overrun_textual_blocks() {
                 .rows
                 .iter()
                 .all(|row| row.text.width() <= width as usize));
+        }
+    }
+}
+
+fn structured_fixtures() -> Vec<ConversationBlock> {
+    vec![
+        ConversationBlock::ToolCall(ToolCallBlock {
+            meta: meta("tool"),
+            tool_name: "shell".to_owned(),
+            state: "RUNNING".to_owned(),
+            summary: "safe tool summary".to_owned(),
+        }),
+        ConversationBlock::ToolResult(ToolResultBlock {
+            meta: meta("result"),
+            text: "safe result".to_owned(),
+            truncated: true,
+            original_bytes: 99,
+        }),
+        ConversationBlock::Approval(ApprovalBlock {
+            meta: meta("approval"),
+            request_digest: "00".repeat(16),
+            state: "PENDING".to_owned(),
+            summary: "safe approval".to_owned(),
+            reason_code: Some("POLICY".to_owned()),
+            fields: vec![PresentationField {
+                key: "target_kind",
+                value: "command".to_owned(),
+            }],
+        }),
+        ConversationBlock::TaskStatus(TaskStatusBlock {
+            meta: meta("task"),
+            task_id: "task-1".to_owned(),
+            state: "RUNNING".to_owned(),
+            fields: vec![PresentationField {
+                key: "from_state",
+                value: "PENDING".to_owned(),
+            }],
+        }),
+        ConversationBlock::Status(StatusBlock {
+            meta: meta("status"),
+            category: "readiness",
+            state: "READY".to_owned(),
+            summary: "safe status".to_owned(),
+            fields: vec![PresentationField {
+                key: "mode",
+                value: "preview".to_owned(),
+            }],
+            reason_codes: vec!["READY".to_owned()],
+        }),
+        ConversationBlock::Diagnostics(DiagnosticsBlock {
+            meta: meta("diagnostics"),
+            codes: vec!["SAFE_CODE".to_owned()],
+            fields: vec![PresentationField {
+                key: "budget",
+                value: "1/10".to_owned(),
+            }],
+        }),
+    ]
+}
+
+#[test]
+fn structured_blocks_render_typed_expanded_rows() {
+    let rendered = structured_fixtures()
+        .iter()
+        .map(|block| layout(block, 80, false, ColorDepth::NoColor))
+        .collect::<Vec<_>>();
+    assert_eq!(rendered[0], "tool shell · RUNNING\nsafe tool summary");
+    assert_eq!(
+        rendered[1],
+        "tool result · 99 bytes · truncated\nsafe result"
+    );
+    assert_eq!(
+        rendered[2],
+        "approval · PENDING\nsafe approval\ntarget_kind: command\nreason: POLICY"
+    );
+    assert_eq!(rendered[3], "task task-1 · RUNNING\nfrom_state: PENDING");
+    assert_eq!(
+        rendered[4],
+        "status readiness · READY\nsafe status\nmode: preview\nreason: READY"
+    );
+    assert_eq!(rendered[5], "diagnostics\ncode: SAFE_CODE\nbudget: 1/10");
+}
+
+#[test]
+fn structured_fold_summaries_are_one_row_and_never_collapse_is_honored() {
+    let fixtures = structured_fixtures();
+    for index in [0, 1] {
+        assert_eq!(
+            layout(&fixtures[index], 80, true, ColorDepth::Ansi16)
+                .lines()
+                .count(),
+            1
+        );
+    }
+    let approval = layout(&fixtures[2], 80, true, ColorDepth::Ansi16);
+    assert!(approval.contains("safe approval"));
+    assert!(approval.contains("target_kind: command"));
+}
+
+#[test]
+fn structured_rows_stay_bounded_and_source_offsets_are_nondecreasing() {
+    for block in structured_fixtures() {
+        let segment = segment(&block);
+        for width in 0..=300 {
+            for folded in [false, true] {
+                let layout = layout_segment(
+                    &block,
+                    &segment,
+                    &BlockRenderContext {
+                        width,
+                        theme: Theme::default_dark(),
+                        color_depth: ColorDepth::Ansi256,
+                        folded,
+                    },
+                );
+                assert!(layout
+                    .rows
+                    .iter()
+                    .all(|row| row.text.width() <= width as usize));
+                assert!(
+                    layout
+                        .metrics
+                        .row_source_offsets
+                        .windows(2)
+                        .all(|pair| pair[0] <= pair[1]),
+                    "block={} width={width} folded={folded} offsets={:?}",
+                    block.block_id().0,
+                    layout.metrics.row_source_offsets
+                );
+            }
         }
     }
 }

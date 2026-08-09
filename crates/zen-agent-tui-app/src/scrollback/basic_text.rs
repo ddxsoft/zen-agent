@@ -5,14 +5,7 @@ use crate::app::ConversationBlock;
 use super::SegmentLayout;
 
 pub(crate) fn basic_label(block: &ConversationBlock) -> &'static str {
-    match block {
-        ConversationBlock::User(_) => "you",
-        ConversationBlock::Assistant(_) => "assistant",
-        ConversationBlock::Reasoning(_) => "reason",
-        ConversationBlock::Notice(_) => "notice",
-        ConversationBlock::Error(_) => "error",
-        ConversationBlock::Unknown(_) => "omitted",
-    }
+    block.semantic_label()
 }
 
 pub(crate) fn label_for_width(block: &ConversationBlock, width: u16) -> &'static str {
