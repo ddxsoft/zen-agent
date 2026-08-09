@@ -54,6 +54,7 @@ pub enum LocalSlashCommand {
     Tasks,
     Skills,
     Mcp,
+    Channels,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

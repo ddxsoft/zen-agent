@@ -6,12 +6,12 @@
 │assist│Alt+2  Tasks                                            │      │
 │notice│Alt+3  Skills                                           │      │
 │      │Alt+4  MCP                                              │      │
+│      │Alt+5  Channels                                         │      │
 │      │Ctrl+E  Open sessions                                   │      │
 │      │Ctrl+\  Open context                                    │      │
 │      │F1  Open help                                           │      │
 │      │Ctrl+C  Interrupt or clear                              │      │
-│      │Ctrl+Q  Quit                                            │      │
-╰──────│                                                        │──────╯
+╰──────│Ctrl+Q  Quit                                            │──────╯
 ╭Compos│                                                        │──────╮
 │Type a│                                                        │      │
 │      │                                                        │      │

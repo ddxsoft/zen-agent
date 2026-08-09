@@ -6,7 +6,8 @@ use zen_agent_presentation::{
     PresentationBlock, PresentationField, ProjectionSession, Sensitivity, StatusBlock,
 };
 use zen_agent_tui_app::app::{
-    AppState, LoadState, McpViewData, OperatorRow, Route, SkillsViewData, WorkViewKind,
+    AppState, ChannelsViewData, LoadState, McpViewData, OperatorRow, Route, SkillsViewData,
+    WorkViewKind,
 };
 use zen_agent_tui_app::preview::render_runtime_preview;
 use zen_agent_tui_app::terminal::{BorderSet, TerminalCapabilities};
@@ -308,4 +309,48 @@ fn mcp_view_renders_authorization_posture_without_credentials() {
     assert!(rendered.contains("mcp.safe"));
     assert!(rendered.contains("authorization_state"));
     assert!(!rendered.contains(SECRET));
+}
+
+#[test]
+fn channels_view_renders_allowlisted_binding_detail_without_secrets_or_controls() {
+    let mut state = AppState::default();
+    state.route = Route::WorkView(WorkViewKind::Channels);
+    state.channels_view.data = LoadState::Ready(ChannelsViewData {
+        rows: vec![OperatorRow {
+            block: StatusBlock {
+                meta: meta("channel-safe"),
+                category: "channel_binding",
+                state: "pending".to_owned(),
+                summary: "feishu user-safe thread-safe".to_owned(),
+                fields: vec![PresentationField {
+                    key: "workspace_id",
+                    value: "workspace-safe".to_owned(),
+                }],
+                reason_codes: vec![],
+            },
+            intents: vec![],
+        }],
+    });
+    state.channels_view.detail_open = true;
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| {
+            render_runtime_preview(frame, &state, capabilities(ColorDepth::Ansi16), "safe")
+        })
+        .expect("render channels");
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("Channels"));
+    assert!(rendered.contains("user-safe"));
+    assert!(rendered.contains("workspace_id"));
+    assert!(!rendered.contains(SECRET));
+    assert!(!rendered
+        .chars()
+        .any(|ch| matches!(ch, '\r' | '\n' | '\t' | '\u{1b}')));
 }

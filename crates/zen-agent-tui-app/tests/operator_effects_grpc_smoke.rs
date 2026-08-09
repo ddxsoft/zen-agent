@@ -246,3 +246,39 @@ async fn mcp_effect_uses_real_typed_grpc_and_safe_projection() {
         .expect("service task join")
         .expect("service stop");
 }
+
+#[tokio::test]
+async fn channels_effect_uses_real_typed_grpc_and_returns_safe_rows() {
+    let (endpoint, shutdown, server) = spawn_service().await;
+    let handler = TypedClientEffectHandler::new(endpoint);
+    let (service_tx, _service_rx) = mpsc::channel(1);
+    let completion = handler
+        .run(
+            Effect::new(
+                EffectId(40),
+                EffectScope::root(),
+                EffectKind::FetchChannels {
+                    filter: String::new(),
+                },
+            ),
+            service_tx,
+            None,
+        )
+        .await
+        .expect("channels completion");
+    match completion.result {
+        EffectResult::ChannelsFetched(data) => {
+            let rendered = format!("{data:?}");
+            assert!(!rendered.contains("payload_hash"));
+            assert!(!rendered.contains("cursor"));
+            assert!(!rendered.contains("Bearer "));
+            assert!(!rendered.chars().any(char::is_control));
+        }
+        other => panic!("unexpected channels result: {other:?}"),
+    }
+    let _ = shutdown.send(());
+    server
+        .await
+        .expect("service task join")
+        .expect("service stop");
+}

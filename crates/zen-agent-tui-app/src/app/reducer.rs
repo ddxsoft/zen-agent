@@ -323,6 +323,9 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
         EffectResult::TasksFetched(_) => state.tasks_view.data.is_loading_effect(completion.id),
         EffectResult::SkillsFetched(_) => state.skills_view.data.is_loading_effect(completion.id),
         EffectResult::McpFetched(_) => state.mcp_view.data.is_loading_effect(completion.id),
+        EffectResult::ChannelsFetched(_) => {
+            state.channels_view.data.is_loading_effect(completion.id)
+        }
         EffectResult::OperatorMutationApplied { intent } => state
             .operator_mutation
             .matches_submission(completion.id, intent),
@@ -511,6 +514,11 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             clamp_mcp_selection(state);
             state.dirty.work_view = true;
         }
+        EffectResult::ChannelsFetched(data) => {
+            state.channels_view.data = LoadState::Ready(data);
+            clamp_channels_selection(state);
+            state.dirty.work_view = true;
+        }
         EffectResult::OperatorMutationApplied { .. } => {
             state.operator_mutation = OperatorMutationState::Idle;
             state.dirty.overlay = true;
@@ -538,6 +546,17 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                     refresh_catalog: false,
                 });
                 state.skills_view.data = LoadState::Loading {
+                    effect_id: refresh.id,
+                };
+                state.dirty.work_view = true;
+                effects.push(refresh);
+            } else if state.route == Route::WorkView(WorkViewKind::Channels)
+                && state.can_issue_effects(1)
+            {
+                let refresh = state.issue_effect(EffectKind::FetchChannels {
+                    filter: state.channel_filter.clone(),
+                });
+                state.channels_view.data = LoadState::Loading {
                     effect_id: refresh.id,
                 };
                 state.dirty.work_view = true;
@@ -629,6 +648,10 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             } else if state.mcp_view.data.is_loading_effect(completion.id) {
                 state.mcp_view.data = LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
                 state.dirty.work_view = true;
+            } else if state.channels_view.data.is_loading_effect(completion.id) {
+                state.channels_view.data =
+                    LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
+                state.dirty.work_view = true;
             }
             state.notifications.push(AppNotice {
                 code: AppNoticeCode::EffectFailed(EffectFailureCode::OperatorFetchFailed),
@@ -702,6 +725,43 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
         state.composer.configured_skills = skills;
         state.dirty.context = true;
         return Reduction::changed(Vec::new());
+    }
+    if state.route == Route::WorkView(WorkViewKind::Channels) {
+        return match action {
+            ComposerAction::InsertText(text) if text == "/" && !state.channel_filter_mode => {
+                state.channel_filter_mode = true;
+                state.dirty.work_view = true;
+                Reduction::changed(Vec::new())
+            }
+            ComposerAction::InsertText(text) | ComposerAction::Paste(text)
+                if state.channel_filter_mode =>
+            {
+                reduce_operator(
+                    state,
+                    OperatorAction::SetFilter(format!("{}{}", state.channel_filter, text)),
+                )
+            }
+            ComposerAction::Backspace if state.channel_filter_mode => {
+                let mut filter = state.channel_filter.clone();
+                filter.pop();
+                reduce_operator(state, OperatorAction::SetFilter(filter))
+            }
+            ComposerAction::InsertText(text)
+                if state.channels_view.detail_open && matches!(text.as_str(), "a" | "r" | "R") =>
+            {
+                let code = match text.as_str() {
+                    "a" => "operator.channel.approve",
+                    "r" => "operator.channel.reject",
+                    "R" => "operator.channel.reset",
+                    _ => unreachable!("guarded channel shortcut"),
+                };
+                request_selected_channel_intent(state, code)
+            }
+            ComposerAction::InsertText(text) if text == "r" => {
+                reduce_operator(state, OperatorAction::Refresh)
+            }
+            _ => Reduction::unchanged(),
+        };
     }
     if matches!(state.route, Route::WorkView(_)) {
         return match action {
@@ -903,6 +963,18 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
     }
 
     if matches!(state.route, Route::WorkView(_)) {
+        if state.route == Route::WorkView(WorkViewKind::Channels) && state.channel_filter_mode {
+            return match action {
+                NavigationAction::Activate
+                | NavigationAction::Escape
+                | NavigationAction::CloseOverlay => {
+                    state.channel_filter_mode = false;
+                    state.dirty.work_view = true;
+                    Reduction::changed(Vec::new())
+                }
+                _ => Reduction::unchanged(),
+            };
+        }
         return match action {
             NavigationAction::MovePrevious => reduce_operator(state, OperatorAction::MovePrevious),
             NavigationAction::MoveNext => reduce_operator(state, OperatorAction::MoveNext),
@@ -1278,6 +1350,9 @@ fn execute_local_slash(state: &mut AppState, command: LocalSlashCommand) -> Redu
             reduce_operator(state, OperatorAction::Open(WorkViewKind::Skills))
         }
         LocalSlashCommand::Mcp => reduce_operator(state, OperatorAction::Open(WorkViewKind::Mcp)),
+        LocalSlashCommand::Channels => {
+            reduce_operator(state, OperatorAction::Open(WorkViewKind::Channels))
+        }
     }
 }
 
@@ -1355,7 +1430,23 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
             state.dirty = DirtyRegions::ALL;
             Reduction::changed(vec![effect])
         }
-        OperatorAction::Open(_) => invalid_action(state),
+        OperatorAction::Open(WorkViewKind::Channels) => {
+            if operator_navigation_blocked(state) || !state.can_issue_effects(1) {
+                return invalid_action(state);
+            }
+            state.route = Route::WorkView(WorkViewKind::Channels);
+            state.channels_view.selected = 0;
+            state.channels_view.detail_open = false;
+            state.channel_filter_mode = false;
+            let effect = state.issue_effect(EffectKind::FetchChannels {
+                filter: state.channel_filter.clone(),
+            });
+            state.channels_view.data = LoadState::Loading {
+                effect_id: effect.id,
+            };
+            state.dirty = DirtyRegions::ALL;
+            Reduction::changed(vec![effect])
+        }
         OperatorAction::ReturnToChat => {
             if operator_navigation_blocked(state) {
                 return invalid_action(state);
@@ -1408,6 +1499,9 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
         OperatorAction::Refresh if state.route == Route::WorkView(WorkViewKind::Mcp) => {
             issue_mcp_fetch(state)
         }
+        OperatorAction::Refresh if state.route == Route::WorkView(WorkViewKind::Channels) => {
+            issue_channels_fetch(state)
+        }
         OperatorAction::MovePrevious if state.route == Route::WorkView(WorkViewKind::Tasks) => {
             move_task_selection(state, -1)
         }
@@ -1435,6 +1529,33 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
         OperatorAction::Activate if state.route == Route::WorkView(WorkViewKind::Mcp) => {
             activate_mcp(state)
         }
+        OperatorAction::MovePrevious if state.route == Route::WorkView(WorkViewKind::Channels) => {
+            move_channels_selection(state, -1)
+        }
+        OperatorAction::MoveNext if state.route == Route::WorkView(WorkViewKind::Channels) => {
+            move_channels_selection(state, 1)
+        }
+        OperatorAction::Activate if state.route == Route::WorkView(WorkViewKind::Channels) => {
+            activate_channels(state)
+        }
+        OperatorAction::SetFilter(filter)
+            if state.route == Route::WorkView(WorkViewKind::Channels) =>
+        {
+            let safe = zen_agent_presentation::redact_operator_text(&filter).0;
+            let safe = safe
+                .chars()
+                .filter(|value| !value.is_control())
+                .take(64)
+                .collect::<String>();
+            if safe == state.channel_filter {
+                return Reduction::unchanged();
+            }
+            state.channel_filter = safe;
+            state.channels_view.selected = 0;
+            state.channels_view.detail_open = false;
+            state.dirty.work_view = true;
+            Reduction::changed(Vec::new())
+        }
         OperatorAction::Escape
             if state.route == Route::WorkView(WorkViewKind::Tasks)
                 && state.tasks_view.detail_open =>
@@ -1455,6 +1576,14 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
             if state.route == Route::WorkView(WorkViewKind::Mcp) && state.mcp_view.detail_open =>
         {
             state.mcp_view.detail_open = false;
+            state.dirty.work_view = true;
+            Reduction::changed(Vec::new())
+        }
+        OperatorAction::Escape
+            if state.route == Route::WorkView(WorkViewKind::Channels)
+                && state.channels_view.detail_open =>
+        {
+            state.channels_view.detail_open = false;
             state.dirty.work_view = true;
             Reduction::changed(Vec::new())
         }
@@ -1644,6 +1773,111 @@ fn activate_mcp(state: &mut AppState) -> Reduction {
     request_operator_mutation(state, pending.intent)
 }
 
+fn issue_channels_fetch(state: &mut AppState) -> Reduction {
+    if matches!(state.channels_view.data, LoadState::Loading { .. }) {
+        return Reduction::unchanged();
+    }
+    if !state.can_issue_effects(1) {
+        return invalid_action(state);
+    }
+    let effect = state.issue_effect(EffectKind::FetchChannels {
+        filter: state.channel_filter.clone(),
+    });
+    state.channels_view.data = LoadState::Loading {
+        effect_id: effect.id,
+    };
+    state.dirty.work_view = true;
+    Reduction::changed(vec![effect])
+}
+
+fn channels_data(state: &AppState) -> Option<&ChannelsViewData> {
+    match &state.channels_view.data {
+        LoadState::Ready(data) => Some(data),
+        LoadState::Degraded { last_good, .. } => Some(last_good),
+        _ => None,
+    }
+}
+
+fn visible_channel_count(state: &AppState) -> usize {
+    channels_data(state).map_or(0, |data| {
+        crate::views::channels::filtered_rows(data, &state.channel_filter).len()
+    })
+}
+
+fn clamp_channels_selection(state: &mut AppState) {
+    let len = visible_channel_count(state);
+    if len == 0 {
+        state.channels_view.selected = 0;
+        state.channels_view.detail_open = false;
+    } else if state.channels_view.selected >= len {
+        state.channels_view.selected = len - 1;
+    }
+}
+
+fn move_channels_selection(state: &mut AppState, delta: i32) -> Reduction {
+    let len = visible_channel_count(state);
+    if len == 0 {
+        return Reduction::unchanged();
+    }
+    let next = if delta < 0 {
+        state
+            .channels_view
+            .selected
+            .saturating_sub(delta.unsigned_abs() as usize)
+    } else {
+        state
+            .channels_view
+            .selected
+            .saturating_add(delta as usize)
+            .min(len - 1)
+    };
+    if next == state.channels_view.selected {
+        return Reduction::unchanged();
+    }
+    state.channels_view.selected = next;
+    state.channels_view.detail_open = false;
+    state.dirty.work_view = true;
+    Reduction::changed(Vec::new())
+}
+
+fn activate_channels(state: &mut AppState) -> Reduction {
+    let pending = channels_data(state)
+        .and_then(|data| {
+            crate::views::channels::filtered_rows(data, &state.channel_filter)
+                .get(state.channels_view.selected)
+                .copied()
+        })
+        .and_then(|row| row.intents.first())
+        .cloned();
+    let Some(pending) = pending else {
+        return Reduction::unchanged();
+    };
+    if !state.channels_view.detail_open {
+        state.channels_view.detail_open = true;
+        state.dirty.work_view = true;
+        return Reduction::changed(Vec::new());
+    }
+    request_operator_mutation(state, pending.intent)
+}
+
+fn request_selected_channel_intent(state: &mut AppState, summary_code: &str) -> Reduction {
+    let pending = channels_data(state)
+        .and_then(|data| {
+            crate::views::channels::filtered_rows(data, &state.channel_filter)
+                .get(state.channels_view.selected)
+                .copied()
+        })
+        .and_then(|row| {
+            row.intents
+                .iter()
+                .find(|intent| intent.summary_code == summary_code)
+        })
+        .cloned();
+    pending.map_or_else(Reduction::unchanged, |pending| {
+        request_operator_mutation(state, pending.intent)
+    })
+}
+
 fn task_data(state: &AppState) -> Option<&Vec<zen_agent_presentation::TaskStatusBlock>> {
     match &state.tasks_view.data {
         LoadState::Ready(tasks) => Some(tasks),
@@ -1725,6 +1959,9 @@ fn request_operator_mutation(state: &mut AppState, intent: OperatorMutation) -> 
     ) {
         return invalid_action(state);
     }
+    if !valid_channel_intent(&intent) {
+        return invalid_action(state);
+    }
     let summary_code = match intent {
         OperatorMutation::Task(_) => "operator.task.cancel",
         OperatorMutation::Skill(_) => "operator.skill.mutation",
@@ -1739,6 +1976,40 @@ fn request_operator_mutation(state: &mut AppState, intent: OperatorMutation) -> 
     state.dirty.overlay = true;
     state.dirty.status_bar = true;
     Reduction::changed(Vec::new())
+}
+
+fn valid_channel_intent(intent: &OperatorMutation) -> bool {
+    match intent {
+        OperatorMutation::Channel(ChannelMutationIntent::Approve {
+            adapter_id,
+            external_user_id,
+            external_thread_id,
+            workspace_id,
+            ..
+        })
+        | OperatorMutation::Channel(ChannelMutationIntent::Reject {
+            adapter_id,
+            external_user_id,
+            external_thread_id,
+            workspace_id,
+        }) => [
+            adapter_id.as_str(),
+            external_user_id.as_str(),
+            external_thread_id.as_str(),
+            workspace_id.as_str(),
+        ]
+        .iter()
+        .all(|value| !value.trim().is_empty() && !value.chars().any(char::is_control)),
+        OperatorMutation::Channel(ChannelMutationIntent::Reset {
+            binding_kind,
+            binding_id,
+        }) => {
+            matches!(binding_kind.as_str(), "identity" | "thread")
+                && !binding_id.trim().is_empty()
+                && !binding_id.chars().any(char::is_control)
+        }
+        _ => true,
+    }
 }
 
 fn retry_operator_mutation(state: &mut AppState) -> Reduction {

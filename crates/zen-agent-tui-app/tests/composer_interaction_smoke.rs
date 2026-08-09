@@ -211,6 +211,7 @@ fn slash_candidates_are_bounded_and_come_from_action_registry() {
             LocalSlashCommand::Tasks,
             LocalSlashCommand::Skills,
             LocalSlashCommand::Mcp,
+            LocalSlashCommand::Channels,
             LocalSlashCommand::Sessions,
             LocalSlashCommand::Context,
             LocalSlashCommand::Help,

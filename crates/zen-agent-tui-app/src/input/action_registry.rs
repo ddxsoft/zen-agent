@@ -28,6 +28,7 @@ pub enum CommandId {
     OpenTasks,
     OpenSkills,
     OpenMcp,
+    OpenChannels,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -183,6 +184,16 @@ static DESCRIPTORS: &[ActionDescriptor] = &[
         true,
         LocalSlashCommand::Mcp,
         "/mcp",
+    ),
+    slash_descriptor(
+        CommandId::OpenChannels,
+        "Alt+5",
+        "Channels",
+        &[chord(KeyCode::Char('5'), ALT)],
+        true,
+        true,
+        LocalSlashCommand::Channels,
+        "/channels",
     ),
     slash_descriptor(
         CommandId::OpenSessions,

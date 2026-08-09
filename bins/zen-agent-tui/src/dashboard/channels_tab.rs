@@ -28,6 +28,7 @@ pub struct ChannelReviewRow {
     pub identity_binding_id: Option<String>,
     pub thread_binding_id: Option<String>,
     pub latest_decision_kind: Option<String>,
+    projected_block: zen_agent_presentation::StatusBlock,
 }
 
 impl ChannelReviewRow {
@@ -364,7 +365,7 @@ impl DashboardTabPanel for ChannelsTab {
     }
 
     fn draw_lines(&self, _state: &DashboardState) -> Vec<String> {
-        render_channel_tab_lines(
+        projected_channel_lines(
             &self.rows,
             &self.filtered_indexes(),
             self.selected_index,
@@ -461,79 +462,39 @@ pub fn compose_channel_review_rows(
     decisions: &[crate::client::ChannelBindingDecisionSnapshot],
     diagnostics: &[crate::client::ChannelIngressDiagnosticSnapshot],
 ) -> Vec<ChannelReviewRow> {
-    let mut rows = Vec::new();
-
-    for identity in &bindings.identity_bindings {
-        let paired_diagnostic = diagnostics.iter().rev().find(|diagnostic| {
-            diagnostic.adapter_id == identity.adapter_id
-                && diagnostic.external_user_id == identity.external_user_id
-                && !diagnostic.external_thread_id.is_empty()
-        });
-        let paired_thread = paired_diagnostic.and_then(|diagnostic| {
-            bindings.thread_bindings.iter().find(|thread| {
-                thread.adapter_id == identity.adapter_id
-                    && thread.external_thread_id == diagnostic.external_thread_id
-            })
-        });
-        let external_thread_id =
-            paired_diagnostic.map(|diagnostic| diagnostic.external_thread_id.clone());
-        let latest_decision_kind = external_thread_id.as_deref().and_then(|thread_id| {
-            decisions
-                .iter()
-                .rev()
-                .find(|decision| {
-                    decision.adapter_id == identity.adapter_id
-                        && decision.external_user_id == identity.external_user_id
-                        && decision.external_thread_id == thread_id
-                })
-                .map(|decision| decision.decision_kind.clone())
-        });
-
-        rows.push(ChannelReviewRow {
-            adapter_id: identity.adapter_id.clone(),
-            external_user_id: Some(identity.external_user_id.clone())
-                .filter(|value| !value.is_empty()),
-            external_thread_id,
-            workspace_id: Some(identity.workspace_id.clone()).filter(|value| !value.is_empty()),
-            session_id: paired_thread
-                .map(|thread| thread.session_id.clone())
-                .filter(|value| !value.is_empty()),
-            state: identity.state.clone(),
-            identity_binding_id: Some(identity.identity_binding_id.clone())
-                .filter(|value| !value.is_empty()),
-            thread_binding_id: paired_thread
-                .map(|thread| thread.thread_binding_id.clone())
-                .filter(|value| !value.is_empty()),
+    let mut projection = zen_agent_presentation::ProjectionSession::new("legacy:channels");
+    zen_agent_presentation::project_operator_channels(
+        bindings,
+        decisions,
+        diagnostics,
+        &mut projection,
+    )
+    .into_iter()
+    .map(|row| {
+        let latest_decision_kind = row
+            .block
+            .fields
+            .iter()
+            .find(|field| field.key == "latest_decision")
+            .map(|field| field.value.clone())
+            .filter(|value| value != "none");
+        ChannelReviewRow {
+            adapter_id: row.adapter_id.unwrap_or_default(),
+            external_user_id: row.external_user_id,
+            external_thread_id: row.external_thread_id,
+            workspace_id: row.workspace_id,
+            session_id: row.session_id,
+            state: row.block.state.clone(),
+            identity_binding_id: row.identity_binding_id,
+            thread_binding_id: row.thread_binding_id,
             latest_decision_kind,
-        });
-    }
-
-    for thread in &bindings.thread_bindings {
-        let already_paired = rows.iter().any(|row| {
-            row.adapter_id == thread.adapter_id
-                && row.external_thread_id.as_deref() == Some(thread.external_thread_id.as_str())
-        });
-        if !already_paired {
-            rows.push(ChannelReviewRow {
-                adapter_id: thread.adapter_id.clone(),
-                external_user_id: None,
-                external_thread_id: Some(thread.external_thread_id.clone())
-                    .filter(|value| !value.is_empty()),
-                workspace_id: None,
-                session_id: Some(thread.session_id.clone()).filter(|value| !value.is_empty()),
-                state: thread.state.clone(),
-                identity_binding_id: None,
-                thread_binding_id: Some(thread.thread_binding_id.clone())
-                    .filter(|value| !value.is_empty()),
-                latest_decision_kind: None,
-            });
+            projected_block: row.block,
         }
-    }
-
-    rows
+    })
+    .collect()
 }
 
-pub fn render_channel_tab_lines(
+fn projected_channel_lines(
     rows: &[ChannelReviewRow],
     filtered_indexes: &[usize],
     selected_index: usize,
@@ -577,13 +538,8 @@ pub fn render_channel_tab_lines(
             " "
         };
         lines.push(format!(
-            "{marker} {} user={} thread={} workspace={} state={} decision={}",
-            redact(&row.adapter_id),
-            redact(row.external_user_id.as_deref().unwrap_or("")),
-            redact(row.external_thread_id.as_deref().unwrap_or("")),
-            redact(row.workspace_id.as_deref().unwrap_or("")),
-            redact(&row.state),
-            redact(row.latest_decision_kind.as_deref().unwrap_or(""))
+            "{marker} {} | {}",
+            row.projected_block.state, row.projected_block.summary
         ));
     }
 
@@ -593,23 +549,12 @@ pub fn render_channel_tab_lines(
             .and_then(|index| rows.get(*index))
         {
             lines.push("Channel Detail".to_owned());
-            lines.push(format!("adapter_id: {}", redact(&row.adapter_id)));
-            lines.push(format!(
-                "external_user_id: {}",
-                redact(row.external_user_id.as_deref().unwrap_or(""))
-            ));
-            lines.push(format!(
-                "external_thread_id: {}",
-                redact(row.external_thread_id.as_deref().unwrap_or(""))
-            ));
-            lines.push(format!(
-                "workspace_id: {}",
-                redact(row.workspace_id.as_deref().unwrap_or(""))
-            ));
-            lines.push(format!(
-                "session_id: {}",
-                redact(row.session_id.as_deref().unwrap_or(""))
-            ));
+            lines.extend(
+                row.projected_block
+                    .fields
+                    .iter()
+                    .map(|field| format!("{}: {}", field.key, field.value)),
+            );
             lines.push(format!(
                 "review_ready: {}",
                 if row.can_review() { "true" } else { "false" }

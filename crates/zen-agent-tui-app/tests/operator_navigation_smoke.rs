@@ -1,10 +1,11 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use zen_agent_presentation::{BlockId, BlockMeta, CollapsePosture, Sensitivity, StatusBlock};
 use zen_agent_tui_app::app::{
-    reduce, Action, AppState, ComposerAction, Confirmation, McpMutationIntent, McpOperatorReason,
-    McpViewData, NavigationAction, OperatorAction, OperatorMutation, OperatorMutationState,
-    OperatorRow, PendingOperatorMutation, Route, SkillMutationIntent, SkillsViewData,
-    TaskMutationIntent, TaskOperatorReason, WorkViewKind,
+    reduce, Action, AppState, ChannelMutationIntent, ChannelsViewData, ComposerAction,
+    Confirmation, McpMutationIntent, McpOperatorReason, McpViewData, NavigationAction,
+    OperatorAction, OperatorMutation, OperatorMutationState, OperatorRow, PendingOperatorMutation,
+    Route, SkillMutationIntent, SkillsViewData, TaskMutationIntent, TaskOperatorReason,
+    WorkViewKind,
 };
 use zen_agent_tui_app::effect::EffectKind;
 use zen_agent_tui_app::effect::{EffectCompletion, EffectFailureCode, EffectResult};
@@ -485,4 +486,174 @@ fn alt_four_and_mcp_slash_open_mcp() {
         .slash_candidates("/mcp")
         .iter()
         .any(|(_, slash)| *slash == "/mcp"));
+}
+
+#[test]
+fn channels_filter_preserves_selected_typed_intent_and_rejects_missing_ids() {
+    let mut state = AppState::default();
+    let opened = reduce(
+        &mut state,
+        Action::Operator(OperatorAction::Open(WorkViewKind::Channels)),
+    );
+    assert!(matches!(
+        opened.effects.as_slice(),
+        [zen_agent_tui_app::effect::Effect {
+            kind: EffectKind::FetchChannels { filter },
+            ..
+        }] if filter.is_empty()
+    ));
+    let fetch = opened.effects[0].clone();
+    let intent = OperatorMutation::Channel(ChannelMutationIntent::Approve {
+        adapter_id: "feishu".to_owned(),
+        external_user_id: "user-typed".to_owned(),
+        external_thread_id: "thread-typed".to_owned(),
+        workspace_id: "workspace-typed".to_owned(),
+        session_id: Some("session-typed".to_owned()),
+    });
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: fetch.id,
+            scope: fetch.scope,
+            result: EffectResult::ChannelsFetched(ChannelsViewData {
+                rows: vec![OperatorRow {
+                    block: status_block("channel_binding", "feishu user-typed thread-typed"),
+                    intents: vec![PendingOperatorMutation {
+                        intent: intent.clone(),
+                        summary_code: "operator.channel.approve",
+                    }],
+                }],
+            }),
+        }),
+    );
+    reduce(
+        &mut state,
+        Action::Operator(OperatorAction::SetFilter("feishu".to_owned())),
+    );
+    reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    assert!(matches!(
+        state.confirmation.as_ref(),
+        Some(Confirmation::OperatorMutation(pending)) if pending.intent == intent
+    ));
+
+    reduce(
+        &mut state,
+        Action::Confirmation(zen_agent_tui_app::app::ConfirmationAction::Cancel),
+    );
+    let invalid = reduce(
+        &mut state,
+        Action::Operator(OperatorAction::RequestMutation(OperatorMutation::Channel(
+            ChannelMutationIntent::Reset {
+                binding_kind: "identity".to_owned(),
+                binding_id: String::new(),
+            },
+        ))),
+    );
+    assert!(invalid.effects.is_empty());
+    assert!(state.confirmation.is_none());
+}
+
+#[test]
+fn alt_five_and_channels_slash_open_channels() {
+    let registry = ActionRegistry;
+    assert_eq!(
+        map_key_event(
+            &registry,
+            KeyEvent::new(KeyCode::Char('5'), KeyModifiers::ALT)
+        ),
+        Some(RuntimeInput::Action(Action::Operator(
+            OperatorAction::Open(WorkViewKind::Channels)
+        )))
+    );
+    assert!(registry.command_rows().contains(&("Alt+5", "Channels")));
+    assert!(registry
+        .slash_candidates("/channels")
+        .iter()
+        .any(|(_, slash)| *slash == "/channels"));
+}
+
+#[test]
+fn channels_keyboard_filter_and_review_shortcuts_keep_projected_ids() {
+    let mut state = AppState::default();
+    let fetch = reduce(
+        &mut state,
+        Action::Operator(OperatorAction::Open(WorkViewKind::Channels)),
+    )
+    .effects
+    .remove(0);
+    let reject = OperatorMutation::Channel(ChannelMutationIntent::Reject {
+        adapter_id: "feishu".to_owned(),
+        external_user_id: "user-row".to_owned(),
+        external_thread_id: "thread-row".to_owned(),
+        workspace_id: "workspace-row".to_owned(),
+    });
+    let reset = OperatorMutation::Channel(ChannelMutationIntent::Reset {
+        binding_kind: "identity".to_owned(),
+        binding_id: "identity-row".to_owned(),
+    });
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: fetch.id,
+            scope: fetch.scope,
+            result: EffectResult::ChannelsFetched(ChannelsViewData {
+                rows: vec![OperatorRow {
+                    block: status_block("channel_binding", "feishu user-row thread-row"),
+                    intents: vec![
+                        PendingOperatorMutation {
+                            intent: OperatorMutation::Channel(ChannelMutationIntent::Approve {
+                                adapter_id: "feishu".to_owned(),
+                                external_user_id: "user-row".to_owned(),
+                                external_thread_id: "thread-row".to_owned(),
+                                workspace_id: "workspace-row".to_owned(),
+                                session_id: None,
+                            }),
+                            summary_code: "operator.channel.approve",
+                        },
+                        PendingOperatorMutation {
+                            intent: reject.clone(),
+                            summary_code: "operator.channel.reject",
+                        },
+                        PendingOperatorMutation {
+                            intent: reset.clone(),
+                            summary_code: "operator.channel.reset",
+                        },
+                    ],
+                }],
+            }),
+        }),
+    );
+
+    reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("/".to_owned())),
+    );
+    reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("feishu".to_owned())),
+    );
+    assert_eq!(state.channel_filter, "feishu");
+    reduce(&mut state, Action::Navigation(NavigationAction::Activate));
+    reduce(&mut state, Action::Navigation(NavigationAction::Activate));
+    reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("r".to_owned())),
+    );
+    assert!(matches!(
+        state.confirmation.as_ref(),
+        Some(Confirmation::OperatorMutation(pending)) if pending.intent == reject
+    ));
+    reduce(
+        &mut state,
+        Action::Confirmation(zen_agent_tui_app::app::ConfirmationAction::Cancel),
+    );
+    reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("R".to_owned())),
+    );
+    assert!(matches!(
+        state.confirmation.as_ref(),
+        Some(Confirmation::OperatorMutation(pending)) if pending.intent == reset
+    ));
 }

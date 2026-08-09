@@ -9,14 +9,15 @@ use zen_agent_client::{
     ChatSessionDriver, ZenAgentClient,
 };
 use zen_agent_presentation::{
-    project_approval, project_control_plane_status, project_operator_mcp, project_operator_skills,
-    project_skill_catalog_status, project_tasks, PresentationBlock, ProjectionSession, StatusBlock,
+    project_approval, project_control_plane_status, project_operator_channels,
+    project_operator_mcp, project_operator_skills, project_skill_catalog_status, project_tasks,
+    PresentationBlock, ProjectionSession, StatusBlock,
 };
 
 use crate::app::{
-    McpMutationIntent, McpViewData, OperatorMutation, OperatorRow, PendingOperatorMutation,
-    SessionSummary, SkillMutationIntent, SkillsViewData, SubmitDisposition, TaskMutationIntent,
-    WatchMode,
+    ChannelMutationIntent, ChannelsViewData, McpMutationIntent, McpViewData, OperatorMutation,
+    OperatorRow, PendingOperatorMutation, SessionSummary, SkillMutationIntent, SkillsViewData,
+    SubmitDisposition, TaskMutationIntent, WatchMode, OPERATOR_ID,
 };
 use crate::runtime::{
     classify_safe_runtime_event, EffectDispatcher, ScopedServiceBatch, SequenceProcessor,
@@ -318,6 +319,7 @@ pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
         EffectKind::FetchTasks => EffectFailureCode::OperatorFetchFailed,
         EffectKind::FetchSkills { .. } => EffectFailureCode::OperatorFetchFailed,
         EffectKind::FetchMcp => EffectFailureCode::OperatorFetchFailed,
+        EffectKind::FetchChannels { .. } => EffectFailureCode::OperatorFetchFailed,
         EffectKind::ExecuteOperatorMutation { .. } => EffectFailureCode::OperatorMutationFailed,
     }
 }
@@ -873,6 +875,98 @@ impl EffectHandler for TypedClientEffectHandler {
                     Err(error) => Err(error),
                 }
             }
+            EffectKind::FetchChannels { filter: _ } => {
+                match zen_agent_client::channel::list_channel_bindings(self.endpoint.clone(), None)
+                    .await
+                {
+                    Ok(bindings) => {
+                        let decisions = zen_agent_client::channel::list_channel_binding_decisions(
+                            self.endpoint.clone(),
+                            None,
+                            24,
+                        )
+                        .await
+                        .unwrap_or_default();
+                        let diagnostics =
+                            zen_agent_client::channel::list_channel_ingress_diagnostics(
+                                self.endpoint.clone(),
+                                None,
+                                24,
+                            )
+                            .await
+                            .unwrap_or_default();
+                        let mut projection = ProjectionSession::new("operator:channels");
+                        let rows = project_operator_channels(
+                            &bindings,
+                            &decisions,
+                            &diagnostics,
+                            &mut projection,
+                        )
+                        .into_iter()
+                        .map(|row| {
+                            let mut intents = Vec::new();
+                            if let (
+                                Some(adapter_id),
+                                Some(external_user_id),
+                                Some(external_thread_id),
+                                Some(workspace_id),
+                            ) = (
+                                row.adapter_id.clone(),
+                                row.external_user_id.clone(),
+                                row.external_thread_id.clone(),
+                                row.workspace_id.clone(),
+                            ) {
+                                intents.push(PendingOperatorMutation {
+                                    intent: OperatorMutation::Channel(
+                                        ChannelMutationIntent::Approve {
+                                            adapter_id: adapter_id.clone(),
+                                            external_user_id: external_user_id.clone(),
+                                            external_thread_id: external_thread_id.clone(),
+                                            workspace_id: workspace_id.clone(),
+                                            session_id: row.session_id.clone(),
+                                        },
+                                    ),
+                                    summary_code: "operator.channel.approve",
+                                });
+                                intents.push(PendingOperatorMutation {
+                                    intent: OperatorMutation::Channel(
+                                        ChannelMutationIntent::Reject {
+                                            adapter_id,
+                                            external_user_id,
+                                            external_thread_id,
+                                            workspace_id,
+                                        },
+                                    ),
+                                    summary_code: "operator.channel.reject",
+                                });
+                            }
+                            let reset = row
+                                .identity_binding_id
+                                .clone()
+                                .map(|id| ("identity", id))
+                                .or_else(|| row.thread_binding_id.clone().map(|id| ("thread", id)));
+                            if let Some((binding_kind, binding_id)) = reset {
+                                intents.push(PendingOperatorMutation {
+                                    intent: OperatorMutation::Channel(
+                                        ChannelMutationIntent::Reset {
+                                            binding_kind: binding_kind.to_owned(),
+                                            binding_id,
+                                        },
+                                    ),
+                                    summary_code: "operator.channel.reset",
+                                });
+                            }
+                            OperatorRow {
+                                block: row.block,
+                                intents,
+                            }
+                        })
+                        .collect();
+                        Ok(EffectResult::ChannelsFetched(ChannelsViewData { rows }))
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             EffectKind::ExecuteOperatorMutation { pending } => match pending.intent.clone() {
                 OperatorMutation::Task(TaskMutationIntent::Cancel { task_id, reason }) => {
                     zen_agent_client::task::cancel_task(
@@ -985,13 +1079,64 @@ impl EffectHandler for TypedClientEffectHandler {
                 .map(|_| EffectResult::OperatorMutationApplied {
                     intent: pending.intent,
                 }),
-                _ => {
-                    return Some(EffectCompletion {
-                        id,
-                        scope,
-                        result: EffectResult::Failed(EffectFailureCode::OperatorMutationFailed),
-                    })
-                }
+                OperatorMutation::Channel(ChannelMutationIntent::Approve {
+                    adapter_id,
+                    external_user_id,
+                    external_thread_id,
+                    workspace_id,
+                    session_id,
+                }) => zen_agent_client::channel::approve_channel_binding(
+                    self.endpoint.clone(),
+                    adapter_id,
+                    external_user_id,
+                    external_thread_id,
+                    workspace_id,
+                    session_id,
+                    crate::app::ChannelOperatorReason::Approve
+                        .as_service_reason()
+                        .to_owned(),
+                    OPERATOR_ID.to_owned(),
+                )
+                .await
+                .map(|_| EffectResult::OperatorMutationApplied {
+                    intent: pending.intent,
+                }),
+                OperatorMutation::Channel(ChannelMutationIntent::Reject {
+                    adapter_id,
+                    external_user_id,
+                    external_thread_id,
+                    workspace_id,
+                }) => zen_agent_client::channel::reject_channel_binding(
+                    self.endpoint.clone(),
+                    adapter_id,
+                    external_user_id,
+                    external_thread_id,
+                    workspace_id,
+                    crate::app::ChannelOperatorReason::Reject
+                        .as_service_reason()
+                        .to_owned(),
+                    OPERATOR_ID.to_owned(),
+                )
+                .await
+                .map(|_| EffectResult::OperatorMutationApplied {
+                    intent: pending.intent,
+                }),
+                OperatorMutation::Channel(ChannelMutationIntent::Reset {
+                    binding_kind,
+                    binding_id,
+                }) => zen_agent_client::channel::reset_channel_binding(
+                    self.endpoint.clone(),
+                    binding_kind,
+                    binding_id,
+                    crate::app::ChannelOperatorReason::Reset
+                        .as_service_reason()
+                        .to_owned(),
+                    OPERATOR_ID.to_owned(),
+                )
+                .await
+                .map(|_| EffectResult::OperatorMutationApplied {
+                    intent: pending.intent,
+                }),
             },
         };
 
