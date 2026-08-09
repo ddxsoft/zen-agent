@@ -97,6 +97,7 @@ fn virtual_scrollback_keeps_safe_projection_and_visible_only_boundaries() {
         "payload_json",
         "latest_provider_error_message",
         "tool_result_legacy",
+        "raw_tool_result",
     ] {
         assert!(
             !scrollback_source.contains(forbidden),
@@ -143,6 +144,10 @@ fn semantic_renderer_stays_typed_visible_only_and_single_layout_source() {
     }
     assert!(widget.contains("visible.paint_segments"));
     assert!(widget.contains("layout_segment"));
+    assert!(widget.contains("paint_row"));
+    assert!(render.contains("MarkdownStreamState"));
+    assert!(render.contains("layout_markdown_segment"));
+    assert!(render.contains("layout_diff_fence_segment"));
     assert!(!widget.contains("layout_basic_text"));
     assert!(!widget.contains("store.blocks().iter()"));
     assert!(!widget.contains("store.segments().iter()"));

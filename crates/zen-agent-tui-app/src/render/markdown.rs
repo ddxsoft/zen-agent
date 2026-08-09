@@ -109,6 +109,12 @@ impl MarkdownStreamState {
                 stats: MarkdownUpdateStats::default(),
             };
         }
+        if text == self.text && posture == self.posture {
+            return MarkdownUpdate {
+                changed_from: text.len(),
+                stats: MarkdownUpdateStats::default(),
+            };
+        }
 
         let append_only = self.posture == StreamPosture::Streaming && text.starts_with(&self.text);
         let can_reuse = append_only && posture == StreamPosture::Streaming;

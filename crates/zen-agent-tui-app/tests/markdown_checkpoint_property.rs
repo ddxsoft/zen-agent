@@ -77,3 +77,69 @@ fn forced_checkpoint_is_utf8_safe_and_bounds_the_mutable_tail() {
     assert!(source.is_char_boundary(state.mutable_tail_start()));
     assert!(state.mutable_tail_len() <= MAX_SEGMENT_BYTES);
 }
+
+fn semantic_safe_text(state: &MarkdownStreamState) -> String {
+    let mut text = state
+        .semantic_document()
+        .segments
+        .iter()
+        .map(|segment| {
+            segment
+                .lines
+                .iter()
+                .map(|line| {
+                    line.spans
+                        .iter()
+                        .map(|span| span.text.as_str())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .collect::<String>();
+    if let Some(without_marker) = text.strip_prefix("interrupted · partial ") {
+        text = without_marker.to_owned();
+    }
+    text
+}
+
+#[test]
+fn chunk_final_and_interrupted_property_matrix_is_deterministic() {
+    let corpus = [
+        "# heading\n\nparagraph with **strong** and *emphasis*",
+        "- outer\n  - inner\n\n> quote",
+        "| a | b |\n|---|---|\n| 1 | 2 |",
+        "`inline` and [safe](https://example.com/path)",
+        "```rust\nfn main() { let value = \"safe\"; }\n```\n",
+        "```unknown\nalpha beta\n```\n",
+        "```diff\n-old\n+new\n```\n",
+        "wide 你 e\u{301} control\u{7} tail",
+    ];
+    for source in corpus {
+        let expected = MarkdownStreamState::from_final(source).semantic_document();
+        for seed in 0..=255_u64 {
+            let mut streamed = MarkdownStreamState::default();
+            let mut accumulated = String::new();
+            for chunk in deterministic_utf8_chunks(source, seed) {
+                accumulated.push_str(chunk);
+                streamed.update_next(&accumulated, StreamPosture::Streaming);
+            }
+            streamed.update_next(source, StreamPosture::Completed);
+            assert_eq!(streamed.semantic_document(), expected, "seed={seed}");
+
+            let completed_once = streamed.clone();
+            let repeated = streamed.update_next(source, StreamPosture::Completed);
+            assert_eq!(streamed, completed_once, "final normalize seed={seed}");
+            assert_eq!(repeated.stats.parsed_bytes, 0);
+
+            let mut interrupted = MarkdownStreamState::default();
+            let mut partial = String::new();
+            for chunk in deterministic_utf8_chunks(source, seed) {
+                partial.push_str(chunk);
+                interrupted.update_next(&partial, StreamPosture::Streaming);
+            }
+            interrupted.update_next(source, StreamPosture::Interrupted);
+            assert_eq!(semantic_safe_text(&interrupted), source, "seed={seed}");
+        }
+    }
+}
