@@ -70,6 +70,7 @@ const fn focus_label(focus: FocusTarget) -> &'static str {
 fn notice_label(code: AppNoticeCode) -> &'static str {
     match code {
         AppNoticeCode::InvalidAction => "invalid_action",
+        AppNoticeCode::ComposerInputTruncated => "composer_input_truncated",
         AppNoticeCode::EffectFailed(failure) => effect_failure_label(failure),
         AppNoticeCode::SubmitFailed => "submit_failed",
         AppNoticeCode::SequenceGap => "sequence_gap",

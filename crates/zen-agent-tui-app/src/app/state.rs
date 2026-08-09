@@ -11,6 +11,7 @@ use crate::effect::{Effect, EffectFailureCode, EffectId, EffectKind, EffectScope
 use super::{FocusTarget, Overlay, Route};
 
 pub const NOTIFICATION_CAPACITY: usize = 32;
+pub const MAX_COMPOSER_BYTES: usize = 65_536;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppState {
@@ -292,6 +293,7 @@ pub struct AppNotice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppNoticeCode {
     InvalidAction,
+    ComposerInputTruncated,
     EffectFailed(EffectFailureCode),
     SubmitFailed,
     SequenceGap,

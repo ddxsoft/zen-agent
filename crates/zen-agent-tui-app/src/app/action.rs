@@ -46,6 +46,7 @@ pub enum ComposerAction {
     ConfigureSkills(Vec<String>),
     ReplaceBuffer(String),
     InsertText(String),
+    Paste(String),
     Backspace,
     Delete,
     MoveLeft,

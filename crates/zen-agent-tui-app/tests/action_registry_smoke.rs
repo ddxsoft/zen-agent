@@ -213,7 +213,7 @@ fn key_mapping_emits_only_semantic_actions_or_terminal_lifecycle() {
     assert_eq!(
         map_paste("a\nb".to_owned()),
         Some(RuntimeInput::Action(Action::Composer(
-            ComposerAction::InsertText("a\nb".to_owned())
+            ComposerAction::Paste("a\nb".to_owned())
         )))
     );
     assert_eq!(map_paste(String::new()), None);

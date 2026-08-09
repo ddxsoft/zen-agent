@@ -477,16 +477,10 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
             state.composer.buffer = buffer;
             mark_composer_changed(state)
         }
-        ComposerAction::InsertText(text) if state.focus == FocusTarget::Composer => {
-            if text.is_empty() {
-                return Reduction::unchanged();
-            }
-            state
-                .composer
-                .buffer
-                .insert_str(state.composer.cursor, &text);
-            state.composer.cursor += text.len();
-            mark_composer_changed(state)
+        ComposerAction::InsertText(text) | ComposerAction::Paste(text)
+            if state.focus == FocusTarget::Composer =>
+        {
+            reduce_composer_insert(state, &text)
         }
         ComposerAction::Backspace if state.focus == FocusTarget::Composer => {
             let previous = previous_char_boundary(&state.composer.buffer, state.composer.cursor);
@@ -522,13 +516,12 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
             mark_composer_changed(state)
         }
         ComposerAction::InsertNewline if state.focus == FocusTarget::Composer => {
-            state.composer.buffer.insert(state.composer.cursor, '\n');
-            state.composer.cursor += 1;
-            mark_composer_changed(state)
+            reduce_composer_insert(state, "\n")
         }
         ComposerAction::Clear => clear_composer(state),
         ComposerAction::Submit { skills } => reduce_submit(state, skills),
         ComposerAction::InsertText(_)
+        | ComposerAction::Paste(_)
         | ComposerAction::Backspace
         | ComposerAction::Delete
         | ComposerAction::MoveLeft
@@ -777,6 +770,36 @@ fn clear_composer(state: &mut AppState) -> Reduction {
 fn mark_composer_changed(state: &mut AppState) -> Reduction {
     state.dirty.composer = true;
     Reduction::changed(Vec::new())
+}
+
+fn reduce_composer_insert(state: &mut AppState, text: &str) -> Reduction {
+    if text.is_empty() {
+        return Reduction::unchanged();
+    }
+    let truncated = insert_bounded(
+        &mut state.composer.buffer,
+        &mut state.composer.cursor,
+        text,
+    );
+    if truncated {
+        state.notifications.push(AppNotice {
+            code: AppNoticeCode::ComposerInputTruncated,
+        });
+        state.dirty.status_bar = true;
+    }
+    state.dirty.composer = true;
+    Reduction::changed(Vec::new())
+}
+
+fn insert_bounded(buffer: &mut String, cursor: &mut usize, text: &str) -> bool {
+    let remaining = MAX_COMPOSER_BYTES.saturating_sub(buffer.len());
+    let mut end = text.len().min(remaining);
+    while !text.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    buffer.insert_str(*cursor, &text[..end]);
+    *cursor += end;
+    end != text.len()
 }
 
 fn previous_char_boundary(buffer: &str, cursor: usize) -> usize {

@@ -29,7 +29,7 @@ pub fn map_key_event(registry: &ActionRegistry, key: KeyEvent) -> Option<Runtime
 
 pub fn map_paste(text: String) -> Option<RuntimeInput> {
     (!text.is_empty()).then_some(RuntimeInput::Action(Action::Composer(
-        ComposerAction::InsertText(text),
+        ComposerAction::Paste(text),
     )))
 }
 
