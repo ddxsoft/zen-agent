@@ -112,16 +112,18 @@ fn conversation_window_selects_only_visible_blocks_and_scrolls_toward_older() {
         focus: FocusTarget::Conversation,
         ..AppState::default()
     };
-    state.conversation.blocks = (0..12)
-        .map(|index| {
-            message(
-                &format!("m-{index}"),
-                index,
-                &format!("message-{index}"),
-                true,
-            )
-        })
-        .collect();
+    state.conversation.scrollback.replace_all(
+        (0..12)
+            .map(|index| {
+                message(
+                    &format!("m-{index}"),
+                    index,
+                    &format!("message-{index}"),
+                    true,
+                )
+            })
+            .collect(),
+    );
 
     let (latest, layout) = draw_state(&state, 100, 12, BorderSet::Ascii, None);
     let rendered = rendered_text(&latest);
@@ -136,8 +138,8 @@ fn conversation_window_selects_only_visible_blocks_and_scrolls_toward_older() {
     assert!(rendered.contains(&format!("message-{}", 12 - viewport_rows)));
     assert!(!rendered.contains(&format!("message-{}", 11 - viewport_rows)));
 
-    state.conversation.follow = false;
-    state.conversation.scroll_offset = 99;
+    state.conversation.scrollback.resize(20, 1);
+    state.conversation.scrollback.scroll_by_rows(99);
     let (older, _) = draw_state(&state, 100, 12, BorderSet::Ascii, None);
     let rendered = rendered_text(&older);
     assert!(rendered.contains("message-0"));
@@ -147,7 +149,7 @@ fn conversation_window_selects_only_visible_blocks_and_scrolls_toward_older() {
 #[test]
 fn conversation_formats_safe_variants_pending_and_reconciliation_without_duplication() {
     let mut state = AppState::default();
-    state.conversation.blocks = vec![
+    state.conversation.scrollback.replace_all(vec![
         message("user", 1, "reconciled text", false),
         ConversationBlock::Reasoning(zen_agent_presentation::ReasoningBlock {
             meta: meta("reason", 1),
@@ -164,7 +166,7 @@ fn conversation_formats_safe_variants_pending_and_reconciliation_without_duplica
             event_type: format!("Diagnostics-{SECRET_SENTINEL}"),
             omission_marker: "[safe unknown omitted]".to_owned(),
         }),
-    ];
+    ]);
     state.conversation.pending_user = Some(PendingUserProjection {
         effect_id: EffectId(7),
         scope: EffectScope::root(),
@@ -255,11 +257,11 @@ fn representative_state() -> AppState {
     ];
     state.session.highlighted_index = Some(1);
     state.session.selected_session_id = Some("session-a".to_owned());
-    state.conversation.blocks = vec![
+    state.conversation.scrollback.replace_all(vec![
         message("user-1", 1, "Show the safe preview", false),
         message("assistant-1", 2, "Streaming answer revision two", true),
         notice("notice-1", "SAFE_PREVIEW_READY"),
-    ];
+    ]);
     state.context.task = Some(TaskStatusBlock {
         meta: meta("task", 1),
         task_id: "task-preview".to_owned(),

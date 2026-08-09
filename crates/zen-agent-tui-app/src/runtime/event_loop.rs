@@ -366,6 +366,10 @@ where
             Action::Terminal(TerminalAction::QuitRequested) => CycleControl::Exit,
             Action::Terminal(TerminalAction::Resized { width, height }) => {
                 self.terminal_size = Some((width, height));
+                self.apply_reducer(
+                    Action::Terminal(TerminalAction::Resized { width, height }),
+                    effects,
+                );
                 self.redraw_pending = true;
                 CycleControl::Continue
             }

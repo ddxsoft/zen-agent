@@ -1,8 +1,8 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use zen_agent_presentation::{
-    ApprovalBlock, BlockId, BlockMeta, CollapsePosture, ErrorBlock, MessageBlock, NoticeBlock,
-    ReasoningBlock, Sensitivity, TaskStatusBlock, ToolCallBlock, UnknownBlock,
+    ApprovalBlock, ErrorBlock, MessageBlock, NoticeBlock, ReasoningBlock, TaskStatusBlock,
+    ToolCallBlock, UnknownBlock,
 };
 
 use crate::effect::{Effect, EffectFailureCode, EffectId, EffectKind, EffectScope};
@@ -10,9 +10,6 @@ use crate::effect::{Effect, EffectFailureCode, EffectId, EffectKind, EffectScope
 use super::{FocusTarget, Overlay, Route};
 
 pub const NOTIFICATION_CAPACITY: usize = 32;
-pub const CONVERSATION_BLOCK_CAPACITY: usize = 512;
-pub(crate) const OMITTED_BLOCKS_NOTICE_ID: &str = "tui-preview:older-preview-blocks-omitted";
-pub(crate) const OMITTED_BLOCKS_NOTICE_CODE: &str = "older_preview_blocks_omitted";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppState {
@@ -90,11 +87,9 @@ pub enum SessionLoading {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ConversationState {
-    pub blocks: Vec<ConversationBlock>,
+    pub scrollback: crate::scrollback::ScrollbackState,
     pub pending_user: Option<PendingUserProjection>,
     pub applied_sequence: u64,
-    pub scroll_offset: usize,
-    pub follow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,6 +229,10 @@ pub enum StateInvariantError {
     SessionHighlightOutOfBounds,
     InterruptWithoutPendingSubmission,
     InterruptIdentityMismatch,
+    ScrollbackAnchorMissing,
+    ScrollbackIndexLengthMismatch,
+    ScrollbackSegmentTooTall,
+    FollowWithUnseenBlocks,
 }
 
 impl Default for AppState {
@@ -244,10 +243,7 @@ impl Default for AppState {
             overlay: None,
             connection: ConnectionState::Disconnected,
             session: SessionState::default(),
-            conversation: ConversationState {
-                follow: true,
-                ..ConversationState::default()
-            },
+            conversation: ConversationState::default(),
             composer: ComposerState::default(),
             context: ContextState::default(),
             notifications: NotificationQueue::default(),
@@ -395,21 +391,94 @@ impl AppState {
             return Err(StateInvariantError::InterruptIdentityMismatch);
         }
 
+        let scrollback = &self.conversation.scrollback;
+        if scrollback.index.len() != scrollback.store.segments().len() {
+            return Err(StateInvariantError::ScrollbackIndexLengthMismatch);
+        }
+        if !scrollback.heights.all_heights_below(32_768) {
+            return Err(StateInvariantError::ScrollbackSegmentTooTall);
+        }
+        if let Some(anchor) = scrollback.viewport.anchor() {
+            let exists = scrollback
+                .store
+                .blocks()
+                .iter()
+                .any(|block| block.block_id() == &anchor.segment_id.block_id);
+            if !exists {
+                return Err(StateInvariantError::ScrollbackAnchorMissing);
+            }
+        }
+        if scrollback.viewport.follow() && scrollback.viewport.unseen_blocks() != 0 {
+            return Err(StateInvariantError::FollowWithUnseenBlocks);
+        }
+
         Ok(())
     }
 }
 
-pub(crate) fn omission_notice() -> ConversationBlock {
-    ConversationBlock::Notice(NoticeBlock {
-        meta: BlockMeta {
-            id: BlockId(OMITTED_BLOCKS_NOTICE_ID.to_owned()),
-            revision: 0,
-            stream_key: None,
-            sequence_no: None,
-            occurred_at: None,
-            sensitivity: Sensitivity::OperatorSafe,
-            collapse: CollapsePosture::NeverCollapse,
-        },
-        code: OMITTED_BLOCKS_NOTICE_CODE.to_owned(),
-    })
+#[cfg(test)]
+mod tests {
+    use super::{AppState, StateInvariantError};
+    use zen_agent_presentation::BlockId;
+
+    #[test]
+    fn scrollback_invariants_reject_corrupt_internal_state() {
+        let mut index_mismatch = AppState::default();
+        index_mismatch
+            .conversation
+            .scrollback
+            .index
+            .rebuild([1_u32]);
+        assert_eq!(
+            index_mismatch.validate(),
+            Err(StateInvariantError::ScrollbackIndexLengthMismatch)
+        );
+
+        let mut too_tall = AppState::default();
+        too_tall.conversation.scrollback.heights.insert_unchecked(
+            crate::scrollback::HeightCacheKey {
+                segment_id: crate::scrollback::SegmentId {
+                    block_id: BlockId("test-height".to_owned()),
+                    sanitized_content_start_byte: 0,
+                },
+                revision: 1,
+                layout: crate::scrollback::LayoutKey {
+                    width: 1,
+                    theme_id: 0,
+                    color_depth: 0,
+                },
+            },
+            crate::scrollback::SegmentLayout::new(vec![0; 32_768]),
+        );
+        assert_eq!(
+            too_tall.validate(),
+            Err(StateInvariantError::ScrollbackSegmentTooTall)
+        );
+
+        let mut missing_anchor = AppState::default();
+        missing_anchor.conversation.scrollback.viewport.anchor =
+            Some(crate::scrollback::SegmentAnchor {
+                segment_id: crate::scrollback::SegmentId {
+                    block_id: BlockId("missing".to_owned()),
+                    sanitized_content_start_byte: 0,
+                },
+                source_byte_offset: 0,
+                visual_row_bias: 0,
+            });
+        assert_eq!(
+            missing_anchor.validate(),
+            Err(StateInvariantError::ScrollbackAnchorMissing)
+        );
+
+        let mut unseen_while_following = AppState::default();
+        unseen_while_following
+            .conversation
+            .scrollback
+            .viewport
+            .unseen_blocks = 1;
+        assert_eq!(
+            unseen_while_following.validate(),
+            Err(StateInvariantError::FollowWithUnseenBlocks)
+        );
+    }
 }

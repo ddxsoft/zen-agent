@@ -493,7 +493,10 @@ async fn pending_real_unary_keeps_resize_redraw_and_quit_responsive() -> Result<
     assert_eq!(interrupts[0].session_id, "session-1");
     assert!(!driver.state().composer.interrupt_pending);
     assert_eq!(driver.state().conversation.applied_sequence, 1);
-    assert_eq!(driver.state().conversation.blocks.len(), 1);
+    assert_eq!(
+        driver.state().conversation.scrollback.store.blocks().len(),
+        1
+    );
     fixture.service.release_submit.notify_waiters();
 
     ingress.send_terminal(TerminalAction::QuitRequested).await?;

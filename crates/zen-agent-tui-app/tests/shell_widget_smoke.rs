@@ -2,12 +2,13 @@ use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
 use ratatui::Terminal;
 use zen_agent_presentation::{
-    ApprovalBlock, BlockId, BlockMeta, CollapsePosture, PresentationField, Sensitivity,
-    TaskStatusBlock, ToolCallBlock,
+    ApprovalBlock, BlockId, BlockMeta, CollapsePosture, NoticeBlock, PresentationField,
+    Sensitivity, TaskStatusBlock, ToolCallBlock,
 };
 use zen_agent_tui_app::app::{
-    AppNotice, AppNoticeCode, AppState, ConnectionState, FocusTarget, Overlay, OverlayKind,
-    RecoveryState, SessionLoading, SessionSummary, SkillSummary, SubmissionState, WatchMode,
+    AppNotice, AppNoticeCode, AppState, ConnectionState, ConversationBlock, FocusTarget, Overlay,
+    OverlayKind, RecoveryState, SessionLoading, SessionSummary, SkillSummary, SubmissionState,
+    WatchMode,
 };
 use zen_agent_tui_app::effect::EffectId;
 use zen_agent_tui_app::input::ActionRegistry;
@@ -226,12 +227,30 @@ fn empty_context_and_status_postures_remain_concise_and_typed() {
         assert!(rendered.contains(expected), "missing {expected:?}");
     }
 
-    state.conversation.follow = false;
-    state.conversation.scroll_offset = 8;
+    state.conversation.scrollback.resize(20, 1);
+    state.conversation.scrollback.replace_all(
+        (0..20)
+            .map(|index| {
+                ConversationBlock::Notice(NoticeBlock {
+                    meta: BlockMeta {
+                        id: BlockId(format!("scroll-{index}")),
+                        revision: 1,
+                        stream_key: None,
+                        sequence_no: None,
+                        occurred_at: None,
+                        sensitivity: Sensitivity::OperatorSafe,
+                        collapse: CollapsePosture::NeverCollapse,
+                    },
+                    code: "text".to_owned(),
+                })
+            })
+            .collect(),
+    );
+    state.conversation.scrollback.scroll_by_rows(8);
     state.composer.interrupt_pending = false;
     let (terminal, _) = render_state(&state, 140, 30, "configured", BorderSet::Unicode);
     let rendered = rendered_text(&terminal);
-    assert!(rendered.contains("scroll: 8"));
+    assert!(rendered.contains("scroll row: 11"));
     assert!(rendered.contains("submission: pending"));
 }
 

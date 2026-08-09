@@ -35,7 +35,10 @@ pub fn reduce(state: &mut AppState, action: Action) -> Reduction {
         Action::Session(action) => reduce_session(state, action),
         Action::Service(action) => reduce_service(state, action),
         Action::EffectCompleted(completion) => reduce_completion(state, completion),
-        Action::Terminal(_) | Action::Tick(_) => Reduction::unchanged(),
+        Action::Terminal(TerminalAction::Resized { width, height }) => {
+            reduce_terminal_resize(state, width, height)
+        }
+        Action::Terminal(TerminalAction::QuitRequested) | Action::Tick(_) => Reduction::unchanged(),
     };
 
     debug_assert!(state.validate().is_ok());
@@ -95,23 +98,12 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
     }
 
     for incoming in batch.conversation {
-        if let Some(index) = state
-            .conversation
-            .blocks
-            .iter()
-            .position(|current| current.block_id() == incoming.block_id())
-        {
-            if state.conversation.blocks[index] != incoming {
-                state.conversation.blocks[index] = incoming;
-                state.dirty.conversation = true;
-            }
-        } else {
-            state.conversation.blocks.push(incoming);
+        let change = state.conversation.scrollback.upsert(incoming);
+        if change.changed {
             state.dirty.conversation = true;
+            state.dirty.status_bar = true;
         }
     }
-    bound_conversation_projection(&mut state.conversation.blocks);
-    clamp_conversation_scroll(state);
 
     if let Some(task) = batch.task {
         if state.context.task.as_ref() != Some(&task) {
@@ -288,7 +280,12 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             applied_sequence,
         } => {
             state.session.loading = SessionLoading::Idle;
-            replace_session_projection(state, blocks, applied_sequence);
+            replace_session_projection(
+                state,
+                blocks,
+                applied_sequence,
+                ProjectionReplaceMode::InitialSessionLoad,
+            );
             state.session.recovery = RecoveryState::Watching;
             state.dirty.sessions = true;
             effects.push(state.issue_effect(EffectKind::WatchEvents {
@@ -301,7 +298,12 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             blocks,
             applied_sequence,
         } => {
-            replace_session_projection(state, blocks, applied_sequence);
+            replace_session_projection(
+                state,
+                blocks,
+                applied_sequence,
+                ProjectionReplaceMode::PreserveViewport,
+            );
             state.session.recovery = RecoveryState::Watching;
             effects.push(state.issue_effect(EffectKind::WatchEvents {
                 session_id,
@@ -333,7 +335,12 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             state.composer.submission = SubmissionState::Idle;
             state.dirty.composer = true;
             state.dirty.status_bar = true;
-            replace_session_projection(state, blocks, applied_sequence);
+            replace_session_projection(
+                state,
+                blocks,
+                applied_sequence,
+                ProjectionReplaceMode::PreserveViewport,
+            );
         }
         EffectResult::ScopeCancelled => {}
         EffectResult::SubmitReconciled {
@@ -343,7 +350,12 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             ..
         } => {
             clear_interrupt_posture(state);
-            replace_session_projection(state, blocks, applied_sequence);
+            replace_session_projection(
+                state,
+                blocks,
+                applied_sequence,
+                ProjectionReplaceMode::PreserveViewport,
+            );
             state.conversation.pending_user = None;
             state.composer.submission = SubmissionState::Idle;
             state.dirty.composer = true;
@@ -393,17 +405,25 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
     Reduction::changed(effects)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProjectionReplaceMode {
+    InitialSessionLoad,
+    PreserveViewport,
+}
+
 fn replace_session_projection(
     state: &mut AppState,
     blocks: Vec<ConversationBlock>,
     applied_sequence: u64,
+    mode: ProjectionReplaceMode,
 ) {
-    state.conversation.blocks = blocks;
-    bound_conversation_projection(&mut state.conversation.blocks);
+    state.conversation.scrollback.replace_all(blocks);
+    if mode == ProjectionReplaceMode::InitialSessionLoad {
+        state.conversation.scrollback.follow_latest();
+    }
     state.conversation.applied_sequence = applied_sequence;
-    state.conversation.scroll_offset = 0;
-    state.conversation.follow = true;
     state.dirty.conversation = true;
+    state.dirty.status_bar = true;
 }
 
 fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
@@ -495,11 +515,11 @@ fn reduce_chat(state: &mut AppState, action: ChatAction) -> Reduction {
     match action {
         ChatAction::ScrollBy(delta) => scroll_conversation(state, delta),
         ChatAction::FollowLatest => {
-            if state.conversation.scroll_offset == 0 && state.conversation.follow {
+            let viewport = &state.conversation.scrollback.viewport;
+            if viewport.follow() && viewport.unseen_blocks() == 0 {
                 return Reduction::unchanged();
             }
-            state.conversation.scroll_offset = 0;
-            state.conversation.follow = true;
+            state.conversation.scrollback.follow_latest();
             state.dirty.conversation = true;
             state.dirty.status_bar = true;
             Reduction::changed(Vec::new())
@@ -645,10 +665,7 @@ fn reduce_session_select(state: &mut AppState, session_id: String) -> Reduction 
     state.composer.submission = SubmissionState::Idle;
     state.composer.interrupt_pending = false;
     state.composer.interrupt_effect_id = None;
-    state.conversation = ConversationState {
-        follow: true,
-        ..ConversationState::default()
-    };
+    state.conversation = ConversationState::default();
     state.dirty = DirtyRegions::ALL;
 
     let cancel = state.issue_effect(EffectKind::CancelScope { cancelled_scope });
@@ -762,24 +779,11 @@ fn activate_highlighted_session(state: &mut AppState) -> Reduction {
 }
 
 fn scroll_conversation(state: &mut AppState, delta: i32) -> Reduction {
-    let maximum = state.conversation.blocks.len().saturating_sub(1);
-    let next = if delta >= 0 {
-        state
-            .conversation
-            .scroll_offset
-            .saturating_add(delta as usize)
-            .min(maximum)
-    } else {
-        state
-            .conversation
-            .scroll_offset
-            .saturating_sub(delta.unsigned_abs() as usize)
-    };
-    if next == state.conversation.scroll_offset {
+    let before = state.conversation.scrollback.viewport.clone();
+    state.conversation.scrollback.scroll_by_rows(delta);
+    if state.conversation.scrollback.viewport == before {
         return Reduction::unchanged();
     }
-    state.conversation.scroll_offset = next;
-    state.conversation.follow = next == 0;
     state.dirty.conversation = true;
     state.dirty.status_bar = true;
     Reduction::changed(Vec::new())
@@ -794,29 +798,27 @@ fn selected_summary_index(state: &AppState) -> Option<usize> {
         .position(|summary| summary.session_id == selected)
 }
 
-fn bound_conversation_projection(blocks: &mut Vec<ConversationBlock>) {
-    let had_omission = blocks
-        .first()
-        .is_some_and(|block| block.block_id().0 == OMITTED_BLOCKS_NOTICE_ID);
-    if had_omission {
-        blocks.remove(0);
+fn reduce_terminal_resize(state: &mut AppState, width: u16, height: u16) -> Reduction {
+    let layout = crate::layout::ChatLayout::compute(
+        ratatui::layout::Rect::new(0, 0, width, height),
+        &crate::layout::LayoutContext {
+            overlay: state.overlay.map(|overlay| overlay.kind),
+        },
+    );
+    let (inner_width, inner_height) = layout
+        .conversation
+        .map(|area| (area.width.saturating_sub(2), area.height.saturating_sub(2)))
+        .unwrap_or((0, 0));
+    if !state
+        .conversation
+        .scrollback
+        .resize(inner_width, inner_height)
+    {
+        return Reduction::unchanged();
     }
-
-    let must_omit = had_omission || blocks.len() > CONVERSATION_BLOCK_CAPACITY;
-    if !must_omit {
-        return;
-    }
-    let retained_service_blocks = CONVERSATION_BLOCK_CAPACITY - 1;
-    if blocks.len() > retained_service_blocks {
-        blocks.drain(..blocks.len() - retained_service_blocks);
-    }
-    blocks.insert(0, omission_notice());
-}
-
-fn clamp_conversation_scroll(state: &mut AppState) {
-    let maximum = state.conversation.blocks.len().saturating_sub(1);
-    state.conversation.scroll_offset = state.conversation.scroll_offset.min(maximum);
-    state.conversation.follow = state.conversation.scroll_offset == 0;
+    state.dirty.conversation = true;
+    state.dirty.status_bar = true;
+    Reduction::changed(Vec::new())
 }
 
 fn invalid_action(state: &mut AppState) -> Reduction {

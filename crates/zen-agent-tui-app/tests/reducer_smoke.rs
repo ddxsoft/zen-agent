@@ -4,7 +4,8 @@ use zen_agent_presentation::{
 use zen_agent_tui_app::app::{
     reduce, Action, AppNoticeCode, AppState, ComposerAction, ConnectionState, ConversationBlock,
     FocusTarget, NavigationAction, OverlayKind, ProjectedServiceBatch, RecoveryState,
-    ServiceAction, SessionAction, SessionSummary, SubmissionState, SubmitDisposition, WatchMode,
+    ServiceAction, SessionAction, SessionSummary, SubmissionState, SubmitDisposition,
+    TerminalAction, WatchMode,
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectFailureCode, EffectId, EffectKind, EffectResult, EffectScope,
@@ -106,7 +107,7 @@ fn contiguous_projected_batches_advance_and_upsert_by_block_id() {
 
     assert!(reduction.state_changed);
     assert_eq!(state.conversation.applied_sequence, 5);
-    assert_eq!(state.conversation.blocks.len(), 1);
+    assert_eq!(state.conversation.scrollback.store.blocks().len(), 1);
 
     let updated = assistant_block("stream-1", 6, "hello");
     reduce(
@@ -122,9 +123,9 @@ fn contiguous_projected_batches_advance_and_upsert_by_block_id() {
         })),
     );
     assert_eq!(state.conversation.applied_sequence, 6);
-    assert_eq!(state.conversation.blocks.len(), 1);
+    assert_eq!(state.conversation.scrollback.store.blocks().len(), 1);
     assert_eq!(
-        state.conversation.blocks[0],
+        state.conversation.scrollback.store.blocks()[0],
         ConversationBlock::Assistant(updated)
     );
 }
@@ -213,9 +214,12 @@ fn matching_gap_pauses_watch_and_emits_exactly_one_resync() {
 #[test]
 fn resync_replaces_service_truth_and_restarts_watch_from_exact_cursor() {
     let (mut state, scope) = selected_state_at_sequence(4);
-    state.conversation.blocks = vec![ConversationBlock::Assistant(assistant_block(
-        "old", 4, "stale",
-    ))];
+    state
+        .conversation
+        .scrollback
+        .replace_all(vec![ConversationBlock::Assistant(assistant_block(
+            "old", 4, "stale",
+        ))]);
     let gap = reduce(
         &mut state,
         Action::Service(ServiceAction::SequenceGap {
@@ -241,7 +245,7 @@ fn resync_replaces_service_truth_and_restarts_watch_from_exact_cursor() {
         }),
     );
 
-    assert_eq!(state.conversation.blocks, vec![replacement]);
+    assert_eq!(state.conversation.scrollback.store.blocks(), &[replacement]);
     assert_eq!(state.conversation.applied_sequence, 8);
     assert_eq!(state.session.recovery, RecoveryState::Watching);
     assert_eq!(completed.effects.len(), 1);
@@ -250,6 +254,73 @@ fn resync_replaces_service_truth_and_restarts_watch_from_exact_cursor() {
         EffectKind::WatchEvents { session_id, after_sequence }
             if session_id == "session-1" && *after_sequence == 8
     ));
+}
+
+#[test]
+fn resync_snapshot_preserves_upscrolled_viewport_and_terminal_resize_reflows() {
+    let (mut state, scope) = selected_state_at_sequence(4);
+    let resized = reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 70,
+            height: 12,
+        }),
+    );
+    assert!(resized.state_changed);
+    assert!(state.conversation.scrollback.layout.width > 0);
+
+    state.conversation.scrollback.replace_all(
+        (0..20)
+            .map(|index| {
+                ConversationBlock::Assistant(assistant_block(&format!("block-{index}"), 1, "text"))
+            })
+            .collect(),
+    );
+    state.conversation.scrollback.scroll_by_rows(3);
+    let before = state
+        .conversation
+        .scrollback
+        .viewport
+        .anchor()
+        .cloned()
+        .expect("upscrolled anchor");
+    assert!(!state.conversation.scrollback.viewport.follow());
+
+    let gap = reduce(
+        &mut state,
+        Action::Service(ServiceAction::SequenceGap {
+            scope,
+            session_id: "session-1".to_owned(),
+            expected: 5,
+            observed: 8,
+        }),
+    );
+    let resync = gap.effects[0].clone();
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: resync.id,
+            scope: resync.scope,
+            result: EffectResult::SessionResynced {
+                session_id: "session-1".to_owned(),
+                blocks: (0..20)
+                    .map(|index| {
+                        ConversationBlock::Assistant(assistant_block(
+                            &format!("block-{index}"),
+                            2,
+                            "updated",
+                        ))
+                    })
+                    .collect(),
+                applied_sequence: 8,
+            },
+        }),
+    );
+
+    assert!(!state.conversation.scrollback.viewport.follow());
+    let after = state.conversation.scrollback.viewport.anchor().unwrap();
+    assert_eq!(after.segment_id.block_id, before.segment_id.block_id);
+    assert_eq!(after.source_byte_offset, before.source_byte_offset);
 }
 
 #[test]
@@ -801,9 +872,12 @@ fn overlay_blocks_composer_session_and_conversation_actions() {
         title: "one".to_owned(),
     }];
     state.session.highlighted_index = Some(0);
-    state.conversation.blocks = vec![ConversationBlock::Assistant(assistant_block(
-        "block-1", 1, "hello",
-    ))];
+    state
+        .conversation
+        .scrollback
+        .replace_all(vec![ConversationBlock::Assistant(assistant_block(
+            "block-1", 1, "hello",
+        ))]);
     reduce(
         &mut state,
         Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Help)),
@@ -857,32 +931,39 @@ fn sessions_drawer_allows_its_own_highlight_and_activate_actions() {
 }
 
 #[test]
-fn scroll_offset_saturates_and_follow_resumes_at_zero() {
+fn row_scroll_saturates_and_follow_resumes_at_bottom() {
     let mut state = AppState {
         focus: FocusTarget::Conversation,
         ..AppState::default()
     };
-    state.conversation.blocks = (0..3)
-        .map(|index| {
-            ConversationBlock::Assistant(assistant_block(&format!("block-{index}"), index, "text"))
-        })
-        .collect();
+    state.conversation.scrollback.resize(20, 1);
+    state.conversation.scrollback.replace_all(
+        (0..3)
+            .map(|index| {
+                ConversationBlock::Assistant(assistant_block(
+                    &format!("block-{index}"),
+                    index,
+                    "text",
+                ))
+            })
+            .collect(),
+    );
 
     reduce(
         &mut state,
         Action::Chat(zen_agent_tui_app::app::ChatAction::ScrollBy(8)),
     );
-    assert_eq!(state.conversation.scroll_offset, 2);
-    assert!(!state.conversation.follow);
+    assert_eq!(state.conversation.scrollback.viewport.top_row(), 0);
+    assert!(!state.conversation.scrollback.viewport.follow());
 
     reduce(&mut state, Action::Navigation(NavigationAction::MoveNext));
-    assert_eq!(state.conversation.scroll_offset, 1);
+    assert_eq!(state.conversation.scrollback.viewport.top_row(), 1);
     reduce(
         &mut state,
         Action::Chat(zen_agent_tui_app::app::ChatAction::ScrollBy(-8)),
     );
-    assert_eq!(state.conversation.scroll_offset, 0);
-    assert!(state.conversation.follow);
+    assert_eq!(state.conversation.scrollback.viewport.top_row(), 2);
+    assert!(state.conversation.scrollback.viewport.follow());
 }
 
 #[test]
@@ -981,7 +1062,12 @@ fn interrupt_completion_and_failure_clear_interrupt_pending() {
         }),
     );
     assert!(!late_submit.state_changed);
-    assert!(interrupted_state.conversation.blocks.is_empty());
+    assert!(interrupted_state
+        .conversation
+        .scrollback
+        .store
+        .blocks()
+        .is_empty());
 
     let (mut failed_state, _) = pending_submit_state();
     let interrupt = reduce(

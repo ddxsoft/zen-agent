@@ -1,9 +1,402 @@
+mod basic_text;
 mod height_cache;
 mod prefix_index;
 mod store;
 mod viewport;
 
+use std::collections::HashSet;
+
+pub(crate) use basic_text::label_for_width;
+use basic_text::layout_basic_text;
 pub use height_cache::{HeightCache, HeightCacheKey, LayoutKey, SegmentLayout};
 pub use prefix_index::{HeightLookup, PrefixHeightIndex};
 pub use store::{RenderSegment, ScrollbackStore, SegmentId, StoreChange, MAX_SEGMENT_BYTES};
 pub use viewport::{SegmentAnchor, ViewportState, VisibleSegmentRange, OVERSCAN_ROWS};
+
+pub const BASE_THEME_ID: u64 = 0;
+pub const BASE_COLOR_DEPTH: u8 = 0;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScrollbackState {
+    pub store: ScrollbackStore,
+    pub heights: HeightCache,
+    pub index: PrefixHeightIndex,
+    pub viewport: ViewportState,
+    pub layout: LayoutKey,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CapturedAnchor {
+    anchor: SegmentAnchor,
+    fallback: Option<AnchorFallback>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AnchorFallback {
+    block_id: zen_agent_presentation::BlockId,
+    edge: AnchorEdge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnchorEdge {
+    Start,
+    End,
+}
+
+impl Default for ScrollbackState {
+    fn default() -> Self {
+        Self {
+            store: ScrollbackStore::default(),
+            heights: HeightCache::default(),
+            index: PrefixHeightIndex::default(),
+            viewport: ViewportState::new(0),
+            layout: LayoutKey {
+                width: 0,
+                theme_id: BASE_THEME_ID,
+                color_depth: BASE_COLOR_DEPTH,
+            },
+        }
+    }
+}
+
+impl ScrollbackState {
+    pub fn replace_all(&mut self, blocks: Vec<crate::app::ConversationBlock>) -> StoreChange {
+        let mut anchor = self.capture_anchor();
+        if let Some(captured) = anchor.as_mut() {
+            captured.fallback = self.snapshot_fallback(&captured.anchor, &blocks);
+        }
+        let was_following = self.viewport.follow();
+        let change = self.store.replace_all(blocks);
+        let existing = self
+            .store
+            .blocks()
+            .iter()
+            .map(|block| block.block_id().clone())
+            .collect::<HashSet<_>>();
+        self.viewport.retain_folded_blocks(&existing);
+        self.invalidate_change(&change);
+        self.reflow_all();
+        if was_following {
+            self.follow_latest();
+        } else {
+            self.restore_anchor(anchor);
+        }
+        change
+    }
+
+    pub fn upsert(&mut self, block: crate::app::ConversationBlock) -> StoreChange {
+        let anchor = self.capture_anchor();
+        let was_following = self.viewport.follow();
+        let change = self.store.upsert(block);
+        if !change.changed {
+            return change;
+        }
+        self.invalidate_change(&change);
+        self.reflow_all();
+        if was_following {
+            self.follow_latest();
+        } else {
+            self.restore_anchor(anchor);
+            self.viewport
+                .note_appended_blocks(change.inserted_blocks, &self.index);
+        }
+        change
+    }
+
+    pub fn resize(&mut self, width: u16, height: u16) -> bool {
+        let next = LayoutKey {
+            width,
+            theme_id: BASE_THEME_ID,
+            color_depth: BASE_COLOR_DEPTH,
+        };
+        if self.layout == next && self.viewport.height == height {
+            return false;
+        }
+        let anchor = self.capture_anchor();
+        let was_following = self.viewport.follow();
+        self.layout = next;
+        self.heights.retain_layout(next);
+        self.reflow_all();
+        self.viewport.resize(height, &self.index);
+        if was_following {
+            self.follow_latest();
+        } else {
+            self.restore_anchor(anchor);
+        }
+        true
+    }
+
+    pub fn scroll_by_rows(&mut self, delta: i32) {
+        self.viewport.scroll_by_rows(delta, &self.index);
+        self.viewport.anchor = self.capture_anchor().map(|captured| captured.anchor);
+    }
+
+    pub fn follow_latest(&mut self) {
+        self.viewport.jump_to_bottom(&self.index);
+        self.viewport.anchor = self.capture_anchor().map(|captured| captured.anchor);
+    }
+
+    pub fn set_folded(&mut self, block_id: zen_agent_presentation::BlockId, folded: bool) -> bool {
+        if !self
+            .store
+            .blocks()
+            .iter()
+            .any(|block| block.block_id() == &block_id)
+            || self.viewport.is_folded(&block_id) == folded
+        {
+            return false;
+        }
+        let current_anchor = self.capture_anchor();
+        let was_following = self.viewport.follow();
+        let restore_anchor = if folded {
+            let remembered = current_anchor
+                .as_ref()
+                .filter(|captured| captured.anchor.segment_id.block_id == block_id)
+                .map(|captured| captured.anchor.clone())
+                .or_else(|| {
+                    self.store
+                        .segments()
+                        .iter()
+                        .find(|segment| segment.id.block_id == block_id)
+                        .map(|segment| SegmentAnchor {
+                            segment_id: segment.id.clone(),
+                            source_byte_offset: segment.source_range.start,
+                            visual_row_bias: 0,
+                        })
+                });
+            if let Some(remembered) = remembered {
+                self.viewport
+                    .remember_fold_anchor(block_id.clone(), remembered);
+            }
+            current_anchor
+        } else {
+            self.viewport
+                .take_fold_anchor(&block_id)
+                .map(|anchor| CapturedAnchor {
+                    anchor,
+                    fallback: None,
+                })
+                .or(current_anchor)
+        };
+        if !self.viewport.set_folded(block_id.clone(), folded) {
+            return false;
+        }
+        let affected = self
+            .store
+            .segments()
+            .iter()
+            .filter(|segment| segment.id.block_id == block_id)
+            .map(|segment| segment.id.clone())
+            .collect::<HashSet<_>>();
+        self.heights.invalidate_segments(&affected);
+        self.reflow_all();
+        if was_following {
+            self.follow_latest();
+        } else {
+            self.restore_anchor(restore_anchor);
+        }
+        true
+    }
+
+    fn invalidate_change(&mut self, change: &StoreChange) {
+        self.heights.invalidate_segments(&change.removed_segments);
+        self.heights.invalidate_segments(&change.changed_segments);
+    }
+
+    fn reflow_all(&mut self) {
+        let mut heights = Vec::with_capacity(self.store.segments().len());
+        for segment in self.store.segments() {
+            let key = HeightCacheKey {
+                segment_id: segment.id.clone(),
+                revision: segment.revision,
+                layout: self.layout,
+            };
+            if self.heights.get(&key).is_none() {
+                let block = self
+                    .store
+                    .block(segment.block_index)
+                    .expect("store maintains segment block indexes");
+                let text = &block.safe_text()[segment.source_range.clone()];
+                let label = if segment.source_range.start == 0 {
+                    label_for_width(block, self.layout.width)
+                } else {
+                    ""
+                };
+                self.heights.insert(
+                    key.clone(),
+                    layout_basic_text(text, segment.source_range.start, self.layout.width, label),
+                );
+            }
+            heights.push(self.heights.get(&key).expect("layout inserted").height);
+        }
+        self.index.rebuild(heights);
+    }
+
+    fn snapshot_fallback(
+        &self,
+        anchor: &SegmentAnchor,
+        incoming: &[crate::app::ConversationBlock],
+    ) -> Option<AnchorFallback> {
+        let incoming_ids = incoming
+            .iter()
+            .map(|block| block.block_id().clone())
+            .collect::<HashSet<_>>();
+        if incoming_ids.contains(&anchor.segment_id.block_id) {
+            return None;
+        }
+        let old_index = self
+            .store
+            .blocks()
+            .iter()
+            .position(|block| block.block_id() == &anchor.segment_id.block_id)?;
+        self.store.blocks()[old_index + 1..]
+            .iter()
+            .find(|block| incoming_ids.contains(block.block_id()))
+            .map(|block| AnchorFallback {
+                block_id: block.block_id().clone(),
+                edge: AnchorEdge::Start,
+            })
+            .or_else(|| {
+                self.store.blocks()[..old_index]
+                    .iter()
+                    .rev()
+                    .find(|block| incoming_ids.contains(block.block_id()))
+                    .map(|block| AnchorFallback {
+                        block_id: block.block_id().clone(),
+                        edge: AnchorEdge::End,
+                    })
+            })
+    }
+
+    fn capture_anchor(&self) -> Option<CapturedAnchor> {
+        if self.index.total_height() == 0 {
+            let anchor = self.viewport.anchor()?.clone();
+            self.store.segment(&anchor.segment_id)?;
+            return Some(CapturedAnchor {
+                anchor,
+                fallback: None,
+            });
+        }
+        let segment_index = self.index.lower_bound(self.viewport.top_row).segment_index;
+        let segment = self.store.segments().get(segment_index)?;
+        let key = HeightCacheKey {
+            segment_id: segment.id.clone(),
+            revision: segment.revision,
+            layout: self.layout,
+        };
+        let metrics = self.heights.get(&key)?;
+        let local_row = self
+            .viewport
+            .top_row
+            .saturating_sub(self.index.prefix_height(segment_index)) as u32;
+        Some(CapturedAnchor {
+            anchor: SegmentAnchor {
+                segment_id: segment.id.clone(),
+                source_byte_offset: metrics.source_offset_for_row(local_row),
+                visual_row_bias: 0,
+            },
+            fallback: None,
+        })
+    }
+
+    fn restore_anchor(&mut self, captured: Option<CapturedAnchor>) {
+        let Some(captured) = captured else {
+            self.viewport.restore_position(0, None, &self.index);
+            return;
+        };
+        let anchor = &captured.anchor;
+        let allow_zero_height = self.index.total_height() == 0;
+        let has_height = |segment: &RenderSegment| {
+            let key = HeightCacheKey {
+                segment_id: segment.id.clone(),
+                revision: segment.revision,
+                layout: self.layout,
+            };
+            allow_zero_height
+                || self
+                    .heights
+                    .get(&key)
+                    .is_some_and(|metrics| metrics.height > 0)
+        };
+        let resolved = self
+            .store
+            .segments()
+            .iter()
+            .enumerate()
+            .filter(|(_, segment)| {
+                segment.id.block_id == anchor.segment_id.block_id
+                    && segment.id.sanitized_content_start_byte <= anchor.source_byte_offset
+                    && has_height(segment)
+            })
+            .max_by_key(|(_, segment)| segment.id.sanitized_content_start_byte);
+        let fallback = captured
+            .fallback
+            .as_ref()
+            .and_then(|fallback| match fallback.edge {
+                AnchorEdge::Start => {
+                    self.store
+                        .segments()
+                        .iter()
+                        .enumerate()
+                        .find(|(_, segment)| {
+                            segment.id.block_id == fallback.block_id && has_height(segment)
+                        })
+                }
+                AnchorEdge::End => {
+                    self.store
+                        .segments()
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find(|(_, segment)| {
+                            segment.id.block_id == fallback.block_id && has_height(segment)
+                        })
+                }
+            });
+        let Some((segment_index, segment)) = resolved.or(fallback) else {
+            self.viewport.restore_position(0, None, &self.index);
+            return;
+        };
+        let same_block = segment.id.block_id == anchor.segment_id.block_id;
+        let fallback_edge = captured.fallback.as_ref().map(|fallback| fallback.edge);
+        let source_byte_offset = if same_block {
+            anchor.source_byte_offset
+        } else if fallback_edge == Some(AnchorEdge::End) {
+            segment.source_range.end
+        } else {
+            segment.source_range.start
+        };
+        let visual_row_bias = if same_block {
+            anchor.visual_row_bias
+        } else {
+            0
+        };
+        let key = HeightCacheKey {
+            segment_id: segment.id.clone(),
+            revision: segment.revision,
+            layout: self.layout,
+        };
+        let row = self
+            .heights
+            .get(&key)
+            .map(|metrics| metrics.row_for_source_offset(source_byte_offset))
+            .unwrap_or(0);
+        let top = if allow_zero_height {
+            0
+        } else {
+            self.index
+                .prefix_height(segment_index)
+                .saturating_add(u64::from(row))
+                .saturating_add(u64::from(visual_row_bias))
+        };
+        self.viewport.restore_position(
+            top,
+            Some(SegmentAnchor {
+                segment_id: segment.id.clone(),
+                source_byte_offset,
+                visual_row_bias,
+            }),
+            &self.index,
+        );
+    }
+}

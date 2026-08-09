@@ -8,10 +8,11 @@ use crate::effect::EffectFailureCode;
 use super::truncate_line;
 
 pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
-    let scroll = if state.conversation.follow && state.conversation.scroll_offset == 0 {
+    let viewport = &state.conversation.scrollback.viewport;
+    let scroll = if viewport.follow() {
         "follow: latest".to_owned()
     } else {
-        format!("scroll: {}", state.conversation.scroll_offset)
+        format!("scroll row: {}", viewport.top_row())
     };
     let submission = if state.composer.interrupt_pending {
         "interrupting"

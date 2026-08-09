@@ -321,7 +321,17 @@ async fn one_coalesced_delta_frame_causes_exactly_one_draw() {
     assert_eq!(report.draws, 1);
     assert_eq!(harness.draw_count(), draws_before + 1);
     assert_eq!(harness.driver.state().conversation.applied_sequence, 3);
-    assert_eq!(harness.driver.state().conversation.blocks.len(), 1);
+    assert_eq!(
+        harness
+            .driver
+            .state()
+            .conversation
+            .scrollback
+            .store
+            .blocks()
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]

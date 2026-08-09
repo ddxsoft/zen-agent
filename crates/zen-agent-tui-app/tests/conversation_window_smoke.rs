@@ -3,7 +3,7 @@ use zen_agent_presentation::{
 };
 use zen_agent_tui_app::app::{
     reduce, Action, AppState, ConversationBlock, ProjectedServiceBatch, RecoveryState,
-    ServiceAction, SessionAction, CONVERSATION_BLOCK_CAPACITY,
+    ServiceAction, SessionAction,
 };
 use zen_agent_tui_app::effect::{EffectCompletion, EffectKind, EffectResult};
 
@@ -23,16 +23,18 @@ fn assistant_block(index: usize, revision: u64, text: &str) -> ConversationBlock
     })
 }
 
-fn oversized_snapshot() -> Vec<ConversationBlock> {
-    (0..=CONVERSATION_BLOCK_CAPACITY)
-        .map(|index| assistant_block(index, index as u64, "safe"))
+fn long_snapshot() -> Vec<ConversationBlock> {
+    (0..10_000)
+        .map(|index| assistant_block(index, index as u64 + 1, "safe"))
         .collect()
 }
 
 fn ids(state: &AppState) -> Vec<String> {
     state
         .conversation
-        .blocks
+        .scrollback
+        .store
+        .blocks()
         .iter()
         .map(|block| block.block_id().0.clone())
         .collect()
@@ -53,8 +55,7 @@ fn selected_state_and_load() -> (AppState, zen_agent_tui_app::effect::Effect) {
 }
 
 #[test]
-fn loaded_snapshot_keeps_notice_plus_newest_511_safe_blocks() {
-    assert_eq!(CONVERSATION_BLOCK_CAPACITY, 512);
+fn loaded_snapshot_retains_all_ten_thousand_safe_blocks() {
     let (mut state, load) = selected_state_and_load();
 
     reduce(
@@ -64,38 +65,25 @@ fn loaded_snapshot_keeps_notice_plus_newest_511_safe_blocks() {
             scope: load.scope,
             result: EffectResult::SessionLoaded {
                 session_id: "session-1".to_owned(),
-                blocks: oversized_snapshot(),
-                applied_sequence: 513,
+                blocks: long_snapshot(),
+                applied_sequence: 10_000,
             },
         }),
     );
 
-    assert_eq!(state.conversation.blocks.len(), 512);
-    let ConversationBlock::Notice(notice) = &state.conversation.blocks[0] else {
-        panic!("first bounded block must be omission notice");
-    };
-    assert_eq!(notice.code, "older_preview_blocks_omitted");
+    assert_eq!(state.conversation.scrollback.store.blocks().len(), 10_000);
     assert_eq!(
-        notice.meta.id,
-        BlockId("tui-preview:older-preview-blocks-omitted".to_owned())
-    );
-    assert_eq!(notice.meta.sensitivity, Sensitivity::OperatorSafe);
-    assert_eq!(notice.meta.collapse, CollapsePosture::NeverCollapse);
-    assert_eq!(notice.meta.stream_key, None);
-    assert_eq!(notice.meta.sequence_no, None);
-    assert_eq!(notice.meta.occurred_at, None);
-    assert_eq!(
-        state.conversation.blocks[1].block_id(),
-        &BlockId("block-2".to_owned())
+        state.conversation.scrollback.store.blocks()[0].block_id(),
+        &BlockId("block-0".to_owned())
     );
     assert_eq!(
-        state.conversation.blocks.last().unwrap().block_id(),
-        &BlockId("block-512".to_owned())
+        state.conversation.scrollback.store.blocks()[9_999].block_id(),
+        &BlockId("block-9999".to_owned())
     );
 }
 
 #[test]
-fn resync_and_incremental_merge_rebuild_the_same_bounded_window() {
+fn resync_and_incremental_merge_keep_the_complete_store() {
     let (mut state, load) = selected_state_and_load();
     reduce(
         &mut state,
@@ -104,8 +92,8 @@ fn resync_and_incremental_merge_rebuild_the_same_bounded_window() {
             scope: load.scope,
             result: EffectResult::SessionLoaded {
                 session_id: "session-1".to_owned(),
-                blocks: oversized_snapshot(),
-                applied_sequence: 513,
+                blocks: long_snapshot(),
+                applied_sequence: 10_000,
             },
         }),
     );
@@ -116,8 +104,8 @@ fn resync_and_incremental_merge_rebuild_the_same_bounded_window() {
         Action::Service(ServiceAction::SequenceGap {
             scope: scope.clone(),
             session_id: "session-1".to_owned(),
-            expected: 514,
-            observed: 515,
+            expected: 10_001,
+            observed: 10_002,
         }),
     );
     assert_eq!(state.session.recovery, RecoveryState::Resyncing);
@@ -133,8 +121,8 @@ fn resync_and_incremental_merge_rebuild_the_same_bounded_window() {
             scope: resync.scope,
             result: EffectResult::SessionResynced {
                 session_id: "session-1".to_owned(),
-                blocks: oversized_snapshot(),
-                applied_sequence: 600,
+                blocks: long_snapshot(),
+                applied_sequence: 10_100,
             },
         }),
     );
@@ -146,18 +134,25 @@ fn resync_and_incremental_merge_rebuild_the_same_bounded_window() {
         Action::Service(ServiceAction::EventsApplied(ProjectedServiceBatch {
             scope,
             session_id: "session-1".to_owned(),
-            through_sequence: 601,
-            conversation: vec![assistant_block(513, 601, "latest")],
+            through_sequence: 10_101,
+            conversation: vec![assistant_block(10_000, 10_101, "latest")],
             task: None,
             tool: None,
             approval: None,
         })),
     );
-    assert_eq!(state.conversation.blocks.len(), 512);
-    assert_eq!(state.conversation.applied_sequence, 601);
+    assert_eq!(state.conversation.scrollback.store.blocks().len(), 10_001);
+    assert_eq!(state.conversation.applied_sequence, 10_101);
     assert_eq!(
-        state.conversation.blocks.last().unwrap().block_id(),
-        &BlockId("block-513".to_owned())
+        state
+            .conversation
+            .scrollback
+            .store
+            .blocks()
+            .last()
+            .unwrap()
+            .block_id(),
+        &BlockId("block-10000".to_owned())
     );
 
     let scope = state.effect_scope();
@@ -166,25 +161,27 @@ fn resync_and_incremental_merge_rebuild_the_same_bounded_window() {
         Action::Service(ServiceAction::EventsApplied(ProjectedServiceBatch {
             scope,
             session_id: "session-1".to_owned(),
-            through_sequence: 602,
-            conversation: vec![assistant_block(513, 602, "updated")],
+            through_sequence: 10_102,
+            conversation: vec![assistant_block(10_000, 10_102, "updated")],
             task: None,
             tool: None,
             approval: None,
         })),
     );
-    assert_eq!(state.conversation.blocks.len(), 512);
+    assert_eq!(state.conversation.scrollback.store.blocks().len(), 10_001);
     assert_eq!(
         state
             .conversation
-            .blocks
+            .scrollback
+            .store
+            .blocks()
             .iter()
-            .filter(|block| block.block_id().0 == "block-513")
+            .filter(|block| block.block_id().0 == "block-10000")
             .count(),
         1
     );
     assert!(matches!(
-        state.conversation.blocks.last(),
+        state.conversation.scrollback.store.blocks().last(),
         Some(ConversationBlock::Assistant(block)) if block.text == "updated"
     ));
 }

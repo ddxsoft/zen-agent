@@ -34,14 +34,15 @@ pub(crate) fn render(
     let inner = block.inner(area);
     let viewport_rows = usize::from(inner.height);
     let width = usize::from(inner.width);
+    let blocks = state.conversation.scrollback.store.blocks();
     let range = visible_block_range(
-        state.conversation.blocks.len(),
+        blocks.len(),
         viewport_rows,
-        state.conversation.scroll_offset,
+        state.conversation.scrollback.viewport.top_row() as usize,
     );
     let mut lines = VecDeque::with_capacity(viewport_rows);
 
-    for conversation_block in &state.conversation.blocks[range] {
+    for conversation_block in &blocks[range] {
         match conversation_block {
             ConversationBlock::User(message) => {
                 push_text(&mut lines, "you", &message.text, width, viewport_rows);
@@ -77,7 +78,7 @@ pub(crate) fn render(
         }
     }
 
-    if state.conversation.follow && state.conversation.scroll_offset == 0 {
+    if state.conversation.scrollback.viewport.follow() {
         if let Some(pending) = &state.conversation.pending_user {
             push_text(&mut lines, "pending", &pending.text, width, viewport_rows);
         }

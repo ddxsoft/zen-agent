@@ -65,6 +65,29 @@ impl ViewportState {
         self.folded_blocks.contains(block_id)
     }
 
+    pub(crate) fn set_folded(&mut self, block_id: BlockId, folded: bool) -> bool {
+        if folded {
+            self.folded_blocks.insert(block_id)
+        } else {
+            self.folded_blocks.remove(&block_id)
+        }
+    }
+
+    pub(crate) fn retain_folded_blocks(&mut self, existing: &HashSet<BlockId>) {
+        self.folded_blocks
+            .retain(|block_id| existing.contains(block_id));
+        self.fold_restore_anchors
+            .retain(|block_id, _| existing.contains(block_id));
+    }
+
+    pub(crate) fn remember_fold_anchor(&mut self, block_id: BlockId, anchor: SegmentAnchor) {
+        self.fold_restore_anchors.insert(block_id, anchor);
+    }
+
+    pub(crate) fn take_fold_anchor(&mut self, block_id: &BlockId) -> Option<SegmentAnchor> {
+        self.fold_restore_anchors.remove(block_id)
+    }
+
     pub fn resize(&mut self, height: u16, index: &PrefixHeightIndex) {
         self.height = height;
         if self.follow {
@@ -133,6 +156,17 @@ impl ViewportState {
             paint_segments: paint_start..paint_end,
             first_row_offset: (self.top_row - index.prefix_height(paint_start)) as u32,
         }
+    }
+
+    pub(crate) fn restore_position(
+        &mut self,
+        top_row: u64,
+        anchor: Option<SegmentAnchor>,
+        index: &PrefixHeightIndex,
+    ) {
+        self.top_row = top_row;
+        self.anchor = anchor;
+        self.clamp(index);
     }
 
     fn maximum_top(&self, index: &PrefixHeightIndex) -> u64 {

@@ -132,6 +132,7 @@ async fn run_preview_runtime(
 ) -> Result<RuntimeStats> {
     let backend = CrosstermBackend::new(stdout());
     let terminal = Terminal::new(backend)?;
+    let initial_size = terminal.size()?;
     let endpoint_label = safe_endpoint_label(&config.endpoint);
     let renderer = PreviewRuntimeRenderer {
         terminal,
@@ -149,6 +150,10 @@ async fn run_preview_runtime(
     let runtime = EffectRuntime::new(handler, executor, ingress.service_sender());
     let mut driver = RuntimeDriver::new(AppState::default(), queues, runtime, renderer);
     dispatch_preview_bootstrap(&mut driver, &config);
+    driver.dispatch_action(Action::Terminal(TerminalAction::Resized {
+        width: initial_size.width,
+        height: initial_size.height,
+    }));
 
     let stopped = Arc::new(AtomicBool::new(false));
     let terminal_task =
