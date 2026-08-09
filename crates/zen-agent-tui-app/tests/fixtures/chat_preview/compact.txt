@@ -7,12 +7,12 @@
 │notice│Alt+3  Skills                                           │      │
 │      │Alt+4  MCP                                              │      │
 │      │Alt+5  Channels                                         │      │
+│      │Alt+6  Diagnostics                                      │      │
 │      │Ctrl+E  Open sessions                                   │      │
 │      │Ctrl+\  Open context                                    │      │
 │      │F1  Open help                                           │      │
-│      │Ctrl+C  Interrupt or clear                              │      │
-╰──────│Ctrl+Q  Quit                                            │──────╯
-╭Compos│                                                        │──────╮
+╰──────│Ctrl+C  Interrupt or clear                              │──────╯
+╭Compos│Ctrl+Q  Quit                                            │──────╮
 │Type a│                                                        │      │
 │      │                                                        │      │
 │      ╰────────────────────────────────────────────────────────╯      │

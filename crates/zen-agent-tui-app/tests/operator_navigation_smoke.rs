@@ -2,10 +2,10 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use zen_agent_presentation::{BlockId, BlockMeta, CollapsePosture, Sensitivity, StatusBlock};
 use zen_agent_tui_app::app::{
     reduce, Action, AppState, ChannelMutationIntent, ChannelsViewData, ComposerAction,
-    Confirmation, McpMutationIntent, McpOperatorReason, McpViewData, NavigationAction,
-    OperatorAction, OperatorMutation, OperatorMutationState, OperatorRow, PendingOperatorMutation,
-    Route, SkillMutationIntent, SkillsViewData, TaskMutationIntent, TaskOperatorReason,
-    WorkViewKind,
+    Confirmation, DiagnosticsViewData, McpMutationIntent, McpOperatorReason, McpViewData,
+    NavigationAction, OperatorAction, OperatorMutation, OperatorMutationState, OperatorRow,
+    PendingOperatorMutation, Route, SkillMutationIntent, SkillsViewData, TaskMutationIntent,
+    TaskOperatorReason, WorkViewKind,
 };
 use zen_agent_tui_app::effect::EffectKind;
 use zen_agent_tui_app::effect::{EffectCompletion, EffectFailureCode, EffectResult};
@@ -656,4 +656,75 @@ fn channels_keyboard_filter_and_review_shortcuts_keep_projected_ids() {
         state.confirmation.as_ref(),
         Some(Confirmation::OperatorMutation(pending)) if pending.intent == reset
     ));
+}
+
+#[test]
+fn diagnostics_route_uses_e1_safe_fetch_and_rejects_duplicate_completion() {
+    let mut state = AppState::default();
+    state.session.selected_session_id = Some("session-diagnostics".to_owned());
+    let opened = reduce(
+        &mut state,
+        Action::Operator(OperatorAction::Open(WorkViewKind::Diagnostics)),
+    );
+    assert_eq!(state.route, Route::WorkView(WorkViewKind::Diagnostics));
+    assert!(matches!(
+        opened.effects.as_slice(),
+        [zen_agent_tui_app::effect::Effect {
+            kind: EffectKind::FetchDiagnostics {
+                session_id: Some(session_id),
+                goal_id: None,
+                channel_adapter_id: None,
+                limit: 24,
+            },
+            ..
+        }] if session_id == "session-diagnostics"
+    ));
+    let fetch = opened.effects[0].clone();
+    let block = zen_agent_presentation::DiagnosticsBlock {
+        meta: status_block("diagnostics", "safe").meta,
+        codes: vec!["provider.timeout".to_owned()],
+        fields: vec![zen_agent_presentation::PresentationField {
+            key: "scope_kind",
+            value: "session".to_owned(),
+        }],
+    };
+    let first = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: fetch.id,
+            scope: fetch.scope.clone(),
+            result: EffectResult::DiagnosticsFetched(DiagnosticsViewData {
+                blocks: vec![block],
+            }),
+        }),
+    );
+    assert!(first.state_changed);
+    let duplicate = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: fetch.id,
+            scope: fetch.scope,
+            result: EffectResult::DiagnosticsFetched(DiagnosticsViewData::default()),
+        }),
+    );
+    assert!(!duplicate.state_changed);
+}
+
+#[test]
+fn alt_six_and_diagnostics_slash_open_diagnostics_after_e1() {
+    let registry = ActionRegistry;
+    assert_eq!(
+        map_key_event(
+            &registry,
+            KeyEvent::new(KeyCode::Char('6'), KeyModifiers::ALT)
+        ),
+        Some(RuntimeInput::Action(Action::Operator(
+            OperatorAction::Open(WorkViewKind::Diagnostics)
+        )))
+    );
+    assert!(registry.command_rows().contains(&("Alt+6", "Diagnostics")));
+    assert!(registry
+        .slash_candidates("/diagnostics")
+        .iter()
+        .any(|(_, slash)| *slash == "/diagnostics"));
 }

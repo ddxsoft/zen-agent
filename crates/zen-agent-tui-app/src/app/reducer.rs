@@ -326,6 +326,9 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
         EffectResult::ChannelsFetched(_) => {
             state.channels_view.data.is_loading_effect(completion.id)
         }
+        EffectResult::DiagnosticsFetched(_) => {
+            state.diagnostics_view.data.is_loading_effect(completion.id)
+        }
         EffectResult::OperatorMutationApplied { intent } => state
             .operator_mutation
             .matches_submission(completion.id, intent),
@@ -519,6 +522,11 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             clamp_channels_selection(state);
             state.dirty.work_view = true;
         }
+        EffectResult::DiagnosticsFetched(data) => {
+            state.diagnostics_view.data = LoadState::Ready(data);
+            clamp_diagnostics_selection(state);
+            state.dirty.work_view = true;
+        }
         EffectResult::OperatorMutationApplied { .. } => {
             state.operator_mutation = OperatorMutationState::Idle;
             state.dirty.overlay = true;
@@ -650,6 +658,10 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 state.dirty.work_view = true;
             } else if state.channels_view.data.is_loading_effect(completion.id) {
                 state.channels_view.data =
+                    LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
+                state.dirty.work_view = true;
+            } else if state.diagnostics_view.data.is_loading_effect(completion.id) {
+                state.diagnostics_view.data =
                     LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
                 state.dirty.work_view = true;
             }
@@ -1353,12 +1365,33 @@ fn execute_local_slash(state: &mut AppState, command: LocalSlashCommand) -> Redu
         LocalSlashCommand::Channels => {
             reduce_operator(state, OperatorAction::Open(WorkViewKind::Channels))
         }
+        LocalSlashCommand::Diagnostics => {
+            reduce_operator(state, OperatorAction::Open(WorkViewKind::Diagnostics))
+        }
     }
 }
 
 fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
     match action {
-        OperatorAction::Open(WorkViewKind::Diagnostics) => invalid_action(state),
+        OperatorAction::Open(WorkViewKind::Diagnostics) => {
+            if operator_navigation_blocked(state) || !state.can_issue_effects(1) {
+                return invalid_action(state);
+            }
+            state.route = Route::WorkView(WorkViewKind::Diagnostics);
+            state.diagnostics_view.selected = 0;
+            state.diagnostics_view.detail_open = false;
+            let effect = state.issue_effect(EffectKind::FetchDiagnostics {
+                session_id: state.session.selected_session_id.clone(),
+                goal_id: None,
+                channel_adapter_id: None,
+                limit: 24,
+            });
+            state.diagnostics_view.data = LoadState::Loading {
+                effect_id: effect.id,
+            };
+            state.dirty = DirtyRegions::ALL;
+            Reduction::changed(vec![effect])
+        }
         OperatorAction::Open(WorkViewKind::Status) => {
             if operator_navigation_blocked(state) {
                 return Reduction::unchanged();
@@ -1502,6 +1535,9 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
         OperatorAction::Refresh if state.route == Route::WorkView(WorkViewKind::Channels) => {
             issue_channels_fetch(state)
         }
+        OperatorAction::Refresh if state.route == Route::WorkView(WorkViewKind::Diagnostics) => {
+            issue_diagnostics_fetch(state)
+        }
         OperatorAction::MovePrevious if state.route == Route::WorkView(WorkViewKind::Tasks) => {
             move_task_selection(state, -1)
         }
@@ -1537,6 +1573,17 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
         }
         OperatorAction::Activate if state.route == Route::WorkView(WorkViewKind::Channels) => {
             activate_channels(state)
+        }
+        OperatorAction::MovePrevious
+            if state.route == Route::WorkView(WorkViewKind::Diagnostics) =>
+        {
+            move_diagnostics_selection(state, -1)
+        }
+        OperatorAction::MoveNext if state.route == Route::WorkView(WorkViewKind::Diagnostics) => {
+            move_diagnostics_selection(state, 1)
+        }
+        OperatorAction::Activate if state.route == Route::WorkView(WorkViewKind::Diagnostics) => {
+            toggle_diagnostics_detail(state)
         }
         OperatorAction::SetFilter(filter)
             if state.route == Route::WorkView(WorkViewKind::Channels) =>
@@ -1584,6 +1631,14 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
                 && state.channels_view.detail_open =>
         {
             state.channels_view.detail_open = false;
+            state.dirty.work_view = true;
+            Reduction::changed(Vec::new())
+        }
+        OperatorAction::Escape
+            if state.route == Route::WorkView(WorkViewKind::Diagnostics)
+                && state.diagnostics_view.detail_open =>
+        {
+            state.diagnostics_view.detail_open = false;
             state.dirty.work_view = true;
             Reduction::changed(Vec::new())
         }
@@ -1876,6 +1931,79 @@ fn request_selected_channel_intent(state: &mut AppState, summary_code: &str) -> 
     pending.map_or_else(Reduction::unchanged, |pending| {
         request_operator_mutation(state, pending.intent)
     })
+}
+
+fn issue_diagnostics_fetch(state: &mut AppState) -> Reduction {
+    if matches!(state.diagnostics_view.data, LoadState::Loading { .. }) {
+        return Reduction::unchanged();
+    }
+    if !state.can_issue_effects(1) {
+        return invalid_action(state);
+    }
+    let effect = state.issue_effect(EffectKind::FetchDiagnostics {
+        session_id: state.session.selected_session_id.clone(),
+        goal_id: None,
+        channel_adapter_id: None,
+        limit: 24,
+    });
+    state.diagnostics_view.data = LoadState::Loading {
+        effect_id: effect.id,
+    };
+    state.dirty.work_view = true;
+    Reduction::changed(vec![effect])
+}
+
+fn diagnostics_data(state: &AppState) -> Option<&DiagnosticsViewData> {
+    match &state.diagnostics_view.data {
+        LoadState::Ready(data) => Some(data),
+        LoadState::Degraded { last_good, .. } => Some(last_good),
+        _ => None,
+    }
+}
+
+fn clamp_diagnostics_selection(state: &mut AppState) {
+    let len = diagnostics_data(state).map_or(0, |data| data.blocks.len());
+    if len == 0 {
+        state.diagnostics_view.selected = 0;
+        state.diagnostics_view.detail_open = false;
+    } else if state.diagnostics_view.selected >= len {
+        state.diagnostics_view.selected = len - 1;
+    }
+}
+
+fn move_diagnostics_selection(state: &mut AppState, delta: i32) -> Reduction {
+    let len = diagnostics_data(state).map_or(0, |data| data.blocks.len());
+    if len == 0 {
+        return Reduction::unchanged();
+    }
+    let next = if delta < 0 {
+        state
+            .diagnostics_view
+            .selected
+            .saturating_sub(delta.unsigned_abs() as usize)
+    } else {
+        state
+            .diagnostics_view
+            .selected
+            .saturating_add(delta as usize)
+            .min(len - 1)
+    };
+    if next == state.diagnostics_view.selected {
+        return Reduction::unchanged();
+    }
+    state.diagnostics_view.selected = next;
+    state.diagnostics_view.detail_open = false;
+    state.dirty.work_view = true;
+    Reduction::changed(Vec::new())
+}
+
+fn toggle_diagnostics_detail(state: &mut AppState) -> Reduction {
+    if diagnostics_data(state).is_none_or(|data| data.blocks.is_empty()) {
+        return Reduction::unchanged();
+    }
+    state.diagnostics_view.detail_open = !state.diagnostics_view.detail_open;
+    state.dirty.work_view = true;
+    Reduction::changed(Vec::new())
 }
 
 fn task_data(state: &AppState) -> Option<&Vec<zen_agent_presentation::TaskStatusBlock>> {

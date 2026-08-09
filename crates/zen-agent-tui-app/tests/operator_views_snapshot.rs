@@ -6,8 +6,8 @@ use zen_agent_presentation::{
     PresentationBlock, PresentationField, ProjectionSession, Sensitivity, StatusBlock,
 };
 use zen_agent_tui_app::app::{
-    AppState, ChannelsViewData, LoadState, McpViewData, OperatorRow, Route, SkillsViewData,
-    WorkViewKind,
+    AppState, ChannelsViewData, DiagnosticsViewData, LoadState, McpViewData, OperatorRow, Route,
+    SkillsViewData, WorkViewKind,
 };
 use zen_agent_tui_app::preview::render_runtime_preview;
 use zen_agent_tui_app::terminal::{BorderSet, TerminalCapabilities};
@@ -353,4 +353,39 @@ fn channels_view_renders_allowlisted_binding_detail_without_secrets_or_controls(
     assert!(!rendered
         .chars()
         .any(|ch| matches!(ch, '\r' | '\n' | '\t' | '\u{1b}')));
+}
+
+#[test]
+fn diagnostics_view_renders_only_e1_safe_blocks() {
+    let mut state = AppState::default();
+    state.route = Route::WorkView(WorkViewKind::Diagnostics);
+    state.diagnostics_view.data = LoadState::Ready(DiagnosticsViewData {
+        blocks: vec![zen_agent_presentation::DiagnosticsBlock {
+            meta: meta("diagnostics-safe"),
+            codes: vec!["provider.timeout".to_owned()],
+            fields: vec![PresentationField {
+                key: "provider_error_summary",
+                value: "Provider request timed out".to_owned(),
+            }],
+        }],
+    });
+    state.diagnostics_view.detail_open = true;
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| {
+            render_runtime_preview(frame, &state, capabilities(ColorDepth::Ansi16), "safe")
+        })
+        .expect("render diagnostics");
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("Diagnostics"));
+    assert!(rendered.contains("provider.timeout"));
+    assert!(rendered.contains("Provider request timed out"));
+    assert!(!rendered.contains("Bearer E1_SECRET"));
 }

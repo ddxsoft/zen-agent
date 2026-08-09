@@ -5,8 +5,8 @@ pub use executor::*;
 pub use scope::*;
 
 use crate::app::{
-    ApprovalDecision, ChannelsViewData, ConversationBlock, McpViewData, OperatorMutation,
-    PendingOperatorMutation, SessionSummary, SkillsViewData, SubmitDisposition,
+    ApprovalDecision, ChannelsViewData, ConversationBlock, DiagnosticsViewData, McpViewData,
+    OperatorMutation, PendingOperatorMutation, SessionSummary, SkillsViewData, SubmitDisposition,
 };
 use zen_agent_presentation::StatusBlock;
 
@@ -68,6 +68,12 @@ pub enum EffectKind {
     FetchChannels {
         filter: String,
     },
+    FetchDiagnostics {
+        session_id: Option<String>,
+        goal_id: Option<String>,
+        channel_adapter_id: Option<String>,
+        limit: u32,
+    },
     ExecuteOperatorMutation {
         pending: PendingOperatorMutation,
     },
@@ -124,6 +130,7 @@ pub enum EffectResult {
     SkillsFetched(SkillsViewData),
     McpFetched(McpViewData),
     ChannelsFetched(ChannelsViewData),
+    DiagnosticsFetched(DiagnosticsViewData),
     OperatorMutationApplied {
         intent: OperatorMutation,
     },

@@ -290,3 +290,25 @@ fn empty_aggregate() -> AggregatedDiagnosticsSnapshot {
         goal_memory_links: Vec::new(),
     }
 }
+
+#[test]
+fn diagnostics_preview_source_has_no_legacy_or_direct_io_dependency() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for relative in ["src/views/diagnostics.rs", "src/effect/executor.rs"] {
+        let source = std::fs::read_to_string(root.join(relative)).expect("diagnostics source");
+        for forbidden in [
+            "zen_agent_tui::",
+            "dashboard::",
+            "snapshot_lines",
+            "render_session_diagnostics",
+            "render_aggregated_diagnostics",
+            "event::poll",
+            "EnterAlternateScreen",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "{relative} contains forbidden dependency {forbidden}"
+            );
+        }
+    }
+}

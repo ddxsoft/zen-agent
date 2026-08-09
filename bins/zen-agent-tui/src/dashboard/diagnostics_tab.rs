@@ -18,7 +18,7 @@ pub enum DiagnosticsIntent {
 #[derive(Debug, Clone)]
 pub struct DiagnosticsTab {
     filters: DiagnosticsFilters,
-    snapshot: Option<crate::client::AggregatedDiagnosticsSnapshot>,
+    projected: Vec<zen_agent_presentation::DiagnosticsBlock>,
     refresh_requested: bool,
     pending_intent: Option<DiagnosticsIntent>,
     expanded: bool,
@@ -38,7 +38,7 @@ impl DiagnosticsTab {
                 channel_adapter_id,
                 limit: limit.max(1),
             },
-            snapshot: None,
+            projected: Vec::new(),
             refresh_requested: true,
             pending_intent: Some(DiagnosticsIntent::Refresh),
             expanded: false,
@@ -50,7 +50,16 @@ impl DiagnosticsTab {
     }
 
     pub fn set_snapshot(&mut self, snapshot: crate::client::AggregatedDiagnosticsSnapshot) {
-        self.snapshot = Some(snapshot);
+        let mut session = zen_agent_presentation::ProjectionSession::new("legacy:diagnostics");
+        self.projected =
+            zen_agent_presentation::project_safe_aggregated_diagnostics(&snapshot, &mut session)
+                .blocks
+                .into_iter()
+                .filter_map(|block| match block {
+                    zen_agent_presentation::PresentationBlock::Diagnostics(block) => Some(block),
+                    _ => None,
+                })
+                .collect();
         self.refresh_requested = false;
     }
 
@@ -87,136 +96,23 @@ impl DiagnosticsTab {
         )
     }
 
-    fn snapshot_lines(&self) -> Vec<String> {
-        let Some(snapshot) = &self.snapshot else {
+    fn projected_lines(&self) -> Vec<String> {
+        if self.projected.is_empty() {
             return vec![
                 "Diagnostics loading...".to_owned(),
                 "Press r to refresh. Memory Evidence: use --view memory-evidence --once."
                     .to_owned(),
             ];
-        };
-        let degraded = if snapshot.degraded_sections.is_empty() {
-            "none".to_owned()
-        } else {
-            snapshot.degraded_sections.join(",")
-        };
-        let mut lines = vec![
-            format!("scope={}", redact(&snapshot.scope_kind)),
-            format!(
-                "active_goal={} latest_task={}",
-                redact(snapshot.active_goal_id.as_deref().unwrap_or("none")),
-                redact(snapshot.latest_task_id.as_deref().unwrap_or("none"))
-            ),
-            format!(
-                "channel={} thread={} message={} delivery={}",
-                redact(
-                    snapshot
-                        .latest_channel_adapter_id
-                        .as_deref()
-                        .unwrap_or("none")
-                ),
-                redact(
-                    snapshot
-                        .latest_channel_thread_id
-                        .as_deref()
-                        .unwrap_or("none")
-                ),
-                redact(
-                    snapshot
-                        .latest_channel_message_id
-                        .as_deref()
-                        .unwrap_or("none")
-                ),
-                redact(
-                    snapshot
-                        .latest_channel_delivery_state
-                        .as_deref()
-                        .unwrap_or("none")
-                )
-            ),
-            format!(
-                "follow_ups={} ready={} triggers={} memory_links={}",
-                snapshot.follow_up_count,
-                snapshot.ready_follow_up_count,
-                snapshot.watch_trigger_count,
-                snapshot.goal_memory_link_count
-            ),
-            format!(
-                "memory_evidence={} pending={} latest={} lifecycle={}",
-                snapshot.memory_evidence_chunk_count,
-                snapshot.memory_evidence_pending_review_count,
-                redact(
-                    snapshot
-                        .latest_memory_evidence_chunk_id
-                        .as_deref()
-                        .unwrap_or("none")
-                ),
-                redact(
-                    snapshot
-                        .latest_memory_evidence_lifecycle_state
-                        .as_deref()
-                        .unwrap_or("none")
-                )
-            ),
-            format!(
-                "learning_intents={} pending={} latest={}/{}",
-                snapshot.learning_intent_count,
-                snapshot.pending_learning_intent_count,
-                redact(
-                    snapshot
-                        .latest_learning_intent_kind
-                        .as_deref()
-                        .unwrap_or("none")
-                ),
-                redact(
-                    snapshot
-                        .latest_learning_intent_state
-                        .as_deref()
-                        .unwrap_or("none")
-                )
-            ),
-            format!(
-                "tools={} visible={} conflicts={} toolsets={}",
-                snapshot.tool_registered_count,
-                snapshot.tool_visible_count,
-                snapshot.tool_conflict_count,
-                redact(&snapshot.toolsets.join(","))
-            ),
-            format!(
-                "schedule_intents={} pending={} recurring={} due={}",
-                snapshot.schedule_intent_count,
-                snapshot.pending_schedule_intent_count,
-                snapshot.recurring_trigger_count,
-                snapshot.due_recurring_trigger_count
-            ),
-            format!(
-                "scheduled_automation={} latest={} state={}",
-                snapshot.scheduled_automation_run_count,
-                redact(
-                    snapshot
-                        .latest_scheduled_automation_run_id
-                        .as_deref()
-                        .unwrap_or("none")
-                ),
-                redact(
-                    snapshot
-                        .latest_scheduled_automation_state
-                        .as_deref()
-                        .unwrap_or("none")
-                )
-            ),
-            format!("degraded={degraded}"),
-            "Memory Evidence: use --view memory-evidence --once".to_owned(),
-        ];
-        if self.expanded {
-            lines.extend(snapshot.goal_memory_links.iter().map(|link| {
-                format!(
-                    "memory_link {} {} {}",
-                    redact(&link.kind),
-                    redact(&link.source_id),
-                    redact(&link.source_description)
-                )
-            }));
+        }
+        let mut lines = vec!["Memory Evidence: use --view memory-evidence --once".to_owned()];
+        for block in &self.projected {
+            lines.extend(block.codes.iter().map(|code| format!("code: {code}")));
+            lines.extend(
+                block
+                    .fields
+                    .iter()
+                    .map(|field| format!("{}: {}", field.key, field.value)),
+            );
         }
         lines
     }
@@ -237,7 +133,7 @@ impl DashboardTabPanel for DiagnosticsTab {
             self.filter_line(state),
             "r refresh | Enter expand/collapse | read-only".to_owned(),
         ];
-        lines.extend(self.snapshot_lines());
+        lines.extend(self.projected_lines());
         lines
     }
 

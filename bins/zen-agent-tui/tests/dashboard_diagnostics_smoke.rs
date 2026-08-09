@@ -107,11 +107,13 @@ fn diagnostics_tab_renders_aggregated_snapshot_and_filters() {
     assert!(rendered.contains("session=session-m5"));
     assert!(rendered.contains("goal=goal-m5"));
     assert!(rendered.contains("channel=feishu.default"));
-    assert!(rendered.contains("latest_task=task-m5"));
-    assert!(rendered.contains("follow_ups=3 ready=1"));
-    assert!(rendered.contains("memory_evidence=5 pending=2"));
-    assert!(rendered.contains("tools=12 visible=10 conflicts=0"));
-    assert!(rendered.contains("degraded=learning"));
+    assert!(rendered.contains("latest_task_id: task-m5"));
+    assert!(rendered.contains("follow_up_count: 3"));
+    assert!(rendered.contains("ready_follow_up_count: 1"));
+    assert!(rendered.contains("memory_evidence_chunk_count: 5"));
+    assert!(rendered.contains("tool_registered_count: 12"));
+    assert!(rendered.contains("tool_visible_count: 10"));
+    assert!(rendered.contains("degraded_sections: learning"));
     assert!(rendered.contains("Memory Evidence: use --view memory-evidence --once"));
 }
 
@@ -180,7 +182,7 @@ fn operator_m5_mounts_real_diagnostics_panel() {
 
     assert!(rendered.contains("F6 Diagnostics"));
     assert!(rendered.contains("Diagnostics"));
-    assert!(rendered.contains("latest_task=task-m5"));
+    assert!(rendered.contains("latest_task_id: task-m5"));
     assert!(!rendered.contains("Diagnostics panel will be implemented in V0.12.1-M5"));
 }
 

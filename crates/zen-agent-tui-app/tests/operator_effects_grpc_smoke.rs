@@ -282,3 +282,46 @@ async fn channels_effect_uses_real_typed_grpc_and_returns_safe_rows() {
         .expect("service task join")
         .expect("service stop");
 }
+
+#[tokio::test]
+async fn diagnostics_effect_uses_real_typed_grpc_and_e1_safe_projection() {
+    let (endpoint, shutdown, server) = spawn_service().await;
+    let session = zen_agent_client::session::start_session(endpoint.clone())
+        .await
+        .expect("start diagnostics session");
+    let handler = TypedClientEffectHandler::new(endpoint);
+    let (service_tx, _service_rx) = mpsc::channel(1);
+    let completion = handler
+        .run(
+            Effect::new(
+                EffectId(50),
+                EffectScope::root(),
+                EffectKind::FetchDiagnostics {
+                    session_id: Some(session.session_id),
+                    goal_id: None,
+                    channel_adapter_id: None,
+                    limit: 24,
+                },
+            ),
+            service_tx,
+            None,
+        )
+        .await
+        .expect("diagnostics completion");
+    match completion.result {
+        EffectResult::DiagnosticsFetched(data) => {
+            let rendered = format!("{data:?}");
+            assert!(!data.blocks.is_empty());
+            assert!(!rendered.contains("toolsets"));
+            assert!(!rendered.contains("source_description"));
+            assert!(!rendered.contains("Bearer "));
+            assert!(!rendered.chars().any(char::is_control));
+        }
+        other => panic!("unexpected diagnostics result: {other:?}"),
+    }
+    let _ = shutdown.send(());
+    server
+        .await
+        .expect("service task join")
+        .expect("service stop");
+}

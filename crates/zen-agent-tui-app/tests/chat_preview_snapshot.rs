@@ -353,7 +353,6 @@ fn representative_state() -> AppState {
 fn assert_snapshot(name: &str, actual: String, expected: &str) {
     assert_eq!(actual, expected, "snapshot {name} changed");
     assert!(!actual.contains(SECRET_SENTINEL));
-    assert!(!actual.contains("Diagnostics"));
 }
 
 #[test]

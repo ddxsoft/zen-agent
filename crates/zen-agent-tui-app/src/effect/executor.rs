@@ -10,14 +10,15 @@ use zen_agent_client::{
 };
 use zen_agent_presentation::{
     project_approval, project_control_plane_status, project_operator_channels,
-    project_operator_mcp, project_operator_skills, project_skill_catalog_status, project_tasks,
-    PresentationBlock, ProjectionSession, StatusBlock,
+    project_operator_mcp, project_operator_skills, project_safe_aggregated_diagnostics,
+    project_skill_catalog_status, project_tasks, DiagnosticsBlock, PresentationBlock,
+    ProjectionSession, StatusBlock,
 };
 
 use crate::app::{
-    ChannelMutationIntent, ChannelsViewData, McpMutationIntent, McpViewData, OperatorMutation,
-    OperatorRow, PendingOperatorMutation, SessionSummary, SkillMutationIntent, SkillsViewData,
-    SubmitDisposition, TaskMutationIntent, WatchMode, OPERATOR_ID,
+    ChannelMutationIntent, ChannelsViewData, DiagnosticsViewData, McpMutationIntent, McpViewData,
+    OperatorMutation, OperatorRow, PendingOperatorMutation, SessionSummary, SkillMutationIntent,
+    SkillsViewData, SubmitDisposition, TaskMutationIntent, WatchMode, OPERATOR_ID,
 };
 use crate::runtime::{
     classify_safe_runtime_event, EffectDispatcher, ScopedServiceBatch, SequenceProcessor,
@@ -44,6 +45,19 @@ fn status_blocks(document: zen_agent_presentation::PresentationDocument) -> Vec<
         .into_iter()
         .filter_map(|block| match block {
             PresentationBlock::Status(status) => Some(status),
+            _ => None,
+        })
+        .collect()
+}
+
+fn diagnostics_blocks(
+    document: zen_agent_presentation::PresentationDocument,
+) -> Vec<DiagnosticsBlock> {
+    document
+        .blocks
+        .into_iter()
+        .filter_map(|block| match block {
+            PresentationBlock::Diagnostics(block) => Some(block),
             _ => None,
         })
         .collect()
@@ -320,6 +334,7 @@ pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
         EffectKind::FetchSkills { .. } => EffectFailureCode::OperatorFetchFailed,
         EffectKind::FetchMcp => EffectFailureCode::OperatorFetchFailed,
         EffectKind::FetchChannels { .. } => EffectFailureCode::OperatorFetchFailed,
+        EffectKind::FetchDiagnostics { .. } => EffectFailureCode::OperatorFetchFailed,
         EffectKind::ExecuteOperatorMutation { .. } => EffectFailureCode::OperatorMutationFailed,
     }
 }
@@ -967,6 +982,32 @@ impl EffectHandler for TypedClientEffectHandler {
                     Err(error) => Err(error),
                 }
             }
+            EffectKind::FetchDiagnostics {
+                session_id,
+                goal_id,
+                channel_adapter_id,
+                limit,
+            } => match zen_agent_client::tui::fetch_aggregated_diagnostics(
+                self.endpoint.clone(),
+                session_id,
+                goal_id,
+                channel_adapter_id,
+                limit as usize,
+            )
+            .await
+            {
+                Ok(snapshot) => {
+                    let mut projection = ProjectionSession::new("operator:diagnostics");
+                    let blocks = diagnostics_blocks(project_safe_aggregated_diagnostics(
+                        &snapshot,
+                        &mut projection,
+                    ));
+                    Ok(EffectResult::DiagnosticsFetched(DiagnosticsViewData {
+                        blocks,
+                    }))
+                }
+                Err(error) => Err(error),
+            },
             EffectKind::ExecuteOperatorMutation { pending } => match pending.intent.clone() {
                 OperatorMutation::Task(TaskMutationIntent::Cancel { task_id, reason }) => {
                     zen_agent_client::task::cancel_task(
