@@ -39,7 +39,7 @@ pub enum ChatEventPayload {
         state: String,
         summary: String,
     },
-    ApprovalSnapshot(zen_agent_client::ApprovalRequestSnapshot),
+    ApprovalSnapshot(zen_agent_client::snapshots::ApprovalRequestSnapshot),
     ApprovalResolved {
         request_id: String,
         state: String,
