@@ -5,6 +5,9 @@ use pulldown_cmark::{Event, Options, Parser};
 use crate::scrollback::MAX_SEGMENT_BYTES;
 use crate::theme::ThemeRole;
 
+use super::fallback::layout_plain_text;
+use super::{BlockLayout, BlockRenderContext, RenderedSpan};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StreamPosture {
     #[default]
@@ -404,4 +407,152 @@ fn estimate_segment_bytes(segment: &RichSegment) -> usize {
             .fence_language
             .as_ref()
             .map_or(0, String::len)
+}
+
+pub fn layout_markdown_segment(
+    segment: &RichSegment,
+    ctx: &BlockRenderContext,
+    base_role: ThemeRole,
+) -> BlockLayout {
+    let source = segment_source(segment);
+    let prefix = if segment.source_range.start == 0 {
+        match base_role {
+            ThemeRole::Assistant => "assistant",
+            ThemeRole::Reasoning => "reason",
+            _ => "",
+        }
+    } else {
+        ""
+    };
+
+    if source
+        .chars()
+        .any(|character| character.is_control() && character != '\n')
+    {
+        return layout_plain_text(
+            &source,
+            segment.source_range.start,
+            ctx.width,
+            prefix,
+            base_role,
+        );
+    }
+
+    let options =
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    let _ = Parser::new_ext(&source, options).count();
+
+    if ctx.width == 0 {
+        return BlockLayout {
+            metrics: crate::scrollback::SegmentLayout::new(Vec::new()),
+            rows: Vec::new(),
+        };
+    }
+
+    let mut rows = Vec::new();
+    let mut source_offset = segment.source_range.start;
+    let lines = source.split('\n').collect::<Vec<_>>();
+    for (index, line) in lines.iter().enumerate() {
+        let visible = semantic_inline_text(line);
+        let line_prefix = if index == 0 { prefix } else { "" };
+        let mut line_rows =
+            layout_plain_text(&visible, source_offset, ctx.width, line_prefix, base_role).rows;
+        for row in &mut line_rows {
+            row.source_byte_offset = source_offset;
+            row.spans = vec![RenderedSpan {
+                text: row.text.clone(),
+                role: base_role,
+            }];
+        }
+        rows.extend(line_rows);
+        if index + 1 < lines.len() {
+            source_offset = source_offset.saturating_add(line.len() + 1);
+            source_offset = source_offset.min(segment.source_range.end);
+        }
+    }
+    let offsets = rows.iter().map(|row| row.source_byte_offset).collect();
+    BlockLayout {
+        metrics: crate::scrollback::SegmentLayout::new(offsets),
+        rows,
+    }
+}
+
+fn segment_source(segment: &RichSegment) -> String {
+    segment
+        .lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.text.as_str())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn semantic_inline_text(line: &str) -> String {
+    let mut output = String::new();
+    let mut rest = line;
+    while let Some(label_start) = rest.find('[') {
+        output.push_str(&escape_visible_text(&rest[..label_start]));
+        let after_open = &rest[label_start + 1..];
+        let Some(label_end) = after_open.find("](") else {
+            output.push_str(&escape_visible_text(&rest[label_start..]));
+            return output;
+        };
+        let label = &after_open[..label_end];
+        let destination_start = label_end + 2;
+        let destination_tail = &after_open[destination_start..];
+        let Some(destination_end) = destination_tail.find(')') else {
+            output.push_str(&escape_visible_text(&rest[label_start..]));
+            return output;
+        };
+        let destination = &destination_tail[..destination_end];
+        output.push_str(&escape_visible_text(label));
+        if let Some(origin) = safe_http_origin(destination) {
+            output.push_str(" <");
+            output.push_str(&origin);
+            output.push('>');
+        }
+        rest = &destination_tail[destination_end + 1..];
+    }
+    output.push_str(&escape_visible_text(rest));
+    output
+}
+
+fn safe_http_origin(destination: &str) -> Option<String> {
+    if destination.contains(['?', '#']) {
+        return None;
+    }
+    let (scheme, remainder) = destination
+        .strip_prefix("https://")
+        .map(|value| ("https", value))
+        .or_else(|| {
+            destination
+                .strip_prefix("http://")
+                .map(|value| ("http", value))
+        })?;
+    let authority = remainder.split('/').next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.contains('@')
+        || !authority.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | ':' | '[' | ']')
+        })
+    {
+        return None;
+    }
+    Some(format!("{scheme}://{authority}"))
+}
+
+fn escape_visible_text(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '<' => output.push_str("&lt;"),
+            character if character.is_control() => output.push('\u{fffd}'),
+            character => output.push(character),
+        }
+    }
+    output
 }

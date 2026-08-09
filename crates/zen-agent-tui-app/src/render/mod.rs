@@ -7,6 +7,7 @@ pub use block::{
     RenderedSpan, SemanticBlock,
 };
 pub use markdown::{
-    MarkdownContinuation, MarkdownStreamState, MarkdownUpdate, MarkdownUpdateStats, RichKind,
-    RichLine, RichSegment, RichSpan, SemanticDocument, StreamPosture, INTERRUPTED_VISIBLE_PREFIX,
+    layout_markdown_segment, MarkdownContinuation, MarkdownStreamState, MarkdownUpdate,
+    MarkdownUpdateStats, RichKind, RichLine, RichSegment, RichSpan, SemanticDocument,
+    StreamPosture, INTERRUPTED_VISIBLE_PREFIX,
 };

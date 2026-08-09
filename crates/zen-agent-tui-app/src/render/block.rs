@@ -8,6 +8,7 @@ use crate::scrollback::{RenderSegment, SegmentId, SegmentLayout};
 use crate::theme::{ColorDepth, Theme, ThemeRole};
 
 use super::fallback::layout_plain_text;
+use super::markdown::layout_markdown_segment;
 
 #[derive(Debug, Clone, Copy)]
 pub struct BlockRenderContext {
@@ -178,6 +179,14 @@ pub fn layout_segment(
                 .collect(),
         );
         return header;
+    }
+    if matches!(
+        block,
+        ConversationBlock::Assistant(_) | ConversationBlock::Reasoning(_)
+    ) {
+        if let Some(rich) = &segment.rich {
+            return layout_markdown_segment(rich, ctx, block.semantic_role());
+        }
     }
     let text = &block.safe_text()[segment.source_range.clone()];
     let prefix = if segment.source_range.start == 0 {

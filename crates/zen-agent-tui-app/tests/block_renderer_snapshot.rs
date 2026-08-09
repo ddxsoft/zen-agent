@@ -6,7 +6,7 @@ use zen_agent_presentation::{
 };
 use zen_agent_tui_app::app::ConversationBlock;
 use zen_agent_tui_app::render::{layout_segment, BlockRenderContext};
-use zen_agent_tui_app::scrollback::{RenderSegment, SegmentId};
+use zen_agent_tui_app::scrollback::{RenderSegment, ScrollbackStore, SegmentId, SegmentLayout};
 use zen_agent_tui_app::theme::{ColorDepth, Theme, ThemeRole};
 
 const SECRET_SENTINEL: &str = "M2_RENDER_SECRET_MUST_NOT_RENDER";
@@ -106,6 +106,31 @@ fn layout(block: &ConversationBlock, width: u16, folded: bool, depth: ColorDepth
     .map(|row| row.text)
     .collect::<Vec<_>>()
     .join("\n")
+}
+
+fn rich_layout(
+    block: ConversationBlock,
+    width: u16,
+    depth: ColorDepth,
+) -> zen_agent_tui_app::render::BlockLayout {
+    let mut store = ScrollbackStore::default();
+    store.upsert(block);
+    let context = BlockRenderContext {
+        width,
+        theme: Theme::default_dark(),
+        color_depth: depth,
+        folded: false,
+    };
+    let mut rows = Vec::new();
+    for segment in store.segments() {
+        let block = store.block(segment.block_index).expect("segment block");
+        rows.extend(layout_segment(block, segment, &context).rows);
+    }
+    let offsets = rows.iter().map(|row| row.source_byte_offset).collect();
+    zen_agent_tui_app::render::BlockLayout {
+        metrics: SegmentLayout::new(offsets),
+        rows,
+    }
 }
 
 #[test]
@@ -303,4 +328,77 @@ fn structured_rows_stay_bounded_and_source_offsets_are_nondecreasing() {
             }
         }
     }
+}
+
+#[test]
+fn markdown_blocks_keep_semantics_in_color_and_no_color() {
+    let source = "# Heading\n\n- item\n\n> quote\n\n`inline` and **strong**\n\n| a | b |\n|---|---|\n| 1 | 2 |";
+    for depth in [ColorDepth::Ansi16, ColorDepth::NoColor] {
+        let layout = rich_layout(
+            ConversationBlock::Assistant(MessageBlock {
+                meta: meta("markdown"),
+                text: source.to_owned(),
+            }),
+            40,
+            depth,
+        );
+        let rendered = layout
+            .rows
+            .iter()
+            .map(|row| row.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("# Heading"));
+        assert!(rendered.contains("- item"));
+        assert!(rendered.contains("> quote"));
+        assert!(rendered.contains("inline"));
+        assert!(rendered.contains("a | b"));
+        assert!(layout.rows.iter().any(|row| !row.spans.is_empty()));
+        assert!(!rendered.contains(SECRET_SENTINEL));
+    }
+}
+
+#[test]
+fn unsafe_markdown_link_target_is_not_rendered() {
+    let layout = rich_layout(
+        ConversationBlock::Assistant(MessageBlock {
+            meta: meta("link"),
+            text: format!("[safe label](https://example.com/{SECRET_SENTINEL})"),
+        }),
+        80,
+        ColorDepth::NoColor,
+    );
+    let rendered = layout
+        .rows
+        .iter()
+        .map(|row| row.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("safe label"));
+    assert!(!rendered.contains(SECRET_SENTINEL));
+}
+
+#[test]
+fn markdown_control_character_falls_back_to_complete_safe_plain_text() {
+    let layout = rich_layout(
+        ConversationBlock::Assistant(MessageBlock {
+            meta: meta("fallback"),
+            text: "prefix\u{7}suffix".to_owned(),
+        }),
+        40,
+        ColorDepth::Ansi16,
+    );
+    let rendered = layout
+        .rows
+        .iter()
+        .map(|row| row.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("prefix�"));
+    assert!(rendered.contains("suffix"));
+    assert!(layout
+        .metrics
+        .row_source_offsets
+        .iter()
+        .all(|offset| *offset <= "prefix\u{7}suffix".len()));
 }
