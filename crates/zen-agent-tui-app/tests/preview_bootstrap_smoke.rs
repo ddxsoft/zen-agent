@@ -200,9 +200,7 @@ fn terminal_events_map_to_owned_runtime_inputs_through_the_registry() {
     );
     assert_eq!(
         map_terminal_event(Event::Paste("a\nb".to_owned())),
-        action(Action::Composer(ComposerAction::InsertText(
-            "a\nb".to_owned()
-        )))
+        action(Action::Composer(ComposerAction::Paste("a\nb".to_owned())))
     );
 
     let release = Event::Key(KeyEvent {
