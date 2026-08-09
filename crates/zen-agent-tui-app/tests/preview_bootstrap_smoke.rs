@@ -20,6 +20,7 @@ use zen_agent_tui_app::runtime::{
     EffectDispatcher, RuntimeDriver, RuntimeIngress, RuntimeInput, RuntimeRenderer,
 };
 use zen_agent_tui_app::terminal::{BorderSet, TerminalCapabilities};
+use zen_agent_tui_app::theme::ColorDepth;
 use zen_agent_tui_app::widgets::safe_endpoint_label;
 
 fn rendered_text(terminal: &Terminal<TestBackend>) -> String {
@@ -82,6 +83,7 @@ fn runtime_preview_uses_safe_typed_state_projection_and_ascii_fallback() {
         stdout_is_terminal: true,
         unicode: false,
         border_set: BorderSet::Ascii,
+        color_depth: ColorDepth::Ansi16,
     };
     let backend = TestBackend::new(160, 30);
     let mut terminal = Terminal::new(backend).expect("test terminal should build");
@@ -229,6 +231,7 @@ fn runtime_preview_never_renders_raw_endpoint_components() {
         stdout_is_terminal: true,
         unicode: true,
         border_set: BorderSet::Unicode,
+        color_depth: ColorDepth::Ansi16,
     };
     let backend = TestBackend::new(160, 30);
     let mut terminal = Terminal::new(backend).expect("test terminal should build");

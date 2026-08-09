@@ -14,6 +14,7 @@ use zen_agent_tui_app::effect::{EffectId, EffectScope};
 use zen_agent_tui_app::input::ActionRegistry;
 use zen_agent_tui_app::layout::{ChatLayout, ChatLayoutMode, LayoutContext};
 use zen_agent_tui_app::terminal::{BorderSet, TerminalCapabilities};
+use zen_agent_tui_app::theme::ColorDepth;
 use zen_agent_tui_app::widgets::{render_shell_regions, RenderContext};
 
 const SECRET_SENTINEL: &str = "M4_CHAT_SECRET_MUST_NOT_RENDER";
@@ -54,6 +55,7 @@ fn capabilities(border_set: BorderSet) -> TerminalCapabilities {
         stdout_is_terminal: true,
         unicode: border_set == BorderSet::Unicode,
         border_set,
+        color_depth: ColorDepth::Ansi16,
     }
 }
 
