@@ -41,6 +41,14 @@ pub enum NavigationAction {
     InterruptOrClear,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LocalSlashCommand {
+    Help,
+    Sessions,
+    Context,
+    Clear,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ComposerAction {
     ConfigureSkills(Vec<String>),
@@ -52,6 +60,10 @@ pub enum ComposerAction {
     MoveLeft,
     MoveRight,
     InsertNewline,
+    HistoryPrevious,
+    HistoryNext,
+    RefreshCompletion,
+    AcceptCompletion,
     Clear,
     Submit { skills: Vec<String> },
 }

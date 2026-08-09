@@ -1,7 +1,9 @@
 use zen_agent_tui_app::app::{
-    reduce, Action, AppNoticeCode, AppState, ComposerAction, NavigationAction, OverlayKind,
+    reduce, Action, AppNoticeCode, AppState, ComposerAction, FocusTarget, LocalSlashCommand,
+    NavigationAction, OverlayKind, SubmissionState,
 };
-use zen_agent_tui_app::input::map_paste;
+use zen_agent_tui_app::effect::{EffectCompletion, EffectResult};
+use zen_agent_tui_app::input::{map_paste, ActionRegistry};
 use zen_agent_tui_app::runtime::RuntimeInput;
 
 fn composer(action: ComposerAction) -> Action {
@@ -96,4 +98,132 @@ fn overlay_blocks_composer_mutation() {
     assert_eq!(state, before);
     assert!(!reduction.state_changed);
     assert!(reduction.effects.is_empty());
+}
+
+fn submit_and_reconcile(state: &mut AppState, text: &str) {
+    reduce(
+        state,
+        composer(ComposerAction::ReplaceBuffer(text.to_owned())),
+    );
+    let submitted = reduce(
+        state,
+        composer(ComposerAction::Submit { skills: Vec::new() }),
+    );
+    let effect = submitted.effects.into_iter().next().expect("submit effect");
+    reduce(
+        state,
+        Action::EffectCompleted(EffectCompletion {
+            id: effect.id,
+            scope: effect.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 0,
+                disposition: zen_agent_tui_app::app::SubmitDisposition::Completed,
+            },
+        }),
+    );
+    assert_eq!(state.composer.submission, SubmissionState::Idle);
+}
+
+#[test]
+fn successful_submit_records_nonempty_history_once() {
+    let mut state = AppState::default();
+    state.session.selected_session_id = Some("session-1".to_owned());
+
+    for index in 0..65 {
+        submit_and_reconcile(&mut state, &format!("entry-{index}"));
+    }
+    submit_and_reconcile(&mut state, "entry-64");
+
+    assert_eq!(state.composer.history.entries.len(), 64);
+    assert_eq!(
+        state.composer.history.entries.front().map(String::as_str),
+        Some("entry-1")
+    );
+    assert_eq!(
+        state.composer.history.entries.back().map(String::as_str),
+        Some("entry-64")
+    );
+}
+
+#[test]
+fn up_down_restore_saved_draft_and_never_cross_bounds() {
+    let mut state = AppState::default();
+    state.session.selected_session_id = Some("session-1".to_owned());
+    submit_and_reconcile(&mut state, "first");
+    submit_and_reconcile(&mut state, "second");
+    reduce(
+        &mut state,
+        composer(ComposerAction::ReplaceBuffer("草稿🙂".to_owned())),
+    );
+
+    for expected in ["second", "first", "first"] {
+        reduce(
+            &mut state,
+            Action::Navigation(NavigationAction::MovePrevious),
+        );
+        assert_eq!(state.composer.buffer, expected);
+        assert_cursor_boundary(&state);
+    }
+    for expected in ["second", "草稿🙂", "草稿🙂"] {
+        reduce(&mut state, Action::Navigation(NavigationAction::MoveNext));
+        assert_eq!(state.composer.buffer, expected);
+        assert_cursor_boundary(&state);
+    }
+    assert_eq!(state.composer.cursor, "草稿🙂".len());
+}
+
+#[test]
+fn tab_accepts_local_slash_completion_before_focus_navigation() {
+    let mut state = AppState::default();
+    reduce(
+        &mut state,
+        composer(ComposerAction::InsertText("/he".to_owned())),
+    );
+
+    reduce(&mut state, Action::Navigation(NavigationAction::FocusNext));
+
+    assert_eq!(state.composer.buffer, "/help");
+    assert_eq!(state.focus, FocusTarget::Composer);
+}
+
+#[test]
+fn slash_candidates_are_bounded_and_come_from_action_registry() {
+    let registry = ActionRegistry;
+    let expected = registry.slash_candidates("/");
+    let mut state = AppState::default();
+
+    reduce(
+        &mut state,
+        composer(ComposerAction::InsertText("/".to_owned())),
+    );
+
+    let completion = state.composer.completion.as_ref().expect("completion");
+    assert!(completion.candidates.len() <= 16);
+    for candidate in &completion.candidates {
+        assert!(expected.iter().any(|(command, _)| command == candidate));
+    }
+    assert_eq!(
+        completion.candidates,
+        vec![
+            LocalSlashCommand::Sessions,
+            LocalSlashCommand::Context,
+            LocalSlashCommand::Help,
+            LocalSlashCommand::Clear,
+        ]
+    );
+}
+
+#[test]
+fn non_slash_tab_keeps_existing_focus_next_behavior() {
+    let mut state = AppState::default();
+    reduce(
+        &mut state,
+        composer(ComposerAction::InsertText("hello".to_owned())),
+    );
+
+    reduce(&mut state, Action::Navigation(NavigationAction::FocusNext));
+
+    assert_eq!(state.focus, FocusTarget::Sessions);
 }

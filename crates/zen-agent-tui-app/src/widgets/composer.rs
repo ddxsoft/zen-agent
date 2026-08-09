@@ -17,11 +17,11 @@ pub(crate) fn render(
     context: &RenderContext<'_>,
 ) {
     let posture = if state.composer.interrupt_pending {
-        Some("interrupting")
+        Some("interrupting".to_owned())
     } else if matches!(state.composer.submission, SubmissionState::Pending { .. }) {
-        Some("pending")
+        Some("pending".to_owned())
     } else {
-        None
+        completion_label(state).map(|command| format!("completion: {command}"))
     };
     let separator = if context.capabilities.unicode {
         " · "
@@ -94,6 +94,19 @@ pub(crate) fn render(
     }
 }
 
+fn completion_label(state: &AppState) -> Option<&'static str> {
+    let command = state
+        .composer
+        .completion
+        .as_ref()?
+        .candidates
+        .get(state.composer.completion.as_ref()?.selected)?;
+    crate::input::ActionRegistry
+        .slash_candidates("/")
+        .into_iter()
+        .find_map(|(candidate, slash)| (&candidate == command).then_some(slash))
+}
+
 fn safe_cursor(buffer: &str, requested: usize) -> usize {
     let mut cursor = requested.min(buffer.len());
     while !buffer.is_char_boundary(cursor) {
@@ -112,4 +125,21 @@ fn sanitize_line(line: &str) -> String {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::completion_label;
+    use crate::app::{AppState, CompletionState, LocalSlashCommand};
+
+    #[test]
+    fn completion_label_uses_the_registry_command_text() {
+        let mut state = AppState::default();
+        state.composer.completion = Some(CompletionState {
+            candidates: vec![LocalSlashCommand::Help],
+            selected: 0,
+        });
+
+        assert_eq!(completion_label(&state), Some("/help"));
+    }
 }

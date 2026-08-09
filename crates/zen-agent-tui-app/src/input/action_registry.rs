@@ -1,5 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::app::{LocalSlashCommand, COMPLETION_LIMIT};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandId {
     FocusNext,
@@ -52,6 +54,7 @@ pub struct ActionDescriptor {
     pub bindings: &'static [KeyChord],
     pub show_in_help: bool,
     pub show_in_command_overlay: bool,
+    pub slash: Option<(LocalSlashCommand, &'static str)>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -92,6 +95,15 @@ impl ActionRegistry {
             .map(|descriptor| (descriptor.key, descriptor.label))
             .collect()
     }
+
+    pub fn slash_candidates(&self, prefix: &str) -> Vec<(LocalSlashCommand, &'static str)> {
+        self.descriptors()
+            .iter()
+            .filter_map(|descriptor| descriptor.slash)
+            .filter(|(_, command)| command.starts_with(prefix))
+            .take(COMPLETION_LIMIT)
+            .collect()
+    }
 }
 
 const NONE: KeyModifiers = KeyModifiers::NONE;
@@ -128,37 +140,45 @@ static DESCRIPTORS: &[ActionDescriptor] = &[
         true,
         true,
     ),
-    descriptor(
+    slash_descriptor(
         CommandId::OpenSessions,
         "Ctrl+E",
         "Open sessions",
         &[chord(KeyCode::Char('e'), CONTROL)],
         true,
         true,
+        LocalSlashCommand::Sessions,
+        "/sessions",
     ),
-    descriptor(
+    slash_descriptor(
         CommandId::OpenContext,
         "Ctrl+\\",
         "Open context",
         &[chord(KeyCode::Char('\\'), CONTROL)],
         true,
         true,
+        LocalSlashCommand::Context,
+        "/context",
     ),
-    descriptor(
+    slash_descriptor(
         CommandId::OpenHelp,
         "F1",
         "Open help",
         &[chord(KeyCode::F(1), NONE)],
         true,
         true,
+        LocalSlashCommand::Help,
+        "/help",
     ),
-    descriptor(
+    slash_descriptor(
         CommandId::InterruptOrClear,
         "Ctrl+C",
         "Interrupt or clear",
         &[chord(KeyCode::Char('c'), CONTROL)],
         true,
         true,
+        LocalSlashCommand::Clear,
+        "/clear",
     ),
     descriptor(
         CommandId::Quit,
@@ -285,5 +305,27 @@ const fn descriptor(
         bindings,
         show_in_help,
         show_in_command_overlay,
+        slash: None,
+    }
+}
+
+const fn slash_descriptor(
+    id: CommandId,
+    key: &'static str,
+    label: &'static str,
+    bindings: &'static [KeyChord],
+    show_in_help: bool,
+    show_in_command_overlay: bool,
+    command: LocalSlashCommand,
+    slash: &'static str,
+) -> ActionDescriptor {
+    ActionDescriptor {
+        id,
+        key,
+        label,
+        bindings,
+        show_in_help,
+        show_in_command_overlay,
+        slash: Some((command, slash)),
     }
 }

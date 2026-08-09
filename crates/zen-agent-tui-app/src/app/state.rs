@@ -8,10 +8,12 @@ use zen_agent_presentation::{
 
 use crate::effect::{Effect, EffectFailureCode, EffectId, EffectKind, EffectScope};
 
-use super::{FocusTarget, Overlay, Route};
+use super::{FocusTarget, LocalSlashCommand, Overlay, Route};
 
 pub const NOTIFICATION_CAPACITY: usize = 32;
 pub const MAX_COMPOSER_BYTES: usize = 65_536;
+pub const COMPOSER_HISTORY_CAPACITY: usize = 64;
+pub const COMPLETION_LIMIT: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppState {
@@ -253,8 +255,23 @@ pub struct ComposerState {
     pub cursor: usize,
     pub submission: SubmissionState,
     pub configured_skills: Vec<String>,
+    pub history: ComposerHistory,
+    pub completion: Option<CompletionState>,
     pub interrupt_pending: bool,
     pub(crate) interrupt_effect_id: Option<EffectId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ComposerHistory {
+    pub entries: VecDeque<String>,
+    pub position: Option<usize>,
+    pub saved_draft: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletionState {
+    pub candidates: Vec<LocalSlashCommand>,
+    pub selected: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -475,6 +475,8 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
         ComposerAction::ReplaceBuffer(buffer) => {
             state.composer.cursor = buffer.len();
             state.composer.buffer = buffer;
+            reset_history_navigation(state);
+            refresh_completion(state);
             mark_composer_changed(state)
         }
         ComposerAction::InsertText(text) | ComposerAction::Paste(text)
@@ -489,6 +491,8 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
             }
             state.composer.buffer.drain(previous..state.composer.cursor);
             state.composer.cursor = previous;
+            reset_history_navigation(state);
+            refresh_completion(state);
             mark_composer_changed(state)
         }
         ComposerAction::Delete if state.focus == FocusTarget::Composer => {
@@ -497,6 +501,8 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
                 return Reduction::unchanged();
             }
             state.composer.buffer.drain(state.composer.cursor..next);
+            reset_history_navigation(state);
+            refresh_completion(state);
             mark_composer_changed(state)
         }
         ComposerAction::MoveLeft if state.focus == FocusTarget::Composer => {
@@ -505,6 +511,7 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
                 return Reduction::unchanged();
             }
             state.composer.cursor = previous;
+            refresh_completion(state);
             mark_composer_changed(state)
         }
         ComposerAction::MoveRight if state.focus == FocusTarget::Composer => {
@@ -513,10 +520,29 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
                 return Reduction::unchanged();
             }
             state.composer.cursor = next;
+            refresh_completion(state);
             mark_composer_changed(state)
         }
         ComposerAction::InsertNewline if state.focus == FocusTarget::Composer => {
             reduce_composer_insert(state, "\n")
+        }
+        ComposerAction::HistoryPrevious if state.focus == FocusTarget::Composer => {
+            browse_history(state, -1)
+        }
+        ComposerAction::HistoryNext if state.focus == FocusTarget::Composer => {
+            browse_history(state, 1)
+        }
+        ComposerAction::RefreshCompletion if state.focus == FocusTarget::Composer => {
+            let before = state.composer.completion.clone();
+            refresh_completion(state);
+            if state.composer.completion == before {
+                Reduction::unchanged()
+            } else {
+                mark_composer_changed(state)
+            }
+        }
+        ComposerAction::AcceptCompletion if state.focus == FocusTarget::Composer => {
+            accept_completion(state)
         }
         ComposerAction::Clear => clear_composer(state),
         ComposerAction::Submit { skills } => reduce_submit(state, skills),
@@ -526,7 +552,11 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
         | ComposerAction::Delete
         | ComposerAction::MoveLeft
         | ComposerAction::MoveRight
-        | ComposerAction::InsertNewline => Reduction::unchanged(),
+        | ComposerAction::InsertNewline
+        | ComposerAction::HistoryPrevious
+        | ComposerAction::HistoryNext
+        | ComposerAction::RefreshCompletion
+        | ComposerAction::AcceptCompletion => Reduction::unchanged(),
     }
 }
 
@@ -570,6 +600,9 @@ fn reduce_session(state: &mut AppState, action: SessionAction) -> Reduction {
 }
 
 fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
+    if let Some(command) = matching_local_slash(&state.composer.buffer) {
+        return execute_local_slash(state, command);
+    }
     let Some(session_id) = state.session.selected_session_id.clone() else {
         return invalid_action(state);
     };
@@ -581,7 +614,9 @@ fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
     }
 
     let text = std::mem::take(&mut state.composer.buffer);
+    record_history(&mut state.composer.history, &text);
     state.composer.cursor = 0;
+    state.composer.completion = None;
     let effect = state.issue_effect(EffectKind::SubmitPrompt {
         session_id,
         text: text.clone(),
@@ -618,6 +653,9 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
 
     match action {
         NavigationAction::FocusNext => {
+            if state.focus == FocusTarget::Composer && state.composer.completion.is_some() {
+                return reduce_composer(state, ComposerAction::AcceptCompletion);
+            }
             state.focus = state.focus.next();
             state.dirty.status_bar = true;
             Reduction::changed(Vec::new())
@@ -630,12 +668,20 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
         NavigationAction::MovePrevious => match state.focus {
             FocusTarget::Sessions => move_session_highlight(state, -1),
             FocusTarget::Conversation => scroll_conversation(state, 1),
-            FocusTarget::Context | FocusTarget::Composer => Reduction::unchanged(),
+            FocusTarget::Context => Reduction::unchanged(),
+            FocusTarget::Composer if state.composer.completion.is_some() => {
+                move_completion(state, -1)
+            }
+            FocusTarget::Composer => reduce_composer(state, ComposerAction::HistoryPrevious),
         },
         NavigationAction::MoveNext => match state.focus {
             FocusTarget::Sessions => move_session_highlight(state, 1),
             FocusTarget::Conversation => scroll_conversation(state, -1),
-            FocusTarget::Context | FocusTarget::Composer => Reduction::unchanged(),
+            FocusTarget::Context => Reduction::unchanged(),
+            FocusTarget::Composer if state.composer.completion.is_some() => {
+                move_completion(state, 1)
+            }
+            FocusTarget::Composer => reduce_composer(state, ComposerAction::HistoryNext),
         },
         NavigationAction::Activate => match state.focus {
             FocusTarget::Sessions => activate_highlighted_session(state),
@@ -759,11 +805,17 @@ fn clear_interrupt_posture(state: &mut AppState) {
 }
 
 fn clear_composer(state: &mut AppState) -> Reduction {
-    if state.composer.buffer.is_empty() && state.composer.cursor == 0 {
+    if state.composer.buffer.is_empty()
+        && state.composer.cursor == 0
+        && state.composer.completion.is_none()
+        && state.composer.history.position.is_none()
+    {
         return Reduction::unchanged();
     }
     state.composer.buffer.clear();
     state.composer.cursor = 0;
+    state.composer.completion = None;
+    reset_history_navigation(state);
     mark_composer_changed(state)
 }
 
@@ -776,19 +828,156 @@ fn reduce_composer_insert(state: &mut AppState, text: &str) -> Reduction {
     if text.is_empty() {
         return Reduction::unchanged();
     }
-    let truncated = insert_bounded(
-        &mut state.composer.buffer,
-        &mut state.composer.cursor,
-        text,
-    );
+    let truncated = insert_bounded(&mut state.composer.buffer, &mut state.composer.cursor, text);
     if truncated {
         state.notifications.push(AppNotice {
             code: AppNoticeCode::ComposerInputTruncated,
         });
         state.dirty.status_bar = true;
     }
+    reset_history_navigation(state);
+    refresh_completion(state);
     state.dirty.composer = true;
     Reduction::changed(Vec::new())
+}
+
+fn record_history(history: &mut ComposerHistory, text: &str) {
+    if text.trim().is_empty() || history.entries.back().map(String::as_str) == Some(text) {
+        return;
+    }
+    if history.entries.len() == COMPOSER_HISTORY_CAPACITY {
+        history.entries.pop_front();
+    }
+    history.entries.push_back(text.to_owned());
+    history.position = None;
+    history.saved_draft = None;
+}
+
+fn reset_history_navigation(state: &mut AppState) {
+    state.composer.history.position = None;
+    state.composer.history.saved_draft = None;
+}
+
+fn browse_history(state: &mut AppState, direction: i32) -> Reduction {
+    if state.composer.history.entries.is_empty() {
+        return Reduction::unchanged();
+    }
+    let last = state.composer.history.entries.len() - 1;
+    let target = match (state.composer.history.position, direction) {
+        (None, value) if value < 0 => {
+            state.composer.history.saved_draft = Some(state.composer.buffer.clone());
+            Some(last)
+        }
+        (Some(position), value) if value < 0 => Some(position.saturating_sub(1)),
+        (Some(position), _) if position < last => Some(position + 1),
+        (Some(_), _) => None,
+        (None, _) => return Reduction::unchanged(),
+    };
+    let next = target.map_or_else(
+        || {
+            state
+                .composer
+                .history
+                .saved_draft
+                .take()
+                .unwrap_or_default()
+        },
+        |position| state.composer.history.entries[position].clone(),
+    );
+    if state.composer.history.position == target && state.composer.buffer == next {
+        return Reduction::unchanged();
+    }
+    state.composer.history.position = target;
+    state.composer.buffer = next;
+    state.composer.cursor = state.composer.buffer.len();
+    refresh_completion(state);
+    mark_composer_changed(state)
+}
+
+fn refresh_completion(state: &mut AppState) {
+    if state.composer.cursor != state.composer.buffer.len()
+        || !state.composer.buffer.starts_with('/')
+        || state.composer.buffer.chars().any(char::is_whitespace)
+    {
+        state.composer.completion = None;
+        return;
+    }
+    let candidates = crate::input::ActionRegistry
+        .slash_candidates(&state.composer.buffer)
+        .into_iter()
+        .map(|(command, _)| command)
+        .collect::<Vec<_>>();
+    state.composer.completion = (!candidates.is_empty()).then_some(CompletionState {
+        candidates,
+        selected: 0,
+    });
+}
+
+fn move_completion(state: &mut AppState, direction: i32) -> Reduction {
+    let Some(completion) = state.composer.completion.as_mut() else {
+        return Reduction::unchanged();
+    };
+    let before = completion.selected;
+    if direction < 0 {
+        completion.selected = completion.selected.saturating_sub(1);
+    } else {
+        completion.selected = completion
+            .selected
+            .saturating_add(1)
+            .min(completion.candidates.len().saturating_sub(1));
+    }
+    if completion.selected == before {
+        Reduction::unchanged()
+    } else {
+        mark_composer_changed(state)
+    }
+}
+
+fn accept_completion(state: &mut AppState) -> Reduction {
+    let Some(command) = state
+        .composer
+        .completion
+        .as_ref()
+        .and_then(|completion| completion.candidates.get(completion.selected))
+        .copied()
+    else {
+        return Reduction::unchanged();
+    };
+    let Some((_, slash)) = crate::input::ActionRegistry
+        .slash_candidates("/")
+        .into_iter()
+        .find(|(candidate, _)| *candidate == command)
+    else {
+        return Reduction::unchanged();
+    };
+    state.composer.buffer = slash.to_owned();
+    state.composer.cursor = slash.len();
+    state.composer.completion = None;
+    reset_history_navigation(state);
+    mark_composer_changed(state)
+}
+
+fn matching_local_slash(buffer: &str) -> Option<LocalSlashCommand> {
+    crate::input::ActionRegistry
+        .slash_candidates(buffer)
+        .into_iter()
+        .find_map(|(command, slash)| (slash == buffer).then_some(command))
+}
+
+fn execute_local_slash(state: &mut AppState, command: LocalSlashCommand) -> Reduction {
+    clear_composer(state);
+    match command {
+        LocalSlashCommand::Help => {
+            reduce_navigation(state, NavigationAction::OpenOverlay(OverlayKind::Help))
+        }
+        LocalSlashCommand::Sessions => {
+            reduce_navigation(state, NavigationAction::OpenOverlay(OverlayKind::Sessions))
+        }
+        LocalSlashCommand::Context => {
+            reduce_navigation(state, NavigationAction::OpenOverlay(OverlayKind::Context))
+        }
+        LocalSlashCommand::Clear => Reduction::changed(Vec::new()),
+    }
 }
 
 fn insert_bounded(buffer: &mut String, cursor: &mut usize, text: &str) -> bool {
