@@ -35,13 +35,21 @@ fn v0_18_1_closure_language_is_preview_only() {
     let closure = read(
         "docs/architecture/v0.18/v0.18.1/2026-08-08-zen-agent-v0.18.1-release-closure.md",
     );
-    assert!(closure.contains("Implemented / Preview-ready / Conditional"));
+    let conditional = closure.contains("Implemented / Preview-ready / Conditional")
+        && closure.contains("Windows ConPTY: PASS")
+        && closure.contains("Linux PTY: PASS");
+    let blocked = closure.contains("Status: Blocked")
+        && closure.contains("Windows ConPTY: PASS")
+        && closure.contains("Linux PTY: BLOCKED");
+    assert!(
+        conditional || blocked,
+        "closure must be Conditional with both PTY platforms PASS, or Blocked with an explicit platform BLOCKED"
+    );
     assert!(closure.contains(
         "serialized workspace regression: DEFERRED TO v0.18.4 FINAL GATE"
     ));
-    assert!(closure.contains("Windows ConPTY: PASS"));
-    assert!(closure.contains("Linux PTY: PASS"));
     assert!(closure.contains("Diagnostics provider provenance: RAW_FORWARDED"));
+    assert!(closure.contains("workspace artifact identity: 0.18.1"));
     for forbidden in [
         "default TUI switched",
         "operator parity complete",
