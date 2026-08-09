@@ -75,6 +75,35 @@ fn tool_result_one_under_and_one_over_boundaries() {
     assert!(out_over.len() <= TOOL_RESULT_MAX_BYTES);
 }
 
+fn unicode_fixture_around(limit: usize, delta: isize) -> String {
+    let desired = limit.saturating_add_signed(delta);
+    let mut input = "h".repeat(TOOL_RESULT_HEAD_BYTES - 2);
+    input.push('😀');
+    let tail_marker = "界tail";
+    let fill = desired.saturating_sub(input.len() + tail_marker.len());
+    input.push_str(&"m".repeat(fill));
+    input.push_str(tail_marker);
+    input
+}
+
+#[test]
+fn tool_result_boundary_is_utf8_safe_at_head_marker_tail_edges() {
+    for delta in -8_isize..=8 {
+        let input = unicode_fixture_around(TOOL_RESULT_MAX_BYTES, delta);
+        let (text, truncated, original_bytes) = bound_tool_result_text(&input);
+        assert_eq!(original_bytes, input.len());
+        assert!(text.len() <= TOOL_RESULT_MAX_BYTES);
+        assert!(std::str::from_utf8(text.as_bytes()).is_ok());
+        if input.len() > TOOL_RESULT_MAX_BYTES {
+            assert!(truncated);
+            assert!(text.contains(&format!("original_bytes={original_bytes}")));
+        } else {
+            assert!(!truncated);
+            assert_eq!(text, input);
+        }
+    }
+}
+
 #[test]
 fn restricted_omitted_marker_uses_only_typed_reason_codes() {
     let cases = [
