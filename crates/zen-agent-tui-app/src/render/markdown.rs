@@ -6,6 +6,7 @@ use crate::scrollback::MAX_SEGMENT_BYTES;
 use crate::theme::ThemeRole;
 
 use super::code::layout_code_fence_segment;
+use super::diff::layout_diff_fence_segment;
 use super::fallback::layout_plain_text;
 use super::{BlockLayout, BlockRenderContext, RenderedSpan};
 
@@ -415,6 +416,9 @@ pub fn layout_markdown_segment(
     ctx: &BlockRenderContext,
     base_role: ThemeRole,
 ) -> BlockLayout {
+    if segment.kind == RichKind::DiffFence {
+        return layout_diff_fence_segment(segment, ctx);
+    }
     if segment.kind == RichKind::CodeFence {
         return layout_code_fence_segment(segment, ctx);
     }
