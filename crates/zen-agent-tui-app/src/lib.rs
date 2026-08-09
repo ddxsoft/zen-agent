@@ -14,6 +14,7 @@ pub mod effect;
 pub mod input;
 pub mod layout;
 pub mod preview;
+pub mod render;
 pub mod runtime;
 pub mod scrollback;
 pub mod terminal;
