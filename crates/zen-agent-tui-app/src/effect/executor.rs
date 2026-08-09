@@ -23,6 +23,13 @@ use super::{
 pub const COMPLETION_CHANNEL_CAPACITY: usize = 128;
 const RECONNECT_DELAY_CAP: Duration = Duration::from_secs(5);
 
+fn service_decision(decision: crate::app::ApprovalDecision) -> &'static str {
+    match decision {
+        crate::app::ApprovalDecision::Approve => "APPROVED",
+        crate::app::ApprovalDecision::Deny => "DENIED",
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct EffectExecutor {
     completion_tx: mpsc::Sender<EffectCompletion>,
@@ -556,13 +563,35 @@ impl EffectHandler for TypedClientEffectHandler {
                 }
             }
             EffectKind::CancelScope { .. } => Ok(EffectResult::ScopeCancelled),
-            EffectKind::RespondApproval { .. } => {
-                return Some(EffectCompletion {
-                    id,
-                    scope,
-                    result: EffectResult::Failed(EffectFailureCode::ApprovalFailed),
-                });
-            }
+            EffectKind::RespondApproval {
+                session_id,
+                approval_request_id,
+                decision,
+            } => match zen_agent_client::tui::respond_approval(
+                self.endpoint.clone(),
+                approval_request_id.clone(),
+                service_decision(decision).to_owned(),
+                String::new(),
+            )
+            .await
+            {
+                Ok(_) => match fetch_session_transcript(self.endpoint.clone(), session_id.clone())
+                    .await
+                {
+                    Ok(snapshot) => {
+                        let projected = Self::project_transcript(scope.clone(), &snapshot);
+                        Ok(EffectResult::ApprovalResponded {
+                            session_id,
+                            approval_request_id,
+                            decision,
+                            blocks: projected.conversation,
+                            applied_sequence: projected.through_sequence,
+                        })
+                    }
+                    Err(error) => Err(error),
+                },
+                Err(error) => Err(error),
+            },
         };
 
         Some(EffectCompletion {

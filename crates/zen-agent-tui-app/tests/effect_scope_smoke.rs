@@ -1,7 +1,7 @@
 use tokio::sync::mpsc::error::TrySendError;
 use zen_agent_tui_app::app::{
-    reduce, Action, AppNoticeCode, AppState, ServiceAction, SessionAction, SessionLoading,
-    WatchMode,
+    reduce, Action, AppNoticeCode, AppState, ApprovalDecision, ServiceAction, SessionAction,
+    SessionLoading, WatchMode,
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectExecutor, EffectFailureCode, EffectId, EffectKind,
@@ -35,6 +35,33 @@ fn every_effect_exposes_mandatory_identity_and_scope() {
     assert!(matches!(
         effect.kind,
         EffectKind::LoadSession { session_id } if session_id == "session-7"
+    ));
+}
+
+#[test]
+fn approval_effect_carries_exact_scope_session_request_and_decision() {
+    let scope = EffectScope {
+        generation: 7,
+        session_id: Some("session-7".to_owned()),
+    };
+    let effect = Effect::new(
+        EffectId(12),
+        scope.clone(),
+        EffectKind::RespondApproval {
+            session_id: "session-7".to_owned(),
+            approval_request_id: "approval-7".to_owned(),
+            decision: ApprovalDecision::Deny,
+        },
+    );
+
+    assert_eq!(effect.scope, scope);
+    assert!(matches!(
+        effect.kind,
+        EffectKind::RespondApproval {
+            session_id,
+            approval_request_id,
+            decision: ApprovalDecision::Deny,
+        } if session_id == "session-7" && approval_request_id == "approval-7"
     ));
 }
 

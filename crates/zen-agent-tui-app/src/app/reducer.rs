@@ -297,6 +297,28 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                         pending.effect_id == completion.id && pending.scope == completion.scope
                     })
         }
+        EffectResult::ApprovalResponded {
+            session_id,
+            approval_request_id,
+            decision,
+            ..
+        } => {
+            state.session.selected_session_id.as_deref() == Some(session_id.as_str())
+                && state
+                    .approval_correlation
+                    .as_ref()
+                    .is_some_and(|correlation| {
+                        correlation.session_id == *session_id
+                            && correlation.request_id == *approval_request_id
+                    })
+                && state.approval.as_ref().is_some_and(|approval| {
+                    approval.posture
+                        == (ApprovalPosture::Submitting {
+                            effect_id: completion.id,
+                            decision: *decision,
+                        })
+                })
+        }
         EffectResult::Failed(EffectFailureCode::SubmitFailed) => state
             .conversation
             .pending_user
@@ -304,6 +326,14 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             .is_some_and(|pending| {
                 pending.effect_id == completion.id && pending.scope == completion.scope
             }),
+        EffectResult::Failed(EffectFailureCode::ApprovalFailed) => {
+            state.approval.as_ref().is_some_and(|approval| {
+                matches!(
+                    approval.posture,
+                    ApprovalPosture::Submitting { effect_id, .. } if effect_id == completion.id
+                )
+            })
+        }
         _ => true,
     };
     if !result_is_eligible {
@@ -411,6 +441,31 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 ProjectionReplaceMode::PreserveViewport,
             );
         }
+        EffectResult::ApprovalResponded {
+            blocks,
+            applied_sequence,
+            ..
+        } => {
+            replace_session_projection(
+                state,
+                blocks,
+                applied_sequence,
+                ProjectionReplaceMode::PreserveViewport,
+            );
+            state.approval = None;
+            state.confirmation = None;
+            state.approval_correlation = None;
+            state.context.approval = None;
+            if matches!(
+                state.overlay.map(|overlay| overlay.kind),
+                Some(OverlayKind::Approval | OverlayKind::Confirmation)
+            ) {
+                state.overlay = None;
+            }
+            state.dirty.overlay = true;
+            state.dirty.context = true;
+            state.dirty.status_bar = true;
+        }
         EffectResult::ScopeCancelled => {}
         EffectResult::SubmitReconciled {
             blocks,
@@ -457,6 +512,20 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             });
             state.dirty.conversation = true;
             state.dirty.composer = true;
+            state.dirty.status_bar = true;
+        }
+        EffectResult::Failed(EffectFailureCode::ApprovalFailed) => {
+            let Some(approval) = state.approval.as_mut() else {
+                return Reduction::unchanged();
+            };
+            let ApprovalPosture::Submitting { decision, .. } = approval.posture else {
+                return Reduction::unchanged();
+            };
+            approval.posture = ApprovalPosture::Failed { decision };
+            state.notifications.push(AppNotice {
+                code: AppNoticeCode::EffectFailed(EffectFailureCode::ApprovalFailed),
+            });
+            state.dirty.overlay = true;
             state.dirty.status_bar = true;
         }
         EffectResult::Failed(code) => {

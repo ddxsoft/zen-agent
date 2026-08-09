@@ -435,6 +435,14 @@ fn failure_codes_are_exact_for_every_typed_operation() {
             },
             EffectFailureCode::ReconnectFailed,
         ),
+        (
+            EffectKind::RespondApproval {
+                session_id: "session-1".to_owned(),
+                approval_request_id: "approval-1".to_owned(),
+                decision: zen_agent_tui_app::app::ApprovalDecision::Approve,
+            },
+            EffectFailureCode::ApprovalFailed,
+        ),
     ];
 
     for (index, (kind, expected)) in cases.into_iter().enumerate() {
