@@ -48,6 +48,10 @@ fn true_color(role: ThemeRole) -> (u8, u8, u8) {
         ThemeRole::Task => (0xff, 0xa6, 0x57),
         ThemeRole::Status => (0x56, 0xd3, 0x64),
         ThemeRole::Unknown => (0x6e, 0x76, 0x81),
+        ThemeRole::Code => (0xc9, 0xd1, 0xd9),
+        ThemeRole::CodeKeyword => (0xff, 0x7b, 0x72),
+        ThemeRole::CodeString => (0xa5, 0xd6, 0xff),
+        ThemeRole::CodeComment => (0x8b, 0x94, 0x9e),
     }
 }
 
@@ -70,6 +74,10 @@ fn ansi256(role: ThemeRole) -> u8 {
         ThemeRole::Task => 215,
         ThemeRole::Status => 77,
         ThemeRole::Unknown => 243,
+        ThemeRole::Code => 252,
+        ThemeRole::CodeKeyword => 210,
+        ThemeRole::CodeString => 153,
+        ThemeRole::CodeComment => 245,
     }
 }
 
@@ -88,5 +96,9 @@ fn ansi16(role: ThemeRole) -> Color {
         ThemeRole::Tool | ThemeRole::Diagnostics => Color::Magenta,
         ThemeRole::DiffDeleted | ThemeRole::Error => Color::Red,
         ThemeRole::Warning | ThemeRole::Approval | ThemeRole::Task => Color::Yellow,
+        ThemeRole::Code => Color::Gray,
+        ThemeRole::CodeKeyword => Color::Red,
+        ThemeRole::CodeString => Color::Cyan,
+        ThemeRole::CodeComment => Color::DarkGray,
     }
 }

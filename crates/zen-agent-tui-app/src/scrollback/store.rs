@@ -4,7 +4,10 @@ use std::ops::Range;
 use zen_agent_presentation::BlockId;
 
 use crate::app::ConversationBlock;
-use crate::render::{MarkdownStreamState, RichSegment, SemanticDocument, StreamPosture};
+use crate::render::{
+    CodeLanguage, IncrementalCodeHighlighter, MarkdownStreamState, RichKind, RichSegment,
+    SemanticDocument, StreamPosture,
+};
 
 pub const MAX_SEGMENT_BYTES: usize = 16 * 1024;
 
@@ -43,7 +46,7 @@ pub struct StoreChange {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct RichBlockState {
     parser: MarkdownStreamState,
-    code_checkpoints: HashMap<usize, ()>,
+    code_checkpoints: HashMap<usize, IncrementalCodeHighlighter>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -135,6 +138,7 @@ impl ScrollbackStore {
         }
         let text = self.blocks[block_index].safe_text().to_owned();
         let update = rich_state.parser.update_next(&text, posture);
+        refresh_code_checkpoints(rich_state);
         let document = rich_state.parser.semantic_document();
         self.replace_rich_projection(block_index, update, document, 0)
     }
@@ -187,6 +191,7 @@ impl ScrollbackStore {
         let update = rich_state
             .parser
             .update(revision, &text, StreamPosture::Streaming);
+        refresh_code_checkpoints(rich_state);
         let document = rich_state.parser.semantic_document();
         self.blocks[block_index] = incoming;
         self.replace_rich_projection(block_index, update, document, 0)
@@ -273,13 +278,12 @@ impl ScrollbackStore {
         if uses_rich_markdown(&self.blocks[block_index]) {
             let parser = MarkdownStreamState::from_streaming(&text);
             let document = parser.semantic_document();
-            self.rich.by_block.insert(
-                block_id.clone(),
-                RichBlockState {
-                    parser,
-                    code_checkpoints: HashMap::new(),
-                },
-            );
+            let mut rich_state = RichBlockState {
+                parser,
+                code_checkpoints: HashMap::new(),
+            };
+            refresh_code_checkpoints(&mut rich_state);
+            self.rich.by_block.insert(block_id.clone(), rich_state);
             let mut changed = HashSet::new();
             for rich in document.segments {
                 let id = SegmentId {
@@ -362,6 +366,43 @@ fn uses_rich_markdown(block: &ConversationBlock) -> bool {
     )
 }
 
+fn refresh_code_checkpoints(state: &mut RichBlockState) {
+    state.code_checkpoints.clear();
+    let document = state.parser.semantic_document();
+    if document.posture != StreamPosture::Streaming {
+        return;
+    }
+    for segment in document.segments {
+        if segment.kind != RichKind::CodeFence || segment.continuation.fence_language.is_none() {
+            continue;
+        }
+        let source = crate::render::markdown::rich_segment_source(&segment);
+        let language = segment
+            .continuation
+            .fence_language
+            .as_deref()
+            .unwrap_or_default();
+        let mut highlighter = IncrementalCodeHighlighter::new(CodeLanguage::from_fence(language));
+        let mut source_offset = segment.source_range.start;
+        let mut after_opening = false;
+        for line in source.split('\n') {
+            let trimmed = line.trim_start();
+            if !after_opening && trimmed.starts_with("```") {
+                after_opening = true;
+            } else if after_opening && !trimmed.starts_with("```") {
+                highlighter.set_source_offset(source_offset);
+                highlighter.push_line(line);
+            }
+            source_offset = source_offset
+                .saturating_add(line.len() + 1)
+                .min(segment.source_range.end);
+        }
+        state
+            .code_checkpoints
+            .insert(segment.source_range.start, highlighter);
+    }
+}
+
 fn segment_ranges(text: &str) -> Vec<Range<usize>> {
     if text.is_empty() {
         return vec![0..0];
@@ -387,4 +428,48 @@ fn segment_ranges(text: &str) -> Vec<Range<usize>> {
         start = end;
     }
     ranges
+}
+
+#[cfg(test)]
+mod tests {
+    use zen_agent_presentation::{
+        BlockMeta, CollapsePosture, MessageBlock, Sensitivity, StreamKey,
+    };
+
+    use super::*;
+
+    fn assistant(text: &str) -> ConversationBlock {
+        ConversationBlock::Assistant(MessageBlock {
+            meta: BlockMeta {
+                id: BlockId("code-stream".to_owned()),
+                revision: 1,
+                stream_key: Some(StreamKey("code-stream".to_owned())),
+                sequence_no: Some(1),
+                occurred_at: None,
+                sensitivity: Sensitivity::OperatorSafe,
+                collapse: CollapsePosture::NeverCollapse,
+            },
+            text: text.to_owned(),
+        })
+    }
+
+    #[test]
+    fn open_fence_keeps_only_mutable_code_checkpoint() {
+        let mut store = ScrollbackStore::default();
+        store.upsert(assistant("```rust\nfn main() {"));
+        let state = store
+            .rich
+            .by_block
+            .get(&BlockId("code-stream".to_owned()))
+            .expect("rich state");
+        assert_eq!(state.code_checkpoints.len(), 1);
+
+        store.set_stream_posture(&BlockId("code-stream".to_owned()), StreamPosture::Completed);
+        let state = store
+            .rich
+            .by_block
+            .get(&BlockId("code-stream".to_owned()))
+            .expect("rich state");
+        assert!(state.code_checkpoints.is_empty());
+    }
 }

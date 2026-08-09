@@ -17,7 +17,9 @@ fn product_manifest_uses_only_approved_tui_dependencies() {
     for required in [
         "anyhow.workspace = true",
         "crossterm.workspace = true",
+        "pulldown-cmark.workspace = true",
         "ratatui.workspace = true",
+        "syntect.workspace = true",
         "zen-agent-client.workspace = true",
         "zen-agent-presentation.workspace = true",
     ] {

@@ -29,10 +29,14 @@ pub enum ThemeRole {
     Diagnostics,
     Notice,
     Unknown,
+    Code,
+    CodeKeyword,
+    CodeString,
+    CodeComment,
 }
 
 impl ThemeRole {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 25] = [
         Self::Background,
         Self::Text,
         Self::Muted,
@@ -54,6 +58,10 @@ impl ThemeRole {
         Self::Diagnostics,
         Self::Notice,
         Self::Unknown,
+        Self::Code,
+        Self::CodeKeyword,
+        Self::CodeString,
+        Self::CodeComment,
     ];
 }
 

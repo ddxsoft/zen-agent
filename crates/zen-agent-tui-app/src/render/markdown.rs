@@ -5,6 +5,7 @@ use pulldown_cmark::{Event, Options, Parser};
 use crate::scrollback::MAX_SEGMENT_BYTES;
 use crate::theme::ThemeRole;
 
+use super::code::layout_code_fence_segment;
 use super::fallback::layout_plain_text;
 use super::{BlockLayout, BlockRenderContext, RenderedSpan};
 
@@ -414,7 +415,10 @@ pub fn layout_markdown_segment(
     ctx: &BlockRenderContext,
     base_role: ThemeRole,
 ) -> BlockLayout {
-    let source = segment_source(segment);
+    if segment.kind == RichKind::CodeFence {
+        return layout_code_fence_segment(segment, ctx);
+    }
+    let source = rich_segment_source(segment);
     let prefix = if segment.source_range.start == 0 {
         match base_role {
             ThemeRole::Assistant => "assistant",
@@ -477,7 +481,7 @@ pub fn layout_markdown_segment(
     }
 }
 
-fn segment_source(segment: &RichSegment) -> String {
+pub(crate) fn rich_segment_source(segment: &RichSegment) -> String {
     segment
         .lines
         .iter()
