@@ -54,3 +54,69 @@ fn conversation_and_work_domains_share_dispatch() {
         assert_eq!(route(&canonical), expected);
     }
 }
+
+#[test]
+fn resource_domains_share_dispatch() {
+    let cases = [
+        (
+            vec!["zen", "skills", "list"],
+            vec!["zen", "skill", "catalog", "list"],
+            DispatchRoute::new("skill", "catalog"),
+        ),
+        (
+            vec!["zen", "skill-packages", "list"],
+            vec!["zen", "skill", "packages", "list"],
+            DispatchRoute::new("skill", "packages"),
+        ),
+        (
+            vec!["zen", "extensions"],
+            vec!["zen", "skill", "extensions"],
+            DispatchRoute::new("skill", "extensions"),
+        ),
+        (
+            vec!["zen", "registry", "list"],
+            vec!["zen", "mcp", "registry", "list"],
+            DispatchRoute::new("mcp", "registry"),
+        ),
+        (
+            vec!["zen", "gateway-send", "adapter-1", "thread-1", "hello"],
+            vec![
+                "zen",
+                "channel",
+                "gateway-send",
+                "adapter-1",
+                "thread-1",
+                "hello",
+            ],
+            DispatchRoute::new("channel", "gateway-send"),
+        ),
+    ];
+
+    for (legacy, canonical, expected) in cases {
+        assert_eq!(route(&legacy), expected);
+        assert_eq!(route(&canonical), expected);
+    }
+
+    let canonical_only = [
+        (
+            vec!["zen", "mcp", "list"],
+            DispatchRoute::new("mcp", "list"),
+        ),
+        (
+            vec!["zen", "channel", "list"],
+            DispatchRoute::new("channel", "list"),
+        ),
+        (
+            vec!["zen", "knowledge", "list"],
+            DispatchRoute::new("knowledge", "list"),
+        ),
+        (
+            vec!["zen", "scheduler", "status"],
+            DispatchRoute::new("scheduler", "status"),
+        ),
+    ];
+
+    for (argv, expected) in canonical_only {
+        assert_eq!(route(&argv), expected);
+    }
+}

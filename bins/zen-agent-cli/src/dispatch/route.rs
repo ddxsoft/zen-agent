@@ -18,6 +18,11 @@ pub fn route_command(command: &CanonicalCommand) -> Option<DispatchRoute> {
         CanonicalCommand::Ask(_) => Some(super::chat::route_ask()),
         CanonicalCommand::Session(command) => Some(super::session::route(command)),
         CanonicalCommand::Task(command) => Some(super::task::route(command)),
+        CanonicalCommand::Skill(command) => Some(super::skills::route(command)),
+        CanonicalCommand::Mcp(command) => Some(super::mcp::route(command)),
+        CanonicalCommand::Channel(command) => Some(super::channels::route(command)),
+        CanonicalCommand::Knowledge(command) => Some(super::knowledge::route(command)),
+        CanonicalCommand::Scheduler(command) => Some(super::scheduler::route(command)),
         _ => None,
     }
 }
