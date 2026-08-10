@@ -1,6 +1,7 @@
 use crate::args::{Cli, Command, CompletionShell};
 use crate::dispatch::RootExecution;
-use crate::launch::{DefaultUiPolicy, TerminalFacts};
+use crate::input::InvocationInput;
+use crate::launch::DefaultUiPolicy;
 use clap::Parser;
 use std::io::IsTerminal;
 
@@ -23,10 +24,9 @@ fn run(policy: DefaultUiPolicy) -> u8 {
             Err(error) => write_startup_error(error),
         };
     }
-    let terminal = TerminalFacts {
-        stdin_is_terminal: std::io::stdin().is_terminal(),
-        stdout_is_terminal: std::io::stdout().is_terminal(),
-        stdin_has_consumable_input: false,
+    let input = match InvocationInput::capture(&cli) {
+        Ok(input) => input,
+        Err(error) => return write_cli_error(error),
     };
     let handle = std::thread::Builder::new()
         .name("zen-cli-runtime".to_owned())
@@ -37,7 +37,7 @@ fn run(policy: DefaultUiPolicy) -> u8 {
                 .thread_stack_size(16 * 1024 * 1024)
                 .build()?;
             let result = runtime.block_on(crate::dispatch::run_cli_typed_with_policy(
-                cli, terminal, policy,
+                cli, input, policy,
             ));
             runtime.shutdown_timeout(std::time::Duration::from_millis(100));
             Ok(result)
@@ -108,6 +108,15 @@ fn write_startup_error(error: anyhow::Error) -> u8 {
         });
     write_execution(RootExecution {
         result: Err(mapped),
+        output: crate::output::OutputMode::Human,
+        color: crate::output::ColorMode::Never,
+        notice: None,
+    })
+}
+
+fn write_cli_error(error: crate::output::CliError) -> u8 {
+    write_execution(RootExecution {
+        result: Err(error),
         output: crate::output::OutputMode::Human,
         color: crate::output::ColorMode::Never,
         notice: None,

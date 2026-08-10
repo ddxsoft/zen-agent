@@ -10,6 +10,7 @@ pub mod config;
 pub mod doctor;
 pub mod entry;
 pub mod json_output;
+pub mod input;
 pub mod launch;
 pub mod skill_feedback;
 

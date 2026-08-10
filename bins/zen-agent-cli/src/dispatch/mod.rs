@@ -35,7 +35,8 @@ pub use outcome::{CommandEvent, CommandOutcome, CommandPayload, CommandResult, C
 pub use route::{route_command, DispatchRoute};
 
 use crate::args::*;
-use crate::launch::{DefaultUiPolicy, TerminalFacts};
+use crate::input::InvocationInput;
+use crate::launch::DefaultUiPolicy;
 use anyhow::Result;
 
 pub(crate) fn map_anyhow_error(error: anyhow::Error) -> crate::output::CliError {
@@ -101,15 +102,16 @@ pub struct RootExecution {
     pub notice: Option<crate::compatibility::DeprecationNotice>,
 }
 
-pub async fn run_cli_typed(cli: Cli, terminal: TerminalFacts) -> RootExecution {
-    run_cli_typed_with_policy(cli, terminal, DefaultUiPolicy::Legacy).await
+pub async fn run_cli_typed(cli: Cli, input: InvocationInput) -> RootExecution {
+    run_cli_typed_with_policy(cli, input, DefaultUiPolicy::Legacy).await
 }
 
 pub async fn run_cli_typed_with_policy(
     cli: Cli,
-    terminal: TerminalFacts,
+    input: InvocationInput,
     policy: DefaultUiPolicy,
 ) -> RootExecution {
+    let terminal = input.terminal;
     let Cli {
         endpoint,
         profile_dir,

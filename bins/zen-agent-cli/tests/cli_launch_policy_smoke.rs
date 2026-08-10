@@ -18,7 +18,7 @@ fn root_and_chat_accept_only_legacy_ui() {
 #[test]
 fn production_wrapper_is_hard_wired_to_legacy() {
     let source = include_str!("../src/dispatch/mod.rs");
-    assert!(source.contains("run_cli_typed_with_policy(cli, terminal, DefaultUiPolicy::Legacy)"));
+    assert!(source.contains("run_cli_typed_with_policy(cli, input, DefaultUiPolicy::Legacy)"));
     for forbidden in ["std::env::var", "profile.default_ui", "hidden_next"] {
         assert!(!source.contains(forbidden));
     }

@@ -141,3 +141,34 @@ fn root_uses_canonical_dispatch_chain() {
     assert!(dispatch.contains("CommandContext::from_endpoint"));
     assert!(dispatch.contains("dispatch_typed(&context, canonical)"));
 }
+
+#[test]
+fn only_root_input_capture_may_probe_terminal_or_read_stdin() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut offenders = Vec::new();
+    for relative in ["dispatch", "launch", "output", "args"] {
+        let candidate = root.join(relative);
+        let paths = if candidate.is_file() {
+            vec![candidate]
+        } else {
+            std::fs::read_dir(&candidate)
+                .unwrap_or_else(|err| panic!("read {}: {err}", candidate.display()))
+                .map(|entry| entry.expect("directory entry").path())
+                .filter(|path| path.extension().and_then(|value| value.to_str()) == Some("rs"))
+                .collect()
+        };
+        for path in paths {
+            let source = std::fs::read_to_string(&path).expect("read Rust source");
+            for needle in ["IsTerminal", "stdin()", "read_to_string"] {
+                if source.contains(needle) {
+                    offenders.push(format!("{} contains {needle}", path.display()));
+                }
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "only root input capture may probe terminal/stdin:\n{}",
+        offenders.join("\n")
+    );
+}
