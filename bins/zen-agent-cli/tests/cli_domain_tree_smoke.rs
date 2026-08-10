@@ -1,5 +1,10 @@
 use clap::{error::ErrorKind, Parser};
-use zen_agent_cli::args::{Cli, Command, SessionCommand, SessionSkillsCommand, TaskCommand};
+use zen_agent_cli::args::{
+    ChannelCommand, Cli, Command, ExecutableSourceCommand, KnowledgeCommand, LearningIntentCommand,
+    McpCommand, RegistryCommand, SchedulerCommand, SessionCommand, SessionSkillsCommand,
+    SkillCandidateCommand, SkillCommand, SkillLifecycleCommand, SkillPackageCommand, SkillsCommand,
+    TaskCommand,
+};
 
 #[test]
 fn canonical_conversation_and_work_domains() {
@@ -230,5 +235,290 @@ fn legacy_task_positional_still_parses() {
             .command,
         Command::Task(args)
             if args.command.is_none() && args.legacy_task_id.as_deref() == Some("task-legacy")
+    ));
+}
+
+#[test]
+fn canonical_resource_domains() {
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "skill",
+            "catalog",
+            "recommend",
+            "--prompt",
+            "safe refactor",
+            "--active-skill",
+            "rust",
+            "--limit",
+            "4",
+            "--json"
+        ])
+        .unwrap()
+        .command,
+        Command::Skill {
+            command: SkillCommand::Catalog {
+                command: SkillsCommand::Recommend {
+                    prompt,
+                    active_skills,
+                    limit: 4,
+                    json: true,
+                }
+            }
+        } if prompt == "safe refactor" && active_skills == ["rust"]
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen", "skill", "packages", "disable", "demo", "--reason", "hold"
+        ])
+        .unwrap()
+        .command,
+        Command::Skill {
+            command: SkillCommand::Packages {
+                command: SkillPackageCommand::Disable { skill_name, reason }
+            }
+        } if skill_name == "demo" && reason == "hold"
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "skill",
+            "candidates",
+            "list",
+            "--state",
+            "NEW",
+            "--limit",
+            "6"
+        ])
+        .unwrap()
+        .command,
+        Command::Skill {
+            command: SkillCommand::Candidates {
+                command: SkillCandidateCommand::List { state, limit: 6 }
+            }
+        } if state.as_deref() == Some("NEW")
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "skill",
+            "learning-intents",
+            "approve",
+            "intent-1",
+            "--reviewed-by",
+            "operator-1",
+            "--note",
+            "ok"
+        ])
+        .unwrap()
+        .command,
+        Command::Skill {
+            command: SkillCommand::LearningIntents {
+                command: LearningIntentCommand::Approve {
+                    learning_intent_id,
+                    reviewed_by,
+                    note,
+                }
+            }
+        } if learning_intent_id == "intent-1" && reviewed_by == "operator-1" && note == "ok"
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "skill",
+            "lifecycle",
+            "export-package",
+            "entry-1",
+            "--target",
+            "out",
+            "--overwrite",
+            "--note",
+            "ship"
+        ])
+        .unwrap()
+        .command,
+        Command::Skill {
+            command: SkillCommand::Lifecycle {
+                command: SkillLifecycleCommand::ExportPackage {
+                    skill_registry_entry_id,
+                    target,
+                    overwrite: true,
+                    note,
+                }
+            }
+        } if skill_registry_entry_id == "entry-1"
+            && target.as_deref() == Some("out")
+            && note == "ship"
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["zen", "skill", "extensions"])
+            .unwrap()
+            .command,
+        Command::Skill {
+            command: SkillCommand::Extensions
+        }
+    ));
+
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "mcp",
+            "registry",
+            "approve-review",
+            "review-1",
+            "--reviewed-by",
+            "operator-1",
+            "--note",
+            "approved"
+        ])
+        .unwrap()
+        .command,
+        Command::Mcp {
+            command: McpCommand::Registry {
+                command: RegistryCommand::ApproveReview {
+                    review_id,
+                    reviewed_by,
+                    note,
+                }
+            }
+        } if review_id == "review-1" && reviewed_by == "operator-1" && note == "approved"
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "mcp",
+            "executable-source",
+            "rollback-evidence",
+            "local",
+            "source-1",
+            "--reason",
+            "verified"
+        ])
+        .unwrap()
+        .command,
+        Command::Mcp {
+            command: McpCommand::ExecutableSource {
+                command: ExecutableSourceCommand::RollbackEvidence {
+                    source_kind,
+                    source_id,
+                    reason,
+                }
+            }
+        } if source_kind == "local" && source_id == "source-1" && reason == "verified"
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["zen", "mcp", "authorize", "--pkce", "server-1"])
+            .unwrap()
+            .command,
+        Command::Mcp {
+            command: McpCommand::Authorize {
+                pkce: true,
+                server_id,
+            }
+        } if server_id == "server-1"
+    ));
+
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "channel",
+            "gateway-send",
+            "gateway-1",
+            "thread-1",
+            "hello",
+            "--skill",
+            "safe-execution"
+        ])
+        .unwrap()
+        .command,
+        Command::Channel {
+            command: ChannelCommand::GatewaySend {
+                gateway_name,
+                external_thread_id,
+                prompt_text,
+                skill_names,
+            }
+        } if gateway_name == "gateway-1"
+            && external_thread_id == "thread-1"
+            && prompt_text == "hello"
+            && skill_names == ["safe-execution"]
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "channel",
+            "transport-poll",
+            "adapter-1",
+            "--cursor",
+            "cursor-1",
+            "--limit",
+            "7"
+        ])
+        .unwrap()
+        .command,
+        Command::Channel {
+            command: ChannelCommand::TransportPoll {
+                adapter_id,
+                cursor,
+                limit: 7,
+            }
+        } if adapter_id == "adapter-1" && cursor.as_deref() == Some("cursor-1")
+    ));
+
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "knowledge",
+            "search",
+            "question",
+            "--backend",
+            "one",
+            "--backend",
+            "two",
+            "--json"
+        ])
+        .unwrap()
+        .command,
+        Command::Knowledge {
+            command: KnowledgeCommand::Search {
+                query,
+                backend_ids,
+                json: true,
+            }
+        } if query == "question" && backend_ids == ["one", "two"]
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "scheduler",
+            "retry",
+            "--kind",
+            "job",
+            "--id",
+            "job-1",
+            "--expected-state",
+            "FAILED",
+            "--expected-updated-at",
+            "2026-08-10T00:00:00Z",
+            "--reason",
+            "retry",
+            "--json"
+        ])
+        .unwrap()
+        .command,
+        Command::Scheduler {
+            command: SchedulerCommand::Retry {
+                kind,
+                id,
+                expected_state,
+                expected_updated_at,
+                reason,
+                json: true,
+            }
+        } if kind == "job"
+            && id == "job-1"
+            && expected_state == "FAILED"
+            && expected_updated_at == "2026-08-10T00:00:00Z"
+            && reason == "retry"
     ));
 }

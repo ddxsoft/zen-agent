@@ -23,6 +23,7 @@ mod stewardship;
 mod task;
 
 pub use root::{AskArgs, ChatArgs, SessionCommand, TaskArgs, TaskCommand};
+pub use skills::SkillCommand;
 
 #[derive(Debug, Parser)]
 pub struct Cli {
@@ -167,6 +168,11 @@ pub enum Command {
     Skills {
         #[command(subcommand)]
         command: SkillsCommand,
+    },
+    #[command(hide = true)]
+    Skill {
+        #[command(subcommand)]
+        command: SkillCommand,
     },
     SessionSkills {
         #[command(subcommand)]
@@ -391,6 +397,14 @@ pub enum McpCommand {
         draft_digest: String,
         #[arg(long)]
         expected_config_revision: Option<String>,
+    },
+    Registry {
+        #[command(subcommand)]
+        command: RegistryCommand,
+    },
+    ExecutableSource {
+        #[command(subcommand)]
+        command: ExecutableSourceCommand,
     },
 }
 
@@ -942,6 +956,13 @@ pub enum ChannelCommand {
     TraceList {
         #[arg(default_value_t = 20)]
         limit: usize,
+    },
+    GatewaySend {
+        gateway_name: String,
+        external_thread_id: String,
+        prompt_text: String,
+        #[arg(long = "skill")]
+        skill_names: Vec<String>,
     },
 }
 

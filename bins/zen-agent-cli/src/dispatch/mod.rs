@@ -336,6 +336,16 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                     .await?
                 );
             }
+            McpCommand::Registry { command } => {
+                Box::pin(run_cli_command(endpoint, Command::Registry { command })).await?;
+            }
+            McpCommand::ExecutableSource { command } => {
+                Box::pin(run_cli_command(
+                    endpoint,
+                    Command::ExecutableSource { command },
+                ))
+                .await?;
+            }
         },
         Command::Registry { command } => match command {
             RegistryCommand::List => {
@@ -712,6 +722,17 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 }
             }
         },
+        Command::Skill { command } => {
+            let legacy = match command {
+                SkillCommand::Catalog { command } => Command::Skills { command },
+                SkillCommand::Packages { command } => Command::SkillPackages { command },
+                SkillCommand::Candidates { command } => Command::SkillCandidates { command },
+                SkillCommand::LearningIntents { command } => Command::LearningIntents { command },
+                SkillCommand::Lifecycle { command } => Command::SkillLifecycle { command },
+                SkillCommand::Extensions => Command::Extensions,
+            };
+            Box::pin(run_cli_command(endpoint, legacy)).await?;
+        }
         Command::SkillPackages { command } => match command {
             SkillPackageCommand::List => {
                 print!(
@@ -1265,6 +1286,23 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                     )
                     .await?
                 );
+            }
+            ChannelCommand::GatewaySend {
+                gateway_name,
+                external_thread_id,
+                prompt_text,
+                skill_names,
+            } => {
+                Box::pin(run_cli_command(
+                    endpoint,
+                    Command::GatewaySend {
+                        gateway_name,
+                        external_thread_id,
+                        prompt_text,
+                        skill_names,
+                    },
+                ))
+                .await?;
             }
         },
         Command::Scheduler { command } => match command {
