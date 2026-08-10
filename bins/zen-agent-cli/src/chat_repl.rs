@@ -365,6 +365,12 @@ pub async fn run_chat_command(endpoint: String, args: ChatCommandArgs) -> Result
     }
 }
 
+pub async fn run_plain_repl(endpoint: String, args: ChatCommandArgs) -> Result<()> {
+    let mut stdout = tokio::io::stdout();
+    let mut stderr = tokio::io::stderr();
+    run_repl_chat(endpoint, args, &mut stdout, &mut stderr).await
+}
+
 pub async fn run_chat_command_captured(
     endpoint: String,
     args: ChatCommandArgs,

@@ -44,6 +44,25 @@ pub(crate) async fn dispatch_chat_typed(context: &CommandContext, args: ChatArgs
     .await
 }
 
+pub(crate) async fn run_plain_repl(endpoint: String, args: ChatArgs) -> CommandResult {
+    crate::chat_repl::run_plain_repl(
+        endpoint,
+        crate::chat_repl::ChatCommandArgs {
+            session_id: args.session_id,
+            skill_names: args.skill_names,
+            event_mode: args.event_mode,
+            message: None,
+            positional_message: None,
+        },
+    )
+    .await
+    .map_err(super::map_anyhow_error)?;
+    Ok(CommandOutcome::success(CommandPayload::text(
+        serde_json::json!({"mode": "plain_repl"}),
+        String::new(),
+    )))
+}
+
 pub(crate) async fn dispatch_ask(context: &CommandContext, args: AskArgs) -> Result<()> {
     dispatch_ask_typed(context, args)
         .await

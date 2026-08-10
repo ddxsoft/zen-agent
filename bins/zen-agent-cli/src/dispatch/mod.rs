@@ -363,6 +363,17 @@ pub async fn run_cli_typed_with_policy(
             );
         }
     };
+    if target == crate::launch::LaunchTarget::PlainRepl {
+        let CanonicalCommand::Chat(args) = canonical else {
+            unreachable!("plain REPL launch target is only valid for chat --plain")
+        };
+        return RootExecution::command(
+            chat::run_plain_repl(context.client.endpoint().to_owned(), args).await,
+            output,
+            color,
+            notice,
+        );
+    }
     if target == crate::launch::LaunchTarget::Batch {
         let CanonicalCommand::Ask(args) = canonical else {
             unreachable!("batch launch target is only valid for ask --each-line")
