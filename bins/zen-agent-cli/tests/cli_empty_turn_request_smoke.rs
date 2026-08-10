@@ -2,7 +2,10 @@ mod support;
 
 use clap::Parser;
 use zen_agent_cli::{
-    args::Cli, dispatch::run_cli_typed, input::InvocationInput, launch::TerminalFacts,
+    args::Cli,
+    dispatch::{run_cli_typed, RootOutcome},
+    input::InvocationInput,
+    launch::TerminalFacts,
 };
 
 #[tokio::test]
@@ -21,7 +24,10 @@ async fn ask_request_uses_empty_turn_and_service_owns_generated_turn() -> anyhow
         InvocationInput::for_test(TerminalFacts::non_terminal(), None),
     )
     .await;
-    let outcome = execution.result.expect("ask should succeed");
+    let RootOutcome::Command(result) = execution.outcome else {
+        panic!("one-shot ask returned a batch")
+    };
+    let outcome = result.expect("ask should succeed");
     assert!(
         outcome.payload.data["turn_id"]
             .as_str()

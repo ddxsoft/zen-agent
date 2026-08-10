@@ -95,11 +95,47 @@ pub async fn dispatch_typed(
 }
 
 #[derive(Debug)]
+pub enum RootOutcome {
+    Command(CommandResult),
+    Batch(BatchOutcome),
+}
+
+#[derive(Debug)]
 pub struct RootExecution {
-    pub result: CommandResult,
+    pub outcome: RootOutcome,
     pub output: OutputMode,
     pub color: ColorMode,
     pub notice: Option<crate::compatibility::DeprecationNotice>,
+}
+
+impl RootExecution {
+    pub fn command(
+        result: CommandResult,
+        output: OutputMode,
+        color: ColorMode,
+        notice: Option<crate::compatibility::DeprecationNotice>,
+    ) -> Self {
+        Self {
+            outcome: RootOutcome::Command(result),
+            output,
+            color,
+            notice,
+        }
+    }
+
+    pub fn batch(
+        batch: BatchOutcome,
+        output: OutputMode,
+        color: ColorMode,
+        notice: Option<crate::compatibility::DeprecationNotice>,
+    ) -> Self {
+        Self {
+            outcome: RootOutcome::Batch(batch),
+            output,
+            color,
+            notice,
+        }
+    }
 }
 
 fn launch_facts(
@@ -160,7 +196,7 @@ pub async fn run_cli_typed_with_policy(
     policy: DefaultUiPolicy,
 ) -> RootExecution {
     let launch_facts = launch_facts(&cli, &input);
-    let piped_stdin = input.piped_stdin;
+    let mut piped_stdin = input.piped_stdin;
     let Cli {
         endpoint,
         profile_dir,
@@ -178,35 +214,20 @@ pub async fn run_cli_typed_with_policy(
     let mut output = match crate::output::resolve_output_mode(explicit_output, json) {
         Ok(output) => output,
         Err(error) => {
-            return RootExecution {
-                result: Err(error),
-                output: fallback_output,
-                color,
-                notice: None,
-            };
+            return RootExecution::command(Err(error), fallback_output, color, None);
         }
     };
 
     let launch_facts = match launch_facts {
         Ok(facts) => facts,
         Err(error) => {
-            return RootExecution {
-                result: Err(error.into_cli_error()),
-                output,
-                color,
-                notice: None,
-            };
+            return RootExecution::command(Err(error.into_cli_error()), output, color, None);
         }
     };
     let target = match crate::launch::resolve_launch(launch_facts, policy) {
         Ok(target) => target,
         Err(error) => {
-            return RootExecution {
-                result: Err(error.into_cli_error()),
-                output,
-                color,
-                notice: None,
-            };
+            return RootExecution::command(Err(error.into_cli_error()), output, color, None);
         }
     };
     if matches!(
@@ -235,41 +256,36 @@ pub async fn run_cli_typed_with_policy(
             },
             Some(_) => unreachable!("resolver only selects a TUI for root or interactive chat"),
         };
-        return RootExecution {
-            result: crate::launch::launch_tui(target, request).await,
+        return RootExecution::command(
+            crate::launch::launch_tui(target, request).await,
             output,
             color,
-            notice: None,
-        };
+            None,
+        );
     }
     let command = command.expect("non-TUI launch always has a command");
     let normalized = match crate::compatibility::normalize(command) {
         Ok(normalized) => normalized,
         Err(error) => {
-            return RootExecution {
-                result: Err(map_anyhow_error(error.into())),
-                output,
-                color,
-                notice: None,
-            };
+            return RootExecution::command(Err(map_anyhow_error(error.into())), output, color, None);
         }
     };
     let notice = normalized.notice;
     let canonical = match (target, normalized.command) {
         (crate::launch::LaunchTarget::OneShot, CanonicalCommand::Ask(mut args)) => {
             if args.explicit_message().is_none() {
-                args.message = piped_stdin;
+                args.message = piped_stdin.take();
             }
             if args
                 .explicit_message()
                 .map_or(true, |message| message.trim().is_empty())
             {
-                return RootExecution {
-                    result: Err(crate::launch::UsageError::input_required().into_cli_error()),
+                return RootExecution::command(
+                    Err(crate::launch::UsageError::input_required().into_cli_error()),
                     output,
                     color,
                     notice,
-                };
+                );
             }
             CanonicalCommand::Ask(args)
         }
@@ -295,12 +311,12 @@ pub async fn run_cli_typed_with_policy(
         let data = match serde_json::to_value(&report) {
             Ok(data) => data,
             Err(_) => {
-                return RootExecution {
-                    result: Err(crate::output::CliError::output_write_failed()),
+                return RootExecution::command(
+                    Err(crate::output::CliError::output_write_failed()),
                     output,
                     color,
                     notice,
-                };
+                );
             }
         };
         let result = if report.ok {
@@ -320,44 +336,44 @@ pub async fn run_cli_typed_with_policy(
                 "one or more local doctor checks failed",
             ))
         };
-        return RootExecution {
-            result,
-            output,
-            color,
-            notice,
-        };
+        return RootExecution::command(result, output, color, notice);
     }
     let endpoint = match crate::config::service_endpoint_with_profile(endpoint, profile_dir) {
         Ok(endpoint) => endpoint,
         Err(error) => {
-            return RootExecution {
-                result: Err(crate::output::CliError::config(
+            return RootExecution::command(
+                Err(crate::output::CliError::config(
                     "INVALID_ENDPOINT",
                     zen_agent_client::redact_sensitive(&error.to_string()),
                 )),
                 output,
                 color,
                 notice,
-            };
+            );
         }
     };
     let context = match CommandContext::from_endpoint_with_modes(endpoint, output, color) {
         Ok(context) => context,
         Err(error) => {
-            return RootExecution {
-                result: Err(crate::output::CliError::from_client(&error)),
+            return RootExecution::command(
+                Err(crate::output::CliError::from_client(&error)),
                 output,
                 color,
                 notice,
-            };
+            );
         }
     };
-    RootExecution {
-        result: dispatch_typed(&context, canonical).await,
-        output,
-        color,
-        notice,
+    if target == crate::launch::LaunchTarget::Batch {
+        let CanonicalCommand::Ask(args) = canonical else {
+            unreachable!("batch launch target is only valid for ask --each-line")
+        };
+        return match chat::dispatch_ask_batch(&context, args, piped_stdin.unwrap_or_default()).await
+        {
+            Ok(batch) => RootExecution::batch(batch, output, color, notice),
+            Err(error) => RootExecution::command(Err(error), output, color, notice),
+        };
     }
+    RootExecution::command(dispatch_typed(&context, canonical).await, output, color, notice)
 }
 
 pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {

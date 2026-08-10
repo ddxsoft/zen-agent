@@ -1,6 +1,9 @@
 use clap::Parser;
 use zen_agent_cli::{
-    args::Cli, dispatch::run_cli_typed, input::InvocationInput, launch::TerminalFacts,
+    args::Cli,
+    dispatch::{run_cli_typed, RootOutcome},
+    input::InvocationInput,
+    launch::TerminalFacts,
 };
 
 fn parsed_debug(argv: &[&str]) -> String {
@@ -102,7 +105,10 @@ async fn root_legacy_ui_with_ask_is_rejected_before_client_dispatch() {
         InvocationInput::for_test(TerminalFacts::non_terminal(), None),
     )
     .await;
-    let error = execution.result.expect_err("invalid UI must fail");
+    let RootOutcome::Command(result) = execution.outcome else {
+        panic!("invalid one-shot UI returned a batch")
+    };
+    let error = result.expect_err("invalid UI must fail");
     assert_eq!(error.code, "INVALID_UI_COMBINATION");
     assert_eq!(error.exit_code(), 2);
 }

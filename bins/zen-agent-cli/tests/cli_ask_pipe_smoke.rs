@@ -2,7 +2,10 @@ mod support;
 
 use clap::Parser;
 use zen_agent_cli::{
-    args::Cli, dispatch::run_cli_typed, input::InvocationInput, launch::TerminalFacts,
+    args::Cli,
+    dispatch::{run_cli_typed, CommandResult, RootOutcome},
+    input::InvocationInput,
+    launch::TerminalFacts,
 };
 
 async fn run(argv: &[&str], piped: Option<&str>) -> zen_agent_cli::dispatch::RootExecution {
@@ -14,12 +17,19 @@ async fn run(argv: &[&str], piped: Option<&str>) -> zen_agent_cli::dispatch::Roo
     .await
 }
 
+fn command_result(execution: zen_agent_cli::dispatch::RootExecution) -> CommandResult {
+    match execution.outcome {
+        RootOutcome::Command(result) => result,
+        RootOutcome::Batch(_) => panic!("one-shot ask returned a batch"),
+    }
+}
+
 #[tokio::test]
 async fn piped_multiline_ask_is_one_prompt_and_auto_creates_session() -> anyhow::Result<()> {
     let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
     let piped = "first line\nsecond line\nthird line\n";
     let execution = run(&["zen", "--endpoint", &endpoint, "ask"], Some(piped)).await;
-    let outcome = execution.result.expect("piped ask should succeed");
+    let outcome = command_result(execution).expect("piped ask should succeed");
     let session_id = outcome.payload.data["session_id"]
         .as_str()
         .expect("typed session id");
@@ -45,7 +55,7 @@ async fn explicit_positional_and_legacy_prompt_share_typed_ask_path() -> anyhow:
         vec!["zen", "--endpoint", &endpoint, "ask", "positional"],
     ] {
         let execution = run(&argv, None).await;
-        assert!(execution.result.is_ok(), "{argv:?} must succeed");
+        assert!(command_result(execution).is_ok(), "{argv:?} must succeed");
     }
 
     let session_id = support::start_session(endpoint.clone()).await?;
@@ -61,7 +71,7 @@ async fn explicit_positional_and_legacy_prompt_share_typed_ask_path() -> anyhow:
         &session_id,
         "legacy prompt",
     ];
-    assert!(run(&legacy, None).await.result.is_ok());
+    assert!(command_result(run(&legacy, None).await).is_ok());
     let session_count_after = zen_agent_client::list_sessions(endpoint.clone(), 100, None)
         .await?
         .items
@@ -98,9 +108,7 @@ async fn whitespace_only_ask_fails_before_endpoint_connection() {
             Some(" \n\t\n"),
         ),
     ] {
-        let error = run(&argv, piped)
-            .await
-            .result
+        let error = command_result(run(&argv, piped).await)
             .expect_err("blank ask input must fail");
         assert_eq!(error.code, "INPUT_REQUIRED");
         assert_eq!(error.exit_code(), 2);

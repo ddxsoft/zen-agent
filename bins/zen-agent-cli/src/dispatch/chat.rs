@@ -51,7 +51,7 @@ pub(crate) async fn dispatch_ask(context: &CommandContext, args: AskArgs) -> Res
         .map_err(anyhow::Error::new)
 }
 
-async fn ensure_session_id(
+pub(super) async fn ensure_session_id(
     context: &CommandContext,
     requested: Option<String>,
 ) -> Result<String, crate::output::CliError> {
@@ -64,7 +64,7 @@ async fn ensure_session_id(
         .map_err(|error| crate::output::CliError::from_client(&error))
 }
 
-async fn submit_ask_once(
+pub(super) async fn submit_ask_once(
     context: &CommandContext,
     session_id: String,
     prompt_text: String,
@@ -151,4 +151,35 @@ pub(crate) async fn dispatch_ask_typed(context: &CommandContext, args: AskArgs) 
         args.stream_limit,
     )
     .await
+}
+
+pub(crate) async fn dispatch_ask_batch(
+    context: &CommandContext,
+    args: AskArgs,
+    piped_stdin: String,
+) -> Result<super::BatchOutcome, crate::output::CliError> {
+    let session_id = ensure_session_id(context, args.session_id).await?;
+    let skill_names = args.skill_names;
+    let stream = args.stream;
+    let stream_limit = args.stream_limit;
+    Ok(super::run_ordered_batch(
+        piped_stdin.lines().map(str::to_owned),
+        &context.cancellation,
+        move |_, prompt_text| {
+            let session_id = session_id.clone();
+            let skill_names = skill_names.clone();
+            async move {
+                submit_ask_once(
+                    context,
+                    session_id,
+                    prompt_text,
+                    skill_names,
+                    stream,
+                    stream_limit,
+                )
+                .await
+            }
+        },
+    )
+    .await)
 }

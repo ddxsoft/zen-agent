@@ -1,5 +1,5 @@
 use crate::args::{Cli, Command, CompletionShell};
-use crate::dispatch::RootExecution;
+use crate::dispatch::{RootExecution, RootOutcome};
 use crate::input::InvocationInput;
 use crate::launch::DefaultUiPolicy;
 use clap::Parser;
@@ -92,8 +92,11 @@ fn write_execution(execution: RootExecution) -> u8 {
             return error.exit_code();
         }
     }
-    sink.write_result(&execution.result)
-        .unwrap_or_else(|error| error.exit_code())
+    match &execution.outcome {
+        RootOutcome::Command(result) => sink.write_result(result),
+        RootOutcome::Batch(batch) => sink.write_batch(batch),
+    }
+    .unwrap_or_else(|error| error.exit_code())
 }
 
 fn write_startup_error(error: anyhow::Error) -> u8 {
@@ -106,28 +109,28 @@ fn write_startup_error(error: anyhow::Error) -> u8 {
                 zen_agent_client::redact_sensitive(&error.to_string()),
             )
         });
-    write_execution(RootExecution {
-        result: Err(mapped),
-        output: crate::output::OutputMode::Human,
-        color: crate::output::ColorMode::Never,
-        notice: None,
-    })
+    write_execution(RootExecution::command(
+        Err(mapped),
+        crate::output::OutputMode::Human,
+        crate::output::ColorMode::Never,
+        None,
+    ))
 }
 
 fn write_cli_error(error: crate::output::CliError) -> u8 {
-    write_execution(RootExecution {
-        result: Err(error),
-        output: crate::output::OutputMode::Human,
-        color: crate::output::ColorMode::Never,
-        notice: None,
-    })
+    write_execution(RootExecution::command(
+        Err(error),
+        crate::output::OutputMode::Human,
+        crate::output::ColorMode::Never,
+        None,
+    ))
 }
 
 fn write_protocol_error(code: &str, message: &str) -> u8 {
-    write_execution(RootExecution {
-        result: Err(crate::output::CliError::protocol(code, message)),
-        output: crate::output::OutputMode::Human,
-        color: crate::output::ColorMode::Never,
-        notice: None,
-    })
+    write_execution(RootExecution::command(
+        Err(crate::output::CliError::protocol(code, message)),
+        crate::output::OutputMode::Human,
+        crate::output::ColorMode::Never,
+        None,
+    ))
 }
