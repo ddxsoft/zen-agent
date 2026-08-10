@@ -97,3 +97,4 @@ $resultPath = Join-Path $evidence 'negative-validation-results.json'
     ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $resultPath -Encoding utf8
 if ($results.Count -ne 9) { throw "expected 9 negative cases, observed $($results.Count)" }
 Write-Output "M4 negative validation PASS: $resultPath"
+exit 0
