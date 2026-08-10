@@ -142,11 +142,50 @@ function Invoke-CliStatus([string]$setPath, [string]$endpoint) {
 function Invoke-AcpInitialize([string]$setPath, [string]$endpoint) {
     $setName = Split-Path $setPath -Leaf
     $request = '{"jsonrpc":"2.0","id":"m3-version","method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'
-    $result = Invoke-BoundedProcess (Join-Path $setPath 'zen-agent-acp.exe') @('--endpoint', $endpoint) $request 5000
-    if ($result.exit_code -ne 0) {
-        throw "ACP initialize failed: $($result.stderr)"
+    $program = Join-Path $setPath 'zen-agent-acp.exe'
+    $info = [System.Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $program
+    $info.ArgumentList.Add('--endpoint')
+    $info.ArgumentList.Add($endpoint)
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.UseShellExecute = $false
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $info
+    if (-not $process.Start()) {
+        throw "process did not start: $program"
     }
-    $value = $result.stdout | ConvertFrom-Json
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    try {
+        $process.StandardInput.WriteLine($request)
+        $process.StandardInput.Flush()
+        $responseLine = $process.StandardOutput.ReadLineAsync().WaitAsync([TimeSpan]::FromSeconds(5)).GetAwaiter().GetResult()
+        if ([string]::IsNullOrWhiteSpace($responseLine)) {
+            throw 'ACP initialize returned no response line'
+        }
+        $process.StandardInput.Close()
+        if (-not $process.WaitForExit(5000)) {
+            $process.Kill($true)
+            $process.WaitForExit()
+            throw "ACP process timed out after response: $program"
+        }
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+        if ($process.ExitCode -ne 0) {
+            throw "ACP initialize failed: $stderr"
+        }
+    }
+    catch {
+        if (-not $process.HasExited) {
+            $process.Kill($true)
+            $process.WaitForExit()
+        }
+        throw
+    }
+    finally {
+        $process.StandardInput.Close()
+    }
+    $value = $responseLine | ConvertFrom-Json
     if ($value.result.protocolVersion -ne 1 -or $value.result.agentInfo.name -ne 'zen-agent-acp') {
         throw 'ACP initialize version surface invalid'
     }
@@ -154,7 +193,7 @@ function Invoke-AcpInitialize([string]$setPath, [string]$endpoint) {
         set = $setName
         kind = 'acp_initialize'
         command = "zen-agent-acp --endpoint $endpoint"
-        exit_code = $result.exit_code
+        exit_code = $process.ExitCode
         response = $value
     }
 }
