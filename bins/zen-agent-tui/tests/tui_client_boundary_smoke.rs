@@ -165,17 +165,18 @@ fn dashboard_source_has_no_direct_grpc_mapping_or_legacy_chat_loop_call() {
 
 #[test]
 fn legacy_product_routes_do_not_call_test_helpers() {
-    let main_rs = read("src/main.rs");
+    let launch_rs = read("src/launch.rs");
 
-    assert!(!main_rs.contains("run_channel_review_once_for_test(endpoint"));
-    assert!(!main_rs.contains("run_mcp_authorization_once_for_test(endpoint"));
-    assert!(main_rs.contains("run_channel_review_once(endpoint"));
-    assert!(main_rs.contains("run_mcp_authorization_once(endpoint"));
+    assert!(!launch_rs.contains("run_channel_review_once_for_test(endpoint"));
+    assert!(!launch_rs.contains("run_mcp_authorization_once_for_test(endpoint"));
+    assert!(launch_rs.contains("run_channel_review_once(endpoint"));
+    assert!(launch_rs.contains("run_mcp_authorization_once(endpoint"));
 }
 
 #[test]
 fn legacy_view_routes_remain_available_after_dashboard_m5() {
     let main = read("src/main.rs");
+    let launch = read("src/launch.rs");
     for view in [
         "Status",
         "Tasks",
@@ -192,11 +193,11 @@ fn legacy_view_routes_remain_available_after_dashboard_m5() {
             "missing View::{view}"
         );
     }
-    assert!(main.contains("DashboardView::AggregatedDiagnostics"));
-    assert!(main.contains("DashboardView::MemoryEvidence"));
-    assert!(main.contains("run_memory_evidence_once_for_test"));
-    assert!(!main.contains("run_channel_review_once_for_test(endpoint"));
-    assert!(!main.contains("run_mcp_authorization_once_for_test(endpoint"));
+    assert!(launch.contains("DashboardView::AggregatedDiagnostics"));
+    assert!(launch.contains("DashboardView::MemoryEvidence"));
+    assert!(launch.contains("run_memory_evidence_once_for_test"));
+    assert!(!launch.contains("run_channel_review_once_for_test(endpoint"));
+    assert!(!launch.contains("run_mcp_authorization_once_for_test(endpoint"));
 }
 
 #[test]

@@ -32,9 +32,8 @@ fn direct_output_violations(path: &Path, text: &str) -> Vec<String> {
         .enumerate()
         .flat_map(|(index, line)| {
             FORBIDDEN.into_iter().filter_map(move |needle| {
-                line.contains(needle).then(|| {
-                    format!("{}:{}:{needle}", path.display(), index.saturating_add(1))
-                })
+                line.contains(needle)
+                    .then(|| format!("{}:{}:{needle}", path.display(), index.saturating_add(1)))
             })
         })
         .collect()
@@ -51,7 +50,10 @@ fn handlers_do_not_own_stdout_stderr_or_process_exit() {
             direct_output_violations(&path, &text)
         })
         .collect::<Vec<_>>();
-    assert!(violations.is_empty(), "direct output owners: {violations:#?}");
+    assert!(
+        violations.is_empty(),
+        "direct output owners: {violations:#?}"
+    );
 }
 
 #[test]
@@ -65,9 +67,27 @@ fn root_exposes_global_output_and_color_modes() {
 }
 
 #[test]
-fn root_has_one_final_exit_conversion() {
+fn entry_has_one_final_exit_conversion_and_root_stays_a_facade() {
     let main = source("src/main.rs");
-    assert_eq!(main.matches("ExitCode::from(").count(), 1, "main.rs:\n{main}");
-    assert_eq!(main.matches("std::process::exit(").count(), 0, "main.rs:\n{main}");
+    let entry = source("src/entry.rs");
+    assert_eq!(
+        entry.matches("ExitCode::from(").count(),
+        1,
+        "entry.rs:\n{entry}"
+    );
+    assert_eq!(
+        main.matches("ExitCode::from(").count(),
+        0,
+        "main.rs:\n{main}"
+    );
+    assert_eq!(
+        main.matches("std::process::exit(").count(),
+        0,
+        "main.rs:\n{main}"
+    );
+    assert_eq!(
+        entry.matches("std::process::exit(").count(),
+        0,
+        "entry.rs:\n{entry}"
+    );
 }
-

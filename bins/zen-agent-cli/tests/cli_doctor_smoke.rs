@@ -547,7 +547,10 @@ fn doctor_binary_returns_stable_unreachable_exit() -> anyhow::Result<()> {
         "--json",
     ]);
     assert_eq!(output.status.code(), Some(4));
-    assert!(output.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr)?,
+        "warning[ZEN0183_DEPRECATED_COMMAND]: `zen doctor` is deprecated; use `zen ops doctor`; removal: v0.18.4\n"
+    );
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["schema_version"], 1);
     assert_eq!(value["ok"], false);
@@ -597,7 +600,10 @@ async fn doctor_binary_passes_with_embedded_service() -> anyhow::Result<()> {
     })
     .await?;
     assert_eq!(output.status.code(), Some(0));
-    assert!(output.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr)?,
+        "warning[ZEN0183_DEPRECATED_COMMAND]: `zen doctor` is deprecated; use `zen ops doctor`; removal: v0.18.4\n"
+    );
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["ok"], true);
     assert_eq!(value["data"]["checks"].as_array().map(Vec::len), Some(7));

@@ -108,10 +108,9 @@ async fn status_binary_json_goes_to_stdout() -> Result<()> {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        output.stderr.is_empty(),
-        "json mode should not emit human text to stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
+    assert_eq!(
+        String::from_utf8(output.stderr)?,
+        "warning[ZEN0183_DEPRECATED_COMMAND]: `zen status` is deprecated; use `zen ops status`; removal: v0.18.4\n"
     );
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["ok"], true);
@@ -141,10 +140,9 @@ async fn status_binary_json_failure_goes_to_stdout_error_envelope() -> Result<()
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        output.stderr.is_empty(),
-        "json mode should not emit human text to stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
+    assert_eq!(
+        String::from_utf8(output.stderr)?,
+        "warning[ZEN0183_DEPRECATED_COMMAND]: `zen status` is deprecated; use `zen ops status`; removal: v0.18.4\n"
     );
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["ok"], false);

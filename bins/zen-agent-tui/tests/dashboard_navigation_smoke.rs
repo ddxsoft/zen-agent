@@ -346,10 +346,12 @@ fn legacy_view_flag_still_works() {
 }
 
 #[test]
-fn main_routes_omitted_view_to_dashboard() {
+fn launch_facade_routes_omitted_view_to_dashboard() {
     let main = read("src/main.rs");
+    let launch = read("src/launch.rs");
     assert!(main.contains("view: Option<View>"));
     assert!(main.contains("tab: Option<zen_agent_tui::dashboard::DashboardTabArg>"));
-    assert!(main.contains("LaunchMode::Dashboard(initial_tab)"));
-    assert!(main.contains("zen_agent_tui::dashboard::run_dashboard"));
+    assert!(main.contains("zen_agent_tui::launch(cli.into_launch_request()).await"));
+    assert!(launch.contains("LaunchMode::Dashboard(initial_tab)"));
+    assert!(launch.contains("crate::dashboard::run_dashboard"));
 }

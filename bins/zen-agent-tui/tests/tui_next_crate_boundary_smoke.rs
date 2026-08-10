@@ -53,10 +53,12 @@ fn workspace_contains_one_way_tui_app_crate_dependency() {
 fn binary_dispatches_next_preview_without_embedding_app_internals() {
     let root = workspace_root();
     let main = read(root.join("bins/zen-agent-tui/src/main.rs"));
+    let launch = read(root.join("bins/zen-agent-tui/src/launch.rs"));
     assert!(main.contains("UiModeArg::Next"));
-    assert!(main.contains("zen_agent_tui_app::run_preview"));
-    assert!(main.contains("zen_agent_tui_app::PreviewConfig"));
-    assert!(main.contains("resolve_launch_mode"));
+    assert!(main.contains("zen_agent_tui::launch(cli.into_launch_request()).await"));
+    assert!(launch.contains("zen_agent_tui_app::run_preview"));
+    assert!(launch.contains("zen_agent_tui_app::PreviewConfig"));
+    assert!(launch.contains("resolve_launch_mode"));
 
     for forbidden in [
         "TerminalGuard",

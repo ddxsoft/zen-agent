@@ -8,7 +8,7 @@ fn read(path: &str) -> String {
 }
 
 #[test]
-fn dispatch_module_exists_and_main_has_no_full_command_match() {
+fn dispatch_module_exists_and_main_is_the_legacy_policy_facade() {
     let main = read("src/main.rs");
     assert!(
         !main.contains("async fn run_cli_command"),
@@ -19,7 +19,14 @@ fn dispatch_module_exists_and_main_has_no_full_command_match() {
         "run_cli must leave main.rs"
     );
     assert!(main.contains("fn main()"));
-    assert!(main.contains("Command::Completions"));
+    assert!(main.contains("run_with_policy"));
+    assert!(main.contains("DefaultUiPolicy::Legacy"));
+    assert!(
+        !main.contains("Command::Completions"),
+        "completion handling must live in entry.rs"
+    );
+    let entry = read("src/entry.rs");
+    assert!(entry.contains("Command::Completions"));
 }
 
 #[test]
