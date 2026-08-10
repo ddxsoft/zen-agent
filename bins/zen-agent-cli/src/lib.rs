@@ -8,9 +8,12 @@ pub mod chat_repl;
 pub mod client;
 pub mod config;
 pub mod doctor;
+pub mod entry;
 pub mod json_output;
 pub mod launch;
 pub mod skill_feedback;
+
+pub(crate) use args::{Cli, CompletionShell};
 
 pub use call::run_call_command;
 pub use skill_feedback::*;

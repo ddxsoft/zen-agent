@@ -23,3 +23,14 @@ fn production_wrapper_is_hard_wired_to_legacy() {
         assert!(!source.contains(forbidden));
     }
 }
+
+#[test]
+fn next_policy_is_reachable_only_from_the_rehearsal_binary() {
+    let production = include_str!("../src/main.rs");
+    let rehearsal = include_str!("../src/bin/zen_m3_next_rehearsal.rs");
+    assert!(!production.contains("DefaultUiPolicy::Next"));
+    assert_eq!(rehearsal.matches("DefaultUiPolicy::Next").count(), 1);
+    for forbidden in ["std::env::var", "--ui-next", "profile_dir.join"] {
+        assert!(!rehearsal.contains(forbidden));
+    }
+}

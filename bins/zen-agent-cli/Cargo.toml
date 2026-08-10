@@ -8,6 +8,11 @@ license.workspace = true
 name = "zen"
 path = "src/bin/zen.rs"
 
+[[bin]]
+name = "zen-m3-next-rehearsal"
+path = "src/bin/zen_m3_next_rehearsal.rs"
+required-features = ["test-helpers"]
+
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
@@ -32,6 +37,9 @@ syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 zen-agent-service = { path = "../zen-agent-service" }
+
+[features]
+test-helpers = []
 
 [[bench]]
 name = "output_baseline"
