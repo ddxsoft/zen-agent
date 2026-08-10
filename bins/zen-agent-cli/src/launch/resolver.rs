@@ -59,6 +59,7 @@ impl TerminalFacts {
 pub struct LaunchFacts {
     pub intent: LaunchIntent,
     pub explicit_ui: Option<ExplicitUi>,
+    pub message_is_explicit: bool,
     pub stdin_is_terminal: bool,
     pub stdout_is_terminal: bool,
     pub stdin_has_consumable_input: bool,
@@ -86,9 +87,19 @@ impl LaunchFacts {
         explicit_ui: Option<ExplicitUi>,
         terminal: TerminalFacts,
     ) -> Self {
+        Self::from_terminal_with_message(intent, explicit_ui, terminal, false)
+    }
+
+    pub const fn from_terminal_with_message(
+        intent: LaunchIntent,
+        explicit_ui: Option<ExplicitUi>,
+        terminal: TerminalFacts,
+        message_is_explicit: bool,
+    ) -> Self {
         Self {
             intent,
             explicit_ui,
+            message_is_explicit,
             stdin_is_terminal: terminal.stdin_is_terminal,
             stdout_is_terminal: terminal.stdout_is_terminal,
             stdin_has_consumable_input: terminal.stdin_has_consumable_input,
@@ -114,6 +125,20 @@ impl UsageError {
         Self {
             code: "INVALID_UI_COMBINATION",
             message: "--ui legacy is not valid for this command mode",
+        }
+    }
+
+    pub const fn input_required() -> Self {
+        Self {
+            code: "INPUT_REQUIRED",
+            message: "ask requires --message or non-empty piped stdin",
+        }
+    }
+
+    pub const fn each_line_requires_pipe() -> Self {
+        Self {
+            code: "EACH_LINE_REQUIRES_PIPE",
+            message: "--each-line requires piped stdin",
         }
     }
 
@@ -152,9 +177,15 @@ pub fn resolve_launch(
                 DefaultUiPolicy::Next => LaunchTarget::NextTui,
             })
         }
-        LaunchIntent::ChatMessage | LaunchIntent::Ask => Ok(LaunchTarget::OneShot),
-        LaunchIntent::ChatPlain => Ok(LaunchTarget::PlainRepl),
-        LaunchIntent::EachLine => Ok(LaunchTarget::Batch),
+        LaunchIntent::ChatMessage => Ok(LaunchTarget::OneShot),
+        LaunchIntent::Ask if facts.message_is_explicit || facts.stdin_has_consumable_input => {
+            Ok(LaunchTarget::OneShot)
+        }
+        LaunchIntent::Ask => Err(UsageError::input_required()),
+        LaunchIntent::EachLine if facts.stdin_has_consumable_input => Ok(LaunchTarget::Batch),
+        LaunchIntent::EachLine => Err(UsageError::each_line_requires_pipe()),
+        LaunchIntent::ChatPlain if facts.stdin_is_terminal => Ok(LaunchTarget::PlainRepl),
+        LaunchIntent::ChatPlain => Err(UsageError::terminal_required()),
         LaunchIntent::Other => Ok(LaunchTarget::Dispatch),
         LaunchIntent::Root | LaunchIntent::ChatInteractive => Err(UsageError::terminal_required()),
     }

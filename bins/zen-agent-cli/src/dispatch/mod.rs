@@ -102,6 +102,54 @@ pub struct RootExecution {
     pub notice: Option<crate::compatibility::DeprecationNotice>,
 }
 
+fn launch_facts(
+    cli: &Cli,
+    input: &InvocationInput,
+) -> Result<crate::launch::LaunchFacts, crate::launch::UsageError> {
+    let (intent, chat_ui, message_is_explicit) = match cli.command.as_ref() {
+        None => (crate::launch::LaunchIntent::Root, None, false),
+        Some(Command::Chat {
+            message,
+            positional_message,
+            plain,
+            ui,
+            ..
+        }) => (
+            if *plain {
+                crate::launch::LaunchIntent::ChatPlain
+            } else if message.is_some() || positional_message.is_some() {
+                crate::launch::LaunchIntent::ChatMessage
+            } else {
+                crate::launch::LaunchIntent::ChatInteractive
+            },
+            *ui,
+            message.is_some() || positional_message.is_some(),
+        ),
+        Some(Command::Ask(args)) => (
+            if args.each_line {
+                crate::launch::LaunchIntent::EachLine
+            } else {
+                crate::launch::LaunchIntent::Ask
+            },
+            None,
+            args.explicit_message().is_some(),
+        ),
+        Some(_) => (crate::launch::LaunchIntent::Other, None, false),
+    };
+    if cli.ui.is_some() && chat_ui.is_some() {
+        return Err(crate::launch::UsageError::invalid_ui_combination());
+    }
+    let explicit_ui = cli.ui.or(chat_ui).map(|value| match value {
+        ExplicitUiArg::Legacy => crate::launch::ExplicitUi::Legacy,
+    });
+    Ok(crate::launch::LaunchFacts::from_terminal_with_message(
+        intent,
+        explicit_ui,
+        input.terminal,
+        message_is_explicit,
+    ))
+}
+
 pub async fn run_cli_typed(cli: Cli, input: InvocationInput) -> RootExecution {
     run_cli_typed_with_policy(cli, input, DefaultUiPolicy::Legacy).await
 }
@@ -111,14 +159,14 @@ pub async fn run_cli_typed_with_policy(
     input: InvocationInput,
     policy: DefaultUiPolicy,
 ) -> RootExecution {
-    let terminal = input.terminal;
+    let launch_facts = launch_facts(&cli, &input);
     let Cli {
         endpoint,
         profile_dir,
         output: explicit_output,
         color,
         json,
-        ui: root_ui,
+        ui: _,
         command,
     } = cli;
     let fallback_output = explicit_output.unwrap_or(if json {
@@ -138,39 +186,18 @@ pub async fn run_cli_typed_with_policy(
         }
     };
 
-    let (intent, chat_ui) = match command.as_ref() {
-        None => (crate::launch::LaunchIntent::Root, None),
-        Some(Command::Chat {
-            message,
-            positional_message,
-            ui,
-            ..
-        }) => (
-            if message.is_some() || positional_message.is_some() {
-                crate::launch::LaunchIntent::ChatMessage
-            } else {
-                crate::launch::LaunchIntent::ChatInteractive
-            },
-            *ui,
-        ),
-        Some(Command::Ask(_)) => (crate::launch::LaunchIntent::Ask, None),
-        Some(_) => (crate::launch::LaunchIntent::Other, None),
+    let launch_facts = match launch_facts {
+        Ok(facts) => facts,
+        Err(error) => {
+            return RootExecution {
+                result: Err(error.into_cli_error()),
+                output,
+                color,
+                notice: None,
+            };
+        }
     };
-    if root_ui.is_some() && chat_ui.is_some() {
-        return RootExecution {
-            result: Err(crate::launch::UsageError::invalid_ui_combination().into_cli_error()),
-            output,
-            color,
-            notice: None,
-        };
-    }
-    let explicit_ui = root_ui.or(chat_ui).map(|value| match value {
-        ExplicitUiArg::Legacy => crate::launch::ExplicitUi::Legacy,
-    });
-    let target = match crate::launch::resolve_launch(
-        crate::launch::LaunchFacts::from_terminal(intent, explicit_ui, terminal),
-        policy,
-    ) {
+    let target = match crate::launch::resolve_launch(launch_facts, policy) {
         Ok(target) => target,
         Err(error) => {
             return RootExecution {
