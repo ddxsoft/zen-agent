@@ -15,6 +15,7 @@ mod memory;
 mod profile;
 mod provider;
 mod registry;
+mod route;
 mod scheduler;
 mod session;
 mod skills;
@@ -23,9 +24,10 @@ mod stewardship;
 mod task;
 
 pub use context::{ColorMode, CommandContext, OutputMode};
+pub use route::{route_command, DispatchRoute};
 
-use anyhow::Result;
 use crate::args::*;
+use anyhow::Result;
 
 async fn print_json_command_result<F>(future: F) -> Result<()>
 where
@@ -38,10 +40,7 @@ where
         }
         Err(error) => {
             let (code, message) = json_cli_error(&error);
-            print!(
-                "{}",
-                crate::output::error_envelope(&code, &message)?
-            );
+            print!("{}", crate::output::error_envelope(&code, &message)?);
             std::process::exit(1);
         }
     }
@@ -101,21 +100,17 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
             unreachable!("completions are handled synchronously before runtime initialization")
         }
         Command::Call { method, params } => {
-            let endpoint =
-                match crate::config::service_endpoint_with_profile(endpoint, profile_dir) {
-                    Ok(endpoint) => endpoint,
-                    Err(error) => {
-                        let error = anyhow::Error::new(error);
-                        let (code, message) = json_cli_error(&error);
-                        print!(
-                            "{}",
-                            crate::output::error_envelope(&code, &message)?
-                        );
-                        std::process::exit(1);
-                    }
-                };
-            print_json_command_result(crate::run_call_command(endpoint, method, params))
-                .await?;
+            let endpoint = match crate::config::service_endpoint_with_profile(endpoint, profile_dir)
+            {
+                Ok(endpoint) => endpoint,
+                Err(error) => {
+                    let error = anyhow::Error::new(error);
+                    let (code, message) = json_cli_error(&error);
+                    print!("{}", crate::output::error_envelope(&code, &message)?);
+                    std::process::exit(1);
+                }
+            };
+            print_json_command_result(crate::run_call_command(endpoint, method, params)).await?;
             Ok(())
         }
         Command::Doctor {
@@ -130,8 +125,7 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
                 },
         } => run_doctor_root(endpoint, profile_dir, json, continue_on_failure).await,
         command => {
-            let endpoint =
-                crate::config::service_endpoint_with_profile(endpoint, profile_dir)?;
+            let endpoint = crate::config::service_endpoint_with_profile(endpoint, profile_dir)?;
             run_cli_command(endpoint, command).await
         }
     }
@@ -245,10 +239,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             unreachable!("doctor is handled before endpoint resolution")
         }
         Command::StartSession => {
-            print!(
-                "{}",
-                crate::run_start_session_command(endpoint).await?
-            );
+            print!("{}", crate::run_start_session_command(endpoint).await?);
         }
         Command::Prompt {
             session_id,
@@ -395,8 +386,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             McpCommand::Disable { server_id, reason } => {
                 print!(
                     "{}",
-                    crate::run_mcp_set_enabled_command(endpoint, server_id, false, reason)
-                        .await?
+                    crate::run_mcp_set_enabled_command(endpoint, server_id, false, reason).await?
                 );
             }
             McpCommand::Check { server_id } => {
@@ -414,15 +404,13 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             McpCommand::AuthorizationStatus { server_id } => {
                 print!(
                     "{}",
-                    crate::run_mcp_authorization_status_command(endpoint, server_id)
-                        .await?
+                    crate::run_mcp_authorization_status_command(endpoint, server_id).await?
                 );
             }
             McpCommand::RevokeAuthorization { server_id } => {
                 print!(
                     "{}",
-                    crate::run_mcp_revoke_authorization_command(endpoint, server_id)
-                        .await?
+                    crate::run_mcp_revoke_authorization_command(endpoint, server_id).await?
                 );
             }
             McpCommand::RegistryApply {
@@ -456,10 +444,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
         },
         Command::Registry { command } => match command {
             RegistryCommand::List => {
-                print!(
-                    "{}",
-                    crate::run_registry_list_command(endpoint).await?
-                );
+                print!("{}", crate::run_registry_list_command(endpoint).await?);
             }
             RegistryCommand::Inspect { registry_id } => {
                 print!(
@@ -485,8 +470,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } => {
                 print!(
                     "{}",
-                    crate::run_registry_entry_command(endpoint, registry_id, entry_id)
-                        .await?
+                    crate::run_registry_entry_command(endpoint, registry_id, entry_id).await?
                 );
             }
             RegistryCommand::Review {
@@ -495,8 +479,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } => {
                 print!(
                     "{}",
-                    crate::run_registry_review_command(endpoint, registry_id, entry_id)
-                        .await?
+                    crate::run_registry_review_command(endpoint, registry_id, entry_id).await?
                 );
             }
             RegistryCommand::ApproveReview {
@@ -532,10 +515,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 );
             }
             RegistryCommand::Proposals => {
-                print!(
-                    "{}",
-                    crate::run_registry_proposals_command(endpoint).await?
-                );
+                print!("{}", crate::run_registry_proposals_command(endpoint).await?);
             }
         },
         Command::ExecutableSource { command } => match command {
@@ -545,12 +525,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } => {
                 print!(
                     "{}",
-                    crate::run_executable_source_inspect_command(
-                        endpoint,
-                        source_kind,
-                        source_id,
-                    )
-                    .await?
+                    crate::run_executable_source_inspect_command(endpoint, source_kind, source_id,)
+                        .await?
                 );
             }
             ExecutableSourceCommand::Enable {
@@ -649,10 +625,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 json,
             } => print!(
                 "{}",
-                crate::run_session_skill_attach_command(
-                    endpoint, session_id, skill_name, json
-                )
-                .await?
+                crate::run_session_skill_attach_command(endpoint, session_id, skill_name, json)
+                    .await?
             ),
             SessionSkillsCommand::Detach {
                 session_id,
@@ -660,10 +634,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 json,
             } => print!(
                 "{}",
-                crate::run_session_skill_detach_command(
-                    endpoint, session_id, skill_name, json
-                )
-                .await?
+                crate::run_session_skill_detach_command(endpoint, session_id, skill_name, json)
+                    .await?
             ),
             SessionSkillsCommand::Status { session_id, json } => print!(
                 "{}",
@@ -692,16 +664,13 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 if json {
                     print!(
                         "{}",
-                        crate::run_skills_explain_json_command(
-                            endpoint, skill_name, refresh
-                        )
-                        .await?
+                        crate::run_skills_explain_json_command(endpoint, skill_name, refresh)
+                            .await?
                     );
                 } else {
                     print!(
                         "{}",
-                        crate::run_skills_explain_command(endpoint, skill_name, refresh)
-                            .await?
+                        crate::run_skills_explain_command(endpoint, skill_name, refresh).await?
                     );
                 }
             }
@@ -725,13 +694,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } else {
                     print!(
                         "{}",
-                        crate::run_skills_recommend_command(
-                            endpoint,
-                            prompt,
-                            active_skills,
-                            limit
-                        )
-                        .await?
+                        crate::run_skills_recommend_command(endpoint, prompt, active_skills, limit)
+                            .await?
                     );
                 }
             }
@@ -775,18 +739,14 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                         crate::run_skills_check_json_command(endpoint, name).await?
                     );
                 } else {
-                    print!(
-                        "{}",
-                        crate::run_skills_check_command(endpoint, name).await?
-                    );
+                    print!("{}", crate::run_skills_check_command(endpoint, name).await?);
                 }
             }
             SkillsCommand::DryRun { name, prompt, json } => {
                 if json {
                     print!(
                         "{}",
-                        crate::run_skills_dry_run_json_command(endpoint, name, prompt)
-                            .await?
+                        crate::run_skills_dry_run_json_command(endpoint, name, prompt).await?
                     );
                 } else {
                     print!(
@@ -799,8 +759,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 if json {
                     print!(
                         "{}",
-                        crate::run_skill_feedback_summary_json_command(endpoint, name)
-                            .await?
+                        crate::run_skill_feedback_summary_json_command(endpoint, name).await?
                     );
                 } else {
                     print!(
@@ -810,16 +769,12 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 }
             }
             SkillsCommand::Feedback { name, choice, json } => {
-                let request = crate::build_explicit_skill_feedback_request(
-                    name,
-                    None,
-                    choice.choice(),
-                )?;
+                let request =
+                    crate::build_explicit_skill_feedback_request(name, None, choice.choice())?;
                 if json {
                     print!(
                         "{}",
-                        crate::run_record_skill_feedback_json_command(endpoint, request)
-                            .await?
+                        crate::run_record_skill_feedback_json_command(endpoint, request).await?
                     );
                 } else {
                     print!(
@@ -859,19 +814,14 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } => {
                 print!(
                     "{}",
-                    crate::run_skill_packages_view_command(
-                        endpoint,
-                        skill_name,
-                        relative_path
-                    )
-                    .await?
+                    crate::run_skill_packages_view_command(endpoint, skill_name, relative_path)
+                        .await?
                 );
             }
             SkillPackageCommand::Disable { skill_name, reason } => {
                 print!(
                     "{}",
-                    crate::run_skill_packages_disable_command(endpoint, skill_name, reason)
-                        .await?
+                    crate::run_skill_packages_disable_command(endpoint, skill_name, reason).await?
                 );
             }
             SkillPackageCommand::Enable { skill_name } => {
@@ -888,25 +838,16 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             }
         },
         Command::Compatibility => {
-            print!(
-                "{}",
-                crate::run_compatibility_command(endpoint).await?
-            );
+            print!("{}", crate::run_compatibility_command(endpoint).await?);
         }
         Command::Models => {
             print!("{}", crate::run_models_command(endpoint).await?);
         }
         Command::ProviderStatus => {
-            print!(
-                "{}",
-                crate::run_provider_status_command(endpoint).await?
-            );
+            print!("{}", crate::run_provider_status_command(endpoint).await?);
         }
         Command::ProviderProfiles => {
-            print!(
-                "{}",
-                crate::run_provider_profiles_command(endpoint).await?
-            );
+            print!("{}", crate::run_provider_profiles_command(endpoint).await?);
         }
         Command::ProviderCheck { profile_name } => {
             print!(
@@ -916,10 +857,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
         }
         Command::Runtime { command } => match command {
             RuntimeCommand::List => {
-                print!(
-                    "{}",
-                    crate::run_runtime_list_command(endpoint).await?
-                );
+                print!("{}", crate::run_runtime_list_command(endpoint).await?);
             }
             RuntimeCommand::SourcePolicy { command } => match command {
                 RuntimeSourcePolicyCommand::List => {
@@ -942,10 +880,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_runtime_cache_inspect_command(
-                            endpoint, cache_dir, cache_key,
-                        )
-                        .await?
+                        crate::run_runtime_cache_inspect_command(endpoint, cache_dir, cache_key,)
+                            .await?
                     );
                 }
                 RuntimeCacheCommand::Verify {
@@ -954,10 +890,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_runtime_cache_verify_command(
-                            endpoint, cache_dir, cache_key,
-                        )
-                        .await?
+                        crate::run_runtime_cache_verify_command(endpoint, cache_dir, cache_key,)
+                            .await?
                     );
                 }
                 RuntimeCacheCommand::Prune { cache_dir } => {
@@ -969,10 +903,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 RuntimeCacheCommand::Cleanup { cache_dir, apply } => {
                     print!(
                         "{}",
-                        crate::run_runtime_cache_cleanup_command(
-                            endpoint, cache_dir, apply,
-                        )
-                        .await?
+                        crate::run_runtime_cache_cleanup_command(endpoint, cache_dir, apply,)
+                            .await?
                     );
                 }
             },
@@ -1033,8 +965,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 decision,
             } => print!(
                 "{}",
-                crate::run_dependency_review_command(endpoint, proposal_id, decision,)
-                    .await?
+                crate::run_dependency_review_command(endpoint, proposal_id, decision,).await?
             ),
             DependencyCommand::Run { proposal_id } => print!(
                 "{}",
@@ -1127,23 +1058,18 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
         }
         Command::Channel { command } => match command {
             ChannelCommand::List => {
-                print!(
-                    "{}",
-                    crate::run_channel_list_command(endpoint).await?
-                );
+                print!("{}", crate::run_channel_list_command(endpoint).await?);
             }
             ChannelCommand::Enable { adapter_id } => {
                 print!(
                     "{}",
-                    crate::run_channel_set_enabled_command(endpoint, adapter_id, true)
-                        .await?
+                    crate::run_channel_set_enabled_command(endpoint, adapter_id, true).await?
                 );
             }
             ChannelCommand::Disable { adapter_id } => {
                 print!(
                     "{}",
-                    crate::run_channel_set_enabled_command(endpoint, adapter_id, false)
-                        .await?
+                    crate::run_channel_set_enabled_command(endpoint, adapter_id, false).await?
                 );
             }
             ChannelCommand::Test { adapter_id } => {
@@ -1171,10 +1097,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } => {
                 print!(
                     "{}",
-                    crate::run_channel_transport_poll_command(
-                        endpoint, adapter_id, cursor, limit
-                    )
-                    .await?
+                    crate::run_channel_transport_poll_command(endpoint, adapter_id, cursor, limit)
+                        .await?
                 );
             }
             ChannelCommand::Submit {
@@ -1308,17 +1232,14 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             ChannelCommand::Decisions { adapter_id, limit } => {
                 print!(
                     "{}",
-                    crate::run_channel_decisions_command(endpoint, adapter_id, limit)
-                        .await?
+                    crate::run_channel_decisions_command(endpoint, adapter_id, limit).await?
                 );
             }
             ChannelCommand::IngressDiagnostics { adapter_id, limit } => {
                 print!(
                     "{}",
-                    crate::run_channel_ingress_diagnostics_command(
-                        endpoint, adapter_id, limit
-                    )
-                    .await?
+                    crate::run_channel_ingress_diagnostics_command(endpoint, adapter_id, limit)
+                        .await?
                 );
             }
             ChannelCommand::Threads { adapter_id } => {
@@ -1341,8 +1262,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             }
             ChannelCommand::PairingList { adapter_id, limit } => print!(
                 "{}",
-                crate::run_channel_pairing_list_command(endpoint, adapter_id, limit)
-                    .await?
+                crate::run_channel_pairing_list_command(endpoint, adapter_id, limit).await?
             ),
             ChannelCommand::PairingSubmit {
                 adapter_id,
@@ -1378,8 +1298,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             ),
             ChannelCommand::TraceInspect { channel_trace_id } => print!(
                 "{}",
-                crate::run_channel_trace_inspect_command(endpoint, channel_trace_id)
-                    .await?
+                crate::run_channel_trace_inspect_command(endpoint, channel_trace_id).await?
             ),
             ChannelCommand::TraceList { limit } => print!(
                 "{}",
@@ -1388,10 +1307,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             ChannelCommand::TransportDeliveryTick { adapter_id, limit } => {
                 print!(
                     "{}",
-                    crate::run_channel_transport_delivery_tick_command(
-                        endpoint, adapter_id, limit
-                    )
-                    .await?
+                    crate::run_channel_transport_delivery_tick_command(endpoint, adapter_id, limit)
+                        .await?
                 );
             }
             ChannelCommand::GatewaySend {
@@ -1534,8 +1451,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             KnowledgeCommand::Inspect { backend_id, json } => {
                 print!(
                     "{}",
-                    crate::run_knowledge_inspect_command(endpoint, backend_id, json)
-                        .await?
+                    crate::run_knowledge_inspect_command(endpoint, backend_id, json).await?
                 );
             }
             KnowledgeCommand::Check { backend_id, json } => {
@@ -1589,24 +1505,20 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 StewardshipGoalCommand::List { state, limit } => {
                     print!(
                         "{}",
-                        crate::run_stewardship_goal_list_command(endpoint, state, limit)
-                            .await?
+                        crate::run_stewardship_goal_list_command(endpoint, state, limit).await?
                     );
                 }
                 StewardshipGoalCommand::Inspect { goal_id } => {
                     print!(
                         "{}",
-                        crate::run_stewardship_goal_inspect_command(endpoint, goal_id)
-                            .await?
+                        crate::run_stewardship_goal_inspect_command(endpoint, goal_id).await?
                     );
                 }
                 StewardshipGoalCommand::Close { goal_id, reason } => {
                     print!(
                         "{}",
-                        crate::run_stewardship_goal_close_command(
-                            endpoint, goal_id, reason,
-                        )
-                        .await?
+                        crate::run_stewardship_goal_close_command(endpoint, goal_id, reason,)
+                            .await?
                     );
                 }
             },
@@ -1636,8 +1548,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 FollowUpCommand::Inspect { follow_up_id } => {
                     print!(
                         "{}",
-                        crate::run_follow_up_inspect_command(endpoint, follow_up_id)
-                            .await?
+                        crate::run_follow_up_inspect_command(endpoint, follow_up_id).await?
                     );
                 }
                 FollowUpCommand::Cancel {
@@ -1646,19 +1557,14 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_follow_up_cancel_command(
-                            endpoint,
-                            follow_up_id,
-                            reason,
-                        )
-                        .await?
+                        crate::run_follow_up_cancel_command(endpoint, follow_up_id, reason,)
+                            .await?
                     );
                 }
                 FollowUpCommand::Explain { follow_up_id } => {
                     print!(
                         "{}",
-                        crate::run_follow_up_explain_command(endpoint, follow_up_id)
-                            .await?
+                        crate::run_follow_up_explain_command(endpoint, follow_up_id).await?
                     );
                 }
                 FollowUpCommand::DraftResume {
@@ -1667,12 +1573,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_follow_up_draft_resume_command(
-                            endpoint,
-                            follow_up_id,
-                            reason,
-                        )
-                        .await?
+                        crate::run_follow_up_draft_resume_command(endpoint, follow_up_id, reason,)
+                            .await?
                     );
                 }
             },
@@ -1711,8 +1613,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_trigger_resume_command(endpoint, follow_up_id, reason)
-                            .await?
+                        crate::run_trigger_resume_command(endpoint, follow_up_id, reason).await?
                     );
                 }
             },
@@ -1723,22 +1624,15 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_schedule_preview_command(
-                            endpoint,
-                            schedule_intent_id,
-                            now,
-                        )
-                        .await?
+                        crate::run_schedule_preview_command(endpoint, schedule_intent_id, now,)
+                            .await?
                     );
                 }
                 ScheduleCommand::Inspect { schedule_intent_id } => {
                     print!(
                         "{}",
-                        crate::run_schedule_intent_inspect_command(
-                            endpoint,
-                            schedule_intent_id,
-                        )
-                        .await?
+                        crate::run_schedule_intent_inspect_command(endpoint, schedule_intent_id,)
+                            .await?
                     );
                 }
                 ScheduleCommand::List {
@@ -1748,10 +1642,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_schedule_intent_list_command(
-                            endpoint, workspace, state, limit,
-                        )
-                        .await?
+                        crate::run_schedule_intent_list_command(endpoint, workspace, state, limit,)
+                            .await?
                     );
                 }
                 ScheduleCommand::Upcoming {
@@ -1761,10 +1653,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_schedule_upcoming_command(
-                            endpoint, workspace, now, limit,
-                        )
-                        .await?
+                        crate::run_schedule_upcoming_command(endpoint, workspace, now, limit,)
+                            .await?
                     );
                 }
                 ScheduleCommand::Approve {
@@ -1773,12 +1663,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_schedule_approve_command(
-                            endpoint,
-                            schedule_intent_id,
-                            reason,
-                        )
-                        .await?
+                        crate::run_schedule_approve_command(endpoint, schedule_intent_id, reason,)
+                            .await?
                     );
                 }
                 ScheduleCommand::Reject {
@@ -1787,12 +1673,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_schedule_reject_command(
-                            endpoint,
-                            schedule_intent_id,
-                            reason,
-                        )
-                        .await?
+                        crate::run_schedule_reject_command(endpoint, schedule_intent_id, reason,)
+                            .await?
                     );
                 }
                 ScheduleCommand::Activate {
@@ -1801,12 +1683,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_schedule_activate_command(
-                            endpoint,
-                            schedule_intent_id,
-                            reason,
-                        )
-                        .await?
+                        crate::run_schedule_activate_command(endpoint, schedule_intent_id, reason,)
+                            .await?
                     );
                 }
                 ScheduleCommand::Pause {
@@ -1815,12 +1693,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_schedule_pause_command(
-                            endpoint,
-                            watch_trigger_id,
-                            reason,
-                        )
-                        .await?
+                        crate::run_schedule_pause_command(endpoint, watch_trigger_id, reason,)
+                            .await?
                     );
                 }
                 ScheduleCommand::Resume {
@@ -1829,12 +1703,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_schedule_resume_command(
-                            endpoint,
-                            watch_trigger_id,
-                            reason,
-                        )
-                        .await?
+                        crate::run_schedule_resume_command(endpoint, watch_trigger_id, reason,)
+                            .await?
                     );
                 }
                 ScheduleCommand::Cancel {
@@ -1843,12 +1713,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_schedule_cancel_command(
-                            endpoint,
-                            watch_trigger_id,
-                            reason,
-                        )
-                        .await?
+                        crate::run_schedule_cancel_command(endpoint, watch_trigger_id, reason,)
+                            .await?
                     );
                 }
             },
@@ -1870,10 +1736,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 ScheduledAutomationCommand::List { goal_id, limit } => {
                     print!(
                         "{}",
-                        crate::run_scheduled_automation_list_command(
-                            endpoint, goal_id, limit,
-                        )
-                        .await?
+                        crate::run_scheduled_automation_list_command(endpoint, goal_id, limit,)
+                            .await?
                     );
                 }
             },
@@ -1881,8 +1745,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 MemoryCommand::List { goal_id, limit } => {
                     print!(
                         "{}",
-                        crate::run_goal_memory_list_command(endpoint, goal_id, limit)
-                            .await?
+                        crate::run_goal_memory_list_command(endpoint, goal_id, limit).await?
                     );
                 }
             },
@@ -2001,19 +1864,14 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_autonomy_level_set_command(
-                            endpoint,
-                            workspace_id,
-                            level
-                        )
-                        .await?
+                        crate::run_autonomy_level_set_command(endpoint, workspace_id, level)
+                            .await?
                     );
                 }
                 AutonomyLevelCommand::Get { workspace_id } => {
                     print!(
                         "{}",
-                        crate::run_autonomy_level_get_command(endpoint, workspace_id)
-                            .await?
+                        crate::run_autonomy_level_get_command(endpoint, workspace_id).await?
                     );
                 }
             },
@@ -2054,13 +1912,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_delegation_list_command(
-                            endpoint,
-                            workspace_id,
-                            state,
-                            limit
-                        )
-                        .await?
+                        crate::run_delegation_list_command(endpoint, workspace_id, state, limit)
+                            .await?
                     );
                 }
                 DelegationCommand::Revoke {
@@ -2069,12 +1922,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_delegation_revoke_command(
-                            endpoint,
-                            delegation_scope_id,
-                            reason
-                        )
-                        .await?
+                        crate::run_delegation_revoke_command(endpoint, delegation_scope_id, reason)
+                            .await?
                     );
                 }
             },
@@ -2111,12 +1960,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_autonomy_audit_list_command(
-                            endpoint,
-                            workspace_id,
-                            limit
-                        )
-                        .await?
+                        crate::run_autonomy_audit_list_command(endpoint, workspace_id, limit)
+                            .await?
                     );
                 }
             },
@@ -2219,8 +2064,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 CanaryPromotionCommand::Get { record_id } => {
                     print!(
                         "{}",
-                        crate::run_canary_promotion_get_command(endpoint, record_id)
-                            .await?
+                        crate::run_canary_promotion_get_command(endpoint, record_id).await?
                     );
                 }
                 CanaryPromotionCommand::List {
@@ -2229,12 +2073,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 } => {
                     print!(
                         "{}",
-                        crate::run_canary_promotion_list_command(
-                            endpoint,
-                            workspace_id,
-                            limit,
-                        )
-                        .await?
+                        crate::run_canary_promotion_list_command(endpoint, workspace_id, limit,)
+                            .await?
                     );
                 }
             },
@@ -2317,19 +2157,14 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } => {
                 print!(
                     "{}",
-                    crate::run_task_graph_cancel_child_command(
-                        endpoint,
-                        child_task_id,
-                        note,
-                    )
-                    .await?
+                    crate::run_task_graph_cancel_child_command(endpoint, child_task_id, note,)
+                        .await?
                 );
             }
             TaskGraphCommand::Cancel { root_task_id, note } => {
                 print!(
                     "{}",
-                    crate::run_task_graph_cancel_command(endpoint, root_task_id, note)
-                        .await?
+                    crate::run_task_graph_cancel_command(endpoint, root_task_id, note).await?
                 );
             }
             TaskGraphCommand::ResumeParent {
@@ -2338,12 +2173,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } => {
                 print!(
                     "{}",
-                    crate::run_task_graph_resume_parent_command(
-                        endpoint,
-                        parent_task_id,
-                        reason,
-                    )
-                    .await?
+                    crate::run_task_graph_resume_parent_command(endpoint, parent_task_id, reason,)
+                        .await?
                 );
             }
         },
@@ -2392,9 +2223,7 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                         limit,
                         json,
                     },
-                    TaskCommand::Cancel { task_id, note } => {
-                        Command::CancelTask { task_id, note }
-                    }
+                    TaskCommand::Cancel { task_id, note } => Command::CancelTask { task_id, note },
                     TaskCommand::Watch { task_id, limit } => Command::WatchTask { task_id, limit },
                     TaskCommand::Graph { command } => Command::TaskGraph { command },
                     TaskCommand::Get { .. } => unreachable!("task get handled above"),
@@ -2420,13 +2249,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } else {
                 print!(
                     "{}",
-                    crate::run_inspect_task_command(
-                        endpoint,
-                        task_id,
-                        after_sequence_no,
-                        limit
-                    )
-                    .await?
+                    crate::run_inspect_task_command(endpoint, task_id, after_sequence_no, limit)
+                        .await?
                 );
             }
         }
@@ -2438,10 +2262,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
         }
         Command::Transcript { session_id, json } => {
             if json {
-                print_json_command_result(crate::run_transcript_json_command(
-                    endpoint, session_id,
-                ))
-                .await?;
+                print_json_command_result(crate::run_transcript_json_command(endpoint, session_id))
+                    .await?;
             } else {
                 print!(
                     "{}",
@@ -2472,19 +2294,15 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
         } => {
             print!(
                 "{}",
-                crate::run_revoke_remembered_approval_command(
-                    endpoint,
-                    remembered_approval_id,
-                )
-                .await?
+                crate::run_revoke_remembered_approval_command(endpoint, remembered_approval_id,)
+                    .await?
             );
         }
         Command::Profile { command } => match command {
             ProfileCommand::List { state, limit } => {
                 print!(
                     "{}",
-                    crate::run_profile_list_command(endpoint, state, limit as usize)
-                        .await?
+                    crate::run_profile_list_command(endpoint, state, limit as usize).await?
                 );
             }
             ProfileCommand::Get { profile_fact_id } => {
@@ -2505,34 +2323,25 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } => {
                 print!(
                     "{}",
-                    crate::run_profile_disable_command(endpoint, profile_fact_id, reason)
-                        .await?
+                    crate::run_profile_disable_command(endpoint, profile_fact_id, reason).await?
                 );
             }
             ProfileCommand::Reset => {
-                print!(
-                    "{}",
-                    crate::run_profile_reset_command(endpoint).await?
-                );
+                print!("{}", crate::run_profile_reset_command(endpoint).await?);
             }
         },
         Command::SkillCandidates { command } => match command {
             SkillCandidateCommand::List { state, limit } => {
                 print!(
                     "{}",
-                    crate::run_skill_candidate_list_command(
-                        endpoint,
-                        state,
-                        limit as usize,
-                    )
-                    .await?
+                    crate::run_skill_candidate_list_command(endpoint, state, limit as usize,)
+                        .await?
                 );
             }
             SkillCandidateCommand::Inspect { skill_candidate_id } => {
                 print!(
                     "{}",
-                    crate::run_skill_candidate_get_command(endpoint, skill_candidate_id)
-                        .await?
+                    crate::run_skill_candidate_get_command(endpoint, skill_candidate_id).await?
                 );
             }
             SkillCandidateCommand::Accept {
@@ -2585,12 +2394,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             LearningIntentCommand::List { state, limit } => {
                 print!(
                     "{}",
-                    crate::run_learning_intent_list_command(
-                        endpoint,
-                        state,
-                        limit as usize
-                    )
-                    .await?
+                    crate::run_learning_intent_list_command(endpoint, state, limit as usize)
+                        .await?
                 );
             }
             LearningIntentCommand::Approve {
@@ -2651,21 +2456,15 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } => {
                 print!(
                     "{}",
-                    crate::run_skill_lifecycle_import_command(
-                        endpoint,
-                        skill_candidate_id,
-                        note,
-                    )
-                    .await?
+                    crate::run_skill_lifecycle_import_command(endpoint, skill_candidate_id, note,)
+                        .await?
                 );
             }
             SkillLifecycleCommand::ImportPackage { skill_name, note } => {
                 print!(
                     "{}",
-                    crate::run_skill_lifecycle_import_package_command(
-                        endpoint, skill_name, note,
-                    )
-                    .await?
+                    crate::run_skill_lifecycle_import_package_command(endpoint, skill_name, note,)
+                        .await?
                 );
             }
             SkillLifecycleCommand::ExportPackage {
@@ -2689,12 +2488,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             SkillLifecycleCommand::List { state, limit } => {
                 print!(
                     "{}",
-                    crate::run_skill_lifecycle_list_command(
-                        endpoint,
-                        state,
-                        limit as usize,
-                    )
-                    .await?
+                    crate::run_skill_lifecycle_list_command(endpoint, state, limit as usize,)
+                        .await?
                 );
             }
             SkillLifecycleCommand::Activate {
@@ -2716,11 +2511,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } => {
                 print!(
                     "{}",
-                    crate::run_skill_lifecycle_disable_command(
-                        endpoint,
-                        skill_registry_entry_id,
-                    )
-                    .await?
+                    crate::run_skill_lifecycle_disable_command(endpoint, skill_registry_entry_id,)
+                        .await?
                 );
             }
             SkillLifecycleCommand::Retire {
@@ -2728,11 +2520,8 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } => {
                 print!(
                     "{}",
-                    crate::run_skill_lifecycle_retire_command(
-                        endpoint,
-                        skill_registry_entry_id,
-                    )
-                    .await?
+                    crate::run_skill_lifecycle_retire_command(endpoint, skill_registry_entry_id,)
+                        .await?
                 );
             }
             SkillLifecycleCommand::Rollback {
@@ -2778,6 +2567,3 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
 
     Ok(())
 }
-
-
-

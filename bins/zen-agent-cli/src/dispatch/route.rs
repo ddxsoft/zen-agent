@@ -1,0 +1,23 @@
+use crate::args::CanonicalCommand;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DispatchRoute {
+    pub domain: &'static str,
+    pub action: &'static str,
+}
+
+impl DispatchRoute {
+    pub const fn new(domain: &'static str, action: &'static str) -> Self {
+        Self { domain, action }
+    }
+}
+
+pub fn route_command(command: &CanonicalCommand) -> Option<DispatchRoute> {
+    match command {
+        CanonicalCommand::Chat(_) => Some(super::chat::route_chat()),
+        CanonicalCommand::Ask(_) => Some(super::chat::route_ask()),
+        CanonicalCommand::Session(command) => Some(super::session::route(command)),
+        CanonicalCommand::Task(command) => Some(super::task::route(command)),
+        _ => None,
+    }
+}
