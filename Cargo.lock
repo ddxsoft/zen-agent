@@ -5416,6 +5416,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tokio-util",
  "uuid",
  "zen-agent-client",
  "zen-agent-core",

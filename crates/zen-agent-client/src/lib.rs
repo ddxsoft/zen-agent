@@ -44,7 +44,7 @@ pub use config::{
     default_profile_dir, resolve_service_endpoint, service_endpoint, service_endpoint_with_profile,
     DEFAULT_SERVICE_ENDPOINT,
 };
-pub use connect::{connect_channel, map_status};
+pub use connect::{connect_channel, connect_channel_lazy, map_status};
 pub use diagnostics::*;
 pub use error::{format_client_error, redact_sensitive, validate_endpoint, ClientError};
 pub use events::*;
@@ -85,6 +85,12 @@ impl ZenAgentClient {
     pub async fn connect(endpoint: impl Into<String>) -> Result<Self, ClientError> {
         let endpoint = endpoint.into();
         let channel = connect_channel(&endpoint).await?;
+        Ok(Self { endpoint, channel })
+    }
+
+    pub fn connect_lazy(endpoint: impl Into<String>) -> Result<Self, ClientError> {
+        let endpoint = endpoint.into();
+        let channel = connect_channel_lazy(&endpoint)?;
         Ok(Self { endpoint, channel })
     }
 

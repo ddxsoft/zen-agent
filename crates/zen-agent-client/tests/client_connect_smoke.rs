@@ -66,6 +66,23 @@ async fn connect_channel_rejects_empty_endpoint() {
 }
 
 #[tokio::test]
+async fn connect_lazy_does_not_require_live_service() {
+    let client = zen_agent_client::ZenAgentClient::connect_lazy("http://127.0.0.1:1")
+        .expect("lazy client must not probe the endpoint");
+    assert_eq!(client.endpoint(), "http://127.0.0.1:1");
+    let _channel = client.channel();
+}
+
+#[test]
+fn connect_lazy_rejects_malformed_endpoint() {
+    let error = zen_agent_client::ZenAgentClient::connect_lazy("").unwrap_err();
+    assert!(matches!(
+        error,
+        zen_agent_client::ClientError::InvalidEndpoint { .. }
+    ));
+}
+
+#[tokio::test]
 async fn skill_catalog_requests_preserve_refresh_values() {
     let recording = start_recording_extension_control().await;
 

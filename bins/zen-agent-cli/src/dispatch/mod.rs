@@ -5,6 +5,7 @@ mod approval;
 mod autonomy;
 mod channels;
 mod chat;
+mod context;
 mod core;
 mod diagnostics;
 mod extensions;
@@ -20,6 +21,8 @@ mod skills;
 mod sources;
 mod stewardship;
 mod task;
+
+pub use context::{ColorMode, CommandContext, OutputMode};
 
 use anyhow::Result;
 use crate::args::*;
