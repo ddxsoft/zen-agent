@@ -1,0 +1,3 @@
+bins/zen-agent-cli/tests/fixtures/**/*.stdout text eol=lf whitespace=-blank-at-eol
+bins/zen-agent-cli/tests/fixtures/**/*.stderr text eol=lf whitespace=-blank-at-eol
+bins/zen-agent-cli/tests/fixtures/**/*.line.txt text eol=lf

@@ -1,0 +1,14 @@
+Usage: zen.exe task
+       zen.exe task <COMMAND>
+
+Commands:
+  list     
+  get      
+  inspect  
+  cancel   
+  watch    
+  graph    
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help

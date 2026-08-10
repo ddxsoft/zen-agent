@@ -7,11 +7,9 @@ mod completions {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/completions.rs"));
 }
 fn main() -> Result<()> {
-    let cli = Cli::parse();
+    let cli = parse_cli()?;
     if let Command::Completions { shell } = &cli.command {
-        let stdout = std::io::stdout();
-        completions::write_completions(*shell, &mut stdout.lock())?;
-        return Ok(());
+        return write_completions(*shell);
     }
     let handle = std::thread::Builder::new()
         .name("zen-cli-runtime".to_owned())
@@ -39,6 +37,28 @@ fn main() -> Result<()> {
     }
 }
 
+fn parse_cli() -> Result<Cli> {
+    std::thread::Builder::new()
+        .name("zen-cli-parser".to_owned())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(Cli::parse)?
+        .join()
+        .map_err(|_| anyhow::anyhow!("zen cli parser thread panicked"))
+}
+
+fn write_completions(shell: CompletionShell) -> Result<()> {
+    std::thread::Builder::new()
+        .name("zen-cli-completions".to_owned())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            let stdout = std::io::stdout();
+            completions::write_completions(shell, &mut stdout.lock())
+        })?
+        .join()
+        .map_err(|_| anyhow::anyhow!("zen cli completions thread panicked"))??;
+    Ok(())
+}
+
 fn format_cli_error(error: &anyhow::Error) -> String {
     let message = error
         .downcast_ref::<zen_agent_client::ClientError>()
@@ -46,4 +66,3 @@ fn format_cli_error(error: &anyhow::Error) -> String {
         .unwrap_or_else(|| format!("{error:?}"));
     zen_agent_cli::format_operator_error(&message)
 }
-

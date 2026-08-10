@@ -1,9 +1,11 @@
 use clap::{error::ErrorKind, Parser};
 use zen_agent_cli::args::{
-    ChannelCommand, Cli, Command, ExecutableSourceCommand, KnowledgeCommand, LearningIntentCommand,
-    McpCommand, RegistryCommand, SchedulerCommand, SessionCommand, SessionSkillsCommand,
-    SkillCandidateCommand, SkillCommand, SkillLifecycleCommand, SkillPackageCommand, SkillsCommand,
-    TaskCommand,
+    ApprovalCommand, ChannelCommand, Cli, Command, ConfigCommand, ConfigModelCommand,
+    DependencyCommand, DiagnosticsCommand, ExecutableSourceCommand, ExternalSourceTrustCommand,
+    KnowledgeCommand, LearningIntentCommand, McpCommand, OperatorMemoryCommand, OpsCommand,
+    ProfileCommand, ProviderCommand, RegistryCommand, RuntimeCommand, SchedulerCommand,
+    SessionCommand, SessionSkillsCommand, SkillCandidateCommand, SkillCommand,
+    SkillLifecycleCommand, SkillPackageCommand, SkillsCommand, TaskCommand,
 };
 
 #[test]
@@ -520,5 +522,254 @@ fn canonical_resource_domains() {
             && expected_state == "FAILED"
             && expected_updated_at == "2026-08-10T00:00:00Z"
             && reason == "retry"
+    ));
+}
+
+#[test]
+fn canonical_ops_and_config_domains() {
+    assert!(matches!(
+        Cli::try_parse_from(["zen", "ops", "status", "--json"])
+            .unwrap()
+            .command,
+        Command::Ops {
+            command: OpsCommand::Status { json: true }
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["zen", "ops", "doctor", "--json", "--continue"])
+            .unwrap()
+            .command,
+        Command::Ops {
+            command: OpsCommand::Doctor {
+                json: true,
+                continue_on_failure: true,
+            }
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "ops",
+            "readiness",
+            "--session",
+            "session-1",
+            "--prompt",
+            "hello",
+            "--skill",
+            "safe-execution",
+            "--shell-command",
+            "pwd",
+            "--path",
+            "workspace",
+            "--json"
+        ])
+        .unwrap()
+        .command,
+        Command::Ops {
+            command: OpsCommand::Readiness {
+                session_id,
+                prompt_text,
+                skill_names,
+                shell_command,
+                path,
+                json: true,
+            }
+        } if session_id.as_deref() == Some("session-1")
+            && prompt_text.as_deref() == Some("hello")
+            && skill_names == ["safe-execution"]
+            && shell_command.as_deref() == Some("pwd")
+            && path.as_deref() == Some("workspace")
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "ops",
+            "approval",
+            "approve",
+            "approval-1",
+            "--note",
+            "ok",
+            "--remember"
+        ])
+        .unwrap()
+        .command,
+        Command::Ops {
+            command: OpsCommand::Approval {
+                command: ApprovalCommand::Approve {
+                    approval_request_id,
+                    note,
+                    remember: true,
+                }
+            }
+        } if approval_request_id == "approval-1" && note == "ok"
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "ops",
+            "diagnostics",
+            "aggregate",
+            "--session-id",
+            "session-1",
+            "--limit",
+            "8"
+        ])
+        .unwrap()
+        .command,
+        Command::Ops {
+            command: OpsCommand::Diagnostics {
+                command: DiagnosticsCommand::Aggregate {
+                    session_id,
+                    limit: 8,
+                    ..
+                }
+            }
+        } if session_id.as_deref() == Some("session-1")
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "ops",
+            "memory-evidence",
+            "workspace-1",
+            "--goal-id",
+            "goal-1",
+            "--session-id",
+            "session-1",
+            "--scope",
+            "GOAL",
+            "--limit",
+            "9"
+        ])
+        .unwrap()
+        .command,
+        Command::Ops {
+            command: OpsCommand::MemoryEvidence {
+                workspace_id,
+                goal_id,
+                session_id,
+                scope,
+                limit: 9,
+            }
+        } if workspace_id == "workspace-1"
+            && goal_id.as_deref() == Some("goal-1")
+            && session_id.as_deref() == Some("session-1")
+            && scope == "GOAL"
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["zen", "ops", "memory", "quality", "--workspace-id", "ws"])
+            .unwrap()
+            .command,
+        Command::Ops {
+            command: OpsCommand::Memory {
+                command: OperatorMemoryCommand::Quality { workspace_id }
+            }
+        } if workspace_id == "ws"
+    ));
+
+    assert!(matches!(
+        Cli::try_parse_from(["zen", "config", "models"])
+            .unwrap()
+            .command,
+        Command::Config {
+            command: ConfigCommand::Models
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["zen", "config", "provider", "check", "profile-1"])
+            .unwrap()
+            .command,
+        Command::Config {
+            command: ConfigCommand::Provider {
+                command: ProviderCommand::Check { profile_name }
+            }
+        } if profile_name.as_deref() == Some("profile-1")
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "config",
+            "provider",
+            "switch-profile",
+            "profile-2"
+        ])
+        .unwrap()
+        .command,
+        Command::Config {
+            command: ConfigCommand::Provider {
+                command: ProviderCommand::SwitchProfile { profile_name }
+            }
+        } if profile_name == "profile-2"
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["zen", "config", "model", "switch", "model-1"])
+            .unwrap()
+            .command,
+        Command::Config {
+            command: ConfigCommand::Model {
+                command: ConfigModelCommand::Switch { model }
+            }
+        } if model == "model-1"
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["zen", "config", "runtime", "list"])
+            .unwrap()
+            .command,
+        Command::Config {
+            command: ConfigCommand::Runtime {
+                command: RuntimeCommand::List
+            }
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "zen",
+            "config",
+            "dependency",
+            "inspect",
+            "--manager",
+            "cargo",
+            "--manifest",
+            "Cargo.toml",
+            "--lockfile",
+            "Cargo.lock",
+            "--dependency-root",
+            "crates"
+        ])
+        .unwrap()
+        .command,
+        Command::Config {
+            command: ConfigCommand::Dependency {
+                command: DependencyCommand::Inspect {
+                    manager,
+                    manifest_path_label,
+                    lockfile_path_label,
+                    dependency_root_label,
+                }
+            }
+        } if manager == "cargo"
+            && manifest_path_label == "Cargo.toml"
+            && lockfile_path_label.as_deref() == Some("Cargo.lock")
+            && dependency_root_label.as_deref() == Some("crates")
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["zen", "config", "external-source-trust", "list"])
+            .unwrap()
+            .command,
+        Command::Config {
+            command: ConfigCommand::ExternalSourceTrust {
+                command: ExternalSourceTrustCommand::List
+            }
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["zen", "config", "profile", "list", "--limit", "7"])
+            .unwrap()
+            .command,
+        Command::Config {
+            command: ConfigCommand::Profile {
+                command: ProfileCommand::List { limit: 7, .. }
+            }
+        }
     ));
 }

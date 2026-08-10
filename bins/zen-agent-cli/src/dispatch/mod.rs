@@ -62,6 +62,30 @@ fn json_cli_error(error: &anyhow::Error) -> (String, String) {
     )
 }
 
+async fn run_doctor_root(
+    endpoint: Option<String>,
+    profile_dir: Option<std::path::PathBuf>,
+    json: bool,
+    continue_on_failure: bool,
+) -> Result<()> {
+    let report = crate::doctor::run_doctor_command(crate::doctor::DoctorOptions {
+        endpoint,
+        profile_dir,
+        continue_on_failure,
+    })
+    .await;
+    let rendered = if json {
+        crate::doctor::render_doctor_json(&report)?
+    } else {
+        crate::doctor::render_doctor_human(&report)
+    };
+    print!("{rendered}");
+    if report.exit_code != 0 {
+        std::process::exit(report.exit_code);
+    }
+    Ok(())
+}
+
 pub async fn run_cli(cli: Cli) -> Result<()> {
     let Cli {
         endpoint,
@@ -94,25 +118,14 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
         Command::Doctor {
             json,
             continue_on_failure,
-        } => {
-            let report =
-                crate::doctor::run_doctor_command(crate::doctor::DoctorOptions {
-                    endpoint,
-                    profile_dir,
+        } => run_doctor_root(endpoint, profile_dir, json, continue_on_failure).await,
+        Command::Ops {
+            command:
+                OpsCommand::Doctor {
+                    json,
                     continue_on_failure,
-                })
-                .await;
-            let rendered = if json {
-                crate::doctor::render_doctor_json(&report)?
-            } else {
-                crate::doctor::render_doctor_human(&report)
-            };
-            print!("{rendered}");
-            if report.exit_code != 0 {
-                std::process::exit(report.exit_code);
-            }
-            Ok(())
-        }
+                },
+        } => run_doctor_root(endpoint, profile_dir, json, continue_on_failure).await,
         command => {
             let endpoint =
                 crate::config::service_endpoint_with_profile(endpoint, profile_dir)?;
@@ -132,6 +145,97 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             } else {
                 print!("{}", crate::run_status_command(endpoint).await?);
             }
+        }
+        Command::Ops { command } => {
+            let legacy = match command {
+                OpsCommand::Status { json } => Command::Status { json },
+                OpsCommand::Doctor { .. } => {
+                    unreachable!("canonical doctor is handled before endpoint resolution")
+                }
+                OpsCommand::Compatibility => Command::Compatibility,
+                OpsCommand::Readiness {
+                    session_id,
+                    prompt_text,
+                    skill_names,
+                    shell_command,
+                    path,
+                    json,
+                } => Command::Readiness {
+                    session_id,
+                    prompt_text,
+                    skill_names,
+                    shell_command,
+                    path,
+                    json,
+                },
+                OpsCommand::Diagnostics { command } => Command::Diagnostics { command },
+                OpsCommand::Approval { command } => match command {
+                    ApprovalCommand::Approve {
+                        approval_request_id,
+                        note,
+                        remember,
+                    } => Command::Approve {
+                        approval_request_id,
+                        note,
+                        remember,
+                    },
+                    ApprovalCommand::Deny {
+                        approval_request_id,
+                        note,
+                    } => Command::Deny {
+                        approval_request_id,
+                        note,
+                    },
+                    ApprovalCommand::Remembered => Command::RememberedApprovals,
+                    ApprovalCommand::RevokeRemembered {
+                        remembered_approval_id,
+                    } => Command::RevokeRememberedApproval {
+                        remembered_approval_id,
+                    },
+                },
+                OpsCommand::Stewardship { command } => Command::Stewardship { command },
+                OpsCommand::MemoryEvidence {
+                    workspace_id,
+                    goal_id,
+                    session_id,
+                    scope,
+                    limit,
+                } => Command::MemoryEvidence {
+                    workspace_id,
+                    goal_id,
+                    session_id,
+                    scope,
+                    limit,
+                },
+                OpsCommand::Memory { command } => Command::Memory { command },
+            };
+            Box::pin(run_cli_command(endpoint, legacy)).await?;
+        }
+        Command::Config { command } => {
+            let legacy = match command {
+                ConfigCommand::Models => Command::Models,
+                ConfigCommand::Provider { command } => match command {
+                    ProviderCommand::Status => Command::ProviderStatus,
+                    ProviderCommand::Profiles => Command::ProviderProfiles,
+                    ProviderCommand::Check { profile_name } => {
+                        Command::ProviderCheck { profile_name }
+                    }
+                    ProviderCommand::SwitchProfile { profile_name } => {
+                        Command::SwitchProviderProfile { profile_name }
+                    }
+                },
+                ConfigCommand::Model { command } => match command {
+                    ConfigModelCommand::Switch { model } => Command::SwitchModel { model },
+                },
+                ConfigCommand::Runtime { command } => Command::Runtime { command },
+                ConfigCommand::Dependency { command } => Command::Dependency { command },
+                ConfigCommand::ExternalSourceTrust { command } => {
+                    Command::ExternalSourceTrust { command }
+                }
+                ConfigCommand::Profile { command } => Command::Profile { command },
+                ConfigCommand::Autonomy { command } => Command::Autonomy { command },
+            };
+            Box::pin(run_cli_command(endpoint, legacy)).await?;
         }
         Command::Call { .. } => unreachable!("call command is handled before endpoint resolution"),
         Command::Doctor { .. } => {

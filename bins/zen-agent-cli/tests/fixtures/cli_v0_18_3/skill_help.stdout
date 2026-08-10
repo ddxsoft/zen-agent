@@ -1,0 +1,13 @@
+Usage: zen.exe skill <COMMAND>
+
+Commands:
+  catalog           
+  packages          
+  candidates        
+  learning-intents  
+  lifecycle         
+  extensions        
+  help              Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help

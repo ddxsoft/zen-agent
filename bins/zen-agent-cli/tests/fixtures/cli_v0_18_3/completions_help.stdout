@@ -1,0 +1,7 @@
+Usage: zen.exe completions <SHELL>
+
+Arguments:
+  <SHELL>  [possible values: bash, zsh, fish, powershell]
+
+Options:
+  -h, --help  Print help

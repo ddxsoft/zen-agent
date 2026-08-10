@@ -3,14 +3,17 @@ use clap::{Args, Parser, Subcommand};
 
 mod approval;
 mod autonomy;
+mod call;
 mod channels;
 mod chat;
+mod config;
 mod core;
 mod diagnostics;
 mod extensions;
 mod knowledge;
 mod mcp;
 mod memory;
+mod ops;
 mod profile;
 mod provider;
 mod registry;
@@ -22,7 +25,12 @@ mod sources;
 mod stewardship;
 mod task;
 
-pub use root::{AskArgs, ChatArgs, SessionCommand, TaskArgs, TaskCommand};
+pub use call::CallArgs;
+pub use config::{ConfigCommand, ConfigModelCommand, ProviderCommand};
+pub use ops::{ApprovalCommand, OpsCommand};
+pub use root::{
+    AskArgs, CanonicalCommand, ChatArgs, SessionCommand, TaskArgs, TaskCommand,
+};
 pub use skills::SkillCommand;
 
 #[derive(Debug, Parser)]
@@ -82,27 +90,33 @@ pub enum KnowledgeCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    #[command(hide = true)]
     Status {
         #[arg(long)]
         json: bool,
     },
+    #[command(hide = true)]
     Doctor {
         #[arg(long)]
         json: bool,
         #[arg(long = "continue")]
         continue_on_failure: bool,
     },
+    #[command(display_order = 13)]
     Completions {
         #[arg(value_enum)]
         shell: CompletionShell,
     },
+    #[command(display_order = 12)]
     Call {
         #[arg(long)]
         method: String,
         #[arg(long, default_value = "{}")]
         params: String,
     },
+    #[command(hide = true)]
     StartSession,
+    #[command(hide = true)]
     Prompt {
         session_id: String,
         prompt_text: String,
@@ -113,8 +127,9 @@ pub enum Command {
         #[arg(long, default_value_t = 16)]
         stream_limit: usize,
     },
-    #[command(hide = true)]
+    #[command(display_order = 2)]
     Ask(AskArgs),
+    #[command(display_order = 1)]
     Chat {
         #[arg(long)]
         session_id: Option<String>,
@@ -131,11 +146,12 @@ pub enum Command {
         #[arg(value_name = "MESSAGE")]
         positional_message: Option<String>,
     },
-    #[command(hide = true)]
+    #[command(display_order = 3)]
     Session {
         #[command(subcommand)]
         command: SessionCommand,
     },
+    #[command(hide = true)]
     Approve {
         approval_request_id: String,
         #[arg(long, default_value = "approved from cli")]
@@ -143,60 +159,87 @@ pub enum Command {
         #[arg(long)]
         remember: bool,
     },
+    #[command(hide = true)]
     Deny {
         approval_request_id: String,
         #[arg(long, default_value = "denied from cli")]
         note: String,
     },
+    #[command(hide = true)]
     Extensions,
+    #[command(display_order = 6)]
     Mcp {
         #[command(subcommand)]
         command: McpCommand,
     },
+    #[command(hide = true)]
     Registry {
         #[command(subcommand)]
         command: RegistryCommand,
     },
+    #[command(hide = true)]
     ExecutableSource {
         #[command(subcommand)]
         command: ExecutableSourceCommand,
     },
+    #[command(hide = true)]
     SkillPackages {
         #[command(subcommand)]
         command: SkillPackageCommand,
     },
+    #[command(hide = true)]
     Skills {
         #[command(subcommand)]
         command: SkillsCommand,
     },
-    #[command(hide = true)]
+    #[command(display_order = 5)]
     Skill {
         #[command(subcommand)]
         command: SkillCommand,
     },
+    #[command(display_order = 10)]
+    Ops {
+        #[command(subcommand)]
+        command: OpsCommand,
+    },
+    #[command(display_order = 11)]
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
+    #[command(hide = true)]
     SessionSkills {
         #[command(subcommand)]
         command: SessionSkillsCommand,
     },
+    #[command(hide = true)]
     Compatibility,
+    #[command(hide = true)]
     Models,
+    #[command(hide = true)]
     ProviderStatus,
+    #[command(hide = true)]
     ProviderProfiles,
+    #[command(hide = true)]
     ProviderCheck {
         profile_name: Option<String>,
     },
+    #[command(hide = true)]
     Runtime {
         #[command(subcommand)]
         command: RuntimeCommand,
     },
+    #[command(hide = true)]
     Dependency {
         #[command(subcommand)]
         command: DependencyCommand,
     },
+    #[command(hide = true)]
     ExternalSourceTrust {
         #[command(subcommand)]
         command: ExternalSourceTrustCommand,
     },
+    #[command(hide = true)]
     Readiness {
         #[arg(long = "session")]
         session_id: Option<String>,
@@ -211,12 +254,15 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    #[command(hide = true)]
     SwitchModel {
         model: String,
     },
+    #[command(hide = true)]
     SwitchProviderProfile {
         profile_name: String,
     },
+    #[command(hide = true)]
     GatewaySend {
         gateway_name: String,
         external_thread_id: String,
@@ -224,22 +270,27 @@ pub enum Command {
         #[arg(long = "skill")]
         skill_names: Vec<String>,
     },
+    #[command(display_order = 7)]
     Channel {
         #[command(subcommand)]
         command: ChannelCommand,
     },
+    #[command(display_order = 9)]
     Scheduler {
         #[command(subcommand)]
         command: SchedulerCommand,
     },
+    #[command(display_order = 8)]
     Knowledge {
         #[command(subcommand)]
         command: KnowledgeCommand,
     },
+    #[command(hide = true)]
     Stewardship {
         #[command(subcommand)]
         command: StewardshipCommand,
     },
+    #[command(hide = true)]
     MemoryEvidence {
         workspace_id: String,
         #[arg(long)]
@@ -251,26 +302,32 @@ pub enum Command {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    #[command(hide = true)]
     Memory {
         #[command(subcommand)]
         command: OperatorMemoryCommand,
     },
+    #[command(hide = true)]
     Autonomy {
         #[command(subcommand)]
         command: AutonomyCommand,
     },
+    #[command(hide = true)]
     Diagnostics {
         #[command(subcommand)]
         command: DiagnosticsCommand,
     },
+    #[command(hide = true)]
     Tasks {
         #[arg(long)]
         json: bool,
     },
+    #[command(hide = true)]
     TaskGraph {
         #[command(subcommand)]
         command: TaskGraphCommand,
     },
+    #[command(hide = true)]
     InspectSession {
         session_id: String,
         #[arg(long, default_value_t = 0)]
@@ -280,7 +337,9 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    #[command(display_order = 4)]
     Task(TaskArgs),
+    #[command(hide = true)]
     InspectTask {
         task_id: String,
         #[arg(long, default_value_t = 0)]
@@ -290,42 +349,53 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    #[command(hide = true)]
     CancelTask {
         task_id: String,
         #[arg(long, default_value = "operator canceled")]
         note: String,
     },
+    #[command(hide = true)]
     Transcript {
         session_id: String,
         #[arg(long)]
         json: bool,
     },
+    #[command(hide = true)]
     InterruptSession {
         session_id: String,
     },
+    #[command(hide = true)]
     ResumeSession {
         session_id: String,
     },
+    #[command(hide = true)]
     RememberedApprovals,
+    #[command(hide = true)]
     RevokeRememberedApproval {
         remembered_approval_id: String,
     },
+    #[command(hide = true)]
     Profile {
         #[command(subcommand)]
         command: ProfileCommand,
     },
+    #[command(hide = true)]
     SkillCandidates {
         #[command(subcommand)]
         command: SkillCandidateCommand,
     },
+    #[command(hide = true)]
     LearningIntents {
         #[command(subcommand)]
         command: LearningIntentCommand,
     },
+    #[command(hide = true)]
     SkillLifecycle {
         #[command(subcommand)]
         command: SkillLifecycleCommand,
     },
+    #[command(hide = true)]
     WatchEvents {
         session_id: String,
         #[arg(long, default_value_t = 1)]
@@ -335,6 +405,7 @@ pub enum Command {
         #[arg(long, default_value_t = 2)]
         limit: usize,
     },
+    #[command(hide = true)]
     WatchTask {
         task_id: String,
         #[arg(long, default_value_t = 3)]

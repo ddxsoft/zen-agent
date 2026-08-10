@@ -1,0 +1,22 @@
+Usage: zen.exe [OPTIONS] <COMMAND>
+
+Commands:
+  chat         
+  ask          
+  session      
+  task         
+  skill        
+  mcp          
+  channel      
+  knowledge    
+  scheduler    
+  ops          
+  config       
+  call         
+  completions  
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+      --endpoint <ENDPOINT>        
+      --profile-dir <PROFILE_DIR>  
+  -h, --help                       Print help

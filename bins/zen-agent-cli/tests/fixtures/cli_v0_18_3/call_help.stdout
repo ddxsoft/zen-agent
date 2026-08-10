@@ -1,0 +1,6 @@
+Usage: zen.exe call [OPTIONS] --method <METHOD>
+
+Options:
+      --method <METHOD>  
+      --params <PARAMS>  [default: {}]
+  -h, --help             Print help

@@ -1,0 +1,15 @@
+Usage: zen.exe config <COMMAND>
+
+Commands:
+  models                 
+  provider               
+  model                  
+  runtime                
+  dependency             
+  external-source-trust  
+  profile                
+  autonomy               
+  help                   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help

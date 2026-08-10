@@ -1,0 +1,11 @@
+Usage: zen.exe ask [OPTIONS] --session-id <SESSION_ID> <MESSAGE>
+
+Arguments:
+  <MESSAGE>  
+
+Options:
+      --session-id <SESSION_ID>      
+      --skill <SKILL_NAMES>          
+      --stream                       
+      --stream-limit <STREAM_LIMIT>  [default: 16]
+  -h, --help                         Print help

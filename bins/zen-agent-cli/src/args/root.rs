@@ -2,7 +2,27 @@
 
 use clap::{Args, Subcommand};
 
-use super::{SessionSkillsCommand, TaskGraphCommand};
+use super::{
+    CallArgs, ChannelCommand, CompletionShell, ConfigCommand, KnowledgeCommand, McpCommand,
+    OpsCommand, SchedulerCommand, SessionSkillsCommand, SkillCommand, TaskGraphCommand,
+};
+
+#[derive(Debug)]
+pub enum CanonicalCommand {
+    Chat(ChatArgs),
+    Ask(AskArgs),
+    Session(SessionCommand),
+    Task(TaskCommand),
+    Skill(SkillCommand),
+    Mcp(McpCommand),
+    Channel(ChannelCommand),
+    Knowledge(KnowledgeCommand),
+    Scheduler(SchedulerCommand),
+    Ops(OpsCommand),
+    Config(ConfigCommand),
+    Call(CallArgs),
+    Completions(CompletionShell),
+}
 
 #[derive(Debug, Args)]
 pub struct AskArgs {
