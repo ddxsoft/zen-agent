@@ -4,7 +4,20 @@ use clap_complete::{Generator, Shell};
 use std::io::{self, Write};
 
 pub(crate) fn write_completions(shell: CompletionShell, writer: &mut dyn Write) -> io::Result<()> {
-    let mut command = Cli::command();
+    let source = Cli::command();
+    let visible_args = source
+        .get_arguments()
+        .filter(|argument| !argument.is_hide_set())
+        .cloned()
+        .collect::<Vec<_>>();
+    let visible_subcommands = source
+        .get_subcommands()
+        .filter(|subcommand| !subcommand.is_hide_set())
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut command = clap::Command::new("zen")
+        .args(visible_args)
+        .subcommands(visible_subcommands);
     command.set_bin_name("zen");
     command.build();
 

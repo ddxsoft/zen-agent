@@ -27,15 +27,19 @@ fn successful_stdout(output: Output) -> String {
 fn assert_contains_command_contract(shell: &str, script: &str) {
     for required in [
         "zen",
-        "doctor",
-        "completions",
+        "chat",
+        "ask",
+        "session",
+        "task",
+        "skill",
         "mcp",
-        "authorize",
+        "channel",
         "knowledge",
-        "list",
-        "inspect",
-        "check",
-        "search",
+        "scheduler",
+        "ops",
+        "config",
+        "call",
+        "completions",
     ] {
         assert!(
             script.contains(required),
@@ -60,12 +64,22 @@ fn assert_contains_command_contract(shell: &str, script: &str) {
         );
     }
 }
+
+fn root_command_marker(shell: &str, command: &str) -> String {
+    match shell {
+        "bash" => format!("zen,{command})"),
+        "zsh" => format!("\n'{command}:' {}", '\\'),
+        "fish" => format!("__fish_zen_needs_command\" -f -a \"{command}\""),
+        "powershell" => format!("'zen;{command}' {{"),
+        _ => unreachable!("unsupported test shell"),
+    }
+}
 #[test]
 fn bash_completion_is_non_empty() {
     let script = successful_stdout(generate("bash"));
     assert!(!script.trim().is_empty());
     assert!(script.contains("_zen"));
-    assert!(script.contains("doctor"));
+    assert!(script.contains("ops"));
     assert!(script.contains("completions"));
 }
 
@@ -102,7 +116,7 @@ fn zsh_completion_is_non_empty() {
     let script = successful_stdout(generate("zsh"));
     assert!(!script.trim().is_empty());
     assert!(script.contains("#compdef zen"));
-    assert!(script.contains("doctor"));
+    assert!(script.contains("ops"));
     assert!(script.contains("completions"));
 }
 
@@ -111,7 +125,7 @@ fn fish_completion_is_non_empty() {
     let script = successful_stdout(generate("fish"));
     assert!(!script.trim().is_empty());
     assert!(script.contains("complete -c zen"));
-    assert!(script.contains("doctor"));
+    assert!(script.contains("ops"));
     assert!(script.contains("completions"));
 }
 
@@ -121,7 +135,7 @@ fn powershell_completion_is_non_empty() {
     assert!(!script.trim().is_empty());
     assert!(script.contains("Register-ArgumentCompleter"));
     assert!(script.contains("zen"));
-    assert!(script.contains("doctor"));
+    assert!(script.contains("ops"));
     assert!(script.contains("completions"));
 }
 
@@ -130,6 +144,20 @@ fn completion_output_tracks_global_flags_and_nested_commands() {
     for shell in ["bash", "zsh", "fish", "powershell"] {
         let script = successful_stdout(generate(shell));
         assert_contains_command_contract(shell, &script);
+    }
+}
+
+#[test]
+fn deprecated_root_commands_are_not_advertised() {
+    for shell in ["bash", "zsh", "fish", "powershell"] {
+        let script = successful_stdout(generate(shell));
+        for legacy_root in ["start-session", "prompt", "inspect-session", "watch-events"] {
+            let marker = root_command_marker(shell, legacy_root);
+            assert!(
+                !script.contains(&marker),
+                "{shell} completion advertises deprecated root {legacy_root}"
+            );
+        }
     }
 }
 
