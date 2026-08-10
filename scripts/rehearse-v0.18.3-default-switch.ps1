@@ -62,11 +62,17 @@ function Stop-RehearsalService($process) {
     }
 }
 
-function Start-RehearsalService([string]$setName, [string]$setPath, [string]$bind, [string]$databaseUrl) {
+function Start-RehearsalService(
+    [string]$setName,
+    [string]$setPath,
+    [string]$bind,
+    [string]$databaseUrl,
+    [string]$profileDir
+) {
     $stdout = Join-Path $resolvedStage "$setName-service.stdout.log"
     $stderr = Join-Path $resolvedStage "$setName-service.stderr.log"
     Start-Process -FilePath (Join-Path $setPath 'zen-agent-service.exe') `
-        -ArgumentList @('serve', '--bind-address', $bind, '--database-url', $databaseUrl) `
+        -ArgumentList @('serve', '--bind-address', $bind, '--database-url', $databaseUrl, '--profile-dir', $profileDir) `
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr `
         -Environment @{ ZEN_AGENT_MODEL_PROVIDER = 'stub' } `
         -WindowStyle Hidden -PassThru
@@ -208,8 +214,11 @@ $port = Get-FreeTcpPort
 $endpoint = "http://127.0.0.1:$port"
 $bind = "127.0.0.1:$port"
 $state = Join-Path $resolvedStage 'state'
-New-Item -ItemType Directory -Force -Path $state | Out-Null
-$databasePath = (Join-Path $state 'rehearsal.sqlite3') -replace '\\', '/'
+$runId = "run-$([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ'))-$PID"
+$runState = Join-Path $state $runId
+$profileDir = Join-Path $runState 'profile'
+New-Item -ItemType Directory -Path $profileDir | Out-Null
+$databasePath = (Join-Path $runState 'rehearsal.sqlite3') -replace '\\', '/'
 $databaseUrl = "sqlite:///${databasePath}?mode=rwc"
 $candidatePath = Join-Path $resolvedStage 'candidate'
 $previousPath = Join-Path $resolvedStage 'previous'
@@ -219,7 +228,7 @@ $restoreFailure = $null
 $transcript = [System.Collections.Generic.List[object]]::new()
 
 try {
-    $service = Start-RehearsalService 'candidate' $candidatePath $bind $databaseUrl
+    $service = Start-RehearsalService 'candidate' $candidatePath $bind $databaseUrl $profileDir
     $transcript.Add((Invoke-CliStatus $candidatePath $endpoint))
     $transcript.Add((Invoke-AcpInitialize $candidatePath $endpoint))
     $transcript.Add((Invoke-StagedPty (Join-Path $candidatePath 'zen.exe') @('--endpoint', $endpoint, '--ui', 'legacy') 'Zen Agent Dashboard' 'ctrl-q'))
@@ -240,7 +249,7 @@ finally {
     $service = $null
 
     try {
-        $service = Start-RehearsalService 'restored' $previousPath $bind $databaseUrl
+        $service = Start-RehearsalService 'restored' $previousPath $bind $databaseUrl $profileDir
         $transcript.Add((Invoke-CliStatus $previousPath $endpoint))
         $transcript.Add((Invoke-AcpInitialize $previousPath $endpoint))
         $transcript.Add((Invoke-StagedPty (Join-Path $previousPath 'zen-agent-tui.exe') @('--endpoint', $endpoint) 'Zen Agent Dashboard' 'ctrl-q'))
@@ -261,7 +270,18 @@ finally {
 }
 
 $transcriptPath = Join-Path $resolvedStage 'rehearsal-transcript.json'
-ConvertTo-Json -InputObject @($transcript) -Depth 12 | Set-Content -Encoding utf8 $transcriptPath
+$transcriptDocument = [ordered]@{
+    candidate_sha = $CandidateSha
+    previous_sha = $PreviousSha
+    endpoint = $endpoint
+    database = $databasePath
+    profile_dir = $profileDir
+    restore_reason = 'M3 rehearsal validation'
+    candidate_failure = if ($null -eq $candidateFailure) { $null } else { $candidateFailure.ToString() }
+    restore_failure = if ($null -eq $restoreFailure) { $null } else { $restoreFailure.ToString() }
+    checks = @($transcript)
+}
+$transcriptDocument | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 $transcriptPath
 if ($null -ne $restoreFailure) {
     throw "BLOCKED: previous matching set restore failed: $restoreFailure"
 }
