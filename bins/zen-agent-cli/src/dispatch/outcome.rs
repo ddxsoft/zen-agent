@@ -12,6 +12,16 @@ pub struct CommandPayload {
     pub plain: String,
 }
 
+impl CommandPayload {
+    pub fn text(data: Value, rendered: String) -> Self {
+        Self {
+            data,
+            human: rendered.clone(),
+            plain: rendered,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionKind {
     Success,
@@ -58,4 +68,3 @@ impl CommandOutcome {
         0
     }
 }
-

@@ -37,6 +37,18 @@ pub use route::{route_command, DispatchRoute};
 use crate::args::*;
 use anyhow::Result;
 
+pub(crate) fn map_anyhow_error(error: anyhow::Error) -> crate::output::CliError {
+    error
+        .downcast_ref::<zen_agent_client::ClientError>()
+        .map(crate::output::CliError::from_client)
+        .unwrap_or_else(|| {
+            crate::output::CliError::usage(
+                "CLI_ERROR",
+                zen_agent_client::redact_sensitive(&error.to_string()),
+            )
+        })
+}
+
 async fn print_json_command_result<F>(future: F) -> Result<()>
 where
     F: std::future::Future<Output = Result<String>>,
@@ -157,6 +169,21 @@ pub async fn dispatch(context: CommandContext, canonical: CanonicalCommand) -> R
         CanonicalCommand::Completions(_) => {
             unreachable!("completions are handled synchronously before runtime initialization")
         }
+    }
+}
+
+pub async fn dispatch_typed(
+    context: &CommandContext,
+    canonical: CanonicalCommand,
+) -> CommandResult {
+    match canonical {
+        CanonicalCommand::Ask(args) => chat::dispatch_ask_typed(context, args).await,
+        CanonicalCommand::Session(command) => session::dispatch_typed(context, command).await,
+        CanonicalCommand::Task(command) => task::dispatch_typed(context, command).await,
+        _ => Err(crate::output::CliError::usage(
+            "M2_TYPED_DISPATCH_PENDING",
+            "canonical domain has not migrated to typed output",
+        )),
     }
 }
 

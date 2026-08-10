@@ -2,7 +2,7 @@ use anyhow::Result;
 
 use crate::args::{AskArgs, ChatArgs, Command};
 
-use super::{CommandContext, DispatchRoute};
+use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, DispatchRoute};
 
 pub(crate) const fn route_chat() -> DispatchRoute {
     DispatchRoute::new("chat", "chat")
@@ -38,4 +38,69 @@ pub(crate) async fn dispatch_ask(context: &CommandContext, args: AskArgs) -> Res
         },
     )
     .await
+}
+
+pub(crate) async fn dispatch_ask_typed(
+    context: &CommandContext,
+    args: AskArgs,
+) -> CommandResult {
+    if args.stream {
+        let rendered = crate::run_streaming_prompt_command_with_skills(
+            context.client.endpoint().to_owned(),
+            args.session_id,
+            args.prompt_text,
+            args.skill_names,
+            args.stream_limit,
+        )
+        .await
+        .map_err(super::map_anyhow_error)?;
+        return Ok(CommandOutcome::success(CommandPayload::text(
+            serde_json::json!({"streamed": true}),
+            rendered,
+        )));
+    }
+
+    let snapshot = crate::client::submit_prompt_with_skills(
+        context.client.endpoint().to_owned(),
+        args.session_id,
+        args.prompt_text,
+        args.skill_names,
+    )
+    .await
+    .map_err(|error| crate::output::CliError::from_client(&error))?;
+    let rendered = format!(
+        concat!(
+            "session_id: {session_id}\n",
+            "task_id: {task_id}\n",
+            "task_state: {task_state}\n",
+            "approval_request_id: {approval_request_id}\n",
+            "approval_state: {approval_state}\n",
+            "background_job_id: {background_job_id}\n",
+            "background_state: {background_state}\n",
+            "skills: {skills}\n",
+            "assistant: {assistant}\n"
+        ),
+        session_id = snapshot.session_id,
+        task_id = snapshot.task_id,
+        task_state = snapshot.task_lifecycle_state,
+        approval_request_id = snapshot.approval_request_id,
+        approval_state = snapshot.approval_request_state,
+        background_job_id = snapshot.background_job_id,
+        background_state = snapshot.background_job_state,
+        skills = snapshot.applied_skills.join(","),
+        assistant = snapshot.assistant_text,
+    );
+    let data = serde_json::json!({
+        "session_id": snapshot.session_id,
+        "turn_id": snapshot.turn_id,
+        "task_id": snapshot.task_id,
+        "task_state": snapshot.task_lifecycle_state,
+        "approval_request_id": snapshot.approval_request_id,
+        "approval_state": snapshot.approval_request_state,
+        "background_job_id": snapshot.background_job_id,
+        "background_state": snapshot.background_job_state,
+        "applied_skills": snapshot.applied_skills,
+        "assistant_text": snapshot.assistant_text,
+    });
+    Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
 }
