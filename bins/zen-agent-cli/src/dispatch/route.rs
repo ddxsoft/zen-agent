@@ -23,6 +23,9 @@ pub fn route_command(command: &CanonicalCommand) -> Option<DispatchRoute> {
         CanonicalCommand::Channel(command) => Some(super::channels::route(command)),
         CanonicalCommand::Knowledge(command) => Some(super::knowledge::route(command)),
         CanonicalCommand::Scheduler(command) => Some(super::scheduler::route(command)),
-        _ => None,
+        CanonicalCommand::Ops(command) => Some(super::ops::route(command)),
+        CanonicalCommand::Config(command) => Some(super::config::route(command)),
+        CanonicalCommand::Call(_) => Some(DispatchRoute::new("call", "invoke")),
+        CanonicalCommand::Completions(_) => None,
     }
 }

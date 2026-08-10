@@ -3,8 +3,10 @@
 
 mod approval;
 mod autonomy;
+mod call;
 mod channels;
 mod chat;
+mod config;
 mod context;
 mod core;
 mod diagnostics;
@@ -12,6 +14,7 @@ mod extensions;
 mod knowledge;
 mod mcp;
 mod memory;
+mod ops;
 mod profile;
 mod provider;
 mod registry;
@@ -95,11 +98,13 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
         command,
     } = cli;
 
-    match command {
-        Command::Completions { .. } => {
+    let canonical = crate::compatibility::normalize(command)?.command;
+
+    match canonical {
+        CanonicalCommand::Completions(_) => {
             unreachable!("completions are handled synchronously before runtime initialization")
         }
-        Command::Call { method, params } => {
+        CanonicalCommand::Call(args) => {
             let endpoint = match crate::config::service_endpoint_with_profile(endpoint, profile_dir)
             {
                 Ok(endpoint) => endpoint,
@@ -110,23 +115,37 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
                     std::process::exit(1);
                 }
             };
-            print_json_command_result(crate::run_call_command(endpoint, method, params)).await?;
-            Ok(())
+            let context = CommandContext::from_endpoint(endpoint)?;
+            dispatch(context, CanonicalCommand::Call(args)).await
         }
-        Command::Doctor {
+        CanonicalCommand::Ops(OpsCommand::Doctor {
             json,
             continue_on_failure,
-        } => run_doctor_root(endpoint, profile_dir, json, continue_on_failure).await,
-        Command::Ops {
-            command:
-                OpsCommand::Doctor {
-                    json,
-                    continue_on_failure,
-                },
-        } => run_doctor_root(endpoint, profile_dir, json, continue_on_failure).await,
-        command => {
+        }) => run_doctor_root(endpoint, profile_dir, json, continue_on_failure).await,
+        canonical => {
             let endpoint = crate::config::service_endpoint_with_profile(endpoint, profile_dir)?;
-            run_cli_command(endpoint, command).await
+            let context = CommandContext::from_endpoint(endpoint)?;
+            dispatch(context, canonical).await
+        }
+    }
+}
+
+pub async fn dispatch(context: CommandContext, canonical: CanonicalCommand) -> Result<()> {
+    match canonical {
+        CanonicalCommand::Chat(args) => chat::dispatch_chat(&context, args).await,
+        CanonicalCommand::Ask(args) => chat::dispatch_ask(&context, args).await,
+        CanonicalCommand::Session(command) => session::dispatch(&context, command).await,
+        CanonicalCommand::Task(command) => task::dispatch(&context, command).await,
+        CanonicalCommand::Skill(command) => skills::dispatch(&context, command).await,
+        CanonicalCommand::Mcp(command) => mcp::dispatch(&context, command).await,
+        CanonicalCommand::Channel(command) => channels::dispatch(&context, command).await,
+        CanonicalCommand::Knowledge(command) => knowledge::dispatch(&context, command).await,
+        CanonicalCommand::Scheduler(command) => scheduler::dispatch(&context, command).await,
+        CanonicalCommand::Ops(command) => ops::dispatch(&context, command).await,
+        CanonicalCommand::Config(command) => config::dispatch(&context, command).await,
+        CanonicalCommand::Call(args) => call::dispatch(&context, args).await,
+        CanonicalCommand::Completions(_) => {
+            unreachable!("completions are handled synchronously before runtime initialization")
         }
     }
 }

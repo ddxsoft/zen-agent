@@ -1,14 +1,17 @@
 //! Command runners (run_*). Formatting stays in crate root until Task 4.
 mod approval;
 mod autonomy;
+mod call;
 mod channels;
 mod chat;
+mod config;
 mod core;
 mod diagnostics;
 mod extensions;
 mod knowledge;
 mod mcp;
 mod memory;
+mod ops;
 mod profile;
 mod provider;
 mod registry;
@@ -19,10 +22,10 @@ mod sources;
 mod stewardship;
 mod task;
 
+use crate::client;
 use anyhow::Result;
 use std::path::PathBuf;
 use tokio::time::{timeout, Duration};
-use crate::client;
 
 pub async fn run_scheduler_status_command(endpoint: String, json: bool) -> Result<String> {
     let status = client::get_scheduler_status(endpoint).await?;
@@ -128,8 +131,9 @@ pub async fn run_knowledge_inspect_command(
     backend_id: String,
     json: bool,
 ) -> Result<String> {
-    let snapshot =
-        crate::sanitize_knowledge_backend(client::inspect_knowledge_backend(endpoint, backend_id).await?);
+    let snapshot = crate::sanitize_knowledge_backend(
+        client::inspect_knowledge_backend(endpoint, backend_id).await?,
+    );
     if json {
         crate::format_knowledge_inspect_json(&snapshot)
     } else {
@@ -156,7 +160,8 @@ pub async fn run_knowledge_search_command(
     request: client::KnowledgeSearchCommand,
     json: bool,
 ) -> Result<String> {
-    let snapshot = crate::sanitize_knowledge_search(client::search_knowledge(endpoint, request).await?);
+    let snapshot =
+        crate::sanitize_knowledge_search(client::search_knowledge(endpoint, request).await?);
     if json {
         crate::format_knowledge_search_json(&snapshot)
     } else {
@@ -167,10 +172,8 @@ pub async fn run_knowledge_search_command(
 pub async fn run_status_command(endpoint: String) -> Result<String> {
     let snapshot = client::fetch_status_snapshot(endpoint).await?;
     let mut session = zen_agent_presentation::ProjectionSession::new("cli:status");
-    let document =
-        zen_agent_presentation::project_control_plane_status(&snapshot, &mut session);
-    crate::output::presentation::format_control_plane_status(&document)
-        .map_err(anyhow::Error::msg)
+    let document = zen_agent_presentation::project_control_plane_status(&snapshot, &mut session);
+    crate::output::presentation::format_control_plane_status(&document).map_err(anyhow::Error::msg)
 }
 
 pub async fn run_runtime_list_command(endpoint: String) -> Result<String> {
@@ -945,10 +948,12 @@ pub async fn run_channel_reset_command(
     let reset =
         client::reset_channel_binding(endpoint, binding_kind, binding_id, reason, operator_id)
             .await?;
-    Ok(crate::format_channel_bindings(&client::ChannelBindingsSnapshot {
-        identity_bindings: reset.identity_binding.into_iter().collect(),
-        thread_bindings: reset.thread_binding.into_iter().collect(),
-    }))
+    Ok(crate::format_channel_bindings(
+        &client::ChannelBindingsSnapshot {
+            identity_bindings: reset.identity_binding.into_iter().collect(),
+            thread_bindings: reset.thread_binding.into_iter().collect(),
+        },
+    ))
 }
 
 pub async fn run_channel_rebind_command(
@@ -1636,7 +1641,10 @@ pub async fn run_switch_model_command(endpoint: String, model: String) -> Result
 
 pub async fn run_provider_profiles_command(endpoint: String) -> Result<String> {
     let (active_profile_name, profiles) = client::list_provider_profiles(endpoint).await?;
-    Ok(crate::format_provider_profiles(&active_profile_name, &profiles))
+    Ok(crate::format_provider_profiles(
+        &active_profile_name,
+        &profiles,
+    ))
 }
 
 pub async fn run_external_source_trust_command(endpoint: String) -> Result<String> {
@@ -1658,7 +1666,10 @@ pub async fn run_switch_provider_profile_command(
 ) -> Result<String> {
     let snapshot = client::switch_provider_profile(endpoint, profile_name).await?;
     let active_profile_name = snapshot.profile_name.clone();
-    Ok(crate::format_provider_profiles(&active_profile_name, &[snapshot]))
+    Ok(crate::format_provider_profiles(
+        &active_profile_name,
+        &[snapshot],
+    ))
 }
 
 pub async fn run_provider_check_command(

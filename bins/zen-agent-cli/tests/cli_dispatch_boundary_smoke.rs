@@ -25,10 +25,7 @@ fn dispatch_module_exists_and_main_has_no_full_command_match() {
 #[test]
 fn dispatch_sources_do_not_call_format_helpers_directly() {
     let dispatch_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/dispatch");
-    assert!(
-        dispatch_dir.is_dir(),
-        "dispatch directory must exist"
-    );
+    assert!(dispatch_dir.is_dir(), "dispatch directory must exist");
     let mut offenders = Vec::new();
     for entry in std::fs::read_dir(&dispatch_dir).expect("dispatch dir") {
         let entry = entry.expect("entry");
@@ -102,7 +99,10 @@ fn output_sources_do_not_initiate_client_rpc() {
 fn m2_root_responsibilities_match_fixture() {
     let fixture = include_str!("fixtures/boundary/v0.18.0-m2-cli-root-boundary.txt");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for line in fixture.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    for line in fixture
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
         let parts: Vec<_> = line.splitn(3, " :: ").collect();
         assert_eq!(parts.len(), 3, "bad line: {line}");
         let source = std::fs::read_to_string(root.join(parts[0]))
@@ -125,4 +125,12 @@ fn main_has_no_cfg_test_parsing_suite() {
         !main.contains("#[cfg(test)]"),
         "parsing tests must not remain in main.rs"
     );
+}
+
+#[test]
+fn root_uses_canonical_dispatch_chain() {
+    let dispatch = read("src/dispatch/mod.rs");
+    assert!(dispatch.contains("compatibility::normalize"));
+    assert!(dispatch.contains("CommandContext::from_endpoint"));
+    assert!(dispatch.contains("dispatch(context, canonical)"));
 }

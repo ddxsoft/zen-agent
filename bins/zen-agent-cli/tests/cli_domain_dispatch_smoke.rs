@@ -120,3 +120,39 @@ fn resource_domains_share_dispatch() {
         assert_eq!(route(&argv), expected);
     }
 }
+
+#[test]
+fn ops_config_and_call_share_dispatch() {
+    let cases = [
+        (
+            vec!["zen", "status"],
+            vec!["zen", "ops", "status"],
+            DispatchRoute::new("ops", "status"),
+        ),
+        (
+            vec!["zen", "remembered-approvals"],
+            vec!["zen", "ops", "approval", "remembered"],
+            DispatchRoute::new("ops", "approval"),
+        ),
+        (
+            vec!["zen", "models"],
+            vec!["zen", "config", "models"],
+            DispatchRoute::new("config", "models"),
+        ),
+        (
+            vec!["zen", "provider-status"],
+            vec!["zen", "config", "provider", "status"],
+            DispatchRoute::new("config", "provider"),
+        ),
+    ];
+
+    for (legacy, canonical, expected) in cases {
+        assert_eq!(route(&legacy), expected);
+        assert_eq!(route(&canonical), expected);
+    }
+
+    assert_eq!(
+        route(&["zen", "call", "--method", "system.status"]),
+        DispatchRoute::new("call", "invoke")
+    );
+}
