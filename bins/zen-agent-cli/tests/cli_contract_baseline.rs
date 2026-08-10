@@ -130,7 +130,7 @@ fn assert_line_fixture(name: &str, actual: &str, relative: &str) {
         .unwrap_or_else(|err| panic!("read fixture {relative}: {err}"));
     assert_eq!(
         actual,
-        expected.trim_end_matches('\n'),
+        expected.trim_end_matches(['\r', '\n']),
         "{name} line fixture mismatch"
     );
 }
