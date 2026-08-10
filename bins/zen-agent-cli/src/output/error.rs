@@ -60,7 +60,7 @@ impl CliError {
         Self {
             category,
             code: code.into(),
-            message: sanitize_message(&message.into()),
+            message: sanitize_message(&zen_agent_client::redact_sensitive(&message.into())),
         }
     }
 
@@ -152,4 +152,40 @@ fn sanitize_message(message: &str) -> String {
             }
         })
         .collect()
+}
+
+pub(crate) fn sanitize_output_text(message: &str) -> String {
+    zen_agent_client::redact_sensitive(message)
+        .chars()
+        .map(|character| {
+            if character.is_control() && character != '\n' && character != '\t' {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn sanitize_json_value(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::String(text) => {
+            serde_json::Value::String(sanitize_message(&zen_agent_client::redact_sensitive(text)))
+        }
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(sanitize_json_value).collect())
+        }
+        serde_json::Value::Object(fields) => serde_json::Value::Object(
+            fields
+                .iter()
+                .map(|(key, value)| {
+                    (
+                        sanitize_message(&zen_agent_client::redact_sensitive(key)),
+                        sanitize_json_value(value),
+                    )
+                })
+                .collect(),
+        ),
+        value => value.clone(),
+    }
 }

@@ -2,14 +2,14 @@ use anyhow::Result;
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::dispatch::CommandResult;
 use crate::dispatch::BatchOutcome;
+use crate::dispatch::CommandResult;
 
 pub fn success_value(data: Value) -> Value {
     json!({
         "schema_version": 1,
         "ok": true,
-        "data": data
+        "data": crate::output::error::sanitize_json_value(&data)
     })
 }
 
@@ -19,8 +19,8 @@ pub fn error_value(code: &str, message: &str) -> Value {
         "ok": false,
         "error": {
             "category": "rpc_protocol",
-            "code": code,
-            "message": message
+            "code": crate::output::error::sanitize_output_text(code),
+            "message": crate::output::error::sanitize_output_text(message)
         }
     })
 }
@@ -54,12 +54,16 @@ pub fn encode_result(result: &CommandResult) -> Result<Vec<u8>> {
         error: &'a crate::output::CliError,
     }
 
+    let sanitized_data;
     let mut encoded = match result {
-        Ok(outcome) => serde_json::to_vec(&SuccessEnvelope {
-            schema_version: 1,
-            ok: true,
-            data: &outcome.payload.data,
-        })?,
+        Ok(outcome) => {
+            sanitized_data = crate::output::error::sanitize_json_value(&outcome.payload.data);
+            serde_json::to_vec(&SuccessEnvelope {
+                schema_version: 1,
+                ok: true,
+                data: &sanitized_data,
+            })?
+        }
         Err(error) => serde_json::to_vec(&ErrorEnvelope {
             schema_version: 1,
             ok: false,
@@ -78,7 +82,7 @@ pub fn encode_batch(batch: &BatchOutcome) -> Result<Vec<u8>> {
             Ok(outcome) => json!({
                 "input_index": item.input_index,
                 "ok": true,
-                "data": outcome.payload.data,
+                "data": crate::output::error::sanitize_json_value(&outcome.payload.data),
             }),
             Err(error) => json!({
                 "input_index": item.input_index,
@@ -119,4 +123,3 @@ pub fn terminal_value(terminal: &crate::CliTerminalOutput) -> Value {
         })
     })
 }
-

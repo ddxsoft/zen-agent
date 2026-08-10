@@ -32,13 +32,17 @@ impl<'a, WOut: Write, WErr: Write> OutputSink<'a, WOut, WErr> {
     }
 
     pub fn write_result(&mut self, result: &CommandResult) -> Result<u8, CliError> {
-        let exit_code = result.as_ref().map_or_else(|error| error.exit_code(), |_| 0);
+        let exit_code = result
+            .as_ref()
+            .map_or_else(|error| error.exit_code(), |_| 0);
         match (self.mode, result) {
             (OutputMode::Human, Ok(outcome)) => {
-                self.write_stdout(super::human::encode(outcome).as_bytes())?
+                let encoded = super::error::sanitize_output_text(&super::human::encode(outcome));
+                self.write_stdout(encoded.as_bytes())?
             }
             (OutputMode::Plain, Ok(outcome)) => {
-                self.write_stdout(super::plain::encode(outcome).as_bytes())?
+                let encoded = super::error::sanitize_output_text(&super::plain::encode(outcome));
+                self.write_stdout(encoded.as_bytes())?
             }
             (OutputMode::Json, _) => {
                 let encoded = super::json::encode_result(result)

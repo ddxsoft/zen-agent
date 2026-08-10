@@ -25,8 +25,8 @@ struct Envelope<'a> {
     #[serde(rename = "type")]
     event_type: &'a str,
     sequence: u64,
-    session_id: Option<&'a str>,
-    data: &'a Value,
+    session_id: Option<String>,
+    data: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'a crate::output::CliError>,
 }
@@ -43,8 +43,11 @@ pub fn encode_result(result: &CommandResult) -> Result<Vec<u8>> {
                         schema_version: 1,
                         event_type: event.event_type,
                         sequence: sequence.next(),
-                        session_id: event.session_id.as_deref(),
-                        data: &event.data,
+                        session_id: event
+                            .session_id
+                            .as_deref()
+                            .map(crate::output::error::sanitize_output_text),
+                        data: crate::output::error::sanitize_json_value(&event.data),
                         error: None,
                     },
                 )?;
@@ -60,14 +63,13 @@ pub fn encode_result(result: &CommandResult) -> Result<Vec<u8>> {
                     schema_version: 1,
                     event_type: "command.completed",
                     sequence: sequence.next(),
-                    session_id,
-                    data: &outcome.payload.data,
+                    session_id: session_id.map(crate::output::error::sanitize_output_text),
+                    data: crate::output::error::sanitize_json_value(&outcome.payload.data),
                     error: None,
                 },
             )?;
         }
         Err(error) => {
-            let empty = Value::Object(Map::new());
             write_line(
                 &mut output,
                 Envelope {
@@ -75,7 +77,7 @@ pub fn encode_result(result: &CommandResult) -> Result<Vec<u8>> {
                     event_type: "command.failed",
                     sequence: sequence.next(),
                     session_id: None,
-                    data: &empty,
+                    data: Value::Object(Map::new()),
                     error: Some(error),
                 },
             )?;
@@ -101,7 +103,7 @@ pub fn encode_batch(batch: &BatchOutcome) -> Result<Vec<u8>> {
                         event_type: "batch.item.completed",
                         sequence: sequence.next(),
                         session_id: None,
-                        data: &data,
+                        data: crate::output::error::sanitize_json_value(&data),
                         error: None,
                     },
                 )?;
@@ -115,7 +117,7 @@ pub fn encode_batch(batch: &BatchOutcome) -> Result<Vec<u8>> {
                         event_type: "batch.item.failed",
                         sequence: sequence.next(),
                         session_id: None,
-                        data: &data,
+                        data: crate::output::error::sanitize_json_value(&data),
                         error: Some(error),
                     },
                 )?;
@@ -130,7 +132,7 @@ pub fn encode_batch(batch: &BatchOutcome) -> Result<Vec<u8>> {
             event_type: "batch.completed",
             sequence: sequence.next(),
             session_id: None,
-            data: &summary,
+            data: crate::output::error::sanitize_json_value(&summary),
             error: batch.final_error.as_ref(),
         },
     )?;
