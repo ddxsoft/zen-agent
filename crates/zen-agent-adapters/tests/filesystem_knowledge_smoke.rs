@@ -210,7 +210,15 @@ async fn filesystem_rejects_root_scope_and_symlink_escape() -> Result<()> {
 
     let outside_target = outside.path().join("outside.md");
     std::fs::write(&outside_target, "outside-content-must-not-leak")?;
-    create_file_symlink(&outside_target, &backend_root.join("escape.md"))?;
+    if let Err(error) = create_file_symlink(&outside_target, &backend_root.join("escape.md")) {
+        if cfg!(windows)
+            && (error.kind() == std::io::ErrorKind::PermissionDenied
+                || error.raw_os_error() == Some(1314))
+        {
+            return Ok(());
+        }
+        return Err(error.into());
+    }
     let escaped = retriever
         .search(trusted_query(
             authorization.path().to_path_buf(),
