@@ -7,7 +7,7 @@ use pty::{assert_safe_restore, run_in_pty};
 fn zen_tui_shim_launches_legacy_in_process() {
     let args = vec![
         "--endpoint".to_owned(),
-        "http://127.0.0.1:9/?token=M3_PTY_SECRET".to_owned(),
+        "http://127.0.0.1:9/?token=M4_DEFAULT_PTY_SECRET".to_owned(),
     ];
     let run = run_in_pty(
         env!("CARGO_BIN_EXE_zen-agent-tui"),

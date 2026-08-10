@@ -47,6 +47,10 @@ name = "default_policy_rehearsal_pty_smoke"
 path = "tests/default_policy_rehearsal_pty_smoke.rs"
 required-features = ["test-helpers"]
 
+[[test]]
+name = "default_entry_pty_smoke"
+path = "tests/default_entry_pty_smoke.rs"
+
 [[bench]]
 name = "output_baseline"
 harness = false

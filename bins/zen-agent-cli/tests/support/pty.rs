@@ -7,7 +7,7 @@ use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 
 const DEADLINE: Duration = Duration::from_secs(18);
 const DSR_QUERY: &str = "\u{1b}[6n";
-const SECRET: &str = "M3_PTY_SECRET";
+const SECRETS: [&str; 2] = ["M3_PTY_SECRET", "M4_DEFAULT_PTY_SECRET"];
 const RESTORE_MARKERS: [&str; 3] = ["\u{1b}[?2004l", "\u{1b}[?25h", "\u{1b}[?1049l"];
 
 pub struct PtyRun {
@@ -57,10 +57,10 @@ pub fn run_in_pty(program: &str, args: &[String], surface: &str, quit: &[u8]) ->
     while !output_contains(&output.lock().expect("output lock"), surface) {
         if started.elapsed() > DEADLINE {
             let _ = child.kill();
-            let captured = output
-                .lock()
-                .expect("output lock")
-                .replace(SECRET, "<redacted>");
+            let captured = SECRETS.iter().fold(
+                output.lock().expect("output lock").clone(),
+                |text, secret| text.replace(secret, "<redacted>"),
+            );
             panic!("surface not observed: {surface}; captured={captured:?}");
         }
         thread::sleep(Duration::from_millis(20));
@@ -138,7 +138,9 @@ fn strip_terminal_sequences(captured: &str) -> String {
 
 pub fn assert_safe_restore(status: portable_pty::ExitStatus, captured: &str) {
     assert!(status.success());
-    assert!(!captured.contains(SECRET));
+    for secret in SECRETS {
+        assert!(!captured.contains(secret), "secret sentinel leaked");
+    }
     for marker in RESTORE_MARKERS {
         assert!(
             captured.contains(marker),
