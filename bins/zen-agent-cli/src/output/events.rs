@@ -1,2 +1,2 @@
-//! $name output surface (symbols currently in output/mod.rs).
+pub use super::jsonl::Sequence;
 

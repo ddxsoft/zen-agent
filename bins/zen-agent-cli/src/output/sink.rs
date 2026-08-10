@@ -40,8 +40,13 @@ impl<'a, WOut: Write, WErr: Write> OutputSink<'a, WOut, WErr> {
             (OutputMode::Plain, Ok(outcome)) => {
                 self.write_stdout(super::plain::encode(outcome).as_bytes())?
             }
-            (OutputMode::Json | OutputMode::Jsonl, _) => {
+            (OutputMode::Json, _) => {
                 let encoded = super::json::encode_result(result)
+                    .map_err(|_| CliError::output_write_failed())?;
+                self.write_stdout(&encoded)?;
+            }
+            (OutputMode::Jsonl, _) => {
+                let encoded = super::jsonl::encode_result(result)
                     .map_err(|_| CliError::output_write_failed())?;
                 self.write_stdout(&encoded)?;
             }
@@ -73,4 +78,3 @@ impl<'a, WOut: Write, WErr: Write> OutputSink<'a, WOut, WErr> {
             .map_err(|_| CliError::output_write_failed())
     }
 }
-
