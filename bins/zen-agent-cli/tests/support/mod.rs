@@ -8,6 +8,8 @@ use uuid::Uuid;
 pub mod command;
 #[allow(dead_code)]
 pub mod compatibility;
+#[allow(dead_code)]
+pub mod pty;
 
 pub async fn spawn_test_server() -> Result<(
     String,
