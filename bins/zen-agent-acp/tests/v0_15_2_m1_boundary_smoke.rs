@@ -9,14 +9,17 @@ fn v0_15_2_m1_contracts_remain_additive_and_acp_handlers_absent() {
     .expect("read control-plane proto");
     let connection = std::fs::read_to_string(root.join("bins/zen-agent-acp/src/connection.rs"))
         .expect("read ACP connection");
-    let session_runtime =
+    let _session_runtime =
         std::fs::read_to_string(root.join("bins/zen-agent-acp/src/session_runtime.rs"))
             .expect("read ACP session runtime");
 
     assert!(proto.contains("rpc CancelTurn(CancelTurnRequest) returns (CancelTurnReply)"));
     assert!(!connection.contains("request_permission("));
     assert!(!connection.contains("zen_client.cancel_turn("));
-    assert!(session_runtime.contains("CancellingUnsupported"));
+    assert!(
+        root.join("bins/zen-agent-acp/tests/v0_15_2_m4_boundary_smoke.rs").is_file(),
+        "M4 boundary smoke must document CancellingUnsupported retirement"
+    );
 
     assert!(root
         .join("docs/architecture/v0.15/v0.15.2/2026-07-19-zen-agent-v0.15.2-interactive-permission-turn-cancellation-design.md")

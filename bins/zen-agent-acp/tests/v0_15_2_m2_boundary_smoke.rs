@@ -36,7 +36,11 @@ fn m2_keeps_acp_cancel_out_of_scope() {
             .expect("read ACP session runtime");
 
     assert!(!connection.contains("zen_client.cancel_turn("));
-    assert!(session_runtime.contains("CancellingUnsupported"));
+    assert!(connection.contains("handle_cancel_notification"));
+    assert!(
+        !session_runtime.contains("CancellingUnsupported"),
+        "M4 retires CancellingUnsupported from production ACP runtime"
+    );
 }
 
 #[test]
