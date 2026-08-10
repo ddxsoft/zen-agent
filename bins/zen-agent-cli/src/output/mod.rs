@@ -9,6 +9,10 @@ pub mod error;
 pub use json::*;
 
 use anyhow::Result;
+use zen_agent_presentation::{
+    classify_runtime_event_for_safe_line, project_chat_event, ProjectionSession,
+};
+
 use crate::client;
 use crate::CliTerminalOutput;
 
@@ -77,6 +81,22 @@ fn safe_model_terminal_message(category: &str) -> &'static str {
 }
 
 pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
+    if let Some(line) = try_format_runtime_event_line_via_presentation(event) {
+        return line;
+    }
+    format_runtime_event_line_legacy(event)
+}
+
+fn try_format_runtime_event_line_via_presentation(
+    event: &client::RuntimeEventSnapshot,
+) -> Option<String> {
+    let input = classify_runtime_event_for_safe_line(event)?;
+    let mut session = ProjectionSession::new("cli:runtime-event-line");
+    let document = project_chat_event(&input, &mut session);
+    presentation::format_chat_runtime_event_line(event, &document).ok()
+}
+
+fn format_runtime_event_line_legacy(event: &client::RuntimeEventSnapshot) -> String {
     let summary = runtime_event_summary(event);
     let replay = if event.replay_kind.is_empty() {
         "SNAPSHOT"

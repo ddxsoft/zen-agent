@@ -1,4 +1,4 @@
-use zen_agent_tui::ui::{InteractiveChatState, render_interactive_chat_to_string};
+use zen_agent_tui::ui::{render_interactive_chat_to_string, InteractiveChatState};
 fn main() {
     let mut state = InteractiveChatState::for_session("session-1".to_owned());
     state.transcript_lines = vec![

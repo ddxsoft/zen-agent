@@ -278,7 +278,7 @@ fn chat_cli_adapter_preserves_safe_delta_bytes_and_rejects_raw_unknown_fallback(
     )
     .unwrap();
     assert!(!safe.contains(sentinel));
-    assert_ne!(
+    assert_eq!(
         safe,
         zen_agent_cli::format_runtime_event_line(&unknown_event)
     );

@@ -33,6 +33,10 @@ use crate::client::{
     WatchTriggerSnapshot,
 };
 use crate::composer::ComposerState;
+use zen_agent_presentation::{
+    classify_runtime_event_for_safe_line, project_chat_event, ChatEventInput, ChatEventPayload,
+    ProjectionSession,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TranscriptScrollPosition {
@@ -161,17 +165,85 @@ impl InteractiveChatState {
         }
     }
 
+    fn is_handled_interactive_runtime_event(event_type: &str) -> bool {
+        matches!(
+            event_type,
+            "UserPromptSubmitted"
+                | "AssistantTurnCompleted"
+                | "TaskStateChanged"
+                | "ApprovalRequired"
+                | "SessionInterrupted"
+                | "SessionResumed"
+                | "ApprovalResolved"
+                | "ToolCallCompleted"
+                | "ToolCallRequested"
+                | "ToolCallStarted"
+                | "ModelRetryScheduled"
+                | "ProviderClientRebuilt"
+                | "ModelFallbackSelected"
+                | "AssistantTurnInterrupted"
+                | "AssistantTurnFailed"
+                | "TurnCancelled"
+                | "ContextSignalEmitted"
+        )
+    }
+
+    fn push_safe_chat_activity_from_input(&mut self, input: &ChatEventInput) {
+        let mut session = ProjectionSession::new("tui:chat-safe");
+        let document = project_chat_event(input, &mut session);
+        if let Ok(activity) = crate::presentation::chat_event_activity(&document) {
+            if !activity.is_empty() {
+                self.push_semantic_activity(activity);
+            }
+        }
+    }
+
+    fn push_safe_chat_activity(&mut self, event: &RuntimeEventSnapshot) {
+        let Some(input) = classify_runtime_event_for_safe_line(event) else {
+            return;
+        };
+        self.push_safe_chat_activity_from_input(&input);
+    }
+
     pub fn apply_runtime_event(&mut self, event: &RuntimeEventSnapshot) {
         self.latest_sequence_no = event.latest_sequence_no.max(event.sequence_no);
         self.runtime_events.push(event.clone());
 
+        if let Some(input) = classify_runtime_event_for_safe_line(event) {
+            match &input.payload {
+                ChatEventPayload::AssistantDelta {
+                    accumulated_text, ..
+                } => {
+                    self.assistant_stream_text.push_str(accumulated_text);
+                    return;
+                }
+                ChatEventPayload::Malformed { .. } | ChatEventPayload::MissingField { .. } => {
+                    self.push_safe_chat_activity_from_input(&input);
+                    return;
+                }
+                ChatEventPayload::Unknown { .. }
+                    if !Self::is_handled_interactive_runtime_event(&event.event_type) =>
+                {
+                    self.push_safe_chat_activity_from_input(&input);
+                    return;
+                }
+                _ => {}
+            }
+        }
+
         let parsed = serde_json::from_str::<serde_json::Value>(&event.payload_json);
         let Ok(value) = parsed else {
-            self.apply_status_if_higher(
-                format!("event payload parse degraded: {}", event.event_type),
-                ChatStatusPriority::GenericActivity,
-                false,
-            );
+            if event.event_type == "AssistantDelta"
+                || !Self::is_handled_interactive_runtime_event(&event.event_type)
+            {
+                self.push_safe_chat_activity(event);
+            } else {
+                self.apply_status_if_higher(
+                    format!("event payload parse degraded: {}", event.event_type),
+                    ChatStatusPriority::GenericActivity,
+                    false,
+                );
+            }
             return;
         };
 
@@ -187,17 +259,6 @@ impl InteractiveChatState {
                     {
                         self.transcript_lines.push(line);
                     }
-                }
-            }
-            "AssistantDelta" => {
-                if let Some(delta_text) = value.get("delta_text").and_then(|text| text.as_str()) {
-                    self.assistant_stream_text.push_str(delta_text);
-                } else {
-                    self.apply_status_if_higher(
-                        format!("event payload parse degraded: {}", event.event_type),
-                        ChatStatusPriority::GenericActivity,
-                        false,
-                    );
                 }
             }
             "AssistantTurnCompleted" => {
@@ -513,7 +574,9 @@ impl InteractiveChatState {
                 self.latest_memory_signal = parse_memory_signal(note);
                 self.latest_recovery_signal = parse_recovery_signal(note);
             }
-            _ => {}
+            _ => {
+                self.push_safe_chat_activity(event);
+            }
         }
     }
 
@@ -692,10 +755,8 @@ pub fn draw_status_dashboard_with_catalog(
 ) {
     let mut projection_session =
         zen_agent_presentation::ProjectionSession::new("tui:status-dashboard");
-    let document = zen_agent_presentation::project_control_plane_status(
-        snapshot,
-        &mut projection_session,
-    );
+    let document =
+        zen_agent_presentation::project_control_plane_status(snapshot, &mut projection_session);
     let sections = crate::presentation::status_dashboard_sections(&document)
         .expect("status projector must emit a status block");
     let skill_catalog_lines = render_skill_catalog_summary_lines(skill_catalog, None).join("\n");
@@ -711,13 +772,13 @@ pub fn draw_status_dashboard_with_catalog(
 
     frame.render_widget(
         Paragraph::new(sections.connection)
-        .block(Block::default().title("Connection").borders(Borders::ALL)),
+            .block(Block::default().title("Connection").borders(Borders::ALL)),
         areas[0],
     );
 
     frame.render_widget(
         Paragraph::new(sections.version)
-        .block(Block::default().title("Version").borders(Borders::ALL)),
+            .block(Block::default().title("Version").borders(Borders::ALL)),
         areas[1],
     );
 
@@ -740,8 +801,7 @@ pub fn draw_status_dashboard_with_catalog(
     );
 
     frame.render_widget(
-        Paragraph::new(sections.session_shell)
-        .block(
+        Paragraph::new(sections.session_shell).block(
             Block::default()
                 .title("Session Shell")
                 .borders(Borders::ALL),
@@ -4283,8 +4343,7 @@ fn parse_recovery_signal(note: &str) -> Option<String> {
 fn describe_pending_approval(value: &serde_json::Value) -> String {
     let mut projection_session =
         zen_agent_presentation::ProjectionSession::new("tui:approval-event");
-    let document =
-        zen_agent_presentation::project_approval_event(value, &mut projection_session);
+    let document = zen_agent_presentation::project_approval_event(value, &mut projection_session);
     crate::presentation::pending_approval_description(&document)
         .unwrap_or_else(|_| "waiting for approval to proceed with approval required".to_owned())
 }

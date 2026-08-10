@@ -3,9 +3,9 @@ pub mod composer;
 pub mod config;
 pub mod dashboard;
 pub mod presentation;
-pub mod tool_result_legacy;
 #[cfg(any(test, feature = "test-helpers"))]
 pub mod test_support;
+pub mod tool_result_legacy;
 pub mod ui;
 
 pub use composer::{ComposerState, DEFAULT_HISTORY_CAPACITY};
@@ -1062,9 +1062,7 @@ pub async fn run_interactive_chat_terminal(
                             InteractiveKeyAction::SubmitComposer => {
                                 if let Some(prompt_text) = state.composer.take_submit_text() {
                                     match client::parse_skill_directive(&prompt_text) {
-                                        client::SkillDirectiveParseResult::Directive(
-                                            directive,
-                                        ) => {
+                                        client::SkillDirectiveParseResult::Directive(directive) => {
                                             let outcome =
                                                 state.active_skills.apply_directive(directive);
                                             state.skill_status_line = outcome.message;

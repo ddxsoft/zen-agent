@@ -233,9 +233,9 @@ fn cli_format_runtime_event_unknown_type_exact() {
     );
     let line = zen_agent_cli::format_runtime_event_line(&event);
     assert_line_fixture("unknown_event", &line, "unknown_event.line.txt");
-    eprintln!(
-        "CLI_UNKNOWN_PAYLOAD_SENTINEL_VISIBLE={}",
-        line.contains("ZEN_NONSECRET_PAYLOAD_SENTINEL_v0_18_0")
+    assert!(
+        !line.contains("ZEN_NONSECRET_PAYLOAD_SENTINEL_v0_18_0"),
+        "unknown runtime event line must omit raw payload"
     );
 }
 

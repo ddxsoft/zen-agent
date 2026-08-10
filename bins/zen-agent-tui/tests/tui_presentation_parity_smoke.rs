@@ -263,6 +263,43 @@ fn chat_tui_adapter_emits_typed_activity_without_raw_payload() {
 }
 
 #[test]
+fn chat_tui_interactive_state_applies_safe_unknown_without_raw_payload() {
+    use zen_agent_tui::client::RuntimeEventSnapshot;
+    use zen_agent_tui::ui::InteractiveChatState;
+
+    let sentinel = "raw-payload-sentinel";
+    let mut state = InteractiveChatState::for_session("session-1".to_owned());
+    state.apply_runtime_event(&RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 9,
+        event_type: "TotallyUnknownEvent".to_owned(),
+        payload_json: format!(r#"{{"marker":"{sentinel}"}}"#),
+        recorded_at: "2026-08-08T00:00:00Z".to_owned(),
+        requested_after_sequence_no: 8,
+        latest_sequence_no: 9,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+    let activity = state.latest_tool_activity.join("\n");
+    assert!(activity.contains(zen_agent_presentation::UNKNOWN_PAYLOAD_OMITTED_MARKER));
+    assert!(!activity.contains(sentinel));
+
+    state.apply_runtime_event(&RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 10,
+        event_type: "AssistantDelta".to_owned(),
+        payload_json: "{".to_owned(),
+        recorded_at: "2026-08-08T00:00:01Z".to_owned(),
+        requested_after_sequence_no: 9,
+        latest_sequence_no: 10,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+    let activity = state.latest_tool_activity.join("\n");
+    assert!(activity.contains(zen_agent_presentation::UNKNOWN_PAYLOAD_OMITTED_MARKER));
+}
+
+#[test]
 fn tui_source_boundary_excludes_raw_payload_from_migrated_formatters() {
     let migrated = include_str!("../src/presentation.rs");
     for forbidden in [
@@ -271,7 +308,10 @@ fn tui_source_boundary_excludes_raw_payload_from_migrated_formatters() {
         "latest_provider_error_message",
         "serde_json::from_str",
     ] {
-        assert!(!migrated.contains(forbidden), "forbidden token: {forbidden}");
+        assert!(
+            !migrated.contains(forbidden),
+            "forbidden token: {forbidden}"
+        );
     }
     let legacy = include_str!("../src/tool_result_legacy.rs");
     assert!(legacy.contains("output_json"));
