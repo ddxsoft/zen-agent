@@ -1,6 +1,9 @@
 mod support;
 
-use zen_agent_cli::args::{AskArgs, CanonicalCommand, SessionCommand, TaskCommand};
+use zen_agent_cli::args::{
+    AskArgs, CanonicalCommand, ChannelCommand, KnowledgeCommand, McpCommand, SchedulerCommand,
+    SessionCommand, SkillCommand, SkillsCommand, TaskCommand,
+};
 use zen_agent_cli::dispatch::{dispatch_typed, ColorMode, CommandContext, OutputMode};
 
 #[tokio::test]
@@ -51,6 +54,37 @@ async fn conversation_session_task_return_typed_outcomes() -> anyhow::Result<()>
     .expect("task list outcome");
     assert!(tasks.payload.data["tasks"].as_array().is_some());
 
+    support::shutdown_test_server(shutdown_tx, server_task).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn resource_domains_return_typed_outcomes() -> anyhow::Result<()> {
+    let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+    let context = CommandContext::from_endpoint_with_modes(
+        endpoint,
+        OutputMode::Json,
+        ColorMode::Never,
+    )?;
+    let commands = vec![
+        CanonicalCommand::Skill(SkillCommand::Catalog {
+            command: SkillsCommand::List {
+                refresh: false,
+                json: false,
+            },
+        }),
+        CanonicalCommand::Mcp(McpCommand::List),
+        CanonicalCommand::Channel(ChannelCommand::List),
+        CanonicalCommand::Knowledge(KnowledgeCommand::List { json: false }),
+        CanonicalCommand::Scheduler(SchedulerCommand::Status { json: false }),
+    ];
+    for command in commands {
+        let outcome = dispatch_typed(&context, command)
+            .await
+            .expect("resource typed outcome");
+        assert!(outcome.payload.data.is_object());
+        assert!(!outcome.payload.human.is_empty());
+    }
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())
 }

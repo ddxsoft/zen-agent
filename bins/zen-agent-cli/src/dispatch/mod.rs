@@ -180,6 +180,11 @@ pub async fn dispatch_typed(
         CanonicalCommand::Ask(args) => chat::dispatch_ask_typed(context, args).await,
         CanonicalCommand::Session(command) => session::dispatch_typed(context, command).await,
         CanonicalCommand::Task(command) => task::dispatch_typed(context, command).await,
+        CanonicalCommand::Skill(command) => skills::dispatch_typed(context, command).await,
+        CanonicalCommand::Mcp(command) => mcp::dispatch_typed(context, command).await,
+        CanonicalCommand::Channel(command) => channels::dispatch_typed(context, command).await,
+        CanonicalCommand::Knowledge(command) => knowledge::dispatch_typed(context, command).await,
+        CanonicalCommand::Scheduler(command) => scheduler::dispatch_typed(context, command).await,
         _ => Err(crate::output::CliError::usage(
             "M2_TYPED_DISPATCH_PENDING",
             "canonical domain has not migrated to typed output",

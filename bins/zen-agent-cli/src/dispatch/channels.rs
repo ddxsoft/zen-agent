@@ -2,7 +2,7 @@ use anyhow::Result;
 
 use crate::args::{ChannelCommand, Command};
 
-use super::{CommandContext, DispatchRoute};
+use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, DispatchRoute};
 
 pub(crate) fn route(command: &ChannelCommand) -> DispatchRoute {
     let action = match command {
@@ -33,6 +33,36 @@ pub(crate) fn route(command: &ChannelCommand) -> DispatchRoute {
         ChannelCommand::GatewaySend { .. } => "gateway-send",
     };
     DispatchRoute::new("channel", action)
+}
+
+pub(crate) async fn dispatch_typed(
+    context: &CommandContext,
+    command: ChannelCommand,
+) -> CommandResult {
+    match command {
+        ChannelCommand::List => {
+            let channels = crate::client::list_channels(context.client.endpoint().to_owned())
+                .await
+                .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let rendered = crate::format_channels(&channels);
+            let data = serde_json::json!({
+                "channels": channels.iter().map(|channel| serde_json::json!({
+                    "adapter_id": channel.adapter_id,
+                    "kind": channel.kind,
+                    "state": channel.state,
+                    "risk_class": channel.risk_class,
+                    "capabilities": channel.capabilities,
+                    "governance_decision": channel.governance_decision,
+                    "governance_reason_code": channel.governance_reason_code,
+                })).collect::<Vec<_>>()
+            });
+            Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+        }
+        _ => Err(crate::output::CliError::usage(
+            "M2_TYPED_DISPATCH_PENDING",
+            "channel action has not migrated to typed output",
+        )),
+    }
 }
 
 pub(crate) async fn dispatch(context: &CommandContext, command: ChannelCommand) -> Result<()> {
