@@ -32,6 +32,7 @@ impl From<View> for zen_agent_tui::LegacyView {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum UiModeArg {
+    Legacy,
     Next,
 }
 
@@ -104,34 +105,42 @@ struct Cli {
     once: bool,
 }
 
-#[tokio::main]
+impl Cli {
+    fn into_launch_request(self) -> zen_agent_tui::TuiLaunchRequest {
+        zen_agent_tui::TuiLaunchRequest {
+            target: match self.ui {
+                None | Some(UiModeArg::Legacy) => zen_agent_tui::TuiTarget::Legacy,
+                Some(UiModeArg::Next) => zen_agent_tui::TuiTarget::Next,
+            },
+            endpoint: self.endpoint,
+            profile_dir: self.profile_dir,
+            session_id: self.session_id,
+            skill_names: self.skill_names,
+            event_mode: self.event_mode.into(),
+            legacy: zen_agent_tui::LegacyLaunchOptions {
+                view: self.view.map(Into::into),
+                tab: self.tab,
+                task_id: self.task_id,
+                adapter_id: self.adapter_id,
+                goal_id: self.goal_id,
+                workspace_id: self.workspace_id,
+                channel_adapter_id: self.channel_adapter_id,
+                server_id: self.server_id,
+                scope: self.scope,
+                limit: self.limit,
+                once: self.once,
+            },
+        }
+    }
+}
+
+const SHIM_WARNING: &str = "warning[ZEN0183_DEPRECATED_COMMAND]: `zen-tui` is deprecated; use `zen --ui legacy`; removal: v0.18.4";
+
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    zen_agent_tui::launch(zen_agent_tui::TuiLaunchRequest {
-        target: match cli.ui {
-            Some(UiModeArg::Next) => zen_agent_tui::TuiTarget::Next,
-            None => zen_agent_tui::TuiTarget::Legacy,
-        },
-        endpoint: cli.endpoint,
-        profile_dir: cli.profile_dir,
-        session_id: cli.session_id,
-        skill_names: cli.skill_names,
-        event_mode: cli.event_mode.into(),
-        legacy: zen_agent_tui::LegacyLaunchOptions {
-            view: cli.view.map(Into::into),
-            tab: cli.tab,
-            task_id: cli.task_id,
-            adapter_id: cli.adapter_id,
-            goal_id: cli.goal_id,
-            workspace_id: cli.workspace_id,
-            channel_adapter_id: cli.channel_adapter_id,
-            server_id: cli.server_id,
-            scope: cli.scope,
-            limit: cli.limit,
-            once: cli.once,
-        },
-    })
-    .await
+    eprintln!("{SHIM_WARNING}");
+    zen_agent_tui::launch(cli.into_launch_request()).await
 }
 
 #[cfg(test)]

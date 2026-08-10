@@ -21,3 +21,19 @@ fn binary_main_delegates_to_library_launch_once() {
         );
     }
 }
+
+#[test]
+fn shim_warning_is_static_and_mentions_v0184() {
+    let source = include_str!("../src/main.rs");
+    assert!(source.contains("ZEN0183_DEPRECATED_COMMAND"));
+    assert!(source.contains("use `zen --ui legacy`"));
+    assert!(source.contains("removal: v0.18.4"));
+    for forbidden in [
+        "std::process::Command",
+        "Command::new(",
+        "zen.exe",
+        "zen-agent-tui.exe",
+    ] {
+        assert!(!source.contains(forbidden));
+    }
+}
