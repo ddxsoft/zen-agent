@@ -1,7 +1,10 @@
+#[allow(dead_code)]
+mod support;
+
 use std::collections::HashSet;
 
 use clap::Parser;
-use serde::Deserialize;
+use support::compatibility::{equivalence_cases, parse_and_normalize};
 use zen_agent_cli::args::Cli;
 use zen_agent_cli::compatibility::{normalize, MigrationDisposition, COMMAND_MIGRATIONS};
 
@@ -91,39 +94,17 @@ fn milestone_named_legacy_paths_have_direct_characterization() {
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct EquivalenceCase {
-    historical_variant: String,
-    legacy_argv: Vec<String>,
-    canonical_argv: Vec<String>,
-    canonical_path: String,
-}
-
 #[test]
 fn every_manifest_row_has_equivalent_parse_case() {
-    let cases: Vec<EquivalenceCase> =
-        serde_json::from_str(include_str!("fixtures/cli_v0_18_3/legacy_equivalence.json"))
-            .expect("valid equivalence fixture");
+    let cases = equivalence_cases();
     assert_eq!(cases.len(), COMMAND_MIGRATIONS.len());
 
     for (case, row) in cases.iter().zip(COMMAND_MIGRATIONS) {
         assert_eq!(case.historical_variant, row.historical_variant);
         assert_eq!(case.canonical_path, row.canonical_path);
 
-        let legacy = normalize(
-            Cli::try_parse_from(&case.legacy_argv)
-                .unwrap_or_else(|error| panic!("legacy parse {}: {error}", case.historical_variant))
-                .command,
-        )
-        .unwrap_or_else(|error| panic!("legacy normalize {}: {error}", case.historical_variant));
-        let canonical = normalize(
-            Cli::try_parse_from(&case.canonical_argv)
-                .unwrap_or_else(|error| {
-                    panic!("canonical parse {}: {error}", case.historical_variant)
-                })
-                .command,
-        )
-        .unwrap_or_else(|error| panic!("canonical normalize {}: {error}", case.historical_variant));
+        let legacy = parse_and_normalize(&case.legacy_argv, &[]);
+        let canonical = parse_and_normalize(&case.canonical_argv, &[]);
 
         assert_eq!(
             format!("{:?}", legacy.command),
