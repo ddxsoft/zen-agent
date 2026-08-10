@@ -21,4 +21,7 @@ pub use mcp::{
     build_sse_mcp_operator_service_for_test, http_mcp_trust_policy_for_test,
     sse_mcp_trust_policy_for_test, stdio_mcp_trust_policy_for_test,
 };
-pub use runtime_test_builder::{MemoryAwareZenAgentApp, RuntimeTestBuilder};
+pub use runtime_test_builder::{
+    combined_system_message_content, submit_prompt_and_wait_for_terminal, MemoryAwareZenAgentApp,
+    RuntimeTestBuilder,
+};

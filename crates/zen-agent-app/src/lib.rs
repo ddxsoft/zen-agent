@@ -53,6 +53,7 @@ pub use app::test_support::{
     MemoryAwareZenAgentApp, ProfileRecallFailingTestAppService, ProjectionReadSpyRuntimeEventStore,
     ProjectionReadTestAppService, RecallFailingTestAppService, RuntimeTestBuilder,
     RuntimeTestContext, SkillPackageCatalogService, WriteFailingTestAppService,
+    combined_system_message_content, submit_prompt_and_wait_for_terminal,
 };
 pub use app::wiring::{
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,

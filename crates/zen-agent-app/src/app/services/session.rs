@@ -186,12 +186,57 @@ impl SessionService {
         &self,
         submit: F,
         chat_model: &M,
+        expected_user_prompt: Option<&str>,
     ) -> Result<Vec<zen_agent_domain::ModelMessage>>
     where
         F: Future<Output = Result<crate::session::api::SubmitPromptResult>>,
         M: CapturedMessagesPort + ?Sized,
     {
-        submit.await?;
+        use std::time::Duration;
+        use tokio::time::{sleep, timeout};
+        use zen_agent_domain::{AssistantTurnCompletedPayload, ModelMessageRole};
+
+        let ack = submit.await?;
+        timeout(Duration::from_secs(10), async {
+            loop {
+                let events = self
+                    .list_runtime_events_after(ack.session_id.clone(), 0)
+                    .await?;
+                if events.iter().any(|event| {
+                    event.event_kind == "AssistantTurnCompleted"
+                        && serde_json::from_str::<AssistantTurnCompletedPayload>(
+                            &event.payload_json,
+                        )
+                        .map(|payload| payload.turn_id == ack.turn_id)
+                        .unwrap_or(false)
+                }) {
+                    break;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+            Ok::<(), anyhow::Error>(())
+        })
+        .await
+        .map_err(|_| anyhow!("timeout waiting for prompt model capture"))??;
+
+        if let Some(expected_prompt) = expected_user_prompt {
+            timeout(Duration::from_secs(10), async {
+                loop {
+                    let messages = chat_model.captured_messages();
+                    if messages.iter().any(|message| {
+                        message.role == ModelMessageRole::User
+                            && message.content.contains(expected_prompt)
+                    }) {
+                        break;
+                    }
+                    sleep(Duration::from_millis(20)).await;
+                }
+                Ok::<(), anyhow::Error>(())
+            })
+            .await
+            .map_err(|_| anyhow!("timeout waiting for captured user prompt"))??;
+        }
+
         Ok(chat_model.captured_messages())
     }
 

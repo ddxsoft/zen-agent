@@ -1439,8 +1439,9 @@ async fn long_session_uses_projection_and_continues_when_memory_recall_degrades(
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
 
-    assert!(captured[0].content.contains("COMPRESSED CONTEXT"));
-    assert!(captured[0].content.contains("projection=persisted"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(system.contains("COMPRESSED CONTEXT"));
+    assert!(system.contains("projection=persisted"));
 
     let diagnostics = degraded
         .session()
@@ -1510,7 +1511,7 @@ async fn working_memory_partition_dedupes_and_survives_primary_recall_failure() 
             "use working memory".to_owned(),
         )
         .await?;
-    let system = captured.first().expect("system message").content.as_str();
+    let system = zen_agent_app::combined_system_message_content(&captured);
 
     assert!(system.contains("WORKING MEMORY"));
     assert!(system.contains("Zen Agent M4 duplicate"));
@@ -1564,7 +1565,7 @@ async fn working_memory_partition_keeps_latest_record_for_duplicate_key() -> Res
             "use latest working memory".to_owned(),
         )
         .await?;
-    let system = captured.first().expect("system message").content.as_str();
+    let system = zen_agent_app::combined_system_message_content(&captured);
 
     assert!(system.contains("WORKING MEMORY"));
     assert!(system.contains("latest project value"));

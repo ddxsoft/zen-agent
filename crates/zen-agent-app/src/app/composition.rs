@@ -1166,6 +1166,7 @@ impl RuntimeArchitecture {
         &self,
         submit: F,
         chat_model: &M,
+        expected_user_prompt: Option<&str>,
     ) -> anyhow::Result<Vec<zen_agent_domain::ModelMessage>>
     where
         F: std::future::Future<Output = anyhow::Result<SubmitPromptResult>>,
@@ -1173,7 +1174,7 @@ impl RuntimeArchitecture {
     {
         self.services
             .session
-            .submit_prompt_and_capture_messages(submit, chat_model)
+            .submit_prompt_and_capture_messages(submit, chat_model, expected_user_prompt)
             .await
     }
 

@@ -344,7 +344,8 @@ async fn resumed_session_can_continue_after_reopen_with_persisted_projection() -
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
 
-    assert!(captured[0].content.contains("COMPRESSED CONTEXT"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(system.contains("COMPRESSED CONTEXT"));
     assert!(!captured.iter().any(|item| item.content == "turn-0"));
     Ok(())
 }

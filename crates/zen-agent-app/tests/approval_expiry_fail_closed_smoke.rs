@@ -1,7 +1,35 @@
+use std::time::Duration;
+
 use anyhow::Result;
-use time::{Duration, OffsetDateTime};
+use time::{Duration as TimeDuration, OffsetDateTime};
+use tokio::time::timeout;
 use uuid::Uuid;
 use zen_agent_app::{ExpirePendingApprovalsInput, SubmitPromptInput};
+use zen_agent_domain::ApprovalRequiredPayload;
+
+async fn wait_for_approval_required(
+    app: &zen_agent_app::ZenAgentApp,
+    session_id: &str,
+) -> Result<ApprovalRequiredPayload> {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let events = app
+                .session()
+                .list_runtime_events_after(session_id.to_owned(), 0)
+                .await?;
+            if let Some(event) = events
+                .iter()
+                .find(|event| event.event_kind == "ApprovalRequired")
+            {
+                return serde_json::from_str(&event.payload_json)
+                    .map_err(anyhow::Error::from);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("timeout waiting for ApprovalRequired"))?
+}
 
 #[tokio::test]
 async fn expiry_denies_only_acp_approvals_and_is_idempotent() -> Result<()> {
@@ -20,18 +48,22 @@ async fn expiry_denies_only_acp_approvals_and_is_idempotent() -> Result<()> {
             skill_names: Vec::new(),
         })
         .await?;
-    let legacy = app
-        .session()
+    app.session()
         .submit_prompt(
             legacy_session.session_id.clone(),
             "approval:keep legacy pending".to_owned(),
         )
         .await?;
 
+    let acp_required =
+        wait_for_approval_required(&app, &acp_session.session_id).await?;
+    let legacy_required =
+        wait_for_approval_required(&app, &legacy_session.session_id).await?;
+
     let first = app
         .task()
         .expire_pending_approvals(ExpirePendingApprovalsInput {
-            now: OffsetDateTime::now_utc() + Duration::seconds(61),
+            now: OffsetDateTime::now_utc() + TimeDuration::seconds(61),
             limit: 100,
         })
         .await?;
@@ -39,7 +71,7 @@ async fn expiry_denies_only_acp_approvals_and_is_idempotent() -> Result<()> {
 
     let acp_approval = app
         .task()
-        .get_approval_request(acp.approval_request_id.expect("ACP approval"))
+        .get_approval_request(acp_required.approval_request_id)
         .await?
         .expect("stored ACP approval");
     assert_eq!(acp_approval.approval_state, "DENIED");
@@ -56,7 +88,7 @@ async fn expiry_denies_only_acp_approvals_and_is_idempotent() -> Result<()> {
 
     let legacy_approval = app
         .task()
-        .get_approval_request(legacy.approval_request_id.expect("legacy approval"))
+        .get_approval_request(legacy_required.approval_request_id)
         .await?
         .expect("stored legacy approval");
     assert_eq!(legacy_approval.approval_state, "PENDING");
@@ -69,7 +101,7 @@ async fn expiry_denies_only_acp_approvals_and_is_idempotent() -> Result<()> {
     let second = app
         .task()
         .expire_pending_approvals(ExpirePendingApprovalsInput {
-            now: OffsetDateTime::now_utc() + Duration::seconds(120),
+            now: OffsetDateTime::now_utc() + TimeDuration::seconds(120),
             limit: 100,
         })
         .await?;
@@ -102,8 +134,8 @@ async fn expiry_rejects_unbounded_scans_and_late_approval() -> Result<()> {
     }
 
     let session = app.session().start_session().await?;
-    let waiting = app
-        .session()
+    let session_id = session.session_id.clone();
+    app.session()
         .submit_prompt_with_input(SubmitPromptInput {
             session_id: session.session_id,
             turn_id: Some(Uuid::new_v4().to_string()),
@@ -111,10 +143,11 @@ async fn expiry_rejects_unbounded_scans_and_late_approval() -> Result<()> {
             skill_names: Vec::new(),
         })
         .await?;
-    let approval_id = waiting.approval_request_id.expect("approval");
+    let required = wait_for_approval_required(&app, &session_id).await?;
+    let approval_id = required.approval_request_id;
     app.task()
         .expire_pending_approvals(ExpirePendingApprovalsInput {
-            now: OffsetDateTime::now_utc() + Duration::seconds(61),
+            now: OffsetDateTime::now_utc() + TimeDuration::seconds(61),
             limit: 100,
         })
         .await?;

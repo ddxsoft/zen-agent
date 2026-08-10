@@ -73,11 +73,13 @@ impl MemoryAwareZenAgentApp {
         session_id: String,
         prompt_text: String,
     ) -> Result<Vec<ModelMessage>> {
+        let expected_prompt = prompt_text.clone();
         self.app
             .architecture()
             .submit_prompt_and_capture_messages(
                 self.app.session().submit_prompt(session_id, prompt_text),
                 &self.chat_model,
+                Some(expected_prompt.as_str()),
             )
             .await
     }
@@ -1537,4 +1539,51 @@ fn mcp_operator_fixture_catalog() -> crate::McpOperatorConfigCatalogInput {
             message: "invalid MCP config fixture".to_owned(),
         }],
     }
+}
+
+pub fn combined_system_message_content(messages: &[ModelMessage]) -> String {
+    use zen_agent_domain::ModelMessageRole;
+    messages
+        .iter()
+        .filter(|message| message.role == ModelMessageRole::System)
+        .map(|message| message.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+pub async fn submit_prompt_and_wait_for_terminal(
+    service: &ZenAgentApp,
+    session_id: impl Into<String>,
+    prompt_text: impl Into<String>,
+) -> Result<crate::session::api::SubmitPromptResult> {
+    use std::time::Duration;
+    use tokio::time::{sleep, timeout};
+    use zen_agent_domain::AssistantTurnCompletedPayload;
+
+    let session_id = session_id.into();
+    let ack = service
+        .session()
+        .submit_prompt(session_id.clone(), prompt_text.into())
+        .await?;
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let events = service
+                .session()
+                .list_runtime_events_after(session_id.clone(), 0)
+                .await?;
+            if events.iter().any(|event| {
+                event.event_kind == "AssistantTurnCompleted"
+                    && serde_json::from_str::<AssistantTurnCompletedPayload>(&event.payload_json)
+                        .map(|payload| payload.turn_id == ack.turn_id)
+                        .unwrap_or(false)
+            }) {
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("timeout waiting for AssistantTurnCompleted"))??;
+    Ok(ack)
 }

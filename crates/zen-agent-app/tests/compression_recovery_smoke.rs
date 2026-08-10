@@ -23,6 +23,10 @@ use zen_agent_ports::{
     ToolOutputCompactorPort,
 };
 
+fn system_prompt(messages: &[ModelMessage]) -> String {
+    zen_agent_app::combined_system_message_content(messages)
+}
+
 #[test]
 fn prompt_sections_keep_projection_and_recovery_evidence_order() {
     let rendered = zen_agent_app::compose_projection_sections_for_test(
@@ -499,7 +503,7 @@ async fn optional_llm_transcript_autocompact_respects_threshold_tokens() -> Resu
     let captured = service
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
-    let system = captured.first().expect("system").content.as_str();
+    let system = system_prompt(&captured);
     assert!(!system.contains("LLM COMPACTION CHECKPOINT"));
 
     let diagnostics = service
@@ -1422,10 +1426,12 @@ async fn context_service_reuses_projection_and_preserves_recovery_metadata() -> 
     let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
-            .session()
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
-            .await?;
+        zen_agent_app::submit_prompt_and_wait_for_terminal(
+            &service,
+            started.session_id.clone(),
+            format!("turn-{turn}"),
+        )
+        .await?;
     }
 
     let snapshot = service
@@ -1449,17 +1455,19 @@ async fn default_llm_compaction_policy_does_not_change_prompt_compression_path()
     let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
-            .session()
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
-            .await?;
+        zen_agent_app::submit_prompt_and_wait_for_terminal(
+            &service,
+            started.session_id.clone(),
+            format!("turn-{turn}"),
+        )
+        .await?;
     }
 
     let captured = service
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
 
-    let system = captured.first().expect("system message").content.as_str();
+    let system = system_prompt(&captured);
     assert!(system.contains("COMPRESSED CONTEXT"));
     assert!(!system.contains("LLM COMPACTION CHECKPOINT"));
     assert!(!system.contains("provider=stub"));
@@ -1479,17 +1487,19 @@ async fn enabled_llm_compaction_uses_stub_summary_for_prompt_checkpoint() -> Res
     let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
-            .session()
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
-            .await?;
+        zen_agent_app::submit_prompt_and_wait_for_terminal(
+            &service,
+            started.session_id.clone(),
+            format!("turn-{turn}"),
+        )
+        .await?;
     }
 
     let captured = service
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
 
-    let system = captured.first().expect("system message").content.as_str();
+    let system = system_prompt(&captured);
     assert!(system.contains("LLM COMPACTION CHECKPOINT"));
     let diagnostics = service
         .session()
@@ -1530,7 +1540,7 @@ async fn enabled_llm_compaction_skips_prompt_checkpoint_below_pressure_threshold
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
 
-    let system = captured.first().expect("system message").content.as_str();
+    let system = system_prompt(&captured);
     assert!(!system.contains("LLM COMPACTION CHECKPOINT"));
     let diagnostics = service
         .session()
@@ -1564,7 +1574,7 @@ async fn enabled_llm_compaction_skips_when_pressure_below_warn_threshold() -> Re
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
 
-    let system = captured.first().expect("system message").content.as_str();
+    let system = system_prompt(&captured);
     assert!(!system.contains("LLM COMPACTION CHECKPOINT"));
     Ok(())
 }
@@ -1591,12 +1601,7 @@ async fn enabled_llm_compaction_uses_stub_summary_for_reactive_retry() -> Result
 
     let requests = model.requests();
     assert_eq!(requests.len(), 2);
-    let retry_system = requests[1]
-        .messages
-        .first()
-        .expect("retry system message")
-        .content
-        .as_str();
+    let retry_system = system_prompt(&requests[1].messages);
     assert!(retry_system.contains("LLM COMPACTION CHECKPOINT"));
     assert!(retry_system.contains("reactive_retry_compaction"));
     let diagnostics = service
@@ -1833,10 +1838,12 @@ async fn recovery_rebuild_exposes_lifecycle_source_range_and_reason() -> Result<
     let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
-            .session()
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
-            .await?;
+        zen_agent_app::submit_prompt_and_wait_for_terminal(
+            &service,
+            started.session_id.clone(),
+            format!("turn-{turn}"),
+        )
+        .await?;
     }
 
     let event_store = SqliteRuntimeStateStore::connect(&db_url).await?;
@@ -1874,10 +1881,12 @@ async fn reopened_submit_prefers_persisted_projection_and_replays_only_tail_turn
     let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
-            .session()
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
-            .await?;
+        zen_agent_app::submit_prompt_and_wait_for_terminal(
+            &service,
+            started.session_id.clone(),
+            format!("turn-{turn}"),
+        )
+        .await?;
     }
     drop(service);
 
@@ -1889,7 +1898,8 @@ async fn reopened_submit_prefers_persisted_projection_and_replays_only_tail_turn
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
 
-    assert!(captured[0].content.contains("COMPRESSED CONTEXT"));
+    let system = system_prompt(&captured);
+    assert!(system.contains("COMPRESSED CONTEXT"));
     assert!(!captured.iter().any(|item| item.content == "turn-0"));
     assert!(captured.iter().any(|item| item.content == "turn-5"));
     Ok(())
@@ -1930,10 +1940,12 @@ async fn tool_rule_truncation_remains_diagnostic() -> Result<()> {
             .await?;
     }
     for turn in 0..6 {
-        service
-            .session()
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
-            .await?;
+        zen_agent_app::submit_prompt_and_wait_for_terminal(
+            &service,
+            started.session_id.clone(),
+            format!("turn-{turn}"),
+        )
+        .await?;
     }
     drop(service);
 
@@ -1978,18 +1990,19 @@ async fn reopened_submit_reuses_persisted_projection_after_tool_turn_without_ful
     let started = service.session().start_session().await?;
 
     for turn in 0..4 {
-        service
-            .session()
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
-            .await?;
-    }
-    service
-        .session()
-        .submit_prompt(
+        zen_agent_app::submit_prompt_and_wait_for_terminal(
+            &service,
             started.session_id.clone(),
-            "tool:native.echo {\"text\":\"hello\"}".to_owned(),
+            format!("turn-{turn}"),
         )
         .await?;
+    }
+    zen_agent_app::submit_prompt_and_wait_for_terminal(
+        &service,
+        started.session_id.clone(),
+        "tool:native.echo {\"text\":\"hello\"}".to_owned(),
+    )
+    .await?;
     drop(service);
 
     let reopened = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -2000,7 +2013,8 @@ async fn reopened_submit_reuses_persisted_projection_after_tool_turn_without_ful
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
 
-    assert!(captured[0].content.contains("COMPRESSED CONTEXT"));
+    let system = system_prompt(&captured);
+    assert!(system.contains("COMPRESSED CONTEXT"));
     assert!(captured
         .iter()
         .any(|item| item.content.contains("tool:native.echo")));
@@ -2029,10 +2043,12 @@ async fn resumed_prompt_explains_recovery_inputs_after_projection_reuse() -> Res
         )
         .await?;
     for turn in 0..6 {
-        service
-            .session()
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
-            .await?;
+        zen_agent_app::submit_prompt_and_wait_for_terminal(
+            &service,
+            started.session_id.clone(),
+            format!("turn-{turn}"),
+        )
+        .await?;
     }
     drop(service);
 
@@ -2044,10 +2060,11 @@ async fn resumed_prompt_explains_recovery_inputs_after_projection_reuse() -> Res
         .submit_prompt_and_capture_messages(started.session_id, "follow-up".to_owned())
         .await?;
 
-    assert!(captured[0].content.contains("RECOVERY INPUTS"));
-    assert!(captured[0].content.contains("projection=persisted"));
-    assert!(captured[0].content.contains("memory_blocks=1"));
-    assert!(captured[0].content.contains("replay_events="));
+    let system = system_prompt(&captured);
+    assert!(system.contains("RECOVERY INPUTS"));
+    assert!(system.contains("projection=persisted"));
+    assert!(system.contains("memory_blocks=1"));
+    assert!(system.contains("replay_events="));
     Ok(())
 }
 
@@ -2061,10 +2078,12 @@ async fn recovery_degrades_to_event_replay_when_projection_store_read_fails() ->
     let started = service.session().start_session().await?;
 
     for turn in 0..3 {
-        service
-            .session()
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
-            .await?;
+        zen_agent_app::submit_prompt_and_wait_for_terminal(
+            &service,
+            started.session_id.clone(),
+            format!("turn-{turn}"),
+        )
+        .await?;
     }
 
     let session_id = SessionId(Uuid::parse_str(&started.session_id)?);
@@ -2117,18 +2136,19 @@ async fn projection_rebuild_preserves_failed_and_partial_tool_semantics() -> Res
         )
         .await
         .expect_err("failing tool should fail");
-    let _ = service
-        .session()
-        .submit_prompt(
+    zen_agent_app::submit_prompt_and_wait_for_terminal(
+        &service,
+        started.session_id.clone(),
+        "tool:native.fs.read {\"path\":\"large.txt\"}".to_owned(),
+    )
+    .await?;
+    for turn in 0..5 {
+        zen_agent_app::submit_prompt_and_wait_for_terminal(
+            &service,
             started.session_id.clone(),
-            "tool:native.fs.read {\"path\":\"large.txt\"}".to_owned(),
+            format!("tail-turn-{turn}"),
         )
         .await?;
-    for turn in 0..5 {
-        service
-            .session()
-            .submit_prompt(started.session_id.clone(), format!("tail-turn-{turn}"))
-            .await?;
     }
 
     let event_store = SqliteRuntimeStateStore::connect(&db_url).await?;
@@ -2163,10 +2183,12 @@ async fn latest_projection_reuse_replays_tail_tool_failure_after_reopen() -> Res
     let started = service.session().start_session().await?;
 
     for turn in 0..6 {
-        service
-            .session()
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
-            .await?;
+        zen_agent_app::submit_prompt_and_wait_for_terminal(
+            &service,
+            started.session_id.clone(),
+            format!("turn-{turn}"),
+        )
+        .await?;
     }
     drop(service);
 
@@ -2192,8 +2214,9 @@ async fn latest_projection_reuse_replays_tail_tool_failure_after_reopen() -> Res
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
         .await?;
 
-    assert!(captured[0].content.contains("COMPRESSED CONTEXT"));
-    assert!(captured[0].content.contains("projection=persisted"));
+    let system = system_prompt(&captured);
+    assert!(system.contains("COMPRESSED CONTEXT"));
+    assert!(system.contains("projection=persisted"));
     assert!(captured
         .iter()
         .any(|item| item.content.contains("tool_failed")));
