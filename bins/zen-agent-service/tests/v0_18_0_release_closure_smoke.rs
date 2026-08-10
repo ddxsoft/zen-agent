@@ -48,15 +48,16 @@ fn v0_18_0_release_bundle_is_complete_and_conditional() {
     let closure = read(required[4]);
     for marker in [
         "Implemented / Conditional",
-        "serialized workspace regression: DEFERRED",
-        "Chat production cutover: BLOCKED",
+        "serialized workspace regression: PASS",
+        "Chat production cutover: CLI+TUI complete",
         "Diagnostics provenance: RAW_FORWARDED",
         "Tool Result: shadow-only",
     ] {
         assert!(closure.contains(marker), "missing closure marker: {marker}");
     }
     assert!(!closure.contains("Status: release-ready"));
-    assert!(!closure.contains("serialized workspace regression: PASS"));
+    assert!(!closure.contains("serialized workspace regression: DEFERRED"));
+    assert!(!closure.contains("Chat production cutover: BLOCKED"));
 }
 
 #[test]
