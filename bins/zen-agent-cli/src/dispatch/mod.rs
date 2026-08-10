@@ -187,7 +187,7 @@ fn launch_facts(
 }
 
 pub async fn run_cli_typed(cli: Cli, input: InvocationInput) -> RootExecution {
-    run_cli_typed_with_policy(cli, input, DefaultUiPolicy::Legacy).await
+    run_cli_typed_with_policy(cli, input, DefaultUiPolicy::Next).await
 }
 
 pub async fn run_cli_typed_with_policy(

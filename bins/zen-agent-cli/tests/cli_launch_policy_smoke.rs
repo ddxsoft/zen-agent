@@ -16,19 +16,19 @@ fn root_and_chat_accept_only_legacy_ui() {
 }
 
 #[test]
-fn production_wrapper_is_hard_wired_to_legacy() {
+fn production_wrapper_is_hard_wired_to_next() {
     let source = include_str!("../src/dispatch/mod.rs");
-    assert!(source.contains("run_cli_typed_with_policy(cli, input, DefaultUiPolicy::Legacy)"));
+    assert!(source.contains("run_cli_typed_with_policy(cli, input, DefaultUiPolicy::Next)"));
     for forbidden in ["std::env::var", "profile.default_ui", "hidden_next"] {
         assert!(!source.contains(forbidden));
     }
 }
 
 #[test]
-fn next_policy_is_reachable_only_from_the_rehearsal_binary() {
+fn next_policy_is_hard_wired_in_production_and_rehearsal() {
     let production = include_str!("../src/main.rs");
     let rehearsal = include_str!("../src/bin/zen_m3_next_rehearsal.rs");
-    assert!(!production.contains("DefaultUiPolicy::Next"));
+    assert_eq!(production.matches("DefaultUiPolicy::Next").count(), 1);
     assert_eq!(rehearsal.matches("DefaultUiPolicy::Next").count(), 1);
     for forbidden in ["std::env::var", "--ui-next", "profile_dir.join"] {
         assert!(!rehearsal.contains(forbidden));
