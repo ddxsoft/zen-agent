@@ -68,6 +68,7 @@ function Start-RehearsalService([string]$setName, [string]$setPath, [string]$bin
     Start-Process -FilePath (Join-Path $setPath 'zen-agent-service.exe') `
         -ArgumentList @('serve', '--bind-address', $bind, '--database-url', $databaseUrl) `
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr `
+        -Environment @{ ZEN_AGENT_MODEL_PROVIDER = 'stub' } `
         -WindowStyle Hidden -PassThru
 }
 
@@ -260,7 +261,7 @@ finally {
 }
 
 $transcriptPath = Join-Path $resolvedStage 'rehearsal-transcript.json'
-$transcript | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 $transcriptPath
+ConvertTo-Json -InputObject @($transcript) -Depth 12 | Set-Content -Encoding utf8 $transcriptPath
 if ($null -ne $restoreFailure) {
     throw "BLOCKED: previous matching set restore failed: $restoreFailure"
 }
