@@ -473,12 +473,19 @@ pub async fn render_cli_command(endpoint: String, command: Command) -> Result<St
             emit!("{output}");
         }
         Command::Ask(args) => {
+            let session_id = args.session_id.clone().ok_or_else(|| {
+                anyhow::anyhow!("ask requires --session-id")
+            })?;
+            let prompt_text = args
+                .explicit_message()
+                .ok_or_else(|| anyhow::anyhow!("ask requires a message"))?
+                .to_owned();
             rendered.push_str(
                 &Box::pin(render_cli_command(
                     endpoint,
                     Command::Prompt {
-                        session_id: args.session_id,
-                        prompt_text: args.prompt_text,
+                        session_id,
+                        prompt_text,
                         skill_names: args.skill_names,
                         stream: args.stream,
                         stream_limit: args.stream_limit,
@@ -493,6 +500,7 @@ pub async fn render_cli_command(endpoint: String, command: Command) -> Result<St
             event_mode,
             message,
             positional_message,
+            plain: _,
             ui: _,
         } => {
             let args = crate::chat_repl::ChatCommandArgs {

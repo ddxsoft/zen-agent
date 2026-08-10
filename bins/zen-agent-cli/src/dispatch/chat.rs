@@ -21,6 +21,7 @@ pub(crate) async fn dispatch_chat(context: &CommandContext, args: ChatArgs) -> R
             event_mode: args.event_mode,
             message: args.message,
             positional_message: args.positional_message,
+            plain: args.plain,
             ui: None,
         },
     )
@@ -36,6 +37,7 @@ pub(crate) async fn dispatch_chat_typed(context: &CommandContext, args: ChatArgs
             event_mode: args.event_mode,
             message: args.message,
             positional_message: args.positional_message,
+            plain: args.plain,
             ui: None,
         },
     )
@@ -43,11 +45,19 @@ pub(crate) async fn dispatch_chat_typed(context: &CommandContext, args: ChatArgs
 }
 
 pub(crate) async fn dispatch_ask(context: &CommandContext, args: AskArgs) -> Result<()> {
+    let session_id = args
+        .session_id
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("ask requires --session-id"))?;
+    let prompt_text = args
+        .explicit_message()
+        .ok_or_else(|| anyhow::anyhow!("ask requires a message"))?
+        .to_owned();
     super::run_cli_command(
         context.client.endpoint().to_owned(),
         Command::Prompt {
-            session_id: args.session_id,
-            prompt_text: args.prompt_text,
+            session_id,
+            prompt_text,
             skill_names: args.skill_names,
             stream: args.stream,
             stream_limit: args.stream_limit,
@@ -57,11 +67,21 @@ pub(crate) async fn dispatch_ask(context: &CommandContext, args: AskArgs) -> Res
 }
 
 pub(crate) async fn dispatch_ask_typed(context: &CommandContext, args: AskArgs) -> CommandResult {
+    let session_id = args.session_id.clone().ok_or_else(|| {
+        crate::output::CliError::usage(
+            "SESSION_REQUIRED",
+            "ask requires --session-id",
+        )
+    })?;
+    let prompt_text = args
+        .explicit_message()
+        .ok_or_else(|| crate::output::CliError::usage("INPUT_REQUIRED", "ask requires a message"))?
+        .to_owned();
     if args.stream {
         let rendered = crate::run_streaming_prompt_command_with_skills(
             context.client.endpoint().to_owned(),
-            args.session_id,
-            args.prompt_text,
+            session_id,
+            prompt_text,
             args.skill_names,
             args.stream_limit,
         )
@@ -75,8 +95,8 @@ pub(crate) async fn dispatch_ask_typed(context: &CommandContext, args: AskArgs) 
 
     let snapshot = crate::client::submit_prompt_with_skills(
         context.client.endpoint().to_owned(),
-        args.session_id,
-        args.prompt_text,
+        session_id,
+        prompt_text,
         args.skill_names,
     )
     .await

@@ -28,8 +28,10 @@ async fn conversation_session_task_return_typed_outcomes() -> anyhow::Result<()>
     let asked = dispatch_typed(
         &context,
         CanonicalCommand::Ask(AskArgs {
-            session_id,
-            prompt_text: "hello typed output".to_owned(),
+            session_id: Some(session_id),
+            message: Some("hello typed output".to_owned()),
+            positional_message: None,
+            each_line: false,
             skill_names: Vec::new(),
             stream: false,
             stream_limit: 16,

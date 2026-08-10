@@ -46,6 +46,7 @@ pub fn normalize(command: Command) -> Result<NormalizedCommand, clap::Error> {
             event_mode,
             message,
             positional_message,
+            plain,
             ui: _,
         } => canonical(CanonicalCommand::Chat(ChatArgs {
             session_id,
@@ -53,6 +54,7 @@ pub fn normalize(command: Command) -> Result<NormalizedCommand, clap::Error> {
             event_mode,
             message,
             positional_message,
+            plain,
         })),
         Command::Ask(args) => canonical(CanonicalCommand::Ask(args)),
         Command::Session { command } => canonical(CanonicalCommand::Session(command)),
@@ -100,8 +102,10 @@ pub fn normalize(command: Command) -> Result<NormalizedCommand, clap::Error> {
         } => legacy(
             "Prompt",
             CanonicalCommand::Ask(AskArgs {
-                session_id,
-                prompt_text,
+                session_id: Some(session_id),
+                message: None,
+                positional_message: Some(prompt_text),
+                each_line: false,
                 skill_names,
                 stream,
                 stream_limit,

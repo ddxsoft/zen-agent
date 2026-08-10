@@ -48,8 +48,9 @@ fn canonical_conversation_and_work_domains() {
     .command
     {
         Command::Ask(args) => {
-            assert_eq!(args.session_id, "session-1");
-            assert_eq!(args.prompt_text, "hello");
+            assert_eq!(args.session_id.as_deref(), Some("session-1"));
+            assert_eq!(args.explicit_message(), Some("hello"));
+            assert!(!args.each_line);
             assert_eq!(args.skill_names, ["safe-execution"]);
             assert!(args.stream);
             assert_eq!(args.stream_limit, 7);

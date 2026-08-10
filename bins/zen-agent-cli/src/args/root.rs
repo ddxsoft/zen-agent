@@ -3,8 +3,9 @@
 use clap::{Args, Subcommand};
 
 use super::{
-    CallArgs, ChannelCommand, CompletionShell, ConfigCommand, KnowledgeCommand, McpCommand,
-    OpsCommand, SchedulerCommand, SessionSkillsCommand, SkillCommand, TaskGraphCommand,
+    chat::{AskArgs, ChatArgs}, CallArgs, ChannelCommand, CompletionShell, ConfigCommand,
+    KnowledgeCommand, McpCommand, OpsCommand, SchedulerCommand, SessionSkillsCommand, SkillCommand,
+    TaskGraphCommand,
 };
 
 #[derive(Debug)]
@@ -22,29 +23,6 @@ pub enum CanonicalCommand {
     Config(ConfigCommand),
     Call(CallArgs),
     Completions(CompletionShell),
-}
-
-#[derive(Debug, Args)]
-pub struct AskArgs {
-    #[arg(long)]
-    pub session_id: String,
-    #[arg(value_name = "MESSAGE")]
-    pub prompt_text: String,
-    #[arg(long = "skill")]
-    pub skill_names: Vec<String>,
-    #[arg(long)]
-    pub stream: bool,
-    #[arg(long, default_value_t = 16)]
-    pub stream_limit: usize,
-}
-
-#[derive(Debug)]
-pub struct ChatArgs {
-    pub session_id: Option<String>,
-    pub skill_names: Vec<String>,
-    pub event_mode: crate::chat_repl::ChatEventModeArg,
-    pub message: Option<String>,
-    pub positional_message: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]

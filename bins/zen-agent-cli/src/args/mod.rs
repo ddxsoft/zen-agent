@@ -28,7 +28,8 @@ mod task;
 pub use call::CallArgs;
 pub use config::{ConfigCommand, ConfigModelCommand, ProviderCommand};
 pub use ops::{ApprovalCommand, OpsCommand};
-pub use root::{AskArgs, CanonicalCommand, ChatArgs, SessionCommand, TaskArgs, TaskCommand};
+pub use chat::{AskArgs, ChatArgs};
+pub use root::{CanonicalCommand, SessionCommand, TaskArgs, TaskCommand};
 pub use skills::SkillCommand;
 
 #[derive(Debug, Parser)]
@@ -156,6 +157,11 @@ pub enum Command {
         message: Option<String>,
         #[arg(value_name = "MESSAGE")]
         positional_message: Option<String>,
+        #[arg(
+            long,
+            conflicts_with_all = ["message", "positional_message", "ui"]
+        )]
+        plain: bool,
         #[arg(long, value_enum)]
         ui: Option<ExplicitUiArg>,
     },
@@ -2584,6 +2590,7 @@ mod parsing_tests {
                 event_mode,
                 message,
                 positional_message,
+                plain,
                 ui,
             } => {
                 assert!(session_id.is_none());
@@ -2591,6 +2598,7 @@ mod parsing_tests {
                 assert_eq!(event_mode, crate::chat_repl::ChatEventModeArg::Stream);
                 assert_eq!(message.as_deref(), Some("hello from flag"));
                 assert!(positional_message.is_none());
+                assert!(!plain);
                 assert!(ui.is_none());
             }
             other => panic!("unexpected command: {other:?}"),
@@ -2608,6 +2616,7 @@ mod parsing_tests {
                 event_mode,
                 message,
                 positional_message,
+                plain,
                 ui,
             } => {
                 assert!(session_id.is_none());
@@ -2615,6 +2624,7 @@ mod parsing_tests {
                 assert_eq!(event_mode, crate::chat_repl::ChatEventModeArg::Stream);
                 assert!(message.is_none());
                 assert_eq!(positional_message.as_deref(), Some("hello positional"));
+                assert!(!plain);
                 assert!(ui.is_none());
             }
             other => panic!("unexpected command: {other:?}"),
@@ -2643,6 +2653,7 @@ mod parsing_tests {
                 event_mode,
                 message,
                 positional_message,
+                plain,
                 ui,
             } => {
                 assert_eq!(session_id.as_deref(), Some("session-1"));
@@ -2656,6 +2667,7 @@ mod parsing_tests {
                 assert_eq!(event_mode, crate::chat_repl::ChatEventModeArg::Poll);
                 assert!(message.is_none());
                 assert!(positional_message.is_none());
+                assert!(!plain);
                 assert!(ui.is_none());
             }
             other => panic!("unexpected command: {other:?}"),
