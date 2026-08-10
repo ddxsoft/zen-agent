@@ -19,4 +19,6 @@ Commands:
 Options:
       --endpoint <ENDPOINT>        
       --profile-dir <PROFILE_DIR>  
+      --output <OUTPUT>            [possible values: human, plain, json, jsonl, quiet]
+      --color <COLOR>              [default: auto] [possible values: auto, always, never]
   -h, --help                       Print help

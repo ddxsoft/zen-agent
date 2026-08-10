@@ -39,6 +39,12 @@ pub struct Cli {
     pub endpoint: Option<String>,
     #[arg(long)]
     pub profile_dir: Option<std::path::PathBuf>,
+    #[arg(long, global = true, value_enum)]
+    pub output: Option<crate::output::OutputMode>,
+    #[arg(long, global = true, value_enum, default_value_t)]
+    pub color: crate::output::ColorMode,
+    #[arg(long, global = true, hide = true)]
+    pub json: bool,
     #[command(subcommand)]
     pub command: Command,
 }

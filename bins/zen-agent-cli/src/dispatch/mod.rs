@@ -95,8 +95,13 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
     let Cli {
         endpoint,
         profile_dir,
+        output,
+        color,
+        json,
         command,
     } = cli;
+
+    let output = crate::output::resolve_output_mode(output, json)?;
 
     let canonical = crate::compatibility::normalize(command)?.command;
 
@@ -115,7 +120,7 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
                     std::process::exit(1);
                 }
             };
-            let context = CommandContext::from_endpoint(endpoint)?;
+            let context = CommandContext::from_endpoint_with_modes(endpoint, output, color)?;
             dispatch(context, CanonicalCommand::Call(args)).await
         }
         CanonicalCommand::Ops(OpsCommand::Doctor {
@@ -124,7 +129,7 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
         }) => run_doctor_root(endpoint, profile_dir, json, continue_on_failure).await,
         canonical => {
             let endpoint = crate::config::service_endpoint_with_profile(endpoint, profile_dir)?;
-            let context = CommandContext::from_endpoint(endpoint)?;
+            let context = CommandContext::from_endpoint_with_modes(endpoint, output, color)?;
             dispatch(context, canonical).await
         }
     }

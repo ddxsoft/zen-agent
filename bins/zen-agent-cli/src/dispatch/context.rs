@@ -1,21 +1,7 @@
 use tokio_util::sync::CancellationToken;
 use zen_agent_client::{ClientError, ZenAgentClient};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutputMode {
-    Human,
-    Plain,
-    Json,
-    Jsonl,
-    Quiet,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColorMode {
-    Auto,
-    Always,
-    Never,
-}
+pub use crate::output::{ColorMode, OutputMode};
 
 #[derive(Debug)]
 pub struct CommandContext {
@@ -27,10 +13,18 @@ pub struct CommandContext {
 
 impl CommandContext {
     pub fn from_endpoint(endpoint: impl Into<String>) -> Result<Self, ClientError> {
+        Self::from_endpoint_with_modes(endpoint, OutputMode::Human, ColorMode::Auto)
+    }
+
+    pub fn from_endpoint_with_modes(
+        endpoint: impl Into<String>,
+        output: OutputMode,
+        color: ColorMode,
+    ) -> Result<Self, ClientError> {
         Ok(Self {
             client: ZenAgentClient::connect_lazy(endpoint)?,
-            output: OutputMode::Human,
-            color: ColorMode::Auto,
+            output,
+            color,
             cancellation: CancellationToken::new(),
         })
     }

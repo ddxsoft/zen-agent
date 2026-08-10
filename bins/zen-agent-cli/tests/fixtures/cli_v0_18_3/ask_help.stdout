@@ -6,6 +6,8 @@ Arguments:
 Options:
       --session-id <SESSION_ID>      
       --skill <SKILL_NAMES>          
+      --output <OUTPUT>              [possible values: human, plain, json, jsonl, quiet]
       --stream                       
+      --color <COLOR>                [default: auto] [possible values: auto, always, never]
       --stream-limit <STREAM_LIMIT>  [default: 16]
   -h, --help                         Print help

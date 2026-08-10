@@ -1,12 +1,14 @@
 //! CLI output formatters and JSON helpers.
 pub mod human;
 pub mod json;
+pub mod mode;
 pub mod presentation;
 pub mod tool_result_legacy;
 pub mod events;
 pub mod error;
 
 pub use json::*;
+pub use mode::{color_enabled, resolve_output_mode, ColorMode, OutputMode};
 
 use anyhow::Result;
 use zen_agent_presentation::{
