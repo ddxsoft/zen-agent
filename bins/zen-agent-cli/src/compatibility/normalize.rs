@@ -46,6 +46,7 @@ pub fn normalize(command: Command) -> Result<NormalizedCommand, clap::Error> {
             event_mode,
             message,
             positional_message,
+            ui: _,
         } => canonical(CanonicalCommand::Chat(ChatArgs {
             session_id,
             skill_names,

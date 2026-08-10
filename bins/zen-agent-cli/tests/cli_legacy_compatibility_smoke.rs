@@ -10,7 +10,8 @@ use zen_agent_cli::compatibility::{normalize, COMMAND_MIGRATIONS};
 fn prompt_normalizes_to_ask_with_one_static_notice() {
     let cli = Cli::try_parse_from(["zen", "prompt", "session-secret", "token=never-print"])
         .expect("legacy argv parses");
-    let normalized = normalize(cli.command).expect("legacy argv normalizes");
+    let normalized =
+        normalize(cli.command.expect("legacy argv has a command")).expect("legacy argv normalizes");
     let notice = normalized.notice.expect("deprecated command has notice");
     assert_eq!(notice.code, "ZEN0183_DEPRECATED_COMMAND");
     assert_eq!(notice.legacy_path, "prompt");
@@ -28,7 +29,12 @@ fn prompt_normalizes_to_ask_with_one_static_notice() {
 fn canonical_ask_has_no_notice() {
     let cli = Cli::try_parse_from(["zen", "ask", "--session-id", "s", "hello"])
         .expect("canonical argv parses");
-    assert!(normalize(cli.command).expect("normalize").notice.is_none());
+    assert!(
+        normalize(cli.command.expect("canonical argv has a command"))
+            .expect("normalize")
+            .notice
+            .is_none()
+    );
 }
 
 #[test]

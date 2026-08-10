@@ -28,9 +28,7 @@ mod task;
 pub use call::CallArgs;
 pub use config::{ConfigCommand, ConfigModelCommand, ProviderCommand};
 pub use ops::{ApprovalCommand, OpsCommand};
-pub use root::{
-    AskArgs, CanonicalCommand, ChatArgs, SessionCommand, TaskArgs, TaskCommand,
-};
+pub use root::{AskArgs, CanonicalCommand, ChatArgs, SessionCommand, TaskArgs, TaskCommand};
 pub use skills::SkillCommand;
 
 #[derive(Debug, Parser)]
@@ -45,8 +43,15 @@ pub struct Cli {
     pub color: crate::output::ColorMode,
     #[arg(long, global = true, hide = true)]
     pub json: bool,
+    #[arg(long, value_enum)]
+    pub ui: Option<ExplicitUiArg>,
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ExplicitUiArg {
+    Legacy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -151,6 +156,8 @@ pub enum Command {
         message: Option<String>,
         #[arg(value_name = "MESSAGE")]
         positional_message: Option<String>,
+        #[arg(long, value_enum)]
+        ui: Option<ExplicitUiArg>,
     },
     #[command(display_order = 3)]
     Session {
@@ -227,9 +234,7 @@ pub enum Command {
     #[command(hide = true)]
     ProviderProfiles,
     #[command(hide = true)]
-    ProviderCheck {
-        profile_name: Option<String>,
-    },
+    ProviderCheck { profile_name: Option<String> },
     #[command(hide = true)]
     Runtime {
         #[command(subcommand)]
@@ -261,13 +266,9 @@ pub enum Command {
         json: bool,
     },
     #[command(hide = true)]
-    SwitchModel {
-        model: String,
-    },
+    SwitchModel { model: String },
     #[command(hide = true)]
-    SwitchProviderProfile {
-        profile_name: String,
-    },
+    SwitchProviderProfile { profile_name: String },
     #[command(hide = true)]
     GatewaySend {
         gateway_name: String,
@@ -368,19 +369,13 @@ pub enum Command {
         json: bool,
     },
     #[command(hide = true)]
-    InterruptSession {
-        session_id: String,
-    },
+    InterruptSession { session_id: String },
     #[command(hide = true)]
-    ResumeSession {
-        session_id: String,
-    },
+    ResumeSession { session_id: String },
     #[command(hide = true)]
     RememberedApprovals,
     #[command(hide = true)]
-    RevokeRememberedApproval {
-        remembered_approval_id: String,
-    },
+    RevokeRememberedApproval { remembered_approval_id: String },
     #[command(hide = true)]
     Profile {
         #[command(subcommand)]
@@ -1594,18 +1589,41 @@ pub enum MemoryImportanceCommand {
     },
 }
 
-
-
 #[cfg(test)]
 mod parsing_tests {
     use super::*;
     use clap::Parser;
-    use clap::ValueEnum;
+    use std::ffi::OsString;
+
+    struct TestCli {
+        command: Command,
+    }
+
+    impl TestCli {
+        fn parse_from<I, T>(itr: I) -> Self
+        where
+            I: IntoIterator<Item = T>,
+            T: Into<OsString> + Clone,
+        {
+            Self::try_parse_from(itr).unwrap_or_else(|error| error.exit())
+        }
+
+        fn try_parse_from<I, T>(itr: I) -> Result<Self, clap::Error>
+        where
+            I: IntoIterator<Item = T>,
+            T: Into<OsString> + Clone,
+        {
+            let parsed = Cli::try_parse_from(itr)?;
+            Ok(Self {
+                command: parsed.command.expect("test argv must contain a command"),
+            })
+        }
+    }
 
     #[test]
     fn parses_session_skill_commands_and_rejects_session_skill_flag() {
         for (verb, expected) in [("attach", "attach"), ("detach", "detach")] {
-            let cli = Cli::parse_from([
+            let cli = TestCli::parse_from([
                 "zen-agent-cli",
                 "session-skills",
                 verb,
@@ -1629,7 +1647,7 @@ mod parsing_tests {
                 _ => panic!("unexpected session skill command"),
             }
         }
-        let status = Cli::parse_from([
+        let status = TestCli::parse_from([
             "zen-agent-cli",
             "session-skills",
             "status",
@@ -1642,7 +1660,7 @@ mod parsing_tests {
                 command: SessionSkillsCommand::Status { .. }
             }
         ));
-        assert!(Cli::try_parse_from([
+        assert!(TestCli::try_parse_from([
             "zen-agent-cli",
             "chat",
             "--session-skill",
@@ -1653,7 +1671,7 @@ mod parsing_tests {
 
     #[test]
     fn cli_parser_accepts_memory_recall_command() {
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen",
             "memory",
             "recall",
@@ -1704,16 +1722,16 @@ mod parsing_tests {
 
     #[test]
     fn cli_parser_accepts_chat_workflow_commands() {
-        let cli = Cli::parse_from(["zen-agent-cli", "start-session"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "start-session"]);
         assert!(matches!(cli.command, Command::StartSession));
 
-        let cli = Cli::parse_from(["zen-agent-cli", "models"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "models"]);
         assert!(matches!(cli.command, Command::Models));
 
-        let cli = Cli::parse_from(["zen-agent-cli", "provider-profiles"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "provider-profiles"]);
         assert!(matches!(cli.command, Command::ProviderProfiles));
 
-        let cli = Cli::parse_from(["zen-agent-cli", "task-graph", "list", "--limit", "5"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "task-graph", "list", "--limit", "5"]);
         match cli.command {
             Command::TaskGraph {
                 command: TaskGraphCommand::List { limit },
@@ -1721,7 +1739,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from(["zen-agent-cli", "task-graph", "inspect", "task-1"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "task-graph", "inspect", "task-1"]);
         match cli.command {
             Command::TaskGraph {
                 command: TaskGraphCommand::Inspect { task_id },
@@ -1729,7 +1747,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "task-graph",
             "plan",
@@ -1770,7 +1788,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from(["zen-agent-cli", "task-graph", "plan", "approve", "plan-1"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "task-graph", "plan", "approve", "plan-1"]);
         assert!(matches!(
             cli.command,
             Command::TaskGraph {
@@ -1780,7 +1798,7 @@ mod parsing_tests {
             }
         ));
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "skill-packages",
             "inspect",
@@ -1793,13 +1811,13 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from(["zen-agent-cli", "switch-model", "stub-alt"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "switch-model", "stub-alt"]);
         match cli.command {
             Command::SwitchModel { model } => assert_eq!(model, "stub-alt"),
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from(["zen-agent-cli", "switch-provider-profile", "backup-stub"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "switch-provider-profile", "backup-stub"]);
         match cli.command {
             Command::SwitchProviderProfile { profile_name } => {
                 assert_eq!(profile_name, "backup-stub")
@@ -1807,7 +1825,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from(["zen-agent-cli", "prompt", "session-1", "hello"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "prompt", "session-1", "hello"]);
         match cli.command {
             Command::Prompt {
                 session_id,
@@ -1825,7 +1843,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "prompt",
             "session-1",
@@ -1850,7 +1868,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "prompt",
             "session-1",
@@ -1875,7 +1893,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "readiness",
             "--session",
@@ -1909,7 +1927,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "watch-events",
             "session-1",
@@ -1935,7 +1953,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from(["zen-agent-cli", "approve", "approval-1", "--note", "ok"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "approve", "approval-1", "--note", "ok"]);
         match cli.command {
             Command::Approve {
                 approval_request_id,
@@ -1949,7 +1967,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "approve",
             "approval-1",
@@ -1970,7 +1988,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from(["zen-agent-cli", "deny", "approval-2", "--note", "no"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "deny", "approval-2", "--note", "no"]);
         match cli.command {
             Command::Deny {
                 approval_request_id,
@@ -1982,10 +2000,10 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from(["zen-agent-cli", "remembered-approvals"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "remembered-approvals"]);
         assert!(matches!(cli.command, Command::RememberedApprovals));
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "revoke-remembered-approval",
             "remembered-1",
@@ -1999,7 +2017,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from(["zen-agent-cli", "profile", "list", "--state", "ACTIVE"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "profile", "list", "--state", "ACTIVE"]);
         match cli.command {
             Command::Profile { command } => match command {
                 ProfileCommand::List { state, limit } => {
@@ -2011,7 +2029,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "skill-candidates",
             "accept",
@@ -2033,7 +2051,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "learning-intents",
             "approve",
@@ -2059,7 +2077,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "skill-lifecycle",
             "activate",
@@ -2080,7 +2098,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from(["zen-agent-cli", "channel", "list"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "channel", "list"]);
         match cli.command {
             Command::Channel {
                 command: ChannelCommand::List,
@@ -2088,7 +2106,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from(["zen-agent-cli", "channel", "enable", "feishu.default"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "channel", "enable", "feishu.default"]);
         match cli.command {
             Command::Channel {
                 command: ChannelCommand::Enable { adapter_id },
@@ -2096,7 +2114,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "channel",
             "approve",
@@ -2132,7 +2150,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "channel",
             "reset",
@@ -2160,7 +2178,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "stewardship",
             "goal",
@@ -2188,7 +2206,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "memory-evidence",
             "default",
@@ -2215,7 +2233,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "autonomy",
             "delegation",
@@ -2256,7 +2274,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "autonomy",
             "level",
@@ -2284,7 +2302,7 @@ mod parsing_tests {
 
     #[test]
     fn cli_parses_remote_registry_commands() {
-        let cli = Cli::parse_from(["zen-agent-cli", "registry", "list"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "registry", "list"]);
         assert!(matches!(
             cli.command,
             Command::Registry {
@@ -2292,10 +2310,10 @@ mod parsing_tests {
             }
         ));
 
-        let cli = Cli::parse_from(["zen-agent-cli", "registry", "catalog", "registry.docs"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "registry", "catalog", "registry.docs"]);
         assert!(matches!(cli.command, Command::Registry { .. }));
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "registry",
             "approve-review",
@@ -2324,7 +2342,7 @@ mod parsing_tests {
 
     #[test]
     fn cli_parser_accepts_scheduled_automation_commands() {
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "stewardship",
             "scheduled-automation",
@@ -2351,7 +2369,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "stewardship",
             "scheduled-automation",
@@ -2370,7 +2388,7 @@ mod parsing_tests {
 
     #[test]
     fn cli_parser_accepts_schedule_commands() {
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "stewardship",
             "schedule",
@@ -2396,7 +2414,7 @@ mod parsing_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "stewardship",
             "schedule",
@@ -2440,7 +2458,7 @@ mod parsing_tests {
             let mut full = vec!["zen-agent-cli"];
             full.extend_from_slice(args);
             assert!(matches!(
-                Cli::parse_from(full).command,
+                TestCli::parse_from(full).command,
                 Command::Stewardship {
                     command: StewardshipCommand::Schedule { .. }
                 }
@@ -2450,7 +2468,7 @@ mod parsing_tests {
 
     #[test]
     fn cli_parses_mcp_operator_commands() {
-        let cli = Cli::parse_from(["zen-agent-cli", "mcp", "list"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "mcp", "list"]);
         assert!(matches!(
             cli.command,
             Command::Mcp {
@@ -2458,7 +2476,7 @@ mod parsing_tests {
             }
         ));
 
-        let cli = Cli::parse_from(["zen-agent-cli", "mcp", "inspect", "docs"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "mcp", "inspect", "docs"]);
         assert!(matches!(
             cli.command,
             Command::Mcp {
@@ -2466,7 +2484,7 @@ mod parsing_tests {
             }
         ));
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "mcp",
             "disable",
@@ -2492,7 +2510,7 @@ mod parsing_tests {
             let mut full = vec!["zen-agent-cli"];
             full.extend_from_slice(args);
             assert!(matches!(
-                Cli::parse_from(full).command,
+                TestCli::parse_from(full).command,
                 Command::Mcp {
                     command: McpCommand::Authorize { .. }
                         | McpCommand::AuthorizationStatus { .. }
@@ -2501,7 +2519,7 @@ mod parsing_tests {
             ));
         }
 
-        let cli = Cli::parse_from(["zen-agent-cli", "mcp", "authorize", "--pkce", "docs"]);
+        let cli = TestCli::parse_from(["zen-agent-cli", "mcp", "authorize", "--pkce", "docs"]);
         match cli.command {
             Command::Mcp {
                 command: McpCommand::Authorize { pkce, server_id },
@@ -2515,7 +2533,7 @@ mod parsing_tests {
 
     #[test]
     fn cli_parses_executable_lifecycle_commands() {
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "executable-source",
             "inspect",
@@ -2529,7 +2547,7 @@ mod parsing_tests {
             }
         ));
 
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen-agent-cli",
             "executable-source",
             "degrade",
@@ -2557,7 +2575,7 @@ mod parsing_tests {
 
     #[test]
     fn chat_cli_parses_message_flag_with_short_m() {
-        let cli = Cli::parse_from(["zen", "chat", "-m", "hello from flag"]);
+        let cli = TestCli::parse_from(["zen", "chat", "-m", "hello from flag"]);
 
         match cli.command {
             Command::Chat {
@@ -2566,15 +2584,14 @@ mod parsing_tests {
                 event_mode,
                 message,
                 positional_message,
+                ui,
             } => {
                 assert!(session_id.is_none());
                 assert!(skill_names.is_empty());
-                assert_eq!(
-                    event_mode,
-                    crate::chat_repl::ChatEventModeArg::Stream
-                );
+                assert_eq!(event_mode, crate::chat_repl::ChatEventModeArg::Stream);
                 assert_eq!(message.as_deref(), Some("hello from flag"));
                 assert!(positional_message.is_none());
+                assert!(ui.is_none());
             }
             other => panic!("unexpected command: {other:?}"),
         }
@@ -2582,7 +2599,7 @@ mod parsing_tests {
 
     #[test]
     fn chat_cli_parses_positional_message() {
-        let cli = Cli::parse_from(["zen", "chat", "hello positional"]);
+        let cli = TestCli::parse_from(["zen", "chat", "hello positional"]);
 
         match cli.command {
             Command::Chat {
@@ -2591,15 +2608,14 @@ mod parsing_tests {
                 event_mode,
                 message,
                 positional_message,
+                ui,
             } => {
                 assert!(session_id.is_none());
                 assert!(skill_names.is_empty());
-                assert_eq!(
-                    event_mode,
-                    crate::chat_repl::ChatEventModeArg::Stream
-                );
+                assert_eq!(event_mode, crate::chat_repl::ChatEventModeArg::Stream);
                 assert!(message.is_none());
                 assert_eq!(positional_message.as_deref(), Some("hello positional"));
+                assert!(ui.is_none());
             }
             other => panic!("unexpected command: {other:?}"),
         }
@@ -2607,7 +2623,7 @@ mod parsing_tests {
 
     #[test]
     fn chat_cli_parses_session_skill_and_poll_event_mode() {
-        let cli = Cli::parse_from([
+        let cli = TestCli::parse_from([
             "zen",
             "chat",
             "--session-id",
@@ -2627,6 +2643,7 @@ mod parsing_tests {
                 event_mode,
                 message,
                 positional_message,
+                ui,
             } => {
                 assert_eq!(session_id.as_deref(), Some("session-1"));
                 assert_eq!(
@@ -2639,13 +2656,14 @@ mod parsing_tests {
                 assert_eq!(event_mode, crate::chat_repl::ChatEventModeArg::Poll);
                 assert!(message.is_none());
                 assert!(positional_message.is_none());
+                assert!(ui.is_none());
             }
             other => panic!("unexpected command: {other:?}"),
         }
     }
     #[test]
     fn parses_skills_list_and_explain_commands() {
-        let list = Cli::parse_from(["zen-agent-cli", "skills", "list", "--refresh", "--json"]);
+        let list = TestCli::parse_from(["zen-agent-cli", "skills", "list", "--refresh", "--json"]);
         assert!(matches!(
             list.command,
             Command::Skills {
@@ -2656,7 +2674,7 @@ mod parsing_tests {
             }
         ));
 
-        let explain = Cli::parse_from([
+        let explain = TestCli::parse_from([
             "zen-agent-cli",
             "skills",
             "explain",
@@ -2678,7 +2696,7 @@ mod parsing_tests {
 
     #[test]
     fn parses_skills_recommend_with_repeated_active_skills() {
-        let cli = Cli::try_parse_from([
+        let cli = TestCli::try_parse_from([
             "zen",
             "skills",
             "recommend",
@@ -2701,14 +2719,16 @@ mod parsing_tests {
 
     #[test]
     fn skills_recommend_requires_prompt() {
-        assert!(Cli::try_parse_from(["zen", "skills", "recommend"]).is_err());
+        assert!(TestCli::try_parse_from(["zen", "skills", "recommend"]).is_err());
     }
 
     #[test]
     fn skills_recommend_rejects_blank_prompt_and_zero_limit() {
-        assert!(Cli::try_parse_from(["zen", "skills", "recommend", "--prompt", "",]).is_err());
-        assert!(Cli::try_parse_from(["zen", "skills", "recommend", "--prompt", "   ",]).is_err());
-        assert!(Cli::try_parse_from([
+        assert!(TestCli::try_parse_from(["zen", "skills", "recommend", "--prompt", "",]).is_err());
+        assert!(
+            TestCli::try_parse_from(["zen", "skills", "recommend", "--prompt", "   ",]).is_err()
+        );
+        assert!(TestCli::try_parse_from([
             "zen",
             "skills",
             "recommend",
@@ -2722,7 +2742,7 @@ mod parsing_tests {
 
     #[test]
     fn parses_skill_authoring_create_check_and_dry_run_commands() {
-        let create = Cli::try_parse_from([
+        let create = TestCli::try_parse_from([
             "zen",
             "skills",
             "create",
@@ -2743,12 +2763,12 @@ mod parsing_tests {
         } if name == "demo" && description == "Demo skill" && category == "ops"
             && tags == vec!["daily", "safe"]));
 
-        let check = Cli::try_parse_from(["zen", "skills", "check", "demo", "--json"]).unwrap();
+        let check = TestCli::try_parse_from(["zen", "skills", "check", "demo", "--json"]).unwrap();
         assert!(matches!(check.command, Command::Skills {
             command: SkillsCommand::Check { name, json: true }
         } if name == "demo"));
 
-        let dry_run = Cli::try_parse_from([
+        let dry_run = TestCli::try_parse_from([
             "zen",
             "skills",
             "dry-run",
@@ -2765,8 +2785,8 @@ mod parsing_tests {
 
     #[test]
     fn skill_authoring_parser_rejects_missing_inputs_and_power_flags() {
-        assert!(Cli::try_parse_from(["zen", "skills", "create", "demo"]).is_err());
-        assert!(Cli::try_parse_from(["zen", "skills", "dry-run", "demo"]).is_err());
+        assert!(TestCli::try_parse_from(["zen", "skills", "create", "demo"]).is_err());
+        assert!(TestCli::try_parse_from(["zen", "skills", "dry-run", "demo"]).is_err());
 
         for flag in [
             "--force",
@@ -2775,7 +2795,7 @@ mod parsing_tests {
             "--remote-template",
             "--overwrite",
         ] {
-            assert!(Cli::try_parse_from([
+            assert!(TestCli::try_parse_from([
                 "zen",
                 "skills",
                 "create",
@@ -2785,8 +2805,8 @@ mod parsing_tests {
                 flag
             ])
             .is_err());
-            assert!(Cli::try_parse_from(["zen", "skills", "check", "demo", flag]).is_err());
-            assert!(Cli::try_parse_from([
+            assert!(TestCli::try_parse_from(["zen", "skills", "check", "demo", flag]).is_err());
+            assert!(TestCli::try_parse_from([
                 "zen", "skills", "dry-run", "demo", "--prompt", "prompt", flag
             ])
             .is_err());
@@ -2796,10 +2816,12 @@ mod parsing_tests {
     #[test]
     fn skill_feedback_command_requires_exactly_one_closed_choice() {
         for flag in ["--helpful", "--unhelpful", "--needs-review"] {
-            assert!(Cli::try_parse_from(["zen", "skills", "feedback", "skill.demo", flag]).is_ok());
+            assert!(
+                TestCli::try_parse_from(["zen", "skills", "feedback", "skill.demo", flag]).is_ok()
+            );
         }
-        assert!(Cli::try_parse_from(["zen", "skills", "feedback", "skill.demo"]).is_err());
-        assert!(Cli::try_parse_from([
+        assert!(TestCli::try_parse_from(["zen", "skills", "feedback", "skill.demo"]).is_err());
+        assert!(TestCli::try_parse_from([
             "zen",
             "skills",
             "feedback",
@@ -2809,7 +2831,7 @@ mod parsing_tests {
         ])
         .is_err());
         for forbidden in ["--note", "--comment", "--metadata"] {
-            assert!(Cli::try_parse_from([
+            assert!(TestCli::try_parse_from([
                 "zen",
                 "skills",
                 "feedback",
@@ -2820,9 +2842,13 @@ mod parsing_tests {
             ])
             .is_err());
         }
-        assert!(Cli::try_parse_from(
-            ["zen", "skills", "feedback-summary", "skill.demo", "--json",]
-        )
+        assert!(TestCli::try_parse_from([
+            "zen",
+            "skills",
+            "feedback-summary",
+            "skill.demo",
+            "--json",
+        ])
         .is_ok());
     }
 
@@ -2855,10 +2881,10 @@ mod parsing_tests {
                 "--json",
             ],
         ] {
-            assert!(Cli::try_parse_from(args).is_ok());
+            assert!(TestCli::try_parse_from(args).is_ok());
         }
 
-        let parsed = Cli::parse_from([
+        let parsed = TestCli::parse_from([
             "zen",
             "knowledge",
             "search",
@@ -2887,7 +2913,7 @@ mod parsing_tests {
             vec!["zen", "knowledge", "search", "\t"],
             vec!["zen", "knowledge", "search", "query", "--backend", " "],
         ] {
-            assert!(Cli::try_parse_from(args).is_err());
+            assert!(TestCli::try_parse_from(args).is_err());
         }
     }
 
@@ -2926,10 +2952,6 @@ mod parsing_tests {
     }
     #[test]
     fn parses_doctor_command() {
-        assert!(Cli::try_parse_from(["zen", "doctor", "--json", "--continue"]).is_ok());
+        assert!(TestCli::try_parse_from(["zen", "doctor", "--json", "--continue"]).is_ok());
     }
-
 }
-
-
-

@@ -35,6 +35,7 @@ pub use outcome::{CommandEvent, CommandOutcome, CommandPayload, CommandResult, C
 pub use route::{route_command, DispatchRoute};
 
 use crate::args::*;
+use crate::launch::{DefaultUiPolicy, TerminalFacts};
 use anyhow::Result;
 
 pub(crate) fn map_anyhow_error(error: anyhow::Error) -> crate::output::CliError {
@@ -100,13 +101,22 @@ pub struct RootExecution {
     pub notice: Option<crate::compatibility::DeprecationNotice>,
 }
 
-pub async fn run_cli_typed(cli: Cli) -> RootExecution {
+pub async fn run_cli_typed(cli: Cli, terminal: TerminalFacts) -> RootExecution {
+    run_cli_typed_with_policy(cli, terminal, DefaultUiPolicy::Legacy).await
+}
+
+pub async fn run_cli_typed_with_policy(
+    cli: Cli,
+    terminal: TerminalFacts,
+    policy: DefaultUiPolicy,
+) -> RootExecution {
     let Cli {
         endpoint,
         profile_dir,
         output: explicit_output,
         color,
         json,
+        ui: root_ui,
         command,
     } = cli;
     let fallback_output = explicit_output.unwrap_or(if json {
@@ -125,6 +135,84 @@ pub async fn run_cli_typed(cli: Cli) -> RootExecution {
             };
         }
     };
+
+    let (intent, chat_ui) = match command.as_ref() {
+        None => (crate::launch::LaunchIntent::Root, None),
+        Some(Command::Chat {
+            message,
+            positional_message,
+            ui,
+            ..
+        }) => (
+            if message.is_some() || positional_message.is_some() {
+                crate::launch::LaunchIntent::ChatMessage
+            } else {
+                crate::launch::LaunchIntent::ChatInteractive
+            },
+            *ui,
+        ),
+        Some(Command::Ask(_)) => (crate::launch::LaunchIntent::Ask, None),
+        Some(_) => (crate::launch::LaunchIntent::Other, None),
+    };
+    if root_ui.is_some() && chat_ui.is_some() {
+        return RootExecution {
+            result: Err(crate::launch::UsageError::invalid_ui_combination().into_cli_error()),
+            output,
+            color,
+            notice: None,
+        };
+    }
+    let explicit_ui = root_ui.or(chat_ui).map(|value| match value {
+        ExplicitUiArg::Legacy => crate::launch::ExplicitUi::Legacy,
+    });
+    let target = match crate::launch::resolve_launch(
+        crate::launch::LaunchFacts::from_terminal(intent, explicit_ui, terminal),
+        policy,
+    ) {
+        Ok(target) => target,
+        Err(error) => {
+            return RootExecution {
+                result: Err(error.into_cli_error()),
+                output,
+                color,
+                notice: None,
+            };
+        }
+    };
+    if matches!(
+        target,
+        crate::launch::LaunchTarget::LegacyTui | crate::launch::LaunchTarget::NextTui
+    ) {
+        let request = match command {
+            None => crate::launch::CliTuiRequest {
+                endpoint,
+                profile_dir,
+                session_id: None,
+                skill_names: Vec::new(),
+                event_mode: crate::chat_repl::ChatEventModeArg::Stream,
+            },
+            Some(Command::Chat {
+                session_id,
+                skill_names,
+                event_mode,
+                ..
+            }) => crate::launch::CliTuiRequest {
+                endpoint,
+                profile_dir,
+                session_id,
+                skill_names,
+                event_mode,
+            },
+            Some(_) => unreachable!("resolver only selects a TUI for root or interactive chat"),
+        };
+        return RootExecution {
+            result: crate::launch::launch_tui(target, request).await,
+            output,
+            color,
+            notice: None,
+        };
+    }
+    let command = command.expect("non-TUI launch always has a command");
     let normalized = match crate::compatibility::normalize(command) {
         Ok(normalized) => normalized,
         Err(error) => {
@@ -405,6 +493,7 @@ pub async fn render_cli_command(endpoint: String, command: Command) -> Result<St
             event_mode,
             message,
             positional_message,
+            ui: _,
         } => {
             let args = crate::chat_repl::ChatCommandArgs {
                 session_id,

@@ -129,7 +129,9 @@ fn every_manifest_row_has_equivalent_parse_case() {
 fn normalizer_rejects_task_without_action_and_performs_no_output_formatting() {
     let task = Cli::try_parse_from(["zen", "task"]).unwrap().command;
     assert_eq!(
-        normalize(task).expect_err("task action is required").kind(),
+        normalize(task.expect("task command parses"))
+            .expect_err("task action is required")
+            .kind(),
         clap::error::ErrorKind::MissingSubcommand
     );
 

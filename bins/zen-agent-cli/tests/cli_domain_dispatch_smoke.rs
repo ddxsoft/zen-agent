@@ -5,7 +5,8 @@ use zen_agent_cli::dispatch::{route_command, DispatchRoute};
 
 fn route(argv: &[&str]) -> DispatchRoute {
     let command = Cli::try_parse_from(argv).expect("parse route case").command;
-    let normalized = normalize(command).expect("normalize route case");
+    let normalized =
+        normalize(command.expect("route argv has a command")).expect("normalize route case");
     route_command(&normalized.command).expect("command must have a domain route")
 }
 

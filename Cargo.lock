@@ -5423,6 +5423,7 @@ dependencies = [
  "zen-agent-presentation",
  "zen-agent-proto",
  "zen-agent-service",
+ "zen-agent-tui",
 ]
 
 [[package]]

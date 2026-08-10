@@ -1,0 +1,1 @@
+warning[ZEN0183_DEPRECATED_COMMAND]: `zen status` is deprecated; use `zen ops status`; removal: v0.18.4

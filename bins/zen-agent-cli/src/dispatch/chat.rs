@@ -21,6 +21,7 @@ pub(crate) async fn dispatch_chat(context: &CommandContext, args: ChatArgs) -> R
             event_mode: args.event_mode,
             message: args.message,
             positional_message: args.positional_message,
+            ui: None,
         },
     )
     .await
@@ -35,6 +36,7 @@ pub(crate) async fn dispatch_chat_typed(context: &CommandContext, args: ChatArgs
             event_mode: args.event_mode,
             message: args.message,
             positional_message: args.positional_message,
+            ui: None,
         },
     )
     .await

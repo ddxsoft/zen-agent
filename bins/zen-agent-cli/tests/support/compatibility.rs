@@ -24,5 +24,5 @@ pub fn parse_and_normalize(argv: &[String], global: &[&str]) -> NormalizedComman
     effective.extend(global.iter().map(|value| (*value).to_owned()));
     effective.extend(argv.iter().skip(1).cloned());
     let cli = Cli::try_parse_from(effective).expect("fixture argv parses");
-    normalize(cli.command).expect("fixture argv normalizes")
+    normalize(cli.command.expect("fixture argv has a command")).expect("fixture argv normalizes")
 }

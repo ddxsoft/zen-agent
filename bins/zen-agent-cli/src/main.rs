@@ -15,12 +15,17 @@ fn run() -> u8 {
         Ok(cli) => cli,
         Err(error) => return write_startup_error(error),
     };
-    if let Command::Completions { shell } = &cli.command {
+    if let Some(Command::Completions { shell }) = &cli.command {
         return match write_completions(*shell) {
             Ok(()) => 0,
             Err(error) => write_startup_error(error),
         };
     }
+    let terminal = zen_agent_cli::launch::TerminalFacts {
+        stdin_is_terminal: std::io::stdin().is_terminal(),
+        stdout_is_terminal: std::io::stdout().is_terminal(),
+        stdin_has_consumable_input: false,
+    };
     let handle = match std::thread::Builder::new()
         .name("zen-cli-runtime".to_owned())
         .stack_size(16 * 1024 * 1024)
@@ -30,7 +35,8 @@ fn run() -> u8 {
                     .enable_all()
                     .thread_stack_size(16 * 1024 * 1024)
                     .build()?;
-                let result = runtime.block_on(zen_agent_cli::dispatch::run_cli_typed(cli));
+                let result =
+                    runtime.block_on(zen_agent_cli::dispatch::run_cli_typed(cli, terminal));
                 runtime.shutdown_timeout(std::time::Duration::from_millis(100));
                 Ok(result)
             },

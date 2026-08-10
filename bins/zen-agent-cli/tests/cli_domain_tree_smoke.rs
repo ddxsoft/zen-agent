@@ -1,4 +1,5 @@
 use clap::{error::ErrorKind, Parser};
+use std::ffi::OsString;
 use zen_agent_cli::args::{
     ApprovalCommand, ChannelCommand, Cli, Command, ConfigCommand, ConfigModelCommand,
     DependencyCommand, DiagnosticsCommand, ExecutableSourceCommand, ExternalSourceTrustCommand,
@@ -8,14 +9,30 @@ use zen_agent_cli::args::{
     SkillLifecycleCommand, SkillPackageCommand, SkillsCommand, TaskCommand,
 };
 
+#[derive(Debug)]
+struct ParsedCli {
+    command: Command,
+}
+
+fn parse_cli<I, T>(itr: I) -> Result<ParsedCli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let parsed = Cli::try_parse_from(itr)?;
+    Ok(ParsedCli {
+        command: parsed.command.expect("domain argv must contain a command"),
+    })
+}
+
 #[test]
 fn canonical_conversation_and_work_domains() {
     assert!(matches!(
-        Cli::try_parse_from(["zen", "chat"]).unwrap().command,
+        parse_cli(["zen", "chat"]).unwrap().command,
         Command::Chat { .. }
     ));
 
-    match Cli::try_parse_from([
+    match parse_cli([
         "zen",
         "ask",
         "--session-id",
@@ -41,15 +58,13 @@ fn canonical_conversation_and_work_domains() {
     }
 
     assert!(matches!(
-        Cli::try_parse_from(["zen", "session", "create"])
-            .unwrap()
-            .command,
+        parse_cli(["zen", "session", "create"]).unwrap().command,
         Command::Session {
             command: SessionCommand::Create
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "session",
             "inspect",
@@ -76,7 +91,7 @@ fn canonical_conversation_and_work_domains() {
         ("interrupt", "interrupt"),
         ("resume", "resume"),
     ] {
-        let command = Cli::try_parse_from(["zen", "session", action, "session-1"])
+        let command = parse_cli(["zen", "session", action, "session-1"])
             .unwrap()
             .command;
         match (expected, command) {
@@ -102,7 +117,7 @@ fn canonical_conversation_and_work_domains() {
         }
     }
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "session",
             "events",
@@ -126,7 +141,7 @@ fn canonical_conversation_and_work_domains() {
         } if session_id == "session-1"
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "session",
             "skills",
@@ -145,7 +160,7 @@ fn canonical_conversation_and_work_domains() {
     ));
 
     assert!(matches!(
-        Cli::try_parse_from(["zen", "task", "list", "--json"])
+        parse_cli(["zen", "task", "list", "--json"])
             .unwrap()
             .command,
         Command::Task(args)
@@ -153,14 +168,14 @@ fn canonical_conversation_and_work_domains() {
                 && args.legacy_task_id.is_none()
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "task", "get", "task-1"])
+        parse_cli(["zen", "task", "get", "task-1"])
             .unwrap()
             .command,
         Command::Task(args)
             if matches!(args.command, Some(TaskCommand::Get { ref task_id }) if task_id == "task-1")
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "task",
             "inspect",
@@ -182,7 +197,7 @@ fn canonical_conversation_and_work_domains() {
             }) if task_id == "task-1")
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "task", "cancel", "task-1", "--note", "stop"])
+        parse_cli(["zen", "task", "cancel", "task-1", "--note", "stop"])
             .unwrap()
             .command,
         Command::Task(args)
@@ -190,7 +205,7 @@ fn canonical_conversation_and_work_domains() {
                 if task_id == "task-1" && note == "stop")
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "task", "watch", "task-1", "--limit", "11"])
+        parse_cli(["zen", "task", "watch", "task-1", "--limit", "11"])
             .unwrap()
             .command,
         Command::Task(args)
@@ -198,7 +213,7 @@ fn canonical_conversation_and_work_domains() {
                 if task_id == "task-1")
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "task", "graph", "inspect", "task-1"])
+        parse_cli(["zen", "task", "graph", "inspect", "task-1"])
             .unwrap()
             .command,
         Command::Task(args)
@@ -214,7 +229,7 @@ fn canonical_work_domains_reject_missing_or_unknown_actions() {
         vec!["zen", "session", "unknown"],
         vec!["zen", "task", "get"],
     ] {
-        let error = Cli::try_parse_from(argv).expect_err("command must be rejected");
+        let error = parse_cli(argv).expect_err("command must be rejected");
         assert!(
             matches!(
                 error.kind(),
@@ -232,7 +247,7 @@ fn canonical_work_domains_reject_missing_or_unknown_actions() {
 #[test]
 fn legacy_task_positional_still_parses() {
     assert!(matches!(
-        Cli::try_parse_from(["zen", "task", "task-legacy"])
+        parse_cli(["zen", "task", "task-legacy"])
             .unwrap()
             .command,
         Command::Task(args)
@@ -243,7 +258,7 @@ fn legacy_task_positional_still_parses() {
 #[test]
 fn canonical_resource_domains() {
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "skill",
             "catalog",
@@ -270,7 +285,7 @@ fn canonical_resource_domains() {
         } if prompt == "safe refactor" && active_skills == ["rust"]
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen", "skill", "packages", "disable", "demo", "--reason", "hold"
         ])
         .unwrap()
@@ -282,7 +297,7 @@ fn canonical_resource_domains() {
         } if skill_name == "demo" && reason == "hold"
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "skill",
             "candidates",
@@ -301,7 +316,7 @@ fn canonical_resource_domains() {
         } if state.as_deref() == Some("NEW")
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "skill",
             "learning-intents",
@@ -325,7 +340,7 @@ fn canonical_resource_domains() {
         } if learning_intent_id == "intent-1" && reviewed_by == "operator-1" && note == "ok"
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "skill",
             "lifecycle",
@@ -353,16 +368,14 @@ fn canonical_resource_domains() {
             && note == "ship"
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "skill", "extensions"])
-            .unwrap()
-            .command,
+        parse_cli(["zen", "skill", "extensions"]).unwrap().command,
         Command::Skill {
             command: SkillCommand::Extensions
         }
     ));
 
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "mcp",
             "registry",
@@ -386,7 +399,7 @@ fn canonical_resource_domains() {
         } if review_id == "review-1" && reviewed_by == "operator-1" && note == "approved"
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "mcp",
             "executable-source",
@@ -409,7 +422,7 @@ fn canonical_resource_domains() {
         } if source_kind == "local" && source_id == "source-1" && reason == "verified"
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "mcp", "authorize", "--pkce", "server-1"])
+        parse_cli(["zen", "mcp", "authorize", "--pkce", "server-1"])
             .unwrap()
             .command,
         Command::Mcp {
@@ -421,7 +434,7 @@ fn canonical_resource_domains() {
     ));
 
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "channel",
             "gateway-send",
@@ -446,7 +459,7 @@ fn canonical_resource_domains() {
             && skill_names == ["safe-execution"]
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "channel",
             "transport-poll",
@@ -468,7 +481,7 @@ fn canonical_resource_domains() {
     ));
 
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "knowledge",
             "search",
@@ -490,7 +503,7 @@ fn canonical_resource_domains() {
         } if query == "question" && backend_ids == ["one", "two"]
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "scheduler",
             "retry",
@@ -528,7 +541,7 @@ fn canonical_resource_domains() {
 #[test]
 fn canonical_ops_and_config_domains() {
     assert!(matches!(
-        Cli::try_parse_from(["zen", "ops", "status", "--json"])
+        parse_cli(["zen", "ops", "status", "--json"])
             .unwrap()
             .command,
         Command::Ops {
@@ -536,7 +549,7 @@ fn canonical_ops_and_config_domains() {
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "ops", "doctor", "--json", "--continue"])
+        parse_cli(["zen", "ops", "doctor", "--json", "--continue"])
             .unwrap()
             .command,
         Command::Ops {
@@ -547,7 +560,7 @@ fn canonical_ops_and_config_domains() {
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "ops",
             "readiness",
@@ -581,7 +594,7 @@ fn canonical_ops_and_config_domains() {
             && path.as_deref() == Some("workspace")
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "ops",
             "approval",
@@ -604,7 +617,7 @@ fn canonical_ops_and_config_domains() {
         } if approval_request_id == "approval-1" && note == "ok"
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "ops",
             "diagnostics",
@@ -627,7 +640,7 @@ fn canonical_ops_and_config_domains() {
         } if session_id.as_deref() == Some("session-1")
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "ops",
             "memory-evidence",
@@ -657,7 +670,7 @@ fn canonical_ops_and_config_domains() {
             && scope == "GOAL"
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "ops", "memory", "quality", "--workspace-id", "ws"])
+        parse_cli(["zen", "ops", "memory", "quality", "--workspace-id", "ws"])
             .unwrap()
             .command,
         Command::Ops {
@@ -668,15 +681,13 @@ fn canonical_ops_and_config_domains() {
     ));
 
     assert!(matches!(
-        Cli::try_parse_from(["zen", "config", "models"])
-            .unwrap()
-            .command,
+        parse_cli(["zen", "config", "models"]).unwrap().command,
         Command::Config {
             command: ConfigCommand::Models
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "config", "provider", "check", "profile-1"])
+        parse_cli(["zen", "config", "provider", "check", "profile-1"])
             .unwrap()
             .command,
         Command::Config {
@@ -686,7 +697,7 @@ fn canonical_ops_and_config_domains() {
         } if profile_name.as_deref() == Some("profile-1")
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "config",
             "provider",
@@ -702,7 +713,7 @@ fn canonical_ops_and_config_domains() {
         } if profile_name == "profile-2"
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "config", "model", "switch", "model-1"])
+        parse_cli(["zen", "config", "model", "switch", "model-1"])
             .unwrap()
             .command,
         Command::Config {
@@ -712,7 +723,7 @@ fn canonical_ops_and_config_domains() {
         } if model == "model-1"
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "config", "runtime", "list"])
+        parse_cli(["zen", "config", "runtime", "list"])
             .unwrap()
             .command,
         Command::Config {
@@ -722,7 +733,7 @@ fn canonical_ops_and_config_domains() {
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from([
+        parse_cli([
             "zen",
             "config",
             "dependency",
@@ -753,7 +764,7 @@ fn canonical_ops_and_config_domains() {
             && dependency_root_label.as_deref() == Some("crates")
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "config", "external-source-trust", "list"])
+        parse_cli(["zen", "config", "external-source-trust", "list"])
             .unwrap()
             .command,
         Command::Config {
@@ -763,7 +774,7 @@ fn canonical_ops_and_config_domains() {
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from(["zen", "config", "profile", "list", "--limit", "7"])
+        parse_cli(["zen", "config", "profile", "list", "--limit", "7"])
             .unwrap()
             .command,
         Command::Config {
