@@ -2,7 +2,9 @@
 pub mod human;
 pub mod json;
 pub mod mode;
+pub mod plain;
 pub mod presentation;
+pub mod sink;
 pub mod tool_result_legacy;
 pub mod events;
 pub mod error;
@@ -10,6 +12,7 @@ pub mod error;
 pub use json::*;
 pub use error::{CliError, ErrorCategory};
 pub use mode::{color_enabled, resolve_output_mode, ColorMode, OutputMode};
+pub use sink::OutputSink;
 
 use anyhow::Result;
 use zen_agent_presentation::{

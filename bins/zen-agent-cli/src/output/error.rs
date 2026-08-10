@@ -23,6 +23,17 @@ impl ErrorCategory {
             Self::ClientTimeout => 7,
         }
     }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Usage => "usage",
+            Self::Config => "config",
+            Self::ServiceUnreachable => "service_unreachable",
+            Self::RpcProtocol => "rpc_protocol",
+            Self::OperationRejected => "operation_rejected",
+            Self::ClientTimeout => "client_timeout",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

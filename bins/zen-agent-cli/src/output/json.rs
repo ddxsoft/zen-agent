@@ -1,8 +1,12 @@
 use anyhow::Result;
+use serde::Serialize;
 use serde_json::{json, Value};
+
+use crate::dispatch::CommandResult;
 
 pub fn success_value(data: Value) -> Value {
     json!({
+        "schema_version": 1,
         "ok": true,
         "data": data
     })
@@ -10,8 +14,10 @@ pub fn success_value(data: Value) -> Value {
 
 pub fn error_value(code: &str, message: &str) -> Value {
     json!({
+        "schema_version": 1,
         "ok": false,
         "error": {
+            "category": "rpc_protocol",
             "code": code,
             "message": message
         }
@@ -30,6 +36,37 @@ pub fn error_envelope(code: &str, message: &str) -> Result<String> {
         "{}\n",
         serde_json::to_string_pretty(&error_value(code, message))?
     ))
+}
+
+pub fn encode_result(result: &CommandResult) -> Result<Vec<u8>> {
+    #[derive(Serialize)]
+    struct SuccessEnvelope<'a> {
+        schema_version: u8,
+        ok: bool,
+        data: &'a Value,
+    }
+
+    #[derive(Serialize)]
+    struct ErrorEnvelope<'a> {
+        schema_version: u8,
+        ok: bool,
+        error: &'a crate::output::CliError,
+    }
+
+    let mut encoded = match result {
+        Ok(outcome) => serde_json::to_vec(&SuccessEnvelope {
+            schema_version: 1,
+            ok: true,
+            data: &outcome.payload.data,
+        })?,
+        Err(error) => serde_json::to_vec(&ErrorEnvelope {
+            schema_version: 1,
+            ok: false,
+            error,
+        })?,
+    };
+    encoded.push(b'\n');
+    Ok(encoded)
 }
 
 pub fn terminal_value(terminal: &crate::CliTerminalOutput) -> Value {
