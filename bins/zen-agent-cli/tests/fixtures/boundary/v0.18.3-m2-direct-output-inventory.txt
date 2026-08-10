@@ -1,0 +1,6 @@
+bins/zen-agent-cli/src/chat_repl.rs:std::process::exit 1
+bins/zen-agent-cli/src/dispatch/mod.rs:print! 205
+bins/zen-agent-cli/src/dispatch/mod.rs:std::process::exit 3
+bins/zen-agent-cli/src/main.rs:eprint! 2
+bins/zen-agent-cli/src/main.rs:std::process::exit 2
+
