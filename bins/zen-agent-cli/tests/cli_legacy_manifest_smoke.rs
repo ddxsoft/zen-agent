@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
-use zen_agent_cli::compatibility::{MigrationDisposition, COMMAND_MIGRATIONS};
+use clap::Parser;
+use serde::Deserialize;
+use zen_agent_cli::args::Cli;
+use zen_agent_cli::compatibility::{normalize, MigrationDisposition, COMMAND_MIGRATIONS};
 
 const INVENTORY: &str = include_str!("fixtures/boundary/v0.18.3-m1-root-command-inventory.txt");
 
@@ -85,5 +88,75 @@ fn milestone_named_legacy_paths_have_direct_characterization() {
             row.disposition,
             MigrationDisposition::Deprecated(_)
         ));
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct EquivalenceCase {
+    historical_variant: String,
+    legacy_argv: Vec<String>,
+    canonical_argv: Vec<String>,
+    canonical_path: String,
+}
+
+#[test]
+fn every_manifest_row_has_equivalent_parse_case() {
+    let cases: Vec<EquivalenceCase> =
+        serde_json::from_str(include_str!("fixtures/cli_v0_18_3/legacy_equivalence.json"))
+            .expect("valid equivalence fixture");
+    assert_eq!(cases.len(), COMMAND_MIGRATIONS.len());
+
+    for (case, row) in cases.iter().zip(COMMAND_MIGRATIONS) {
+        assert_eq!(case.historical_variant, row.historical_variant);
+        assert_eq!(case.canonical_path, row.canonical_path);
+
+        let legacy = normalize(
+            Cli::try_parse_from(&case.legacy_argv)
+                .unwrap_or_else(|error| panic!("legacy parse {}: {error}", case.historical_variant))
+                .command,
+        )
+        .unwrap_or_else(|error| panic!("legacy normalize {}: {error}", case.historical_variant));
+        let canonical = normalize(
+            Cli::try_parse_from(&case.canonical_argv)
+                .unwrap_or_else(|error| {
+                    panic!("canonical parse {}: {error}", case.historical_variant)
+                })
+                .command,
+        )
+        .unwrap_or_else(|error| panic!("canonical normalize {}: {error}", case.historical_variant));
+
+        assert_eq!(
+            format!("{:?}", legacy.command),
+            format!("{:?}", canonical.command),
+            "typed canonical arguments drifted for {}",
+            case.historical_variant
+        );
+        assert!(canonical.migration.is_none());
+        match row.disposition {
+            MigrationDisposition::Canonical => assert!(legacy.migration.is_none()),
+            MigrationDisposition::Deprecated(_) => assert_eq!(
+                legacy
+                    .migration
+                    .map(|migration| migration.historical_variant),
+                Some(row.historical_variant)
+            ),
+        }
+    }
+}
+
+#[test]
+fn normalizer_rejects_task_without_action_and_performs_no_output_formatting() {
+    let task = Cli::try_parse_from(["zen", "task"]).unwrap().command;
+    assert_eq!(
+        normalize(task).expect_err("task action is required").kind(),
+        clap::error::ErrorKind::MissingSubcommand
+    );
+
+    let source = include_str!("../src/compatibility/normalize.rs");
+    for forbidden in ["print!", "println!", "eprint!", "eprintln!", "format!"] {
+        assert!(
+            !source.contains(forbidden),
+            "normalizer must not render or emit argv: {forbidden}"
+        );
     }
 }
