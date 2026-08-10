@@ -1,7 +1,1 @@
-{
-  "error": {
-    "code": "UNREACHABLE",
-    "message": "zen-agent-service not reachable at http://127.0.0.1:<PORT>; is it running?"
-  },
-  "ok": false
-}
+{"schema_version":1,"ok":false,"error":{"category":"service_unreachable","code":"UNREACHABLE","message":"zen-agent-service not reachable at http://127.0.0.1:<PORT>; is it running?"}}

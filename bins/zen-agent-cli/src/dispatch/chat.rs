@@ -26,6 +26,20 @@ pub(crate) async fn dispatch_chat(context: &CommandContext, args: ChatArgs) -> R
     .await
 }
 
+pub(crate) async fn dispatch_chat_typed(context: &CommandContext, args: ChatArgs) -> CommandResult {
+    super::legacy_outcome(
+        context.client.endpoint().to_owned(),
+        Command::Chat {
+            session_id: args.session_id,
+            skill_names: args.skill_names,
+            event_mode: args.event_mode,
+            message: args.message,
+            positional_message: args.positional_message,
+        },
+    )
+    .await
+}
+
 pub(crate) async fn dispatch_ask(context: &CommandContext, args: AskArgs) -> Result<()> {
     super::run_cli_command(
         context.client.endpoint().to_owned(),
@@ -40,10 +54,7 @@ pub(crate) async fn dispatch_ask(context: &CommandContext, args: AskArgs) -> Res
     .await
 }
 
-pub(crate) async fn dispatch_ask_typed(
-    context: &CommandContext,
-    args: AskArgs,
-) -> CommandResult {
+pub(crate) async fn dispatch_ask_typed(context: &CommandContext, args: AskArgs) -> CommandResult {
     if args.stream {
         let rendered = crate::run_streaming_prompt_command_with_skills(
             context.client.endpoint().to_owned(),
@@ -102,5 +113,7 @@ pub(crate) async fn dispatch_ask_typed(
         "applied_skills": snapshot.applied_skills,
         "assistant_text": snapshot.assistant_text,
     });
-    Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+    Ok(CommandOutcome::success(CommandPayload::text(
+        data, rendered,
+    )))
 }

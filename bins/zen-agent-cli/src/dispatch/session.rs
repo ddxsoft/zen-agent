@@ -80,11 +80,45 @@ pub(crate) async fn dispatch_typed(
                 "runtime_event_count": snapshot.runtime_event_count,
                 "last_event_type": snapshot.last_event_type,
             });
-            Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
         }
-        _ => Err(crate::output::CliError::usage(
-            "M2_TYPED_DISPATCH_PENDING",
-            "session action has not migrated to typed output",
-        )),
+        command => {
+            let legacy = match command {
+                SessionCommand::Inspect {
+                    session_id,
+                    after_sequence_no,
+                    limit,
+                    json,
+                } => Command::InspectSession {
+                    session_id,
+                    after_sequence_no,
+                    limit,
+                    json,
+                },
+                SessionCommand::Transcript { session_id, json } => {
+                    Command::Transcript { session_id, json }
+                }
+                SessionCommand::Interrupt { session_id } => {
+                    Command::InterruptSession { session_id }
+                }
+                SessionCommand::Resume { session_id } => Command::ResumeSession { session_id },
+                SessionCommand::Events {
+                    session_id,
+                    after_sequence_no,
+                    replay_limit,
+                    limit,
+                } => Command::WatchEvents {
+                    session_id,
+                    after_sequence_no,
+                    replay_limit,
+                    limit,
+                },
+                SessionCommand::Skills { command } => Command::SessionSkills { command },
+                SessionCommand::Create => unreachable!("create handled above"),
+            };
+            super::legacy_outcome(context.client.endpoint().to_owned(), legacy).await
+        }
     }
 }

@@ -28,12 +28,17 @@ pub(crate) async fn dispatch_typed(
             let rendered = crate::format_knowledge_list(&snapshot);
             let data = serde_json::to_value(&snapshot)
                 .map_err(|_| crate::output::CliError::output_write_failed())?;
-            Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
         }
-        _ => Err(crate::output::CliError::usage(
-            "M2_TYPED_DISPATCH_PENDING",
-            "knowledge action has not migrated to typed output",
-        )),
+        command => {
+            super::legacy_outcome(
+                context.client.endpoint().to_owned(),
+                Command::Knowledge { command },
+            )
+            .await
+        }
     }
 }
 

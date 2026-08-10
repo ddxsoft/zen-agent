@@ -56,12 +56,17 @@ pub(crate) async fn dispatch_typed(
                     "governance_reason_code": channel.governance_reason_code,
                 })).collect::<Vec<_>>()
             });
-            Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
         }
-        _ => Err(crate::output::CliError::usage(
-            "M2_TYPED_DISPATCH_PENDING",
-            "channel action has not migrated to typed output",
-        )),
+        command => {
+            super::legacy_outcome(
+                context.client.endpoint().to_owned(),
+                Command::Channel { command },
+            )
+            .await
+        }
     }
 }
 

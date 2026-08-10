@@ -16,27 +16,32 @@ pub(crate) fn route(command: &SkillCommand) -> DispatchRoute {
     DispatchRoute::new("skill", action)
 }
 
-pub(crate) async fn dispatch_typed(context: &CommandContext, command: SkillCommand) -> CommandResult {
+pub(crate) async fn dispatch_typed(
+    context: &CommandContext,
+    command: SkillCommand,
+) -> CommandResult {
     match command {
         SkillCommand::Catalog {
             command: SkillsCommand::List { refresh, .. },
         } => {
-            let snapshot = crate::client::list_skill_catalog(
+            let snapshot =
+                crate::client::list_skill_catalog(context.client.endpoint().to_owned(), refresh)
+                    .await
+                    .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let rendered = crate::format_skill_catalog_list(&snapshot);
+            let data = serde_json::to_value(&snapshot)
+                .map_err(|_| crate::output::CliError::output_write_failed())?;
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
+        }
+        command => {
+            super::legacy_outcome(
                 context.client.endpoint().to_owned(),
-                refresh,
+                Command::Skill { command },
             )
             .await
-            .map_err(|error| crate::output::CliError::from_client(&error))?;
-            let rendered = crate::format_skill_catalog_list(&snapshot);
-            let data = serde_json::to_value(&snapshot).map_err(|_| {
-                crate::output::CliError::output_write_failed()
-            })?;
-            Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
         }
-        _ => Err(crate::output::CliError::usage(
-            "M2_TYPED_DISPATCH_PENDING",
-            "skill action has not migrated to typed output",
-        )),
     }
 }
 

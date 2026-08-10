@@ -1,5 +1,7 @@
 Usage: zen.exe status [OPTIONS]
 
 Options:
-      --json  
-  -h, --help  Print help
+      --json             
+      --output <OUTPUT>  [possible values: human, plain, json, jsonl, quiet]
+      --color <COLOR>    [default: auto] [possible values: auto, always, never]
+  -h, --help             Print help

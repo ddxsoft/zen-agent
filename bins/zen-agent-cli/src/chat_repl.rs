@@ -361,7 +361,7 @@ pub async fn run_chat_command(endpoint: String, args: ChatCommandArgs) -> Result
     if exit_code == 0 {
         Ok(())
     } else {
-        std::process::exit(exit_code);
+        anyhow::bail!("chat session exited with code {exit_code}")
     }
 }
 

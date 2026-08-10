@@ -2,9 +2,13 @@ use anyhow::Result;
 use serde_json::Value;
 
 pub async fn run_call_command(endpoint: String, method: String, params: String) -> Result<String> {
-    let params = parse_call_params(params)?;
-    let data = zen_agent_client::call_readonly_rpc(endpoint, &method, params).await?;
+    let data = run_call_typed(endpoint, method, params).await?;
     crate::json_output::success_envelope(data)
+}
+
+pub async fn run_call_typed(endpoint: String, method: String, params: String) -> Result<Value> {
+    let params = parse_call_params(params)?;
+    Ok(zen_agent_client::call_readonly_rpc(endpoint, &method, params).await?)
 }
 
 fn parse_call_params(params: String) -> Result<Value> {

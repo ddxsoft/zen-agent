@@ -534,7 +534,7 @@ fn run_zen(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
-fn doctor_binary_returns_two_when_service_is_unreachable() -> anyhow::Result<()> {
+fn doctor_binary_returns_stable_unreachable_exit() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let profile = temp.path().join("profile");
     std::fs::create_dir_all(&profile)?;
@@ -546,21 +546,13 @@ fn doctor_binary_returns_two_when_service_is_unreachable() -> anyhow::Result<()>
         "doctor",
         "--json",
     ]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(4));
     assert!(output.stderr.is_empty());
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(value["exit_code"], 2);
-    assert_eq!(value["checks"][0]["name"], "service_probe");
-    assert!(value["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|check| check["name"] == "profile_dir"));
-    assert!(value["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|check| check["name"] == "knowledge_aggregate" && check["status"] == "skipped"));
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["error"]["category"], "service_unreachable");
+    assert_eq!(value["error"]["code"], "UNREACHABLE");
     Ok(())
 }
 
@@ -576,15 +568,12 @@ fn doctor_binary_reports_invalid_config_instead_of_aborting_early() -> anyhow::R
         "doctor",
         "--json",
     ]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(3));
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    let config = value["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|check| check["name"] == "client_config")
-        .expect("client_config check");
-    assert_eq!(config["status"], "fail");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["error"]["category"], "config");
+    assert_eq!(value["error"]["code"], "DOCTOR_CHECK_FAILED");
     Ok(())
 }
 #[tokio::test]
@@ -611,8 +600,8 @@ async fn doctor_binary_passes_with_embedded_service() -> anyhow::Result<()> {
     assert!(output.stderr.is_empty());
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["ok"], true);
-    assert_eq!(value["checks"].as_array().map(Vec::len), Some(7));
-    assert!(value["checks"]
+    assert_eq!(value["data"]["checks"].as_array().map(Vec::len), Some(7));
+    assert!(value["data"]["checks"]
         .as_array()
         .unwrap()
         .iter()

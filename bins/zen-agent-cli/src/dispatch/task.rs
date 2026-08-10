@@ -27,7 +27,10 @@ pub(crate) async fn dispatch(context: &CommandContext, command: TaskCommand) -> 
     .await
 }
 
-pub(crate) async fn dispatch_typed(context: &CommandContext, command: TaskCommand) -> CommandResult {
+pub(crate) async fn dispatch_typed(
+    context: &CommandContext,
+    command: TaskCommand,
+) -> CommandResult {
     match command {
         TaskCommand::List { .. } => {
             let tasks = crate::client::list_tasks(context.client.endpoint().to_owned())
@@ -45,11 +48,19 @@ pub(crate) async fn dispatch_typed(context: &CommandContext, command: TaskComman
                     "workspace_id": task.workspace_id,
                 })).collect::<Vec<_>>()
             });
-            Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
         }
-        _ => Err(crate::output::CliError::usage(
-            "M2_TYPED_DISPATCH_PENDING",
-            "task action has not migrated to typed output",
-        )),
+        command => {
+            super::legacy_outcome(
+                context.client.endpoint().to_owned(),
+                Command::Task(TaskArgs {
+                    command: Some(command),
+                    legacy_task_id: None,
+                }),
+            )
+            .await
+        }
     }
 }

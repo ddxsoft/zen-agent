@@ -72,6 +72,14 @@ impl CliError {
         Self::classified(ErrorCategory::OperationRejected, code, message)
     }
 
+    pub fn config(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::classified(ErrorCategory::Config, code, message)
+    }
+
+    pub fn protocol(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::classified(ErrorCategory::RpcProtocol, code, message)
+    }
+
     pub fn timeout(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self::classified(ErrorCategory::ClientTimeout, code, message)
     }
@@ -110,7 +118,9 @@ impl CliError {
                 let category = match code.as_str() {
                     "UNAVAILABLE" => ErrorCategory::ServiceUnreachable,
                     "DEADLINE_EXCEEDED" => ErrorCategory::ClientTimeout,
-                    "PERMISSION_DENIED" | "FAILED_PRECONDITION" | "APPROVAL_REJECTED"
+                    "PERMISSION_DENIED"
+                    | "FAILED_PRECONDITION"
+                    | "APPROVAL_REJECTED"
                     | "OPERATION_REJECTED" => ErrorCategory::OperationRejected,
                     _ => ErrorCategory::RpcProtocol,
                 };
@@ -134,7 +144,12 @@ impl CliError {
 fn sanitize_message(message: &str) -> String {
     message
         .chars()
-        .map(|character| if character.is_control() { ' ' } else { character })
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
         .collect()
 }
-

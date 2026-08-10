@@ -41,12 +41,17 @@ pub(crate) async fn dispatch_typed(context: &CommandContext, command: McpCommand
                     "next_action": server.next_action,
                 })).collect::<Vec<_>>()
             });
-            Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
         }
-        _ => Err(crate::output::CliError::usage(
-            "M2_TYPED_DISPATCH_PENDING",
-            "mcp action has not migrated to typed output",
-        )),
+        command => {
+            super::legacy_outcome(
+                context.client.endpoint().to_owned(),
+                Command::Mcp { command },
+            )
+            .await
+        }
     }
 }
 
