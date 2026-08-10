@@ -123,7 +123,7 @@ function Invoke-CliStatus([string]$setPath, [string]$endpoint) {
         $result = Invoke-BoundedProcess (Join-Path $setPath 'zen.exe') @('--endpoint', $endpoint, '--output', 'json', 'ops', 'status') $null 2000
         if ($result.exit_code -eq 0) {
             $value = $result.stdout | ConvertFrom-Json
-            if ($value.ok -eq $true -and $value.data.status -eq 'SERVING') {
+            if ($value.ok -eq $true -and $value.data.service.status -eq 'SERVING') {
                 return [ordered]@{
                     set = $setName
                     kind = 'cli_status'
