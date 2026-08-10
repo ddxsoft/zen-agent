@@ -1,4 +1,5 @@
 pub mod args;
+pub mod compatibility;
 pub mod dispatch;
 pub mod commands;
 pub mod output;
