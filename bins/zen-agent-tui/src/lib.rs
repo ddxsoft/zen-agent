@@ -2,6 +2,7 @@ pub mod client;
 pub mod composer;
 pub mod config;
 pub mod dashboard;
+mod launch;
 pub mod presentation;
 #[cfg(any(test, feature = "test-helpers"))]
 pub mod test_support;
@@ -9,6 +10,7 @@ pub mod tool_result_legacy;
 pub mod ui;
 
 pub use composer::{ComposerState, DEFAULT_HISTORY_CAPACITY};
+pub use launch::{launch, LegacyLaunchOptions, LegacyView, TuiLaunchRequest, TuiTarget};
 
 use anyhow::{Context, Result};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
