@@ -52,12 +52,28 @@ impl std::fmt::Display for CliError {
 impl std::error::Error for CliError {}
 
 impl CliError {
-    pub fn usage(code: impl Into<String>, message: impl Into<String>) -> Self {
+    fn classified(
+        category: ErrorCategory,
+        code: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
-            category: ErrorCategory::Usage,
+            category,
             code: code.into(),
             message: sanitize_message(&message.into()),
         }
+    }
+
+    pub fn usage(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::classified(ErrorCategory::Usage, code, message)
+    }
+
+    pub fn rejected(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::classified(ErrorCategory::OperationRejected, code, message)
+    }
+
+    pub fn timeout(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::classified(ErrorCategory::ClientTimeout, code, message)
     }
 
     pub fn cancelled() -> Self {

@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use crate::dispatch::CommandResult;
+use crate::dispatch::{BatchOutcome, CommandResult};
 
 use super::{CliError, ColorMode, OutputMode};
 
@@ -59,6 +59,39 @@ impl<'a, WOut: Write, WErr: Write> OutputSink<'a, WOut, WErr> {
                     error.message
                 );
                 self.write_stderr(summary.as_bytes())?;
+            }
+        }
+        Ok(exit_code)
+    }
+
+    pub fn write_batch(&mut self, batch: &BatchOutcome) -> Result<u8, CliError> {
+        let exit_code = batch.final_error.as_ref().map_or(0, CliError::exit_code);
+        match self.mode {
+            OutputMode::Json => {
+                let encoded = super::json::encode_batch(batch)
+                    .map_err(|_| CliError::output_write_failed())?;
+                self.write_stdout(&encoded)?;
+            }
+            OutputMode::Jsonl => {
+                let encoded = super::jsonl::encode_batch(batch)
+                    .map_err(|_| CliError::output_write_failed())?;
+                self.write_stdout(&encoded)?;
+            }
+            OutputMode::Human | OutputMode::Plain => {
+                for item in &batch.items {
+                    let _ = self.write_result(&item.result)?;
+                }
+            }
+            OutputMode::Quiet => {
+                if let Some(error) = &batch.final_error {
+                    let summary = format!(
+                        "{}[{}]: {}\n",
+                        error.category.as_str(),
+                        error.code,
+                        error.message
+                    );
+                    self.write_stderr(summary.as_bytes())?;
+                }
             }
         }
         Ok(exit_code)

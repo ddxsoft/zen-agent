@@ -2,7 +2,7 @@ use anyhow::Result;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::dispatch::CommandResult;
+use crate::dispatch::{BatchOutcome, CommandResult};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Sequence(u64);
@@ -81,6 +81,59 @@ pub fn encode_result(result: &CommandResult) -> Result<Vec<u8>> {
             )?;
         }
     }
+    Ok(output)
+}
+
+pub fn encode_batch(batch: &BatchOutcome) -> Result<Vec<u8>> {
+    let mut output = Vec::new();
+    let mut sequence = Sequence::new();
+    for item in &batch.items {
+        match &item.result {
+            Ok(outcome) => {
+                let data = serde_json::json!({
+                    "input_index": item.input_index,
+                    "result": outcome.payload.data,
+                });
+                write_line(
+                    &mut output,
+                    Envelope {
+                        schema_version: 1,
+                        event_type: "batch.item.completed",
+                        sequence: sequence.next(),
+                        session_id: None,
+                        data: &data,
+                        error: None,
+                    },
+                )?;
+            }
+            Err(error) => {
+                let data = serde_json::json!({"input_index": item.input_index});
+                write_line(
+                    &mut output,
+                    Envelope {
+                        schema_version: 1,
+                        event_type: "batch.item.failed",
+                        sequence: sequence.next(),
+                        session_id: None,
+                        data: &data,
+                        error: Some(error),
+                    },
+                )?;
+            }
+        }
+    }
+    let summary = serde_json::to_value(&batch.summary)?;
+    write_line(
+        &mut output,
+        Envelope {
+            schema_version: 1,
+            event_type: "batch.completed",
+            sequence: sequence.next(),
+            session_id: None,
+            data: &summary,
+            error: batch.final_error.as_ref(),
+        },
+    )?;
     Ok(output)
 }
 

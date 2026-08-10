@@ -3,6 +3,7 @@
 
 mod approval;
 mod autonomy;
+mod batch;
 mod call;
 mod channels;
 mod chat;
@@ -28,6 +29,7 @@ mod stewardship;
 mod task;
 
 pub use context::{ColorMode, CommandContext, OutputMode};
+pub use batch::{run_ordered_batch, BatchItem, BatchOutcome, BatchSummary};
 pub use outcome::{CommandEvent, CommandOutcome, CommandPayload, CommandResult, CompletionKind};
 pub use crate::output::ErrorCategory;
 pub use route::{route_command, DispatchRoute};

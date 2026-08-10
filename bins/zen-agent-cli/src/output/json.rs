@@ -3,6 +3,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::dispatch::CommandResult;
+use crate::dispatch::BatchOutcome;
 
 pub fn success_value(data: Value) -> Value {
     json!({
@@ -65,6 +66,45 @@ pub fn encode_result(result: &CommandResult) -> Result<Vec<u8>> {
             error,
         })?,
     };
+    encoded.push(b'\n');
+    Ok(encoded)
+}
+
+pub fn encode_batch(batch: &BatchOutcome) -> Result<Vec<u8>> {
+    let items = batch
+        .items
+        .iter()
+        .map(|item| match &item.result {
+            Ok(outcome) => json!({
+                "input_index": item.input_index,
+                "ok": true,
+                "data": outcome.payload.data,
+            }),
+            Err(error) => json!({
+                "input_index": item.input_index,
+                "ok": false,
+                "error": error,
+            }),
+        })
+        .collect::<Vec<_>>();
+    let data = json!({
+        "items": items,
+        "summary": batch.summary,
+    });
+    let value = match &batch.final_error {
+        Some(error) => json!({
+            "schema_version": 1,
+            "ok": false,
+            "data": data,
+            "error": error,
+        }),
+        None => json!({
+            "schema_version": 1,
+            "ok": true,
+            "data": data,
+        }),
+    };
+    let mut encoded = serde_json::to_vec(&value)?;
     encoded.push(b'\n');
     Ok(encoded)
 }
