@@ -181,15 +181,15 @@ fn unsupported_or_missing_shell_is_rejected() {
 
 #[test]
 fn completions_source_and_output_respect_safety_boundary() -> anyhow::Result<()> {
-    let main_source = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs"),
+    let entry_source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/entry.rs"),
     )?;
-    let completion_branch = main_source
-        .find("if let Command::Completions")
-        .expect("main must contain synchronous completion branch");
-    let runtime_builder = main_source
+    let completion_branch = entry_source
+        .find("if let Some(Command::Completions")
+        .expect("entry must contain synchronous completion branch");
+    let runtime_builder = entry_source
         .find("std::thread::Builder::new")
-        .expect("main must contain the CLI runtime builder");
+        .expect("entry must contain the CLI runtime builder");
     assert!(completion_branch < runtime_builder);
 
     let source = std::fs::read_to_string(
