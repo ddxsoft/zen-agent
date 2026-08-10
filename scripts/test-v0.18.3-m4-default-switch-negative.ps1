@@ -95,5 +95,5 @@ Assert-Rejected 'transcript_missing_restore_checks' 'exactly seven runtime check
 $resultPath = Join-Path $evidence 'negative-validation-results.json'
 [ordered]@{ result = 'PASS'; candidate_sha = $candidateSha; cases = @($results) } |
     ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $resultPath -Encoding utf8
-if ($results.Count -ne 8) { throw "expected 8 negative cases, observed $($results.Count)" }
+if ($results.Count -ne 9) { throw "expected 9 negative cases, observed $($results.Count)" }
 Write-Output "M4 negative validation PASS: $resultPath"
