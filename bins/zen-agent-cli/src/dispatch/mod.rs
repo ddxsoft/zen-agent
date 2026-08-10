@@ -170,6 +170,19 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
             };
             print!("{output}");
         }
+        Command::Ask(args) => {
+            Box::pin(run_cli_command(
+                endpoint,
+                Command::Prompt {
+                    session_id: args.session_id,
+                    prompt_text: args.prompt_text,
+                    skill_names: args.skill_names,
+                    stream: args.stream,
+                    stream_limit: args.stream_limit,
+                },
+            ))
+            .await?;
+        }
         Command::Chat {
             session_id,
             skill_names,
@@ -185,6 +198,42 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 positional_message,
             };
             crate::chat_repl::run_chat_command(endpoint, args).await?;
+        }
+        Command::Session { command } => {
+            let legacy = match command {
+                SessionCommand::Create => Command::StartSession,
+                SessionCommand::Inspect {
+                    session_id,
+                    after_sequence_no,
+                    limit,
+                    json,
+                } => Command::InspectSession {
+                    session_id,
+                    after_sequence_no,
+                    limit,
+                    json,
+                },
+                SessionCommand::Transcript { session_id, json } => {
+                    Command::Transcript { session_id, json }
+                }
+                SessionCommand::Interrupt { session_id } => {
+                    Command::InterruptSession { session_id }
+                }
+                SessionCommand::Resume { session_id } => Command::ResumeSession { session_id },
+                SessionCommand::Events {
+                    session_id,
+                    after_sequence_no,
+                    replay_limit,
+                    limit,
+                } => Command::WatchEvents {
+                    session_id,
+                    after_sequence_no,
+                    replay_limit,
+                    limit,
+                },
+                SessionCommand::Skills { command } => Command::SessionSkills { command },
+            };
+            Box::pin(run_cli_command(endpoint, legacy)).await?;
         }
         Command::Approve {
             approval_request_id,
@@ -2180,12 +2229,35 @@ pub async fn run_cli_command(endpoint: String, command: Command) -> Result<()> {
                 );
             }
         }
-        Command::Task { task_id } => {
-            print!(
-                "{}",
-                crate::run_task_command(endpoint, task_id).await?
-            );
-        }
+        Command::Task(args) => match (args.command, args.legacy_task_id) {
+            (Some(TaskCommand::Get { task_id }), None) | (None, Some(task_id)) => {
+                print!("{}", crate::run_task_command(endpoint, task_id).await?);
+            }
+            (Some(command), None) => {
+                let legacy = match command {
+                    TaskCommand::List { json } => Command::Tasks { json },
+                    TaskCommand::Inspect {
+                        task_id,
+                        after_sequence_no,
+                        limit,
+                        json,
+                    } => Command::InspectTask {
+                        task_id,
+                        after_sequence_no,
+                        limit,
+                        json,
+                    },
+                    TaskCommand::Cancel { task_id, note } => {
+                        Command::CancelTask { task_id, note }
+                    }
+                    TaskCommand::Watch { task_id, limit } => Command::WatchTask { task_id, limit },
+                    TaskCommand::Graph { command } => Command::TaskGraph { command },
+                    TaskCommand::Get { .. } => unreachable!("task get handled above"),
+                };
+                Box::pin(run_cli_command(endpoint, legacy)).await?;
+            }
+            _ => anyhow::bail!("task requires one canonical action or a legacy task id"),
+        },
         Command::InspectTask {
             task_id,
             after_sequence_no,

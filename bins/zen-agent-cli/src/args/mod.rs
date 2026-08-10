@@ -14,12 +14,15 @@ mod memory;
 mod profile;
 mod provider;
 mod registry;
+mod root;
 mod scheduler;
 mod session;
 mod skills;
 mod sources;
 mod stewardship;
 mod task;
+
+pub use root::{AskArgs, ChatArgs, SessionCommand, TaskArgs, TaskCommand};
 
 #[derive(Debug, Parser)]
 pub struct Cli {
@@ -109,6 +112,8 @@ pub enum Command {
         #[arg(long, default_value_t = 16)]
         stream_limit: usize,
     },
+    #[command(hide = true)]
+    Ask(AskArgs),
     Chat {
         #[arg(long)]
         session_id: Option<String>,
@@ -124,6 +129,11 @@ pub enum Command {
         message: Option<String>,
         #[arg(value_name = "MESSAGE")]
         positional_message: Option<String>,
+    },
+    #[command(hide = true)]
+    Session {
+        #[command(subcommand)]
+        command: SessionCommand,
     },
     Approve {
         approval_request_id: String,
@@ -264,9 +274,7 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    Task {
-        task_id: String,
-    },
+    Task(TaskArgs),
     InspectTask {
         task_id: String,
         #[arg(long, default_value_t = 0)]
