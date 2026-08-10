@@ -15,6 +15,7 @@ mod knowledge;
 mod mcp;
 mod memory;
 mod ops;
+mod outcome;
 mod profile;
 mod provider;
 mod registry;
@@ -27,6 +28,8 @@ mod stewardship;
 mod task;
 
 pub use context::{ColorMode, CommandContext, OutputMode};
+pub use outcome::{CommandEvent, CommandOutcome, CommandPayload, CommandResult, CompletionKind};
+pub use crate::output::ErrorCategory;
 pub use route::{route_command, DispatchRoute};
 
 use crate::args::*;

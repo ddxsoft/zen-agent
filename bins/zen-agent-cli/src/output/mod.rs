@@ -8,6 +8,7 @@ pub mod events;
 pub mod error;
 
 pub use json::*;
+pub use error::{CliError, ErrorCategory};
 pub use mode::{color_enabled, resolve_output_mode, ColorMode, OutputMode};
 
 use anyhow::Result;

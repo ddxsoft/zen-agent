@@ -1,5 +1,33 @@
-#[derive(Debug, Clone, PartialEq, Eq)]
+use serde::Serialize;
+use zen_agent_client::ClientError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCategory {
+    Usage,
+    Config,
+    ServiceUnreachable,
+    RpcProtocol,
+    OperationRejected,
+    ClientTimeout,
+}
+
+impl ErrorCategory {
+    pub const fn exit_code(self) -> u8 {
+        match self {
+            Self::Usage => 2,
+            Self::Config => 3,
+            Self::ServiceUnreachable => 4,
+            Self::RpcProtocol => 5,
+            Self::OperationRejected => 6,
+            Self::ClientTimeout => 7,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CliError {
+    pub category: ErrorCategory,
     pub code: String,
     pub message: String,
 }
@@ -15,13 +43,71 @@ impl std::error::Error for CliError {}
 impl CliError {
     pub fn usage(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
+            category: ErrorCategory::Usage,
             code: code.into(),
-            message: message.into(),
+            message: sanitize_message(&message.into()),
+        }
+    }
+
+    pub fn cancelled() -> Self {
+        Self {
+            category: ErrorCategory::OperationRejected,
+            code: "CLIENT_CANCELLED".to_owned(),
+            message: "operation cancelled by client".to_owned(),
+        }
+    }
+
+    pub fn output_write_failed() -> Self {
+        Self {
+            category: ErrorCategory::RpcProtocol,
+            code: "OUTPUT_WRITE_FAILED".to_owned(),
+            message: "output sink is unavailable".to_owned(),
+        }
+    }
+
+    pub fn from_client(error: &ClientError) -> Self {
+        let (category, code) = match error {
+            ClientError::InvalidEndpoint { .. } => {
+                (ErrorCategory::Config, "INVALID_ENDPOINT".to_owned())
+            }
+            ClientError::Unreachable { .. } => {
+                (ErrorCategory::ServiceUnreachable, "UNREACHABLE".to_owned())
+            }
+            ClientError::Timeout { .. } => {
+                (ErrorCategory::ClientTimeout, "CLIENT_TIMEOUT".to_owned())
+            }
+            ClientError::InvalidResponse { .. } => {
+                (ErrorCategory::RpcProtocol, "INVALID_RESPONSE".to_owned())
+            }
+            ClientError::RpcFailed { code, .. } => {
+                let category = match code.as_str() {
+                    "UNAVAILABLE" => ErrorCategory::ServiceUnreachable,
+                    "DEADLINE_EXCEEDED" => ErrorCategory::ClientTimeout,
+                    "PERMISSION_DENIED" | "FAILED_PRECONDITION" | "APPROVAL_REJECTED"
+                    | "OPERATION_REJECTED" => ErrorCategory::OperationRejected,
+                    _ => ErrorCategory::RpcProtocol,
+                };
+                (category, code.clone())
+            }
+        };
+        let formatted = zen_agent_client::format_client_error(error);
+        let redacted = zen_agent_client::redact_sensitive(&formatted);
+        Self {
+            category,
+            code,
+            message: sanitize_message(&redacted),
         }
     }
 
     pub const fn exit_code(&self) -> u8 {
-        2
+        self.category.exit_code()
     }
+}
+
+fn sanitize_message(message: &str) -> String {
+    message
+        .chars()
+        .map(|character| if character.is_control() { ' ' } else { character })
+        .collect()
 }
 
