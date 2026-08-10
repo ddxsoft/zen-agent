@@ -160,6 +160,7 @@ pub async fn run_cli_typed_with_policy(
     policy: DefaultUiPolicy,
 ) -> RootExecution {
     let launch_facts = launch_facts(&cli, &input);
+    let piped_stdin = input.piped_stdin;
     let Cli {
         endpoint,
         profile_dir,
@@ -254,7 +255,26 @@ pub async fn run_cli_typed_with_policy(
         }
     };
     let notice = normalized.notice;
-    let canonical = normalized.command;
+    let canonical = match (target, normalized.command) {
+        (crate::launch::LaunchTarget::OneShot, CanonicalCommand::Ask(mut args)) => {
+            if args.explicit_message().is_none() {
+                args.message = piped_stdin;
+            }
+            if args
+                .explicit_message()
+                .map_or(true, |message| message.trim().is_empty())
+            {
+                return RootExecution {
+                    result: Err(crate::launch::UsageError::input_required().into_cli_error()),
+                    output,
+                    color,
+                    notice,
+                };
+            }
+            CanonicalCommand::Ask(args)
+        }
+        (_, canonical) => canonical,
+    };
     if matches!(&canonical, CanonicalCommand::Call(_)) && explicit_output.is_none() && !json {
         output = OutputMode::Json;
     }

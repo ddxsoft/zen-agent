@@ -45,45 +45,40 @@ pub(crate) async fn dispatch_chat_typed(context: &CommandContext, args: ChatArgs
 }
 
 pub(crate) async fn dispatch_ask(context: &CommandContext, args: AskArgs) -> Result<()> {
-    let session_id = args
-        .session_id
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("ask requires --session-id"))?;
-    let prompt_text = args
-        .explicit_message()
-        .ok_or_else(|| anyhow::anyhow!("ask requires a message"))?
-        .to_owned();
-    super::run_cli_command(
-        context.client.endpoint().to_owned(),
-        Command::Prompt {
-            session_id,
-            prompt_text,
-            skill_names: args.skill_names,
-            stream: args.stream,
-            stream_limit: args.stream_limit,
-        },
-    )
-    .await
+    dispatch_ask_typed(context, args)
+        .await
+        .map(|_| ())
+        .map_err(anyhow::Error::new)
 }
 
-pub(crate) async fn dispatch_ask_typed(context: &CommandContext, args: AskArgs) -> CommandResult {
-    let session_id = args.session_id.clone().ok_or_else(|| {
-        crate::output::CliError::usage(
-            "SESSION_REQUIRED",
-            "ask requires --session-id",
-        )
-    })?;
-    let prompt_text = args
-        .explicit_message()
-        .ok_or_else(|| crate::output::CliError::usage("INPUT_REQUIRED", "ask requires a message"))?
-        .to_owned();
-    if args.stream {
+async fn ensure_session_id(
+    context: &CommandContext,
+    requested: Option<String>,
+) -> Result<String, crate::output::CliError> {
+    if let Some(session_id) = requested {
+        return Ok(session_id);
+    }
+    crate::client::start_session(context.client.endpoint().to_owned())
+        .await
+        .map(|snapshot| snapshot.session_id)
+        .map_err(|error| crate::output::CliError::from_client(&error))
+}
+
+async fn submit_ask_once(
+    context: &CommandContext,
+    session_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+    stream: bool,
+    stream_limit: usize,
+) -> CommandResult {
+    if stream {
         let rendered = crate::run_streaming_prompt_command_with_skills(
             context.client.endpoint().to_owned(),
             session_id,
             prompt_text,
-            args.skill_names,
-            args.stream_limit,
+            skill_names,
+            stream_limit,
         )
         .await
         .map_err(super::map_anyhow_error)?;
@@ -97,7 +92,7 @@ pub(crate) async fn dispatch_ask_typed(context: &CommandContext, args: AskArgs) 
         context.client.endpoint().to_owned(),
         session_id,
         prompt_text,
-        args.skill_names,
+        skill_names,
     )
     .await
     .map_err(|error| crate::output::CliError::from_client(&error))?;
@@ -138,4 +133,22 @@ pub(crate) async fn dispatch_ask_typed(context: &CommandContext, args: AskArgs) 
     Ok(CommandOutcome::success(CommandPayload::text(
         data, rendered,
     )))
+}
+
+pub(crate) async fn dispatch_ask_typed(context: &CommandContext, args: AskArgs) -> CommandResult {
+    let prompt_text = args
+        .explicit_message()
+        .filter(|message| !message.trim().is_empty())
+        .ok_or_else(|| crate::launch::UsageError::input_required().into_cli_error())?
+        .to_owned();
+    let session_id = ensure_session_id(context, args.session_id).await?;
+    submit_ask_once(
+        context,
+        session_id,
+        prompt_text,
+        args.skill_names,
+        args.stream,
+        args.stream_limit,
+    )
+    .await
 }
