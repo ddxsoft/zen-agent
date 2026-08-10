@@ -9,6 +9,7 @@ pub mod client;
 pub mod config;
 pub mod doctor;
 pub mod json_output;
+pub mod launch;
 pub mod skill_feedback;
 
 pub use call::run_call_command;
