@@ -4,6 +4,9 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+#[allow(dead_code)]
+pub mod command;
+
 pub async fn spawn_test_server() -> Result<(
     String,
     oneshot::Sender<()>,

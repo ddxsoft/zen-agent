@@ -97,6 +97,7 @@ pub struct RootExecution {
     pub result: CommandResult,
     pub output: OutputMode,
     pub color: ColorMode,
+    pub notice: Option<crate::compatibility::DeprecationNotice>,
 }
 
 pub async fn run_cli_typed(cli: Cli) -> RootExecution {
@@ -120,19 +121,23 @@ pub async fn run_cli_typed(cli: Cli) -> RootExecution {
                 result: Err(error),
                 output: fallback_output,
                 color,
+                notice: None,
             };
         }
     };
-    let canonical = match crate::compatibility::normalize(command) {
-        Ok(normalized) => normalized.command,
+    let normalized = match crate::compatibility::normalize(command) {
+        Ok(normalized) => normalized,
         Err(error) => {
             return RootExecution {
                 result: Err(map_anyhow_error(error.into())),
                 output,
                 color,
+                notice: None,
             };
         }
     };
+    let notice = normalized.notice;
+    let canonical = normalized.command;
     if matches!(&canonical, CanonicalCommand::Call(_)) && explicit_output.is_none() && !json {
         output = OutputMode::Json;
     }
@@ -157,6 +162,7 @@ pub async fn run_cli_typed(cli: Cli) -> RootExecution {
                     result: Err(crate::output::CliError::output_write_failed()),
                     output,
                     color,
+                    notice,
                 };
             }
         };
@@ -181,6 +187,7 @@ pub async fn run_cli_typed(cli: Cli) -> RootExecution {
             result,
             output,
             color,
+            notice,
         };
     }
     let endpoint = match crate::config::service_endpoint_with_profile(endpoint, profile_dir) {
@@ -193,6 +200,7 @@ pub async fn run_cli_typed(cli: Cli) -> RootExecution {
                 )),
                 output,
                 color,
+                notice,
             };
         }
     };
@@ -203,6 +211,7 @@ pub async fn run_cli_typed(cli: Cli) -> RootExecution {
                 result: Err(crate::output::CliError::from_client(&error)),
                 output,
                 color,
+                notice,
             };
         }
     };
@@ -210,6 +219,7 @@ pub async fn run_cli_typed(cli: Cli) -> RootExecution {
         result: dispatch_typed(&context, canonical).await,
         output,
         color,
+        notice,
     }
 }
 

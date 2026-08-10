@@ -81,6 +81,11 @@ fn write_execution(execution: zen_agent_cli::dispatch::RootExecution) -> u8 {
         execution.color,
         stdout_is_terminal,
     );
+    if let Some(notice) = execution.notice {
+        if let Err(error) = sink.write_notice(notice) {
+            return error.exit_code();
+        }
+    }
     sink.write_result(&execution.result)
         .unwrap_or_else(|error| error.exit_code())
 }
@@ -99,6 +104,7 @@ fn write_startup_error(error: anyhow::Error) -> u8 {
         result: Err(mapped),
         output: zen_agent_cli::output::OutputMode::Human,
         color: zen_agent_cli::output::ColorMode::Never,
+        notice: None,
     })
 }
 
@@ -107,5 +113,6 @@ fn write_protocol_error(code: &str, message: &str) -> u8 {
         result: Err(zen_agent_cli::output::CliError::protocol(code, message)),
         output: zen_agent_cli::output::OutputMode::Human,
         color: zen_agent_cli::output::ColorMode::Never,
+        notice: None,
     })
 }
