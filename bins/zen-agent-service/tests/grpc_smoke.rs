@@ -3648,7 +3648,7 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
     let reply = client.get_version(GetVersionRequest {}).await?.into_inner();
     assert_eq!(reply.phase, "p5-m5");
     assert_eq!(reply.protocol_version, "zenagent.control.v1");
-    assert_eq!(reply.crate_version, "0.18.2");
+    assert_eq!(reply.crate_version, env!("CARGO_PKG_VERSION"));
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

@@ -22,7 +22,7 @@ members = [
 [workspace.package]
 edition = "2021"
 license = "MIT"
-version = "0.18.2"
+version = "0.18.3"
 
 [workspace.dependencies]
 zen-agent-client = { path = "crates/zen-agent-client" }
