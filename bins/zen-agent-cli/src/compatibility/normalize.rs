@@ -2,18 +2,20 @@ use clap::error::ErrorKind;
 
 use crate::args::*;
 
-use super::{CommandMigration, COMMAND_MIGRATIONS};
+use super::{CommandMigration, DeprecationNotice, COMMAND_MIGRATIONS};
 
 #[derive(Debug)]
 pub struct NormalizedCommand {
     pub command: CanonicalCommand,
     pub migration: Option<&'static CommandMigration>,
+    pub notice: Option<DeprecationNotice>,
 }
 
 fn canonical(command: CanonicalCommand) -> Result<NormalizedCommand, clap::Error> {
     Ok(NormalizedCommand {
         command,
         migration: None,
+        notice: None,
     })
 }
 
@@ -28,6 +30,7 @@ fn legacy(
     Ok(NormalizedCommand {
         command,
         migration: Some(migration),
+        notice: DeprecationNotice::from_migration(migration),
     })
 }
 

@@ -4,8 +4,10 @@
 
 mod manifest;
 mod normalize;
+mod warning;
 
 pub use manifest::{
     CommandMigration, LegacyCommandMapping, MigrationDisposition, COMMAND_MIGRATIONS,
 };
 pub use normalize::{normalize, NormalizedCommand};
+pub use warning::DeprecationNotice;
