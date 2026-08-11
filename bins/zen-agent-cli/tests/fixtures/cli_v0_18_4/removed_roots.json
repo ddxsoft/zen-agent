@@ -1,0 +1,843 @@
+[
+  {
+    "removed_argv": [
+      "zen",
+      "status",
+      "--json"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ops",
+      "status",
+      "--json"
+    ],
+    "canonical_path": "ops status"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "doctor",
+      "--json",
+      "--continue"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ops",
+      "doctor",
+      "--json",
+      "--continue"
+    ],
+    "canonical_path": "ops doctor"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "start-session"
+    ],
+    "canonical_argv": [
+      "zen",
+      "session",
+      "create"
+    ],
+    "canonical_path": "session create"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "prompt",
+      "SESSION_SECRET_SENTINEL",
+      "MESSAGE_SECRET_SENTINEL",
+      "--skill",
+      "safe",
+      "--stream",
+      "--stream-limit",
+      "7"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ask",
+      "--session-id",
+      "SESSION_SECRET_SENTINEL",
+      "MESSAGE_SECRET_SENTINEL",
+      "--skill",
+      "safe",
+      "--stream",
+      "--stream-limit",
+      "7"
+    ],
+    "canonical_path": "ask"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "approve",
+      "approval-1",
+      "--note",
+      "ok",
+      "--remember"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ops",
+      "approval",
+      "approve",
+      "approval-1",
+      "--note",
+      "ok",
+      "--remember"
+    ],
+    "canonical_path": "ops approval approve"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "deny",
+      "approval-1",
+      "--note",
+      "no"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ops",
+      "approval",
+      "deny",
+      "approval-1",
+      "--note",
+      "no"
+    ],
+    "canonical_path": "ops approval deny"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "extensions"
+    ],
+    "canonical_argv": [
+      "zen",
+      "skill",
+      "extensions"
+    ],
+    "canonical_path": "skill extensions"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "registry",
+      "list"
+    ],
+    "canonical_argv": [
+      "zen",
+      "mcp",
+      "registry",
+      "list"
+    ],
+    "canonical_path": "mcp registry"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "executable-source",
+      "inspect",
+      "local",
+      "source-1"
+    ],
+    "canonical_argv": [
+      "zen",
+      "mcp",
+      "executable-source",
+      "inspect",
+      "local",
+      "source-1"
+    ],
+    "canonical_path": "mcp executable-source"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "skill-packages",
+      "list"
+    ],
+    "canonical_argv": [
+      "zen",
+      "skill",
+      "packages",
+      "list"
+    ],
+    "canonical_path": "skill packages"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "skills",
+      "list",
+      "--refresh",
+      "--json"
+    ],
+    "canonical_argv": [
+      "zen",
+      "skill",
+      "catalog",
+      "list",
+      "--refresh",
+      "--json"
+    ],
+    "canonical_path": "skill catalog"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "session-skills",
+      "status",
+      "--session-id",
+      "session-1",
+      "--json"
+    ],
+    "canonical_argv": [
+      "zen",
+      "session",
+      "skills",
+      "status",
+      "--session-id",
+      "session-1",
+      "--json"
+    ],
+    "canonical_path": "session skills"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "compatibility"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ops",
+      "compatibility"
+    ],
+    "canonical_path": "ops compatibility"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "models"
+    ],
+    "canonical_argv": [
+      "zen",
+      "config",
+      "models"
+    ],
+    "canonical_path": "config models"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "provider-status"
+    ],
+    "canonical_argv": [
+      "zen",
+      "config",
+      "provider",
+      "status"
+    ],
+    "canonical_path": "config provider status"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "provider-profiles"
+    ],
+    "canonical_argv": [
+      "zen",
+      "config",
+      "provider",
+      "profiles"
+    ],
+    "canonical_path": "config provider profiles"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "provider-check",
+      "profile-1"
+    ],
+    "canonical_argv": [
+      "zen",
+      "config",
+      "provider",
+      "check",
+      "profile-1"
+    ],
+    "canonical_path": "config provider check"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "runtime",
+      "list"
+    ],
+    "canonical_argv": [
+      "zen",
+      "config",
+      "runtime",
+      "list"
+    ],
+    "canonical_path": "config runtime"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "dependency",
+      "inspect",
+      "--manager",
+      "cargo",
+      "--manifest",
+      "Cargo.toml",
+      "--lockfile",
+      "Cargo.lock",
+      "--dependency-root",
+      "crates"
+    ],
+    "canonical_argv": [
+      "zen",
+      "config",
+      "dependency",
+      "inspect",
+      "--manager",
+      "cargo",
+      "--manifest",
+      "Cargo.toml",
+      "--lockfile",
+      "Cargo.lock",
+      "--dependency-root",
+      "crates"
+    ],
+    "canonical_path": "config dependency"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "external-source-trust",
+      "list"
+    ],
+    "canonical_argv": [
+      "zen",
+      "config",
+      "external-source-trust",
+      "list"
+    ],
+    "canonical_path": "config external-source-trust"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "readiness",
+      "--session",
+      "session-1",
+      "--prompt",
+      "hello",
+      "--skill",
+      "safe",
+      "--shell-command",
+      "pwd",
+      "--path",
+      "workspace",
+      "--json"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ops",
+      "readiness",
+      "--session",
+      "session-1",
+      "--prompt",
+      "hello",
+      "--skill",
+      "safe",
+      "--shell-command",
+      "pwd",
+      "--path",
+      "workspace",
+      "--json"
+    ],
+    "canonical_path": "ops readiness"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "switch-model",
+      "model-1"
+    ],
+    "canonical_argv": [
+      "zen",
+      "config",
+      "model",
+      "switch",
+      "model-1"
+    ],
+    "canonical_path": "config model switch"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "switch-provider-profile",
+      "profile-1"
+    ],
+    "canonical_argv": [
+      "zen",
+      "config",
+      "provider",
+      "switch-profile",
+      "profile-1"
+    ],
+    "canonical_path": "config provider switch-profile"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "gateway-send",
+      "gateway-1",
+      "thread-1",
+      "hello",
+      "--skill",
+      "safe"
+    ],
+    "canonical_argv": [
+      "zen",
+      "channel",
+      "gateway-send",
+      "gateway-1",
+      "thread-1",
+      "hello",
+      "--skill",
+      "safe"
+    ],
+    "canonical_path": "channel gateway-send"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "stewardship",
+      "goal",
+      "list",
+      "--state",
+      "OPEN",
+      "--limit",
+      "3"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ops",
+      "stewardship",
+      "goal",
+      "list",
+      "--state",
+      "OPEN",
+      "--limit",
+      "3"
+    ],
+    "canonical_path": "ops stewardship"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "memory-evidence",
+      "workspace-1",
+      "--goal-id",
+      "goal-1",
+      "--session-id",
+      "session-1",
+      "--scope",
+      "GOAL",
+      "--limit",
+      "3"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ops",
+      "memory-evidence",
+      "workspace-1",
+      "--goal-id",
+      "goal-1",
+      "--session-id",
+      "session-1",
+      "--scope",
+      "GOAL",
+      "--limit",
+      "3"
+    ],
+    "canonical_path": "ops memory-evidence"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "memory",
+      "quality",
+      "--workspace-id",
+      "workspace-1"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ops",
+      "memory",
+      "quality",
+      "--workspace-id",
+      "workspace-1"
+    ],
+    "canonical_path": "ops memory"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "autonomy",
+      "level",
+      "get",
+      "workspace-1"
+    ],
+    "canonical_argv": [
+      "zen",
+      "config",
+      "autonomy",
+      "level",
+      "get",
+      "workspace-1"
+    ],
+    "canonical_path": "config autonomy"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "diagnostics",
+      "aggregate",
+      "--session-id",
+      "session-1",
+      "--limit",
+      "3"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ops",
+      "diagnostics",
+      "aggregate",
+      "--session-id",
+      "session-1",
+      "--limit",
+      "3"
+    ],
+    "canonical_path": "ops diagnostics"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "tasks",
+      "--json"
+    ],
+    "canonical_argv": [
+      "zen",
+      "task",
+      "list",
+      "--json"
+    ],
+    "canonical_path": "task list"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "task-graph",
+      "list",
+      "--limit",
+      "3"
+    ],
+    "canonical_argv": [
+      "zen",
+      "task",
+      "graph",
+      "list",
+      "--limit",
+      "3"
+    ],
+    "canonical_path": "task graph"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "inspect-session",
+      "session-1",
+      "--after-sequence-no",
+      "2",
+      "--limit",
+      "3",
+      "--json"
+    ],
+    "canonical_argv": [
+      "zen",
+      "session",
+      "inspect",
+      "session-1",
+      "--after-sequence-no",
+      "2",
+      "--limit",
+      "3",
+      "--json"
+    ],
+    "canonical_path": "session inspect"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "task",
+      "task-1"
+    ],
+    "canonical_argv": [
+      "zen",
+      "task",
+      "get",
+      "task-1"
+    ],
+    "canonical_path": "task get <id>"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "inspect-task",
+      "task-1",
+      "--after-sequence-no",
+      "2",
+      "--limit",
+      "3",
+      "--json"
+    ],
+    "canonical_argv": [
+      "zen",
+      "task",
+      "inspect",
+      "task-1",
+      "--after-sequence-no",
+      "2",
+      "--limit",
+      "3",
+      "--json"
+    ],
+    "canonical_path": "task inspect"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "cancel-task",
+      "task-1",
+      "--note",
+      "stop"
+    ],
+    "canonical_argv": [
+      "zen",
+      "task",
+      "cancel",
+      "task-1",
+      "--note",
+      "stop"
+    ],
+    "canonical_path": "task cancel"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "transcript",
+      "session-1",
+      "--json"
+    ],
+    "canonical_argv": [
+      "zen",
+      "session",
+      "transcript",
+      "session-1",
+      "--json"
+    ],
+    "canonical_path": "session transcript"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "interrupt-session",
+      "session-1"
+    ],
+    "canonical_argv": [
+      "zen",
+      "session",
+      "interrupt",
+      "session-1"
+    ],
+    "canonical_path": "session interrupt"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "resume-session",
+      "session-1"
+    ],
+    "canonical_argv": [
+      "zen",
+      "session",
+      "resume",
+      "session-1"
+    ],
+    "canonical_path": "session resume"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "remembered-approvals"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ops",
+      "approval",
+      "remembered"
+    ],
+    "canonical_path": "ops approval remembered"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "revoke-remembered-approval",
+      "remembered-1"
+    ],
+    "canonical_argv": [
+      "zen",
+      "ops",
+      "approval",
+      "revoke-remembered",
+      "remembered-1"
+    ],
+    "canonical_path": "ops approval revoke-remembered"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "profile",
+      "list",
+      "--state",
+      "ACTIVE",
+      "--limit",
+      "3"
+    ],
+    "canonical_argv": [
+      "zen",
+      "config",
+      "profile",
+      "list",
+      "--state",
+      "ACTIVE",
+      "--limit",
+      "3"
+    ],
+    "canonical_path": "config profile"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "skill-candidates",
+      "list",
+      "--state",
+      "NEW",
+      "--limit",
+      "3"
+    ],
+    "canonical_argv": [
+      "zen",
+      "skill",
+      "candidates",
+      "list",
+      "--state",
+      "NEW",
+      "--limit",
+      "3"
+    ],
+    "canonical_path": "skill candidates"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "learning-intents",
+      "list",
+      "--state",
+      "NEW",
+      "--limit",
+      "3"
+    ],
+    "canonical_argv": [
+      "zen",
+      "skill",
+      "learning-intents",
+      "list",
+      "--state",
+      "NEW",
+      "--limit",
+      "3"
+    ],
+    "canonical_path": "skill learning-intents"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "skill-lifecycle",
+      "list",
+      "--state",
+      "ACTIVE",
+      "--limit",
+      "3"
+    ],
+    "canonical_argv": [
+      "zen",
+      "skill",
+      "lifecycle",
+      "list",
+      "--state",
+      "ACTIVE",
+      "--limit",
+      "3"
+    ],
+    "canonical_path": "skill lifecycle"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "watch-events",
+      "session-1",
+      "--after-sequence-no",
+      "2",
+      "--replay-limit",
+      "3",
+      "--limit",
+      "4"
+    ],
+    "canonical_argv": [
+      "zen",
+      "session",
+      "events",
+      "session-1",
+      "--after-sequence-no",
+      "2",
+      "--replay-limit",
+      "3",
+      "--limit",
+      "4"
+    ],
+    "canonical_path": "session events"
+  },
+  {
+    "removed_argv": [
+      "zen",
+      "watch-task",
+      "task-1",
+      "--limit",
+      "4"
+    ],
+    "canonical_argv": [
+      "zen",
+      "task",
+      "watch",
+      "task-1",
+      "--limit",
+      "4"
+    ],
+    "canonical_path": "task watch"
+  }
+]
