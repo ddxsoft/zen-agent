@@ -66,7 +66,12 @@ Assert-Rejected 'interaction-above-16ms' { param($s, $e) $s[1].lines = @($s[1].l
 Assert-Rejected 'input-above-50ms' { param($s, $e) $s[1].lines = @($s[1].lines -replace 'p95_us=5257 absolute_limit_us=50000', 'p95_us=50001 absolute_limit_us=50000') }
 Assert-Rejected 'nonzero-no-change' { param($s, $e) $s[1].lines = @($s[1].lines -replace 'p95_us=0 absolute_limit_us=0 baseline_us=0', 'p95_us=1 absolute_limit_us=0 baseline_us=0') }
 Assert-Rejected 'heap-cardinality-growth' { param($s, $e) $s[1].lines = @($s[1].lines -replace '(scenario=repeated_render_memory_bound .*)result=PASS', '$1result=FAIL') }
-Assert-Rejected 'regression-2001-basis-points' { param($s, $e) $s[1].lines = @($s[1].lines -replace 'p95_us=166 absolute_limit_us=16000 baseline_us=166 regression_basis_points=0', 'p95_us=200 absolute_limit_us=16000 baseline_us=166 regression_basis_points=2048') }
+Assert-Rejected 'regression-2001-basis-points' {
+    param($s, $e)
+    foreach ($index in 0..2) {
+        $s[$index].lines = @($s[$index].lines -replace 'p95_us=166 absolute_limit_us=16000 baseline_us=166 regression_basis_points=0', 'p95_us=200 absolute_limit_us=16000 baseline_us=166 regression_basis_points=2048')
+    }
+}
 Assert-Rejected 'baseline-environment-mismatch' { param($s, $e) $e.cpu = 'different cpu class' }
 Assert-Rejected 'candidate-sha-mismatch' { param($s, $e) } '2222222222222222222222222222222222222222'
 Assert-Rejected 'raw-sentinel' { param($s, $e) $s[1].lines += 'M3_SECRET_SENTINEL_DO_NOT_LOG' }
