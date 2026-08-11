@@ -1,8 +1,8 @@
 use anyhow::Result;
 
-use crate::args::{Command, OpsCommand};
+use crate::args::OpsCommand;
 
-use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, DispatchRoute};
+use super::{CommandContext, CommandResult, DispatchRoute};
 
 pub(crate) fn route(command: &OpsCommand) -> DispatchRoute {
     let action = match command {
@@ -21,38 +21,62 @@ pub(crate) fn route(command: &OpsCommand) -> DispatchRoute {
 
 pub(crate) async fn dispatch_typed(context: &CommandContext, command: OpsCommand) -> CommandResult {
     match command {
-        OpsCommand::Status { .. } => {
-            let snapshot =
-                crate::client::fetch_status_snapshot(context.client.endpoint().to_owned())
-                    .await
-                    .map_err(|error| crate::output::CliError::from_client(&error))?;
-            let mut session = zen_agent_presentation::ProjectionSession::new("cli:status");
-            let document =
-                zen_agent_presentation::project_control_plane_status(&snapshot, &mut session);
-            let rendered = crate::output::presentation::format_control_plane_status(&document)
-                .map_err(|message| {
-                    crate::output::CliError::protocol("PRESENTATION_ERROR", message)
-                })?;
-            let data = crate::output::status_json_value(snapshot);
-            Ok(CommandOutcome::success(CommandPayload::text(
-                data, rendered,
-            )))
+        OpsCommand::Status { json } => super::rendered_outcome(if json {
+            crate::run_status_json_command(context.client.endpoint().to_owned()).await
+        } else {
+            crate::run_status_command(context.client.endpoint().to_owned()).await
+        }),
+        OpsCommand::Doctor { .. } => {
+            unreachable!("canonical doctor is handled before endpoint resolution")
         }
-        command => {
-            super::legacy_outcome(
+        OpsCommand::Compatibility => super::rendered_outcome(
+            crate::run_compatibility_command(context.client.endpoint().to_owned()).await,
+        ),
+        OpsCommand::Readiness {
+            session_id,
+            prompt_text,
+            skill_names,
+            shell_command,
+            path,
+            json,
+        } => super::rendered_outcome(
+            crate::run_readiness_command(
                 context.client.endpoint().to_owned(),
-                Command::Ops { command },
+                crate::client::ReadinessCommand {
+                    session_id,
+                    prompt_text,
+                    skill_names,
+                    shell_command,
+                    path,
+                },
+                json,
             )
-            .await
+            .await,
+        ),
+        OpsCommand::Approval { command } => super::approval::dispatch_typed(context, command).await,
+        OpsCommand::Diagnostics { command } => {
+            super::diagnostics::dispatch_typed(context, command).await
         }
+        OpsCommand::Stewardship { command } => {
+            super::stewardship::dispatch_typed(context, command).await
+        }
+        OpsCommand::MemoryEvidence {
+            workspace_id,
+            goal_id,
+            session_id,
+            scope,
+            limit,
+        } => {
+            super::memory::evidence(context, workspace_id, goal_id, session_id, scope, limit).await
+        }
+        OpsCommand::Memory { command } => super::memory::dispatch_typed(context, command).await,
     }
 }
 
 pub(crate) async fn dispatch(context: &CommandContext, command: OpsCommand) -> Result<()> {
     debug_assert!(!matches!(command, OpsCommand::Doctor { .. }));
-    super::run_cli_command(
-        context.client.endpoint().to_owned(),
-        Command::Ops { command },
-    )
-    .await
+    dispatch_typed(context, command)
+        .await
+        .map(|_| ())
+        .map_err(anyhow::Error::new)
 }

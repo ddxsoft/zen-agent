@@ -67,3 +67,48 @@ fn resource_dispatch_has_no_deprecated_root_fallback() {
         &forbidden,
     );
 }
+
+#[test]
+fn ops_and_config_dispatch_have_no_deprecated_root_fallback() {
+    let forbidden = [
+        "Command::Status",
+        "Command::Doctor",
+        "Command::Approve",
+        "Command::Deny",
+        "Command::Compatibility",
+        "Command::Models",
+        "Command::ProviderStatus",
+        "Command::ProviderProfiles",
+        "Command::ProviderCheck",
+        "Command::Runtime",
+        "Command::Dependency",
+        "Command::ExternalSourceTrust",
+        "Command::Readiness",
+        "Command::SwitchModel",
+        "Command::SwitchProviderProfile",
+        "Command::Stewardship",
+        "Command::MemoryEvidence",
+        "Command::Memory",
+        "Command::Autonomy",
+        "Command::Diagnostics",
+        "Command::RememberedApprovals",
+        "Command::RevokeRememberedApproval",
+        "Command::Profile",
+        "legacy_outcome",
+    ];
+    assert_dispatch_files_exclude(
+        &[
+            "ops.rs",
+            "config.rs",
+            "approval.rs",
+            "autonomy.rs",
+            "diagnostics.rs",
+            "memory.rs",
+            "profile.rs",
+            "provider.rs",
+            "stewardship.rs",
+            "sources.rs",
+        ],
+        &forbidden,
+    );
+}
