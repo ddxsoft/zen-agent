@@ -21,11 +21,23 @@ pub(crate) fn route(command: &OpsCommand) -> DispatchRoute {
 
 pub(crate) async fn dispatch_typed(context: &CommandContext, command: OpsCommand) -> CommandResult {
     match command {
-        OpsCommand::Status { json } => super::rendered_outcome(if json {
-            crate::run_status_json_command(context.client.endpoint().to_owned()).await
-        } else {
-            crate::run_status_command(context.client.endpoint().to_owned()).await
-        }),
+        OpsCommand::Status { .. } => {
+            let snapshot =
+                crate::client::fetch_status_snapshot(context.client.endpoint().to_owned())
+                    .await
+                    .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let mut session = zen_agent_presentation::ProjectionSession::new("cli:status");
+            let document =
+                zen_agent_presentation::project_control_plane_status(&snapshot, &mut session);
+            let rendered = crate::output::presentation::format_control_plane_status(&document)
+                .map_err(|message| {
+                    crate::output::CliError::protocol("PRESENTATION_ERROR", message)
+                })?;
+            let data = crate::output::status_json_value(snapshot);
+            Ok(super::CommandOutcome::success(super::CommandPayload::text(
+                data, rendered,
+            )))
+        }
         OpsCommand::Doctor { .. } => {
             unreachable!("canonical doctor is handled before endpoint resolution")
         }

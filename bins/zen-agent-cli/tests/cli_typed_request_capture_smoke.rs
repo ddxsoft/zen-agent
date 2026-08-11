@@ -1,8 +1,8 @@
 #[allow(dead_code)]
 mod support;
 
-use support::compatibility::{equivalence_cases, parse_and_normalize};
-use zen_agent_cli::compatibility::NormalizedCommand;
+use clap::Parser;
+use zen_agent_cli::args::{into_canonical, Cli};
 use zen_agent_cli::dispatch::{route_command, DispatchRoute};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -11,22 +11,21 @@ struct DispatchCapture {
     canonical_debug: String,
 }
 
-fn capture(normalized: NormalizedCommand) -> DispatchCapture {
+fn capture(argv: &[String]) -> DispatchCapture {
+    let cli = Cli::try_parse_from(argv).expect("canonical fixture argv parses");
+    let canonical = into_canonical(cli.command.expect("canonical command"));
     DispatchCapture {
-        route: route_command(&normalized.command),
-        canonical_debug: format!("{:?}", normalized.command),
+        route: route_command(&canonical),
+        canonical_debug: format!("{canonical:?}"),
     }
 }
 
 #[test]
-fn every_legacy_and_canonical_pair_has_the_same_typed_dispatch_capture() {
-    for case in equivalence_cases() {
-        let legacy = capture(parse_and_normalize(&case.legacy_argv, &[]));
-        let canonical = capture(parse_and_normalize(&case.canonical_argv, &[]));
-        assert_eq!(
-            legacy, canonical,
-            "dispatch capture drifted for {}",
-            case.historical_variant
-        );
+fn every_v0_18_4_replacement_has_a_stable_typed_dispatch_capture() {
+    for case in support::removal::cases() {
+        let first = capture(&case.canonical_argv);
+        let second = capture(&case.canonical_argv);
+        assert_eq!(first, second, "{}", case.canonical_path);
+        assert!(first.route.is_some(), "{}", case.canonical_path);
     }
 }

@@ -164,16 +164,16 @@ fn canonical_conversation_and_work_domains() {
         parse_cli(["zen", "task", "list", "--json"])
             .unwrap()
             .command,
-        Command::Task(args)
-            if matches!(args.command, Some(TaskCommand::List { json: true }))
-                && args.legacy_task_id.is_none()
+        Command::Task {
+            command: TaskCommand::List { json: true }
+        }
     ));
     assert!(matches!(
         parse_cli(["zen", "task", "get", "task-1"])
             .unwrap()
             .command,
-        Command::Task(args)
-            if matches!(args.command, Some(TaskCommand::Get { ref task_id }) if task_id == "task-1")
+        Command::Task { command: TaskCommand::Get { ref task_id } }
+            if task_id == "task-1"
     ));
     assert!(matches!(
         parse_cli([
@@ -189,36 +189,34 @@ fn canonical_conversation_and_work_domains() {
         ])
         .unwrap()
         .command,
-        Command::Task(args)
-            if matches!(args.command, Some(TaskCommand::Inspect {
+        Command::Task { command: TaskCommand::Inspect {
                 ref task_id,
                 after_sequence_no: 2,
                 limit: 5,
                 json: true,
-            }) if task_id == "task-1")
+            } } if task_id == "task-1"
     ));
     assert!(matches!(
         parse_cli(["zen", "task", "cancel", "task-1", "--note", "stop"])
             .unwrap()
             .command,
-        Command::Task(args)
-            if matches!(args.command, Some(TaskCommand::Cancel { ref task_id, ref note })
-                if task_id == "task-1" && note == "stop")
+        Command::Task { command: TaskCommand::Cancel { ref task_id, ref note } }
+            if task_id == "task-1" && note == "stop"
     ));
     assert!(matches!(
         parse_cli(["zen", "task", "watch", "task-1", "--limit", "11"])
             .unwrap()
             .command,
-        Command::Task(args)
-            if matches!(args.command, Some(TaskCommand::Watch { ref task_id, limit: 11 })
-                if task_id == "task-1")
+        Command::Task { command: TaskCommand::Watch { ref task_id, limit: 11 } }
+            if task_id == "task-1"
     ));
     assert!(matches!(
         parse_cli(["zen", "task", "graph", "inspect", "task-1"])
             .unwrap()
             .command,
-        Command::Task(args)
-            if matches!(args.command, Some(TaskCommand::Graph { .. }))
+        Command::Task {
+            command: TaskCommand::Graph { .. }
+        }
     ));
 }
 
@@ -243,17 +241,6 @@ fn canonical_work_domains_reject_missing_or_unknown_actions() {
             "unexpected clap error: {error:?}"
         );
     }
-}
-
-#[test]
-fn legacy_task_positional_still_parses() {
-    assert!(matches!(
-        parse_cli(["zen", "task", "task-legacy"])
-            .unwrap()
-            .command,
-        Command::Task(args)
-            if args.command.is_none() && args.legacy_task_id.as_deref() == Some("task-legacy")
-    ));
 }
 
 #[test]

@@ -9,9 +9,9 @@ use uuid::Uuid;
 #[allow(dead_code)]
 pub mod command;
 #[allow(dead_code)]
-pub mod compatibility;
-#[allow(dead_code)]
 pub mod pty;
+#[allow(dead_code)]
+pub mod removal;
 
 pub async fn spawn_test_server() -> Result<(
     String,

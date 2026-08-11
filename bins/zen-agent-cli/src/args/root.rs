@@ -1,11 +1,11 @@
 //! Canonical conversation and work-domain argument types.
 
-use clap::{Args, Subcommand};
+use clap::Subcommand;
 
 use super::{
-    chat::{AskArgs, ChatArgs}, CallArgs, ChannelCommand, CompletionShell, ConfigCommand,
-    KnowledgeCommand, McpCommand, OpsCommand, SchedulerCommand, SessionSkillsCommand, SkillCommand,
-    TaskGraphCommand,
+    chat::{AskArgs, ChatArgs},
+    CallArgs, ChannelCommand, CompletionShell, ConfigCommand, KnowledgeCommand, McpCommand,
+    OpsCommand, SchedulerCommand, SessionSkillsCommand, SkillCommand, TaskGraphCommand,
 };
 
 #[derive(Debug)]
@@ -63,18 +63,6 @@ pub enum SessionCommand {
     },
 }
 
-#[derive(Debug, Args)]
-#[command(
-    args_conflicts_with_subcommands = true,
-    subcommand_precedence_over_arg = true
-)]
-pub struct TaskArgs {
-    #[command(subcommand)]
-    pub command: Option<TaskCommand>,
-    #[arg(value_name = "TASK_ID", hide = true)]
-    pub legacy_task_id: Option<String>,
-}
-
 #[derive(Debug, Subcommand)]
 pub enum TaskCommand {
     List {
@@ -107,4 +95,39 @@ pub enum TaskCommand {
         #[command(subcommand)]
         command: TaskGraphCommand,
     },
+}
+
+pub fn into_canonical(command: super::Command) -> CanonicalCommand {
+    match command {
+        super::Command::Chat {
+            session_id,
+            skill_names,
+            event_mode,
+            message,
+            positional_message,
+            plain,
+            ui: _,
+        } => CanonicalCommand::Chat(ChatArgs {
+            session_id,
+            skill_names,
+            event_mode,
+            message,
+            positional_message,
+            plain,
+        }),
+        super::Command::Ask(args) => CanonicalCommand::Ask(args),
+        super::Command::Session { command } => CanonicalCommand::Session(command),
+        super::Command::Task { command } => CanonicalCommand::Task(command),
+        super::Command::Skill { command } => CanonicalCommand::Skill(command),
+        super::Command::Mcp { command } => CanonicalCommand::Mcp(command),
+        super::Command::Channel { command } => CanonicalCommand::Channel(command),
+        super::Command::Knowledge { command } => CanonicalCommand::Knowledge(command),
+        super::Command::Scheduler { command } => CanonicalCommand::Scheduler(command),
+        super::Command::Ops { command } => CanonicalCommand::Ops(command),
+        super::Command::Config { command } => CanonicalCommand::Config(command),
+        super::Command::Call { method, params } => {
+            CanonicalCommand::Call(CallArgs { method, params })
+        }
+        super::Command::Completions { shell } => CanonicalCommand::Completions(shell),
+    }
 }

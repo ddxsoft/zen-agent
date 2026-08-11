@@ -137,7 +137,10 @@ fn main_has_no_cfg_test_parsing_suite() {
 #[test]
 fn root_uses_canonical_dispatch_chain() {
     let dispatch = read("src/dispatch/mod.rs");
-    assert!(dispatch.contains("compatibility::normalize"));
+    assert!(dispatch.contains("args::into_canonical"));
+    assert!(!dispatch.contains("compatibility::normalize"));
+    assert!(!dispatch.contains("DeprecationNotice"));
+    assert!(!dispatch.contains("legacy_outcome"));
     assert!(dispatch.contains("CommandContext::from_endpoint"));
     assert!(dispatch.contains("dispatch_typed(&context, canonical)"));
 }

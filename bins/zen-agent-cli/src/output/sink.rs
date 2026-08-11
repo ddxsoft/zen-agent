@@ -1,6 +1,5 @@
 use std::io::Write;
 
-use crate::compatibility::DeprecationNotice;
 use crate::dispatch::{BatchOutcome, CommandResult};
 
 use super::{CliError, ColorMode, OutputMode};
@@ -67,16 +66,6 @@ impl<'a, WOut: Write, WErr: Write> OutputSink<'a, WOut, WErr> {
             }
         }
         Ok(exit_code)
-    }
-
-    pub fn write_notice(&mut self, notice: DeprecationNotice) -> Result<(), CliError> {
-        writeln!(
-            self.stderr,
-            "{}",
-            super::error::sanitize_output_text(&notice.render())
-        )
-        .and_then(|()| self.stderr.flush())
-        .map_err(|_| CliError::output_write_failed())
     }
 
     pub fn write_batch(&mut self, batch: &BatchOutcome) -> Result<u8, CliError> {

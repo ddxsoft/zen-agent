@@ -87,11 +87,6 @@ fn write_execution(execution: RootExecution) -> u8 {
         execution.color,
         stdout_is_terminal,
     );
-    if let Some(notice) = execution.notice {
-        if let Err(error) = sink.write_notice(notice) {
-            return error.exit_code();
-        }
-    }
     match &execution.outcome {
         RootOutcome::Command(result) => sink.write_result(result),
         RootOutcome::Batch(batch) => sink.write_batch(batch),
@@ -113,7 +108,6 @@ fn write_startup_error(error: anyhow::Error) -> u8 {
         Err(mapped),
         crate::output::OutputMode::Human,
         crate::output::ColorMode::Never,
-        None,
     ))
 }
 
@@ -122,7 +116,6 @@ fn write_cli_error(error: crate::output::CliError) -> u8 {
         Err(error),
         crate::output::OutputMode::Human,
         crate::output::ColorMode::Never,
-        None,
     ))
 }
 
@@ -131,6 +124,5 @@ fn write_protocol_error(code: &str, message: &str) -> u8 {
         Err(crate::output::CliError::protocol(code, message)),
         crate::output::OutputMode::Human,
         crate::output::ColorMode::Never,
-        None,
     ))
 }

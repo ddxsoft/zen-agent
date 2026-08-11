@@ -1,13 +1,11 @@
 use clap::Parser;
-use zen_agent_cli::args::Cli;
-use zen_agent_cli::compatibility::normalize;
+use zen_agent_cli::args::{into_canonical, Cli};
 use zen_agent_cli::dispatch::{route_command, DispatchRoute};
 
 fn route(argv: &[&str]) -> DispatchRoute {
     let command = Cli::try_parse_from(argv).expect("parse route case").command;
-    let normalized =
-        normalize(command.expect("route argv has a command")).expect("normalize route case");
-    route_command(&normalized.command).expect("command must have a domain route")
+    let canonical = into_canonical(command.expect("route argv has a command"));
+    route_command(&canonical).expect("command must have a domain route")
 }
 
 #[test]
@@ -50,8 +48,7 @@ fn conversation_and_work_domains_share_dispatch() {
         ),
     ];
 
-    for (legacy, canonical, expected) in cases {
-        assert_eq!(route(&legacy), expected);
+    for (_, canonical, expected) in cases {
         assert_eq!(route(&canonical), expected);
     }
 }
@@ -93,8 +90,7 @@ fn resource_domains_share_dispatch() {
         ),
     ];
 
-    for (legacy, canonical, expected) in cases {
-        assert_eq!(route(&legacy), expected);
+    for (_, canonical, expected) in cases {
         assert_eq!(route(&canonical), expected);
     }
 
@@ -147,8 +143,7 @@ fn ops_config_and_call_share_dispatch() {
         ),
     ];
 
-    for (legacy, canonical, expected) in cases {
-        assert_eq!(route(&legacy), expected);
+    for (_, canonical, expected) in cases {
         assert_eq!(route(&canonical), expected);
     }
 

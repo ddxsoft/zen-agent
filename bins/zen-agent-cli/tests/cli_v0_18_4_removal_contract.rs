@@ -1,14 +1,7 @@
-#[derive(serde::Deserialize)]
-struct RemovalCase {
-    removed_argv: Vec<String>,
-    canonical_argv: Vec<String>,
-    canonical_path: String,
-}
+#[allow(dead_code)]
+mod support;
 
-fn cases() -> Vec<RemovalCase> {
-    serde_json::from_str(include_str!("fixtures/cli_v0_18_4/removed_roots.json"))
-        .expect("valid v0.18.4 removal fixture")
-}
+use support::removal::cases;
 
 #[test]
 fn all_46_removed_invocations_are_usage_errors_without_stdout_or_warning() {
