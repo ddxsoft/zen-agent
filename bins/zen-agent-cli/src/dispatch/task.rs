@@ -1,8 +1,8 @@
 use anyhow::Result;
 
-use crate::args::{Command, TaskArgs, TaskCommand};
+use crate::args::{TaskCommand, TaskGraphCommand, TaskGraphPlanCommand};
 
-use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, DispatchRoute};
+use super::{CommandContext, CommandResult, DispatchRoute};
 
 pub(crate) fn route(command: &TaskCommand) -> DispatchRoute {
     let action = match command {
@@ -17,14 +17,10 @@ pub(crate) fn route(command: &TaskCommand) -> DispatchRoute {
 }
 
 pub(crate) async fn dispatch(context: &CommandContext, command: TaskCommand) -> Result<()> {
-    super::run_cli_command(
-        context.client.endpoint().to_owned(),
-        Command::Task(TaskArgs {
-            command: Some(command),
-            legacy_task_id: None,
-        }),
-    )
-    .await
+    dispatch_typed(context, command)
+        .await
+        .map(|_| ())
+        .map_err(anyhow::Error::new)
 }
 
 pub(crate) async fn dispatch_typed(
@@ -32,35 +28,120 @@ pub(crate) async fn dispatch_typed(
     command: TaskCommand,
 ) -> CommandResult {
     match command {
-        TaskCommand::List { .. } => {
-            let tasks = crate::client::list_tasks(context.client.endpoint().to_owned())
-                .await
-                .map_err(|error| crate::output::CliError::from_client(&error))?;
-            let mut session = zen_agent_presentation::ProjectionSession::new("cli:tasks");
-            let document = zen_agent_presentation::project_tasks(&tasks, &mut session);
-            let rendered = crate::output::presentation::format_tasks(&document)
-                .map_err(|message| crate::output::CliError::usage("PRESENTATION_ERROR", message))?;
-            let data = serde_json::json!({
-                "tasks": tasks.iter().map(|task| serde_json::json!({
-                    "task_id": task.task_id,
-                    "session_id": task.session_id,
-                    "state": task.lifecycle_state,
-                    "workspace_id": task.workspace_id,
-                })).collect::<Vec<_>>()
-            });
-            Ok(CommandOutcome::success(CommandPayload::text(
-                data, rendered,
-            )))
+        TaskCommand::List { json } => {
+            let endpoint = context.client.endpoint().to_owned();
+            if json {
+                super::rendered_outcome(crate::run_tasks_json_command(endpoint).await)
+            } else {
+                super::rendered_outcome(crate::run_tasks_command(endpoint).await)
+            }
         }
-        command => {
-            super::legacy_outcome(
-                context.client.endpoint().to_owned(),
-                Command::Task(TaskArgs {
-                    command: Some(command),
-                    legacy_task_id: None,
-                }),
-            )
-            .await
+        TaskCommand::Get { task_id } => super::rendered_outcome(
+            crate::run_task_command(context.client.endpoint().to_owned(), task_id).await,
+        ),
+        TaskCommand::Inspect {
+            task_id,
+            after_sequence_no,
+            limit,
+            json,
+        } => {
+            let endpoint = context.client.endpoint().to_owned();
+            if json {
+                super::rendered_outcome(
+                    crate::run_inspect_task_json_command(
+                        endpoint,
+                        task_id,
+                        after_sequence_no,
+                        limit,
+                    )
+                    .await,
+                )
+            } else {
+                super::rendered_outcome(
+                    crate::run_inspect_task_command(endpoint, task_id, after_sequence_no, limit)
+                        .await,
+                )
+            }
         }
+        TaskCommand::Cancel { task_id, note } => super::rendered_outcome(
+            crate::run_cancel_task_command(context.client.endpoint().to_owned(), task_id, note)
+                .await,
+        ),
+        TaskCommand::Watch { task_id, limit } => super::rendered_outcome(
+            crate::run_watch_task_command(context.client.endpoint().to_owned(), task_id, limit)
+                .await,
+        ),
+        TaskCommand::Graph { command } => {
+            dispatch_graph(context.client.endpoint().to_owned(), command).await
+        }
+    }
+}
+
+async fn dispatch_graph(endpoint: String, command: TaskGraphCommand) -> CommandResult {
+    match command {
+        TaskGraphCommand::List { limit } => {
+            super::rendered_outcome(crate::run_task_graph_list_command(endpoint, limit).await)
+        }
+        TaskGraphCommand::Inspect { task_id } => {
+            super::rendered_outcome(crate::run_task_graph_inspect_command(endpoint, task_id).await)
+        }
+        TaskGraphCommand::Plan { command } => match command {
+            TaskGraphPlanCommand::Create {
+                parent_task_id,
+                goal,
+                toolsets,
+                sandbox_capabilities,
+                budget_cap_units,
+                approval_posture,
+                reason,
+            } => super::rendered_outcome(
+                crate::run_task_graph_plan_create_command(
+                    endpoint,
+                    crate::client::CreateDelegatedTaskPlanCommand {
+                        parent_task_id,
+                        goal,
+                        requested_toolsets: toolsets,
+                        requested_sandbox_capabilities: sandbox_capabilities,
+                        requested_budget_cap_units: budget_cap_units,
+                        requested_approval_posture: approval_posture,
+                        operator_reason: reason,
+                    },
+                )
+                .await,
+            ),
+            TaskGraphPlanCommand::Approve { plan_id, reason } => super::rendered_outcome(
+                crate::run_task_graph_plan_review_command(
+                    endpoint,
+                    plan_id,
+                    "APPROVED".to_owned(),
+                    reason,
+                )
+                .await,
+            ),
+            TaskGraphPlanCommand::Reject { plan_id, reason } => super::rendered_outcome(
+                crate::run_task_graph_plan_review_command(
+                    endpoint,
+                    plan_id,
+                    "REJECTED".to_owned(),
+                    reason,
+                )
+                .await,
+            ),
+        },
+        TaskGraphCommand::CancelChild {
+            child_task_id,
+            note,
+        } => super::rendered_outcome(
+            crate::run_task_graph_cancel_child_command(endpoint, child_task_id, note).await,
+        ),
+        TaskGraphCommand::Cancel { root_task_id, note } => super::rendered_outcome(
+            crate::run_task_graph_cancel_command(endpoint, root_task_id, note).await,
+        ),
+        TaskGraphCommand::ResumeParent {
+            parent_task_id,
+            reason,
+        } => super::rendered_outcome(
+            crate::run_task_graph_resume_parent_command(endpoint, parent_task_id, reason).await,
+        ),
     }
 }

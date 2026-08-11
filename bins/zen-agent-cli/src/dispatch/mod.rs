@@ -405,6 +405,17 @@ pub(crate) async fn legacy_outcome(endpoint: String, command: Command) -> Comman
     )))
 }
 
+pub(crate) fn rendered_outcome(result: Result<String>) -> CommandResult {
+    let rendered = result.map_err(map_anyhow_error)?;
+    let data = serde_json::from_str::<serde_json::Value>(&rendered)
+        .ok()
+        .map(|value| value.get("data").cloned().unwrap_or(value))
+        .unwrap_or(serde_json::Value::Null);
+    Ok(CommandOutcome::success(CommandPayload::text(
+        data, rendered,
+    )))
+}
+
 pub async fn render_cli_command(endpoint: String, command: Command) -> Result<String> {
     let mut rendered = String::new();
     macro_rules! emit {

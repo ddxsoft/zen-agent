@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::args::{AskArgs, ChatArgs, Command};
+use crate::args::{AskArgs, ChatArgs};
 
 use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, DispatchRoute};
 
@@ -13,35 +13,29 @@ pub(crate) const fn route_ask() -> DispatchRoute {
 }
 
 pub(crate) async fn dispatch_chat(context: &CommandContext, args: ChatArgs) -> Result<()> {
-    super::run_cli_command(
-        context.client.endpoint().to_owned(),
-        Command::Chat {
-            session_id: args.session_id,
-            skill_names: args.skill_names,
-            event_mode: args.event_mode,
-            message: args.message,
-            positional_message: args.positional_message,
-            plain: args.plain,
-            ui: None,
-        },
-    )
-    .await
+    dispatch_chat_typed(context, args)
+        .await
+        .map(|_| ())
+        .map_err(anyhow::Error::new)
 }
 
 pub(crate) async fn dispatch_chat_typed(context: &CommandContext, args: ChatArgs) -> CommandResult {
-    super::legacy_outcome(
+    crate::chat_repl::run_chat_command(
         context.client.endpoint().to_owned(),
-        Command::Chat {
+        crate::chat_repl::ChatCommandArgs {
             session_id: args.session_id,
             skill_names: args.skill_names,
             event_mode: args.event_mode,
             message: args.message,
             positional_message: args.positional_message,
-            plain: args.plain,
-            ui: None,
         },
     )
     .await
+    .map_err(super::map_anyhow_error)?;
+    Ok(CommandOutcome::success(CommandPayload::text(
+        serde_json::Value::Null,
+        String::new(),
+    )))
 }
 
 pub(crate) async fn run_plain_repl(endpoint: String, args: ChatArgs) -> CommandResult {

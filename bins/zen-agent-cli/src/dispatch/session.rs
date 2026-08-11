@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::args::{Command, SessionCommand};
+use crate::args::{SessionCommand, SessionSkillsCommand};
 
 use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, DispatchRoute};
 
@@ -18,36 +18,10 @@ pub(crate) fn route(command: &SessionCommand) -> DispatchRoute {
 }
 
 pub(crate) async fn dispatch(context: &CommandContext, command: SessionCommand) -> Result<()> {
-    let legacy = match command {
-        SessionCommand::Create => Command::StartSession,
-        SessionCommand::Inspect {
-            session_id,
-            after_sequence_no,
-            limit,
-            json,
-        } => Command::InspectSession {
-            session_id,
-            after_sequence_no,
-            limit,
-            json,
-        },
-        SessionCommand::Transcript { session_id, json } => Command::Transcript { session_id, json },
-        SessionCommand::Interrupt { session_id } => Command::InterruptSession { session_id },
-        SessionCommand::Resume { session_id } => Command::ResumeSession { session_id },
-        SessionCommand::Events {
-            session_id,
-            after_sequence_no,
-            replay_limit,
-            limit,
-        } => Command::WatchEvents {
-            session_id,
-            after_sequence_no,
-            replay_limit,
-            limit,
-        },
-        SessionCommand::Skills { command } => Command::SessionSkills { command },
-    };
-    super::run_cli_command(context.client.endpoint().to_owned(), legacy).await
+    dispatch_typed(context, command)
+        .await
+        .map(|_| ())
+        .map_err(anyhow::Error::new)
 }
 
 pub(crate) async fn dispatch_typed(
@@ -84,41 +58,91 @@ pub(crate) async fn dispatch_typed(
                 data, rendered,
             )))
         }
-        command => {
-            let legacy = match command {
-                SessionCommand::Inspect {
+        SessionCommand::Inspect {
+            session_id,
+            after_sequence_no,
+            limit,
+            json,
+        } => {
+            let endpoint = context.client.endpoint().to_owned();
+            if json {
+                super::rendered_outcome(
+                    crate::run_inspect_session_json_command(
+                        endpoint,
+                        session_id,
+                        after_sequence_no,
+                        limit,
+                    )
+                    .await,
+                )
+            } else {
+                super::rendered_outcome(
+                    crate::run_inspect_session_command(
+                        endpoint,
+                        session_id,
+                        after_sequence_no,
+                        limit,
+                    )
+                    .await,
+                )
+            }
+        }
+        SessionCommand::Transcript { session_id, json } => {
+            let endpoint = context.client.endpoint().to_owned();
+            if json {
+                super::rendered_outcome(
+                    crate::run_transcript_json_command(endpoint, session_id).await,
+                )
+            } else {
+                super::rendered_outcome(crate::run_transcript_command(endpoint, session_id).await)
+            }
+        }
+        SessionCommand::Interrupt { session_id } => super::rendered_outcome(
+            crate::run_interrupt_session_command(context.client.endpoint().to_owned(), session_id)
+                .await,
+        ),
+        SessionCommand::Resume { session_id } => super::rendered_outcome(
+            crate::run_resume_session_command(context.client.endpoint().to_owned(), session_id)
+                .await,
+        ),
+        SessionCommand::Events {
+            session_id,
+            after_sequence_no,
+            replay_limit,
+            limit,
+        } => super::rendered_outcome(
+            crate::run_watch_events_command(
+                context.client.endpoint().to_owned(),
+                session_id,
+                after_sequence_no,
+                replay_limit,
+                limit,
+            )
+            .await,
+        ),
+        SessionCommand::Skills { command } => {
+            let endpoint = context.client.endpoint().to_owned();
+            match command {
+                SessionSkillsCommand::Attach {
                     session_id,
-                    after_sequence_no,
-                    limit,
+                    skill_name,
                     json,
-                } => Command::InspectSession {
+                } => super::rendered_outcome(
+                    crate::run_session_skill_attach_command(endpoint, session_id, skill_name, json)
+                        .await,
+                ),
+                SessionSkillsCommand::Detach {
                     session_id,
-                    after_sequence_no,
-                    limit,
+                    skill_name,
                     json,
-                },
-                SessionCommand::Transcript { session_id, json } => {
-                    Command::Transcript { session_id, json }
-                }
-                SessionCommand::Interrupt { session_id } => {
-                    Command::InterruptSession { session_id }
-                }
-                SessionCommand::Resume { session_id } => Command::ResumeSession { session_id },
-                SessionCommand::Events {
-                    session_id,
-                    after_sequence_no,
-                    replay_limit,
-                    limit,
-                } => Command::WatchEvents {
-                    session_id,
-                    after_sequence_no,
-                    replay_limit,
-                    limit,
-                },
-                SessionCommand::Skills { command } => Command::SessionSkills { command },
-                SessionCommand::Create => unreachable!("create handled above"),
-            };
-            super::legacy_outcome(context.client.endpoint().to_owned(), legacy).await
+                } => super::rendered_outcome(
+                    crate::run_session_skill_detach_command(endpoint, session_id, skill_name, json)
+                        .await,
+                ),
+                SessionSkillsCommand::Status { session_id, json } => super::rendered_outcome(
+                    crate::run_session_skill_status_command(endpoint, session_id, json).await,
+                ),
+            }
         }
     }
 }
