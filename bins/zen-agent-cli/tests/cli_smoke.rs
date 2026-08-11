@@ -171,6 +171,7 @@ fn cli_formats_channel_delivery_worker_status() {
 #[test]
 fn cli_parser_accepts_memory_importance_commands() {
     assert_cli_help_ok([
+        "ops",
         "memory",
         "importance",
         "list",
@@ -178,6 +179,7 @@ fn cli_parser_accepts_memory_importance_commands() {
         "workspace-1",
     ]);
     assert_cli_help_ok([
+        "ops",
         "memory",
         "importance",
         "commit",
@@ -187,6 +189,7 @@ fn cli_parser_accepts_memory_importance_commands() {
         "00000000-0000-0000-0000-000000000001",
     ]);
     assert_cli_help_ok([
+        "ops",
         "memory",
         "importance",
         "override",
@@ -201,12 +204,13 @@ fn cli_parser_accepts_memory_importance_commands() {
 
 #[test]
 fn cli_parser_accepts_memory_quality_command() {
-    assert_cli_help_ok(["memory", "quality", "--workspace-id", "workspace-1"]);
+    assert_cli_help_ok(["ops", "memory", "quality", "--workspace-id", "workspace-1"]);
 }
 
 #[test]
 fn cli_parser_accepts_external_source_trust_upsert_command() {
     assert_cli_help_ok([
+        "config",
         "external-source-trust",
         "upsert",
         "--source-kind",

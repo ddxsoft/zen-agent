@@ -48,7 +48,7 @@ async fn piped_multiline_ask_is_one_prompt_and_auto_creates_session() -> anyhow:
 }
 
 #[tokio::test]
-async fn explicit_positional_and_legacy_prompt_share_typed_ask_path() -> anyhow::Result<()> {
+async fn explicit_and_positional_messages_share_typed_ask_path() -> anyhow::Result<()> {
     let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
     for argv in [
         vec!["zen", "--endpoint", &endpoint, "ask", "-m", "explicit"],
@@ -57,26 +57,6 @@ async fn explicit_positional_and_legacy_prompt_share_typed_ask_path() -> anyhow:
         let execution = run(&argv, None).await;
         assert!(command_result(execution).is_ok(), "{argv:?} must succeed");
     }
-
-    let session_id = support::start_session(endpoint.clone()).await?;
-    let session_count_before = zen_agent_client::list_sessions(endpoint.clone(), 100, None)
-        .await?
-        .items
-        .len();
-    let legacy = [
-        "zen",
-        "--endpoint",
-        &endpoint,
-        "prompt",
-        &session_id,
-        "legacy prompt",
-    ];
-    assert!(command_result(run(&legacy, None).await).is_ok());
-    let session_count_after = zen_agent_client::list_sessions(endpoint.clone(), 100, None)
-        .await?
-        .items
-        .len();
-    assert_eq!(session_count_after, session_count_before);
 
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())

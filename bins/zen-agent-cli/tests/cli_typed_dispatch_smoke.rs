@@ -50,7 +50,7 @@ async fn conversation_session_task_return_typed_outcomes() -> anyhow::Result<()>
 
     let tasks = dispatch_typed(
         &context,
-        CanonicalCommand::Task(TaskCommand::List { json: false }),
+        CanonicalCommand::Task(TaskCommand::List { json: true }),
     )
     .await
     .expect("task list outcome");
@@ -68,24 +68,33 @@ async fn resource_domains_return_typed_outcomes() -> anyhow::Result<()> {
         OutputMode::Json,
         ColorMode::Never,
     )?;
-    let commands = vec![
+    let structured_commands = vec![
         CanonicalCommand::Skill(SkillCommand::Catalog {
             command: SkillsCommand::List {
                 refresh: false,
-                json: false,
+                json: true,
             },
         }),
-        CanonicalCommand::Mcp(McpCommand::List),
-        CanonicalCommand::Channel(ChannelCommand::List),
-        CanonicalCommand::Knowledge(KnowledgeCommand::List { json: false }),
-        CanonicalCommand::Scheduler(SchedulerCommand::Status { json: false }),
+        CanonicalCommand::Knowledge(KnowledgeCommand::List { json: true }),
+        CanonicalCommand::Scheduler(SchedulerCommand::Status { json: true }),
     ];
-    for command in commands {
+    for command in structured_commands {
         let outcome = dispatch_typed(&context, command)
             .await
             .expect("resource typed outcome");
         assert!(outcome.payload.data.is_object());
         assert!(!outcome.payload.human.is_empty());
+    }
+
+    for command in [
+        CanonicalCommand::Mcp(McpCommand::List),
+        CanonicalCommand::Channel(ChannelCommand::List),
+    ] {
+        let outcome = dispatch_typed(&context, command)
+            .await
+            .expect("resource typed outcome");
+        assert!(!outcome.payload.human.is_empty());
+        assert!(!outcome.payload.plain.is_empty());
     }
     support::shutdown_test_server(shutdown_tx, server_task).await?;
     Ok(())

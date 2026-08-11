@@ -94,10 +94,11 @@ async fn status_binary_json_goes_to_stdout() -> Result<()> {
         std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
             .arg("--endpoint")
             .arg(&endpoint)
+            .arg("ops")
             .arg("status")
             .arg("--json")
             .output()
-            .expect("run zen status --json")
+            .expect("run zen ops status --json")
     })
     .await?;
 
@@ -108,10 +109,7 @@ async fn status_binary_json_goes_to_stdout() -> Result<()> {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        String::from_utf8(output.stderr)?,
-        "warning[ZEN0183_DEPRECATED_COMMAND]: `zen status` is deprecated; use `zen ops status`; removal: v0.18.4\n"
-    );
+    assert!(output.stderr.is_empty());
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["ok"], true);
     assert_eq!(value["data"]["service"]["name"], "zen-agent-service");
@@ -126,10 +124,11 @@ async fn status_binary_json_failure_goes_to_stdout_error_envelope() -> Result<()
         std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
             .arg("--endpoint")
             .arg("http://127.0.0.1:1")
+            .arg("ops")
             .arg("status")
             .arg("--json")
             .output()
-            .expect("run zen status --json against unreachable service")
+            .expect("run zen ops status --json against unreachable service")
     })
     .await?;
 
@@ -140,10 +139,7 @@ async fn status_binary_json_failure_goes_to_stdout_error_envelope() -> Result<()
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        String::from_utf8(output.stderr)?,
-        "warning[ZEN0183_DEPRECATED_COMMAND]: `zen status` is deprecated; use `zen ops status`; removal: v0.18.4\n"
-    );
+    assert!(output.stderr.is_empty());
     let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["ok"], false);
     assert_eq!(value["error"]["code"], "UNREACHABLE");
@@ -164,9 +160,10 @@ async fn start_session_binary_uses_runtime_wrapper() -> Result<()> {
         std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
             .arg("--endpoint")
             .arg(&endpoint)
-            .arg("start-session")
+            .arg("session")
+            .arg("create")
             .output()
-            .expect("run zen start-session")
+            .expect("run zen session create")
     })
     .await?;
 
@@ -180,7 +177,7 @@ async fn start_session_binary_uses_runtime_wrapper() -> Result<()> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         stdout.contains("session_id:"),
-        "unexpected start-session stdout: {stdout}"
+        "unexpected session create stdout: {stdout}"
     );
 
     support::shutdown_test_server(shutdown_tx, server_task).await?;
@@ -194,9 +191,10 @@ async fn text_output_remains_default_without_json_flag() -> Result<()> {
         std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
             .arg("--endpoint")
             .arg(&endpoint)
+            .arg("ops")
             .arg("status")
             .output()
-            .expect("run zen status")
+            .expect("run zen ops status")
     })
     .await?;
 
@@ -227,9 +225,9 @@ async fn skills_binary_list_and_explain_reach_service_catalog() -> Result<()> {
         std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
             .arg("--endpoint")
             .arg(text_endpoint)
-            .args(["skills", "list", "--refresh"])
+            .args(["skill", "catalog", "list", "--refresh"])
             .output()
-            .expect("run zen skills list")
+            .expect("run zen skill catalog list")
     })
     .await?;
     assert!(
@@ -244,9 +242,9 @@ async fn skills_binary_list_and_explain_reach_service_catalog() -> Result<()> {
         std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
             .arg("--endpoint")
             .arg(list_endpoint)
-            .args(["skills", "list", "--refresh", "--json"])
+            .args(["skill", "catalog", "list", "--refresh", "--json"])
             .output()
-            .expect("run zen skills list json")
+            .expect("run zen skill catalog list json")
     })
     .await?;
     assert!(
@@ -266,9 +264,16 @@ async fn skills_binary_list_and_explain_reach_service_catalog() -> Result<()> {
         std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
             .arg("--endpoint")
             .arg(explain_endpoint)
-            .args(["skills", "explain", "skill.cli-e2e", "--refresh", "--json"])
+            .args([
+                "skill",
+                "catalog",
+                "explain",
+                "skill.cli-e2e",
+                "--refresh",
+                "--json",
+            ])
             .output()
-            .expect("run zen skills explain json")
+            .expect("run zen skill catalog explain json")
     })
     .await?;
     assert!(
@@ -299,7 +304,8 @@ async fn skill_daily_recommend_binary_human_and_json_preserve_service_plan() -> 
             .arg("--endpoint")
             .arg(text_endpoint)
             .args([
-                "skills",
+                "skill",
+                "catalog",
                 "recommend",
                 "--prompt",
                 "review rust code",
@@ -309,7 +315,7 @@ async fn skill_daily_recommend_binary_human_and_json_preserve_service_plan() -> 
                 "2",
             ])
             .output()
-            .expect("run zen skills recommend")
+            .expect("run zen skill catalog recommend")
     })
     .await?;
     assert!(
@@ -332,7 +338,7 @@ async fn skill_daily_recommend_binary_human_and_json_preserve_service_plan() -> 
         stdout.contains("next_action: skill.catalog.review_lifecycle"),
         "unexpected recommend stdout:\n{stdout}"
     );
-    assert!(stdout.contains("command_hint: zen skills explain skill.cli-e2e"));
+    assert!(stdout.contains("command_hint: zen skill catalog explain skill.cli-e2e"));
     assert!(stdout.contains("requires_confirmation: false"));
 
     let json_endpoint = endpoint.clone();
@@ -341,7 +347,8 @@ async fn skill_daily_recommend_binary_human_and_json_preserve_service_plan() -> 
             .arg("--endpoint")
             .arg(json_endpoint)
             .args([
-                "skills",
+                "skill",
+                "catalog",
                 "recommend",
                 "--prompt",
                 "review rust code",
@@ -352,7 +359,7 @@ async fn skill_daily_recommend_binary_human_and_json_preserve_service_plan() -> 
                 "--json",
             ])
             .output()
-            .expect("run zen skills recommend json")
+            .expect("run zen skill catalog recommend json")
     })
     .await?;
     assert!(
@@ -376,7 +383,7 @@ async fn skill_daily_recommend_binary_human_and_json_preserve_service_plan() -> 
     );
     assert_eq!(
         value["data"]["items"][0]["command_hint"],
-        "zen skills explain skill.cli-e2e"
+        "zen skill catalog explain skill.cli-e2e"
     );
     assert_eq!(
         value["data"]["items"][0]["recommendation_posture"],
@@ -397,9 +404,9 @@ async fn skill_daily_explain_binary_includes_focus_plan_without_dropping_entry()
         std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
             .arg("--endpoint")
             .arg(text_endpoint)
-            .args(["skills", "explain", "skill.cli-e2e", "--refresh"])
+            .args(["skill", "catalog", "explain", "skill.cli-e2e", "--refresh"])
             .output()
-            .expect("run zen skills explain")
+            .expect("run zen skill catalog explain")
     })
     .await?;
     assert!(
@@ -413,16 +420,23 @@ async fn skill_daily_explain_binary_includes_focus_plan_without_dropping_entry()
     assert!(stdout.contains("availability: skill.catalog.review_needed"));
     assert!(stdout.contains("daily_plan:"));
     assert!(stdout.contains("mode: skill.daily_plan.focus"));
-    assert!(stdout.contains("command_hint: zen skills explain skill.cli-e2e"));
+    assert!(stdout.contains("command_hint: zen skill catalog explain skill.cli-e2e"));
 
     let json_endpoint = endpoint.clone();
     let explained = tokio::task::spawn_blocking(move || {
         std::process::Command::new(env!("CARGO_BIN_EXE_zen"))
             .arg("--endpoint")
             .arg(json_endpoint)
-            .args(["skills", "explain", "skill.cli-e2e", "--refresh", "--json"])
+            .args([
+                "skill",
+                "catalog",
+                "explain",
+                "skill.cli-e2e",
+                "--refresh",
+                "--json",
+            ])
             .output()
-            .expect("run zen skills explain json")
+            .expect("run zen skill catalog explain json")
     })
     .await?;
     assert!(

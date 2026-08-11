@@ -134,20 +134,20 @@ pub fn project_skill_daily_action_item(
         SkillActionReasonCode::InspectPackage
         | SkillActionReasonCode::CompleteSetup
         | SkillActionReasonCode::ReviewLifecycle => (
-            Some(format!("zen skills explain {stable_name}")),
+            Some(format!("zen skill catalog explain {stable_name}")),
             false,
             false,
         ),
         SkillActionReasonCode::InspectDiagnostics
         | SkillActionReasonCode::CheckSkillPackage
         | SkillActionReasonCode::FixAuthoringIssues => (
-            Some(format!("zen skills check {stable_name}")),
+            Some(format!("zen skill catalog check {stable_name}")),
             false,
             false,
         ),
         SkillActionReasonCode::DryRunSkillPackage => (
             Some(format!(
-                "zen skills dry-run {stable_name} --prompt <fixture>"
+                "zen skill catalog dry-run {stable_name} --prompt <fixture>"
             )),
             false,
             false,

@@ -1,6 +1,6 @@
 const OUTPUT_RS: &str = include_str!("../src/output/mod.rs");
 const COMMANDS_RS: &str = include_str!("../src/commands/mod.rs");
-const DISPATCH_RS: &str = include_str!("../src/dispatch/mod.rs");
+const SKILLS_DISPATCH_RS: &str = include_str!("../src/dispatch/skills.rs");
 const CHAT_REPL_RS: &str = include_str!("../src/chat_repl.rs");
 
 #[test]
@@ -24,9 +24,9 @@ fn daily_plan_helpers_use_typed_client_only() {
 #[test]
 fn cli_and_chat_daily_discovery_do_not_gain_local_truth_or_execution() {
     let cli_skills = between(
-        DISPATCH_RS,
-        "Command::Skills { command } => match command",
-        "Command::SkillPackages",
+        SKILLS_DISPATCH_RS,
+        "SkillsCommand::Explain {",
+        "SkillsCommand::Create {",
     );
     let chat_slash = between(
         CHAT_REPL_RS,

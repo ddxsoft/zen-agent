@@ -3,12 +3,17 @@
 //! because `#[command(subcommand)]` fields cannot be `pub` (rustc E0449).
 
 use clap::Parser;
-use zen_agent_cli::args::{Cli, Command, KnowledgeCommand};
+use zen_agent_cli::args::{Cli, Command, KnowledgeCommand, OpsCommand};
 
 #[test]
-fn args_module_exports_cli_and_parses_root_status() {
-    let cli = Cli::try_parse_from(["zen", "status"]).expect("parse status");
-    assert!(matches!(cli.command, Some(Command::Status { json: false })));
+fn args_module_exports_cli_and_parses_ops_status() {
+    let cli = Cli::try_parse_from(["zen", "ops", "status"]).expect("parse ops status");
+    assert!(matches!(
+        cli.command,
+        Some(Command::Ops {
+            command: OpsCommand::Status { json: false }
+        })
+    ));
 }
 
 #[test]
