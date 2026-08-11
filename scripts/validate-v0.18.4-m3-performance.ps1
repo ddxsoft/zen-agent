@@ -57,8 +57,9 @@ function Get-BaselineEnvironment {
 }
 
 function Get-CurrentEnvironment {
-    $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name).Trim()
-    $ramBytes = [double](Get-CimInstance Win32_ComputerSystem | Select-Object -ExpandProperty TotalPhysicalMemory)
+    $cpu = (Get-ItemProperty -LiteralPath 'Registry::HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name ProcessorNameString).ProcessorNameString.Trim()
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    $ramBytes = [double][Microsoft.VisualBasic.Devices.ComputerInfo]::new().TotalPhysicalMemory
     $rustc = (@(& rustc -V) -join '').Trim()
     $hostLine = @(& rustc -vV) | Where-Object { $_ -like 'host:*' } | Select-Object -First 1
     [ordered]@{
