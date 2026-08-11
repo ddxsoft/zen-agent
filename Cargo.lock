@@ -5565,24 +5565,9 @@ name = "zen-agent-tui"
 version = "0.18.4"
 dependencies = [
  "anyhow",
- "clap",
- "criterion",
- "crossterm",
  "portable-pty",
- "quote",
- "ratatui",
- "serde_json",
- "syn",
  "tempfile",
- "time",
- "tokio",
- "unicode-width 0.2.0",
- "uuid",
  "zen-agent-client",
- "zen-agent-core",
- "zen-agent-presentation",
- "zen-agent-proto",
- "zen-agent-service",
  "zen-agent-tui-app",
 ]
 

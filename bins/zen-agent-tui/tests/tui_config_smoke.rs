@@ -17,14 +17,15 @@ fn tui_endpoint_prefers_explicit_override() {
 #[test]
 fn tui_endpoint_falls_back_to_profile_file_before_default() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
-    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     std::fs::write(
-        &layout.client_config_path,
+        temp.path().join("client.json"),
         r#"{"service_endpoint":"http://127.0.0.1:62111"}"#,
     )?;
 
-    let endpoint =
-        zen_agent_tui::config::service_endpoint_with_profile(None, Some(layout.profile_dir))?;
+    let endpoint = zen_agent_tui::config::service_endpoint_with_profile(
+        None,
+        Some(temp.path().to_path_buf()),
+    )?;
     assert_eq!(endpoint, "http://127.0.0.1:62111");
     Ok(())
 }
