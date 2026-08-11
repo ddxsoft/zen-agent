@@ -203,13 +203,13 @@ fn approval_cli_adapter_renders_only_digest_state_and_safe_summary() {
 }
 
 #[test]
-fn tool_cli_adapter_renders_call_while_result_stays_legacy() {
+fn tool_cli_adapter_renders_call_and_bounded_projected_result() {
     let snapshot = zen_agent_client::ToolCallSnapshot {
         tool_call_id: "tool-call-1".to_owned(),
         task_id: "task-1".to_owned(),
         tool_name: "native.fs.read".to_owned(),
         lifecycle_state: "REQUESTED".to_owned(),
-        output_json: r#"{"result":"legacy-only"}"#.to_owned(),
+        output_json: r#"{"result":"safe-result"}"#.to_owned(),
     };
     let mut session = zen_agent_presentation::ProjectionSession::new("cli-tool");
     let document = zen_agent_presentation::project_tool_call(&snapshot, &mut session);
@@ -221,8 +221,19 @@ fn tool_cli_adapter_renders_call_while_result_stays_legacy() {
         zen_agent_cli::output::presentation::format_tool_call_list_item(&document).unwrap(),
         "- native.fs.read REQUESTED"
     );
+    let completion = zen_agent_client::RuntimeToolCompletionSnapshot {
+        tool_call_id: snapshot.tool_call_id.clone(),
+        task_id: snapshot.task_id.clone(),
+        tool_name: snapshot.tool_name.clone(),
+        outcome: snapshot.lifecycle_state.clone(),
+        output_text: snapshot.output_json.clone(),
+    };
+    let document = zen_agent_presentation::project_runtime_tool_completion(
+        &completion,
+        &mut session,
+    );
     assert_eq!(
-        zen_agent_cli::output::tool_result_legacy::output_text(&snapshot),
+        zen_agent_cli::output::presentation::format_tool_result(&document).unwrap(),
         snapshot.output_json
     );
 }
@@ -302,7 +313,7 @@ fn cli_source_boundary_excludes_raw_payload_from_migrated_formatters() {
     assert!(!json.contains("zen_agent_presentation"));
     assert!(!json.contains("PresentationDocument"));
     assert!(!json.contains("PresentationBlock"));
-    let legacy = include_str!("../src/output/tool_result_legacy.rs");
-    assert!(legacy.contains("output_json"));
-    assert!(legacy.contains("payload_json"));
+    let output_mod = include_str!("../src/output/mod.rs");
+    assert!(!output_mod.contains("tool_result_legacy"));
+    assert!(!output_mod.contains("event.payload_json.clone()"));
 }
