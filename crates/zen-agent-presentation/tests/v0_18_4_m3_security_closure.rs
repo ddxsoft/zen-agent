@@ -39,7 +39,7 @@ fn tool_result_projection_is_utf8_safe_bounded_and_reports_original_bytes() {
                 ProjectionWarning::Truncated {
                     block_kind: "tool_result",
                     original_bytes
-                } if original_bytes == size
+                } if *original_bytes == size
             )),
             size > TOOL_RESULT_MAX_BYTES
         );

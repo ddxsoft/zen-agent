@@ -228,10 +228,8 @@ fn tool_cli_adapter_renders_call_and_bounded_projected_result() {
         outcome: snapshot.lifecycle_state.clone(),
         output_text: snapshot.output_json.clone(),
     };
-    let document = zen_agent_presentation::project_runtime_tool_completion(
-        &completion,
-        &mut session,
-    );
+    let document =
+        zen_agent_presentation::project_runtime_tool_completion(&completion, &mut session);
     assert_eq!(
         zen_agent_cli::output::presentation::format_tool_result(&document).unwrap(),
         snapshot.output_json

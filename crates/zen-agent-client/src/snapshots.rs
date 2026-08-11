@@ -180,6 +180,15 @@ pub struct AssistantDeltaSnapshot {
     pub accumulated_text: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeToolCompletionSnapshot {
+    pub tool_call_id: String,
+    pub task_id: String,
+    pub tool_name: String,
+    pub outcome: String,
+    pub output_text: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeEventPayloadError {
     Malformed,
@@ -268,6 +277,44 @@ impl RuntimeEventSnapshot {
         Ok(AssistantDeltaSnapshot {
             stream_id: stream_id.to_owned(),
             accumulated_text: accumulated_text.to_owned(),
+        })
+    }
+
+    pub fn parse_tool_completion(
+        &self,
+    ) -> Result<RuntimeToolCompletionSnapshot, RuntimeEventPayloadError> {
+        #[derive(serde::Deserialize)]
+        struct ToolCompletionWire {
+            tool_call_id: Option<String>,
+            task_id: Option<String>,
+            tool_name: Option<String>,
+            outcome: Option<String>,
+            output_projection_json: Option<String>,
+            output_json: Option<String>,
+        }
+
+        fn required_nonempty(
+            value: Option<String>,
+            field: &'static str,
+        ) -> Result<String, RuntimeEventPayloadError> {
+            value
+                .filter(|text| !text.trim().is_empty())
+                .ok_or(RuntimeEventPayloadError::MissingField(field))
+        }
+
+        let wire = serde_json::from_str::<ToolCompletionWire>(&self.payload_json)
+            .map_err(|_| RuntimeEventPayloadError::Malformed)?;
+        let output_text = wire
+            .output_projection_json
+            .filter(|text| !text.trim().is_empty())
+            .or(wire.output_json)
+            .unwrap_or_default();
+        Ok(RuntimeToolCompletionSnapshot {
+            tool_call_id: required_nonempty(wire.tool_call_id, "tool_call_id")?,
+            task_id: required_nonempty(wire.task_id, "task_id")?,
+            tool_name: required_nonempty(wire.tool_name, "tool_name")?,
+            outcome: required_nonempty(wire.outcome, "outcome")?,
+            output_text,
         })
     }
 }

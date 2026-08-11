@@ -2,7 +2,7 @@
 
 use zen_agent_presentation::{
     ApprovalBlock, DiagnosticsBlock, PresentationBlock, PresentationDocument, StatusBlock,
-    TaskStatusBlock, ToolCallBlock,
+    TaskStatusBlock, ToolCallBlock, ToolResultBlock,
 };
 
 pub fn format_control_plane_status(
@@ -101,6 +101,31 @@ pub fn format_tool_call(document: &PresentationDocument) -> Result<String, &'sta
 pub fn format_tool_call_list_item(document: &PresentationDocument) -> Result<String, &'static str> {
     let block = tool_call_block(document)?;
     Ok(format!("- {} {}", block.tool_name, block.state))
+}
+
+pub fn format_tool_result(document: &PresentationDocument) -> Result<String, &'static str> {
+    Ok(tool_result_block(document)?.text.clone())
+}
+
+pub fn format_runtime_tool_completion_line(
+    event: &zen_agent_client::snapshots::RuntimeEventSnapshot,
+    document: &PresentationDocument,
+) -> Result<String, &'static str> {
+    let summary = format_tool_result(document)?;
+    let replay = if event.replay_kind.is_empty() {
+        "SNAPSHOT"
+    } else {
+        event.replay_kind.as_str()
+    };
+    let terminal = if event.stream_terminal {
+        " terminal"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "{}/{} {}{} {} {}",
+        event.sequence_no, event.latest_sequence_no, replay, terminal, event.event_type, summary
+    ))
 }
 
 pub fn format_chat_runtime_event_line(
@@ -223,4 +248,15 @@ fn tool_call_block(document: &PresentationDocument) -> Result<&ToolCallBlock, &'
             _ => None,
         })
         .ok_or("missing tool call block")
+}
+
+fn tool_result_block(document: &PresentationDocument) -> Result<&ToolResultBlock, &'static str> {
+    document
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            PresentationBlock::ToolResult(tool) => Some(tool),
+            _ => None,
+        })
+        .ok_or("missing tool result block")
 }

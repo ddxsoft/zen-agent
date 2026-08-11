@@ -1,4 +1,4 @@
-use zen_agent_client::snapshots::ToolCallSnapshot;
+use zen_agent_client::snapshots::{RuntimeToolCompletionSnapshot, ToolCallSnapshot};
 
 use crate::{
     block_id_from_parts, bound_tool_result_text, redact_operator_text,
@@ -104,23 +104,39 @@ pub fn project_tool_result_shadow(
     snapshot: &ToolCallSnapshot,
     session: &mut ProjectionSession,
 ) -> PresentationDocument {
-    let original_bytes = snapshot.output_json.len();
-    let (redacted, restricted) = redact_operator_text(&snapshot.output_json);
-    let (text, truncated, reported_bytes) = if restricted {
-        (redacted, false, original_bytes)
-    } else {
-        bound_tool_result_text(&snapshot.output_json)
-    };
     let identity = if snapshot.tool_call_id.trim().is_empty() {
         snapshot.task_id.as_str()
     } else {
         snapshot.tool_call_id.as_str()
     };
+    project_tool_result_fields(identity, &snapshot.output_json, session)
+}
+
+pub fn project_runtime_tool_completion(
+    snapshot: &RuntimeToolCompletionSnapshot,
+    session: &mut ProjectionSession,
+) -> PresentationDocument {
+    let identity = if snapshot.tool_call_id.trim().is_empty() {
+        snapshot.task_id.as_str()
+    } else {
+        snapshot.tool_call_id.as_str()
+    };
+    project_tool_result_fields(identity, &snapshot.output_text, session)
+}
+
+fn project_tool_result_fields(
+    identity: &str,
+    output_text: &str,
+    session: &mut ProjectionSession,
+) -> PresentationDocument {
+    let original_bytes = output_text.len();
+    let (redacted, restricted) = redact_operator_text(output_text);
+    let (text, truncated, _) = bound_tool_result_text(&redacted);
     let block_id = block_id_from_parts(&["tool-result-shadow", identity]);
     let digest = semantic_digest_of_redacted_fields(&[
         text.as_str(),
         if truncated { "truncated" } else { "complete" },
-        &reported_bytes.to_string(),
+        &original_bytes.to_string(),
     ]);
     let update = session.observe_snapshot_block(&block_id, &digest);
     let block = ToolResultBlock {
@@ -139,7 +155,7 @@ pub fn project_tool_result_shadow(
         },
         text,
         truncated,
-        original_bytes: reported_bytes,
+        original_bytes,
     };
     let warning = if restricted {
         Some(ProjectionWarning::RestrictedOmitted {
@@ -148,7 +164,7 @@ pub fn project_tool_result_shadow(
     } else if truncated {
         Some(ProjectionWarning::Truncated {
             block_kind: "tool_result",
-            original_bytes: reported_bytes,
+            original_bytes,
         })
     } else {
         None

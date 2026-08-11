@@ -8,7 +8,6 @@ pub mod mode;
 pub mod plain;
 pub mod presentation;
 pub mod sink;
-pub mod tool_result_legacy;
 
 pub use error::{CliError, ErrorCategory};
 pub use json::*;
@@ -18,7 +17,8 @@ pub use sink::OutputSink;
 
 use anyhow::Result;
 use zen_agent_presentation::{
-    classify_runtime_event_for_safe_line, project_chat_event, ProjectionSession,
+    classify_runtime_event_for_safe_line, project_chat_event, project_runtime_tool_completion,
+    ProjectionSession,
 };
 
 use crate::client;
@@ -89,10 +89,23 @@ fn safe_model_terminal_message(category: &str) -> &'static str {
 }
 
 pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
+    if event.event_type == "ToolCallCompleted" {
+        return format_completed_tool_runtime_event(event);
+    }
     if let Some(line) = try_format_runtime_event_line_via_presentation(event) {
         return line;
     }
-    format_runtime_event_line_legacy(event)
+    format_typed_runtime_event_line(event)
+}
+
+fn format_completed_tool_runtime_event(event: &client::RuntimeEventSnapshot) -> String {
+    let Ok(completion) = event.parse_tool_completion() else {
+        return format_runtime_event_prefix(event, "payload_omitted");
+    };
+    let mut session = ProjectionSession::new("cli:runtime-tool-completion");
+    let document = project_runtime_tool_completion(&completion, &mut session);
+    presentation::format_runtime_tool_completion_line(event, &document)
+        .unwrap_or_else(|_| format_runtime_event_prefix(event, "payload_omitted"))
 }
 
 fn try_format_runtime_event_line_via_presentation(
@@ -104,8 +117,12 @@ fn try_format_runtime_event_line_via_presentation(
     presentation::format_chat_runtime_event_line(event, &document).ok()
 }
 
-fn format_runtime_event_line_legacy(event: &client::RuntimeEventSnapshot) -> String {
+fn format_typed_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
     let summary = runtime_event_summary(event);
+    format_runtime_event_prefix(event, &summary)
+}
+
+fn format_runtime_event_prefix(event: &client::RuntimeEventSnapshot, summary: &str) -> String {
     let replay = if event.replay_kind.is_empty() {
         "SNAPSHOT"
     } else {
@@ -132,7 +149,7 @@ fn runtime_event_summary(event: &client::RuntimeEventSnapshot) -> String {
                     .and_then(|text| text.as_str())
                     .map(str::to_owned)
             })
-            .unwrap_or_else(|| event.payload_json.clone()),
+            .unwrap_or_else(|| "watch cursor update omitted".to_owned()),
         "AssistantDelta" => serde_json::from_str::<serde_json::Value>(&event.payload_json)
             .ok()
             .and_then(|value| {
@@ -141,7 +158,7 @@ fn runtime_event_summary(event: &client::RuntimeEventSnapshot) -> String {
                     .and_then(|text| text.as_str())
                     .map(str::to_owned)
             })
-            .unwrap_or_else(|| event.payload_json.clone()),
+            .unwrap_or_else(|| "assistant delta omitted".to_owned()),
         "TaskStateChanged" => serde_json::from_str::<serde_json::Value>(&event.payload_json)
             .ok()
             .map(|value| {
@@ -157,7 +174,7 @@ fn runtime_event_summary(event: &client::RuntimeEventSnapshot) -> String {
                         .unwrap_or("")
                 )
             })
-            .unwrap_or_else(|| event.payload_json.clone()),
+            .unwrap_or_else(|| "task state update omitted".to_owned()),
         "ModelRetryScheduled" | "ProviderClientRebuilt" | "ModelFallbackSelected" => {
             model_recovery_progress(event).unwrap_or_else(|| "model recovery update".to_owned())
         }
@@ -172,8 +189,8 @@ fn runtime_event_summary(event: &client::RuntimeEventSnapshot) -> String {
                 )
             })
             .unwrap_or_else(|| "model terminal event".to_owned()),
-        "ToolCallCompleted" => tool_result_legacy::runtime_event_payload(event),
-        _ => event.payload_json.clone(),
+        "ToolCallCompleted" => "payload_omitted".to_owned(),
+        _ => "payload_omitted".to_owned(),
     }
 }
 

@@ -161,7 +161,7 @@ pub fn project_chat_transcript(
 }
 
 /// Event types that keep legacy human-readable runtime line summaries.
-const LEGACY_TYPED_RUNTIME_EVENT_TYPES: &[&str] = &[
+const TYPED_RUNTIME_EVENT_TYPES_REQUIRING_SPECIAL_SUMMARY: &[&str] = &[
     "WatchCursorOutOfRange",
     "TaskStateChanged",
     "ModelRetryScheduled",
@@ -169,7 +169,6 @@ const LEGACY_TYPED_RUNTIME_EVENT_TYPES: &[&str] = &[
     "ModelFallbackSelected",
     "AssistantTurnFailed",
     "AssistantTurnInterrupted",
-    "ToolCallCompleted",
 ];
 
 /// Classifies runtime events that must use shared safe projection for CLI/TUI line output.
@@ -178,7 +177,7 @@ pub fn classify_runtime_event_for_safe_line(
 ) -> Option<ChatEventInput> {
     match event.event_type.as_str() {
         "AssistantDelta" => Some(classify_assistant_delta_line(event)),
-        ty if !LEGACY_TYPED_RUNTIME_EVENT_TYPES.contains(&ty) => {
+        ty if !TYPED_RUNTIME_EVENT_TYPES_REQUIRING_SPECIAL_SUMMARY.contains(&ty) => {
             Some(chat_event_input_from_snapshot(
                 event,
                 ChatEventPayload::Unknown {

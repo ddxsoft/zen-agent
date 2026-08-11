@@ -21,7 +21,10 @@ fn completed_event(payload_json: String) -> RuntimeEventSnapshot {
 
 #[test]
 fn completed_tool_runtime_line_uses_bounded_projected_output() {
-    let raw = format!("{}M3_RAW_TOOL_SECRET", "x".repeat(TOOL_RESULT_MAX_BYTES + 1));
+    let raw = format!(
+        "{}M3_RAW_TOOL_SECRET",
+        "x".repeat(TOOL_RESULT_MAX_BYTES + 1)
+    );
     let event = completed_event(
         serde_json::json!({
             "tool_call_id": "tool-1",
