@@ -1,13 +1,15 @@
-Usage: zen.exe ask [OPTIONS] --session-id <SESSION_ID> <MESSAGE>
+Usage: zen.exe ask [OPTIONS] [MESSAGE]
 
 Arguments:
-  <MESSAGE>  
+  [MESSAGE]  
 
 Options:
       --session-id <SESSION_ID>      
-      --skill <SKILL_NAMES>          
+  -m, --message <MESSAGE>            
+      --each-line                    
       --output <OUTPUT>              [possible values: human, plain, json, jsonl, quiet]
-      --stream                       
       --color <COLOR>                [default: auto] [possible values: auto, always, never]
+      --skill <SKILL_NAMES>          
+      --stream                       
       --stream-limit <STREAM_LIMIT>  [default: 16]
   -h, --help                         Print help
