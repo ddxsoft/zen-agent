@@ -39,4 +39,3 @@ uuid.workspace = true
 zen-agent-channeld = { path = "../zen-agent-channeld" }
 zen-agent-client = { path = "../../crates/zen-agent-client" }
 zen-agent-cli = { path = "../zen-agent-cli" }
-zen-agent-tui = { path = "../zen-agent-tui" }

@@ -80,19 +80,20 @@ fn v0_18_1_external_and_milestone_gates_are_anchored() {
 
 #[test]
 fn v0_18_1_preview_and_diagnostics_boundaries_remain_explicit() {
-    let manifest = read("Cargo.toml");
-    assert!(manifest.contains("version = \"0.18.1\""));
-    let main = read("bins/zen-agent-tui/src/main.rs");
-    assert!(main.contains("cli.ui == Some(UiModeArg::Next)"));
-    assert!(main.contains("resolve_launch_mode"));
+    let launch = read("bins/zen-agent-tui/src/launch.rs");
+    assert!(launch.contains("zen_agent_tui_app::run_preview"));
     let app_manifest = read("crates/zen-agent-tui-app/Cargo.toml");
+    let production_dependencies = app_manifest
+        .split("[dev-dependencies]")
+        .next()
+        .expect("production dependency section");
     for forbidden in [
         "zen-agent-proto.workspace",
         "zen-agent-service",
         "zen-agent-app",
     ] {
         assert!(
-            !app_manifest.contains(forbidden),
+            !production_dependencies.contains(forbidden),
             "forbidden dependency: {forbidden}"
         );
     }

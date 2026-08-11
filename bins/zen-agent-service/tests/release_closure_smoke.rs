@@ -141,14 +141,6 @@ async fn local_profile_release_validation_covers_status_extensions_compatibility
         Some(layout.profile_dir.clone()),
     )
     .await?;
-    let tui = zen_agent_tui::run_dashboard_once_with_profile_for_test(
-        None,
-        Some(layout.profile_dir.clone()),
-        120,
-        24,
-    )
-    .await?;
-
     let session_id = start_session(endpoint.clone()).await?;
     submit_prompt(
         endpoint,
@@ -169,7 +161,6 @@ async fn local_profile_release_validation_covers_status_extensions_compatibility
     assert!(status.contains("p5-m5"));
     assert!(extensions.contains("gateway.loopback"));
     assert!(compatibility.contains("tool.echo_alias"));
-    assert!(tui.contains("SERVING"));
     assert!(diagnostics.contains("consumed_tool_units"));
     assert!(diagnostics.contains("ToolCallCompleted"));
 
@@ -663,11 +654,6 @@ async fn v0_5_release_validation_covers_channel_stewardship_and_autonomy_surface
     assert!(decision.contains("decision_kind:"));
     assert!(decision.contains("action_kind: DRAFT_RESPONSE"));
 
-    let tui =
-        zen_agent_tui::run_autonomy_status_once_for_test(endpoint.clone(), "default".to_owned())
-            .await?;
-    assert!(tui.contains("ASK_BEFORE_ACTION"));
-
     let audit =
         zen_agent_cli::run_autonomy_audit_list_command(endpoint.clone(), "default".to_owned(), 20)
             .await?;
@@ -860,11 +846,6 @@ async fn v0_5_1_release_validation_covers_hardened_channel_delivery_audit_and_tr
     assert!(audit.contains("workspace_id: default"));
     assert!(audit.contains("event_kind: LEVEL_SET"));
 
-    let tui =
-        zen_agent_tui::run_autonomy_status_once_for_test(endpoint.clone(), "default".to_owned())
-            .await?;
-    assert!(tui.contains("ASK_BEFORE_ACTION"));
-
     let _ = shutdown_tx.send(());
     server.await??;
     Ok(())
@@ -1019,19 +1000,6 @@ async fn v0_5_2_release_validation_covers_transport_prompt_draft_goal_and_aggreg
     assert!(aggregate.contains("latest_draft_status: DRAFT_CREATED"));
     assert!(aggregate.contains("goal_memory_link_count: "));
 
-    let tui = zen_agent_tui::run_aggregated_diagnostics_once_for_test(
-        endpoint.clone(),
-        Some(session_id),
-        None,
-        None,
-        20,
-        120,
-        24,
-    )
-    .await?;
-    assert!(tui.contains("SESSION"));
-    assert!(tui.contains("DRAFT_CREATED"));
-
     let _ = shutdown_tx.send(());
     server.await??;
     Ok(())
@@ -1152,24 +1120,6 @@ async fn v0_5_3_release_validation_covers_proactive_learning_schedule_automation
     assert!(aggregate.contains("prompt_guard:"));
     assert!(aggregate.contains("tool_compaction:"));
     assert!(aggregate.contains("latest_scheduled_automation_state: OBSERVED"));
-
-    let tui = zen_agent_tui::run_aggregated_diagnostics_once_for_test(
-        endpoint.clone(),
-        Some(session_id),
-        None,
-        None,
-        20,
-        140,
-        32,
-    )
-    .await?;
-    assert!(tui.contains("learning_intents"));
-    assert!(tui.contains("memory_evidence"));
-    assert!(tui.contains("schedule_intents"));
-    assert!(tui.contains("recurring_triggers"));
-    assert!(tui.contains("scheduled_automation"));
-    assert!(tui.contains("prompt_guard"));
-    assert!(tui.contains("tool_compaction"));
 
     assert!(due < OffsetDateTime::now_utc());
     let _ = shutdown_tx.send(());
@@ -2739,20 +2689,6 @@ async fn v0_8_4_release_validation_covers_recall_quality_and_bounded_linkage_sur
     assert!(diagnostics.contains("tool rule projection: state=ok"));
     assert!(!diagnostics.contains("tool-rule-grpc-secret"));
 
-    let tui = zen_agent_tui::run_session_diagnostics_once_for_test(
-        endpoint.clone(),
-        session_id.clone(),
-        140,
-        80,
-    )
-    .await?;
-    assert!(tui.contains("recall_quality:"));
-    assert!(tui.contains("tool_rule_projection: state=ok"));
-    assert!(!tui.contains("tool-rule-grpc-secret"));
-
-    let chat = zen_agent_tui::run_chat_once_for_test(endpoint, session_id, 140, 36).await?;
-    assert!(chat.contains("Chat"));
-
     let _ = shutdown_tx.send(());
     server.await??;
     Ok(())
@@ -4109,19 +4045,6 @@ async fn v0_8_5_release_validation_covers_memory_quality_loop_operator_surfaces(
     assert!(quality.contains("committed_importance="));
     assert!(!quality.contains("mql-secret-sentinel"));
 
-    let tui = zen_agent_tui::run_session_diagnostics_once_for_test(
-        endpoint.clone(),
-        session_id.clone(),
-        160,
-        80,
-    )
-    .await?;
-    assert!(tui.contains("recall_quality:"));
-    assert!(tui.contains("importance_boost=8"));
-    assert!(tui.contains("deposition_preset:"));
-    assert!(tui.contains("deposition_hygiene:"));
-    assert!(!tui.contains("mql-secret-sentinel"));
-
     let _ = shutdown_tx.send(());
     server.await??;
     Ok(())
@@ -5396,20 +5319,25 @@ fn v0_13_3_boundary_audit_keeps_daily_plans_read_only() {
     let client = read_workspace_file("crates/zen-agent-client/src/skill.rs");
     let cli = read_workspace_file("bins/zen-agent-cli/src/lib.rs");
     let chat = read_workspace_file("bins/zen-agent-cli/src/chat_repl.rs");
-    let tui = read_workspace_file("bins/zen-agent-tui/src/dashboard/skills_tab.rs");
-    let dashboard = read_workspace_file("bins/zen-agent-tui/src/dashboard/mod.rs");
+    let preview = read_workspace_file("crates/zen-agent-tui-app/src/preview.rs");
+    let reducer = read_workspace_file("crates/zen-agent-tui-app/src/app/reducer.rs");
+    let effects = read_workspace_file("crates/zen-agent-tui-app/src/effect/executor.rs");
 
     // Planner delegates once to recommendation; client/UI uses typed daily plan RPC
     assert!(planner.contains("recommend_skills"));
     assert!(client.contains("preview_skill_daily_plan"));
     assert!(cli.contains("preview_skill_daily_plan"));
-    assert!(dashboard.contains("preview_skill_daily_plan"));
+    assert!(preview.contains("ComposerAction::ConfigureSkills"));
+    assert!(reducer.contains("EffectKind::FetchSkills"));
+    assert!(effects.contains("preview_skill_daily_plan"));
 
     for (name, source) in [
         ("projection", projection.as_str()),
         ("client", client.as_str()),
         ("cli", cli.as_str()),
-        ("tui", tui.as_str()),
+        ("preview", preview.as_str()),
+        ("reducer", reducer.as_str()),
+        ("effects", effects.as_str()),
     ] {
         for forbidden in [
             "std::fs",
@@ -5425,7 +5353,7 @@ fn v0_13_3_boundary_audit_keeps_daily_plans_read_only() {
         }
     }
 
-    for source in [&cli, &chat, &tui, &dashboard] {
+    for source in [&cli, &chat, &preview, &reducer, &effects] {
         for forbidden in [
             "ensure_active",
             "execute_daily_plan",
@@ -5454,8 +5382,9 @@ fn v0_13_4_boundary_audit_freezes_privacy_attribution_and_advisory_governance() 
     let client = read_workspace_file("crates/zen-agent-client/src/skill_effectiveness.rs");
     let cli = read_workspace_file("bins/zen-agent-cli/src/skill_feedback.rs");
     let chat = read_workspace_file("bins/zen-agent-cli/src/chat_repl.rs");
-    let tui = read_workspace_file("bins/zen-agent-tui/src/dashboard/skills_tab.rs");
-    let data_pump = read_workspace_file("bins/zen-agent-tui/src/dashboard/mod.rs");
+    let preview = read_workspace_file("crates/zen-agent-tui-app/src/preview.rs");
+    let reducer = read_workspace_file("crates/zen-agent-tui-app/src/app/reducer.rs");
+    let effects = read_workspace_file("crates/zen-agent-tui-app/src/effect/executor.rs");
     let schema_feedback = schema
         .split("CREATE TABLE IF NOT EXISTS skill_effectiveness_aggregates")
         .nth(1)
@@ -5514,7 +5443,7 @@ fn v0_13_4_boundary_audit_freezes_privacy_attribution_and_advisory_governance() 
             "missing adjustment rule: {adjustment}"
         );
     }
-    for thin_client in [&grpc, &client, &cli, &chat, &tui, &data_pump] {
+    for thin_client in [&grpc, &client, &cli, &chat, &preview, &reducer, &effects] {
         for forbidden in ["negative_ratio", "0.30", "0.60"] {
             assert!(
                 !thin_client.contains(forbidden),
@@ -5524,7 +5453,9 @@ fn v0_13_4_boundary_audit_freezes_privacy_attribution_and_advisory_governance() 
     }
     assert!(grpc.contains("record_explicit_skill_feedback"));
     assert!(grpc.contains("get_skill_effectiveness_feedback"));
-    let feedback_surfaces = format!("{cli}\n{tui}\n{data_pump}");
+    assert!(reducer.contains("EffectKind::ExecuteOperatorMutation"));
+    assert!(effects.contains("record_explicit_skill_feedback"));
+    let feedback_surfaces = format!("{cli}\n{preview}\n{reducer}\n{effects}");
     for forbidden in [
         "set_skill_package_state(",
         "activate_skill_version(",

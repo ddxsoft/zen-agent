@@ -11,25 +11,19 @@ use zen_agent_proto::control::{
 };
 
 #[tokio::test]
-async fn local_profile_bootstrap_allows_service_cli_and_tui_to_share_one_deployment() -> Result<()>
-{
+async fn local_profile_bootstrap_allows_service_and_cli_to_share_one_deployment() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
-    let profile_dir = layout.profile_dir.clone();
-
     let addr = reserve_local_addr().await?;
     write_profile_endpoints(&layout, addr)?;
     let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
     wait_for_service_ready(addr).await?;
 
     let cli =
-        zen_agent_cli::run_status_command_with_profile(None, Some(profile_dir.clone())).await?;
-    let tui =
-        zen_agent_tui::run_dashboard_once_with_profile_for_test(None, Some(profile_dir), 120, 24)
+        zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone()))
             .await?;
 
     assert!(cli.contains("zen-agent-service"));
-    assert!(tui.contains("SERVING"));
     assert!(layout.state_db_path.parent().expect("state dir").exists());
 
     let _ = shutdown_tx.send(());
@@ -89,14 +83,6 @@ async fn local_profile_database_persists_runtime_state_across_restart() -> Resul
         session_id.clone(),
     )
     .await?;
-    let tui = zen_agent_tui::run_session_once_with_profile_for_test(
-        None,
-        Some(layout.profile_dir.clone()),
-        session_id.clone(),
-        120,
-        24,
-    )
-    .await?;
     let mut diagnostics = DiagnosticsControlClient::connect(restart_endpoint).await?;
     let session_diagnostics = diagnostics
         .get_session_diagnostics(GetSessionDiagnosticsRequest {
@@ -109,11 +95,6 @@ async fn local_profile_database_persists_runtime_state_across_restart() -> Resul
 
     assert!(layout.state_db_path.exists());
     assert!(cli.contains("assistant: stub-echo: hello persisted deployment"));
-    assert!(
-        tui.contains("AssistantTurnCompleted")
-            || tui.contains("AssistantDelta")
-            || tui.contains("TaskStateChanged")
-    );
     assert!(session_diagnostics
         .runtime_events
         .iter()

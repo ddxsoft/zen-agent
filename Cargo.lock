@@ -5558,7 +5558,6 @@ dependencies = [
  "zen-agent-llm-bridge",
  "zen-agent-ports",
  "zen-agent-proto",
- "zen-agent-tui",
 ]
 
 [[package]]
