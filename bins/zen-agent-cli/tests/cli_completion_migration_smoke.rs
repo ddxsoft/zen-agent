@@ -1,6 +1,7 @@
 use std::process::{Command, Output};
 
-use zen_agent_cli::compatibility::{MigrationDisposition, COMMAND_MIGRATIONS};
+#[allow(dead_code)]
+mod support;
 
 const CANONICAL_ROOTS: [&str; 13] = [
     "chat",
@@ -41,35 +42,41 @@ fn root_marker(shell: &str, command: &str) -> String {
     }
 }
 
-#[test]
-fn every_manifest_row_is_in_the_migration_guide_and_removal_inventory() {
-    let guide = include_str!(
-        "../../../docs/operations/2026-08-10-zen-agent-v0.18.3-command-migration-guide.md"
-    );
-    let removal = include_str!(
-        "../../../docs/plans/v0.18.3/2026-08-10-zen-agent-v0.18.3-m3-v0.18.4-removal-inventory.md"
-    );
+fn removed_root_names() -> std::collections::BTreeSet<String> {
+    support::removal::cases()
+        .into_iter()
+        .filter_map(|case| case.removed_argv.get(1).cloned())
+        .filter(|name| !CANONICAL_ROOTS.contains(&name.as_str()))
+        .collect()
+}
 
-    for row in COMMAND_MIGRATIONS {
+#[test]
+fn every_removed_row_is_in_the_v0_18_4_migration_guide() {
+    let guide = include_str!(
+        "../../../docs/operations/2026-08-11-zen-agent-v0.18.4-command-migration-guide.md"
+    );
+    for case in support::removal::cases() {
         assert!(
-            guide.contains(row.historical_path),
-            "migration guide omits {}",
-            row.historical_path
-        );
-        assert!(
-            guide.contains(row.canonical_path),
+            guide.contains(&case.canonical_path),
             "migration guide omits canonical path {}",
-            row.canonical_path
+            case.canonical_path
         );
-        if matches!(row.disposition, MigrationDisposition::Deprecated(_)) {
-            assert!(
-                removal.contains(row.historical_path),
-                "removal inventory omits {}",
-                row.historical_path
-            );
-            assert!(removal.contains("v0.18.4"));
-        }
     }
+    assert_eq!(support::removal::cases().len(), 46);
+    assert_eq!(guide.matches("| Removed |").count(), 46);
+    for fact in [
+        "Status: Implemented in v0.18.4 M1",
+        "Deprecated root runtime mapping: removed",
+        "Removed invocation behavior: Clap usage error, exit 2",
+        "Structured stdout on parse failure: empty",
+        "Runtime deprecation warning: removed",
+        "Canonical roots: 13",
+        "Rollback: deploy the complete matching v0.18.3 binary set; no data/schema rollback",
+    ] {
+        assert!(guide.contains(fact), "migration guide omits {fact}");
+    }
+    assert!(guide.contains("`ops compatibility` remains supported"));
+    assert!(guide.contains("root command `compatibility` is removed"));
 }
 
 #[test]
@@ -93,16 +100,11 @@ fn four_shells_advertise_only_canonical_roots_and_current_flags() {
                 "{shell} completion omits canonical root {root}"
             );
         }
-        for row in COMMAND_MIGRATIONS {
-            if matches!(row.disposition, MigrationDisposition::Deprecated(_))
-                && !row.historical_path.contains([' ', '<'])
-            {
-                assert!(
-                    !root_scope.contains(&root_marker(shell, row.historical_path)),
-                    "{shell} completion advertises deprecated root {}",
-                    row.historical_path
-                );
-            }
+        for removed in removed_root_names() {
+            assert!(
+                !root_scope.contains(&root_marker(shell, &removed)),
+                "{shell} completion advertises removed root {removed}"
+            );
         }
 
         let flags = if shell == "fish" {

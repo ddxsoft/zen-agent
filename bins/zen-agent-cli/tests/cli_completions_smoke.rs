@@ -1,5 +1,13 @@
 use std::process::{Command as ProcessCommand, Output};
 
+#[allow(dead_code)]
+mod support;
+
+const CANONICAL_ROOTS: [&str; 13] = [
+    "chat", "ask", "session", "task", "skill", "mcp", "channel", "knowledge",
+    "scheduler", "ops", "config", "call", "completions",
+];
+
 fn zen_command() -> ProcessCommand {
     ProcessCommand::new(env!("CARGO_BIN_EXE_zen"))
 }
@@ -74,6 +82,20 @@ fn root_command_marker(shell: &str, command: &str) -> String {
         _ => unreachable!("unsupported test shell"),
     }
 }
+
+fn root_completion_scope<'a>(shell: &str, script: &'a str) -> &'a str {
+    if shell != "zsh" {
+        return script;
+    }
+    let root = script
+        .split_once("_zen_commands() {")
+        .expect("zsh completion has root command function")
+        .1;
+    root.split_once("\n    )")
+        .expect("zsh root command list terminates")
+        .0
+}
+
 #[test]
 fn bash_completion_is_non_empty() {
     let script = successful_stdout(generate("bash"));
@@ -148,14 +170,21 @@ fn completion_output_tracks_global_flags_and_nested_commands() {
 }
 
 #[test]
-fn deprecated_root_commands_are_not_advertised() {
+fn removed_root_commands_are_not_advertised() {
+    let removed_roots = support::removal::cases()
+        .into_iter()
+        .filter_map(|case| case.removed_argv.get(1).cloned())
+        .filter(|name| !CANONICAL_ROOTS.contains(&name.as_str()))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(removed_roots.len(), 45);
     for shell in ["bash", "zsh", "fish", "powershell"] {
         let script = successful_stdout(generate(shell));
-        for legacy_root in ["start-session", "prompt", "inspect-session", "watch-events"] {
-            let marker = root_command_marker(shell, legacy_root);
+        let root_scope = root_completion_scope(shell, &script);
+        for removed_root in &removed_roots {
+            let marker = root_command_marker(shell, removed_root);
             assert!(
-                !script.contains(&marker),
-                "{shell} completion advertises deprecated root {legacy_root}"
+                !root_scope.contains(&marker),
+                "{shell} completion advertises removed root {removed_root}"
             );
         }
     }

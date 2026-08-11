@@ -1,4 +1,4 @@
-Usage: zen.exe status [OPTIONS]
+Usage: zen.exe ops status [OPTIONS]
 
 Options:
       --json             

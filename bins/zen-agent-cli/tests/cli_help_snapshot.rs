@@ -1,3 +1,6 @@
+#[allow(dead_code)]
+mod support;
+
 use clap::{CommandFactory, Parser};
 use zen_agent_cli::args::Cli;
 
@@ -38,40 +41,26 @@ fn root_help_exposes_only_the_canonical_surface() {
 }
 
 #[test]
-fn deprecated_root_paths_are_hidden_but_still_parse() {
-    for argv in [
-        vec!["zen", "status"],
-        vec!["zen", "prompt", "session-1", "hello"],
-        vec!["zen", "start-session"],
-        vec!["zen", "inspect-session", "session-1"],
-        vec!["zen", "tasks"],
-        vec!["zen", "inspect-task", "task-1"],
-        vec!["zen", "watch-task", "task-1"],
-        vec!["zen", "doctor"],
-    ] {
-        Cli::try_parse_from(argv).expect("deprecated root path must remain parseable");
+fn removed_root_paths_are_absent_from_parser_and_help() {
+    for case in support::removal::cases() {
+        let error = Cli::try_parse_from(&case.removed_argv)
+            .expect_err("removed root must not parse");
+        assert!(matches!(
+            error.kind(),
+            clap::error::ErrorKind::InvalidSubcommand
+                | clap::error::ErrorKind::UnknownArgument
+                | clap::error::ErrorKind::MissingSubcommand
+        ));
     }
-
-    let mut root = Cli::command();
-    root.build();
-    for legacy in [
-        "status",
-        "prompt",
-        "start-session",
-        "inspect-session",
-        "tasks",
-        "inspect-task",
-        "watch-task",
-        "doctor",
-    ] {
-        let command = root
-            .get_subcommands()
-            .find(|command| command.get_name() == legacy)
-            .unwrap_or_else(|| panic!("legacy parser entry disappeared: {legacy}"));
-        assert!(
-            command.is_hide_set(),
-            "legacy entry is still visible: {legacy}"
-        );
+    let help = run_help("");
+    let canonical = CANONICAL_ROOT.iter().copied().collect::<std::collections::BTreeSet<_>>();
+    for removed in support::removal::cases()
+        .into_iter()
+        .filter_map(|case| case.removed_argv.get(1).cloned())
+        .filter(|name| !canonical.contains(name.as_str()))
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        assert!(!help.lines().any(|line| line.trim_start().starts_with(&removed)));
     }
 }
 
@@ -97,51 +86,51 @@ fn run_help(path: &str) -> String {
 }
 
 #[test]
-fn root_and_domain_help_match_v0_18_3_snapshots() {
+fn root_and_domain_help_match_v0_18_4_snapshots() {
     let snapshots = [
-        ("", include_str!("fixtures/cli_v0_18_3/root_help.stdout")),
+        ("", include_str!("fixtures/cli_v0_18_4/root_help.stdout")),
         (
             "chat",
-            include_str!("fixtures/cli_v0_18_3/chat_help.stdout"),
+            include_str!("fixtures/cli_v0_18_4/chat_help.stdout"),
         ),
-        ("ask", include_str!("fixtures/cli_v0_18_3/ask_help.stdout")),
+        ("ask", include_str!("fixtures/cli_v0_18_4/ask_help.stdout")),
         (
             "session",
-            include_str!("fixtures/cli_v0_18_3/session_help.stdout"),
+            include_str!("fixtures/cli_v0_18_4/session_help.stdout"),
         ),
         (
             "task",
-            include_str!("fixtures/cli_v0_18_3/task_help.stdout"),
+            include_str!("fixtures/cli_v0_18_4/task_help.stdout"),
         ),
         (
             "skill",
-            include_str!("fixtures/cli_v0_18_3/skill_help.stdout"),
+            include_str!("fixtures/cli_v0_18_4/skill_help.stdout"),
         ),
-        ("mcp", include_str!("fixtures/cli_v0_18_3/mcp_help.stdout")),
+        ("mcp", include_str!("fixtures/cli_v0_18_4/mcp_help.stdout")),
         (
             "channel",
-            include_str!("fixtures/cli_v0_18_3/channel_help.stdout"),
+            include_str!("fixtures/cli_v0_18_4/channel_help.stdout"),
         ),
         (
             "knowledge",
-            include_str!("fixtures/cli_v0_18_3/knowledge_help.stdout"),
+            include_str!("fixtures/cli_v0_18_4/knowledge_help.stdout"),
         ),
         (
             "scheduler",
-            include_str!("fixtures/cli_v0_18_3/scheduler_help.stdout"),
+            include_str!("fixtures/cli_v0_18_4/scheduler_help.stdout"),
         ),
-        ("ops", include_str!("fixtures/cli_v0_18_3/ops_help.stdout")),
+        ("ops", include_str!("fixtures/cli_v0_18_4/ops_help.stdout")),
         (
             "config",
-            include_str!("fixtures/cli_v0_18_3/config_help.stdout"),
+            include_str!("fixtures/cli_v0_18_4/config_help.stdout"),
         ),
         (
             "call",
-            include_str!("fixtures/cli_v0_18_3/call_help.stdout"),
+            include_str!("fixtures/cli_v0_18_4/call_help.stdout"),
         ),
         (
             "completions",
-            include_str!("fixtures/cli_v0_18_3/completions_help.stdout"),
+            include_str!("fixtures/cli_v0_18_4/completions_help.stdout"),
         ),
     ];
 
@@ -152,7 +141,7 @@ fn root_and_domain_help_match_v0_18_3_snapshots() {
 
 #[test]
 fn canonical_action_help_matrix_is_non_empty_and_usage_classified() {
-    let actions = include_str!("fixtures/cli_v0_18_3/actions_help.stdout")
+    let actions = include_str!("fixtures/cli_v0_18_4/actions_help.stdout")
         .lines()
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>();
@@ -162,4 +151,29 @@ fn canonical_action_help_matrix_is_non_empty_and_usage_classified() {
         assert!(help.contains("Usage:"), "missing Usage for {action}");
         assert!(help.contains(action), "help lost canonical path {action}");
     }
+}
+
+#[test]
+#[ignore = "set ZEN_UPDATE_FIXTURES=1 to refresh v0.18.4 help snapshots"]
+fn capture_v0_18_4_help_snapshots() {
+    assert_eq!(std::env::var("ZEN_UPDATE_FIXTURES").as_deref(), Ok("1"));
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/cli_v0_18_4");
+    std::fs::create_dir_all(&root).expect("create v0.18.4 fixture directory");
+    for (path, file) in [
+        ("", "root_help.stdout"), ("chat", "chat_help.stdout"),
+        ("ask", "ask_help.stdout"), ("session", "session_help.stdout"),
+        ("task", "task_help.stdout"), ("skill", "skill_help.stdout"),
+        ("mcp", "mcp_help.stdout"), ("channel", "channel_help.stdout"),
+        ("knowledge", "knowledge_help.stdout"), ("scheduler", "scheduler_help.stdout"),
+        ("ops", "ops_help.stdout"), ("config", "config_help.stdout"),
+        ("call", "call_help.stdout"), ("completions", "completions_help.stdout"),
+    ] {
+        std::fs::write(root.join(file), run_help(path)).expect("write help fixture");
+    }
+    std::fs::write(
+        root.join("actions_help.stdout"),
+        include_str!("fixtures/cli_v0_18_3/actions_help.stdout"),
+    )
+    .expect("write canonical action inventory");
 }

@@ -1,0 +1,8 @@
+Usage: zen.exe call [OPTIONS] --method <METHOD>
+
+Options:
+      --method <METHOD>  
+      --params <PARAMS>  [default: {}]
+      --output <OUTPUT>  [possible values: human, plain, json, jsonl, quiet]
+      --color <COLOR>    [default: auto] [possible values: auto, always, never]
+  -h, --help             Print help

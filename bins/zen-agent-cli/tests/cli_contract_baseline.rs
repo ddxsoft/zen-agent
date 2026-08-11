@@ -159,7 +159,7 @@ fn cli_root_help_is_byte_stable() {
 fn cli_status_help_is_byte_stable() {
     let case = CliContractCase {
         name: "status_help",
-        args: &["status", "--help"],
+        args: &["ops", "status", "--help"],
         stdin: "",
         expected_exit_code: 0,
         expected_stdout: include_str!("fixtures/cli_contract/status_help.stdout"),
@@ -186,7 +186,7 @@ fn cli_chat_help_is_byte_stable() {
 #[test]
 fn cli_unreachable_endpoint_exit_and_stderr_stable() {
     let captured = run_zen(
-        &["--endpoint", "http://127.0.0.1:1", "status"],
+        &["--endpoint", "http://127.0.0.1:1", "ops", "status"],
         "",
     );
     assert_ne!(captured.exit_code, 0, "unreachable status must fail");
@@ -301,7 +301,13 @@ fn cli_chat_malformed_args_exit_stdout_stderr_exact() {
 #[test]
 fn cli_status_json_unreachable_error_exit_stdout_stderr_exact() {
     let captured = run_zen(
-        &["--endpoint", "http://127.0.0.1:1", "status", "--json"],
+        &[
+            "--endpoint",
+            "http://127.0.0.1:1",
+            "ops",
+            "status",
+            "--json",
+        ],
         "",
     );
     assert_ne!(captured.exit_code, 0);
@@ -335,6 +341,7 @@ async fn cli_status_human_success_exit_stdout_stderr_exact() {
     let args = vec![
         "--endpoint".to_owned(),
         endpoint.clone(),
+        "ops".to_owned(),
         "status".to_owned(),
     ];
     let captured = tokio::task::spawn_blocking(move || run_zen_with_args(&args, ""))
@@ -356,6 +363,7 @@ async fn cli_status_json_success_exit_stdout_stderr_exact() {
     let args = vec![
         "--endpoint".to_owned(),
         endpoint.clone(),
+        "ops".to_owned(),
         "status".to_owned(),
         "--json".to_owned(),
     ];
@@ -418,7 +426,10 @@ fn capture_cli_contract_fixtures() {
         &zen_agent_cli::format_readiness(&zen_agent_client::ReadinessSnapshot::for_test_blocked()),
     );
 
-    let unreachable = run_zen(&["--endpoint", "http://127.0.0.1:1", "status"], "");
+    let unreachable = run_zen(
+        &["--endpoint", "http://127.0.0.1:1", "ops", "status"],
+        "",
+    );
     write(
         "unreachable_status.stdout",
         &normalize(&unreachable.stdout, NormalizeRule::ReplaceEndpointPort),
@@ -430,7 +441,13 @@ fn capture_cli_contract_fixtures() {
     write("unreachable_status.exit", &format!("{}\n", unreachable.exit_code));
 
     let unreachable_json = run_zen(
-        &["--endpoint", "http://127.0.0.1:1", "status", "--json"],
+        &[
+            "--endpoint",
+            "http://127.0.0.1:1",
+            "ops",
+            "status",
+            "--json",
+        ],
         "",
     );
     write(
@@ -460,6 +477,7 @@ async fn capture_cli_status_success_fixtures() {
     let human_args = vec![
         "--endpoint".to_owned(),
         endpoint.clone(),
+        "ops".to_owned(),
         "status".to_owned(),
     ];
     let human = tokio::task::spawn_blocking(move || run_zen_with_args(&human_args, ""))
@@ -468,6 +486,7 @@ async fn capture_cli_status_success_fixtures() {
     let json_args = vec![
         "--endpoint".to_owned(),
         endpoint.clone(),
+        "ops".to_owned(),
         "status".to_owned(),
         "--json".to_owned(),
     ];

@@ -1,0 +1,15 @@
+Usage: zen.exe skill [OPTIONS] <COMMAND>
+
+Commands:
+  catalog           
+  packages          
+  candidates        
+  learning-intents  
+  lifecycle         
+  extensions        
+  help              Print this message or the help of the given subcommand(s)
+
+Options:
+      --output <OUTPUT>  [possible values: human, plain, json, jsonl, quiet]
+      --color <COLOR>    [default: auto] [possible values: auto, always, never]
+  -h, --help             Print help

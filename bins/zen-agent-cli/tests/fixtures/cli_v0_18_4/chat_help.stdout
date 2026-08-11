@@ -1,0 +1,15 @@
+Usage: zen.exe chat [OPTIONS] [MESSAGE]
+
+Arguments:
+  [MESSAGE]  
+
+Options:
+      --session-id <SESSION_ID>  
+      --skill <SKILL_NAMES>      
+      --event-mode <EVENT_MODE>  [default: stream] [possible values: stream, poll]
+      --output <OUTPUT>          [possible values: human, plain, json, jsonl, quiet]
+      --color <COLOR>            [default: auto] [possible values: auto, always, never]
+  -m, --message <MESSAGE>        
+      --plain                    
+      --ui <UI>                  [possible values: legacy]
+  -h, --help                     Print help

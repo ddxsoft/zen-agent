@@ -1,0 +1,43 @@
+ask
+call
+channel approve
+channel gateway-send
+channel transport-poll
+config dependency inspect
+config external-source-trust list
+config model switch
+config profile list
+config provider check
+config provider switch-profile
+config runtime list
+knowledge search
+mcp authorize
+mcp executable-source rollback-evidence
+mcp registry approve-review
+ops approval approve
+ops diagnostics aggregate
+ops doctor
+ops memory quality
+ops memory-evidence
+ops readiness
+ops status
+scheduler retry
+session create
+session events
+session inspect
+session interrupt
+session resume
+session skills status
+session transcript
+skill candidates list
+skill catalog recommend
+skill extensions
+skill learning-intents approve
+skill lifecycle export-package
+skill packages disable
+task cancel
+task get
+task graph inspect
+task inspect
+task list
+task watch
