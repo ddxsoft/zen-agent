@@ -47,10 +47,10 @@ $probe = $tuiBins | Where-Object name -eq 'zen-agent-tui-terminal-restore-probe'
 if ($null -eq $probe) {
     Stop-Contract 'terminal restore probe target missing'
 }
-if (@($probe.required_features) -notcontains 'test-helpers') {
+if (@($probe.'required-features') -notcontains 'test-helpers') {
     Stop-Contract 'terminal restore probe is not gated by test-helpers'
 }
-$tuiReleaseBins = @($tuiBins | Where-Object { @($_.required_features) -notcontains 'test-helpers' })
+$tuiReleaseBins = @($tuiBins | Where-Object { @($_.'required-features') -notcontains 'test-helpers' })
 if ($tuiReleaseBins.Count -ne 0) {
     Stop-Contract "TUI release binary target remains: $(@($tuiReleaseBins.name) -join ',')"
 }

@@ -82,6 +82,9 @@ fn v0_18_1_external_and_milestone_gates_are_anchored() {
 fn v0_18_1_preview_and_diagnostics_boundaries_remain_explicit() {
     let launch = read("bins/zen-agent-tui/src/launch.rs");
     assert!(launch.contains("zen_agent_tui_app::run_preview"));
+    assert!(!workspace_root()
+        .join("bins/zen-agent-tui/src/main.rs")
+        .exists());
     let app_manifest = read("crates/zen-agent-tui-app/Cargo.toml");
     let production_dependencies = app_manifest
         .split("[dev-dependencies]")

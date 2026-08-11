@@ -12,10 +12,12 @@ if ($LASTEXITCODE -ne 0) {
 }
 $cli = $metadata.packages | Where-Object name -eq 'zen-agent-cli'
 $tui = $metadata.packages | Where-Object name -eq 'zen-agent-tui'
-$legacyTui = $tui.targets | Where-Object name -eq 'zen-agent-tui'
-if ($null -eq $legacyTui) {
-    throw 'negative fixture source target missing'
+$probe = $tui.targets | Where-Object name -eq 'zen-agent-tui-terminal-restore-probe'
+if ($null -eq $probe) {
+    throw 'negative fixture probe source target missing'
 }
+$legacyTui = $probe | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+$legacyTui.name = 'zen-agent-tui'
 $cli.targets = @($cli.targets | Where-Object {
     (@($_.kind) -notcontains 'bin') -or $_.name -eq 'zen'
 })

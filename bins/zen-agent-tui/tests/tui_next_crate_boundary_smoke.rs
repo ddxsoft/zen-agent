@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
 fn workspace_root() -> PathBuf {
@@ -9,7 +8,7 @@ fn workspace_root() -> PathBuf {
 }
 
 fn read(path: impl AsRef<Path>) -> String {
-    fs::read_to_string(path.as_ref())
+    std::fs::read_to_string(path.as_ref())
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.as_ref().display()))
 }
 
@@ -29,7 +28,7 @@ fn workspace_contains_one_way_tui_app_crate_dependency() {
     let app_manifest = read(crate_dir.join("Cargo.toml"));
     let (normal_manifest, dev_dependencies) = app_manifest
         .split_once("[dev-dependencies]")
-        .expect("new TUI app manifest must separate dev-only dependencies");
+        .expect("TUI app manifest must separate dev-only dependencies");
     for forbidden in [
         "zen-agent-proto",
         "zen-agent-service",
@@ -42,7 +41,7 @@ fn workspace_contains_one_way_tui_app_crate_dependency() {
     ] {
         assert!(
             !normal_manifest.contains(forbidden),
-            "new TUI app normal manifest must not contain forbidden dependency {forbidden}"
+            "TUI app normal manifest contains forbidden dependency {forbidden}"
         );
     }
     assert!(dev_dependencies.contains("zen-agent-proto"));
@@ -50,25 +49,24 @@ fn workspace_contains_one_way_tui_app_crate_dependency() {
 }
 
 #[test]
-fn binary_dispatches_next_preview_without_embedding_app_internals() {
+fn library_launch_delegates_once_without_embedding_terminal_or_subprocess_internals() {
     let root = workspace_root();
-    let main = read(root.join("bins/zen-agent-tui/src/main.rs"));
     let launch = read(root.join("bins/zen-agent-tui/src/launch.rs"));
-    assert!(main.contains("UiModeArg::Next"));
-    assert!(main.contains("zen_agent_tui::launch(cli.into_launch_request()).await"));
-    assert!(launch.contains("zen_agent_tui_app::run_preview"));
+    assert_eq!(launch.matches("zen_agent_tui_app::run_preview(").count(), 1);
     assert!(launch.contains("zen_agent_tui_app::PreviewConfig"));
-    assert!(launch.contains("resolve_launch_mode"));
 
     for forbidden in [
         "TerminalGuard",
         "enable_raw_mode",
         "EnterAlternateScreen",
         "Terminal::new",
+        "std::process::Command",
+        "tokio::process::Command",
+        "resolve_launch_mode",
     ] {
         assert!(
-            !main.contains(forbidden),
-            "binary main must not embed preview terminal internals: {forbidden}"
+            !launch.contains(forbidden),
+            "library launch embeds forbidden internals: {forbidden}"
         );
     }
 }
