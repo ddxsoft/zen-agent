@@ -2,10 +2,13 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use zen_agent_presentation::ChatEventInput;
+use zen_agent_presentation::ChatEventPayload;
 use zen_agent_presentation::{
     bound_tool_result_text, BlockId, BlockMeta, CollapsePosture, MessageBlock, Sensitivity,
     ToolResultBlock,
 };
+use zen_agent_tui_app::app::ConversationBlock;
 use zen_agent_tui_app::app::{
     reduce, Action, AppState, DirtyRegions, SessionAction, TerminalAction, WatchMode,
 };
@@ -21,9 +24,6 @@ use zen_agent_tui_app::runtime::{
 };
 use zen_agent_tui_app::scrollback::{ScrollbackState, MAX_SEGMENT_BYTES};
 use zen_agent_tui_app::theme::{ColorDepth, Theme};
-use zen_agent_tui_app::app::ConversationBlock;
-use zen_agent_presentation::ChatEventInput;
-use zen_agent_presentation::ChatEventPayload;
 
 const ONE_MIB: usize = 1024 * 1024;
 const P95_INTERACTION_US: u128 = 16_000;
@@ -238,9 +238,7 @@ fn one_mib_markdown_and_one_thousand_deltas_reuse_frozen_prefix() {
         max_parsed = max_parsed.max(update.stats.parsed_bytes);
         frozen_segments_reused = frozen_segments_reused.max(update.stats.reused_frozen_segments);
     }
-    let heap_growth = state
-        .estimated_heap_bytes()
-        .saturating_sub(memory_before);
+    let heap_growth = state.estimated_heap_bytes().saturating_sub(memory_before);
     assert_eq!(state.frozen_prefix_end(), frozen);
     assert!(
         max_parsed <= MAX_SEGMENT_BYTES + 4,

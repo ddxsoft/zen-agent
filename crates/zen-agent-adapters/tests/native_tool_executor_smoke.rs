@@ -595,7 +595,8 @@ async fn native_shell_run_on_windows_uses_powershell_7_and_supports_and_operator
 
     let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
     assert_eq!(
-        output["exit_code"], 0,
+        output["exit_code"],
+        0,
         "stderr={}",
         output["stderr"].as_str().unwrap_or("")
     );

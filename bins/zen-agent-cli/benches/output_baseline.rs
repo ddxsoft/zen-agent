@@ -59,17 +59,20 @@ fn bench_formatters(c: &mut Criterion) {
     let (endpoint, shutdown_tx, server_task) = runtime
         .block_on(support::spawn_test_server())
         .expect("local deterministic service");
-    c.bench_function("cli_status_human_captured_command_output_local_fixture", |b| {
-        b.to_async(&runtime).iter(|| {
-            let endpoint = endpoint.clone();
-            async move {
-                let rendered = run_status_command(endpoint)
-                    .await
-                    .expect("captured status output");
-                black_box(rendered)
-            }
-        })
-    });
+    c.bench_function(
+        "cli_status_human_captured_command_output_local_fixture",
+        |b| {
+            b.to_async(&runtime).iter(|| {
+                let endpoint = endpoint.clone();
+                async move {
+                    let rendered = run_status_command(endpoint)
+                        .await
+                        .expect("captured status output");
+                    black_box(rendered)
+                }
+            })
+        },
+    );
     runtime
         .block_on(support::shutdown_test_server(shutdown_tx, server_task))
         .expect("shutdown local deterministic service");

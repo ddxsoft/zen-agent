@@ -46,9 +46,8 @@ fn service_and_client_provider_error_mapping_locations_are_audited() {
     let client = include_str!("../../../crates/zen-agent-client/src/session.rs");
     assert!(service.contains("latest_provider_error_message: snapshot"));
     assert!(service.contains(".latest_provider_error_message"));
-    assert!(client.contains(
-        "latest_provider_error_message: non_empty(reply.latest_provider_error_message)"
-    ));
+    assert!(client
+        .contains("latest_provider_error_message: non_empty(reply.latest_provider_error_message)"));
     // This source evidence proves the current transport mapping has no explicit
     // normalizer. If either location changes, stop and replace this audit with a
     // transport-level fixture before assigning SAFE_NORMALIZED.

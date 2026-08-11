@@ -794,11 +794,10 @@ read_only = true
 "#,
     )?;
     let bad = load_mcp_server_configs_from_dir(&mcp_dir)?;
-    assert!(
-        bad.errors
-            .iter()
-            .any(|error| error.message.contains("between 1 and 120"))
-    );
+    assert!(bad
+        .errors
+        .iter()
+        .any(|error| error.message.contains("between 1 and 120")));
     Ok(())
 }
 
@@ -855,10 +854,9 @@ value_format = "bearer"
 "#,
     )?;
     let bad = load_mcp_server_configs_from_dir(&mcp_dir)?;
-    assert!(
-        bad.errors
-            .iter()
-            .any(|error| error.message.contains("between 1 and 120"))
-    );
+    assert!(bad
+        .errors
+        .iter()
+        .any(|error| error.message.contains("between 1 and 120")));
     Ok(())
 }

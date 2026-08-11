@@ -17,7 +17,8 @@ fn v0_15_2_m1_contracts_remain_additive_and_acp_handlers_absent() {
     assert!(!connection.contains("request_permission("));
     assert!(!connection.contains("zen_client.cancel_turn("));
     assert!(
-        root.join("bins/zen-agent-acp/tests/v0_15_2_m4_boundary_smoke.rs").is_file(),
+        root.join("bins/zen-agent-acp/tests/v0_15_2_m4_boundary_smoke.rs")
+            .is_file(),
         "M4 boundary smoke must document CancellingUnsupported retirement"
     );
 

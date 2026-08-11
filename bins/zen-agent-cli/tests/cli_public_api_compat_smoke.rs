@@ -19,9 +19,8 @@ fn critical_v0_17_1_public_signatures_compile_from_external_crate() {
     let _: Option<zen_agent_cli::chat_repl::ChatCommandArgs> = None;
     let _: Option<SkillFeedbackEvidenceView<'static>> = None;
     let _: Option<SkillEffectivenessFeedbackView<'static>> = None;
-    let _: fn(
-        &zen_agent_cli::client::SkillEffectivenessFeedbackSnapshot,
-    ) -> String = format_skill_effectiveness_feedback;
+    let _: fn(&zen_agent_cli::client::SkillEffectivenessFeedbackSnapshot) -> String =
+        format_skill_effectiveness_feedback;
     let _: fn(
         String,
         Option<String>,

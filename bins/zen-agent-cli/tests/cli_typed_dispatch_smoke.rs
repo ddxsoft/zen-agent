@@ -9,11 +9,8 @@ use zen_agent_cli::dispatch::{dispatch_typed, ColorMode, CommandContext, OutputM
 #[tokio::test]
 async fn conversation_session_task_return_typed_outcomes() -> anyhow::Result<()> {
     let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
-    let context = CommandContext::from_endpoint_with_modes(
-        endpoint,
-        OutputMode::Json,
-        ColorMode::Never,
-    )?;
+    let context =
+        CommandContext::from_endpoint_with_modes(endpoint, OutputMode::Json, ColorMode::Never)?;
 
     let created = dispatch_typed(&context, CanonicalCommand::Session(SessionCommand::Create))
         .await
@@ -63,11 +60,8 @@ async fn conversation_session_task_return_typed_outcomes() -> anyhow::Result<()>
 #[tokio::test]
 async fn resource_domains_return_typed_outcomes() -> anyhow::Result<()> {
     let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
-    let context = CommandContext::from_endpoint_with_modes(
-        endpoint,
-        OutputMode::Json,
-        ColorMode::Never,
-    )?;
+    let context =
+        CommandContext::from_endpoint_with_modes(endpoint, OutputMode::Json, ColorMode::Never)?;
     let structured_commands = vec![
         CanonicalCommand::Skill(SkillCommand::Catalog {
             command: SkillsCommand::List {

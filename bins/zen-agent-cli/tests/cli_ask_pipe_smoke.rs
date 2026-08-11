@@ -88,8 +88,7 @@ async fn whitespace_only_ask_fails_before_endpoint_connection() {
             Some(" \n\t\n"),
         ),
     ] {
-        let error = command_result(run(&argv, piped).await)
-            .expect_err("blank ask input must fail");
+        let error = command_result(run(&argv, piped).await).expect_err("blank ask input must fail");
         assert_eq!(error.code, "INPUT_REQUIRED");
         assert_eq!(error.exit_code(), 2);
     }

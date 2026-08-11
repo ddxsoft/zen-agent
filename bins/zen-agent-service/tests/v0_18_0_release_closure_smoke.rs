@@ -62,9 +62,7 @@ fn v0_18_0_release_bundle_is_complete_and_conditional() {
 
 #[test]
 fn v0_18_0_closure_preserves_m4_blockers() {
-    let m4 = read(
-        "docs/plans/v0.18.0/2026-08-08-zen-agent-v0.18.0-m4-implementation-evidence.md",
-    );
+    let m4 = read("docs/plans/v0.18.0/2026-08-08-zen-agent-v0.18.0-m4-implementation-evidence.md");
     assert!(m4.contains("Overall status: **Blocked**"));
     assert!(m4.contains("Chat production cutover is intentionally not performed"));
     assert!(m4.contains("RawForwarded"));
@@ -80,7 +78,10 @@ fn v0_18_0_closure_preserves_m4_blockers() {
 fn v0_18_0_source_boundaries_remain_explicit() {
     let presentation = read("crates/zen-agent-presentation/Cargo.toml");
     for forbidden in ["ratatui", "crossterm", "tokio", "tonic", "zen-agent-proto"] {
-        assert!(!presentation.contains(forbidden), "forbidden dependency: {forbidden}");
+        assert!(
+            !presentation.contains(forbidden),
+            "forbidden dependency: {forbidden}"
+        );
     }
 
     let cli_json = read("bins/zen-agent-cli/src/output/json.rs");

@@ -1,7 +1,5 @@
 use serde_json::json;
-use zen_agent_cli::dispatch::{
-    CommandOutcome, CommandPayload, CompletionKind, ErrorCategory,
-};
+use zen_agent_cli::dispatch::{CommandOutcome, CommandPayload, CompletionKind, ErrorCategory};
 use zen_agent_cli::output::CliError;
 use zen_agent_client::ClientError;
 
@@ -120,7 +118,10 @@ fn mapped_messages_are_redacted() {
         message: "authorization: Bearer secret-token\u{1b}[31m".to_owned(),
     };
     let mapped = CliError::from_client(&error);
-    assert!(!mapped.message.contains("secret-token"), "{}", mapped.message);
+    assert!(
+        !mapped.message.contains("secret-token"),
+        "{}",
+        mapped.message
+    );
     assert!(!mapped.message.contains('\u{1b}'), "{}", mapped.message);
 }
-

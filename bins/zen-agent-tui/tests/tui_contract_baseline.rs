@@ -14,7 +14,8 @@ const RAW_PAYLOAD_SENTINEL: &str = "ZEN_RAW_PAYLOAD_SENTINEL_v0_18_0";
 
 fn assert_frame(name: &str, actual: &str, expected: &str) {
     assert_eq!(
-        actual, expected,
+        actual,
+        expected,
         "frame mismatch: {name} (len actual={} expected={})",
         actual.len(),
         expected.len()
@@ -56,11 +57,7 @@ fn runtime_event(event_type: &str, payload_json: &str) -> RuntimeEventSnapshot {
 
 #[test]
 fn dashboard_default_status_120x32_is_byte_stable() {
-    let state = DashboardState::new(
-        "http://127.0.0.1:9".to_owned(),
-        DashboardTab::Status,
-        None,
-    );
+    let state = DashboardState::new("http://127.0.0.1:9".to_owned(), DashboardTab::Status, None);
     let actual = render_dashboard_to_string(&state, 120, 32);
     assert_frame(
         "dashboard_status_120x32",
@@ -71,11 +68,7 @@ fn dashboard_default_status_120x32_is_byte_stable() {
 
 #[test]
 fn dashboard_default_status_80x24_is_byte_stable() {
-    let state = DashboardState::new(
-        "http://127.0.0.1:9".to_owned(),
-        DashboardTab::Status,
-        None,
-    );
+    let state = DashboardState::new("http://127.0.0.1:9".to_owned(), DashboardTab::Status, None);
     let actual = render_dashboard_to_string(&state, 80, 24);
     assert_frame(
         "dashboard_status_80x24",
@@ -86,11 +79,7 @@ fn dashboard_default_status_80x24_is_byte_stable() {
 
 #[test]
 fn dashboard_default_status_60x16_is_byte_stable() {
-    let state = DashboardState::new(
-        "http://127.0.0.1:9".to_owned(),
-        DashboardTab::Status,
-        None,
-    );
+    let state = DashboardState::new("http://127.0.0.1:9".to_owned(), DashboardTab::Status, None);
     let actual = render_dashboard_to_string(&state, 60, 16);
     assert_frame(
         "dashboard_status_60x16",
@@ -254,7 +243,10 @@ mod boundary {
                 Expr::Path(path) => {
                     let first = path.path.segments.first().map(|s| s.ident.to_string());
                     let last = path.path.segments.last().map(|s| s.ident.to_string());
-                    (first.as_deref() == Some("serde_json"), last.unwrap_or_default())
+                    (
+                        first.as_deref() == Some("serde_json"),
+                        last.unwrap_or_default(),
+                    )
                 }
                 _ => (false, String::new()),
             };
@@ -275,8 +267,8 @@ mod boundary {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative_path);
         let source = std::fs::read_to_string(&path)
             .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
-        let file = syn::parse_file(&source)
-            .unwrap_or_else(|err| panic!("parse {relative_path}: {err}"));
+        let file =
+            syn::parse_file(&source).unwrap_or_else(|err| panic!("parse {relative_path}: {err}"));
         let mut visitor = PayloadParseVisitor {
             relative_path: relative_path.to_owned(),
             enclosing: String::new(),

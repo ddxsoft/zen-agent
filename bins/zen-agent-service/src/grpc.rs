@@ -7365,10 +7365,7 @@ async fn seed_default_provider_profile(
     status: &ResolvedProviderStatus,
 ) -> Result<()> {
     let default_name = ProviderProfileName::new("default")?;
-    if let Some(existing) = store
-        .get_provider_profile_by_name(&default_name)
-        .await?
-    {
+    if let Some(existing) = store.get_provider_profile_by_name(&default_name).await? {
         // Bootstrap profile stays aligned with service.json chat_model on every start so
         // operator surfaces (GetProviderStatus/ListModels) cannot drift from the
         // configuration used to construct the in-memory chat model.

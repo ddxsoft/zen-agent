@@ -162,7 +162,10 @@ mod tests {
         }
     }
 
-    fn sanitized_tool(name: &str, read_only: bool) -> zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+    fn sanitized_tool(
+        name: &str,
+        read_only: bool,
+    ) -> zen_agent_domain::McpCatalogSanitizedToolDescriptor {
         zen_agent_domain::McpCatalogSanitizedToolDescriptor {
             name: name.to_owned(),
             description: "tool".to_owned(),

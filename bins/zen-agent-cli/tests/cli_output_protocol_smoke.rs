@@ -22,12 +22,18 @@ fn capture(result: &CommandResult, mode: OutputMode, color: ColorMode) -> (u8, V
 fn human_and_plain_match_frozen_fixtures() {
     let (exit, stdout, stderr) = capture(&success(), OutputMode::Human, ColorMode::Auto);
     assert_eq!(exit, 0);
-    assert_eq!(stdout, include_bytes!("fixtures/cli_v0_18_3/output/human_success.stdout"));
+    assert_eq!(
+        stdout,
+        include_bytes!("fixtures/cli_v0_18_3/output/human_success.stdout")
+    );
     assert!(stderr.is_empty());
 
     let (exit, stdout, stderr) = capture(&success(), OutputMode::Plain, ColorMode::Always);
     assert_eq!(exit, 0);
-    assert_eq!(stdout, include_bytes!("fixtures/cli_v0_18_3/output/plain_success.stdout"));
+    assert_eq!(
+        stdout,
+        include_bytes!("fixtures/cli_v0_18_3/output/plain_success.stdout")
+    );
     assert!(!stdout.contains(&0x1b));
     assert!(stderr.is_empty());
 }
@@ -36,7 +42,10 @@ fn human_and_plain_match_frozen_fixtures() {
 fn json_success_and_failure_are_single_versioned_documents() {
     let (exit, stdout, stderr) = capture(&success(), OutputMode::Json, ColorMode::Always);
     assert_eq!(exit, 0);
-    assert_eq!(stdout, include_bytes!("fixtures/cli_v0_18_3/output/json_success.stdout"));
+    assert_eq!(
+        stdout,
+        include_bytes!("fixtures/cli_v0_18_3/output/json_success.stdout")
+    );
     assert!(!stdout.contains(&0x1b));
     assert!(stderr.is_empty());
     let value: Value = serde_json::from_slice(&stdout).expect("success json");
@@ -48,7 +57,10 @@ fn json_success_and_failure_are_single_versioned_documents() {
     let failure = Err(CliError::usage("BAD_INPUT", "bad input"));
     let (exit, stdout, stderr) = capture(&failure, OutputMode::Json, ColorMode::Always);
     assert_eq!(exit, 2);
-    assert_eq!(stdout, include_bytes!("fixtures/cli_v0_18_3/output/json_failure.stdout"));
+    assert_eq!(
+        stdout,
+        include_bytes!("fixtures/cli_v0_18_3/output/json_failure.stdout")
+    );
     assert!(stderr.is_empty());
     let value: Value = serde_json::from_slice(&stdout).expect("failure json");
     assert_eq!(value["ok"], false);
@@ -67,7 +79,10 @@ fn quiet_success_is_empty_and_quiet_error_uses_stderr() {
     let (exit, stdout, stderr) = capture(&failure, OutputMode::Quiet, ColorMode::Always);
     assert_eq!(exit, 2);
     assert!(stdout.is_empty());
-    assert_eq!(String::from_utf8(stderr).unwrap(), "usage[BAD_INPUT]: bad input\n");
+    assert_eq!(
+        String::from_utf8(stderr).unwrap(),
+        "usage[BAD_INPUT]: bad input\n"
+    );
 }
 
 #[test]
@@ -77,7 +92,9 @@ fn human_and_plain_errors_never_pollute_stdout() {
         let (exit, stdout, stderr) = capture(&failure, mode, ColorMode::Always);
         assert_eq!(exit, 2);
         assert!(stdout.is_empty());
-        assert_eq!(String::from_utf8(stderr).unwrap(), "usage[BAD_INPUT]: bad input\n");
+        assert_eq!(
+            String::from_utf8(stderr).unwrap(),
+            "usage[BAD_INPUT]: bad input\n"
+        );
     }
 }
-

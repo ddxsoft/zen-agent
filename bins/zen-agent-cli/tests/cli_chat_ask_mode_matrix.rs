@@ -7,9 +7,8 @@ use zen_agent_cli::{
 };
 
 fn parsed_debug(argv: &[&str]) -> String {
-    let cli = Cli::try_parse_from(argv).unwrap_or_else(|error| {
-        panic!("expected {argv:?} to parse, got: {error}")
-    });
+    let cli = Cli::try_parse_from(argv)
+        .unwrap_or_else(|error| panic!("expected {argv:?} to parse, got: {error}"));
     format!("{:?}", cli.command)
 }
 
@@ -31,13 +30,7 @@ fn canonical_ask_accepts_explicit_positional_and_pipe_modes() {
     assert!(batch.contains("session_id: None"));
     assert!(batch.contains("each_line: true"));
 
-    let session_batch = parsed_debug(&[
-        "zen",
-        "ask",
-        "--session-id",
-        "session-1",
-        "--each-line",
-    ]);
+    let session_batch = parsed_debug(&["zen", "ask", "--session-id", "session-1", "--each-line"]);
     assert!(session_batch.contains("session_id: Some(\"session-1\")"));
     assert!(session_batch.contains("each_line: true"));
 }
@@ -48,13 +41,7 @@ fn canonical_chat_accepts_explicit_plain_mode() {
     assert!(plain.contains("session_id: None"));
     assert!(plain.contains("plain: true"));
 
-    let session_plain = parsed_debug(&[
-        "zen",
-        "chat",
-        "--session-id",
-        "session-1",
-        "--plain",
-    ]);
+    let session_plain = parsed_debug(&["zen", "chat", "--session-id", "session-1", "--plain"]);
     assert!(session_plain.contains("session_id: Some(\"session-1\")"));
     assert!(session_plain.contains("plain: true"));
 }

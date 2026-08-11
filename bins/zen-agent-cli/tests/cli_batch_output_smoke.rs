@@ -3,8 +3,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 use zen_agent_cli::dispatch::{
-    run_ordered_batch, CommandOutcome, CommandPayload, CommandResult, CompletionKind,
-    ErrorCategory,
+    run_ordered_batch, CommandOutcome, CommandPayload, CommandResult, CompletionKind, ErrorCategory,
 };
 use zen_agent_cli::output::{CliError, ColorMode, OutputMode, OutputSink};
 
@@ -107,11 +106,17 @@ async fn cancellation_overrides_prior_failure_and_stops_remaining_inputs() {
     assert_eq!(outcome.items.len(), 1);
     assert!(outcome.summary.aborted);
     assert_eq!(outcome.summary.remaining, 2);
-    assert_eq!(outcome.final_error.as_ref().unwrap().code, "CLIENT_CANCELLED");
+    assert_eq!(
+        outcome.final_error.as_ref().unwrap().code,
+        "CLIENT_CANCELLED"
+    );
     assert_eq!(outcome.final_error.as_ref().unwrap().exit_code(), 6);
 }
 
-fn capture_batch(outcome: &zen_agent_cli::dispatch::BatchOutcome, mode: OutputMode) -> (u8, Vec<Value>) {
+fn capture_batch(
+    outcome: &zen_agent_cli::dispatch::BatchOutcome,
+    mode: OutputMode,
+) -> (u8, Vec<Value>) {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut sink = OutputSink::new(&mut stdout, &mut stderr, mode, ColorMode::Never, false);
@@ -155,7 +160,10 @@ async fn mixed_batch_json_and_jsonl_preserve_items_and_summary() {
     let (jsonl_exit, lines) = capture_batch(&outcome, OutputMode::Jsonl);
     assert_eq!(jsonl_exit, 6);
     assert_eq!(
-        lines.iter().map(|line| line["type"].as_str().unwrap()).collect::<Vec<_>>(),
+        lines
+            .iter()
+            .map(|line| line["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
         vec![
             "batch.item.completed",
             "batch.item.failed",
@@ -165,4 +173,3 @@ async fn mixed_batch_json_and_jsonl_preserve_items_and_summary() {
     );
     assert_eq!(lines.last().unwrap()["data"]["failed"], 1);
 }
-

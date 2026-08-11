@@ -32,7 +32,10 @@ fn validator_preserves_the_required_serial_gate_contract() {
         let position = source
             .find(command)
             .unwrap_or_else(|| panic!("missing required gate command: {command}"));
-        assert!(position >= previous, "gate commands must remain in serial order");
+        assert!(
+            position >= previous,
+            "gate commands must remain in serial order"
+        );
         previous = position;
     }
 
@@ -43,11 +46,16 @@ fn validator_preserves_the_required_serial_gate_contract() {
         "restore_failure",
         "checks.Count -ne 7",
     ] {
-        assert!(source.contains(required), "missing validator contract: {required}");
+        assert!(
+            source.contains(required),
+            "missing validator contract: {required}"
+        );
     }
     for forbidden in ["Start-Job", "ForEach-Object -Parallel", "v0.18.4", "linux"] {
         assert!(
-            !source.to_ascii_lowercase().contains(&forbidden.to_ascii_lowercase()),
+            !source
+                .to_ascii_lowercase()
+                .contains(&forbidden.to_ascii_lowercase()),
             "out-of-scope or parallel command found: {forbidden}"
         );
     }

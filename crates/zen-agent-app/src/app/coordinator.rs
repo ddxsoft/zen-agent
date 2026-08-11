@@ -108,10 +108,7 @@ impl RuntimeCoordinator {
         Ok(AdmitSubmitPromptProbe {
             mode: admitted.mode,
             ack: admitted.ack,
-            continuation_pending: matches!(
-                admitted.mode,
-                SubmitPromptDispatchMode::AckOnAccept
-            ),
+            continuation_pending: matches!(admitted.mode, SubmitPromptDispatchMode::AckOnAccept),
         })
     }
 

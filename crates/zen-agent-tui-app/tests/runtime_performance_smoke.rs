@@ -190,10 +190,7 @@ async fn input_under_flood_is_serviced_in_first_cycle() {
             ("elapsed_us", elapsed.to_string()),
             ("first_cycle_exit", "true".to_owned()),
             ("service_events", report.service_events.to_string()),
-            (
-                "service_budget",
-                SERVICE_EVENTS_PER_CYCLE.to_string(),
-            ),
+            ("service_budget", SERVICE_EVENTS_PER_CYCLE.to_string()),
         ],
     );
 }
@@ -245,12 +242,11 @@ async fn resize_latency_preserves_valid_geometry() {
     let started = Instant::now();
 
     for index in 0..1000_u16 {
-        assert!(started.elapsed() <= DEADLINE, "resize workload exceeded deadline");
-        let (width, height) = if index % 2 == 0 {
-            (120, 30)
-        } else {
-            (72, 20)
-        };
+        assert!(
+            started.elapsed() <= DEADLINE,
+            "resize workload exceeded deadline"
+        );
+        let (width, height) = if index % 2 == 0 { (120, 30) } else { (72, 20) };
         harness
             .ingress
             .send_terminal(TerminalAction::Resized { width, height })
@@ -343,7 +339,11 @@ async fn session_switch_latency_rejects_retired_scope() {
         retired.effect_id = retired_watch;
         retired.scope = retired_scope.clone();
         retired.session_id = "session-1".to_owned();
-        harness.ingress.send_service(retired).await.expect("retired batch");
+        harness
+            .ingress
+            .send_service(retired)
+            .await
+            .expect("retired batch");
         let stale = harness.driver.run_cycle().await.expect("stale cycle");
         stale_batches = stale_batches.saturating_add(stale.stale_service_batches);
 
@@ -357,8 +357,7 @@ async fn session_switch_latency_rejects_retired_scope() {
             .await
             .expect("retired completion");
         let stale_completion = harness.driver.run_cycle().await.expect("stale completion");
-        stale_completions =
-            stale_completions.saturating_add(stale_completion.stale_completions);
+        stale_completions = stale_completions.saturating_add(stale_completion.stale_completions);
     }
 
     assert!(stale_batches > 0);
@@ -477,7 +476,10 @@ async fn delta_batches_coalesce_without_input_starvation() {
 
     let mut sequence = 1_u64;
     while sequence <= 4096 {
-        assert!(started.elapsed() <= DEADLINE, "delta coalesce exceeded deadline");
+        assert!(
+            started.elapsed() <= DEADLINE,
+            "delta coalesce exceeded deadline"
+        );
         let end = (sequence + 63).min(4096);
         let events: Vec<_> = (sequence..=end)
             .map(|value| delta("session-1", value))
@@ -503,7 +505,10 @@ async fn delta_batches_coalesce_without_input_starvation() {
 
     let mut service_seen = 0_usize;
     while harness.driver.state().conversation.applied_sequence < 4096 {
-        assert!(started.elapsed() <= DEADLINE, "delta drain exceeded deadline");
+        assert!(
+            started.elapsed() <= DEADLINE,
+            "delta drain exceeded deadline"
+        );
         let report = harness.driver.run_cycle().await.expect("coalesce cycle");
         service_seen = service_seen.saturating_add(report.service_events);
         if report.control == CycleControl::Exit {
@@ -572,7 +577,11 @@ async fn stale_results_are_counted_without_draw() {
             })
             .await
             .expect("stale completion");
-        let completion = harness.driver.run_cycle().await.expect("stale completion cycle");
+        let completion = harness
+            .driver
+            .run_cycle()
+            .await
+            .expect("stale completion cycle");
         stale_completions = stale_completions.saturating_add(completion.stale_completions);
         assert_eq!(completion.draws, 0);
     }
@@ -633,7 +642,13 @@ async fn gap_resync_restores_exact_cursor() {
     assert_eq!(harness.driver.state().conversation.applied_sequence, 10);
     assert!(started.elapsed() <= DEADLINE);
 
-    let replacement_watch_id = harness.effects.lock().expect("effects lock").last().unwrap().id;
+    let replacement_watch_id = harness
+        .effects
+        .lock()
+        .expect("effects lock")
+        .last()
+        .unwrap()
+        .id;
     let mut resumed = harness.batch(vec![delta("session-1", 11)]);
     resumed.effect_id = replacement_watch_id;
     harness.ingress.send_service(resumed).await.expect("resume");

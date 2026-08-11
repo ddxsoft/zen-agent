@@ -118,7 +118,11 @@ impl RuntimeEventStorePort for NoopStore {
             .list_session_events(session_id)
             .await?
             .into_iter()
-            .filter(|event| event_kinds.iter().any(|kind| *kind == event.event_kind.as_str()))
+            .filter(|event| {
+                event_kinds
+                    .iter()
+                    .any(|kind| *kind == event.event_kind.as_str())
+            })
             .collect())
     }
 }

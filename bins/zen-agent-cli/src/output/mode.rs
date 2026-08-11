@@ -39,11 +39,7 @@ pub fn resolve_output_mode(
     }
 }
 
-pub const fn color_enabled(
-    output: OutputMode,
-    color: ColorMode,
-    stdout_is_terminal: bool,
-) -> bool {
+pub const fn color_enabled(output: OutputMode, color: ColorMode, stdout_is_terminal: bool) -> bool {
     if !matches!(output, OutputMode::Human) {
         return false;
     }
@@ -53,4 +49,3 @@ pub const fn color_enabled(
         ColorMode::Never => false,
     }
 }
-

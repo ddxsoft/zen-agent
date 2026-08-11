@@ -43,8 +43,8 @@ fn root_help_exposes_only_the_canonical_surface() {
 #[test]
 fn removed_root_paths_are_absent_from_parser_and_help() {
     for case in support::removal::cases() {
-        let error = Cli::try_parse_from(&case.removed_argv)
-            .expect_err("removed root must not parse");
+        let error =
+            Cli::try_parse_from(&case.removed_argv).expect_err("removed root must not parse");
         assert!(matches!(
             error.kind(),
             clap::error::ErrorKind::InvalidSubcommand
@@ -53,14 +53,19 @@ fn removed_root_paths_are_absent_from_parser_and_help() {
         ));
     }
     let help = run_help("");
-    let canonical = CANONICAL_ROOT.iter().copied().collect::<std::collections::BTreeSet<_>>();
+    let canonical = CANONICAL_ROOT
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
     for removed in support::removal::cases()
         .into_iter()
         .filter_map(|case| case.removed_argv.get(1).cloned())
         .filter(|name| !canonical.contains(name.as_str()))
         .collect::<std::collections::BTreeSet<_>>()
     {
-        assert!(!help.lines().any(|line| line.trim_start().starts_with(&removed)));
+        assert!(!help
+            .lines()
+            .any(|line| line.trim_start().starts_with(&removed)));
     }
 }
 
@@ -157,17 +162,24 @@ fn canonical_action_help_matrix_is_non_empty_and_usage_classified() {
 #[ignore = "set ZEN_UPDATE_FIXTURES=1 to refresh v0.18.4 help snapshots"]
 fn capture_v0_18_4_help_snapshots() {
     assert_eq!(std::env::var("ZEN_UPDATE_FIXTURES").as_deref(), Ok("1"));
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/cli_v0_18_4");
+    let root =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cli_v0_18_4");
     std::fs::create_dir_all(&root).expect("create v0.18.4 fixture directory");
     for (path, file) in [
-        ("", "root_help.stdout"), ("chat", "chat_help.stdout"),
-        ("ask", "ask_help.stdout"), ("session", "session_help.stdout"),
-        ("task", "task_help.stdout"), ("skill", "skill_help.stdout"),
-        ("mcp", "mcp_help.stdout"), ("channel", "channel_help.stdout"),
-        ("knowledge", "knowledge_help.stdout"), ("scheduler", "scheduler_help.stdout"),
-        ("ops", "ops_help.stdout"), ("config", "config_help.stdout"),
-        ("call", "call_help.stdout"), ("completions", "completions_help.stdout"),
+        ("", "root_help.stdout"),
+        ("chat", "chat_help.stdout"),
+        ("ask", "ask_help.stdout"),
+        ("session", "session_help.stdout"),
+        ("task", "task_help.stdout"),
+        ("skill", "skill_help.stdout"),
+        ("mcp", "mcp_help.stdout"),
+        ("channel", "channel_help.stdout"),
+        ("knowledge", "knowledge_help.stdout"),
+        ("scheduler", "scheduler_help.stdout"),
+        ("ops", "ops_help.stdout"),
+        ("config", "config_help.stdout"),
+        ("call", "call_help.stdout"),
+        ("completions", "completions_help.stdout"),
     ] {
         std::fs::write(root.join(file), run_help(path)).expect("write help fixture");
     }

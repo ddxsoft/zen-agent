@@ -47,13 +47,13 @@ pub use app::services::memory::{
 pub use app::test_support::{
     build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
     build_skill_package_catalog_service_for_test, build_sse_mcp_operator_service_for_test,
-    http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test, stdio_mcp_trust_policy_for_test,
+    combined_system_message_content, http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test,
+    stdio_mcp_trust_policy_for_test, submit_prompt_and_wait_for_terminal,
     AutonomyAuditWriteFailingTestAppService, FaultInjectingAutonomyStore,
     FaultInjectingMemoryStore, FaultInjectingProfileFactStore, MemoryAwareRecordingApp,
     MemoryAwareZenAgentApp, ProfileRecallFailingTestAppService, ProjectionReadSpyRuntimeEventStore,
     ProjectionReadTestAppService, RecallFailingTestAppService, RuntimeTestBuilder,
     RuntimeTestContext, SkillPackageCatalogService, WriteFailingTestAppService,
-    combined_system_message_content, submit_prompt_and_wait_for_terminal,
 };
 pub use app::wiring::{
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,

@@ -17,11 +17,7 @@ fn chat_with_rows(rows: usize) -> InteractiveChatState {
 }
 
 fn deterministic_tasks_dashboard_fixture() -> (DashboardState, DashboardPanels) {
-    let state = DashboardState::new(
-        "http://127.0.0.1:9".to_owned(),
-        DashboardTab::Tasks,
-        None,
-    );
+    let state = DashboardState::new("http://127.0.0.1:9".to_owned(), DashboardTab::Tasks, None);
     let mut panels = DashboardPanels::operator_m2();
     assert!(panels.set_tasks(vec![zen_agent_client::TaskSnapshot {
         task_id: "task-bench-1".to_owned(),
@@ -62,11 +58,8 @@ fn bench_renders(c: &mut Criterion) {
         }
     }
 
-    let dashboard = DashboardState::new(
-        "http://127.0.0.1:9".to_owned(),
-        DashboardTab::Status,
-        None,
-    );
+    let dashboard =
+        DashboardState::new("http://127.0.0.1:9".to_owned(), DashboardTab::Status, None);
     group.bench_function("dashboard_status_120x32_repeated", |b| {
         b.iter(|| render_dashboard_to_string(black_box(&dashboard), 120, 32))
     });

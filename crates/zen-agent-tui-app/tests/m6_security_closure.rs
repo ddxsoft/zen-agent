@@ -166,10 +166,8 @@ fn table_driven_sentinels_are_omitted_from_state_frame_and_copy_export() {
         })
         .expect("diagnostics block");
 
-    let endpoint_label = safe_endpoint_label(&format!(
-        "https://api.example.com/?token={}",
-        SENTINELS[5]
-    ));
+    let endpoint_label =
+        safe_endpoint_label(&format!("https://api.example.com/?token={}", SENTINELS[5]));
 
     let mut state = AppState::default();
     state.route = Route::Chat;

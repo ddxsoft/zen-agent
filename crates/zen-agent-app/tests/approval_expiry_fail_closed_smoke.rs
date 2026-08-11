@@ -21,8 +21,7 @@ async fn wait_for_approval_required(
                 .iter()
                 .find(|event| event.event_kind == "ApprovalRequired")
             {
-                return serde_json::from_str(&event.payload_json)
-                    .map_err(anyhow::Error::from);
+                return serde_json::from_str(&event.payload_json).map_err(anyhow::Error::from);
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -55,10 +54,8 @@ async fn expiry_denies_only_acp_approvals_and_is_idempotent() -> Result<()> {
         )
         .await?;
 
-    let acp_required =
-        wait_for_approval_required(&app, &acp_session.session_id).await?;
-    let legacy_required =
-        wait_for_approval_required(&app, &legacy_session.session_id).await?;
+    let acp_required = wait_for_approval_required(&app, &acp_session.session_id).await?;
+    let legacy_required = wait_for_approval_required(&app, &legacy_session.session_id).await?;
 
     let first = app
         .task()

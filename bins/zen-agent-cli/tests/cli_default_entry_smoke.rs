@@ -4,13 +4,12 @@ fn production_wrappers_are_hard_wired_to_next() {
     let dispatch = include_str!("../src/dispatch/mod.rs");
     let production_sources = format!("{main}\n{dispatch}");
 
-    assert!(main.contains(
-        "run_with_policy(zen_agent_cli::launch::DefaultUiPolicy::Next)"
-    ));
-    assert!(dispatch.contains(
-        "run_cli_typed_with_policy(cli, input, DefaultUiPolicy::Next)"
-    ));
-    assert_eq!(production_sources.matches("DefaultUiPolicy::Next").count(), 2);
+    assert!(main.contains("run_with_policy(zen_agent_cli::launch::DefaultUiPolicy::Next)"));
+    assert!(dispatch.contains("run_cli_typed_with_policy(cli, input, DefaultUiPolicy::Next)"));
+    assert_eq!(
+        production_sources.matches("DefaultUiPolicy::Next").count(),
+        2
+    );
     assert!(!production_sources.contains("DefaultUiPolicy::Legacy)"));
 
     for forbidden in [

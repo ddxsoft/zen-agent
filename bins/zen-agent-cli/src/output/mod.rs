@@ -1,4 +1,6 @@
 //! CLI output formatters and JSON helpers.
+pub mod error;
+pub mod events;
 pub mod human;
 pub mod json;
 pub mod jsonl;
@@ -7,12 +9,10 @@ pub mod plain;
 pub mod presentation;
 pub mod sink;
 pub mod tool_result_legacy;
-pub mod events;
-pub mod error;
 
+pub use error::{CliError, ErrorCategory};
 pub use json::*;
 pub use jsonl::Sequence;
-pub use error::{CliError, ErrorCategory};
 pub use mode::{color_enabled, resolve_output_mode, ColorMode, OutputMode};
 pub use sink::OutputSink;
 
@@ -2929,13 +2929,6 @@ fn format_scheduler_retry_disposition_label(value: &client::SchedulerRetryDispos
     }
 }
 
-
-
-
-
-
-
-
 const KNOWLEDGE_LABEL_LIMIT: usize = 160;
 const KNOWLEDGE_EXCERPT_LIMIT: usize = 500;
 
@@ -3260,10 +3253,6 @@ pub fn format_knowledge_search_json(snapshot: &client::KnowledgeSearchSnapshot) 
     format_knowledge_json(&sanitize_knowledge_search(snapshot.clone()))
 }
 
-
-
-
-
 pub fn format_follow_up_explanation(follow_up_task_id: &str, explanation: &str) -> String {
     format!("follow_up_task_id: {follow_up_task_id}\nexplanation: {explanation}\n")
 }
@@ -3298,20 +3287,6 @@ pub fn format_draft_follow_up_resume(snapshot: &client::DraftFollowUpResumeSnaps
         trigger_evidence = snapshot.trigger_evidence,
     )
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 pub fn format_mcp_server_list(servers: &[client::McpServerOperatorSnapshot]) -> String {
     let mut lines = vec!["server  transport  enabled  state  reason  latest_check".to_owned()];
@@ -3477,7 +3452,6 @@ pub fn format_mcp_mutation_approval(snapshot: &client::ApprovalRequestSnapshot) 
         snapshot.risk_reason,
     )
 }
-
 
 fn format_mcp_authorization_projection(server: &client::McpServerOperatorSnapshot) -> String {
     match server.authorization_state.as_deref() {
@@ -3848,24 +3822,6 @@ fn join_or_none(values: &[String]) -> String {
     }
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 pub fn format_skill_catalog_list(snapshot: &client::SkillCatalogProjectionSnapshot) -> String {
     snapshot
         .entries
@@ -4006,75 +3962,6 @@ pub fn format_skill_daily_plan_json(
     crate::output::success_envelope(value)
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 pub fn format_memory_importance_records(records: &[client::MemoryImportanceSnapshot]) -> String {
     if records.is_empty() {
         return "memory importance: none\n".to_owned();
@@ -4129,7 +4016,6 @@ fn format_basis_points(value: u32) -> String {
     format!("{}.{:02}%", value / 100, value % 100)
 }
 
-
 pub fn format_memory_recall_on_demand(snapshot: &client::MemoryRecallOnDemandSnapshot) -> String {
     format_memory_recall_on_demand_with_options(snapshot, false)
 }
@@ -4167,30 +4053,6 @@ pub fn format_memory_recall_on_demand_with_options(
     rendered
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 pub(crate) fn is_terminal_prompt_event(event: &client::RuntimeEventSnapshot) -> bool {
     match event.event_type.as_str() {
         "AssistantTurnCompleted"
@@ -4210,45 +4072,6 @@ pub(crate) fn is_terminal_prompt_event(event: &client::RuntimeEventSnapshot) -> 
         _ => false,
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 pub(crate) fn status_json_value(snapshot: client::ControlPlaneStatusSnapshot) -> serde_json::Value {
     serde_json::json!({
@@ -4288,7 +4111,9 @@ pub(crate) fn tasks_json_value(tasks: Vec<client::TaskSnapshot>) -> serde_json::
     })
 }
 
-pub(crate) fn transcript_json_value(snapshot: client::SessionTranscriptSnapshot) -> serde_json::Value {
+pub(crate) fn transcript_json_value(
+    snapshot: client::SessionTranscriptSnapshot,
+) -> serde_json::Value {
     serde_json::json!({
         "session_id": snapshot.session_id,
         "runtime_event_count": snapshot.runtime_event_count,
@@ -4360,7 +4185,9 @@ pub(crate) fn session_diagnostics_json_value(
     })
 }
 
-pub(crate) fn task_diagnostics_json_value(snapshot: client::TaskDiagnosticsSnapshot) -> serde_json::Value {
+pub(crate) fn task_diagnostics_json_value(
+    snapshot: client::TaskDiagnosticsSnapshot,
+) -> serde_json::Value {
     serde_json::json!({
         "task_id": snapshot.task.task_id,
         "lifecycle": {
@@ -4396,11 +4223,6 @@ pub(crate) fn task_diagnostics_json_value(snapshot: client::TaskDiagnosticsSnaps
         }
     })
 }
-
-
-
-
-
 
 pub fn format_task_graph(graph: &client::TaskGraphDiagnosticsSnapshot) -> String {
     let children = graph
@@ -4526,16 +4348,6 @@ pub fn format_task_graph_resume_projection(
     )
 }
 
-
-
-
-
-
-
-
-
-
-
 pub fn format_skill_authoring_create(snapshot: &client::SkillAuthoringCreateSnapshot) -> String {
     let mut out = String::new();
     out.push_str(&format!("posture: {}\n", snapshot.posture.as_str()));
@@ -4605,19 +4417,6 @@ pub fn format_skill_authoring_dry_run_json(
     }))
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 pub(crate) fn format_session_skill_state_command(
     state: &zen_agent_client::SessionSkillStateSnapshot,
     json: bool,
@@ -4629,7 +4428,9 @@ pub(crate) fn format_session_skill_state_command(
     }
 }
 
-pub(crate) fn format_session_skill_state_text(state: &zen_agent_client::SessionSkillStateSnapshot) -> String {
+pub(crate) fn format_session_skill_state_text(
+    state: &zen_agent_client::SessionSkillStateSnapshot,
+) -> String {
     let mut output = format!(
         "session: {}\nrevision: {}\n",
         state.session_id, state.revision

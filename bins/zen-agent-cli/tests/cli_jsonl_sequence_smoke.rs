@@ -58,7 +58,10 @@ fn jsonl_events_are_monotonic_and_end_in_success_terminal() {
     let lines = capture(&Ok(outcome(CompletionKind::Success)));
     assert_eq!(lines.len(), 4);
     assert_eq!(
-        lines.iter().map(|line| line["sequence"].as_u64().unwrap()).collect::<Vec<_>>(),
+        lines
+            .iter()
+            .map(|line| line["sequence"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
         vec![0, 1, 2, 3]
     );
     assert_eq!(lines[0]["type"], "assistant.delta");
@@ -95,4 +98,3 @@ fn duplicate_uses_success_terminal_and_exit_zero() {
     );
     assert_eq!(sink.write_result(&result).unwrap(), 0);
 }
-

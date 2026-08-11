@@ -12,8 +12,7 @@ use zen_agent_domain::{
     SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
     SkillContextAttachedPayload, SkillContextBlock, SkillPackageScanVerdict, SkillRegistryEntry,
     SkillRegistryEntryId, SkillRegistryEntryState, SkillTerminalOutcome, SkillVersion,
-    SkillVersionId, SkillVersionRolloutState, TaskId, TaskLifecycleState,
-    TaskRecord,
+    SkillVersionId, SkillVersionRolloutState, TaskId, TaskLifecycleState, TaskRecord,
 };
 use zen_agent_ports::{
     ExperienceRecordStorePort, ExtensionCatalogPort, LearningIntentStorePort, ProfileFactStorePort,

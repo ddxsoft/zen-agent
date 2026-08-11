@@ -42,6 +42,9 @@ fn focused_plain_adapter_has_no_tui_subprocess_or_runtime_bootstrap() {
         "Builder::new_multi_thread",
         "Runtime::new",
     ] {
-        assert!(!chat.contains(forbidden), "plain adapter contains {forbidden}");
+        assert!(
+            !chat.contains(forbidden),
+            "plain adapter contains {forbidden}"
+        );
     }
 }

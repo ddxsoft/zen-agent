@@ -202,7 +202,9 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
     }
     let request_timeout_secs = raw.request_timeout_secs.unwrap_or(timeout_secs);
     if request_timeout_secs == 0 || request_timeout_secs > 120 {
-        return Err(anyhow!("mcp request_timeout_secs must be between 1 and 120"));
+        return Err(anyhow!(
+            "mcp request_timeout_secs must be between 1 and 120"
+        ));
     }
     let tool_execution_timeout_secs = raw.tool_execution_timeout_secs.unwrap_or(30);
     if tool_execution_timeout_secs == 0 || tool_execution_timeout_secs > 300 {

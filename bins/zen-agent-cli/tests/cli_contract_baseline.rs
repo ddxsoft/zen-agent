@@ -185,10 +185,7 @@ fn cli_chat_help_is_byte_stable() {
 
 #[test]
 fn cli_unreachable_endpoint_exit_and_stderr_stable() {
-    let captured = run_zen(
-        &["--endpoint", "http://127.0.0.1:1", "ops", "status"],
-        "",
-    );
+    let captured = run_zen(&["--endpoint", "http://127.0.0.1:1", "ops", "status"], "");
     assert_ne!(captured.exit_code, 0, "unreachable status must fail");
     let stdout = normalize(&captured.stdout, NormalizeRule::ReplaceEndpointPort);
     let stderr = normalize(&captured.stderr, NormalizeRule::ReplaceEndpointPort);
@@ -218,11 +215,7 @@ fn cli_format_runtime_event_assistant_delta_exact() {
         r#"{"task_id":"t1","turn_id":"","delta_text":"hello-delta","delta_index":0,"is_final_delta":false}"#,
     );
     let line = zen_agent_cli::format_runtime_event_line(&event);
-    assert_line_fixture(
-        "assistant_delta",
-        &line,
-        "assistant_delta.line.txt",
-    );
+    assert_line_fixture("assistant_delta", &line, "assistant_delta.line.txt");
 }
 
 #[test]
@@ -243,11 +236,7 @@ fn cli_format_runtime_event_unknown_type_exact() {
 fn cli_format_runtime_event_malformed_payload_exact() {
     let event = runtime_event("AssistantDelta", "{");
     let line = zen_agent_cli::format_runtime_event_line(&event);
-    assert_line_fixture(
-        "malformed_payload",
-        &line,
-        "malformed_payload.line.txt",
-    );
+    assert_line_fixture("malformed_payload", &line, "malformed_payload.line.txt");
 }
 
 #[test]
@@ -263,8 +252,9 @@ fn cli_format_runtime_event_missing_allowlist_fields_exact() {
 
 #[test]
 fn cli_format_diagnostics_missing_provider_fields_exact() {
-    let rendered =
-        zen_agent_cli::format_diagnostics(&zen_agent_client::SessionDiagnosticsSnapshot::empty_for_test());
+    let rendered = zen_agent_cli::format_diagnostics(
+        &zen_agent_client::SessionDiagnosticsSnapshot::empty_for_test(),
+    );
     assert_text_fixture("diagnostics_empty", &rendered, "diagnostics_empty.txt");
 }
 
@@ -353,8 +343,16 @@ async fn cli_status_human_success_exit_stdout_stderr_exact() {
     assert_eq!(captured.exit_code, 0);
     let stdout = normalize(&captured.stdout, NormalizeRule::ReplaceEndpointPort);
     let stderr = normalize(&captured.stderr, NormalizeRule::ReplaceEndpointPort);
-    assert_text_fixture("status_human_success_stdout", &stdout, "status_human_success.stdout");
-    assert_text_fixture("status_human_success_stderr", &stderr, "status_human_success.stderr");
+    assert_text_fixture(
+        "status_human_success_stdout",
+        &stdout,
+        "status_human_success.stdout",
+    );
+    assert_text_fixture(
+        "status_human_success_stderr",
+        &stderr,
+        "status_human_success.stderr",
+    );
 }
 
 #[tokio::test]
@@ -379,8 +377,16 @@ async fn cli_status_json_success_exit_stdout_stderr_exact() {
     let parsed: serde_json::Value =
         serde_json::from_str(&stdout).expect("status json must parse without reserialize");
     assert_eq!(parsed["ok"], true);
-    assert_text_fixture("status_json_success_stdout", &stdout, "status_json_success.stdout");
-    assert_text_fixture("status_json_success_stderr", &stderr, "status_json_success.stderr");
+    assert_text_fixture(
+        "status_json_success_stdout",
+        &stdout,
+        "status_json_success.stdout",
+    );
+    assert_text_fixture(
+        "status_json_success_stderr",
+        &stderr,
+        "status_json_success.stderr",
+    );
 }
 
 #[test]
@@ -426,10 +432,7 @@ fn capture_cli_contract_fixtures() {
         &zen_agent_cli::format_readiness(&zen_agent_client::ReadinessSnapshot::for_test_blocked()),
     );
 
-    let unreachable = run_zen(
-        &["--endpoint", "http://127.0.0.1:1", "ops", "status"],
-        "",
-    );
+    let unreachable = run_zen(&["--endpoint", "http://127.0.0.1:1", "ops", "status"], "");
     write(
         "unreachable_status.stdout",
         &normalize(&unreachable.stdout, NormalizeRule::ReplaceEndpointPort),
@@ -438,7 +441,10 @@ fn capture_cli_contract_fixtures() {
         "unreachable_status.stderr",
         &normalize(&unreachable.stderr, NormalizeRule::ReplaceEndpointPort),
     );
-    write("unreachable_status.exit", &format!("{}\n", unreachable.exit_code));
+    write(
+        "unreachable_status.exit",
+        &format!("{}\n", unreachable.exit_code),
+    );
 
     let unreachable_json = run_zen(
         &[
@@ -466,7 +472,10 @@ fn capture_cli_contract_fixtures() {
     let chat_bad = run_zen(&["chat", "--event-mode", "not-a-mode"], "");
     write("chat_malformed_args.stdout", &chat_bad.stdout);
     write("chat_malformed_args.stderr", &chat_bad.stderr);
-    write("chat_malformed_args.exit", &format!("{}\n", chat_bad.exit_code));
+    write(
+        "chat_malformed_args.exit",
+        &format!("{}\n", chat_bad.exit_code),
+    );
 }
 
 #[tokio::test]
@@ -549,7 +558,10 @@ mod boundary {
                 Expr::Path(path) => {
                     let first = path.path.segments.first().map(|s| s.ident.to_string());
                     let last = path.path.segments.last().map(|s| s.ident.to_string());
-                    (first.as_deref() == Some("serde_json"), last.unwrap_or_default())
+                    (
+                        first.as_deref() == Some("serde_json"),
+                        last.unwrap_or_default(),
+                    )
                 }
                 _ => (false, String::new()),
             };
@@ -570,8 +582,8 @@ mod boundary {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative_path);
         let source = std::fs::read_to_string(&path)
             .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
-        let file = syn::parse_file(&source)
-            .unwrap_or_else(|err| panic!("parse {relative_path}: {err}"));
+        let file =
+            syn::parse_file(&source).unwrap_or_else(|err| panic!("parse {relative_path}: {err}"));
         let mut visitor = PayloadParseVisitor {
             relative_path: relative_path.to_owned(),
             enclosing: String::new(),

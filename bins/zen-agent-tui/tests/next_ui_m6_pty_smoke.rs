@@ -97,12 +97,7 @@ fn send(writer: &Arc<Mutex<Box<dyn Write + Send>>>, input: &[u8]) {
     handle.flush().expect("flush scripted input");
 }
 
-fn resize(
-    master: &dyn MasterPty,
-    size: &Arc<Mutex<PtySize>>,
-    rows: u16,
-    cols: u16,
-) -> Result<()> {
+fn resize(master: &dyn MasterPty, size: &Arc<Mutex<PtySize>>, rows: u16, cols: u16) -> Result<()> {
     let next = PtySize {
         rows,
         cols,
@@ -187,15 +182,9 @@ fn next_ui_m6_core_preview_scenario_restores_terminal() -> Result<()> {
         Interaction::Sleep(Duration::from_millis(60)),
         Interaction::Input(b"\x1b[F"), // End / jump to bottom
         Interaction::Sleep(Duration::from_millis(60)),
-        Interaction::Resize {
-            rows: 24,
-            cols: 72,
-        },
+        Interaction::Resize { rows: 24, cols: 72 },
         Interaction::Sleep(Duration::from_millis(80)),
-        Interaction::Resize {
-            rows: 16,
-            cols: 60,
-        },
+        Interaction::Resize { rows: 16, cols: 60 },
         Interaction::Sleep(Duration::from_millis(80)),
         Interaction::Resize {
             rows: 30,

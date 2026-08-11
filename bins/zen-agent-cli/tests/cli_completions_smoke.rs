@@ -4,8 +4,19 @@ use std::process::{Command as ProcessCommand, Output};
 mod support;
 
 const CANONICAL_ROOTS: [&str; 13] = [
-    "chat", "ask", "session", "task", "skill", "mcp", "channel", "knowledge",
-    "scheduler", "ops", "config", "call", "completions",
+    "chat",
+    "ask",
+    "session",
+    "task",
+    "skill",
+    "mcp",
+    "channel",
+    "knowledge",
+    "scheduler",
+    "ops",
+    "config",
+    "call",
+    "completions",
 ];
 
 fn zen_command() -> ProcessCommand {

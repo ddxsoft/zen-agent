@@ -293,7 +293,10 @@ fn cli_source_boundary_excludes_raw_payload_from_migrated_formatters() {
         "latest_provider_error_message",
         "serde_json::from_str",
     ] {
-        assert!(!migrated.contains(forbidden), "forbidden token: {forbidden}");
+        assert!(
+            !migrated.contains(forbidden),
+            "forbidden token: {forbidden}"
+        );
     }
     let json = include_str!("../src/output/json.rs");
     assert!(!json.contains("zen_agent_presentation"));
