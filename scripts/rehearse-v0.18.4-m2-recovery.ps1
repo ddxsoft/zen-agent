@@ -197,14 +197,21 @@ function Get-FreeTcpPort {
 }
 
 if ($CandidateSha -eq $PreviousSha) { throw 'candidate and previous SHA must differ' }
-if ((@(& git -C $workspaceRoot rev-parse HEAD) -join '').Trim() -ne $CandidateSha) { throw 'candidate SHA is not current HEAD' }
+$documentationHead = (@(& git -C $workspaceRoot rev-parse HEAD) -join '').Trim()
+& git -C $workspaceRoot merge-base --is-ancestor $CandidateSha $documentationHead
+if ($LASTEXITCODE -ne 0) { throw 'candidate SHA must be an ancestor of current HEAD' }
+$descendantPaths = @(& git -C $workspaceRoot diff --name-only "$CandidateSha..$documentationHead")
+$nonDocumentationPaths = @($descendantPaths | Where-Object { $_ -notmatch '^docs/' })
+if ($nonDocumentationPaths.Count -ne 0) {
+    throw "candidate SHA has non-documentation descendants: $($nonDocumentationPaths -join ', ')"
+}
 if ($PreviousSha -ne $expectedPreviousSha) { throw "previous SHA must be exact v0.18.3 source $expectedPreviousSha" }
 $candidateManifest = Assert-ExactManifest 'candidate' $candidateRequired $CandidateSha '0.18.4'
 $previousManifest = Assert-ExactManifest 'previous' $previousRequired $PreviousSha '0.18.3'
 if (-not [string]::IsNullOrWhiteSpace($TranscriptPath)) { Assert-Transcript $TranscriptPath }
 if (@(& git -C $workspaceRoot status --porcelain).Count -ne 0) { throw 'candidate workspace must be clean' }
 if ($ValidateOnly) {
-    [ordered]@{ result = 'PASS'; validation_only = $true; candidate_sha = $CandidateSha; previous_sha = $PreviousSha; candidate_binaries = 4; previous_binaries = 5 }
+    [ordered]@{ result = 'PASS'; validation_only = $true; candidate_sha = $CandidateSha; documentation_head = $documentationHead; previous_sha = $PreviousSha; candidate_binaries = 4; previous_binaries = 5 }
     exit 0
 }
 
