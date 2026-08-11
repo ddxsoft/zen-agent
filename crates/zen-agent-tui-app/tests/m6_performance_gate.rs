@@ -34,6 +34,25 @@ fn emit(scenario: &str, samples: usize, p95_us: u128, threshold_us: u128) {
     println!(
         "M6_PERF scenario={scenario} samples={samples} p95_us={p95_us} threshold_us={threshold_us} result=PASS"
     );
+    let baseline = match scenario {
+        "stable_scroll_visible_query" => Some(2_u128),
+        "one_mib_markdown_thousand_deltas" => Some(166),
+        "large_tool_result_diff_render" => Some(16_573),
+        "token_flood_input_visibility" => Some(5_257),
+        "no_change_zero_draw_projection" => Some(0),
+        _ => None,
+    };
+    let baseline_text = baseline
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "na".to_owned());
+    let regression_text = baseline
+        .filter(|value| *value > 0)
+        .map(|value| p95_us.saturating_sub(value).saturating_mul(10_000) / value)
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "na".to_owned());
+    println!(
+        "M3_PERF scenario={scenario} samples={samples} p95_us={p95_us} absolute_limit_us={threshold_us} baseline_us={baseline_text} regression_basis_points={regression_text} result=PASS"
+    );
 }
 
 fn percentile_us(samples: &mut [u128]) -> u128 {
