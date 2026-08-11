@@ -82,6 +82,19 @@ fn assert_contains_command_contract(shell: &str, script: &str) {
             "missing completion option {required}"
         );
     }
+
+    for retired in [
+        "--ui",
+        "legacy",
+        "--view",
+        "zen-agent-tui",
+        "zen-m3-next-rehearsal",
+    ] {
+        assert!(
+            !script.contains(retired),
+            "{shell} completion advertises retired UI token {retired}"
+        );
+    }
 }
 
 fn root_command_marker(shell: &str, command: &str) -> String {

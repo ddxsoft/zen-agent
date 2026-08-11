@@ -1,9 +1,9 @@
 # Zen Agent 操作指南
 
-> 当前产品版本：**v0.17.1**（ACP SubmitPrompt Early Ack）
-> 最后更新：2026-08-07
+> 当前开发版本：**v0.18.4 M2**（Legacy TUI retirement；尚未 release-ready）
+> 最后更新：2026-08-11
 
-本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.17.1 修复 ACP 路径 `SubmitPrompt` 过晚回执导致的 `acp.event.prebuffer_overflow`；v0.17.0 的受治理按需 Skill 能力仍然适用。详细边界以各子版本 operator guide / known limitations 为准。
+本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.18.4 M2 已移除 Legacy TUI 选择器、独立 TUI 二进制与旧仪表盘运行时；当前唯一终端客户端入口是 `zen`。M2 后续恢复演练和最终门禁尚未完成，因此本页不声明 release-ready。
 
 ---
 
@@ -14,6 +14,7 @@
 | 快速上手 | [local-self-host-quickstart](2026-05-05-zen-agent-local-self-host-quickstart.md) | 最短安装启动路径 |
 | 终端分屏 | [wezterm-split-pane-tui-guide](2026-06-22-zen-agent-wezterm-split-pane-tui-guide.md) | WezTerm 分屏跑 TUI + CLI 监控 |
 | 安装与配置 | [install-configuration-and-usage-guide](2026-05-05-zen-agent-install-configuration-and-usage-guide.md) | Profile、service.json、优先级（原理仍适用） |
+| v0.18.4 M2 TUI 迁移 | [legacy TUI migration guide](2026-08-11-zen-agent-v0.18.4-m2-tui-migration-guide.md) | 退休命令替代、四二进制集合与完整 v0.18.3 恢复边界 |
 | 当前 v0.17.0 Skill 操作 | [governed skills operator guide](2026-07-31-zen-agent-v0.17.0-governed-skills-operator-guide.md) | 推荐、预览、确认、attach/detach、readiness 与恢复 |
 | 当前 v0.17.0 发布边界 | [release closure](../architecture/v0.17/v0.17.0/2026-07-31-zen-agent-v0.17.0-release-closure.md) | evidence-dependent conditional 收口 |
 | 当前 v0.16.0 Knowledge 操作 | [Knowledge operator guide](2026-07-27-zen-agent-v0.16.0-knowledge-operator-guide.md) | 配置、list/inspect/check/search、readiness 与 Doctor |
@@ -31,7 +32,7 @@
 
 | 版本 | 主题 | 文档 |
 | --- | --- | --- |
-| v0.18.4 | CLI compatibility retirement（M1 implemented / not release-ready） | [command migration guide](2026-08-11-zen-agent-v0.18.4-command-migration-guide.md) / [development milestones](../architecture/v0.18/v0.18.4/2026-08-11-zen-agent-v0.18.4-development-milestones.md) |
+| v0.18.4 | CLI compatibility + Legacy TUI retirement（M1 implemented；M2 in progress / not release-ready） | [command migration guide](2026-08-11-zen-agent-v0.18.4-command-migration-guide.md) / [M2 TUI migration guide](2026-08-11-zen-agent-v0.18.4-m2-tui-migration-guide.md) / [development milestones](../architecture/v0.18/v0.18.4/2026-08-11-zen-agent-v0.18.4-development-milestones.md) |
 | v0.18.3 | Unified CLI + Chat-first omitted-ui TTY default（`--ui legacy` 保留；`Implemented / Default-switched / Conditional`） | [release closure](../architecture/v0.18/v0.18.3/2026-08-11-zen-agent-v0.18.3-release-closure.md) / [operator guide](2026-08-11-zen-agent-v0.18.3-operator-guide.md) / [known limitations](2026-08-11-zen-agent-v0.18.3-known-limitations.md) / [rollback boundary](2026-08-11-zen-agent-v0.18.3-rollback-boundary.md) / [release validation](2026-08-11-zen-agent-v0.18.3-release-validation-notes.md) / [command migration guide](2026-08-10-zen-agent-v0.18.3-command-migration-guide.md) / [M5 evidence](../plans/v0.18.3/2026-08-11-zen-agent-v0.18.3-m5-implementation-evidence.md) |
 | v0.18.2 | Virtualized rich rendering + operator work views preview (opt-in `--ui next`) | [preview guide](2026-08-09-zen-agent-v0.18.2-tui-preview-guide.md) / [known limitations](2026-08-09-zen-agent-v0.18.2-known-limitations.md) / [rollback](2026-08-09-zen-agent-v0.18.2-rollback-boundary.md) / [release validation](2026-08-09-zen-agent-v0.18.2-release-validation-notes.md) / [default-switch draft](2026-08-09-zen-agent-v0.18.3-default-switch-rollback-procedure-draft.md) / [release closure](../architecture/v0.18/v0.18.2/2026-08-09-zen-agent-v0.18.2-release-closure.md) |
 | v0.18.1 | TUI Application Core and Chat-first preview (opt-in `--ui next`) | [preview guide](2026-08-08-zen-agent-v0.18.1-tui-preview-guide.md) / [known limitations](2026-08-08-zen-agent-v0.18.1-known-limitations.md) / [rollback](2026-08-08-zen-agent-v0.18.1-rollback-boundary.md) / [release validation](2026-08-08-zen-agent-v0.18.1-release-validation-notes.md) / [release closure](../architecture/v0.18/v0.18.1/2026-08-08-zen-agent-v0.18.1-release-closure.md) |
@@ -106,11 +107,9 @@ cargo build --release
 | 二进制 | 用途 |
 | --- | --- |
 | `target/release/zen-agent-service` | gRPC 控制面服务（唯一真相源，包含任务、存储、LLM、通道状态） |
-| `target/release/zen-agent-channeld` | 通道守护进程（飞书 Webhook、Email 轮询，作为 gRPC 桥接服务） |
-| `target/release/zen` | 推荐 CLI 短命令 |
-| `target/release/zen-agent-cli` | CLI 兼容别名 |
-| `target/release/zen-agent-tui` | 终端 UI 仪表盘薄客户端 |
+| `target/release/zen` | 唯一终端客户端；包含命令、Chat 与 operator Work views |
 | `target/release/zen-agent-acp` | ACP v1 stdio 桥（由编辑器拉起；不自动启动 service） |
+| `target/release/zen-agent-channeld` | 通道守护进程（飞书 Webhook、Email 轮询，作为 gRPC 桥接服务） |
 
 ### 初始化 Profile
 
@@ -123,7 +122,7 @@ cargo build --release
 ```
 .zen-agent/
 ├── service.json      # 服务配置
-├── client.json       # CLI/TUI 端点
+├── client.json       # zen 客户端端点
 ├── state.sqlite3     # 状态库
 └── skills/           # Profile 级 skill
 ```
@@ -134,7 +133,7 @@ Skill 发现顺序：`.zen-agent/skills/*.json` → `<workspace>/skills/*.json`�
 
 **Service 侧**：命令行参数 → 环境变量 → `service.json` → 默认值
 
-**CLI/TUI 侧**：`--endpoint` → `ZEN_AGENT_ENDPOINT` → `client.json` → `http://127.0.0.1:50051`
+**zen 客户端侧**：`--endpoint` → `ZEN_AGENT_ENDPOINT` → `client.json` → `http://127.0.0.1:50051`
 
 **ACP 桥**：仅接受显式 `--endpoint`（默认 `http://127.0.0.1:50051`）。**不消费** `ZEN_AGENT_ENDPOINT`。
 
@@ -144,9 +143,9 @@ Skill 发现顺序：`.zen-agent/skills/*.json` → `<workspace>/skills/*.json`�
 # Service
 zen-agent-service serve --profile-dir .zen-agent
 
-# CLI / TUI
+# 终端客户端
 zen --profile-dir .zen-agent status
-zen-agent-tui --profile-dir .zen-agent
+zen --profile-dir .zen-agent
 ```
 
 ---
@@ -169,7 +168,7 @@ ACP / Zed 路径：**先**确认 service 可达，再由编辑器按配置拉起
 
 ### 验证状态
 
-CLI/TUI 提供了机器可读（JSON）和人眼可读（Text）两种验证路径：
+`zen` 提供机器可读（JSON）和人眼可读（Text）两种验证路径：
 
 ```powershell
 # Text 路径验证
@@ -183,8 +182,8 @@ zen doctor
 zen doctor --continue
 zen doctor --json
 
-# TUI 界面验证
-zen-tui
+# 交互式终端界面验证
+zen
 ```
 
 期望看到 `status: SERVING` 及支持的 RPC 列表。Doctor 退出码：`0` 健康/仅警告，`1` 普通失败，`2` 服务不可达或超时。
@@ -193,7 +192,7 @@ zen-tui
 
 ## 4. 核心日常交互接口
 
-自 v0.12.x 起，产品提供终端 Chat、TUI 仪表盘与 JSON 只读调试；v0.15.x 增加编辑器侧 ACP 桥。
+当前产品通过 `zen` 提供终端 Chat、operator Work views 与 JSON 只读调试；编辑器侧由 ACP 桥接入。
 
 ### 4.1 终端 Chat 交互 (`zen chat`)
 
@@ -211,20 +210,9 @@ zen-tui
   - `/deny [note]`：拒绝当前会话中最新的一笔 pending 审批请求。
   - `/skill <name>`：在会话中动态加载/卸载指定技能。
 
-### 4.2 TUI 仪表盘 (`zen-tui`)
+### 4.2 交互式终端与 operator Work views (`zen`)
 
-`zen-tui` 启动完整的终端多面板监控仪表盘。
-
-- 支持的全局快捷键切换面板：
-  - `F1`：**Status（状态）面板** —— 显示服务健康、运行时状态。
-  - `F2`：**Tasks（任务）面板** —— 任务列表及任务详情叠加层。
-  - `F3`：**Chat（会话聊天）面板** —— 提供会话多行编辑、会话浏览与审批的交互。
-  - `F4`：**Channels（通道）面板** —— 对飞书和 Email 进行审批、绑定和状态重置。
-  - `F5`：**MCP（生态系统）面板** —— 显示 MCP 授权详情并允许启用/停用操作。
-  - `F6`：**Diagnostics（诊断）面板** —— 读取并显示只读的聚合分析指标。
-  - `?`：打开帮助覆盖图。
-  - `Ctrl+Q`：退出仪表盘。
-  - `Esc`：关闭覆盖弹窗或清理本地交互状态。
+在 TTY 中运行 `zen` 进入当前交互式终端，运行 `zen chat` 直接进入 Chat。Status、Tasks、Session、Channels、MCP 与 Diagnostics 等 operator Work views 均由这一运行时提供；按 `?` 查看当前键位，按 `Ctrl+Q` 退出。
 
 ### 4.3 机器可读 JSON 输出与 `zen call`
 
@@ -299,8 +287,8 @@ zen-agent-acp --endpoint http://127.0.0.1:50051
 
 ## 5. 功能域操作速查
 
-> CLI 推荐用 `zen`；下文示例使用 `zen`，与 `zen-agent-cli` 等价。  
-> **原则**：CLI/TUI/ACP 只渲染 service-owned 快照或提交 operator intent，不直接读 SQLite、不扫 PATH（ACP 二进制安装除外）、不持有密钥。
+> 当前终端客户端仅使用 `zen`；下文示例统一采用这一入口。
+> **原则**：zen/ACP 只渲染 service-owned 快照或提交 operator intent，不直接读 SQLite、不扫 PATH（ACP 二进制安装除外）、不持有密钥。
 
 ### 5.1 本地生态系统与 MCP（v0.7.0+ / v0.9.x+）
 
@@ -506,7 +494,7 @@ Chat REPL：`/skill feedback <name> helpful|unhelpful|needs-review`。TUI Skills
 | 组件 | 可以做 | 不可以做 |
 | --- | --- | --- |
 | `zen-agent-service` | 持有 SQLite 真相、执行工具、调度、Provider 调用 | — |
-| `zen` / `zen-agent-tui` | 读 service 快照、提交 operator intent | 扫 PATH、读密钥、本地算 checksum、直接调 Provider/飞书 API |
+| `zen` | 读 service 快照、提交 operator intent | 扫 PATH、读密钥、本地算 checksum、直接调 Provider/飞书 API |
 | `zen-agent-acp` | ACP↔gRPC 桥接、投影 session/Turn/permission | 持有 service 真相、自动启停 service、消费 `ZEN_AGENT_ENDPOINT`、Registry 安装 |
 
 ### Readiness vs Check

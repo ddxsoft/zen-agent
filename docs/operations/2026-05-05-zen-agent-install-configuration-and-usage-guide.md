@@ -26,12 +26,12 @@ cargo build --release
 
 - `target/release/zen-agent-service`
 - `target/release/zen`
-- `target/release/zen-agent-cli`
-- `target/release/zen-agent-tui`
+- `target/release/zen-agent-acp`
+- `target/release/zen-agent-channeld`
 
 Windows 上对应 `.exe` 文件。
 
-其中 `zen` 是推荐使用的 CLI 短命令，`zen-agent-cli` 作为兼容别名保留。
+其中 `zen` 是唯一终端客户端；`zen-agent-service`、`zen-agent-acp` 和 `zen-agent-channeld` 分别提供控制面服务、编辑器 ACP 桥和通道守护进程。
 
 ## 3. Initialize Profile
 
@@ -112,7 +112,7 @@ zen-agent-service init-profile --root-dir /path/to/workspace
 }
 ```
 
-CLI/TUI 默认从这里读取 service endpoint。
+`zen` 默认从这里读取 service endpoint。
 
 ### Configuration precedence
 
@@ -123,7 +123,7 @@ Service 侧优先级：
 3. `.zen-agent/service.json`
 4. 默认值
 
-CLI/TUI 侧优先级：
+`zen` 客户端侧优先级：
 
 1. `--endpoint`
 2. `ZEN_AGENT_ENDPOINT`
@@ -149,7 +149,7 @@ zen-agent-service serve --profile-dir /path/to/workspace/.zen-agent
 
 ```bash
 zen status
-zen-agent-tui --view status
+zen
 ```
 
 你应能看到：
@@ -210,7 +210,7 @@ zen compatibility
 - `compatibility` 查看兼容矩阵和退休边界
 - skills 目录搜索顺序是 `.zen-agent/skills/*.json` 然后 `<workspace>/skills/*.json`
 
-Gateway loopback remains available for compatibility and extension testing, but direct CLI/TUI chat is the primary local workflow.
+Gateway loopback remains available for compatibility and extension testing, but direct `zen` chat is the primary local workflow.
 
 ### Inspect tasks and session control
 
@@ -224,33 +224,14 @@ zen cancel-task <task-id> --note "operator canceled"
 zen watch-task <task-id>
 ```
 
-## 8. Daily TUI Usage
-
-TUI 支持以下视图：
-
-- `--view status`
-- `--view tasks`
-- `--view session --session-id <session-id>`
-- `--view task --task-id <task-id>`
-- `--view chat --session-id <session-id>`
-
-示例：
+## 8. Interactive Terminal Usage
 
 ```bash
-zen-agent-tui --view status
-zen-agent-tui --view tasks
-zen-agent-tui --view session --session-id <session-id>
-zen-agent-tui --view task --task-id <task-id>
-zen-agent-tui --view chat --session-id <session-id>
+zen
+zen chat
 ```
 
-其中：
-
-- `status` 显示 service 基本状态和 supported RPCs
-- `tasks` 显示任务列表
-- `session` 显示 session diagnostics
-- `task` 显示 task diagnostics
-- `chat` 显示 transcript、latest task、approval state/note、background state、last event、context/recovery/provider diagnostics 和 composer
+在 TTY 中运行 `zen` 进入当前交互式终端；运行 `zen chat` 直接进入 Chat。Status、Tasks、Session、Channels、MCP 与 Diagnostics 等 operator Work views 由同一个 `zen` 运行时提供。按 `?` 查看当前键位，按 `Ctrl+Q` 退出。旧 TUI 命令的迁移和恢复边界见 [v0.18.4 M2 TUI migration guide](2026-08-11-zen-agent-v0.18.4-m2-tui-migration-guide.md)。
 
 ## 9. Compatibility Notes
 
@@ -292,9 +273,9 @@ zen-agent-service serve --bind-address 127.0.0.1:50052
 可以通过：
 
 - service: `--profile-dir` 或 `ZEN_AGENT_PROFILE_DIR`
-- CLI/TUI: `--profile-dir`
+- zen: `--profile-dir`
 
-让三个二进制共享同一份 `.zen-agent/` profile。
+让 service、`zen`、ACP 和 channeld 共享同一份 `.zen-agent/` profile。
 
 ## 11. Scope Reminder
 

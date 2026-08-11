@@ -115,6 +115,17 @@ fn four_shells_advertise_only_canonical_roots_and_current_flags() {
         for flag in flags {
             assert!(script.contains(flag), "{shell} completion omits {flag}");
         }
-        assert!(!script.contains("--ui"), "{shell} completion retains --ui");
+        for retired in [
+            "--ui",
+            "legacy",
+            "--view",
+            "zen-agent-tui",
+            "zen-m3-next-rehearsal",
+        ] {
+            assert!(
+                !script.contains(retired),
+                "{shell} completion retains retired UI token {retired}"
+            );
+        }
     }
 }
