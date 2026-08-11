@@ -1,5 +1,5 @@
-src/main.rs :: cli-bin-policy-facade :: run_with_policy,DefaultUiPolicy::Next
-src/entry.rs :: cli-bin-bootstrap :: Cli::parse,Command::Completions,zen-cli-runtime,OutputSink
+src/bin/zen.rs :: cli-bin-entry-facade :: zen_agent_cli::entry::run,main
+src/entry.rs :: cli-bin-bootstrap :: pub fn run,fn execute,Cli::parse,Command::Completions,zen-cli-runtime,OutputSink
 src/lib.rs :: module-root :: pub mod args,pub mod dispatch,pub mod commands,pub mod output
 src/lib.rs :: compatibility-reexports :: pub use commands::,pub use output::,pub mod json_output
 src/args/mod.rs :: clap-only :: Cli,Command

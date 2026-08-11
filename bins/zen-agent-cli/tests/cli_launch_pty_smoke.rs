@@ -3,30 +3,21 @@ mod support;
 use support::pty::{assert_safe_restore, output_contains, run_in_pty};
 
 #[test]
-fn zen_explicit_legacy_launches_quits_and_restores() {
+fn zen_root_and_chat_launch_the_canonical_tui_and_restore() {
     let cases = [
         vec![
             "--endpoint".to_owned(),
             "http://127.0.0.1:9/?token=M4_DEFAULT_PTY_SECRET".to_owned(),
-            "--ui".to_owned(),
-            "legacy".to_owned(),
         ],
         vec![
             "--endpoint".to_owned(),
             "http://127.0.0.1:9/?token=M4_DEFAULT_PTY_SECRET".to_owned(),
             "chat".to_owned(),
-            "--ui".to_owned(),
-            "legacy".to_owned(),
         ],
     ];
     for args in cases {
-        let run = run_in_pty(
-            env!("CARGO_BIN_EXE_zen"),
-            &args,
-            "Zen Agent Dashboard",
-            b"\x11",
-        );
-        assert!(output_contains(&run.output, "Zen Agent Dashboard"));
+        let run = run_in_pty(env!("CARGO_BIN_EXE_zen"), &args, "connection:", b"\x11");
+        assert!(output_contains(&run.output, "connection:"));
         assert_safe_restore(run.status, &run.output);
     }
 }

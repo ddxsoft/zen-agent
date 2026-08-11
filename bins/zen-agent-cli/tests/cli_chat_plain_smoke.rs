@@ -1,5 +1,5 @@
 use zen_agent_cli::launch::{
-    resolve_launch, DefaultUiPolicy, LaunchFacts, LaunchIntent, LaunchTarget, TerminalFacts,
+    resolve_launch, LaunchFacts, LaunchIntent, LaunchTarget, TerminalFacts,
 };
 
 #[test]
@@ -11,10 +11,10 @@ fn explicit_plain_is_independent_of_stdout_terminal_state() {
             stdin_has_consumable_input: false,
         };
         assert_eq!(
-            resolve_launch(
-                LaunchFacts::from_terminal(LaunchIntent::ChatPlain, None, terminal),
-                DefaultUiPolicy::Next,
-            ),
+            resolve_launch(LaunchFacts::from_terminal(
+                LaunchIntent::ChatPlain,
+                terminal,
+            )),
             Ok(LaunchTarget::PlainRepl)
         );
     }

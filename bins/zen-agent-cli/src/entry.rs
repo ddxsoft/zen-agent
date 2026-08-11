@@ -1,7 +1,6 @@
 use crate::args::{Cli, Command, CompletionShell};
 use crate::dispatch::{RootExecution, RootOutcome};
 use crate::input::InvocationInput;
-use crate::launch::DefaultUiPolicy;
 use clap::Parser;
 use std::io::IsTerminal;
 
@@ -9,11 +8,11 @@ mod completions {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/completions.rs"));
 }
 
-pub fn run_with_policy(policy: DefaultUiPolicy) -> std::process::ExitCode {
-    std::process::ExitCode::from(run(policy))
+pub fn run() -> std::process::ExitCode {
+    std::process::ExitCode::from(execute())
 }
 
-fn run(policy: DefaultUiPolicy) -> u8 {
+fn execute() -> u8 {
     let cli = match parse_cli() {
         Ok(cli) => cli,
         Err(error) => return write_startup_error(error),
@@ -36,9 +35,7 @@ fn run(policy: DefaultUiPolicy) -> u8 {
                 .enable_all()
                 .thread_stack_size(16 * 1024 * 1024)
                 .build()?;
-            let result = runtime.block_on(crate::dispatch::run_cli_typed_with_policy(
-                cli, input, policy,
-            ));
+            let result = runtime.block_on(crate::dispatch::run_cli_typed(cli, input));
             runtime.shutdown_timeout(std::time::Duration::from_millis(100));
             Ok(result)
         });

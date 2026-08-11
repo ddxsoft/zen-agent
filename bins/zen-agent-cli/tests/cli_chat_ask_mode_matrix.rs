@@ -1,10 +1,5 @@
 use clap::Parser;
-use zen_agent_cli::{
-    args::Cli,
-    dispatch::{run_cli_typed, RootOutcome},
-    input::InvocationInput,
-    launch::TerminalFacts,
-};
+use zen_agent_cli::args::Cli;
 
 fn parsed_debug(argv: &[&str]) -> String {
     let cli = Cli::try_parse_from(argv)
@@ -47,13 +42,12 @@ fn canonical_chat_accepts_explicit_plain_mode() {
 }
 
 #[test]
-fn message_pipe_plain_and_legacy_ui_conflicts_fail_at_parse_time() {
+fn message_pipe_and_plain_conflicts_fail_at_parse_time() {
     for argv in [
         vec!["zen", "ask", "-m", "one", "two"],
         vec!["zen", "ask", "-m", "one", "--each-line"],
         vec!["zen", "ask", "--each-line", "--stream"],
         vec!["zen", "chat", "-m", "one", "--plain"],
-        vec!["zen", "chat", "--plain", "--ui", "legacy"],
     ] {
         assert!(
             Cli::try_parse_from(&argv).is_err(),
@@ -72,30 +66,4 @@ fn dispatcher_builds_each_launch_intent_once() {
     assert!(source.contains("LaunchIntent::EachLine"));
     assert!(source.contains("if *plain"));
     assert!(source.contains("LaunchIntent::ChatPlain"));
-}
-
-#[tokio::test]
-async fn root_legacy_ui_with_ask_is_rejected_before_client_dispatch() {
-    let cli = Cli::try_parse_from([
-        "zen",
-        "--endpoint",
-        "http://127.0.0.1:1",
-        "--ui",
-        "legacy",
-        "ask",
-        "-m",
-        "hello",
-    ])
-    .expect("CLI arguments should parse");
-    let execution = run_cli_typed(
-        cli,
-        InvocationInput::for_test(TerminalFacts::non_terminal(), None),
-    )
-    .await;
-    let RootOutcome::Command(result) = execution.outcome else {
-        panic!("invalid one-shot UI returned a batch")
-    };
-    let error = result.expect_err("invalid UI must fail");
-    assert_eq!(error.code, "INVALID_UI_COMBINATION");
-    assert_eq!(error.exit_code(), 2);
 }

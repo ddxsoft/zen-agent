@@ -106,7 +106,6 @@ pub fn into_canonical(command: super::Command) -> CanonicalCommand {
             message,
             positional_message,
             plain,
-            ui: _,
         } => CanonicalCommand::Chat(ChatArgs {
             session_id,
             skill_names,

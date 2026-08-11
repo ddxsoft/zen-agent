@@ -108,26 +108,13 @@ fn four_shells_advertise_only_canonical_roots_and_current_flags() {
         }
 
         let flags = if shell == "fish" {
-            [
-                "-l ui",
-                "-l output",
-                "-l color",
-                "-l endpoint",
-                "-l profile-dir",
-            ]
+            ["-l output", "-l color", "-l endpoint", "-l profile-dir"]
         } else {
-            ["--ui", "--output", "--color", "--endpoint", "--profile-dir"]
+            ["--output", "--color", "--endpoint", "--profile-dir"]
         };
         for flag in flags {
             assert!(script.contains(flag), "{shell} completion omits {flag}");
         }
-        // clap_complete's PowerShell generator advertises value-enum flags but
-        // does not embed their possible values in the generated script.
-        if shell != "powershell" {
-            assert!(
-                script.contains("legacy"),
-                "{shell} completion omits --ui legacy"
-            );
-        }
+        assert!(!script.contains("--ui"), "{shell} completion retains --ui");
     }
 }

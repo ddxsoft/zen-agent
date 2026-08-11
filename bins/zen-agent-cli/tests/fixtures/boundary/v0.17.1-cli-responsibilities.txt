@@ -1,6 +1,5 @@
-src/bin/zen.rs :: cli-bin-entry :: include!("../main.rs")
-src/main.rs :: cli-policy-facade :: DefaultUiPolicy::Next,run_with_policy,main
-src/entry.rs :: cli-args-dispatch :: Cli,Command,run_with_policy
+src/bin/zen.rs :: cli-bin-entry :: zen_agent_cli::entry::run,main
+src/entry.rs :: cli-args-dispatch :: Cli,Command,pub fn run,fn execute
 src/lib.rs :: legacy-output-formatting :: format_runtime_event_line,format_diagnostics,format_readiness
 src/lib.rs :: legacy-run-commands :: run_status_command,run_tasks_command
 src/lib.rs :: compat-reexports :: pub mod client,pub use skill_feedback,run_call_command

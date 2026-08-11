@@ -11,7 +11,8 @@ fn get_workspace_root() -> PathBuf {
 fn read_cli_src_files() -> String {
     let root = get_workspace_root();
     let paths = [
-        "bins/zen-agent-cli/src/main.rs",
+        "bins/zen-agent-cli/src/bin/zen.rs",
+        "bins/zen-agent-cli/src/entry.rs",
         "bins/zen-agent-cli/src/lib.rs",
         "bins/zen-agent-cli/src/args/mod.rs",
         "bins/zen-agent-cli/src/commands/mod.rs",

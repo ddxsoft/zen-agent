@@ -68,7 +68,7 @@ fn root_exposes_global_output_and_color_modes() {
 
 #[test]
 fn entry_has_one_final_exit_conversion_and_root_stays_a_facade() {
-    let main = source("src/main.rs");
+    let main = source("src/bin/zen.rs");
     let entry = source("src/entry.rs");
     assert_eq!(
         entry.matches("ExitCode::from(").count(),

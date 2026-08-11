@@ -21,5 +21,4 @@ Options:
       --profile-dir <PROFILE_DIR>  
       --output <OUTPUT>            [possible values: human, plain, json, jsonl, quiet]
       --color <COLOR>              [default: auto] [possible values: auto, always, never]
-      --ui <UI>                    [possible values: legacy]
   -h, --help                       Print help

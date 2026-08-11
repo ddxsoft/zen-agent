@@ -5610,7 +5610,7 @@ fn v0_14_0_release_closure_links_scheduler_evidence_limits_and_rollback() {
 fn v0_14_0_boundary_audit_freezes_scheduler_authority_privacy_and_false_claims() {
     let proto = read_workspace_file("crates/zen-agent-proto/proto/zen_agent/control_plane.proto");
     let client = read_workspace_file("crates/zen-agent-client/src/scheduler.rs");
-    let cli_main = read_workspace_file("bins/zen-agent-cli/src/main.rs");
+    let cli_args = read_workspace_file("bins/zen-agent-cli/src/args/mod.rs");
     let cli_lib = read_workspace_file("bins/zen-agent-cli/src/lib.rs");
     let app_service = read_workspace_file("crates/zen-agent-app/src/scheduler/service.rs");
     let app_snapshot = read_workspace_file("crates/zen-agent-app/src/scheduler/snapshot.rs");
@@ -5625,7 +5625,7 @@ fn v0_14_0_boundary_audit_freezes_scheduler_authority_privacy_and_false_claims()
         "docs/operations/2026-07-15-zen-agent-v0.14.0-release-validation-notes.md",
     );
 
-    let cli_scheduler = cli_main
+    let cli_scheduler = cli_args
         .split("pub(crate) enum SchedulerCommand")
         .nth(1)
         .and_then(|tail| tail.split("pub(crate) enum ChannelResetCommand").next())

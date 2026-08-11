@@ -44,15 +44,8 @@ pub struct Cli {
     pub color: crate::output::ColorMode,
     #[arg(long, global = true, hide = true)]
     pub json: bool,
-    #[arg(long, value_enum)]
-    pub ui: Option<ExplicitUiArg>,
     #[command(subcommand)]
     pub command: Option<Command>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum ExplicitUiArg {
-    Legacy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -132,10 +125,8 @@ pub enum Command {
         message: Option<String>,
         #[arg(value_name = "MESSAGE")]
         positional_message: Option<String>,
-        #[arg(long, conflicts_with_all = ["message", "positional_message", "ui"])]
+        #[arg(long, conflicts_with_all = ["message", "positional_message"])]
         plain: bool,
-        #[arg(long, value_enum)]
-        ui: Option<ExplicitUiArg>,
     },
     #[command(display_order = 3)]
     Session {

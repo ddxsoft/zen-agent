@@ -1,18 +1,22 @@
 #[test]
-fn production_wrappers_are_hard_wired_to_next() {
-    let main = include_str!("../src/main.rs");
+fn production_wrapper_uses_the_single_entry_and_runtime() {
+    let main = include_str!("../src/bin/zen.rs");
+    let entry = include_str!("../src/entry.rs");
     let dispatch = include_str!("../src/dispatch/mod.rs");
-    let production_sources = format!("{main}\n{dispatch}");
+    let resolver = include_str!("../src/launch/resolver.rs");
+    let production_sources = format!("{main}\n{entry}\n{dispatch}\n{resolver}");
 
-    assert!(main.contains("run_with_policy(zen_agent_cli::launch::DefaultUiPolicy::Next)"));
-    assert!(dispatch.contains("run_cli_typed_with_policy(cli, input, DefaultUiPolicy::Next)"));
-    assert_eq!(
-        production_sources.matches("DefaultUiPolicy::Next").count(),
-        2
-    );
-    assert!(!production_sources.contains("DefaultUiPolicy::Legacy)"));
+    assert!(main.contains("zen_agent_cli::entry::run()"));
+    assert!(entry.contains("pub fn run() -> std::process::ExitCode"));
+    assert!(entry.contains("fn execute() -> u8"));
+    assert!(dispatch.contains("crate::launch::resolve_launch(launch_facts)"));
+    assert!(resolver.contains("Ok(LaunchTarget::Tui)"));
 
     for forbidden in [
+        "DefaultUiPolicy",
+        "ExplicitUi",
+        "LegacyTui",
+        "NextTui",
         "std::env::var",
         "profile.default_ui",
         "hidden_next",
@@ -20,17 +24,7 @@ fn production_wrappers_are_hard_wired_to_next() {
     ] {
         assert!(
             !production_sources.contains(forbidden),
-            "production policy must not be selected through {forbidden}"
+            "production launch contains {forbidden}"
         );
     }
-}
-
-#[test]
-fn resolver_preserves_both_policy_variants_and_explicit_legacy_override() {
-    let resolver = include_str!("../src/launch/resolver.rs");
-
-    assert!(resolver.contains("DefaultUiPolicy::Legacy => LaunchTarget::LegacyTui"));
-    assert!(resolver.contains("DefaultUiPolicy::Next => LaunchTarget::NextTui"));
-    assert!(resolver.contains("facts.explicit_ui == Some(ExplicitUi::Legacy)"));
-    assert!(resolver.contains("Ok(LaunchTarget::LegacyTui)"));
 }

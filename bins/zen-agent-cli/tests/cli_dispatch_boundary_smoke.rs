@@ -8,8 +8,8 @@ fn read(path: &str) -> String {
 }
 
 #[test]
-fn dispatch_module_exists_and_main_is_the_next_policy_facade() {
-    let main = read("src/main.rs");
+fn dispatch_module_exists_and_main_is_the_entry_facade() {
+    let main = read("src/bin/zen.rs");
     assert!(
         !main.contains("async fn run_cli_command"),
         "run_cli_command must leave main.rs"
@@ -19,8 +19,7 @@ fn dispatch_module_exists_and_main_is_the_next_policy_facade() {
         "run_cli must leave main.rs"
     );
     assert!(main.contains("fn main()"));
-    assert!(main.contains("run_with_policy"));
-    assert!(main.contains("DefaultUiPolicy::Next"));
+    assert!(main.contains("zen_agent_cli::entry::run()"));
     assert!(
         !main.contains("Command::Completions"),
         "completion handling must live in entry.rs"
@@ -61,7 +60,7 @@ fn dispatch_sources_do_not_call_format_helpers_directly() {
 
 #[test]
 fn main_no_longer_defines_subcommand_derive_on_command_tree() {
-    let main = read("src/main.rs");
+    let main = read("src/bin/zen.rs");
     assert!(
         !main.contains("#[derive(Debug, Subcommand)]"),
         "Subcommand derives must leave main.rs after args+dispatch extraction"
@@ -127,7 +126,7 @@ fn m2_root_responsibilities_match_fixture() {
 
 #[test]
 fn main_has_no_cfg_test_parsing_suite() {
-    let main = read("src/main.rs");
+    let main = read("src/bin/zen.rs");
     assert!(
         !main.contains("#[cfg(test)]"),
         "parsing tests must not remain in main.rs"

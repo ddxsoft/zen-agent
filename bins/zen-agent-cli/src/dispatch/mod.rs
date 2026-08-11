@@ -36,7 +36,6 @@ pub use route::{route_command, DispatchRoute};
 
 use crate::args::*;
 use crate::input::InvocationInput;
-use crate::launch::DefaultUiPolicy;
 use anyhow::Result;
 
 pub(crate) fn map_anyhow_error(error: anyhow::Error) -> crate::output::CliError {
@@ -129,13 +128,12 @@ fn launch_facts(
     cli: &Cli,
     input: &InvocationInput,
 ) -> Result<crate::launch::LaunchFacts, crate::launch::UsageError> {
-    let (intent, chat_ui, message_is_explicit) = match cli.command.as_ref() {
-        None => (crate::launch::LaunchIntent::Root, None, false),
+    let (intent, message_is_explicit) = match cli.command.as_ref() {
+        None => (crate::launch::LaunchIntent::Root, false),
         Some(Command::Chat {
             message,
             positional_message,
             plain,
-            ui,
             ..
         }) => (
             if *plain {
@@ -145,7 +143,6 @@ fn launch_facts(
             } else {
                 crate::launch::LaunchIntent::ChatInteractive
             },
-            *ui,
             message.is_some() || positional_message.is_some(),
         ),
         Some(Command::Ask(args)) => (
@@ -154,34 +151,18 @@ fn launch_facts(
             } else {
                 crate::launch::LaunchIntent::Ask
             },
-            None,
             args.explicit_message().is_some(),
         ),
-        Some(_) => (crate::launch::LaunchIntent::Other, None, false),
+        Some(_) => (crate::launch::LaunchIntent::Other, false),
     };
-    if cli.ui.is_some() && chat_ui.is_some() {
-        return Err(crate::launch::UsageError::invalid_ui_combination());
-    }
-    let explicit_ui = cli.ui.or(chat_ui).map(|value| match value {
-        ExplicitUiArg::Legacy => crate::launch::ExplicitUi::Legacy,
-    });
     Ok(crate::launch::LaunchFacts::from_terminal_with_message(
         intent,
-        explicit_ui,
         input.terminal,
         message_is_explicit,
     ))
 }
 
 pub async fn run_cli_typed(cli: Cli, input: InvocationInput) -> RootExecution {
-    run_cli_typed_with_policy(cli, input, DefaultUiPolicy::Next).await
-}
-
-pub async fn run_cli_typed_with_policy(
-    cli: Cli,
-    input: InvocationInput,
-    policy: DefaultUiPolicy,
-) -> RootExecution {
     let launch_facts = launch_facts(&cli, &input);
     let mut piped_stdin = input.piped_stdin;
     let Cli {
@@ -190,7 +171,6 @@ pub async fn run_cli_typed_with_policy(
         output: explicit_output,
         color,
         json,
-        ui: _,
         command,
     } = cli;
     let fallback_output = explicit_output.unwrap_or(if json {
@@ -211,16 +191,13 @@ pub async fn run_cli_typed_with_policy(
             return RootExecution::command(Err(error.into_cli_error()), output, color);
         }
     };
-    let target = match crate::launch::resolve_launch(launch_facts, policy) {
+    let target = match crate::launch::resolve_launch(launch_facts) {
         Ok(target) => target,
         Err(error) => {
             return RootExecution::command(Err(error.into_cli_error()), output, color);
         }
     };
-    if matches!(
-        target,
-        crate::launch::LaunchTarget::LegacyTui | crate::launch::LaunchTarget::NextTui
-    ) {
+    if target == crate::launch::LaunchTarget::Tui {
         let request = match command {
             None => crate::launch::CliTuiRequest {
                 endpoint,
@@ -243,11 +220,7 @@ pub async fn run_cli_typed_with_policy(
             },
             Some(_) => unreachable!("resolver only selects a TUI for root or interactive chat"),
         };
-        return RootExecution::command(
-            crate::launch::launch_tui(target, request).await,
-            output,
-            color,
-        );
+        return RootExecution::command(crate::launch::launch_tui(request).await, output, color);
     }
     let command = command.expect("non-TUI launch always has a command");
     let canonical = match (target, crate::args::into_canonical(command)) {

@@ -1,15 +1,4 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DefaultUiPolicy {
-    Legacy,
-    Next,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExplicitUi {
-    Legacy,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaunchIntent {
     Root,
     ChatInteractive,
@@ -22,8 +11,7 @@ pub enum LaunchIntent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaunchTarget {
-    LegacyTui,
-    NextTui,
+    Tui,
     PlainRepl,
     OneShot,
     Batch,
@@ -58,7 +46,6 @@ impl TerminalFacts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchFacts {
     pub intent: LaunchIntent,
-    pub explicit_ui: Option<ExplicitUi>,
     pub message_is_explicit: bool,
     pub stdin_is_terminal: bool,
     pub stdout_is_terminal: bool,
@@ -67,38 +54,24 @@ pub struct LaunchFacts {
 
 impl LaunchFacts {
     pub const fn root(terminal: TerminalFacts) -> Self {
-        Self::from_terminal(LaunchIntent::Root, None, terminal)
-    }
-
-    pub const fn chat_legacy(terminal: TerminalFacts) -> Self {
-        Self::from_terminal(
-            LaunchIntent::ChatInteractive,
-            Some(ExplicitUi::Legacy),
-            terminal,
-        )
+        Self::from_terminal(LaunchIntent::Root, terminal)
     }
 
     pub const fn non_tty() -> Self {
-        Self::from_terminal(LaunchIntent::Other, None, TerminalFacts::non_terminal())
+        Self::from_terminal(LaunchIntent::Other, TerminalFacts::non_terminal())
     }
 
-    pub const fn from_terminal(
-        intent: LaunchIntent,
-        explicit_ui: Option<ExplicitUi>,
-        terminal: TerminalFacts,
-    ) -> Self {
-        Self::from_terminal_with_message(intent, explicit_ui, terminal, false)
+    pub const fn from_terminal(intent: LaunchIntent, terminal: TerminalFacts) -> Self {
+        Self::from_terminal_with_message(intent, terminal, false)
     }
 
     pub const fn from_terminal_with_message(
         intent: LaunchIntent,
-        explicit_ui: Option<ExplicitUi>,
         terminal: TerminalFacts,
         message_is_explicit: bool,
     ) -> Self {
         Self {
             intent,
-            explicit_ui,
             message_is_explicit,
             stdin_is_terminal: terminal.stdin_is_terminal,
             stdout_is_terminal: terminal.stdout_is_terminal,
@@ -118,13 +91,6 @@ impl UsageError {
         Self {
             code: "TERMINAL_REQUIRED",
             message: "interactive launch requires terminal stdin and stdout",
-        }
-    }
-
-    pub const fn invalid_ui_combination() -> Self {
-        Self {
-            code: "INVALID_UI_COMBINATION",
-            message: "--ui legacy is not valid for this command mode",
         }
     }
 
@@ -151,31 +117,12 @@ impl UsageError {
     }
 }
 
-pub fn resolve_launch(
-    facts: LaunchFacts,
-    policy: DefaultUiPolicy,
-) -> Result<LaunchTarget, UsageError> {
-    if facts.explicit_ui == Some(ExplicitUi::Legacy) {
-        return match facts.intent {
-            LaunchIntent::Root | LaunchIntent::ChatInteractive
-                if facts.stdin_is_terminal && facts.stdout_is_terminal =>
-            {
-                Ok(LaunchTarget::LegacyTui)
-            }
-            LaunchIntent::Root | LaunchIntent::ChatInteractive => {
-                Err(UsageError::terminal_required())
-            }
-            _ => Err(UsageError::invalid_ui_combination()),
-        };
-    }
+pub fn resolve_launch(facts: LaunchFacts) -> Result<LaunchTarget, UsageError> {
     match facts.intent {
         LaunchIntent::Root | LaunchIntent::ChatInteractive
             if facts.stdin_is_terminal && facts.stdout_is_terminal =>
         {
-            Ok(match policy {
-                DefaultUiPolicy::Legacy => LaunchTarget::LegacyTui,
-                DefaultUiPolicy::Next => LaunchTarget::NextTui,
-            })
+            Ok(LaunchTarget::Tui)
         }
         LaunchIntent::ChatMessage => Ok(LaunchTarget::OneShot),
         LaunchIntent::Ask if facts.message_is_explicit || facts.stdin_has_consumable_input => {
