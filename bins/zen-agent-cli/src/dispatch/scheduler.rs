@@ -1,8 +1,8 @@
 use anyhow::Result;
 
-use crate::args::{Command, SchedulerCommand};
+use crate::args::{SchedulerCommand, SchedulerRecoverStaleCommand};
 
-use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, DispatchRoute};
+use super::{CommandContext, CommandResult, DispatchRoute};
 
 pub(crate) fn route(command: &SchedulerCommand) -> DispatchRoute {
     let action = match command {
@@ -21,31 +21,104 @@ pub(crate) async fn dispatch_typed(
     command: SchedulerCommand,
 ) -> CommandResult {
     match command {
-        SchedulerCommand::Status { .. } => {
-            let status = crate::client::get_scheduler_status(context.client.endpoint().to_owned())
-                .await
-                .map_err(|error| crate::output::CliError::from_client(&error))?;
-            let rendered = crate::format_scheduler_status(&status);
-            let data = serde_json::to_value(&status)
-                .map_err(|_| crate::output::CliError::output_write_failed())?;
-            Ok(CommandOutcome::success(CommandPayload::text(
-                data, rendered,
-            )))
-        }
-        command => {
-            super::legacy_outcome(
+        SchedulerCommand::Status { json } => super::rendered_outcome(
+            crate::run_scheduler_status_command(context.client.endpoint().to_owned(), json).await,
+        ),
+        SchedulerCommand::Queue {
+            kind,
+            state,
+            limit,
+            json,
+        } => super::rendered_outcome(
+            crate::run_scheduler_queue_command(
                 context.client.endpoint().to_owned(),
-                Command::Scheduler { command },
+                crate::client::SchedulerQueueQuery {
+                    kind,
+                    execution_state: state,
+                    limit,
+                },
+                json,
             )
-            .await
-        }
+            .await,
+        ),
+        SchedulerCommand::Inspect { kind, id, json } => super::rendered_outcome(
+            crate::run_scheduler_inspect_command(
+                context.client.endpoint().to_owned(),
+                crate::client::SchedulerWorkRef { kind, work_id: id },
+                json,
+            )
+            .await,
+        ),
+        SchedulerCommand::Retry {
+            kind,
+            id,
+            expected_state,
+            expected_updated_at,
+            reason,
+            json,
+        } => super::rendered_outcome(
+            crate::run_scheduler_retry_command(
+                context.client.endpoint().to_owned(),
+                crate::client::SchedulerMutationRequest {
+                    work: crate::client::SchedulerWorkRef { kind, work_id: id },
+                    expected_state,
+                    expected_updated_at,
+                    operator_reason: reason,
+                },
+                json,
+            )
+            .await,
+        ),
+        SchedulerCommand::Cancel {
+            kind,
+            id,
+            expected_state,
+            expected_updated_at,
+            reason,
+            json,
+        } => super::rendered_outcome(
+            crate::run_scheduler_cancel_command(
+                context.client.endpoint().to_owned(),
+                crate::client::SchedulerMutationRequest {
+                    work: crate::client::SchedulerWorkRef { kind, work_id: id },
+                    expected_state,
+                    expected_updated_at,
+                    operator_reason: reason,
+                },
+                json,
+            )
+            .await,
+        ),
+        SchedulerCommand::RecoverStale { command } => match command {
+            SchedulerRecoverStaleCommand::Preview { kind, limit, json } => super::rendered_outcome(
+                crate::run_scheduler_recover_stale_preview_command(
+                    context.client.endpoint().to_owned(),
+                    kind,
+                    limit,
+                    json,
+                )
+                .await,
+            ),
+            SchedulerRecoverStaleCommand::Apply {
+                preview_token,
+                reason,
+                json,
+            } => super::rendered_outcome(
+                crate::run_scheduler_recover_stale_apply_command(
+                    context.client.endpoint().to_owned(),
+                    preview_token,
+                    reason,
+                    json,
+                )
+                .await,
+            ),
+        },
     }
 }
 
 pub(crate) async fn dispatch(context: &CommandContext, command: SchedulerCommand) -> Result<()> {
-    super::run_cli_command(
-        context.client.endpoint().to_owned(),
-        Command::Scheduler { command },
-    )
-    .await
+    dispatch_typed(context, command)
+        .await
+        .map(|_| ())
+        .map_err(anyhow::Error::new)
 }

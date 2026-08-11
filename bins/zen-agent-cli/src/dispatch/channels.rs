@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::args::{ChannelCommand, Command};
+use crate::args::{ChannelCommand, ChannelResetCommand};
 
 use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, DispatchRoute};
 
@@ -60,20 +60,219 @@ pub(crate) async fn dispatch_typed(
                 data, rendered,
             )))
         }
-        command => {
-            super::legacy_outcome(
-                context.client.endpoint().to_owned(),
-                Command::Channel { command },
-            )
-            .await
-        }
+        command => dispatch_action(context.client.endpoint().to_owned(), command).await,
     }
 }
 
 pub(crate) async fn dispatch(context: &CommandContext, command: ChannelCommand) -> Result<()> {
-    super::run_cli_command(
-        context.client.endpoint().to_owned(),
-        Command::Channel { command },
-    )
-    .await
+    dispatch_typed(context, command)
+        .await
+        .map(|_| ())
+        .map_err(anyhow::Error::new)
+}
+
+async fn dispatch_action(endpoint: String, command: ChannelCommand) -> CommandResult {
+    let result = match command {
+        ChannelCommand::List => unreachable!("list handled by typed dispatcher"),
+        ChannelCommand::Enable { adapter_id } => {
+            crate::run_channel_set_enabled_command(endpoint, adapter_id, true).await
+        }
+        ChannelCommand::Disable { adapter_id } => {
+            crate::run_channel_set_enabled_command(endpoint, adapter_id, false).await
+        }
+        ChannelCommand::Test { adapter_id } => {
+            crate::run_channel_test_command(endpoint, adapter_id).await
+        }
+        ChannelCommand::TransportTest { adapter_id } => {
+            crate::run_channel_transport_test_command(endpoint, adapter_id).await
+        }
+        ChannelCommand::FeishuCheck { adapter_id } => {
+            crate::run_feishu_check_command(endpoint, adapter_id).await
+        }
+        ChannelCommand::TransportPoll {
+            adapter_id,
+            cursor,
+            limit,
+        } => crate::run_channel_transport_poll_command(endpoint, adapter_id, cursor, limit).await,
+        ChannelCommand::Submit {
+            adapter_id,
+            external_message_id,
+            external_thread_id,
+            external_user_id,
+            text,
+        } => {
+            crate::run_channel_submit_command(
+                endpoint,
+                adapter_id,
+                external_message_id,
+                external_thread_id,
+                external_user_id,
+                text,
+            )
+            .await
+        }
+        ChannelCommand::Bindings { adapter_id } => {
+            crate::run_channel_bindings_command(endpoint, adapter_id).await
+        }
+        ChannelCommand::Approve {
+            adapter_id,
+            external_user_id,
+            external_thread_id,
+            workspace_id,
+            session_id,
+            reason,
+            operator,
+        } => {
+            crate::run_channel_approve_command(
+                endpoint,
+                adapter_id,
+                external_user_id,
+                external_thread_id,
+                workspace_id,
+                session_id,
+                reason,
+                operator,
+            )
+            .await
+        }
+        ChannelCommand::Reject {
+            adapter_id,
+            external_user_id,
+            external_thread_id,
+            workspace_id,
+            reason,
+            operator,
+        } => {
+            crate::run_channel_reject_command(
+                endpoint,
+                adapter_id,
+                external_user_id,
+                external_thread_id,
+                workspace_id,
+                reason,
+                operator,
+            )
+            .await
+        }
+        ChannelCommand::Reset { command } => match command {
+            ChannelResetCommand::Identity {
+                binding_id,
+                reason,
+                operator,
+            } => {
+                crate::run_channel_reset_command(
+                    endpoint,
+                    "identity".to_owned(),
+                    binding_id,
+                    reason,
+                    operator,
+                )
+                .await
+            }
+            ChannelResetCommand::Thread {
+                binding_id,
+                reason,
+                operator,
+            } => {
+                crate::run_channel_reset_command(
+                    endpoint,
+                    "thread".to_owned(),
+                    binding_id,
+                    reason,
+                    operator,
+                )
+                .await
+            }
+        },
+        ChannelCommand::Rebind {
+            thread_binding_id,
+            session_id,
+            workspace_id,
+            reason,
+            operator,
+        } => {
+            crate::run_channel_rebind_command(
+                endpoint,
+                thread_binding_id,
+                session_id,
+                workspace_id,
+                reason,
+                operator,
+            )
+            .await
+        }
+        ChannelCommand::Decisions { adapter_id, limit } => {
+            crate::run_channel_decisions_command(endpoint, adapter_id, limit).await
+        }
+        ChannelCommand::IngressDiagnostics { adapter_id, limit } => {
+            crate::run_channel_ingress_diagnostics_command(endpoint, adapter_id, limit).await
+        }
+        ChannelCommand::Threads { adapter_id } => {
+            crate::run_channel_threads_command(endpoint, adapter_id).await
+        }
+        ChannelCommand::Delivery { limit } => {
+            crate::run_channel_delivery_command(endpoint, limit).await
+        }
+        ChannelCommand::DeliveryTick { limit } => {
+            crate::run_channel_delivery_tick_command(endpoint, limit).await
+        }
+        ChannelCommand::TransportDeliveryTick { adapter_id, limit } => {
+            crate::run_channel_transport_delivery_tick_command(endpoint, adapter_id, limit).await
+        }
+        ChannelCommand::PairingList { adapter_id, limit } => {
+            crate::run_channel_pairing_list_command(endpoint, adapter_id, limit).await
+        }
+        ChannelCommand::PairingSubmit {
+            adapter_id,
+            external_user_id,
+            external_thread_id,
+            code,
+            action,
+        } => {
+            crate::run_channel_pairing_submit_command(
+                endpoint,
+                adapter_id,
+                external_user_id,
+                external_thread_id,
+                code,
+                action,
+            )
+            .await
+        }
+        ChannelCommand::BindingStatus {
+            adapter_id,
+            external_user_id,
+            external_thread_id,
+        } => {
+            crate::run_channel_binding_status_command(
+                endpoint,
+                adapter_id,
+                external_user_id,
+                external_thread_id,
+            )
+            .await
+        }
+        ChannelCommand::TraceInspect { channel_trace_id } => {
+            crate::run_channel_trace_inspect_command(endpoint, channel_trace_id).await
+        }
+        ChannelCommand::TraceList { limit } => {
+            crate::run_channel_trace_list_command(endpoint, limit).await
+        }
+        ChannelCommand::GatewaySend {
+            gateway_name,
+            external_thread_id,
+            prompt_text,
+            skill_names,
+        } => {
+            crate::run_gateway_send_command(
+                endpoint,
+                gateway_name,
+                external_thread_id,
+                prompt_text,
+                skill_names,
+            )
+            .await
+        }
+    };
+    super::rendered_outcome(result)
 }

@@ -41,3 +41,29 @@ fn conversation_session_task_dispatch_has_no_deprecated_root_fallback() {
     ];
     assert_dispatch_files_exclude(&["chat.rs", "session.rs", "task.rs", "call.rs"], &forbidden);
 }
+
+#[test]
+fn resource_dispatch_has_no_deprecated_root_fallback() {
+    let forbidden = [
+        "Command::Extensions",
+        "Command::Registry",
+        "Command::ExecutableSource",
+        "Command::SkillPackages",
+        "Command::Skills",
+        "Command::SkillCandidates",
+        "Command::LearningIntents",
+        "Command::SkillLifecycle",
+        "Command::GatewaySend",
+        "legacy_outcome",
+    ];
+    assert_dispatch_files_exclude(
+        &[
+            "skills.rs",
+            "mcp.rs",
+            "channels.rs",
+            "knowledge.rs",
+            "scheduler.rs",
+        ],
+        &forbidden,
+    );
+}

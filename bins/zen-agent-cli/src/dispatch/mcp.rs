@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::args::{Command, McpCommand};
+use crate::args::{ExecutableSourceCommand, McpCommand, RegistryCommand};
 
 use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, DispatchRoute};
 
@@ -45,20 +45,200 @@ pub(crate) async fn dispatch_typed(context: &CommandContext, command: McpCommand
                 data, rendered,
             )))
         }
-        command => {
-            super::legacy_outcome(
+        McpCommand::Inspect { server_id } => super::rendered_outcome(
+            crate::run_mcp_inspect_command(context.client.endpoint().to_owned(), server_id).await,
+        ),
+        McpCommand::Enable { server_id } => super::rendered_outcome(
+            crate::run_mcp_set_enabled_command(
                 context.client.endpoint().to_owned(),
-                Command::Mcp { command },
+                server_id,
+                true,
+                "operator enabled".to_owned(),
             )
-            .await
+            .await,
+        ),
+        McpCommand::Disable { server_id, reason } => super::rendered_outcome(
+            crate::run_mcp_set_enabled_command(
+                context.client.endpoint().to_owned(),
+                server_id,
+                false,
+                reason,
+            )
+            .await,
+        ),
+        McpCommand::Check { server_id } => super::rendered_outcome(
+            crate::run_mcp_check_command(context.client.endpoint().to_owned(), server_id).await,
+        ),
+        McpCommand::Authorize { pkce, server_id } => super::rendered_outcome(
+            crate::run_mcp_authorize_command(context.client.endpoint().to_owned(), server_id, pkce)
+                .await,
+        ),
+        McpCommand::AuthorizationStatus { server_id } => super::rendered_outcome(
+            crate::run_mcp_authorization_status_command(
+                context.client.endpoint().to_owned(),
+                server_id,
+            )
+            .await,
+        ),
+        McpCommand::RevokeAuthorization { server_id } => super::rendered_outcome(
+            crate::run_mcp_revoke_authorization_command(
+                context.client.endpoint().to_owned(),
+                server_id,
+            )
+            .await,
+        ),
+        McpCommand::RegistryApply {
+            workspace_id,
+            candidate_id,
+            draft_digest,
+            expected_config_revision,
+        } => super::rendered_outcome(
+            crate::run_mcp_registry_apply_command(
+                context.client.endpoint().to_owned(),
+                workspace_id,
+                candidate_id,
+                draft_digest,
+                expected_config_revision,
+            )
+            .await,
+        ),
+        McpCommand::Registry { command } => {
+            dispatch_registry(context.client.endpoint().to_owned(), command).await
+        }
+        McpCommand::ExecutableSource { command } => {
+            dispatch_executable_source(context.client.endpoint().to_owned(), command).await
         }
     }
 }
 
 pub(crate) async fn dispatch(context: &CommandContext, command: McpCommand) -> Result<()> {
-    super::run_cli_command(
-        context.client.endpoint().to_owned(),
-        Command::Mcp { command },
-    )
-    .await
+    dispatch_typed(context, command)
+        .await
+        .map(|_| ())
+        .map_err(anyhow::Error::new)
+}
+
+async fn dispatch_registry(endpoint: String, command: RegistryCommand) -> CommandResult {
+    let result = match command {
+        RegistryCommand::List => crate::run_registry_list_command(endpoint).await,
+        RegistryCommand::Inspect { registry_id } => {
+            crate::run_registry_inspect_command(endpoint, registry_id).await
+        }
+        RegistryCommand::Refresh { registry_id } => {
+            crate::run_registry_refresh_command(endpoint, registry_id).await
+        }
+        RegistryCommand::Catalog { registry_id } => {
+            crate::run_registry_catalog_command(endpoint, registry_id).await
+        }
+        RegistryCommand::Entry {
+            registry_id,
+            entry_id,
+        } => crate::run_registry_entry_command(endpoint, registry_id, entry_id).await,
+        RegistryCommand::Review {
+            registry_id,
+            entry_id,
+        } => crate::run_registry_review_command(endpoint, registry_id, entry_id).await,
+        RegistryCommand::ApproveReview {
+            review_id,
+            reviewed_by,
+            note,
+        } => {
+            crate::run_registry_approve_review_command(endpoint, review_id, reviewed_by, note).await
+        }
+        RegistryCommand::RejectReview {
+            review_id,
+            reviewed_by,
+            note,
+        } => {
+            crate::run_registry_reject_review_command(endpoint, review_id, reviewed_by, note).await
+        }
+        RegistryCommand::Proposals => crate::run_registry_proposals_command(endpoint).await,
+    };
+    super::rendered_outcome(result)
+}
+
+async fn dispatch_executable_source(
+    endpoint: String,
+    command: ExecutableSourceCommand,
+) -> CommandResult {
+    let result = match command {
+        ExecutableSourceCommand::Inspect {
+            source_kind,
+            source_id,
+        } => crate::run_executable_source_inspect_command(endpoint, source_kind, source_id).await,
+        ExecutableSourceCommand::Enable {
+            source_kind,
+            source_id,
+        } => {
+            crate::run_executable_source_lifecycle_command(
+                endpoint,
+                source_kind,
+                source_id,
+                "enable".to_owned(),
+                "operator enabled".to_owned(),
+                "none".to_owned(),
+            )
+            .await
+        }
+        ExecutableSourceCommand::Disable {
+            source_kind,
+            source_id,
+            reason,
+        } => {
+            crate::run_executable_source_lifecycle_command(
+                endpoint,
+                source_kind,
+                source_id,
+                "disable".to_owned(),
+                reason,
+                "none".to_owned(),
+            )
+            .await
+        }
+        ExecutableSourceCommand::Degrade {
+            source_kind,
+            source_id,
+            reason,
+        } => {
+            crate::run_executable_source_lifecycle_command(
+                endpoint,
+                source_kind,
+                source_id,
+                "degrade".to_owned(),
+                reason,
+                "evidence_only".to_owned(),
+            )
+            .await
+        }
+        ExecutableSourceCommand::Recover {
+            source_kind,
+            source_id,
+        } => {
+            crate::run_executable_source_lifecycle_command(
+                endpoint,
+                source_kind,
+                source_id,
+                "recover".to_owned(),
+                "operator recovered".to_owned(),
+                "none".to_owned(),
+            )
+            .await
+        }
+        ExecutableSourceCommand::RollbackEvidence {
+            source_kind,
+            source_id,
+            reason,
+        } => {
+            crate::run_executable_source_lifecycle_command(
+                endpoint,
+                source_kind,
+                source_id,
+                "rollback_evidence".to_owned(),
+                reason,
+                "evidence_only".to_owned(),
+            )
+            .await
+        }
+    };
+    super::rendered_outcome(result)
 }
