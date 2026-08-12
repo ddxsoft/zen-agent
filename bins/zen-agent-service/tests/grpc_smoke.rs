@@ -2680,46 +2680,19 @@ fn grpc_feishu_transport_check_does_not_construct_scripted_transport_inline() ->
 
 #[tokio::test]
 async fn channel_delivery_ticker_is_disabled_by_default() -> Result<()> {
-    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
-    let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
-        .with_workspace_root(config.workspace_root.clone())
-        .build_app()
-        .await?;
-    service.channel().ensure_builtin_channel_seeds().await?;
-    service
-        .channel()
-        .enable_channel_by_adapter_id("email.default")
-        .await?;
-    service
-        .channel()
-        .approve_channel_binding(ChannelBindingReviewRequest {
-            adapter_id: "email.default".to_owned(),
-            external_user_id: "ticker-default@example.com".to_owned(),
-            external_thread_id: "ticker-default".to_owned(),
-            workspace_id: "default".to_owned(),
-            session_id: None,
-            reason: "ticker disabled smoke".to_owned(),
-            operator_id: "operator:test".to_owned(),
-        })
-        .await?;
-    service
-        .channel()
-        .submit_channel_ingress(ChannelIngressRequest {
-            adapter_id: "email.default".to_owned(),
-            external_message_id: "ticker-default-disabled-msg".to_owned(),
-            external_thread_id: "ticker-default".to_owned(),
-            external_user_id: "ticker-default@example.com".to_owned(),
-            text: "produce an auto queued completion".to_owned(),
-            attachments_json: "[]".to_owned(),
-            cursor: None,
-            received_at: None,
-            skill_names: vec![],
-        })
-        .await?;
+    let (endpoint, _config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
+    seed_email_channel_flow_via_grpc(
+        &mut client,
+        "ticker-default@example.com",
+        "ticker-default",
+        "ticker-default-disabled-msg",
+        "produce an auto queued completion",
+        "ticker disabled smoke",
+    )
+    .await?;
 
     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
     let attempts = client
         .list_channel_delivery_attempts(
             zen_agent_proto::control::ListChannelDeliveryAttemptsRequest { limit: 10 },
@@ -2739,46 +2712,19 @@ async fn channel_delivery_ticker_is_disabled_by_default() -> Result<()> {
 
 #[tokio::test]
 async fn channel_delivery_ticker_sends_due_email_attempts_when_enabled() -> Result<()> {
-    let (endpoint, config, shutdown_tx, server_task) =
+    let (endpoint, _config, shutdown_tx, server_task) =
         spawn_test_server_with_channel_delivery_ticker().await?;
-    let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
-        .with_workspace_root(config.workspace_root.clone())
-        .build_app()
-        .await?;
-    service.channel().ensure_builtin_channel_seeds().await?;
-    service
-        .channel()
-        .enable_channel_by_adapter_id("email.default")
-        .await?;
-    service
-        .channel()
-        .approve_channel_binding(ChannelBindingReviewRequest {
-            adapter_id: "email.default".to_owned(),
-            external_user_id: "ticker-email@example.com".to_owned(),
-            external_thread_id: "ticker-email".to_owned(),
-            workspace_id: "default".to_owned(),
-            session_id: None,
-            reason: "ticker enabled smoke".to_owned(),
-            operator_id: "operator:test".to_owned(),
-        })
-        .await?;
-    service
-        .channel()
-        .submit_channel_ingress(ChannelIngressRequest {
-            adapter_id: "email.default".to_owned(),
-            external_message_id: "ticker-email-enabled-msg".to_owned(),
-            external_thread_id: "ticker-email".to_owned(),
-            external_user_id: "ticker-email@example.com".to_owned(),
-            text: "produce an auto queued completion".to_owned(),
-            attachments_json: "[]".to_owned(),
-            cursor: None,
-            received_at: None,
-            skill_names: vec![],
-        })
-        .await?;
-
     let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
+    seed_email_channel_flow_via_grpc(
+        &mut client,
+        "ticker-email@example.com",
+        "ticker-email",
+        "ticker-email-enabled-msg",
+        "produce an auto queued completion",
+        "ticker enabled smoke",
+    )
+    .await?;
+
     let mut sent = false;
     for _ in 0..20 {
         let attempts = client
@@ -2810,50 +2756,32 @@ async fn channel_delivery_ticker_sends_due_email_attempts_when_enabled() -> Resu
 
 #[tokio::test]
 async fn channel_delivery_ticker_sends_due_feishu_attempts_when_enabled() -> Result<()> {
-    let (endpoint, config, shutdown_tx, server_task) =
+    let (endpoint, _config, shutdown_tx, server_task) =
         spawn_test_server_with_feishu_channel_delivery_ticker().await?;
-    let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
-        .with_workspace_root(config.workspace_root.clone())
-        .build_app()
-        .await?;
-    service.channel().ensure_builtin_channel_seeds().await?;
-    service
-        .channel()
-        .enable_channel_by_adapter_id("feishu.default")
-        .await?;
-    service
-        .channel()
-        .upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))
-        .await?;
-    service
-        .channel()
-        .approve_channel_binding(ChannelBindingReviewRequest {
+    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
+    client
+        .approve_channel_binding(zen_agent_proto::control::ApproveChannelBindingRequest {
             adapter_id: "feishu.default".to_owned(),
             external_user_id: "ou_ticker_feishu_user".to_owned(),
             external_thread_id: "oc_ticker_feishu_chat".to_owned(),
             workspace_id: "default".to_owned(),
-            session_id: None,
+            session_id: String::new(),
             reason: "feishu ticker enabled smoke".to_owned(),
             operator_id: "operator:test".to_owned(),
         })
         .await?;
-    service
-        .channel()
-        .submit_channel_ingress(ChannelIngressRequest {
+    client
+        .submit_channel_ingress(SubmitChannelIngressRequest {
             adapter_id: "feishu.default".to_owned(),
             external_message_id: "ticker-feishu-enabled-msg".to_owned(),
             external_thread_id: "oc_ticker_feishu_chat".to_owned(),
             external_user_id: "ou_ticker_feishu_user".to_owned(),
             text: "produce an auto queued feishu completion".to_owned(),
             attachments_json: "[]".to_owned(),
-            cursor: None,
-            received_at: None,
             skill_names: vec![],
         })
         .await?;
 
-    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
     let mut sent = false;
     for _ in 0..20 {
         let attempts = client
@@ -2885,46 +2813,19 @@ async fn channel_delivery_ticker_sends_due_feishu_attempts_when_enabled() -> Res
 
 #[tokio::test]
 async fn channel_delivery_ticker_uses_worker_lease_status() -> Result<()> {
-    let (endpoint, config, shutdown_tx, server_task) =
+    let (endpoint, _config, shutdown_tx, server_task) =
         spawn_test_server_with_channel_delivery_ticker().await?;
-    let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
-        .with_workspace_root(config.workspace_root.clone())
-        .build_app()
-        .await?;
-    service.channel().ensure_builtin_channel_seeds().await?;
-    service
-        .channel()
-        .enable_channel_by_adapter_id("email.default")
-        .await?;
-    service
-        .channel()
-        .approve_channel_binding(ChannelBindingReviewRequest {
-            adapter_id: "email.default".to_owned(),
-            external_user_id: "ticker-status@example.com".to_owned(),
-            external_thread_id: "ticker-status-thread".to_owned(),
-            workspace_id: "default".to_owned(),
-            session_id: None,
-            reason: "ticker worker status smoke".to_owned(),
-            operator_id: "operator:test".to_owned(),
-        })
-        .await?;
-    service
-        .channel()
-        .submit_channel_ingress(ChannelIngressRequest {
-            adapter_id: "email.default".to_owned(),
-            external_message_id: "ticker-status-msg".to_owned(),
-            external_thread_id: "ticker-status-thread".to_owned(),
-            external_user_id: "ticker-status@example.com".to_owned(),
-            text: "produce an auto queued completion".to_owned(),
-            attachments_json: "[]".to_owned(),
-            cursor: None,
-            received_at: None,
-            skill_names: vec![],
-        })
-        .await?;
+    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
+    seed_email_channel_flow_via_grpc(
+        &mut client,
+        "ticker-status@example.com",
+        "ticker-status-thread",
+        "ticker-status-msg",
+        "produce an auto queued completion",
+        "ticker worker status smoke",
+    )
+    .await?;
 
-    let mut client = ChannelControlClient::connect(endpoint).await?;
     let mut status = None;
     for _ in 0..30 {
         let reply = client
@@ -8513,6 +8414,24 @@ async fn spawn_test_server_with_feishu_channel_delivery_ticker() -> Result<(
     config.channel_delivery_tick_batch_limit = 10;
     config.channel_delivery_ticker_adapter_ids = vec!["feishu.default".to_owned()];
 
+    // Seed Feishu delivery config before the server/ticker opens the DB.
+    {
+        let service = RuntimeTestBuilder::sqlite()
+            .with_database_url(&config.database_url)
+            .with_workspace_root(config.workspace_root.clone())
+            .build_app()
+            .await?;
+        service.channel().ensure_builtin_channel_seeds().await?;
+        service
+            .channel()
+            .enable_channel_by_adapter_id("feishu.default")
+            .await?;
+        service
+            .channel()
+            .upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))
+            .await?;
+    }
+
     let transport = zen_agent_adapters::FeishuOutboundTransport::new(
         zen_agent_adapters::StaticFeishuOutboundSecretResolver::new()
             .with_app_secret("credential.channel.feishu.app_secret", "fixture-app-secret"),
@@ -8545,6 +8464,45 @@ async fn spawn_test_server_with_feishu_channel_delivery_ticker() -> Result<(
     wait_for_health(endpoint.clone()).await?;
 
     Ok((endpoint, returned_config, shutdown_tx, server_task))
+}
+
+async fn seed_email_channel_flow_via_grpc(
+    client: &mut ChannelControlClient<tonic::transport::Channel>,
+    external_user_id: &str,
+    external_thread_id: &str,
+    external_message_id: &str,
+    text: &str,
+    reason: &str,
+) -> Result<()> {
+    client
+        .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
+            adapter_id: "email.default".to_owned(),
+            enabled: true,
+        })
+        .await?;
+    client
+        .approve_channel_binding(zen_agent_proto::control::ApproveChannelBindingRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: external_user_id.to_owned(),
+            external_thread_id: external_thread_id.to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: String::new(),
+            reason: reason.to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    client
+        .submit_channel_ingress(SubmitChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: external_message_id.to_owned(),
+            external_thread_id: external_thread_id.to_owned(),
+            external_user_id: external_user_id.to_owned(),
+            text: text.to_owned(),
+            attachments_json: "[]".to_owned(),
+            skill_names: vec![],
+        })
+        .await?;
+    Ok(())
 }
 
 async fn spawn_test_server_with_feishu_transport_check() -> Result<(
