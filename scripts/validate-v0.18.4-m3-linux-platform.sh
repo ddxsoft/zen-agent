@@ -20,13 +20,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 # Override forced Windows target-dir from .cargo/config.toml for native Linux builds.
+# Only override build.target-dir: env.CARGO_TARGET_DIR table merge via --config is rejected.
 LINUX_TARGET="${CARGO_TARGET_DIR_LINUX:-${ROOT}/target-linux}"
 mkdir -p "${LINUX_TARGET}"
-# CLI --config accepts string env values only (not inline tables).
-CARGO_CFG=(
-  --config "build.target-dir=\"${LINUX_TARGET}\""
-  --config "env.CARGO_TARGET_DIR=\"${LINUX_TARGET}\""
-)
+CARGO_CFG=(--config "build.target-dir=\"${LINUX_TARGET}\"")
 export CARGO_BUILD_JOBS=1
 export CARGO_INCREMENTAL=0
 
