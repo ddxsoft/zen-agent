@@ -54,11 +54,16 @@ fn workspace_dependency_dag_matches_phase1_closure_contract() {
     assert!(service.contains("zen-agent-app = { path = \"../../crates/zen-agent-app\" }"));
     assert!(service.contains("zen-agent-proto = { path = \"../../crates/zen-agent-proto\" }"));
 
-    assert!(cli.contains("zen-agent-proto = { path = \"../../crates/zen-agent-proto\" }"));
-    assert!(!cli.contains("../../crates/zen-agent-app"));
+    // CLI/TUI remain non-runtime clients: they must not depend on zen-agent-app.
+    // After v0.18.4 M2, CLI launches via zen-agent-client / presentation / tui façade;
+    // TUI is a thin library+probe crate over zen-agent-client + zen-agent-tui-app.
+    assert!(cli.contains("zen-agent-client = { path = \"../../crates/zen-agent-client\" }"));
+    assert!(!cli.contains("zen-agent-app = { path = \"../../crates/zen-agent-app\" }"));
 
-    assert!(tui.contains("zen-agent-proto = { path = \"../../crates/zen-agent-proto\" }"));
-    assert!(!tui.contains("../../crates/zen-agent-app"));
+    assert!(tui.contains("zen-agent-client = { path = \"../../crates/zen-agent-client\" }"));
+    assert!(tui.contains("zen-agent-tui-app.workspace = true"));
+    assert!(!tui.contains("zen-agent-app = { path = \"../../crates/zen-agent-app\" }"));
+    assert!(!tui.contains("zen-agent-proto = { path = \"../../crates/zen-agent-proto\" }"));
 
     assert!(app.contains("zen-agent-core = { path = \"../zen-agent-core\" }"));
     assert!(app.contains("zen-agent-domain = { path = \"../zen-agent-domain\" }"));
@@ -66,6 +71,7 @@ fn workspace_dependency_dag_matches_phase1_closure_contract() {
 
     assert!(!proto.contains("../zen-agent-"));
     assert!(closure.contains("zen-agent-service -> zen-agent-app, zen-agent-proto"));
+    // Historical phase-1 closure prose remains frozen; live Cargo DAG evolved in later versions.
     assert!(closure.contains("zen-agent-cli -> zen-agent-proto"));
     assert!(closure.contains("zen-agent-tui -> zen-agent-proto"));
 }

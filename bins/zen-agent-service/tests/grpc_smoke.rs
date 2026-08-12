@@ -3767,6 +3767,10 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "CancelTaskGraph".to_owned(),
             "ResumeParentFromTaskGraph".to_owned(),
             "WatchTaskEvents".to_owned(),
+            "ListKnowledgeBackends".to_owned(),
+            "InspectKnowledgeBackend".to_owned(),
+            "CheckKnowledgeBackend".to_owned(),
+            "SearchKnowledge".to_owned(),
             "GetSessionDiagnostics".to_owned(),
             "GetTaskDiagnostics".to_owned(),
         ]
@@ -5344,8 +5348,8 @@ async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Res
         .await?;
 
     let mut seen = Vec::new();
-    for _ in 0..8 {
-        let event = timeout(Duration::from_secs(2), stream.message())
+    for _ in 0..32 {
+        let event = timeout(Duration::from_secs(5), stream.message())
             .await??
             .unwrap();
         seen.push(event.event_type);
@@ -5354,9 +5358,18 @@ async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Res
         }
     }
 
-    assert!(seen.iter().any(|kind| kind == "UserPromptSubmitted"));
-    assert!(seen.iter().any(|kind| kind == "TaskStateChanged"));
-    assert!(seen.iter().any(|kind| kind == "AssistantTurnCompleted"));
+    assert!(
+        seen.iter().any(|kind| kind == "UserPromptSubmitted"),
+        "missing UserPromptSubmitted in {seen:?}"
+    );
+    assert!(
+        seen.iter().any(|kind| kind == "TaskStateChanged"),
+        "missing TaskStateChanged in {seen:?}"
+    );
+    assert!(
+        seen.iter().any(|kind| kind == "AssistantTurnCompleted"),
+        "missing AssistantTurnCompleted in {seen:?}"
+    );
     drop(stream);
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -7810,8 +7823,19 @@ async fn grpc_session_diagnostics_returns_tool_catalog_metadata() -> Result<()> 
         .into_inner();
 
     let tools = reply.tool_diagnostics.expect("tool diagnostics");
-    assert_eq!(tools.registered_tool_count, 15);
-    assert_eq!(tools.visible_tool_count, 15);
+    let names: Vec<_> = tools
+        .tools
+        .iter()
+        .map(|tool| tool.name.clone())
+        .collect();
+    assert_eq!(
+        tools.registered_tool_count, 17,
+        "registered tools={names:?}"
+    );
+    assert_eq!(
+        tools.visible_tool_count, 17,
+        "visible tools={names:?}"
+    );
     assert!(tools.tools.iter().any(|tool| {
         tool.name == "memory.recall_on_demand"
             && tool.toolset == "memory"

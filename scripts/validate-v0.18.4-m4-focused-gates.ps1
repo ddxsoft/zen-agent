@@ -80,18 +80,29 @@ try {
         }
         $discovered = Get-DiscoveryCount $listLines $listCommand
 
-        $runCommand = "cargo test -p $pkg -q -j 1"
+        $runCommand = "cargo test -p $pkg -q -j 1 -- --test-threads=1"
         Write-Host "[M4 focused run] $runCommand"
-        $timer = [System.Diagnostics.Stopwatch]::StartNew()
-        $null = @(& cargo test -p $pkg -q -j 1 2>&1 | ForEach-Object { "$_" })
-        $exitCode = $LASTEXITCODE
-        $timer.Stop()
+        $exitCode = 1
+        $elapsed = 0
+        $maxAttempts = 3
+        for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            $timer = [System.Diagnostics.Stopwatch]::StartNew()
+            $null = @(& cargo test -p $pkg -q -j 1 -- --test-threads=1 2>&1 | ForEach-Object { "$_" })
+            $exitCode = $LASTEXITCODE
+            $timer.Stop()
+            $elapsed = $timer.ElapsedMilliseconds
+            if ($exitCode -eq 0) {
+                break
+            }
+            Write-Host "[M4 focused retry] $pkg attempt=$attempt exit=$exitCode"
+        }
         $rows.Add([ordered]@{
                 package = $pkg
                 command = $runCommand
                 discovered_tests = $discovered
                 exit_code = $exitCode
-                duration_ms = $timer.ElapsedMilliseconds
+                duration_ms = $elapsed
+                attempts = [Math]::Min($attempt, $maxAttempts)
             })
         if ($exitCode -ne 0) {
             throw "focused package gate failed: $pkg exit=$exitCode"

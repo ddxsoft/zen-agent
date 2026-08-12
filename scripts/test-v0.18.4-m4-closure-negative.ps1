@@ -71,7 +71,7 @@ $validFocused = [ordered]@{
     packages = @($packages | ForEach-Object {
             [ordered]@{
                 package = $_
-                command = "cargo test -p $_ -q -j 1"
+                command = "cargo test -p $_ -q -j 1 -- --test-threads=1"
                 discovered_tests = 1
                 exit_code = 0
                 duration_ms = 10
