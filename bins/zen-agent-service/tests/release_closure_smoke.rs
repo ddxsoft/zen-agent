@@ -5774,3 +5774,81 @@ fn v0_15_6_model_reliability_api_is_additive_typed_and_secret_free() {
         );
     }
 }
+
+#[test]
+fn v0_18_4_release_closure_links_mainline_limits_and_rollback() {
+    const PATHS: [&str; 5] = [
+        "docs/architecture/v0.18/v0.18.4/2026-08-12-zen-agent-v0.18.4-release-closure.md",
+        "docs/architecture/v0.18/2026-08-12-zen-agent-v0.18-mainline-status.md",
+        "docs/operations/2026-08-12-zen-agent-v0.18.4-operator-guide.md",
+        "docs/operations/2026-08-12-zen-agent-v0.18.4-rollback-boundary.md",
+        "docs/plans/v0.18.4/2026-08-12-zen-agent-v0.18.4-m4-implementation-evidence.md",
+    ];
+
+    for path in PATHS {
+        let full = workspace_root().join(path);
+        assert!(full.is_file(), "missing required M4 closure path: {path}");
+        let text = read_workspace_file(path);
+        assert!(
+            !text.contains("release_ready: true"),
+            "{path} must not claim release_ready: true"
+        );
+        assert!(
+            !text.contains("Implemented / Release-ready"),
+            "{path} must not claim Implemented / Release-ready"
+        );
+        assert!(
+            !text.contains("v0.18 Terminal Experience: COMPLETE"),
+            "{path} must not claim Terminal Experience COMPLETE"
+        );
+
+        if text.contains("status: DRAFT") {
+            continue;
+        }
+
+        match path {
+            "docs/architecture/v0.18/v0.18.4/2026-08-12-zen-agent-v0.18.4-release-closure.md"
+            | "docs/plans/v0.18.4/2026-08-12-zen-agent-v0.18.4-m4-implementation-evidence.md" => {
+                assert!(
+                    text.contains("Implemented / Qualification-closed")
+                        || text.contains("classification: Implemented / Qualification-closed"),
+                    "{path} must record Qualification-closed"
+                );
+                assert!(
+                    text.contains("serialized_workspace_regression: NOT RUN")
+                        || text.contains("serialized workspace regression: NOT RUN")
+                        || text.contains("serialized_workspace_final_gate: NOT RUN"),
+                    "{path} must record serialized NOT RUN"
+                );
+                assert!(
+                    text.contains("release_ready: false"),
+                    "{path} must keep release_ready: false"
+                );
+            }
+            "docs/architecture/v0.18/2026-08-12-zen-agent-v0.18-mainline-status.md" => {
+                assert!(
+                    text.contains("v0.18 Terminal Experience: INCOMPLETE"),
+                    "{path} must keep Terminal Experience INCOMPLETE"
+                );
+                assert!(
+                    text.contains("terminal mainline release-ready: false")
+                        || text.contains("release_ready: false"),
+                    "{path} must keep mainline release-ready false"
+                );
+            }
+            "docs/operations/2026-08-12-zen-agent-v0.18.4-operator-guide.md" => {
+                assert!(
+                    !text.contains("--ui legacy"),
+                    "{path} must not advertise --ui legacy"
+                );
+            }
+            "docs/operations/2026-08-12-zen-agent-v0.18.4-rollback-boundary.md" => {
+                assert!(
+                    text.contains("matching-set") || text.contains("matching set"),
+                    "{path} must describe matching-set rollback"
+                );
+            }
+            _ => {}
+        }
+    }
+}

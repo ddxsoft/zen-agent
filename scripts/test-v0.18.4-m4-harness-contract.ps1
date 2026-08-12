@@ -71,18 +71,18 @@ if ($closureText -notmatch 'INCOMPLETE') {
 }
 
 # Success path must never unlock Release-ready / COMPLETE / serialized PASS.
-if ($closureText -match "release_ready\s*=\s*\$true") {
+if ($closureText -match 'release_ready\s*=\s*\$true') {
     throw 'closure validator must not set release_ready = $true'
 }
 if ($closureText -match 'Implemented / Release-ready') {
     throw 'closure validator must not emit Implemented / Release-ready'
 }
-if ($closureText -match 'Terminal Experience:\s*COMPLETE|v0_18_terminal_experience.*=.*COMPLETE|COMPLETE') {
+if ($closureText -cmatch 'Terminal Experience:\s*COMPLETE|v0_18_terminal_experience.*=.*COMPLETE|(?<![A-Za-z_])COMPLETE(?![A-Za-z_])') {
     # COMPLETE is only allowed inside rejection/forbidden checks.
     $lines = $closureText -split "`r?`n"
     $bad = @($lines | Where-Object {
-            $_ -match 'COMPLETE' -and
-            $_ -notmatch 'forbidden|reject|Assert-|throw|must not|never|INCOMPLETE'
+            $_ -cmatch '(?<![A-Za-z_])COMPLETE(?![A-Za-z_])' -and
+            $_ -notmatch 'forbidden|reject|Assert-|throw|must not|never|INCOMPLETE|-cmatch|-match'
         })
     if ($bad.Count -gt 0) {
         throw "closure validator appears to emit COMPLETE on a success path: $($bad[0])"
