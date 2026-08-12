@@ -1,9 +1,9 @@
 # Zen Agent 操作指南
 
-> 当前开发版本：**v0.18.4 M2**（Legacy TUI retirement；尚未 release-ready）
-> 最后更新：2026-08-11
+> 当前开发版本：**v0.18.4 M4**（Qualification-closed；`release_ready: false`；serialized gate NOT RUN）
+> 最后更新：2026-08-12
 
-本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.18.4 M2 已移除 Legacy TUI 选择器、独立 TUI 二进制与旧仪表盘运行时；当前唯一终端客户端入口是 `zen`。M2 后续恢复演练和最终门禁尚未完成，因此本页不声明 release-ready。
+本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.18.4 已完成 M1–M3 与 M4 qualification（focused/security/performance/Windows/Linux/artifact/matching-set rollback）。当前唯一终端客户端入口是 `zen`。serialized workspace final gate 仍为 **NOT RUN**，因此本页不声明 release-ready，也不声明 v0.18 Terminal Experience COMPLETE。
 
 ---
 
@@ -32,7 +32,7 @@
 
 | 版本 | 主题 | 文档 |
 | --- | --- | --- |
-| v0.18.4 | CLI compatibility + Legacy TUI retirement（M1 implemented；M2 in progress / not release-ready） | [command migration guide](2026-08-11-zen-agent-v0.18.4-command-migration-guide.md) / [M2 TUI migration guide](2026-08-11-zen-agent-v0.18.4-m2-tui-migration-guide.md) / [development milestones](../architecture/v0.18/v0.18.4/2026-08-11-zen-agent-v0.18.4-development-milestones.md) |
+| v0.18.4 | Qualification-closed（M1–M3 PASS；M4 qualification PASS；serialized NOT RUN；not release-ready） | [operator guide](2026-08-12-zen-agent-v0.18.4-operator-guide.md) / [migration guide](2026-08-12-zen-agent-v0.18.4-migration-guide.md) / [known limitations](2026-08-12-zen-agent-v0.18.4-known-limitations.md) / [rollback boundary](2026-08-12-zen-agent-v0.18.4-rollback-boundary.md) / [release validation](2026-08-12-zen-agent-v0.18.4-release-validation-notes.md) / [qualification closure](../architecture/v0.18/v0.18.4/2026-08-12-zen-agent-v0.18.4-release-closure.md) / [mainline status](../architecture/v0.18/2026-08-12-zen-agent-v0.18-mainline-status.md) / [command migration guide](2026-08-11-zen-agent-v0.18.4-command-migration-guide.md) / [M2 TUI migration guide](2026-08-11-zen-agent-v0.18.4-m2-tui-migration-guide.md) / [development milestones](../architecture/v0.18/v0.18.4/2026-08-11-zen-agent-v0.18.4-development-milestones.md) |
 | v0.18.3 | Unified CLI + Chat-first omitted-ui TTY default（`--ui legacy` 保留；`Implemented / Default-switched / Conditional`） | [release closure](../architecture/v0.18/v0.18.3/2026-08-11-zen-agent-v0.18.3-release-closure.md) / [operator guide](2026-08-11-zen-agent-v0.18.3-operator-guide.md) / [known limitations](2026-08-11-zen-agent-v0.18.3-known-limitations.md) / [rollback boundary](2026-08-11-zen-agent-v0.18.3-rollback-boundary.md) / [release validation](2026-08-11-zen-agent-v0.18.3-release-validation-notes.md) / [command migration guide](2026-08-10-zen-agent-v0.18.3-command-migration-guide.md) / [M5 evidence](../plans/v0.18.3/2026-08-11-zen-agent-v0.18.3-m5-implementation-evidence.md) |
 | v0.18.2 | Virtualized rich rendering + operator work views preview (opt-in `--ui next`) | [preview guide](2026-08-09-zen-agent-v0.18.2-tui-preview-guide.md) / [known limitations](2026-08-09-zen-agent-v0.18.2-known-limitations.md) / [rollback](2026-08-09-zen-agent-v0.18.2-rollback-boundary.md) / [release validation](2026-08-09-zen-agent-v0.18.2-release-validation-notes.md) / [default-switch draft](2026-08-09-zen-agent-v0.18.3-default-switch-rollback-procedure-draft.md) / [release closure](../architecture/v0.18/v0.18.2/2026-08-09-zen-agent-v0.18.2-release-closure.md) |
 | v0.18.1 | TUI Application Core and Chat-first preview (opt-in `--ui next`) | [preview guide](2026-08-08-zen-agent-v0.18.1-tui-preview-guide.md) / [known limitations](2026-08-08-zen-agent-v0.18.1-known-limitations.md) / [rollback](2026-08-08-zen-agent-v0.18.1-rollback-boundary.md) / [release validation](2026-08-08-zen-agent-v0.18.1-release-validation-notes.md) / [release closure](../architecture/v0.18/v0.18.1/2026-08-08-zen-agent-v0.18.1-release-closure.md) |
