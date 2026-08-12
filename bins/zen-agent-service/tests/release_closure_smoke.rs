@@ -5317,7 +5317,7 @@ fn v0_13_3_boundary_audit_keeps_daily_plans_read_only() {
     let projection =
         read_workspace_file("crates/zen-agent-app/src/extensions/skill_daily_plan_projection.rs");
     let client = read_workspace_file("crates/zen-agent-client/src/skill.rs");
-    let cli = read_workspace_file("bins/zen-agent-cli/src/lib.rs");
+    let cli = read_workspace_file("bins/zen-agent-cli/src/commands/mod.rs");
     let chat = read_workspace_file("bins/zen-agent-cli/src/chat_repl.rs");
     let preview = read_workspace_file("crates/zen-agent-tui-app/src/preview.rs");
     let reducer = read_workspace_file("crates/zen-agent-tui-app/src/app/reducer.rs");
