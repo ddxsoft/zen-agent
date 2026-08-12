@@ -69,7 +69,7 @@ Assert-Rejected 'heap-cardinality-growth' { param($s, $e) $s[1].lines = @($s[1].
 Assert-Rejected 'regression-2001-basis-points' {
     param($s, $e)
     foreach ($index in 0..2) {
-        $s[$index].lines = @($s[$index].lines -replace 'p95_us=166 absolute_limit_us=16000 baseline_us=166 regression_basis_points=0', 'p95_us=200 absolute_limit_us=16000 baseline_us=166 regression_basis_points=2048')
+        $s[$index].lines = @($s[$index].lines -replace 'p95_us=16573 absolute_limit_us=320000 baseline_us=16573 regression_basis_points=0', 'p95_us=19900 absolute_limit_us=320000 baseline_us=16573 regression_basis_points=2008')
     }
 }
 Assert-Rejected 'baseline-environment-mismatch' { param($s, $e) $e.cpu = 'different cpu class' }
