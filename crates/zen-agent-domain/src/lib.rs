@@ -119,8 +119,10 @@ pub use coder_tools::{
 };
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context::{
-    CanaryPromotionAssessmentInput, CanaryPromotionAssessmentIntent, CanaryPromotionRecord,
-    CanarySloVerdict, ContextAssemblyPlan, ContextBudgetPolicy, ContextBudgetPolicyOverride,
+    resolve_context_budget_envelope, utilization_percent, CanaryPromotionAssessmentInput,
+    CanaryPromotionAssessmentIntent, CanaryPromotionRecord, CanarySloVerdict, ContextAssemblyPlan,
+    ContextBudgetDegradedReason, ContextBudgetEnvelope, ContextBudgetEnvelopeError,
+    ContextBudgetEnvelopeInput, ContextBudgetPolicy, ContextBudgetPolicyOverride,
     ContextDropReason, ContextGuardState, ContextPolicyResolutionInput, ContextPolicySource,
     ContextPressureSource, ContextReductionLlmCanaryOverride, ContextReductionPolicy,
     ContextReductionPolicyOverride, ContextReductionPolicyResolutionInput, ContextReductionStats,

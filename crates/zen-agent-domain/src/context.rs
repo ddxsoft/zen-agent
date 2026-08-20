@@ -20,6 +20,156 @@ pub const CONTEXT_REDUCTION_DEGRADED_LLM_VALIDATION_FAILED: &str = "llm_validati
 pub const CONTEXT_REDUCTION_DEGRADED_LLM_BREAKER_OPEN: &str = "llm_breaker_open";
 pub const CONTEXT_REDUCTION_DEGRADED_LLM_PROVIDER_TIMEOUT: &str = "llm_provider_timeout";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextBudgetDegradedReason {
+    ProviderWindowMissingFallback,
+}
+
+impl ContextBudgetDegradedReason {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::ProviderWindowMissingFallback => "provider_window_missing_fallback",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextBudgetEnvelopeInput {
+    pub provider_window_units: Option<u32>,
+    pub policy_max_context_units: Option<u32>,
+    pub requested_output_units: u32,
+    pub min_output_reserve_units: u32,
+    pub tool_schema_reserve_units: u32,
+    pub protocol_overhead_units: u32,
+    pub safety_margin_units: u32,
+    pub missing_provider_safety_margin_units: u32,
+    pub compaction_trigger_percent: u8,
+    pub hard_limit_percent: u8,
+    pub estimator_revision: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextBudgetEnvelope {
+    pub provider_window_units: u32,
+    pub effective_window_units: u32,
+    pub requested_output_units: u32,
+    pub output_reserve_units: u32,
+    pub provider_input_capacity_units: u32,
+    pub tool_schema_reserve_units: u32,
+    pub protocol_overhead_units: u32,
+    pub safety_margin_units: u32,
+    pub hard_input_limit_units: u32,
+    pub candidate_capacity_units: u32,
+    pub soft_trigger_units: u32,
+    pub estimator_revision: u16,
+    pub degraded_reason: Option<ContextBudgetDegradedReason>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContextBudgetEnvelopeError {
+    ProviderWindowIsZero,
+    InvalidPercentOrder {
+        compaction_trigger_percent: u8,
+        hard_limit_percent: u8,
+    },
+    OutputReserveExceedsWindow {
+        output_reserve_units: u32,
+        effective_window_units: u32,
+    },
+    InsufficientInputCapacity,
+    ArithmeticOverflow,
+}
+
+pub fn utilization_percent(used_units: u32, limit_units: u32) -> u8 {
+    if limit_units == 0 {
+        return 100;
+    }
+    let numerator = u64::from(used_units).saturating_mul(100);
+    numerator.div_ceil(u64::from(limit_units)).min(100) as u8
+}
+
+pub fn resolve_context_budget_envelope(
+    input: ContextBudgetEnvelopeInput,
+) -> Result<ContextBudgetEnvelope, ContextBudgetEnvelopeError> {
+    if !(input.compaction_trigger_percent < input.hard_limit_percent
+        && input.hard_limit_percent <= 100)
+    {
+        return Err(ContextBudgetEnvelopeError::InvalidPercentOrder {
+            compaction_trigger_percent: input.compaction_trigger_percent,
+            hard_limit_percent: input.hard_limit_percent,
+        });
+    }
+
+    let (provider_window_units, degraded_reason) = match input.provider_window_units {
+        Some(0) => return Err(ContextBudgetEnvelopeError::ProviderWindowIsZero),
+        Some(value) => (value, None),
+        None => (
+            LEGACY_DEFAULT_MAX_CONTEXT_UNITS,
+            Some(ContextBudgetDegradedReason::ProviderWindowMissingFallback),
+        ),
+    };
+    let policy_window_units = input
+        .policy_max_context_units
+        .unwrap_or(provider_window_units);
+    let effective_window_units = provider_window_units.min(policy_window_units);
+    let output_reserve_units = input
+        .requested_output_units
+        .max(input.min_output_reserve_units);
+    if output_reserve_units > effective_window_units {
+        return Err(ContextBudgetEnvelopeError::OutputReserveExceedsWindow {
+            output_reserve_units,
+            effective_window_units,
+        });
+    }
+
+    let provider_input_capacity_units = effective_window_units
+        .checked_sub(output_reserve_units)
+        .ok_or(ContextBudgetEnvelopeError::ArithmeticOverflow)?;
+    let safety_margin_units = if degraded_reason.is_some() {
+        input.missing_provider_safety_margin_units
+    } else {
+        input.safety_margin_units
+    };
+    let hard_ceiling = u64::from(provider_input_capacity_units)
+        .checked_mul(u64::from(input.hard_limit_percent))
+        .ok_or(ContextBudgetEnvelopeError::ArithmeticOverflow)?
+        / 100;
+    let hard_ceiling =
+        u32::try_from(hard_ceiling).map_err(|_| ContextBudgetEnvelopeError::ArithmeticOverflow)?;
+    let hard_input_limit_units = hard_ceiling
+        .checked_sub(safety_margin_units)
+        .ok_or(ContextBudgetEnvelopeError::InsufficientInputCapacity)?;
+    let candidate_capacity_units = hard_input_limit_units
+        .checked_sub(input.protocol_overhead_units)
+        .ok_or(ContextBudgetEnvelopeError::InsufficientInputCapacity)?;
+    let soft_trigger_units = u32::try_from(
+        u64::from(provider_input_capacity_units)
+            .checked_mul(u64::from(input.compaction_trigger_percent))
+            .ok_or(ContextBudgetEnvelopeError::ArithmeticOverflow)?
+            / 100,
+    )
+    .map_err(|_| ContextBudgetEnvelopeError::ArithmeticOverflow)?;
+    if soft_trigger_units >= hard_input_limit_units {
+        return Err(ContextBudgetEnvelopeError::InsufficientInputCapacity);
+    }
+
+    Ok(ContextBudgetEnvelope {
+        provider_window_units,
+        effective_window_units,
+        requested_output_units: input.requested_output_units,
+        output_reserve_units,
+        provider_input_capacity_units,
+        tool_schema_reserve_units: input.tool_schema_reserve_units,
+        protocol_overhead_units: input.protocol_overhead_units,
+        safety_margin_units,
+        hard_input_limit_units,
+        candidate_capacity_units,
+        soft_trigger_units,
+        estimator_revision: input.estimator_revision,
+        degraded_reason,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextBudgetPolicy {
     pub max_context_units: Option<u32>,

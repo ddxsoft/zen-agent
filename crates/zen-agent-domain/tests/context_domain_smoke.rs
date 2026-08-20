@@ -1,9 +1,10 @@
 use uuid::Uuid;
 use zen_agent_domain::{
-    ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextPolicyResolutionInput,
-    ContextPolicySource, ContextPressureSource, ContextReductionPolicy,
-    ProviderUsageCalibrationKey, ProviderUsageCalibrationRecord, ReductionInvocation,
-    ReductionOutcome,
+    resolve_context_budget_envelope, utilization_percent, ContextBudgetDegradedReason,
+    ContextBudgetEnvelopeError, ContextBudgetEnvelopeInput, ContextBudgetPolicy,
+    ContextBudgetPolicyOverride, ContextPolicyResolutionInput, ContextPolicySource,
+    ContextPressureSource, ContextReductionPolicy, ProviderUsageCalibrationKey,
+    ProviderUsageCalibrationRecord, ReductionInvocation, ReductionOutcome,
 };
 
 #[test]
@@ -904,4 +905,108 @@ fn canary_promotion_assessment_stopped_is_explicit_and_non_promoting() {
         zen_agent_domain::CanarySloVerdict::Stopped
     );
     assert_eq!(record.pressure_improvement_x100, Some(20));
+}
+
+fn envelope_input(
+    provider_window_units: Option<u32>,
+    policy_max_context_units: Option<u32>,
+) -> ContextBudgetEnvelopeInput {
+    ContextBudgetEnvelopeInput {
+        provider_window_units,
+        policy_max_context_units,
+        requested_output_units: 1_024,
+        min_output_reserve_units: 512,
+        tool_schema_reserve_units: 256,
+        protocol_overhead_units: 128,
+        safety_margin_units: 64,
+        missing_provider_safety_margin_units: 800,
+        compaction_trigger_percent: 70,
+        hard_limit_percent: 90,
+        estimator_revision: 1,
+    }
+}
+
+#[test]
+fn utilization_percent_is_ceil_bounded_and_zero_limit_fails_safe() {
+    assert_eq!(utilization_percent(1, 3), 34);
+    assert_eq!(utilization_percent(0, 3), 0);
+    assert_eq!(utilization_percent(u32::MAX, 1), 100);
+    assert_eq!(utilization_percent(1, 0), 100);
+}
+
+#[test]
+fn budget_envelope_clamps_policy_to_provider_and_reserves_once() {
+    let envelope = resolve_context_budget_envelope(envelope_input(Some(64_000), Some(128_000)))
+        .expect("ordinary policy override must clamp to provider window");
+    assert_eq!(envelope.provider_window_units, 64_000);
+    assert_eq!(envelope.effective_window_units, 64_000);
+    assert_eq!(envelope.output_reserve_units, 1_024);
+    assert_eq!(envelope.provider_input_capacity_units, 62_976);
+    assert_eq!(envelope.hard_input_limit_units, 56_614);
+    assert_eq!(envelope.candidate_capacity_units, 56_486);
+    assert_eq!(envelope.soft_trigger_units, 44_083);
+    assert_eq!(envelope.tool_schema_reserve_units, 256);
+    assert_eq!(envelope.protocol_overhead_units, 128);
+    assert_eq!(envelope.degraded_reason, None);
+}
+
+#[test]
+fn budget_envelope_uses_conservative_missing_provider_fallback() {
+    let envelope = resolve_context_budget_envelope(envelope_input(None, Some(16_000)))
+        .expect("missing provider metadata uses bounded legacy fallback");
+    assert_eq!(envelope.provider_window_units, 8_000);
+    assert_eq!(envelope.effective_window_units, 8_000);
+    assert_eq!(envelope.safety_margin_units, 800);
+    assert_eq!(
+        envelope.degraded_reason,
+        Some(ContextBudgetDegradedReason::ProviderWindowMissingFallback)
+    );
+}
+
+#[test]
+fn budget_envelope_rejects_invalid_capacity_and_percent_order() {
+    let mut invalid_percent = envelope_input(Some(8_000), Some(8_000));
+    invalid_percent.compaction_trigger_percent = 90;
+    invalid_percent.hard_limit_percent = 90;
+    assert_eq!(
+        resolve_context_budget_envelope(invalid_percent),
+        Err(ContextBudgetEnvelopeError::InvalidPercentOrder {
+            compaction_trigger_percent: 90,
+            hard_limit_percent: 90,
+        })
+    );
+
+    let mut output_exhausted = envelope_input(Some(1_000), Some(1_000));
+    output_exhausted.requested_output_units = 1_001;
+    assert_eq!(
+        resolve_context_budget_envelope(output_exhausted),
+        Err(ContextBudgetEnvelopeError::OutputReserveExceedsWindow {
+            output_reserve_units: 1_001,
+            effective_window_units: 1_000,
+        })
+    );
+}
+
+#[test]
+fn budget_envelope_properties_hold_near_u32_max() {
+    let mut previous_percent = 0;
+    for used_units in [0, 1, 2, 3, 1_000, u32::MAX] {
+        let percent = utilization_percent(used_units, u32::MAX);
+        assert!(percent >= previous_percent);
+        assert!(percent <= 100);
+        previous_percent = percent;
+    }
+
+    for safety_margin_units in [0, 1, 10_000, 100_000] {
+        let mut input = envelope_input(Some(u32::MAX), Some(u32::MAX));
+        input.requested_output_units = 1;
+        input.min_output_reserve_units = 1;
+        input.protocol_overhead_units = 0;
+        input.safety_margin_units = safety_margin_units;
+        input.missing_provider_safety_margin_units = 0;
+        let envelope =
+            resolve_context_budget_envelope(input).expect("large arithmetic stays valid");
+        assert!(envelope.hard_input_limit_units <= envelope.provider_window_units);
+        assert!(envelope.soft_trigger_units < envelope.hard_input_limit_units);
+    }
 }
