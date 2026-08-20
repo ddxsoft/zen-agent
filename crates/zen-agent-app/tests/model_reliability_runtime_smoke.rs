@@ -82,7 +82,7 @@ impl ChatModelPort for ShadowParityModel {
 
 async fn capture_shadow_parity_requests(
     shadow_enabled: bool,
-) -> Result<Vec<ChatCompletionRequest>> {
+) -> Result<(Vec<ChatCompletionRequest>, Vec<ModelCallStartedPayload>)> {
     let model = ShadowParityModel::default();
     let requests = model.requests.clone();
     let mut policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
@@ -95,16 +95,28 @@ async fn capture_shadow_parity_requests(
     let started = service.session().start_session().await?;
     service
         .session()
-        .submit_prompt(started.session_id, "shadow parity prompt".to_owned())
+        .submit_prompt(
+            started.session_id.clone(),
+            "shadow parity prompt".to_owned(),
+        )
         .await?;
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let started_payloads = events
+        .iter()
+        .filter(|event| event.event_kind == "ModelCallStarted")
+        .map(|event| serde_json::from_str(&event.payload_json))
+        .collect::<Result<Vec<_>, _>>()?;
     let captured = requests.lock().expect("requests lock").clone();
-    Ok(captured)
+    Ok((captured, started_payloads))
 }
 
 #[tokio::test]
 async fn global_planner_shadow_keeps_legacy_request_byte_for_byte() -> Result<()> {
-    let shadow_off = capture_shadow_parity_requests(false).await?;
-    let shadow_on = capture_shadow_parity_requests(true).await?;
+    let (shadow_off, shadow_off_events) = capture_shadow_parity_requests(false).await?;
+    let (shadow_on, shadow_on_events) = capture_shadow_parity_requests(true).await?;
 
     assert_eq!(shadow_on, shadow_off);
     assert_eq!(shadow_on.len(), 2, "fixture must enter ToolLoop once");
@@ -141,8 +153,26 @@ async fn global_planner_shadow_keeps_legacy_request_byte_for_byte() -> Result<()
         .any(|candidate| candidate.source == zen_agent_domain::ContextSourceKind::CurrentUser));
     assert!(tool_loop_candidates.iter().any(|candidate| {
         candidate.source == zen_agent_domain::ContextSourceKind::ActiveToolChain
-            && candidate.id.as_str().starts_with("message:active-tool-chain:")
+            && candidate
+                .id
+                .as_str()
+                .starts_with("message:active-tool-chain:")
     }));
+    assert!(shadow_off_events
+        .iter()
+        .any(|payload| payload.global_planner_shadow_state == "disabled"));
+    let enabled = shadow_on_events
+        .iter()
+        .find(|payload| payload.global_planner_shadow_state.starts_with("planned_"))
+        .expect("enabled shadow attempt evidence");
+    assert!(enabled.global_planner_shadow_reason.is_some());
+    assert!(enabled.global_planner_candidate_count > 0);
+    assert!(enabled.global_planner_decision_count > 0);
+    assert!(enabled.global_planner_estimated_input_units.is_some());
+    assert!(enabled.global_planner_rendered_input_units.is_some());
+    let encoded = serde_json::to_string(enabled)?;
+    assert!(!encoded.contains("shadow parity prompt"));
+    assert!(!encoded.contains("shadow parity tool"));
     Ok(())
 }
 

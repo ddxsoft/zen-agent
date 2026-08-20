@@ -258,6 +258,22 @@ pub struct ModelCallStartedPayload {
     pub tool_calls_unsupported_reason: Option<String>,
     #[serde(default)]
     pub max_context_units: Option<u32>,
+    #[serde(default)]
+    pub global_planner_shadow_state: String,
+    #[serde(default)]
+    pub global_planner_shadow_reason: Option<String>,
+    #[serde(default)]
+    pub global_planner_candidate_count: u32,
+    #[serde(default)]
+    pub global_planner_decision_count: u32,
+    #[serde(default)]
+    pub global_planner_estimated_input_units: Option<u32>,
+    #[serde(default)]
+    pub global_planner_rendered_input_units: Option<u32>,
+    #[serde(default)]
+    pub global_planner_estimate_drift_units: Option<i64>,
+    #[serde(default)]
+    pub global_planner_requires_reduction: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -214,6 +214,14 @@ fn assert_runtime_event_domain_smoke() {
         tool_calls_state: String::new(),
         tool_calls_unsupported_reason: None,
         max_context_units: None,
+        global_planner_shadow_state: String::new(),
+        global_planner_shadow_reason: None,
+        global_planner_candidate_count: 0,
+        global_planner_decision_count: 0,
+        global_planner_estimated_input_units: None,
+        global_planner_rendered_input_units: None,
+        global_planner_estimate_drift_units: None,
+        global_planner_requires_reduction: false,
     };
     let model_completed = ModelCallCompletedPayload {
         task_id: "task-1".to_owned(),
@@ -367,6 +375,14 @@ fn model_call_started_payload_carries_provider_metadata_snapshot() -> anyhow::Re
         tool_calls_state: "unsupported".to_owned(),
         tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
         max_context_units: Some(4_000),
+        global_planner_shadow_state: "planned_match".to_owned(),
+        global_planner_shadow_reason: Some("required_candidate".to_owned()),
+        global_planner_candidate_count: 3,
+        global_planner_decision_count: 3,
+        global_planner_estimated_input_units: Some(100),
+        global_planner_rendered_input_units: Some(101),
+        global_planner_estimate_drift_units: Some(1),
+        global_planner_requires_reduction: false,
     };
 
     let encoded = serde_json::to_string(&payload)?;
@@ -379,6 +395,29 @@ fn model_call_started_payload_carries_provider_metadata_snapshot() -> anyhow::Re
         decoded.tool_calls_unsupported_reason.as_deref(),
         Some("model_unsupported")
     );
+    Ok(())
+}
+
+#[test]
+fn model_call_started_payload_loads_legacy_json_with_shadow_defaults() -> anyhow::Result<()> {
+    let legacy = r#"{
+        "task_id":"task-legacy","provider":"stub","model":"stub",
+        "streaming_state":"unsupported","model_call_id":"call-legacy",
+        "attempt_id":"attempt-legacy","attempt_no":1,"provider_generation":0,
+        "is_fallback":false,"streaming_unsupported_reason":null,
+        "tool_calls_state":"supported","tool_calls_unsupported_reason":null,
+        "max_context_units":8000
+    }"#;
+
+    let decoded: ModelCallStartedPayload = serde_json::from_str(legacy)?;
+    assert_eq!(decoded.global_planner_shadow_state, "");
+    assert_eq!(decoded.global_planner_shadow_reason, None);
+    assert_eq!(decoded.global_planner_candidate_count, 0);
+    assert_eq!(decoded.global_planner_decision_count, 0);
+    assert_eq!(decoded.global_planner_estimated_input_units, None);
+    assert_eq!(decoded.global_planner_rendered_input_units, None);
+    assert_eq!(decoded.global_planner_estimate_drift_units, None);
+    assert!(!decoded.global_planner_requires_reduction);
     Ok(())
 }
 

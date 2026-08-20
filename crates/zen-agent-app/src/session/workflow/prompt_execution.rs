@@ -185,6 +185,14 @@ impl PromptExecutionWorkflow {
             tool_calls_state: metadata.tool_calls_state.clone(),
             tool_calls_unsupported_reason: metadata.tool_calls_unsupported_reason.clone(),
             max_context_units: metadata.max_context_units,
+            global_planner_shadow_state: "disabled".to_owned(),
+            global_planner_shadow_reason: None,
+            global_planner_candidate_count: 0,
+            global_planner_decision_count: 0,
+            global_planner_estimated_input_units: None,
+            global_planner_rendered_input_units: None,
+            global_planner_estimate_drift_units: None,
+            global_planner_requires_reduction: false,
         }
     }
 

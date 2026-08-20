@@ -2,3 +2,4 @@ pub(crate) mod candidate;
 pub(crate) mod estimator;
 pub(crate) mod planner;
 pub(crate) mod renderer;
+pub(crate) mod trace;

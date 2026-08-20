@@ -53,6 +53,47 @@ fn context_diagnostics_do_not_expose_raw_secret_like_values() {
     assert!(note.contains("[REDACTED]"));
 }
 
+#[tokio::test]
+async fn planner_shadow_diagnostics_expose_only_bounded_summary() -> Result<()> {
+    let mut policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
+    policy.global_context_planner_shadow_enabled = true;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(policy)
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    let candidate_content_sentinel = "m2-shadow-candidate-content-must-not-leak";
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            candidate_content_sentinel.to_owned(),
+        )
+        .await?;
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 100)
+        .await?;
+    let model_call_payloads = diagnostics
+        .runtime_events
+        .iter()
+        .filter(|event| event.event_kind == "ModelCallStarted")
+        .map(|event| event.payload_json.as_str())
+        .collect::<Vec<_>>();
+
+    assert!(model_call_payloads
+        .iter()
+        .any(|payload| payload.contains("global_planner_shadow_state")));
+    assert!(model_call_payloads
+        .iter()
+        .any(|payload| payload.contains("planned_")));
+    assert!(model_call_payloads
+        .iter()
+        .all(|payload| !payload.contains(candidate_content_sentinel)));
+    Ok(())
+}
+
 use zen_agent_app::{
     build_basic_readiness_snapshot_for_test, BasicReadinessInput, ReadinessCheckSnapshot,
 };
