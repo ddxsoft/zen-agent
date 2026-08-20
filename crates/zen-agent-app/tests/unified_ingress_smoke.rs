@@ -131,8 +131,9 @@ async fn unified_gateway_preserves_create_reuse_and_skill_semantics() -> anyhow:
         panic!("expected gateway result");
     };
     let captured = app.captured_messages_for_test();
-    assert!(captured[0].content.contains("Loaded skill blocks:"));
-    assert!(captured[0].content.contains("skill.safe-execution"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(system.contains("Loaded skill blocks:"));
+    assert!(system.contains("skill.safe-execution"));
 
     let SubmitIngressResult::Gateway(second) = app
         .channel()

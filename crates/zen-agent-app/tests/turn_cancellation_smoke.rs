@@ -12,8 +12,9 @@ use zen_agent_app::{
     ZenAgentApp,
 };
 use zen_agent_domain::{
+    ApprovalRequiredPayload, AssistantTurnCompletedPayload, AssistantTurnFailedPayload,
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
-    ModelReliabilityPolicy, ModelToolCall, NormalizedProviderError,
+    ModelReliabilityPolicy, ModelToolCall, NormalizedProviderError, TurnCancelledPayload,
 };
 use zen_agent_ports::{
     ChatModelPort, ExecutionCancellationSafety, ToolExecutionRequest, ToolExecutionResult,
@@ -204,14 +205,71 @@ async fn submit(
     turn_id: String,
     prompt_text: &str,
 ) -> Result<SubmitPromptResult> {
-    app.session()
+    let mut ack = app
+        .session()
         .submit_prompt_with_input(SubmitPromptInput {
-            session_id,
-            turn_id: Some(turn_id),
+            session_id: session_id.clone(),
+            turn_id: Some(turn_id.clone()),
             prompt_text: prompt_text.to_owned(),
             skill_names: Vec::new(),
         })
-        .await
+        .await?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let events = app
+                .session()
+                .list_runtime_events_after(session_id.clone(), 0)
+                .await?;
+            for event in events.iter().rev() {
+                match event.event_kind.as_str() {
+                    "AssistantTurnCompleted" => {
+                        let payload: AssistantTurnCompletedPayload =
+                            serde_json::from_str(&event.payload_json)?;
+                        let task_terminal_recorded = events.iter().any(|candidate| {
+                            candidate.event_kind == "TaskStateChanged"
+                                && candidate.payload_json.contains(&payload.task_id)
+                                && candidate
+                                    .payload_json
+                                    .contains("\"to_state\":\"COMPLETED\"")
+                        });
+                        if payload.turn_id == turn_id && task_terminal_recorded {
+                            ack.task_lifecycle_state = "COMPLETED".to_owned();
+                            ack.assistant_text = payload.assistant_text;
+                            return Ok(ack);
+                        }
+                    }
+                    "AssistantTurnFailed" => {
+                        let payload: AssistantTurnFailedPayload =
+                            serde_json::from_str(&event.payload_json)?;
+                        if payload.turn_id == turn_id {
+                            return Err(anyhow::anyhow!(payload.display_message));
+                        }
+                    }
+                    "TurnCancelled" => {
+                        let payload: TurnCancelledPayload =
+                            serde_json::from_str(&event.payload_json)?;
+                        if payload.turn_id == turn_id {
+                            return Err(anyhow::anyhow!("turn.cancelled"));
+                        }
+                    }
+                    "ApprovalRequired" => {
+                        let payload: ApprovalRequiredPayload =
+                            serde_json::from_str(&event.payload_json)?;
+                        if payload.turn_id == turn_id {
+                            ack.task_lifecycle_state = "WAITING_APPROVAL".to_owned();
+                            ack.approval_request_id = Some(payload.approval_request_id);
+                            ack.approval_request_state = Some(payload.approval_state);
+                            return Ok(ack);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("timeout waiting for turn continuation"))?
 }
 
 #[tokio::test]
@@ -744,7 +802,10 @@ async fn quiescence_timeout_quarantines_without_turn_cancelled() -> Result<()> {
     .unwrap_err();
     assert_eq!(next.to_string(), "prompt.session_quarantined");
     executor.release.notify_one();
-    assert_eq!(submitted.await?.unwrap_err().to_string(), "turn.cancelled");
+    assert_eq!(
+        submitted.await?.unwrap_err().to_string(),
+        "timeout waiting for turn continuation"
+    );
     Ok(())
 }
 

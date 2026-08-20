@@ -65,7 +65,8 @@ async fn interrupted_session_rejects_submit_prompt_until_resumed() -> Result<()>
 }
 
 #[tokio::test]
-async fn interrupt_and_resume_do_not_clear_pending_approval() -> Result<()> {
+async fn interrupt_and_resume_preserve_pending_record_but_reject_stale_continuation() -> Result<()>
+{
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
@@ -106,22 +107,27 @@ async fn interrupt_and_resume_do_not_clear_pending_approval() -> Result<()> {
         )
         .await?
         .expect("approval should still exist");
-    let resolved = service
+    let resolution_error = service
         .task()
         .respond_approval(
             waiting.approval_request_id.expect("approval request id"),
             "approve".to_owned(),
             "ship it".to_owned(),
         )
-        .await?;
+        .await
+        .expect_err("interrupted turn continuation must not be revived");
 
     assert_eq!(
         session.latest_approval_request_state.as_deref(),
         Some("PENDING")
     );
     assert_eq!(approval.approval_state, "PENDING");
-    assert_eq!(resolved.approval_state, "APPROVED");
-    assert_eq!(resolved.task_lifecycle_state, "COMPLETED");
+    assert_eq!(resolution_error.to_string(), "turn.terminal_lost");
+    let next = service
+        .session()
+        .submit_prompt(started.session_id, "continue after resume".to_owned())
+        .await?;
+    assert_eq!(next.task_lifecycle_state, "COMPLETED");
     Ok(())
 }
 

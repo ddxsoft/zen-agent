@@ -1,10 +1,33 @@
 use anyhow::Result;
+use std::time::Duration;
+use tokio::time::timeout;
 use uuid::Uuid;
 use zen_agent_app::SubmitPromptInput;
 use zen_agent_domain::{
     ApprovalRequiredPayload, ApprovalResolvedPayload, ToolCallCompletedPayload,
     ToolCallRequestedPayload, ToolCallStartedPayload,
 };
+
+async fn wait_for_event_kind(
+    service: &zen_agent_app::ZenAgentApp,
+    session_id: &str,
+    kind: &str,
+) -> Result<()> {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let events = service
+                .session()
+                .list_runtime_events_after(session_id.to_owned(), 0)
+                .await?;
+            if events.iter().any(|event| event.event_kind == kind) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("timeout waiting for {kind}"))?
+}
 
 #[tokio::test]
 async fn normal_tool_events_share_the_explicit_turn_and_safe_projection() -> Result<()> {
@@ -14,7 +37,7 @@ async fn normal_tool_events_share_the_explicit_turn_and_safe_projection() -> Res
     let session = service.session().start_session().await?;
     let turn_id = Uuid::new_v4().to_string();
 
-    service
+    let ack = service
         .session()
         .submit_prompt_with_input(SubmitPromptInput {
             session_id: session.session_id.clone(),
@@ -23,6 +46,8 @@ async fn normal_tool_events_share_the_explicit_turn_and_safe_projection() -> Res
             skill_names: Vec::new(),
         })
         .await?;
+    assert_eq!(ack.task_lifecycle_state, "PLANNED");
+    wait_for_event_kind(&service, &session.session_id, "ToolCallCompleted").await?;
     let events = service
         .session()
         .list_runtime_events_after(session.session_id, 0)
@@ -71,7 +96,7 @@ async fn rejected_tool_completion_keeps_the_explicit_turn() -> Result<()> {
     let session = service.session().start_session().await?;
     let turn_id = Uuid::new_v4().to_string();
 
-    let error = service
+    let ack = service
         .session()
         .submit_prompt_with_input(SubmitPromptInput {
             session_id: session.session_id.clone(),
@@ -79,9 +104,9 @@ async fn rejected_tool_completion_keeps_the_explicit_turn() -> Result<()> {
             prompt_text: r#"tool:unknown.tool {"value":"hello"}"#.to_owned(),
             skill_names: Vec::new(),
         })
-        .await
-        .expect_err("unknown tool is rejected");
-    assert!(error.to_string().contains("policy rejected tool"));
+        .await?;
+    assert_eq!(ack.task_lifecycle_state, "PLANNED");
+    wait_for_event_kind(&service, &session.session_id, "ToolCallCompleted").await?;
     let events = service
         .session()
         .list_runtime_events_after(session.session_id, 0)
@@ -108,7 +133,7 @@ async fn invalid_model_tool_call_keeps_the_explicit_turn_and_projection() -> Res
     let session = service.session().start_session().await?;
     let turn_id = Uuid::new_v4().to_string();
 
-    let error = service
+    let ack = service
         .session()
         .submit_prompt_with_input(SubmitPromptInput {
             session_id: session.session_id.clone(),
@@ -116,9 +141,9 @@ async fn invalid_model_tool_call_keeps_the_explicit_turn_and_projection() -> Res
             prompt_text: "please request invalid tool call".to_owned(),
             skill_names: Vec::new(),
         })
-        .await
-        .expect_err("invalid model tool call is rejected");
-    assert!(error.to_string().contains("missing tool name"));
+        .await?;
+    assert_eq!(ack.task_lifecycle_state, "PLANNED");
+    wait_for_event_kind(&service, &session.session_id, "ToolCallCompleted").await?;
     let events = service
         .session()
         .list_runtime_events_after(session.session_id, 0)
@@ -166,13 +191,21 @@ async fn executor_failure_keeps_the_explicit_turn_and_projection() -> Result<()>
             skill_names: Vec::new(),
         })
         .await?;
+    assert_eq!(waiting.task_lifecycle_state, "PLANNED");
+    wait_for_event_kind(&service, &session.session_id, "ApprovalRequired").await?;
+    let approval_id = service
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?
+        .into_iter()
+        .find(|event| event.event_kind == "ApprovalRequired")
+        .map(|event| serde_json::from_str::<ApprovalRequiredPayload>(&event.payload_json))
+        .transpose()?
+        .expect("approval required")
+        .approval_request_id;
     let error = service
         .task()
-        .respond_approval(
-            waiting.approval_request_id.expect("approval id"),
-            "approve".to_owned(),
-            "ok".to_owned(),
-        )
+        .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
         .await
         .expect_err("write without create_dirs fails");
     assert!(error
@@ -232,15 +265,24 @@ async fn approval_denied_completion_preserves_turn_and_tool_correlation() -> Res
             skill_names: Vec::new(),
         })
         .await?;
+    assert_eq!(waiting.task_lifecycle_state, "PLANNED");
+    wait_for_event_kind(&service, &session.session_id, "ApprovalRequired").await?;
+    let approval_id = service
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?
+        .into_iter()
+        .find(|event| event.event_kind == "ApprovalRequired")
+        .map(|event| serde_json::from_str::<ApprovalRequiredPayload>(&event.payload_json))
+        .transpose()?
+        .expect("approval required")
+        .approval_request_id;
 
     service
         .task()
-        .respond_approval(
-            waiting.approval_request_id.expect("approval id"),
-            "deny".to_owned(),
-            "not safe".to_owned(),
-        )
+        .respond_approval(approval_id, "deny".to_owned(), "not safe".to_owned())
         .await?;
+    wait_for_event_kind(&service, &session.session_id, "ToolCallCompleted").await?;
     let events = service
         .session()
         .list_runtime_events_after(session.session_id, 0)

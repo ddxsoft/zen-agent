@@ -3613,9 +3613,12 @@ fn reduction_recheck_compares_percent_to_percent() {
     assert_eq!(zen_agent_domain::utilization_percent(80, 1_000), 8);
 
     let source = include_str!("../src/session/reduction/pipeline.rs");
-    assert!(
-        !source.contains("if rechecked_units < u32::from(input.policy.compaction_trigger_percent)")
-    );
+    let legacy_units_percent_comparison = [
+        "if rechecked_units < u32::from(",
+        "input.policy.compaction_trigger_percent)",
+    ]
+    .concat();
+    assert!(!source.contains(&legacy_units_percent_comparison));
     assert!(source.contains(
         "let rechecked_utilization_percent = utilization_percent(rechecked_units, max_units);"
     ));

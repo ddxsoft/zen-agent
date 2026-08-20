@@ -220,10 +220,10 @@ async fn submit_prompt_auto_attaches_active_lifecycle_skill_context_and_emits_ve
     )
     .await?;
     let captured = app.captured_messages_for_test();
-    assert!(captured[0].content.contains("Loaded skill blocks:"));
-    assert!(captured[0].content.contains("Planning workflow"));
-    assert!(captured[0]
-        .content
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(system.contains("Loaded skill blocks:"));
+    assert!(system.contains("Planning workflow"));
+    assert!(system
         .contains("Prefer concise implementation plans and include focused validation commands."));
 
     let events = app

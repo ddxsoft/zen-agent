@@ -19,14 +19,6 @@ async fn phase3_runtime_chain_recovers_task_visibility_after_reopen() -> Result<
         )
         .await?;
     service
-        .session()
-        .interrupt_session(started.session_id.clone())
-        .await?;
-    service
-        .session()
-        .resume_session(started.session_id.clone())
-        .await?;
-    service
         .task()
         .respond_approval(
             waiting
@@ -36,6 +28,14 @@ async fn phase3_runtime_chain_recovers_task_visibility_after_reopen() -> Result<
             "approve".to_owned(),
             "ship it".to_owned(),
         )
+        .await?;
+    service
+        .session()
+        .interrupt_session(started.session_id.clone())
+        .await?;
+    service
+        .session()
+        .resume_session(started.session_id.clone())
         .await?;
 
     let background = service

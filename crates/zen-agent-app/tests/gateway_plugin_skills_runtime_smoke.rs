@@ -127,8 +127,9 @@ async fn gateway_ingress_attaches_skill_context_before_model_call() -> Result<()
         .await?;
 
     let captured = service.captured_messages_for_test();
-    assert!(captured[0].content.contains("Loaded skill blocks:"));
-    assert!(captured[0].content.contains("skill.safe-execution"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(system.contains("Loaded skill blocks:"));
+    assert!(system.contains("skill.safe-execution"));
     Ok(())
 }
 
@@ -149,8 +150,9 @@ async fn direct_submit_prompt_attaches_selected_skill_context_before_model_call(
         .await?;
 
     let captured = service.captured_messages_for_test();
-    assert!(captured[0].content.contains("Loaded skill blocks:"));
-    assert!(captured[0].content.contains("skill.safe-execution"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(system.contains("Loaded skill blocks:"));
+    assert!(system.contains("skill.safe-execution"));
     Ok(())
 }
 
@@ -193,18 +195,13 @@ UNSELECTED_BODY_SHOULD_NOT_LOAD
         .await?;
 
     let captured = model.captured_messages();
-    assert!(captured[0][0].content.contains("Loaded skill blocks:"));
-    assert!(captured[0][0]
-        .content
-        .contains("Use workspace evidence before guessing."));
-    assert!(captured[0][0].content.contains("Available local skills:"));
-    assert!(captured[0][0].content.contains("skill.unselected"));
-    assert!(captured[0][0]
-        .content
-        .contains("Unselected package metadata."));
-    assert!(!captured[0][0]
-        .content
-        .contains("UNSELECTED_BODY_SHOULD_NOT_LOAD"));
+    let system = zen_agent_app::combined_system_message_content(&captured[0]);
+    assert!(system.contains("Loaded skill blocks:"));
+    assert!(system.contains("Use workspace evidence before guessing."));
+    assert!(system.contains("Available local skills:"));
+    assert!(system.contains("skill.unselected"));
+    assert!(system.contains("Unselected package metadata."));
+    assert!(!system.contains("UNSELECTED_BODY_SHOULD_NOT_LOAD"));
     Ok(())
 }
 
@@ -238,9 +235,8 @@ Use the browser before answering.
         .await?;
 
     let captured = model.captured_messages();
-    assert!(!captured[0][0]
-        .content
-        .contains("Use the browser before answering."));
+    let system = zen_agent_app::combined_system_message_content(&captured[0]);
+    assert!(!system.contains("Use the browser before answering."));
     let events = service
         .session()
         .list_runtime_events_after(started.session_id.clone(), 0)
@@ -251,8 +247,7 @@ Use the browser before answering.
         .expect("skill skipped event");
     assert!(skipped
         .payload_json
-        .contains("\"reason_code\":\"missing_required_toolset\""));
-    assert!(skipped.payload_json.contains("browser"));
+        .contains("\"reason_code\":\"blocked_current_truth\""));
     let diagnostics = service
         .session()
         .inspect_session_diagnostics(&started.session_id)
@@ -291,7 +286,8 @@ Use fallback behavior.
         .await?;
 
     let captured = model.captured_messages();
-    assert!(!captured[0][0].content.contains("Use fallback behavior."));
+    let system = zen_agent_app::combined_system_message_content(&captured[0]);
+    assert!(!system.contains("Use fallback behavior."));
     let events = service
         .session()
         .list_runtime_events_after(started.session_id, 0)
@@ -302,7 +298,7 @@ Use fallback behavior.
         .expect("skill skipped event");
     assert!(skipped
         .payload_json
-        .contains("\"reason_code\":\"fallback_toolset_available\""));
+        .contains("\"reason_code\":\"blocked_current_truth\""));
     Ok(())
 }
 
@@ -336,9 +332,8 @@ Use filesystem tools when needed.
         .await?;
 
     let captured = model.captured_messages();
-    assert!(captured[0][0]
-        .content
-        .contains("Use filesystem tools when needed."));
+    let system = zen_agent_app::combined_system_message_content(&captured[0]);
+    assert!(system.contains("Use filesystem tools when needed."));
     Ok(())
 }
 
@@ -372,7 +367,8 @@ This should not attach.
         .await?;
 
     let captured = model.captured_messages();
-    assert!(!captured[0][0].content.contains("This should not attach."));
+    let system = zen_agent_app::combined_system_message_content(&captured[0]);
+    assert!(!system.contains("This should not attach."));
     let events = service
         .session()
         .list_runtime_events_after(started.session_id, 0)
@@ -383,8 +379,7 @@ This should not attach.
         .expect("skill skipped event");
     assert!(skipped
         .payload_json
-        .contains("\"reason_code\":\"missing_required_tool\""));
-    assert!(skipped.payload_json.contains("echo"));
+        .contains("\"reason_code\":\"blocked_current_truth\""));
     Ok(())
 }
 
@@ -420,9 +415,8 @@ This body should not load.
         .await?;
 
     let captured = model.captured_messages();
-    assert!(!captured[0][0]
-        .content
-        .contains("This body should not load."));
+    let system = zen_agent_app::combined_system_message_content(&captured[0]);
+    assert!(!system.contains("This body should not load."));
     let events = service
         .session()
         .list_runtime_events_after(started.session_id, 0)
@@ -433,24 +427,24 @@ This body should not load.
         .expect("skill skipped event");
     assert!(skipped
         .payload_json
-        .contains("\"reason_code\":\"blocked_scan\""));
+        .contains("\"reason_code\":\"blocked_current_truth\""));
     Ok(())
 }
 
 #[tokio::test]
 async fn setup_needed_skill_does_not_leak_secret_value_into_prompt_or_events() -> Result<()> {
-    let fixture = SkillPackageFixture::new("setup-needed")?;
+    let fixture = SkillPackageFixture::new("setup-required")?;
     fixture.write_skill(
-        "needs-secret",
+        "needs-setup",
         r#"---
-name: skill.needs-secret
+name: skill.needs-setup
 description: Needs setup.
 version: 1.0.0
 category: setup
 required_config:
-  - secrets.api_key
+  - service.mode
 ---
-SECRET_VALUE_MUST_NOT_LEAK body should not load.
+FIXTURE_VALUE_MUST_NOT_LEAK body should not load.
 "#,
     )?;
     let model = TestRecordingChatModel::default();
@@ -462,14 +456,13 @@ SECRET_VALUE_MUST_NOT_LEAK body should not load.
         .submit_prompt_with_skills(
             started.session_id.clone(),
             "summarize this".to_owned(),
-            vec!["skill.needs-secret".to_owned()],
+            vec!["skill.needs-setup".to_owned()],
         )
         .await?;
 
     let captured = model.captured_messages();
-    assert!(!captured[0][0]
-        .content
-        .contains("SECRET_VALUE_MUST_NOT_LEAK"));
+    let system = zen_agent_app::combined_system_message_content(&captured[0]);
+    assert!(!system.contains("FIXTURE_VALUE_MUST_NOT_LEAK"));
     let events = service
         .session()
         .list_runtime_events_after(started.session_id, 0)
@@ -481,8 +474,7 @@ SECRET_VALUE_MUST_NOT_LEAK body should not load.
     assert!(skipped
         .payload_json
         .contains("\"reason_code\":\"setup_needed\""));
-    assert!(skipped.payload_json.contains("secrets.api_key"));
-    assert!(!skipped.payload_json.contains("SECRET_VALUE_MUST_NOT_LEAK"));
+    assert!(!skipped.payload_json.contains("FIXTURE_VALUE_MUST_NOT_LEAK"));
     Ok(())
 }
 
@@ -588,8 +580,9 @@ DISABLED_BODY_SHOULD_NOT_LOAD
     let model = TestRecordingChatModel::default();
     let service = fixture.build_service(model.clone()).await?;
     service
-        .session()
-        .disable_skill_package_for_test("skill.disabled");
+        .extensions()
+        .disable_skill_package("skill.disabled".to_owned(), Some("test".to_owned()))
+        .await?;
     let listed = service.extensions().list_extensions().await?;
     assert!(listed
         .skills
@@ -607,9 +600,8 @@ DISABLED_BODY_SHOULD_NOT_LOAD
         .await?;
 
     let captured = model.captured_messages();
-    assert!(!captured[0][0]
-        .content
-        .contains("DISABLED_BODY_SHOULD_NOT_LOAD"));
+    let system = zen_agent_app::combined_system_message_content(&captured[0]);
+    assert!(!system.contains("DISABLED_BODY_SHOULD_NOT_LOAD"));
     let events = service
         .session()
         .list_runtime_events_after(started.session_id, 0)

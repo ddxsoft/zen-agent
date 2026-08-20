@@ -79,8 +79,8 @@ async fn prompt_uses_working_directory_in_system_message_only() -> Result<()> {
         .submit_prompt_and_capture_messages(session.session_id, prompt.to_owned())
         .await?;
 
-    let system = messages.first().expect("system message");
-    assert!(system.content.contains(&format!(
+    let system = zen_agent_app::combined_system_message_content(&messages);
+    assert!(system.contains(&format!(
         "Working directory: `{}`.",
         cwd.canonicalize()?.display()
     )));

@@ -45,10 +45,11 @@ async fn prompt_sections_redact_raw_secret_like_values() -> Result<()> {
     let captured = service
         .submit_prompt_and_capture_messages(started.session_id, "redaction".to_owned())
         .await?;
+    let system = zen_agent_app::combined_system_message_content(&captured);
     for value in raw_values {
-        assert!(!captured[0].content.contains(value));
+        assert!(!system.contains(value));
     }
-    assert!(captured[0].content.contains("[REDACTED]"));
+    assert!(system.contains("[REDACTED]"));
     Ok(())
 }
 
@@ -253,9 +254,10 @@ async fn accepted_archivist_candidate_writes_sanitized_memory_truth() -> Result<
             "deterministic archivist decision".to_owned(),
         )
         .await?;
-    assert!(captured[0].content.contains("[REDACTED]"));
-    assert!(!captured[0].content.contains("raw-secret"));
-    assert!(!captured[0].content.contains("sk-live-m2-secret"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(system.contains("[REDACTED]"));
+    assert!(!system.contains("raw-secret"));
+    assert!(!system.contains("sk-live-m2-secret"));
     Ok(())
 }
 
@@ -469,9 +471,10 @@ async fn submit_prompt_injects_user_workspace_and_session_memory_into_system_con
         )
         .await?;
 
-    assert!(captured[0].content.contains("USER MEMORY"));
-    assert!(captured[0].content.contains("WORKSPACE MEMORY"));
-    assert!(captured[0].content.contains("SESSION MEMORY"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(system.contains("USER MEMORY"));
+    assert!(system.contains("WORKSPACE MEMORY"));
+    assert!(system.contains("SESSION MEMORY"));
     Ok(())
 }
 
@@ -515,13 +518,10 @@ async fn submit_prompt_selectively_recalls_user_workspace_memory_and_preserves_s
         )
         .await?;
 
-    assert!(captured[0]
-        .content
-        .contains("Prefer concise implementation plans"));
-    assert!(captured[0]
-        .content
-        .contains("The current session is working on M2 prompt recall"));
-    assert!(!captured[0].content.contains("Favorite city is Paris"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(system.contains("Prefer concise implementation plans"));
+    assert!(system.contains("The current session is working on M2 prompt recall"));
+    assert!(!system.contains("Favorite city is Paris"));
 
     Ok(())
 }
@@ -939,9 +939,8 @@ async fn submit_prompt_with_unmatched_cross_scope_memory_skips_memory_without_bl
         )
         .await?;
 
-    assert!(!captured[0]
-        .content
-        .contains("Always discuss archive naming conventions"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(!system.contains("Always discuss archive naming conventions"));
 
     let diagnostics = service
         .session()
@@ -1445,7 +1444,7 @@ async fn long_session_uses_projection_and_continues_when_memory_recall_degrades(
 
     let diagnostics = degraded
         .session()
-        .inspect_session(started.session_id, 0, 64)
+        .inspect_session(started.session_id, 0, 128)
         .await?;
     assert_eq!(diagnostics.memory_recall_state.as_deref(), Some("DEGRADED"));
     assert_eq!(
@@ -1766,7 +1765,8 @@ async fn malformed_or_empty_source_is_dropped_not_injected() -> Result<()> {
     let captured = service
         .submit_prompt_and_capture_messages(started.session_id, "hello".to_owned())
         .await?;
-    assert!(!captured[0].content.contains("MEMORY EVIDENCE SUMMARY"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(!system.contains("MEMORY EVIDENCE SUMMARY"));
     Ok(())
 }
 

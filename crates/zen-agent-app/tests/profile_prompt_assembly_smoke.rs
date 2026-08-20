@@ -116,7 +116,8 @@ async fn disabled_profile_facts_are_not_injected() -> Result<()> {
     let captured = service
         .submit_prompt_and_capture_messages(started.session_id, "use my preferences".to_owned())
         .await?;
-    assert!(!captured[0].content.contains("ACTIVE PROFILE FACTS"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(!system.contains("ACTIVE PROFILE FACTS"));
     Ok(())
 }
 
@@ -134,7 +135,7 @@ async fn prompt_assembly_renders_self_improvement_policy() -> Result<()> {
         )
         .await?;
 
-    let system = &captured[0].content;
+    let system = zen_agent_app::combined_system_message_content(&captured);
     assert!(system.contains("SELF-IMPROVEMENT POLICY"));
     assert!(system.contains("You may propose learning intents"));
     assert!(system
@@ -188,7 +189,8 @@ async fn dropped_buffered_and_sealed_evidence_are_not_injected_until_policy_allo
     let captured = service
         .submit_prompt_and_capture_messages(started.session_id, "hello".to_owned())
         .await?;
-    assert!(!captured[0].content.contains("MEMORY EVIDENCE SUMMARY"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(!system.contains("MEMORY EVIDENCE SUMMARY"));
     Ok(())
 }
 
@@ -309,7 +311,8 @@ async fn visible_tool_resolution_does_not_remove_profile_context() -> Result<()>
         .submit_prompt_and_capture_messages(started.session_id, "hello".to_owned())
         .await?;
 
-    assert!(captured[0].content.contains("SELF-IMPROVEMENT POLICY"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(system.contains("SELF-IMPROVEMENT POLICY"));
     assert_eq!(
         service
             .captured_requests_for_test()
@@ -346,12 +349,7 @@ fn captured_system_for_prompt(
                     .messages
                     .iter()
                     .any(|message| message.content == prompt)
-                && request
-                    .messages
-                    .first()
-                    .is_some_and(|message| message.content.contains("SELF-IMPROVEMENT POLICY"))
         })
-        .and_then(|request| request.messages.into_iter().next())
-        .map(|message| message.content)
+        .map(|request| zen_agent_app::combined_system_message_content(&request.messages))
         .unwrap_or_else(|| panic!("missing captured model request for prompt `{prompt}`"))
 }

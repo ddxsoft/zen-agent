@@ -7724,19 +7724,12 @@ async fn grpc_session_diagnostics_returns_tool_catalog_metadata() -> Result<()> 
         .into_inner();
 
     let tools = reply.tool_diagnostics.expect("tool diagnostics");
-    let names: Vec<_> = tools
-        .tools
-        .iter()
-        .map(|tool| tool.name.clone())
-        .collect();
+    let names: Vec<_> = tools.tools.iter().map(|tool| tool.name.clone()).collect();
     assert_eq!(
         tools.registered_tool_count, 17,
         "registered tools={names:?}"
     );
-    assert_eq!(
-        tools.visible_tool_count, 17,
-        "visible tools={names:?}"
-    );
+    assert_eq!(tools.visible_tool_count, 17, "visible tools={names:?}");
     assert!(tools.tools.iter().any(|tool| {
         tool.name == "memory.recall_on_demand"
             && tool.toolset == "memory"
