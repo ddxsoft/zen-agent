@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use zen_agent_domain::{
     ContextCandidate, ContextCandidateDecision, ContextDecisionKind, ContextDecisionReason,
     ContextPlanningError, ContextSourceKind, ContextTrimStrategy, GlobalBudgetPlanInput,
@@ -38,7 +40,8 @@ fn plan_context_with_estimator(
     }
 
     let mut decisions = Vec::new();
-    let mut required = Vec::new();
+    let mut selected_candidates = Vec::new();
+    let mut optional = Vec::new();
     for candidate in input.candidates {
         if let Some(reason) = validate_candidate(&candidate, estimator) {
             if candidate.required {
@@ -86,15 +89,19 @@ fn plan_context_with_estimator(
                 before_units: candidate.estimated_units,
                 after_units: candidate.estimated_units,
             });
-            required.push(candidate);
+            selected_candidates.push(candidate);
+        } else {
+            optional.push(candidate);
         }
     }
 
-    let required_units_u64 = required.iter().try_fold(0_u64, |total, candidate| {
-        total
-            .checked_add(u64::from(candidate.estimated_units))
-            .ok_or(ContextPlanningError::ArithmeticOverflow)
-    })?;
+    let required_units_u64 = selected_candidates
+        .iter()
+        .try_fold(0_u64, |total, candidate| {
+            total
+                .checked_add(u64::from(candidate.estimated_units))
+                .ok_or(ContextPlanningError::ArithmeticOverflow)
+        })?;
     let required_units =
         u32::try_from(required_units_u64).map_err(|_| ContextPlanningError::ArithmeticOverflow)?;
     if required_units > input.envelope.candidate_capacity_units {
@@ -104,11 +111,70 @@ fn plan_context_with_estimator(
         });
     }
 
-    required.sort_by(|left, right| {
+    let mut remaining_units = input
+        .envelope
+        .candidate_capacity_units
+        .checked_sub(required_units)
+        .ok_or(ContextPlanningError::ArithmeticOverflow)?;
+    optional.sort_by_key(|candidate| {
+        (
+            Reverse(priority_rank(candidate.priority)),
+            Reverse(candidate.relevance_millis.unwrap_or(0)),
+            Reverse(candidate.freshness.unwrap_or(i64::MIN)),
+            candidate.id.clone(),
+        )
+    });
+    for mut candidate in optional {
+        if candidate.min_units > 0 && remaining_units < candidate.min_units {
+            decisions.push(optional_drop_decision(
+                candidate,
+                ContextDecisionReason::MinimumAllocationUnsatisfied,
+            ));
+            continue;
+        }
+        if candidate.estimated_units <= remaining_units {
+            remaining_units = remaining_units
+                .checked_sub(candidate.estimated_units)
+                .ok_or(ContextPlanningError::ArithmeticOverflow)?;
+            selected_candidates.push(candidate);
+            continue;
+        }
+
+        let before_units = candidate.estimated_units;
+        let trimmed = trim_candidate(&candidate, estimator, |_, units| units <= remaining_units)?;
+        match trimmed {
+            Some((content, estimated_units)) if estimated_units >= candidate.min_units => {
+                candidate.content = content;
+                candidate.rendered_bytes = candidate.content.len();
+                candidate.estimated_units = estimated_units;
+                remaining_units = remaining_units
+                    .checked_sub(estimated_units)
+                    .ok_or(ContextPlanningError::ArithmeticOverflow)?;
+                decisions.push(ContextCandidateDecision {
+                    candidate_id: candidate.id.clone(),
+                    kind: ContextDecisionKind::Trimmed,
+                    reason: ContextDecisionReason::BudgetExhausted,
+                    before_units,
+                    after_units: estimated_units,
+                });
+                selected_candidates.push(candidate);
+            }
+            Some(_) => decisions.push(optional_drop_decision(
+                candidate,
+                ContextDecisionReason::MinimumAllocationUnsatisfied,
+            )),
+            None => decisions.push(optional_drop_decision(
+                candidate,
+                ContextDecisionReason::BudgetExhausted,
+            )),
+        }
+    }
+
+    selected_candidates.sort_by(|left, right| {
         (source_render_rank(left.source), &left.id)
             .cmp(&(source_render_rank(right.source), &right.id))
     });
-    let selected = required
+    let selected = selected_candidates
         .into_iter()
         .enumerate()
         .map(|(index, candidate)| {
@@ -123,13 +189,13 @@ fn plan_context_with_estimator(
             })
         })
         .collect::<Result<Vec<_>, ContextPlanningError>>()?;
-    let estimated_input_units = required_units
-        .checked_add(input.envelope.protocol_overhead_units)
-        .ok_or(ContextPlanningError::ArithmeticOverflow)?;
-    let remaining_units = input
+    let selected_candidate_units = input
         .envelope
         .candidate_capacity_units
-        .checked_sub(required_units)
+        .checked_sub(remaining_units)
+        .ok_or(ContextPlanningError::ArithmeticOverflow)?;
+    let estimated_input_units = selected_candidate_units
+        .checked_add(input.envelope.protocol_overhead_units)
         .ok_or(ContextPlanningError::ArithmeticOverflow)?;
 
     Ok(PromptAssemblyPlan {
@@ -139,6 +205,28 @@ fn plan_context_with_estimator(
         remaining_units,
         requires_reduction: estimated_input_units > input.envelope.soft_trigger_units,
     })
+}
+
+fn priority_rank(priority: zen_agent_domain::ContextSectionPriority) -> u8 {
+    match priority {
+        zen_agent_domain::ContextSectionPriority::Critical => 4,
+        zen_agent_domain::ContextSectionPriority::High => 3,
+        zen_agent_domain::ContextSectionPriority::Medium => 2,
+        zen_agent_domain::ContextSectionPriority::Low => 1,
+    }
+}
+
+fn optional_drop_decision(
+    candidate: ContextCandidate,
+    reason: ContextDecisionReason,
+) -> ContextCandidateDecision {
+    ContextCandidateDecision {
+        candidate_id: candidate.id,
+        kind: ContextDecisionKind::Dropped,
+        reason,
+        before_units: candidate.estimated_units,
+        after_units: 0,
+    }
 }
 
 fn validate_candidate(

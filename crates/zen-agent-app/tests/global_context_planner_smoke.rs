@@ -4,6 +4,8 @@ use zen_agent_domain::{
     ContextSourceKind, ContextTrimStrategy, GlobalBudgetPlanInput,
 };
 
+use std::collections::BTreeSet;
+
 fn envelope(candidate_capacity_units: u32, protocol_overhead_units: u32) -> ContextBudgetEnvelope {
     ContextBudgetEnvelope {
         provider_window_units: 1_000,
@@ -319,4 +321,198 @@ fn planner_protects_candidate_capacity_even_when_required_total_is_below_hard_li
             candidate_capacity_units: 2,
         })
     );
+}
+
+fn optional_candidate(id: &str, units: u32, priority: ContextSectionPriority) -> ContextCandidate {
+    let mut candidate = candidate(
+        id,
+        &"x".repeat(units as usize * 4),
+        ContextSourceKind::Memory,
+        false,
+        ContextTrimStrategy::LowestValueFirst,
+    );
+    candidate.priority = priority;
+    candidate
+}
+
+fn permutations<T: Clone>(values: &[T]) -> Vec<Vec<T>> {
+    if values.is_empty() {
+        return vec![Vec::new()];
+    }
+    let mut output = Vec::new();
+    for index in 0..values.len() {
+        let mut rest = values.to_vec();
+        let head = rest.remove(index);
+        for mut tail in permutations(&rest) {
+            let mut permutation = vec![head.clone()];
+            permutation.append(&mut tail);
+            output.push(permutation);
+        }
+    }
+    output
+}
+
+fn selected_ids(plan: &zen_agent_domain::PromptAssemblyPlan) -> BTreeSet<String> {
+    plan.selected
+        .iter()
+        .map(|item| item.candidate_id.as_str().to_owned())
+        .collect()
+}
+
+#[test]
+fn planner_optional_selection_is_permutation_and_repeat_deterministic() {
+    let fixture = vec![
+        optional_candidate("d", 1, ContextSectionPriority::Medium),
+        optional_candidate("b", 1, ContextSectionPriority::Medium),
+        optional_candidate("a", 1, ContextSectionPriority::Medium),
+        optional_candidate("c", 1, ContextSectionPriority::Medium),
+    ];
+    let expected = plan(fixture.clone(), 2, 0).expect("baseline optional plan");
+    assert_eq!(
+        selected_ids(&expected),
+        BTreeSet::from(["a".to_owned(), "b".to_owned()])
+    );
+    let expected_bytes = serde_json::to_vec(&expected).expect("serialize baseline plan");
+
+    for permutation in permutations(&fixture) {
+        let actual = plan(permutation, 2, 0).expect("permutation plan");
+        assert_eq!(actual, expected);
+        assert_eq!(serde_json::to_vec(&actual).unwrap(), expected_bytes);
+    }
+    for _ in 0..100 {
+        let actual = plan(fixture.clone(), 2, 0).expect("repeat plan");
+        assert_eq!(serde_json::to_vec(&actual).unwrap(), expected_bytes);
+    }
+}
+
+#[test]
+fn planner_optional_selection_uses_priority_relevance_freshness_then_id() {
+    let mut critical = optional_candidate("critical", 1, ContextSectionPriority::Critical);
+    critical.relevance_millis = Some(1);
+    let mut high = optional_candidate("high", 1, ContextSectionPriority::High);
+    high.relevance_millis = Some(1);
+    let mut medium = optional_candidate("medium", 1, ContextSectionPriority::Medium);
+    medium.relevance_millis = Some(1_000);
+    let low = optional_candidate("low", 1, ContextSectionPriority::Low);
+    let priority_plan = plan(vec![low, medium, high, critical], 2, 0).unwrap();
+    assert_eq!(
+        selected_ids(&priority_plan),
+        BTreeSet::from(["critical".to_owned(), "high".to_owned()])
+    );
+
+    let mut relevance_winner = optional_candidate("relevance", 1, ContextSectionPriority::High);
+    relevance_winner.relevance_millis = Some(900);
+    relevance_winner.freshness = Some(1);
+    let mut freshness_loser =
+        optional_candidate("freshness-loser", 1, ContextSectionPriority::High);
+    freshness_loser.relevance_millis = Some(800);
+    freshness_loser.freshness = Some(100);
+    assert_eq!(
+        selected_ids(&plan(vec![freshness_loser, relevance_winner], 1, 0).unwrap()),
+        BTreeSet::from(["relevance".to_owned()])
+    );
+
+    let mut fresh = optional_candidate("fresh", 1, ContextSectionPriority::High);
+    fresh.relevance_millis = Some(500);
+    fresh.freshness = Some(2);
+    let mut stale = optional_candidate("stale", 1, ContextSectionPriority::High);
+    stale.relevance_millis = Some(500);
+    stale.freshness = Some(1);
+    assert_eq!(
+        selected_ids(&plan(vec![stale, fresh], 1, 0).unwrap()),
+        BTreeSet::from(["fresh".to_owned()])
+    );
+}
+
+#[test]
+fn planner_optional_budget_growth_is_monotonic_and_never_silently_drops_required() {
+    let required = candidate(
+        "required",
+        "xxxx",
+        ContextSourceKind::System,
+        true,
+        ContextTrimStrategy::RejectIfOversized,
+    );
+    let fixture = vec![
+        required,
+        optional_candidate("high", 1, ContextSectionPriority::High),
+        optional_candidate("medium", 1, ContextSectionPriority::Medium),
+        optional_candidate("low", 1, ContextSectionPriority::Low),
+    ];
+    let mut previous_optional = BTreeSet::new();
+    for budget in 0..=12 {
+        match plan(fixture.clone(), budget, 0) {
+            Err(ContextPlanningError::CriticalInputExceedsBudget { .. }) if budget == 0 => {}
+            Ok(plan) => {
+                let ids = selected_ids(&plan);
+                assert!(ids.contains("required"));
+                let current_optional = ids
+                    .into_iter()
+                    .filter(|id| id != "required")
+                    .collect::<BTreeSet<_>>();
+                assert!(previous_optional.is_subset(&current_optional));
+                previous_optional = current_optional;
+            }
+            other => panic!("unexpected result for budget {budget}: {other:?}"),
+        }
+    }
+    assert_eq!(
+        previous_optional,
+        BTreeSet::from(["high".to_owned(), "medium".to_owned(), "low".to_owned()])
+    );
+}
+
+#[test]
+fn planner_optional_minima_are_whole_item_and_permutation_insensitive() {
+    let mut trimmable = candidate(
+        "trimmable",
+        "aaaa\nbbbb\n",
+        ContextSourceKind::Memory,
+        false,
+        ContextTrimStrategy::LowestValueFirst,
+    );
+    trimmable.min_units = 2;
+    let dropped = plan(vec![trimmable.clone()], 1, 0).unwrap();
+    assert!(dropped.selected.is_empty());
+    assert_eq!(
+        dropped.decisions[0].reason,
+        ContextDecisionReason::MinimumAllocationUnsatisfied
+    );
+    let trimmed = plan(vec![trimmable], 2, 0).unwrap();
+    assert_eq!(trimmed.selected[0].selected_units, 2);
+    assert_eq!(trimmed.selected[0].rendered_content, "aaaa\n");
+
+    let mut first = optional_candidate("a", 2, ContextSectionPriority::High);
+    first.min_units = 2;
+    let mut second = optional_candidate("b", 2, ContextSectionPriority::High);
+    second.min_units = 2;
+    let expected = plan(vec![first.clone(), second.clone()], 3, 0).unwrap();
+    let permuted = plan(vec![second, first], 3, 0).unwrap();
+    assert_eq!(expected, permuted);
+    assert_eq!(selected_ids(&expected), BTreeSet::from(["a".to_owned()]));
+    assert!(expected.decisions.iter().all(|decision| {
+        !decision.reason.canonical_name().is_empty()
+            && decision.reason == ContextDecisionReason::MinimumAllocationUnsatisfied
+    }));
+}
+
+#[test]
+fn planner_optional_render_order_uses_source_rank_not_value_order() {
+    let mut knowledge = optional_candidate("knowledge", 1, ContextSectionPriority::Critical);
+    knowledge.source = ContextSourceKind::Knowledge;
+    let mut profile = optional_candidate("profile", 1, ContextSectionPriority::Low);
+    profile.source = ContextSourceKind::Profile;
+
+    let plan = plan(vec![knowledge, profile], 2, 0).unwrap();
+    assert_eq!(
+        plan.selected
+            .iter()
+            .map(|item| item.candidate_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["profile", "knowledge"]
+    );
+    assert!(plan
+        .decisions
+        .iter()
+        .all(|decision| !decision.reason.canonical_name().is_empty()));
 }
