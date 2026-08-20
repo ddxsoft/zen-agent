@@ -1,0 +1,329 @@
+use zen_agent_domain::{
+    ContextCandidate, ContextCandidateDecision, ContextDecisionKind, ContextDecisionReason,
+    ContextPlanningError, ContextSourceKind, ContextTrimStrategy, GlobalBudgetPlanInput,
+    PlannedContextItem, PromptAssemblyPlan,
+};
+
+use super::{
+    candidate::source_render_rank,
+    estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
+};
+
+pub fn plan_context(
+    input: GlobalBudgetPlanInput,
+) -> Result<PromptAssemblyPlan, ContextPlanningError> {
+    plan_context_with_estimator(input, &CharFallbackContextUnitEstimator)
+}
+
+fn plan_context_with_estimator(
+    mut input: GlobalBudgetPlanInput,
+    estimator: &dyn ContextUnitEstimator,
+) -> Result<PromptAssemblyPlan, ContextPlanningError> {
+    if input.envelope.estimator_revision != estimator.revision() {
+        return Err(ContextPlanningError::UnsupportedEstimatorRevision {
+            envelope_revision: input.envelope.estimator_revision,
+            planner_revision: estimator.revision(),
+        });
+    }
+
+    input
+        .candidates
+        .sort_by(|left, right| left.id.cmp(&right.id));
+    for pair in input.candidates.windows(2) {
+        if pair[0].id == pair[1].id {
+            return Err(ContextPlanningError::DuplicateCandidateId {
+                candidate_id: pair[0].id.clone(),
+            });
+        }
+    }
+
+    let mut decisions = Vec::new();
+    let mut required = Vec::new();
+    for candidate in input.candidates {
+        if let Some(reason) = validate_candidate(&candidate, estimator) {
+            if candidate.required {
+                return Err(ContextPlanningError::InvalidRequiredCandidate {
+                    candidate_id: candidate.id,
+                    reason: reason.to_owned(),
+                });
+            }
+            decisions.push(ContextCandidateDecision {
+                candidate_id: candidate.id,
+                kind: ContextDecisionKind::Rejected,
+                reason: ContextDecisionReason::MinimumAllocationUnsatisfied,
+                before_units: candidate.estimated_units,
+                after_units: 0,
+            });
+            continue;
+        }
+
+        let Some(candidate) = apply_explicit_caps(candidate, estimator, &mut decisions)? else {
+            continue;
+        };
+        if candidate.estimated_units < candidate.min_units {
+            if candidate.required {
+                return Err(ContextPlanningError::InvalidRequiredCandidate {
+                    candidate_id: candidate.id,
+                    reason: ContextDecisionReason::MinimumAllocationUnsatisfied
+                        .canonical_name()
+                        .to_owned(),
+                });
+            }
+            decisions.push(ContextCandidateDecision {
+                candidate_id: candidate.id,
+                kind: ContextDecisionKind::Rejected,
+                reason: ContextDecisionReason::MinimumAllocationUnsatisfied,
+                before_units: candidate.estimated_units,
+                after_units: 0,
+            });
+            continue;
+        }
+        if candidate.required {
+            decisions.push(ContextCandidateDecision {
+                candidate_id: candidate.id.clone(),
+                kind: ContextDecisionKind::Protected,
+                reason: ContextDecisionReason::RequiredCandidate,
+                before_units: candidate.estimated_units,
+                after_units: candidate.estimated_units,
+            });
+            required.push(candidate);
+        }
+    }
+
+    let required_units_u64 = required.iter().try_fold(0_u64, |total, candidate| {
+        total
+            .checked_add(u64::from(candidate.estimated_units))
+            .ok_or(ContextPlanningError::ArithmeticOverflow)
+    })?;
+    let required_units =
+        u32::try_from(required_units_u64).map_err(|_| ContextPlanningError::ArithmeticOverflow)?;
+    if required_units > input.envelope.candidate_capacity_units {
+        return Err(ContextPlanningError::CriticalInputExceedsBudget {
+            required_units,
+            candidate_capacity_units: input.envelope.candidate_capacity_units,
+        });
+    }
+
+    required.sort_by(|left, right| {
+        (source_render_rank(left.source), &left.id)
+            .cmp(&(source_render_rank(right.source), &right.id))
+    });
+    let selected = required
+        .into_iter()
+        .enumerate()
+        .map(|(index, candidate)| {
+            let render_order =
+                u16::try_from(index).map_err(|_| ContextPlanningError::ArithmeticOverflow)?;
+            Ok(PlannedContextItem {
+                candidate_id: candidate.id,
+                source: candidate.source,
+                rendered_content: candidate.content,
+                selected_units: candidate.estimated_units,
+                render_order,
+            })
+        })
+        .collect::<Result<Vec<_>, ContextPlanningError>>()?;
+    let estimated_input_units = required_units
+        .checked_add(input.envelope.protocol_overhead_units)
+        .ok_or(ContextPlanningError::ArithmeticOverflow)?;
+    let remaining_units = input
+        .envelope
+        .candidate_capacity_units
+        .checked_sub(required_units)
+        .ok_or(ContextPlanningError::ArithmeticOverflow)?;
+
+    Ok(PromptAssemblyPlan {
+        selected,
+        decisions,
+        estimated_input_units,
+        remaining_units,
+        requires_reduction: estimated_input_units > input.envelope.soft_trigger_units,
+    })
+}
+
+fn validate_candidate(
+    candidate: &ContextCandidate,
+    estimator: &dyn ContextUnitEstimator,
+) -> Option<&'static str> {
+    let structured_message = is_structured_message_source(candidate.source);
+    if candidate.content.is_empty() && !(structured_message && candidate.estimated_units > 0) {
+        return Some("empty_content");
+    }
+    if candidate.rendered_bytes != candidate.content.len() {
+        return Some("rendered_bytes_mismatch");
+    }
+    let content_units = estimator.estimate_text(&candidate.content);
+    if (structured_message && candidate.estimated_units < content_units)
+        || (!structured_message && candidate.estimated_units != content_units)
+    {
+        return Some("estimated_units_mismatch");
+    }
+    if candidate
+        .max_units
+        .is_some_and(|max_units| candidate.min_units > max_units)
+    {
+        return Some("minimum_exceeds_maximum");
+    }
+    match (
+        candidate.origin.source_sequence_start,
+        candidate.origin.source_sequence_end,
+    ) {
+        (None, None) => {}
+        (Some(start), Some(end)) if start <= end => {}
+        (Some(_), Some(_)) => return Some("origin_range_reversed"),
+        _ => return Some("origin_range_incomplete"),
+    }
+    if candidate
+        .relevance_millis
+        .is_some_and(|relevance| relevance > 1_000)
+    {
+        return Some("relevance_out_of_range");
+    }
+    None
+}
+
+fn apply_explicit_caps(
+    mut candidate: ContextCandidate,
+    estimator: &dyn ContextUnitEstimator,
+    decisions: &mut Vec<ContextCandidateDecision>,
+) -> Result<Option<ContextCandidate>, ContextPlanningError> {
+    if let Some(max_bytes) = candidate.max_rendered_bytes {
+        if candidate.rendered_bytes > max_bytes {
+            let before_units = candidate.estimated_units;
+            let Some((content, estimated_units)) =
+                trim_candidate(&candidate, estimator, |content, _| {
+                    content.len() <= max_bytes
+                })?
+            else {
+                return reject_indivisible(
+                    candidate,
+                    ContextDecisionReason::ExplicitByteCap,
+                    decisions,
+                );
+            };
+            candidate.content = content;
+            candidate.rendered_bytes = candidate.content.len();
+            candidate.estimated_units = estimated_units;
+            decisions.push(ContextCandidateDecision {
+                candidate_id: candidate.id.clone(),
+                kind: ContextDecisionKind::Trimmed,
+                reason: ContextDecisionReason::ExplicitByteCap,
+                before_units,
+                after_units: candidate.estimated_units,
+            });
+        }
+    }
+    if let Some(max_units) = candidate.max_units {
+        if candidate.estimated_units > max_units {
+            let before_units = candidate.estimated_units;
+            let Some((content, estimated_units)) =
+                trim_candidate(&candidate, estimator, |_, units| units <= max_units)?
+            else {
+                return reject_indivisible(
+                    candidate,
+                    ContextDecisionReason::ExplicitUnitCap,
+                    decisions,
+                );
+            };
+            candidate.content = content;
+            candidate.rendered_bytes = candidate.content.len();
+            candidate.estimated_units = estimated_units;
+            decisions.push(ContextCandidateDecision {
+                candidate_id: candidate.id.clone(),
+                kind: ContextDecisionKind::Trimmed,
+                reason: ContextDecisionReason::ExplicitUnitCap,
+                before_units,
+                after_units: candidate.estimated_units,
+            });
+        }
+    }
+    Ok(Some(candidate))
+}
+
+fn reject_indivisible(
+    candidate: ContextCandidate,
+    reason: ContextDecisionReason,
+    decisions: &mut Vec<ContextCandidateDecision>,
+) -> Result<Option<ContextCandidate>, ContextPlanningError> {
+    if candidate.required {
+        return Err(ContextPlanningError::InvalidRequiredCandidate {
+            candidate_id: candidate.id,
+            reason: reason.canonical_name().to_owned(),
+        });
+    }
+    let kind = if candidate.trim_strategy == ContextTrimStrategy::DropUnusedToolsThenReject {
+        ContextDecisionKind::Dropped
+    } else {
+        ContextDecisionKind::Rejected
+    };
+    decisions.push(ContextCandidateDecision {
+        candidate_id: candidate.id,
+        kind,
+        reason,
+        before_units: candidate.estimated_units,
+        after_units: 0,
+    });
+    Ok(None)
+}
+
+fn trim_candidate(
+    candidate: &ContextCandidate,
+    estimator: &dyn ContextUnitEstimator,
+    fits: impl Fn(&str, u32) -> bool,
+) -> Result<Option<(String, u32)>, ContextPlanningError> {
+    if matches!(
+        candidate.trim_strategy,
+        ContextTrimStrategy::RejectIfOversized | ContextTrimStrategy::DropUnusedToolsThenReject
+    ) {
+        return Ok(None);
+    }
+    let fixed_metadata_units = if is_structured_message_source(candidate.source) {
+        candidate
+            .estimated_units
+            .checked_sub(estimator.estimate_text(&candidate.content))
+            .ok_or(ContextPlanningError::ArithmeticOverflow)?
+    } else {
+        0
+    };
+    for content in smaller_complete_representations(&candidate.content, candidate.trim_strategy) {
+        let estimated_units = fixed_metadata_units
+            .checked_add(estimator.estimate_text(&content))
+            .ok_or(ContextPlanningError::ArithmeticOverflow)?;
+        if fits(&content, estimated_units) {
+            return Ok(Some((content, estimated_units)));
+        }
+    }
+    Ok(None)
+}
+
+fn smaller_complete_representations(content: &str, strategy: ContextTrimStrategy) -> Vec<String> {
+    let items = content.split_inclusive('\n').collect::<Vec<_>>();
+    if items.len() < 2 {
+        return Vec::new();
+    }
+    match strategy {
+        ContextTrimStrategy::OldestFrameFirst => (1..items.len())
+            .map(|start| items[start..].concat())
+            .filter(|value| !value.is_empty())
+            .collect(),
+        ContextTrimStrategy::StructuredTrim
+        | ContextTrimStrategy::TailOrItemTrim
+        | ContextTrimStrategy::LowestValueFirst => (1..items.len())
+            .rev()
+            .map(|end| items[..end].concat())
+            .filter(|value| !value.is_empty())
+            .collect(),
+        ContextTrimStrategy::RejectIfOversized | ContextTrimStrategy::DropUnusedToolsThenReject => {
+            Vec::new()
+        }
+    }
+}
+
+fn is_structured_message_source(source: ContextSourceKind) -> bool {
+    matches!(
+        source,
+        ContextSourceKind::Replay
+            | ContextSourceKind::CurrentUser
+            | ContextSourceKind::ActiveToolChain
+    )
+}

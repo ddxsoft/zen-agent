@@ -33,6 +33,7 @@ pub use crate::session::context_planning::candidate::{
     ContextCandidateSectionTestInput,
 };
 pub use crate::session::context_planning::estimator::ContextUnitEstimate;
+pub use crate::session::context_planning::planner::plan_context;
 
 pub fn estimate_request_units_for_test(
     request: &zen_agent_domain::ChatCompletionRequest,
