@@ -2835,6 +2835,7 @@ fn credential_readiness_evidence_lists_redacted_metadata_references() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn readiness_uses_credential_pool_metadata_without_runtime_side_effects() -> Result<()> {
     let _guard = env_lock();
     std::env::set_var("ZEN_AGENT_TEST_M2_READY", "sk-m2-runtime-secret");
@@ -2885,6 +2886,7 @@ async fn readiness_uses_credential_pool_metadata_without_runtime_side_effects() 
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn credential_secret_value_is_absent_from_runtime_events_transcript_and_readiness(
 ) -> Result<()> {
     let _guard = env_lock();

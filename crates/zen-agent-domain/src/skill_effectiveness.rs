@@ -502,22 +502,11 @@ pub fn evaluate_skill_effectiveness(
             crate::SkillActionReasonCode::GatherEffectivenessEvidence,
             crate::SkillReasonCode::EffectivenessInsufficientData,
         )
-    } else if sample_count >= MIN_SKILL_EFFECTIVENESS_DISABLE_SAMPLES
-        && u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_DISABLE_NEGATIVE_BPS
-    {
-        (
-            SkillEffectivenessPosture::ConsiderDisable,
-            crate::SkillActionReasonCode::ConsiderDisableSkill,
-            crate::SkillReasonCode::EffectivenessConsiderDisable,
-        )
-    } else if input.unhelpful_count >= SKILL_EFFECTIVENESS_UNHELPFUL_DISABLE_COUNT {
-        (
-            SkillEffectivenessPosture::ConsiderDisable,
-            crate::SkillActionReasonCode::ConsiderDisableSkill,
-            crate::SkillReasonCode::EffectivenessConsiderDisable,
-        )
-    } else if input.needs_review_count >= SKILL_EFFECTIVENESS_NEEDS_REVIEW_COUNT
-        && negative_outcome_count >= SKILL_EFFECTIVENESS_NEGATIVE_OUTCOME_COUNT
+    } else if (sample_count >= MIN_SKILL_EFFECTIVENESS_DISABLE_SAMPLES
+        && u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_DISABLE_NEGATIVE_BPS)
+        || input.unhelpful_count >= SKILL_EFFECTIVENESS_UNHELPFUL_DISABLE_COUNT
+        || (input.needs_review_count >= SKILL_EFFECTIVENESS_NEEDS_REVIEW_COUNT
+            && negative_outcome_count >= SKILL_EFFECTIVENESS_NEGATIVE_OUTCOME_COUNT)
     {
         (
             SkillEffectivenessPosture::ConsiderDisable,

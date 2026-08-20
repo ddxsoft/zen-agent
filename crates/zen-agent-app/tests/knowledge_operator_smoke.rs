@@ -218,9 +218,11 @@ fn source(id: &str, final_source: bool) -> KnowledgeOperatorSourceInput {
         source_label: format!(".zen-agent/knowledge/{id}.toml"),
         state: "valid".to_owned(),
         final_source,
-        shadowed_sources: final_source
-            .then(|| vec![format!("profile/knowledge/{id}.toml")])
-            .unwrap_or_default(),
+        shadowed_sources: if final_source {
+            vec![format!("profile/knowledge/{id}.toml")]
+        } else {
+            Vec::new()
+        },
         enabled: Some(true),
         required: Some(false),
         prompt_retrieval: Some(KnowledgePromptRetrievalPolicy::Disabled),
@@ -346,16 +348,17 @@ async fn operator_list_inspect_check_and_search_use_trusted_scope() -> Result<()
     let check = app.check_knowledge_backend_for_operator("zeta").await?;
     assert_eq!(check.evidence.state, KnowledgeCheckState::Ready);
     assert!(check_store.latest(&backend_id("zeta")).await?.is_some());
-    let scopes = checker.scopes.lock().expect("checker lock");
-    assert_eq!(scopes.len(), 1);
-    assert_eq!(scopes[0].workspace_id().0, "operator-workspace");
-    assert_eq!(scopes[0].authorization_root(), root);
-    assert_eq!(scopes[0].origin(), KnowledgeRequestOrigin::Operator);
-    assert_eq!(
-        scopes[0].allowed_backend_ids(),
-        &BTreeSet::from([backend_id("alpha"), backend_id("zeta")])
-    );
-    drop(scopes);
+    {
+        let scopes = checker.scopes.lock().expect("checker lock");
+        assert_eq!(scopes.len(), 1);
+        assert_eq!(scopes[0].workspace_id().0, "operator-workspace");
+        assert_eq!(scopes[0].authorization_root(), root);
+        assert_eq!(scopes[0].origin(), KnowledgeRequestOrigin::Operator);
+        assert_eq!(
+            scopes[0].allowed_backend_ids(),
+            &BTreeSet::from([backend_id("alpha"), backend_id("zeta")])
+        );
+    }
 
     let search = app
         .search_knowledge_for_operator(KnowledgeOperatorSearchRequest {

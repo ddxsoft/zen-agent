@@ -29,6 +29,7 @@ impl AutonomyLevel {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(value: &str) -> Result<Self> {
         match value {
             "OBSERVE_ONLY" => Ok(Self::ObserveOnly),
@@ -56,6 +57,7 @@ impl DelegationScopeState {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(value: &str) -> Result<Self> {
         match value {
             "ACTIVE" => Ok(Self::Active),
@@ -84,6 +86,7 @@ impl AutonomyActionKind {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(value: &str) -> Result<Self> {
         match value {
             "CHANNEL_SEND" => Ok(Self::ChannelSend),
@@ -113,6 +116,7 @@ impl AutonomyDecisionKind {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(value: &str) -> Result<Self> {
         match value {
             "ALLOWED" => Ok(Self::Allowed),
@@ -146,6 +150,7 @@ impl AutonomyAuditEventKind {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(value: &str) -> Result<Self> {
         match value {
             "LEVEL_SET" => Ok(Self::LevelSet),

@@ -849,7 +849,7 @@ fn estimated_prompt_sections_units(
 ) -> u32 {
     sections
         .iter()
-        .map(|section| ((section.content.chars().count() + 3) / 4) as u32)
+        .map(|section| section.content.chars().count().div_ceil(4) as u32)
         .sum()
 }
 
@@ -1036,7 +1036,7 @@ fn context_section_plan_state_from_str(value: &str) -> ContextSectionPlanState {
 fn estimate_context_units(messages: &[ModelMessage]) -> u32 {
     messages
         .iter()
-        .map(|message| ((message.content.chars().count() + 3) / 4) as u32)
+        .map(|message| message.content.chars().count().div_ceil(4) as u32)
         .sum()
 }
 
@@ -1115,7 +1115,7 @@ fn estimate_session_prompt_context_units(prompt_context: &SessionPromptContext) 
             _ => {}
         }
     }
-    ((char_count + 3) / 4) as u32
+    char_count.div_ceil(4) as u32
 }
 
 fn pressure_state_rank(value: &str) -> u8 {

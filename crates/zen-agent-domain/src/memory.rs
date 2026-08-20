@@ -916,10 +916,11 @@ impl MemoryArchivistTrigger {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryArchivistPreset {
     Disabled,
+    #[default]
     ExplicitOnly,
     BackgroundExplicit,
     Threshold,
@@ -945,12 +946,6 @@ impl MemoryArchivistPreset {
 
     pub fn allows_threshold(self) -> bool {
         matches!(self, Self::Threshold)
-    }
-}
-
-impl Default for MemoryArchivistPreset {
-    fn default() -> Self {
-        Self::ExplicitOnly
     }
 }
 
@@ -1545,7 +1540,7 @@ impl MemoryEvidenceChunk {
     ) -> Result<Self> {
         let workspace_id = workspace_id.into();
         let normalized_content = normalized_content.into();
-        let content_byte_count = normalized_content.as_bytes().len();
+        let content_byte_count = normalized_content.len();
         let chunk = Self {
             chunk_id,
             workspace_id,

@@ -226,7 +226,7 @@ pub(crate) async fn execute_due_scheduled_automation_runs(
             holder_id: format!("{}:scheduled-automation", runtime.holder_id),
             now: request.now,
             worker: SchedulerWorkerConfig {
-                batch_limit: request.limit.max(1).min(100),
+                batch_limit: request.limit.clamp(1, 100),
                 ..runtime.scheduled_automations
             },
             retry: runtime.retry,

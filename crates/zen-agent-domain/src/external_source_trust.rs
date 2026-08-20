@@ -249,8 +249,7 @@ impl ExternalSourceTrustPolicy {
         if provider_http_transport
             && !self
                 .allowed_credential_scopes
-                .iter()
-                .any(|scope| *scope == CredentialScope::Provider)
+                .contains(&CredentialScope::Provider)
         {
             return Err(anyhow!(
                 "provider HTTP trust policy requires provider credential scope"
@@ -267,8 +266,7 @@ impl ExternalSourceTrustPolicy {
         if registry_source
             && !self
                 .allowed_credential_scopes
-                .iter()
-                .any(|scope| *scope == CredentialScope::Registry)
+                .contains(&CredentialScope::Registry)
         {
             return Err(anyhow!(
                 "registry trust policy requires registry credential scope"
@@ -311,8 +309,7 @@ impl ExternalSourceTrustPolicy {
         if channel_http_transport
             && !self
                 .allowed_credential_scopes
-                .iter()
-                .any(|scope| *scope == CredentialScope::Channel)
+                .contains(&CredentialScope::Channel)
         {
             return Err(anyhow!(
                 "channel HTTP trust policy requires channel credential scope"

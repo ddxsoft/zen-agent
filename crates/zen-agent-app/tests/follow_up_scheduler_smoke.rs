@@ -335,7 +335,7 @@ async fn daily_report_natural_language_creates_schedule_intent_only() -> anyhow:
     assert_eq!(intent.state, "PENDING_REVIEW");
     assert_eq!(intent.recurrence_summary, "DAILY 09:00");
     assert_eq!(intent.required_autonomy_level, "DRAFT_ONLY");
-    assert_eq!(intent.watch_trigger_created, false);
+    assert!(!intent.watch_trigger_created);
     assert_eq!(
         service
             .stewardship()
@@ -573,7 +573,7 @@ async fn ambiguous_schedule_asks_for_clarification_and_creates_no_trigger() -> a
 
     assert_eq!(intent.state, "CLARIFICATION_NEEDED");
     assert!(!intent.goal_proposal.is_empty());
-    assert_eq!(intent.watch_trigger_created, false);
+    assert!(!intent.watch_trigger_created);
     Ok(())
 }
 
@@ -605,7 +605,7 @@ async fn blocked_prompt_guard_prevents_schedule_intent_activation() -> anyhow::R
             .len(),
         1
     );
-    assert_eq!(blocked.watch_trigger_created, false);
+    assert!(!blocked.watch_trigger_created);
     Ok(())
 }
 

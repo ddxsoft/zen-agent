@@ -156,12 +156,13 @@ fn reduction_off_policy() -> ContextReductionPolicy {
 }
 
 fn reduction_on_policy() -> ContextReductionPolicy {
-    let mut policy = ContextReductionPolicy::default();
-    policy.new_reduction_stages_enabled = true;
-    policy.microcompact_enabled = true;
-    policy.deterministic_autocompact_enabled = true;
-    policy.compaction_trigger_percent = 60;
-    policy
+    ContextReductionPolicy {
+        new_reduction_stages_enabled: true,
+        microcompact_enabled: true,
+        deterministic_autocompact_enabled: true,
+        compaction_trigger_percent: 60,
+        ..ContextReductionPolicy::default()
+    }
 }
 
 fn apply_mode_label(apply_mode: ReductionApplyMode) -> String {

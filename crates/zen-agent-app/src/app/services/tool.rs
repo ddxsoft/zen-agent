@@ -572,10 +572,7 @@ impl ToolService {
             let mut mcp_preview_summary_json = None;
             let mut mcp_input_digest = None;
             let mut mcp_approval_expires_at = None;
-            if registered_tool
-                .as_ref()
-                .is_some_and(|tool| is_mcp_mutation_tool(tool))
-            {
+            if registered_tool.as_ref().is_some_and(is_mcp_mutation_tool) {
                 let metadata = build_mcp_mutation_approval_metadata(
                     &session.workspace_id,
                     &tool_prompt.requested_tool_name,

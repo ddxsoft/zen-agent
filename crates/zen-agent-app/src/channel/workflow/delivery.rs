@@ -713,7 +713,7 @@ async fn govern_before_adapter(
             thread: &thread,
             egress,
             delivery_attempt_id: attempt.delivery_attempt_id.clone(),
-            body_bytes: u64::try_from(egress.body_text.as_bytes().len())?,
+            body_bytes: u64::try_from(egress.body_text.len())?,
             now,
         },
     )

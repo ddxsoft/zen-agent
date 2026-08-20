@@ -8417,12 +8417,11 @@ fn m3_operator_services_use_reader_contracts() {
         turn.contains("ProviderReadinessInput"),
         "TurnService must own provider readiness input projection"
     );
-    for forbidden in ["capability_metadata"] {
-        assert!(
-            !runtime_readiness.contains(forbidden),
-            "runtime readiness reader must not inline provider readiness input assembly: {forbidden}"
-        );
-    }
+    let forbidden = "capability_metadata";
+    assert!(
+        !runtime_readiness.contains(forbidden),
+        "runtime readiness reader must not inline provider readiness input assembly: {forbidden}"
+    );
     assert!(
         turn.contains("pub(crate) async fn inspect_llm_compaction_readiness_check"),
         "TurnService must expose LLM compaction readiness checks for reader aggregation"

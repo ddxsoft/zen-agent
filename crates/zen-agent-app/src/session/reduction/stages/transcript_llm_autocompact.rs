@@ -99,11 +99,13 @@ where
             .clone()
             .or_else(|| policy.transcript_summarizer_model.clone()),
     };
-    let mut llm_policy = LlmCompactionPolicy::default();
-    llm_policy.enabled = policy.transcript_llm_autocompact_enabled;
-    llm_policy.mode = LlmCompactionMode::LlmAssisted;
-    llm_policy.max_input_units = max_input_units;
-    llm_policy.max_output_units = max_output_units;
+    let llm_policy = LlmCompactionPolicy {
+        enabled: policy.transcript_llm_autocompact_enabled,
+        mode: LlmCompactionMode::LlmAssisted,
+        max_input_units,
+        max_output_units,
+        ..LlmCompactionPolicy::default()
+    };
 
     let output = apply_llm_compaction_summary(
         projection_store,

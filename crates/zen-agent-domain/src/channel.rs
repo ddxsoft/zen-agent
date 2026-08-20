@@ -880,8 +880,9 @@ impl DeliveryAttemptState {
 pub const CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY: &str = "task_completion_reply";
 pub const CHANNEL_DELIVERY_WORKER_LEASE_NAME: &str = "channel_delivery_worker";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelDeliveryPurpose {
+    #[default]
     TaskCompletionReply,
     PairingChallenge,
     PairingResult,
@@ -901,12 +902,6 @@ impl ChannelDeliveryPurpose {
         }
     }
 }
-impl Default for ChannelDeliveryPurpose {
-    fn default() -> Self {
-        Self::TaskCompletionReply
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ChannelDeliveryGovernancePolicy {
     pub enforcement_enabled: bool,
@@ -1529,6 +1524,7 @@ pub struct ChannelBindingDecision {
 }
 
 impl ChannelBindingDecision {
+    #[allow(clippy::too_many_arguments)]
     pub fn approved(
         binding_decision_id: ChannelBindingDecisionId,
         channel_id: ChannelId,
@@ -1606,6 +1602,7 @@ pub struct ChannelIngressDiagnostic {
 }
 
 impl ChannelIngressDiagnostic {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         ingress_diagnostic_id: ChannelIngressDiagnosticId,
         channel_id: ChannelId,
@@ -1802,6 +1799,7 @@ impl EgressEvent {
             created_at: now,
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn pairing_template(
         egress_event_id: Uuid,
         channel_trace_id: ChannelTraceId,

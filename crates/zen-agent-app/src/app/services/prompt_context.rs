@@ -327,7 +327,6 @@ impl PromptContextSources for PromptContextService {
                 failure_reason_code: Some(error.reason_code),
                 ..KnowledgePromptOutcome::default()
             }),
-            ..PromptContextSourceData::default()
         })
     }
 }

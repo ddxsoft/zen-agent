@@ -116,7 +116,7 @@ pub fn project_skill_authoring_render(
         rendered,
         digest,
         estimated_bytes,
-        estimated_tokens: (estimated_bytes + 3) / 4,
+        estimated_tokens: estimated_bytes.div_ceil(4),
         limit_bytes: MAX_SKILL_DRY_RUN_RENDERED_BYTES as u32,
         budget_posture: if estimated_bytes as usize > MAX_SKILL_DRY_RUN_RENDERED_BYTES {
             SkillAuthoringBudgetPosture::ExceedsLimit

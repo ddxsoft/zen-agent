@@ -40,8 +40,8 @@ fn workspace_override_is_clamped_to_provider_window_by_default() {
         resolved.policy_source,
         ContextPolicySource::WorkspaceOverride
     );
-    assert_eq!(resolved.provider_window_clamped, true);
-    assert_eq!(resolved.unsafe_provider_window_override, false);
+    assert!(resolved.provider_window_clamped);
+    assert!(!resolved.unsafe_provider_window_override);
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn workspace_override_can_lower_provider_window() {
     });
 
     assert_eq!(resolved.policy.max_context_units, Some(4_000));
-    assert_eq!(resolved.provider_window_clamped, false);
+    assert!(!resolved.provider_window_clamped);
 }
 
 #[test]
@@ -323,9 +323,11 @@ fn workspace_reduction_override_enables_canary_stages_only() {
 
 #[test]
 fn workspace_reduction_override_cannot_enable_llm_stages() {
-    let mut release_default = zen_agent_domain::ContextReductionPolicy::default();
-    release_default.tool_llm_summarizer_enabled = false;
-    release_default.transcript_llm_autocompact_enabled = false;
+    let release_default = zen_agent_domain::ContextReductionPolicy {
+        tool_llm_summarizer_enabled: false,
+        transcript_llm_autocompact_enabled: false,
+        ..zen_agent_domain::ContextReductionPolicy::default()
+    };
 
     let resolved = zen_agent_domain::ContextReductionPolicy::resolve(
         zen_agent_domain::ContextReductionPolicyResolutionInput {
@@ -565,6 +567,7 @@ fn reduction_metrics_rollup_computes_p95_and_rates() {
     assert!(!rollup.insufficient_data);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn canary_rollup(
     policy_digest: &str,
     policy_source: zen_agent_domain::ContextPolicySource,

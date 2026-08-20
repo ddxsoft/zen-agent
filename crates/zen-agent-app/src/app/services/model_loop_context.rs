@@ -130,7 +130,7 @@ impl ModelLoopContextService {
         event_tool_call_ids.dedup();
         let mut tool_output_projections = Vec::new();
         for tool_call_id in &message_tool_call_ids {
-            if let Some(projection) = runtime.get_tool_output_projection(&tool_call_id).await? {
+            if let Some(projection) = runtime.get_tool_output_projection(tool_call_id).await? {
                 tool_output_projections.push(projection);
             }
         }

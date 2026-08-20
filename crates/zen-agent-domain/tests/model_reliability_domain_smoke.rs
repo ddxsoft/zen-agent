@@ -145,8 +145,10 @@ fn retry_category_table_and_budgets_are_closed() {
 
 #[test]
 fn cancellation_and_prompt_compaction_precede_transient_recovery() {
-    let mut policy = ModelReliabilityPolicy::default();
-    policy.transient_recovery_enabled = false;
+    let policy = ModelReliabilityPolicy {
+        transient_recovery_enabled: false,
+        ..ModelReliabilityPolicy::default()
+    };
 
     assert_eq!(
         classify_recovery(

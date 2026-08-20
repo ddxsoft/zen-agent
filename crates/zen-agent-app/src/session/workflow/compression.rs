@@ -540,13 +540,13 @@ fn reactive_retry_attempt_payload(
 fn estimate_model_message_units(messages: &[ModelMessage]) -> u32 {
     messages
         .iter()
-        .map(|message| ((message.content.chars().count() + 3) / 4) as u32)
+        .map(|message| message.content.chars().count().div_ceil(4) as u32)
         .sum::<u32>()
         .max(1)
 }
 
 fn estimate_text_units(text: &str) -> u32 {
-    ((text.chars().count() + 3) / 4).max(1) as u32
+    text.chars().count().div_ceil(4).max(1) as u32
 }
 
 #[allow(clippy::too_many_arguments)]

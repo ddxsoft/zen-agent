@@ -145,7 +145,7 @@ fn skill_authoring_status_is_derived_from_issue_severity() {
         next_action: "Review the script.".to_owned(),
     };
     assert_eq!(
-        SkillAuthoringDiagnostics::status_for_issues(&[warning.clone()]),
+        SkillAuthoringDiagnostics::status_for_issues(std::slice::from_ref(&warning)),
         SkillAuthoringDiagnosticStatus::Warnings
     );
 

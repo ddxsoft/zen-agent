@@ -82,9 +82,9 @@ pub(crate) async fn load_skill_authoring_fresh_truth(
     if let Some(diagnostics) = &diagnostics {
         for issue in &diagnostics.issues {
             issues.push(SkillAuthoringIssueInput {
-                severity: map_diagnostic_severity(issue.severity.clone()),
-                code: map_diagnostic_reason(issue.reason_code.clone()),
-                source_kind: source_kind_for_diagnostic(issue.reason_code.clone()),
+                severity: map_diagnostic_severity(issue.severity),
+                code: map_diagnostic_reason(issue.reason_code),
+                source_kind: source_kind_for_diagnostic(issue.reason_code),
                 relative_source_path: safe_relative_source(issue.source.as_deref()),
                 line: None,
                 column: None,

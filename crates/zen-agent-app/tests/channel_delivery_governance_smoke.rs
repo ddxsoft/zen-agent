@@ -36,7 +36,7 @@ fn governance_workflow_contract_is_centralized_and_utf8_exact() {
     assert!(source.contains("body_bytes"));
     assert!(!source.contains(".chars().count()"));
     assert!(source.contains("Err(_) => return dependency_unavailable"));
-    assert_eq!("治理🙂".as_bytes().len(), 10);
+    assert_eq!("治理🙂".len(), 10);
 }
 
 #[derive(Default)]

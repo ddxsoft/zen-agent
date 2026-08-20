@@ -476,6 +476,7 @@ pub struct ToolOutputContextProjectionRecord {
 }
 
 impl SessionContextProjectionRecord {
+    #[allow(clippy::too_many_arguments)]
     pub fn new_for_compression(
         session_id: SessionId,
         workspace_id: String,

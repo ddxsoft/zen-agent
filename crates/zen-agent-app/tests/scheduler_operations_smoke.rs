@@ -93,8 +93,10 @@ async fn scheduler_health_uses_disabled_recovery_stalled_degraded_healthy_priori
     );
 
     let enabled = SchedulerRuntimeConfig::manual_background_defaults();
-    let mut recovery = SchedulerQueueMetricsRecord::default();
-    recovery.recovery_required_count = 1;
+    let recovery = SchedulerQueueMetricsRecord {
+        recovery_required_count: 1,
+        ..SchedulerQueueMetricsRecord::default()
+    };
     assert_eq!(
         status(enabled.clone(), healthy_snapshot(now), recovery, now)
             .await?
@@ -112,8 +114,10 @@ async fn scheduler_health_uses_disabled_recovery_stalled_degraded_healthy_priori
         .health,
         SchedulerHealthState::Stalled
     );
-    let mut retry = SchedulerQueueMetricsRecord::default();
-    retry.retry_scheduled_count = 1;
+    let retry = SchedulerQueueMetricsRecord {
+        retry_scheduled_count: 1,
+        ..SchedulerQueueMetricsRecord::default()
+    };
     assert_eq!(
         status(enabled.clone(), healthy_snapshot(now), retry, now)
             .await?

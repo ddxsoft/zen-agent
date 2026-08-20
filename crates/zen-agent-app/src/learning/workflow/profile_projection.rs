@@ -96,7 +96,10 @@ pub(crate) fn derive_profile_fact_update(
             scope,
             state: ProfileFactState::Candidate,
             value: value.to_owned(),
-            explanation: build_explanation(profile_key, &[experience.experience_id.clone()]),
+            explanation: build_explanation(
+                profile_key,
+                std::slice::from_ref(&experience.experience_id),
+            ),
             confidence: 50,
             stable_evidence_count: 1,
             source_experience_ids: vec![experience.experience_id.clone()],

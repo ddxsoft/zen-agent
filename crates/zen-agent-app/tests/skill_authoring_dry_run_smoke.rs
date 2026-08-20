@@ -159,7 +159,7 @@ fn dry_run_render_projection_reports_bytes_tokens_digest_and_budget_posture() {
     );
     assert_eq!(
         projection.estimated_tokens,
-        (projection.estimated_bytes + 3) / 4
+        projection.estimated_bytes.div_ceil(4)
     );
     assert_eq!(projection.limit_bytes, 16 * 1024);
     assert!(projection.digest.starts_with("sha256:"));

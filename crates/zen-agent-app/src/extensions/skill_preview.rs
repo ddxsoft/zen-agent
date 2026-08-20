@@ -559,7 +559,7 @@ pub fn project_skill_preview_budget(
     SkillAttachmentBudgetProjection {
         estimated_context_bytes: projection.estimated_bytes,
         estimated_context_tokens: projection.estimated_tokens,
-        context_limit_tokens: Some((projection.limit_bytes + 3) / 4),
+        context_limit_tokens: Some(projection.limit_bytes.div_ceil(4)),
         posture: match projection.budget_posture {
             SkillAuthoringBudgetPosture::WithinLimit => SkillAttachmentBudgetPosture::Fits,
             SkillAuthoringBudgetPosture::ExceedsLimit => SkillAttachmentBudgetPosture::Blocked,

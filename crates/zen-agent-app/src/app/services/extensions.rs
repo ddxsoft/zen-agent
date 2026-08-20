@@ -2412,7 +2412,7 @@ impl ExtensionService {
             transport: config.transport.clone(),
             endpoint_summary: endpoint_summary(config.endpoint_url.as_deref()),
             network_egress_posture: network_egress_posture(
-                &config,
+                config,
                 runtime_state_for_network(&runtime_state),
             ),
             tls_policy: tls_policy(config.endpoint_url.as_deref()),

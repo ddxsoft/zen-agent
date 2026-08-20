@@ -112,7 +112,7 @@ pub(crate) struct AppliedReduction {
 pub(crate) fn estimate_message_units_for_apply_metadata(messages: &[ModelMessage]) -> u32 {
     messages
         .iter()
-        .map(|message| ((message.content.chars().count() + 3) / 4) as u32)
+        .map(|message| message.content.chars().count().div_ceil(4) as u32)
         .sum::<u32>()
         .max(1)
 }

@@ -12,9 +12,10 @@ const WIRE_NAME_MAX_BYTES: usize = 64;
 const WIRE_NAME_HASH_HEX_BYTES: usize = 12;
 const WIRE_NAME_PREFIX_MAX_BYTES: usize = 50;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolNamePolicy {
+    #[default]
     Auto,
     ProviderSafeV1,
     Passthrough,
@@ -49,12 +50,6 @@ impl ToolNamePolicy {
             Self::ProviderSafeV1 => EffectiveToolNamePolicy::ProviderSafeV1,
             Self::Passthrough => EffectiveToolNamePolicy::Passthrough,
         }
-    }
-}
-
-impl Default for ToolNamePolicy {
-    fn default() -> Self {
-        Self::Auto
     }
 }
 

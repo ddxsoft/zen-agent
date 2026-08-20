@@ -910,7 +910,7 @@ fn channel_control_outcome_is_bounded_and_code_free() {
         ChannelControlKind::Status,
         ChannelControlDisposition::Succeeded,
         "control.status.ready",
-        &"x".repeat(513),
+        "x".repeat(513),
     )
     .is_err());
 }

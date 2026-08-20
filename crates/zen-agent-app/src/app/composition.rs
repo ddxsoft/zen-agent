@@ -2475,7 +2475,7 @@ impl RuntimeArchitecture {
             .approvals
             .create_approval_request(ApprovalRequestRecord {
                 approval_request_id: approval_request_id.clone(),
-                task_id: task_id,
+                task_id,
                 session_id: follow_up.session_id.clone(),
                 tool_call_id: String::new(),
                 source: zen_agent_domain::ApprovalSource::ExistingClient,

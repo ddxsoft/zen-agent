@@ -1952,7 +1952,7 @@ async fn catalog_snapshot_persists_after_successful_check() -> Result<()> {
     assert_eq!(snapshot.server_id, "docs");
     assert_eq!(snapshot.tool_count, 1);
     assert_eq!(snapshot.tools[0].name, "search_docs");
-    assert_eq!(snapshot.tools[0].read_only, true);
+    assert!(snapshot.tools[0].read_only);
     assert_eq!(snapshot.resources.len(), 1);
     Ok(())
 }
@@ -2228,7 +2228,7 @@ async fn build_oauth_operator_app_with_workspace(
         )?)
         .await?;
 
-    Ok(RuntimeBuilder::sqlite_defaults()
+    RuntimeBuilder::sqlite_defaults()
         .with_database_url(database_url)
         .with_workspace_root(workspace_root)
         .with_mcp_client(mcp_client)
@@ -2243,7 +2243,7 @@ async fn build_oauth_operator_app_with_workspace(
         .with_mcp_authorization_store(auth_store)
         .with_mcp_oauth_token_store(token_store)
         .build()
-        .await?)
+        .await
 }
 
 async fn build_pkce_sse_operator_app(
@@ -2267,7 +2267,7 @@ async fn build_pkce_sse_operator_app(
         sqlite_store.upsert_trust_policy(policy).await?;
     }
 
-    Ok(RuntimeBuilder::sqlite_defaults()
+    RuntimeBuilder::sqlite_defaults()
         .with_database_url(database_url)
         .with_workspace_root(unique_workspace("mcp-pkce-sse")?)
         .with_mcp_client(mcp_client)
@@ -2284,7 +2284,7 @@ async fn build_pkce_sse_operator_app(
         .with_mcp_oauth_token_store(token_store)
         .with_mcp_oauth_pkce_callback_listener_factory(callback_factory)
         .build()
-        .await?)
+        .await
 }
 
 fn write_oauth_http_mcp_config(workspace: &std::path::Path) -> Result<()> {

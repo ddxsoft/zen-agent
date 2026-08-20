@@ -1395,7 +1395,7 @@ async fn mcp_mutation_e2e_stdio_grant_preview_single_use_execute_and_audit() -> 
     assert_eq!(success_output["approval_request_id"], approval_id);
     assert_eq!(success_output["approval_binding_digest"], binding_digest);
     assert_eq!(success_output["result_category"], "succeeded");
-    assert_mcp_mutation_audit_redacted(&tool_calls[0].output_json.as_deref().unwrap());
+    assert_mcp_mutation_audit_redacted(tool_calls[0].output_json.as_deref().unwrap());
 
     let events = service
         .session()
@@ -1489,7 +1489,7 @@ async fn mcp_mutation_e2e_stdio_grant_preview_single_use_execute_and_audit() -> 
     assert_mcp_mutation_audit_fields(&failure_output);
     assert_eq!(failure_output["approval_request_id"], failure_approval_id);
     assert_eq!(failure_output["result_category"], "failed");
-    assert_mcp_mutation_audit_redacted(&failure_calls[0].output_json.as_deref().unwrap());
+    assert_mcp_mutation_audit_redacted(failure_calls[0].output_json.as_deref().unwrap());
 
     let failure_events = failure_service
         .session()

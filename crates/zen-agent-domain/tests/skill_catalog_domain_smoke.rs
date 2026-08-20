@@ -147,7 +147,7 @@ fn secondary_reasons_never_lower_availability() {
 
 #[test]
 fn catalog_identity_orders_by_name_source_root_then_path() {
-    let mut identities = vec![
+    let mut identities = [
         SkillCatalogEntryIdentity {
             source_kind: SkillPackageSourceKind::Static,
             root_label: "b".to_owned(),

@@ -4,6 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lints.clippy]
+# Runtime orchestration keeps explicit capability/state parameters and inline outcome payloads.
+# Refactoring these stable internal contracts solely for lint shape is outside maintenance scope.
+too_many_arguments = "allow"
+large_enum_variant = "allow"
+enum_variant_names = "allow"
+# Integration tests intentionally start from production defaults and override only fixture fields.
+field_reassign_with_default = "allow"
+
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true

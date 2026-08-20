@@ -313,7 +313,7 @@ fn estimated_used_units_from_sections(sections: &[PromptSection]) -> u32 {
 }
 
 fn estimated_section_units(section: &PromptSection) -> u32 {
-    ((section.content.chars().count() + 3) / 4) as u32
+    section.content.chars().count().div_ceil(4) as u32
 }
 
 fn snapshot_from_section(
@@ -325,7 +325,7 @@ fn snapshot_from_section(
         kind: section.kind.as_str().to_owned(),
         evidence_class: section.evidence_class.as_str().to_owned(),
         rendered_bytes: section.content.len(),
-        priority: section.kind.m1_priority().as_str().to_owned(),
+        priority: section.kind.m1_priority().name().to_owned(),
         budget_source: budget_source_for_section(section.kind, section_budget).to_owned(),
         budget_rendered_bytes: section_budget
             .and_then(|budget| budget.max_rendered_bytes)
@@ -371,11 +371,11 @@ fn context_section_plan_state_as_str(state: ContextSectionPlanState) -> &'static
 }
 
 trait PriorityName {
-    fn as_str(self) -> &'static str;
+    fn name(self) -> &'static str;
 }
 
 impl PriorityName for ContextSectionPriority {
-    fn as_str(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
             ContextSectionPriority::Critical => "critical",
             ContextSectionPriority::High => "high",

@@ -1134,6 +1134,7 @@ impl WatchTrigger {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn recurring_time_due(
         watch_trigger_id: Uuid,
         goal_id: StewardshipGoalId,
@@ -1318,6 +1319,7 @@ pub struct GoalMemoryLink {
 }
 
 impl GoalMemoryLink {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         goal_memory_link_id: Uuid,
         goal_id: StewardshipGoalId,

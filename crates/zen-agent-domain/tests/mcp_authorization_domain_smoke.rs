@@ -14,7 +14,7 @@ fn sha256(value: &str) -> String {
 }
 
 fn hex_digest(ch: char) -> String {
-    std::iter::repeat(ch).take(64).collect()
+    std::iter::repeat_n(ch, 64).collect()
 }
 
 fn binding_input() -> anyhow::Result<McpOAuthTokenBindingInput> {

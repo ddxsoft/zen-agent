@@ -1042,17 +1042,12 @@ pub enum ContextSectionPriority {
     Low,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProviderCalibrationMode {
     Disabled,
+    #[default]
     DiagnosticsOnly,
     Calibrated,
-}
-
-impl Default for ProviderCalibrationMode {
-    fn default() -> Self {
-        Self::DiagnosticsOnly
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

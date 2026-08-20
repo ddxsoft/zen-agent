@@ -112,7 +112,7 @@ async fn schedule_intent_required_autonomy_above_workspace_level_needs_review() 
 
     assert_eq!(intent.state, "REVIEW_NEEDED");
     assert!(intent.review_note.contains("autonomy"));
-    assert_eq!(intent.watch_trigger_created, false);
+    assert!(!intent.watch_trigger_created);
     Ok(())
 }
 

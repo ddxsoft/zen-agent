@@ -513,13 +513,12 @@ fn skill_catalog_mutation_paths_call_scoped_invalidation() {
     )
     .expect("learning service source");
 
-    for method in ["set_skill_package_state"] {
-        let body = method_body(&extensions, method);
-        assert!(
-            body.contains("skill_catalog_cache") && body.contains("invalidate_workspace"),
-            "{method} must invalidate catalog cache"
-        );
-    }
+    let method = "set_skill_package_state";
+    let body = method_body(&extensions, method);
+    assert!(
+        body.contains("skill_catalog_cache") && body.contains("invalidate_workspace"),
+        "{method} must invalidate catalog cache"
+    );
     for method in [
         "import_skill_candidate",
         "import_filesystem_skill_package",
