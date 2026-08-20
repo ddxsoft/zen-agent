@@ -26,6 +26,12 @@ use zen_agent_core::bootstrap_workspace;
 pub use zen_agent_domain::KnowledgeRetrievalCompletedPayload;
 use zen_agent_domain::WorkspaceId;
 
+#[doc(hidden)]
+pub use crate::session::context_planning::candidate::{
+    context_candidates_from_messages_for_test, context_candidates_from_sections_for_test,
+    context_candidates_from_tools_for_test, context_source_render_rank_for_test,
+    ContextCandidateSectionTestInput,
+};
 pub use crate::session::context_planning::estimator::ContextUnitEstimate;
 
 pub fn estimate_request_units_for_test(
@@ -436,8 +442,8 @@ pub use session::workflow::llm_compaction_integration::{
 pub use session::workflow::prompt_sanitization::sanitize_context_diagnostic_note_for_test;
 pub use session::workflow::prompt_sections::{
     compose_projection_sections_for_test, compose_prompt_section_metadata_for_test,
-    compose_prompt_sections_for_test, compose_prompt_source_sections_for_test,
-    render_channel_prompt_evidence, PromptSectionSnapshot,
+    compose_prompt_sections_contract_for_test, compose_prompt_sections_for_test,
+    compose_prompt_source_sections_for_test, render_channel_prompt_evidence, PromptSectionSnapshot,
 };
 pub use session::workflow::replay::{
     load_or_rebuild_session_prompt_context, project_assistant_terminal,

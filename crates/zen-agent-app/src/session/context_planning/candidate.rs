@@ -1,0 +1,372 @@
+use std::collections::BTreeMap;
+
+use anyhow::{bail, Context, Result};
+use zen_agent_domain::{
+    ChatCompletionRequest, ContextBudgetPolicy, ContextCandidate, ContextCandidateId,
+    ContextOrigin, ContextSectionPriority, ContextSourceKind, ContextTrimStrategy, ModelMessage,
+    ModelMessageRole, ToolSpec,
+};
+
+use super::estimator::ContextUnitEstimator;
+use crate::session::workflow::prompt_sections::{
+    normalize_prompt_sections, prompt_section_kind_for_test, PromptSection,
+    PromptSectionEvidenceClass, PromptSectionKind,
+};
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContextPlanningSeed {
+    pub shadow_enabled: bool,
+    pub envelope_input: ContextPlanningEnvelopeInput,
+    pub candidates: Vec<ContextCandidate>,
+    pub tail_messages: Vec<ModelMessage>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContextPlanningEnvelopeInput {
+    pub policy_max_context_units: Option<u32>,
+    pub compaction_trigger_percent: u8,
+    pub hard_limit_percent: u8,
+}
+
+pub(crate) fn candidates_from_prompt_sections(
+    sections: &[PromptSection],
+    policy: &ContextBudgetPolicy,
+    estimator: &dyn ContextUnitEstimator,
+) -> Vec<ContextCandidate> {
+    let mut ordered = sections
+        .iter()
+        .filter(|section| !section.content.is_empty())
+        .collect::<Vec<_>>();
+    ordered.sort_by(|left, right| {
+        (
+            left.kind.as_str(),
+            left.origin.source_item_id.as_deref(),
+            left.origin.source_sequence_start,
+            left.origin.source_sequence_end,
+            left.content.as_str(),
+        )
+            .cmp(&(
+                right.kind.as_str(),
+                right.origin.source_item_id.as_deref(),
+                right.origin.source_sequence_start,
+                right.origin.source_sequence_end,
+                right.content.as_str(),
+            ))
+    });
+
+    let mut counts = BTreeMap::<&str, usize>::new();
+    for section in &ordered {
+        *counts.entry(section.kind.as_str()).or_default() += 1;
+    }
+    let mut ordinals = BTreeMap::<&str, usize>::new();
+    ordered
+        .into_iter()
+        .map(|section| {
+            let kind_name = section.kind.as_str();
+            let ordinal = ordinals.entry(kind_name).or_default();
+            let id = if counts[kind_name] == 1 {
+                format!("section:{kind_name}")
+            } else {
+                let id = format!("section:{kind_name}:{:04}", *ordinal);
+                *ordinal += 1;
+                id
+            };
+            let explicit_budget = policy
+                .section_budgets
+                .iter()
+                .rev()
+                .find(|budget| budget.kind == kind_name);
+            let priority = explicit_budget
+                .map(|budget| budget.priority)
+                .unwrap_or_else(|| section.kind.m1_priority());
+            let max_rendered_bytes = explicit_budget
+                .and_then(|budget| budget.max_rendered_bytes)
+                .or_else(|| section.kind.m1_budget_rendered_bytes(policy));
+            let max_units = explicit_budget.and_then(|budget| budget.max_context_units);
+            let (source, required, trim_strategy) = section_contract(section.kind);
+            candidate_from_rendered_content(
+                id,
+                source,
+                section.content.clone(),
+                priority,
+                required,
+                max_units,
+                max_rendered_bytes,
+                section.origin.clone(),
+                trim_strategy,
+                estimator,
+            )
+        })
+        .collect()
+}
+
+pub(crate) fn candidates_from_messages(
+    messages: &[ModelMessage],
+    estimator: &dyn ContextUnitEstimator,
+) -> Vec<ContextCandidate> {
+    let mut active_start = messages.len();
+    for (index, message) in messages.iter().enumerate().rev() {
+        let belongs_to_active_chain = matches!(message.role, ModelMessageRole::Tool)
+            || (matches!(message.role, ModelMessageRole::Assistant)
+                && !message.tool_calls.is_empty());
+        if !belongs_to_active_chain {
+            break;
+        }
+        active_start = index;
+    }
+    let current_user_index = messages[..active_start]
+        .iter()
+        .rposition(|message| matches!(message.role, ModelMessageRole::User));
+
+    messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| !matches!(message.role, ModelMessageRole::System))
+        .map(|(index, message)| {
+            let (source, id_prefix, priority, required, trim_strategy) = if index >= active_start {
+                (
+                    ContextSourceKind::ActiveToolChain,
+                    "message:active-tool-chain:",
+                    ContextSectionPriority::Critical,
+                    true,
+                    ContextTrimStrategy::RejectIfOversized,
+                )
+            } else if Some(index) == current_user_index {
+                (
+                    ContextSourceKind::CurrentUser,
+                    "message:current-user:",
+                    ContextSectionPriority::Critical,
+                    true,
+                    ContextTrimStrategy::RejectIfOversized,
+                )
+            } else {
+                (
+                    ContextSourceKind::Replay,
+                    "message:replay:",
+                    ContextSectionPriority::Low,
+                    false,
+                    ContextTrimStrategy::OldestFrameFirst,
+                )
+            };
+            let source_item_id = format!("message-index:{index:06}");
+            let request = ChatCompletionRequest {
+                messages: vec![message.clone()],
+                tools: Vec::new(),
+            };
+            let estimated_units = estimator.estimate_request(&request, 0).message_units;
+            ContextCandidate {
+                id: ContextCandidateId::new(format!("{id_prefix}{index:06}"))
+                    .expect("stable message candidate IDs are nonblank"),
+                source,
+                content: message.content.clone(),
+                estimated_units,
+                rendered_bytes: message.content.len(),
+                priority,
+                min_units: if required { estimated_units } else { 0 },
+                max_units: None,
+                max_rendered_bytes: None,
+                required,
+                freshness: i64::try_from(index).ok(),
+                relevance_millis: None,
+                origin: ContextOrigin {
+                    source_item_id: Some(source_item_id),
+                    source_sequence_start: None,
+                    source_sequence_end: None,
+                },
+                trim_strategy,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn candidates_from_tools(
+    tools: &[ToolSpec],
+    estimator: &dyn ContextUnitEstimator,
+) -> Result<Vec<ContextCandidate>> {
+    let mut ordered = tools.iter().collect::<Vec<_>>();
+    ordered.sort_by(|left, right| left.name.cmp(&right.name));
+    for pair in ordered.windows(2) {
+        if pair[0].name == pair[1].name {
+            bail!("duplicate provider-visible tool name `{}`", pair[0].name);
+        }
+    }
+    let required = !ordered.is_empty();
+    ordered
+        .into_iter()
+        .map(|tool| {
+            let content = serde_json::to_string(&vec![tool.clone()])
+                .with_context(|| format!("serialize tool schema `{}`", tool.name))?;
+            let request = ChatCompletionRequest {
+                messages: Vec::new(),
+                tools: vec![tool.clone()],
+            };
+            let estimated_units = estimator.estimate_request(&request, 0).tool_schema_units;
+            Ok(ContextCandidate {
+                id: ContextCandidateId::new(format!("tool-schema:{}", tool.name))
+                    .expect("stable tool candidate IDs are nonblank"),
+                source: ContextSourceKind::ToolSchema,
+                rendered_bytes: content.len(),
+                content,
+                estimated_units,
+                priority: ContextSectionPriority::Critical,
+                min_units: if required { estimated_units } else { 0 },
+                max_units: None,
+                max_rendered_bytes: None,
+                required,
+                freshness: None,
+                relevance_millis: None,
+                origin: ContextOrigin {
+                    source_item_id: Some(tool.name.clone()),
+                    source_sequence_start: None,
+                    source_sequence_end: None,
+                },
+                trim_strategy: ContextTrimStrategy::DropUnusedToolsThenReject,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn source_render_rank(source: ContextSourceKind) -> u16 {
+    match source {
+        ContextSourceKind::System => 10,
+        ContextSourceKind::Profile => 20,
+        ContextSourceKind::Skill => 30,
+        ContextSourceKind::Memory => 40,
+        ContextSourceKind::Knowledge => 50,
+        ContextSourceKind::SessionProjection => 60,
+        ContextSourceKind::Replay => 70,
+        ContextSourceKind::CurrentUser => 80,
+        ContextSourceKind::ActiveToolChain => 90,
+        ContextSourceKind::ToolSchema => 100,
+    }
+}
+
+fn section_contract(kind: PromptSectionKind) -> (ContextSourceKind, bool, ContextTrimStrategy) {
+    match kind {
+        PromptSectionKind::Workspace
+        | PromptSectionKind::SelfImprovementPolicy
+        | PromptSectionKind::ToolRules => (
+            ContextSourceKind::System,
+            true,
+            ContextTrimStrategy::RejectIfOversized,
+        ),
+        PromptSectionKind::Compression
+        | PromptSectionKind::Checkpoint
+        | PromptSectionKind::Recovery => (
+            ContextSourceKind::SessionProjection,
+            false,
+            ContextTrimStrategy::StructuredTrim,
+        ),
+        PromptSectionKind::Profile => (
+            ContextSourceKind::Profile,
+            false,
+            ContextTrimStrategy::TailOrItemTrim,
+        ),
+        PromptSectionKind::Skill | PromptSectionKind::SkillIndex => (
+            ContextSourceKind::Skill,
+            false,
+            ContextTrimStrategy::TailOrItemTrim,
+        ),
+        PromptSectionKind::Memory | PromptSectionKind::MemoryEvidence => (
+            ContextSourceKind::Memory,
+            false,
+            ContextTrimStrategy::LowestValueFirst,
+        ),
+        PromptSectionKind::Knowledge | PromptSectionKind::ChannelEvidence => (
+            ContextSourceKind::Knowledge,
+            false,
+            ContextTrimStrategy::LowestValueFirst,
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn candidate_from_rendered_content(
+    id: String,
+    source: ContextSourceKind,
+    content: String,
+    priority: ContextSectionPriority,
+    required: bool,
+    max_units: Option<u32>,
+    max_rendered_bytes: Option<usize>,
+    origin: ContextOrigin,
+    trim_strategy: ContextTrimStrategy,
+    estimator: &dyn ContextUnitEstimator,
+) -> ContextCandidate {
+    let estimated_units = estimator.estimate_text(&content);
+    ContextCandidate {
+        id: ContextCandidateId::new(id).expect("stable section candidate IDs are nonblank"),
+        source,
+        rendered_bytes: content.len(),
+        content,
+        estimated_units,
+        priority,
+        min_units: if required { estimated_units } else { 0 },
+        max_units,
+        max_rendered_bytes,
+        required,
+        freshness: None,
+        relevance_millis: None,
+        origin,
+        trim_strategy,
+    }
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextCandidateSectionTestInput {
+    pub kind: String,
+    pub content: String,
+    pub source_item_id: Option<String>,
+    pub source_sequence_start: Option<i64>,
+    pub source_sequence_end: Option<i64>,
+}
+
+#[doc(hidden)]
+pub fn context_candidates_from_sections_for_test(
+    sections: Vec<ContextCandidateSectionTestInput>,
+    policy: ContextBudgetPolicy,
+) -> Vec<ContextCandidate> {
+    let sections = normalize_prompt_sections(
+        sections
+            .into_iter()
+            .map(|section| PromptSection {
+                kind: prompt_section_kind_for_test(&section.kind),
+                evidence_class: PromptSectionEvidenceClass::Instruction,
+                content: section.content,
+                origin: ContextOrigin {
+                    source_item_id: section.source_item_id,
+                    source_sequence_start: section.source_sequence_start,
+                    source_sequence_end: section.source_sequence_end,
+                },
+            })
+            .collect(),
+    );
+    candidates_from_prompt_sections(
+        &sections,
+        &policy,
+        &super::estimator::CharFallbackContextUnitEstimator,
+    )
+}
+
+#[doc(hidden)]
+pub fn context_candidates_from_messages_for_test(
+    messages: &[ModelMessage],
+) -> Vec<ContextCandidate> {
+    candidates_from_messages(
+        messages,
+        &super::estimator::CharFallbackContextUnitEstimator,
+    )
+}
+
+#[doc(hidden)]
+pub fn context_candidates_from_tools_for_test(tools: &[ToolSpec]) -> Result<Vec<ContextCandidate>> {
+    candidates_from_tools(tools, &super::estimator::CharFallbackContextUnitEstimator)
+}
+
+#[doc(hidden)]
+pub fn context_source_render_rank_for_test(source: ContextSourceKind) -> u16 {
+    source_render_rank(source)
+}

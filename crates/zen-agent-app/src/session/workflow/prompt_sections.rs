@@ -1,5 +1,5 @@
 use zen_agent_domain::{
-    ContextBudgetPolicy, ContextSectionBudgetSource, ContextSectionPlanState,
+    ContextBudgetPolicy, ContextOrigin, ContextSectionBudgetSource, ContextSectionPlanState,
     ContextSectionPriority, MemoryEvidenceChunk, MemoryRecord, ProfileFact, SkillContextBlock,
 };
 
@@ -45,6 +45,7 @@ pub(crate) struct PromptSection {
     pub kind: PromptSectionKind,
     pub evidence_class: PromptSectionEvidenceClass,
     pub content: String,
+    pub origin: ContextOrigin,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +67,7 @@ pub(crate) struct ComposedPromptSections {
     pub dropped_sections: Vec<zen_agent_domain::ContextDropReason>,
     pub pressure_controller_decision: String,
     pub deterministic_compaction_attempted: bool,
+    pub rendered_sections: Vec<PromptSection>,
 }
 
 pub(crate) struct PromptSourceSectionBuildInput<'a> {
@@ -155,8 +157,8 @@ pub(crate) fn compose_prompt_sections_with_metadata(
         })
         .collect();
     let system_message = sections
-        .into_iter()
-        .map(|section| section.content)
+        .iter()
+        .map(|section| section.content.as_str())
         .collect();
     ComposedPromptSections {
         system_message,
@@ -164,6 +166,7 @@ pub(crate) fn compose_prompt_sections_with_metadata(
         dropped_sections: Vec::new(),
         pressure_controller_decision: "normal".to_owned(),
         deterministic_compaction_attempted: false,
+        rendered_sections: sections,
     }
 }
 
@@ -172,8 +175,8 @@ fn compose_from_pressure_output(
 ) -> ComposedPromptSections {
     let system_message = output
         .sections
-        .into_iter()
-        .map(|section| section.content)
+        .iter()
+        .map(|section| section.content.as_str())
         .collect();
     ComposedPromptSections {
         system_message,
@@ -187,10 +190,11 @@ fn compose_from_pressure_output(
         }
         .to_owned(),
         deterministic_compaction_attempted: output.deterministic_compaction_attempted,
+        rendered_sections: output.sections,
     }
 }
 
-fn normalize_prompt_sections(mut sections: Vec<PromptSection>) -> Vec<PromptSection> {
+pub(crate) fn normalize_prompt_sections(mut sections: Vec<PromptSection>) -> Vec<PromptSection> {
     sections.sort_by_key(|section| section.kind);
     sections
         .into_iter()
@@ -321,6 +325,7 @@ pub(crate) fn build_prompt_source_sections(
                 input.workspace_id,
                 input.working_directory.display()
             ),
+            origin: section_origin(PromptSectionKind::Workspace),
         },
         source_record_section(
             PromptSectionKind::ToolRules,
@@ -385,21 +390,35 @@ pub(crate) fn build_prompt_projection_sections(
                 .compressed_context
                 .map(|block| format!("\n\n{block}"))
                 .unwrap_or_default(),
+            origin: projection_origin(
+                "projection:compression",
+                compression.checkpoint_source_range,
+            ),
         },
         PromptSection {
             kind: PromptSectionKind::Checkpoint,
             evidence_class: PromptSectionEvidenceClass::AuditEvidence,
             content: render_checkpoint_context(compression),
+            origin: projection_origin("projection:checkpoint", compression.checkpoint_source_range),
         },
         PromptSection {
             kind: PromptSectionKind::SelfImprovementPolicy,
             evidence_class: PromptSectionEvidenceClass::Instruction,
             content: render_self_improvement_policy(),
+            origin: section_origin(PromptSectionKind::SelfImprovementPolicy),
         },
         PromptSection {
             kind: PromptSectionKind::Recovery,
             evidence_class: PromptSectionEvidenceClass::AuditEvidence,
             content: render_recovery_inputs(recovery),
+            origin: ContextOrigin {
+                source_item_id: Some(format!(
+                    "projection:recovery:{}",
+                    recovery.projection_source
+                )),
+                source_sequence_start: recovery.source_first_sequence_no,
+                source_sequence_end: recovery.source_last_sequence_no,
+            },
         },
     ]
 }
@@ -409,6 +428,23 @@ fn source_record_section(kind: PromptSectionKind, content: String) -> PromptSect
         kind,
         evidence_class: PromptSectionEvidenceClass::SourceRecord,
         content,
+        origin: section_origin(kind),
+    }
+}
+
+fn section_origin(kind: PromptSectionKind) -> ContextOrigin {
+    ContextOrigin {
+        source_item_id: Some(format!("section:{}", kind.as_str())),
+        source_sequence_start: None,
+        source_sequence_end: None,
+    }
+}
+
+fn projection_origin(source_item_id: &str, range: Option<(i64, i64)>) -> ContextOrigin {
+    ContextOrigin {
+        source_item_id: Some(source_item_id.to_owned()),
+        source_sequence_start: range.map(|value| value.0),
+        source_sequence_end: range.map(|value| value.1),
     }
 }
 
@@ -584,8 +620,37 @@ pub fn compose_prompt_sections_for_test(sections: Vec<(&str, &str)>) -> String {
                 kind: prompt_section_kind_for_test(kind),
                 evidence_class: PromptSectionEvidenceClass::Instruction,
                 content: content.to_owned(),
+                origin: section_origin(prompt_section_kind_for_test(kind)),
             })
             .collect(),
+    )
+}
+
+pub fn compose_prompt_sections_contract_for_test(
+    sections: Vec<(&str, &str)>,
+) -> (
+    String,
+    Vec<PromptSectionSnapshot>,
+    Vec<zen_agent_domain::ContextDropReason>,
+) {
+    let composed = compose_prompt_sections_with_metadata(
+        sections
+            .into_iter()
+            .map(|(kind, content)| {
+                let kind = prompt_section_kind_for_test(kind);
+                PromptSection {
+                    kind,
+                    evidence_class: PromptSectionEvidenceClass::Instruction,
+                    content: content.to_owned(),
+                    origin: section_origin(kind),
+                }
+            })
+            .collect(),
+    );
+    (
+        composed.system_message,
+        composed.snapshots,
+        composed.dropped_sections,
     )
 }
 
@@ -603,6 +668,7 @@ pub fn compose_prompt_source_sections_for_test(
             kind: PromptSectionKind::Workspace,
             evidence_class: PromptSectionEvidenceClass::Instruction,
             content: workspace.to_owned(),
+            origin: section_origin(PromptSectionKind::Workspace),
         },
         source_record_section(PromptSectionKind::Memory, memory.to_owned()),
         source_record_section(PromptSectionKind::Profile, profile.to_owned()),
@@ -649,11 +715,13 @@ pub fn compose_prompt_section_metadata_for_test() -> Vec<PromptSectionSnapshot> 
             kind: PromptSectionKind::Workspace,
             evidence_class: PromptSectionEvidenceClass::Instruction,
             content: "workspace".to_owned(),
+            origin: section_origin(PromptSectionKind::Workspace),
         },
         PromptSection {
             kind: PromptSectionKind::Memory,
             evidence_class: PromptSectionEvidenceClass::SourceRecord,
             content: "memory".to_owned(),
+            origin: section_origin(PromptSectionKind::Memory),
         },
     ];
     sections.extend(build_prompt_projection_sections(
@@ -677,7 +745,7 @@ pub fn compose_prompt_section_metadata_for_test() -> Vec<PromptSectionSnapshot> 
     compose_prompt_sections_with_metadata(sections).snapshots
 }
 
-fn prompt_section_kind_for_test(kind: &str) -> PromptSectionKind {
+pub(crate) fn prompt_section_kind_for_test(kind: &str) -> PromptSectionKind {
     match kind {
         "workspace" => PromptSectionKind::Workspace,
         "tool_rules" => PromptSectionKind::ToolRules,
