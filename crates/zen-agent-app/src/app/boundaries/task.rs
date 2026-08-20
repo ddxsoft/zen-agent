@@ -330,6 +330,11 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
                 &replay.executing_task.turn_id,
             )?
             .ok_or_else(|| anyhow!("turn.context_not_found"))?;
+        let context_planning_seed =
+            crate::session::context_planning::candidate::disabled_seed_for_messages(
+                &replay.messages,
+                &crate::session::context_planning::estimator::CharFallbackContextUnitEstimator,
+            );
         let continued = ModelTurnLoopService::execute_model_turn_loop(
             self,
             ModelTurnLoopInput {
@@ -345,6 +350,7 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
                     .options()
                     .max_model_tool_turns
                     .unwrap_or(crate::app::services::model_loop_control::MAX_MODEL_TOOL_TURNS),
+                context_planning_seed,
             },
             task_events,
         )

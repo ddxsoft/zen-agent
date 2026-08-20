@@ -7,6 +7,7 @@ use zen_agent_domain::{
 use crate::{
     app::services::knowledge::KnowledgePromptOutcome,
     channel::snapshot::ChannelPromptEvidenceSnapshot,
+    session::context_planning::candidate::ContextPlanningSeed,
     session::workflow::{
         prompt_sections::PromptSectionSnapshot,
         replay::SessionPromptContext,
@@ -70,6 +71,7 @@ pub struct PromptContextSnapshot {
     pub provider_window_clamped: bool,
     pub unsafe_provider_window_override: bool,
     pub recovery_note: String,
+    pub(crate) context_planning_seed: ContextPlanningSeed,
 }
 
 impl PromptContextSnapshot {
@@ -78,6 +80,11 @@ impl PromptContextSnapshot {
             .iter()
             .find(|section| section.kind == "skill")
             .is_none_or(|section| section.state == "selected" || section.state == "truncated")
+    }
+
+    #[doc(hidden)]
+    pub fn context_planning_candidates_for_test(&self) -> &[zen_agent_domain::ContextCandidate] {
+        &self.context_planning_seed.candidates
     }
 }
 
@@ -138,7 +145,7 @@ pub(crate) fn build_prompt_context_snapshot(
     let replay_events = input.replay_events;
     let prompt_context = input.prompt_context;
     let recovery_note = input.recovery_note;
-    let (messages, mut prompt_trace, prompt_sections) =
+    let (messages, mut prompt_trace, prompt_sections, context_planning_seed) =
         assemble_turn_messages_with_trace_and_sections(
             input.workspace_id,
             input.working_directory,
@@ -249,5 +256,6 @@ pub(crate) fn build_prompt_context_snapshot(
         prompt_trace,
         prompt_sections,
         recovery_note,
+        context_planning_seed,
     })
 }

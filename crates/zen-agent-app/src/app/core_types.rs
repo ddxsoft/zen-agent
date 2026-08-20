@@ -12,6 +12,7 @@ use zen_agent_ports::ChatModelCapabilityMetadata;
 use crate::task::snapshot::ApprovalRequestSnapshot;
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
+    session::context_planning::candidate::ContextPlanningSeed,
     session::workflow::{
         replay::SessionPromptContext, skill_attachment::SkillAttachmentResolution,
         submit_prompt::PromptAssemblyTrace,
@@ -316,6 +317,7 @@ pub(crate) struct PreparedModelPromptContext {
     pub skill_section_selected: bool,
     pub skill_index_entry_count: u32,
     pub skill_index_rendered_bytes: u32,
+    pub context_planning_seed: ContextPlanningSeed,
 }
 
 #[derive(Debug, Clone)]
@@ -327,6 +329,7 @@ pub(crate) struct PreparedModelPromptSubmit {
     pub next_sequence_no: i64,
     pub prompt_mode: PromptExecutionMode,
     pub approval_source: zen_agent_domain::ApprovalSource,
+    pub context_planning_seed: ContextPlanningSeed,
 }
 
 #[derive(Debug, Clone)]
@@ -345,6 +348,7 @@ pub(crate) struct PreparedModelCompletionAttempt {
     pub next_sequence_no: i64,
     pub metadata: ChatModelCapabilityMetadata,
     pub tools: Vec<zen_agent_domain::ToolSpec>,
+    pub context_planning_seed: ContextPlanningSeed,
 }
 
 #[derive(Debug, Clone)]
@@ -367,6 +371,7 @@ pub(crate) struct PreparedModelCompletionContinuation {
     pub request_tools: Vec<zen_agent_domain::ToolSpec>,
     pub tool_name_projection: zen_agent_domain::ToolNameProjectionSnapshot,
     pub approval_source: zen_agent_domain::ApprovalSource,
+    pub context_planning_seed: ContextPlanningSeed,
 }
 
 #[derive(Debug, Clone)]

@@ -15,6 +15,12 @@ pub use super::prompt_sections::{CompressionPromptContext, RecoveryPromptInputs}
 
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
+    session::context_planning::{
+        candidate::{
+            refresh_seed_for_messages, seed_from_prompt_sections_and_messages, ContextPlanningSeed,
+        },
+        estimator::CharFallbackContextUnitEstimator,
+    },
     session::workflow::{
         context_pressure::{
             resolve_pressure_calibration, PressureCalibrationInput, ResolvedPressureCalibration,
@@ -172,7 +178,7 @@ pub fn assemble_turn_messages_with_trace(
     compression_reason: Option<&str>,
     recovery_note: String,
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
-    let (messages, trace, _) = assemble_turn_messages_with_trace_and_sections(
+    let (messages, trace, _, _) = assemble_turn_messages_with_trace_and_sections(
         workspace_id,
         Path::new(workspace_id),
         &[],
@@ -227,34 +233,41 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     Vec<ModelMessage>,
     PromptAssemblyTrace,
     Vec<PromptSectionSnapshot>,
+    ContextPlanningSeed,
 )> {
-    let (mut messages, mut trace, sections) = assemble_replay_messages_with_trace_and_sections(
-        workspace_id,
-        working_directory,
-        tool_rule_memories,
-        working_memories,
-        memories,
-        knowledge_context,
-        memory_evidence_chunks,
-        profile_facts,
-        skill_blocks,
-        skill_index,
-        channel_evidence,
-        compression_context,
-        replay_events,
-        used_compressed_projection,
-        projection_through_sequence_no,
-        source_first_sequence_no,
-        source_last_sequence_no,
-        compression_reason,
-        context_budget_policy,
-        pressure_input,
-        memories.len(),
-        skill_blocks.len(),
-        replay_events.len(),
-        recovery_note,
-    )?;
+    let (mut messages, mut trace, sections, context_planning_seed) =
+        assemble_replay_messages_with_trace_and_sections(
+            workspace_id,
+            working_directory,
+            tool_rule_memories,
+            working_memories,
+            memories,
+            knowledge_context,
+            memory_evidence_chunks,
+            profile_facts,
+            skill_blocks,
+            skill_index,
+            channel_evidence,
+            compression_context,
+            replay_events,
+            used_compressed_projection,
+            projection_through_sequence_no,
+            source_first_sequence_no,
+            source_last_sequence_no,
+            compression_reason,
+            context_budget_policy,
+            pressure_input,
+            memories.len(),
+            skill_blocks.len(),
+            replay_events.len(),
+            recovery_note,
+        )?;
     messages.push(ModelMessage::user(new_prompt));
+    let context_planning_seed = refresh_seed_for_messages(
+        &context_planning_seed,
+        &messages,
+        &CharFallbackContextUnitEstimator,
+    );
     trace.used_context_units = estimate_context_units(&messages);
     trace.current_estimated_input_units = trace.used_context_units;
     trace.pressure_state = classify_pressure_state_with_policy(
@@ -269,7 +282,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
         trace.max_context_units,
     );
     apply_submit_prompt_reduction_shadow(&mut trace);
-    Ok((messages, trace, sections))
+    Ok((messages, trace, sections, context_planning_seed))
 }
 
 pub fn apply_prompt_pressure_input(
@@ -549,7 +562,7 @@ pub fn assemble_replay_messages_with_trace(
     replay_event_count: usize,
     recovery_note: String,
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
-    let (messages, trace, _) = assemble_replay_messages_with_trace_and_sections(
+    let (messages, trace, _, _) = assemble_replay_messages_with_trace_and_sections(
         workspace_id,
         Path::new(workspace_id),
         &[],
@@ -602,7 +615,7 @@ pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
     replay_event_count: usize,
     recovery_note: String,
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
-    let (messages, trace, _) = assemble_replay_messages_with_trace_and_sections(
+    let (messages, trace, _, _) = assemble_replay_messages_with_trace_and_sections(
         workspace_id,
         working_directory,
         &[],
@@ -661,6 +674,7 @@ fn assemble_replay_messages_with_trace_and_sections(
     Vec<ModelMessage>,
     PromptAssemblyTrace,
     Vec<PromptSectionSnapshot>,
+    ContextPlanningSeed,
 )> {
     let mut sections = build_prompt_source_sections(PromptSourceSectionBuildInput {
         workspace_id,
@@ -825,7 +839,13 @@ fn assemble_replay_messages_with_trace_and_sections(
         trace.degraded_reason = Some("context_budget_envelope_invalid".to_owned());
     }
     apply_submit_prompt_reduction_shadow(&mut trace);
-    Ok((messages, trace, composed.snapshots))
+    let context_planning_seed = seed_from_prompt_sections_and_messages(
+        &composed.rendered_sections,
+        &messages,
+        &effective_policy,
+        &CharFallbackContextUnitEstimator,
+    );
+    Ok((messages, trace, composed.snapshots, context_planning_seed))
 }
 
 fn apply_submit_prompt_reduction_shadow(trace: &mut PromptAssemblyTrace) {

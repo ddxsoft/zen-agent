@@ -2,11 +2,54 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    ContextBudgetPolicy, ContextSectionBudget, ContextSectionPriority, MemoryDepositionCandidate,
-    MemoryDepositionKind, MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope,
-    ModelCallStartedPayload, ModelMessage, ModelMessageRole, ProviderCalibrationMode,
-    ProviderUsageRecordedPayload,
+    ContextBudgetPolicy, ContextSectionBudget, ContextSectionPriority, ContextSourceKind,
+    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionSource, MemoryDepositionState,
+    MemoryId, MemoryScope, ModelCallStartedPayload, ModelMessage, ModelMessageRole,
+    ProviderCalibrationMode, ProviderUsageRecordedPayload,
 };
+
+#[tokio::test]
+async fn context_planning_seed_locates_sections_replay_and_current_user_by_stable_identity(
+) -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "first turn".to_owned())
+        .await?;
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "second turn")
+        .await?;
+    let candidates = snapshot.context_planning_candidates_for_test();
+
+    for source in [
+        ContextSourceKind::System,
+        ContextSourceKind::SessionProjection,
+        ContextSourceKind::Replay,
+        ContextSourceKind::CurrentUser,
+    ] {
+        assert!(
+            candidates
+                .iter()
+                .any(|candidate| candidate.source == source),
+            "missing candidate source {}",
+            source.canonical_name()
+        );
+    }
+    assert!(candidates.iter().all(|candidate| {
+        !candidate.id.as_str().is_empty() && candidate.origin.source_item_id.is_some()
+    }));
+    assert_eq!(
+        candidates
+            .iter()
+            .filter(|candidate| candidate.source == ContextSourceKind::CurrentUser)
+            .count(),
+        1
+    );
+    Ok(())
+}
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
 
 #[test]

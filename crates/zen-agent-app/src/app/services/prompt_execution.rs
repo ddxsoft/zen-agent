@@ -576,6 +576,7 @@ impl PromptExecutionEngine {
                 next_sequence_no,
                 prompt_mode: inline.prompt_mode,
                 approval_source: inline.approval_source,
+                context_planning_seed: prepared.context_planning_seed,
             },
         )
         .await
@@ -594,6 +595,7 @@ impl PromptExecutionEngine {
             mut next_sequence_no,
             prompt_mode,
             approval_source,
+            context_planning_seed,
         } = input;
         let mut task_events = Vec::new();
         let started = ModelCallStartService::prepare_model_call_start(
@@ -616,6 +618,7 @@ impl PromptExecutionEngine {
                 next_sequence_no,
                 metadata: started.metadata,
                 tools: started.tools,
+                context_planning_seed: context_planning_seed.clone(),
             })
             .await?;
         executor
@@ -630,6 +633,7 @@ impl PromptExecutionEngine {
                 request_tools: attempt.request_tools,
                 tool_name_projection: attempt.tool_name_projection,
                 approval_source,
+                context_planning_seed,
             })
             .await
     }

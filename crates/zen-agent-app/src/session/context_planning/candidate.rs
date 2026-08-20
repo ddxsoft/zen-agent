@@ -13,7 +13,6 @@ use crate::session::workflow::prompt_sections::{
     PromptSectionEvidenceClass, PromptSectionKind,
 };
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContextPlanningSeed {
     pub shadow_enabled: bool,
@@ -22,12 +21,119 @@ pub(crate) struct ContextPlanningSeed {
     pub tail_messages: Vec<ModelMessage>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContextPlanningEnvelopeInput {
     pub policy_max_context_units: Option<u32>,
     pub compaction_trigger_percent: u8,
     pub hard_limit_percent: u8,
+}
+
+pub(crate) fn seed_from_prompt_sections_and_messages(
+    sections: &[PromptSection],
+    messages: &[ModelMessage],
+    policy: &ContextBudgetPolicy,
+    estimator: &dyn ContextUnitEstimator,
+) -> ContextPlanningSeed {
+    let mut candidates = candidates_from_prompt_sections(sections, policy, estimator);
+    candidates.extend(candidates_from_messages(messages, estimator));
+    ContextPlanningSeed {
+        shadow_enabled: policy.global_context_planner_shadow_enabled,
+        envelope_input: ContextPlanningEnvelopeInput {
+            policy_max_context_units: policy.max_context_units,
+            compaction_trigger_percent: policy.warn_context_percent,
+            hard_limit_percent: policy.critical_context_percent,
+        },
+        candidates,
+        tail_messages: messages.to_vec(),
+    }
+}
+
+pub(crate) fn refresh_seed_for_messages(
+    seed: &ContextPlanningSeed,
+    messages: &[ModelMessage],
+    estimator: &dyn ContextUnitEstimator,
+) -> ContextPlanningSeed {
+    let previous_system = concatenated_system_content(&seed.tail_messages);
+    let current_system = concatenated_system_content(messages);
+    let mut candidates = if previous_system == current_system {
+        seed.candidates
+            .iter()
+            .filter(|candidate| candidate.id.as_str().starts_with("section:"))
+            .cloned()
+            .collect::<Vec<_>>()
+    } else if current_system.is_empty() {
+        Vec::new()
+    } else {
+        vec![candidate_from_rendered_content(
+            "section:system-current".to_owned(),
+            ContextSourceKind::System,
+            current_system,
+            ContextSectionPriority::Critical,
+            true,
+            None,
+            None,
+            ContextOrigin {
+                source_item_id: Some("message-system-current".to_owned()),
+                source_sequence_start: None,
+                source_sequence_end: None,
+            },
+            ContextTrimStrategy::RejectIfOversized,
+            estimator,
+        )]
+    };
+    candidates.extend(candidates_from_messages(messages, estimator));
+    ContextPlanningSeed {
+        shadow_enabled: seed.shadow_enabled,
+        envelope_input: seed.envelope_input.clone(),
+        candidates,
+        tail_messages: messages.to_vec(),
+    }
+}
+
+pub(crate) fn disabled_seed_for_messages(
+    messages: &[ModelMessage],
+    estimator: &dyn ContextUnitEstimator,
+) -> ContextPlanningSeed {
+    ContextPlanningSeed {
+        shadow_enabled: false,
+        envelope_input: ContextPlanningEnvelopeInput {
+            policy_max_context_units: None,
+            compaction_trigger_percent: 70,
+            hard_limit_percent: 90,
+        },
+        candidates: candidates_from_messages(messages, estimator),
+        tail_messages: messages.to_vec(),
+    }
+}
+
+pub(crate) fn candidate_from_system_note(
+    content: &str,
+    estimator: &dyn ContextUnitEstimator,
+) -> ContextCandidate {
+    candidate_from_rendered_content(
+        "section:tool-use-exact-name-note".to_owned(),
+        ContextSourceKind::System,
+        content.to_owned(),
+        ContextSectionPriority::Critical,
+        true,
+        None,
+        None,
+        ContextOrigin {
+            source_item_id: Some("protocol:tool-use-exact-name-note".to_owned()),
+            source_sequence_start: None,
+            source_sequence_end: None,
+        },
+        ContextTrimStrategy::RejectIfOversized,
+        estimator,
+    )
+}
+
+fn concatenated_system_content(messages: &[ModelMessage]) -> String {
+    messages
+        .iter()
+        .filter(|message| matches!(message.role, ModelMessageRole::System))
+        .map(|message| message.content.as_str())
+        .collect()
 }
 
 pub(crate) fn candidates_from_prompt_sections(

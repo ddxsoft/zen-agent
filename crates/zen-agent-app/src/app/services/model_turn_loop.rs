@@ -32,7 +32,14 @@ use crate::{
             },
         },
     },
-    session::{api::SubmitPromptResult, cancellation::TurnExecutionContext},
+    session::{
+        api::SubmitPromptResult,
+        cancellation::TurnExecutionContext,
+        context_planning::{
+            candidate::{refresh_seed_for_messages, ContextPlanningSeed},
+            estimator::CharFallbackContextUnitEstimator,
+        },
+    },
 };
 
 pub(crate) struct ModelTurnLoopInput {
@@ -45,6 +52,7 @@ pub(crate) struct ModelTurnLoopInput {
     pub initial_completion: Option<ModelTurnLoopInitialCompletion>,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub max_model_tool_turns: usize,
+    pub context_planning_seed: ContextPlanningSeed,
 }
 
 #[allow(dead_code)]
@@ -92,6 +100,7 @@ impl ModelTurnLoopService {
             mut initial_completion,
             approval_source,
             max_model_tool_turns,
+            mut context_planning_seed,
         } = input;
         let mut unknown_or_invisible_reject_count = 0u32;
         let max_model_tool_turns = max_model_tool_turns.max(1);
@@ -112,6 +121,11 @@ impl ModelTurnLoopService {
                     .await?;
                 messages = applied_reduction.messages;
             }
+            context_planning_seed = refresh_seed_for_messages(
+                &context_planning_seed,
+                &messages,
+                &CharFallbackContextUnitEstimator,
+            );
 
             let (completion, request_tools, tool_name_projection) = if turn_index == 0 {
                 match initial_completion.take() {
@@ -131,6 +145,7 @@ impl ModelTurnLoopService {
                             &mut next_sequence_no,
                             metadata,
                             tools,
+                            &context_planning_seed,
                         )
                         .await?;
                         (
@@ -149,6 +164,7 @@ impl ModelTurnLoopService {
                             task_events,
                             &mut next_sequence_no,
                             prompt_mode,
+                            &context_planning_seed,
                         )
                         .await?;
                         (
@@ -168,6 +184,7 @@ impl ModelTurnLoopService {
                     task_events,
                     &mut next_sequence_no,
                     prompt_mode,
+                    &context_planning_seed,
                 )
                 .await?;
                 (
@@ -253,6 +270,7 @@ impl ModelTurnLoopService {
         task_events: &mut Vec<TaskEventRecord>,
         next_sequence_no: &mut i64,
         prompt_mode: PromptExecutionMode,
+        context_planning_seed: &ContextPlanningSeed,
     ) -> Result<AcceptedModelAttempt>
     where
         R: ModelTurnLoopRuntimePort + ?Sized,
@@ -278,6 +296,7 @@ impl ModelTurnLoopService {
             next_sequence_no,
             outcome.metadata,
             outcome.tools,
+            context_planning_seed,
         )
         .await
     }
@@ -292,6 +311,7 @@ impl ModelTurnLoopService {
         next_sequence_no: &mut i64,
         metadata: ChatModelCapabilityMetadata,
         tools: Vec<ToolSpec>,
+        context_planning_seed: &ContextPlanningSeed,
     ) -> Result<AcceptedModelAttempt>
     where
         R: ModelTurnLoopRuntimePort + ?Sized,
@@ -305,6 +325,7 @@ impl ModelTurnLoopService {
                 messages: messages.to_vec(),
                 metadata,
                 tools,
+                context_planning_seed: context_planning_seed.clone(),
             },
             task_events,
             next_sequence_no,

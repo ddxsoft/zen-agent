@@ -31,6 +31,121 @@ struct PostToolRetryModel {
     calls: Arc<Mutex<u32>>,
 }
 
+#[derive(Clone, Default)]
+struct ShadowParityModel {
+    requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
+}
+
+#[async_trait]
+impl ChatModelPort for ShadowParityModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let call_no = {
+            let mut requests = self.requests.lock().expect("requests lock");
+            requests.push(request);
+            requests.len()
+        };
+        if call_no == 1 {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "shadow-parity-call".to_owned(),
+                        tool_name: "native.echo".to_owned(),
+                        arguments_json: serde_json::json!({ "text": "shadow parity tool" })
+                            .to_string(),
+                    }],
+                },
+            });
+        }
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("shadow parity"),
+            },
+        })
+    }
+
+    fn supports_streaming(&self) -> bool {
+        false
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "shadow-parity".to_owned(),
+            model: "shadow-parity".to_owned(),
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("test".to_owned()),
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(8_000),
+        }
+    }
+}
+
+async fn capture_shadow_parity_requests(
+    shadow_enabled: bool,
+) -> Result<Vec<ChatCompletionRequest>> {
+    let model = ShadowParityModel::default();
+    let requests = model.requests.clone();
+    let mut policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
+    policy.global_context_planner_shadow_enabled = shadow_enabled;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(std::env::temp_dir().join("zen-agent-m2-shadow-parity"))
+        .with_context_budget_policy(policy)
+        .build_app_with_chat_model(model)
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .session()
+        .submit_prompt(started.session_id, "shadow parity prompt".to_owned())
+        .await?;
+    let captured = requests.lock().expect("requests lock").clone();
+    Ok(captured)
+}
+
+#[tokio::test]
+async fn global_planner_shadow_keeps_legacy_request_byte_for_byte() -> Result<()> {
+    let shadow_off = capture_shadow_parity_requests(false).await?;
+    let shadow_on = capture_shadow_parity_requests(true).await?;
+
+    assert_eq!(shadow_on, shadow_off);
+    assert_eq!(shadow_on.len(), 2, "fixture must enter ToolLoop once");
+    let first_request = &shadow_on[0];
+    let tool_loop_request = &shadow_on[1];
+    assert!(
+        !first_request.tools.is_empty(),
+        "fixture must exercise visible tools"
+    );
+    assert!(first_request.messages.iter().any(|message| {
+        message
+            .content
+            .contains("Tool function names must match the provided tools list exactly")
+    }));
+    let tool_candidates =
+        zen_agent_app::context_candidates_from_tools_for_test(&first_request.tools)?;
+    let mut expected_tool_candidate_ids = first_request
+        .tools
+        .iter()
+        .map(|tool| format!("tool-schema:{}", tool.name))
+        .collect::<Vec<_>>();
+    expected_tool_candidate_ids.sort();
+    assert_eq!(
+        tool_candidates
+            .iter()
+            .map(|candidate| candidate.id.as_str().to_owned())
+            .collect::<Vec<_>>(),
+        expected_tool_candidate_ids
+    );
+    let tool_loop_candidates =
+        zen_agent_app::context_candidates_from_messages_for_test(&tool_loop_request.messages);
+    assert!(tool_loop_candidates
+        .iter()
+        .any(|candidate| candidate.source == zen_agent_domain::ContextSourceKind::CurrentUser));
+    assert!(tool_loop_candidates.iter().any(|candidate| {
+        candidate.source == zen_agent_domain::ContextSourceKind::ActiveToolChain
+            && candidate.id.as_str().starts_with("message:active-tool-chain:")
+    }));
+    Ok(())
+}
+
 #[derive(Clone)]
 struct FallbackScriptModel {
     attempts: Arc<Mutex<Vec<ModelAttemptContext>>>,

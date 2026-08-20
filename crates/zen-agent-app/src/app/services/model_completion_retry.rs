@@ -2,14 +2,16 @@ use anyhow::{anyhow, Error, Result};
 use async_trait::async_trait;
 use std::future::Future;
 use zen_agent_domain::{
-    classify_recovery, deterministic_retry_delay_ms, AssistantTurnFailedPayload,
-    AssistantTurnInterruptedPayload, ChatCompletionOutcome, ChatCompletionRequest,
-    ChatCompletionResult, CompactionCheckpointId, CompactionCheckpointRecord, CompressionLayer,
-    EffectiveToolNamePolicy, ModelAttemptIdentity, ModelFallbackSelectedPayload, ModelMessage,
-    ModelOutputEvidence, ModelReliabilityPolicy, ModelRetryScheduledPayload,
-    NormalizedProviderError, ProviderClientRebuiltPayload, ReactiveRetryAttemptRecordedPayload,
-    RecoveryDisposition, RuntimeEventKind, SessionId, SessionRecord, TaskEventRecord, TaskId,
-    TaskRecord, TaskStateChangedPayload, ToolNameProjectionSnapshot, ToolSpec,
+    classify_recovery, deterministic_retry_delay_ms, resolve_context_budget_envelope,
+    AssistantTurnFailedPayload, AssistantTurnInterruptedPayload, ChatCompletionOutcome,
+    ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointId,
+    CompactionCheckpointRecord, CompressionLayer, ContextBudgetEnvelopeInput,
+    EffectiveToolNamePolicy, GlobalBudgetPlanInput, ModelAttemptIdentity,
+    ModelFallbackSelectedPayload, ModelMessage, ModelOutputEvidence, ModelReliabilityPolicy,
+    ModelRetryScheduledPayload, NormalizedProviderError, PromptAssemblyPlan,
+    ProviderClientRebuiltPayload, ReactiveRetryAttemptRecordedPayload, RecoveryDisposition,
+    RuntimeEventKind, SessionId, SessionRecord, TaskEventRecord, TaskId, TaskRecord,
+    TaskStateChangedPayload, ToolNameProjectionSnapshot, ToolSpec,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ExecutionCancellationSafety, ModelAttemptContext,
@@ -22,6 +24,15 @@ use crate::app::services::model_assistant_completion::AssistantTerminalOutcome;
 use crate::app::services::model_chat_request::ModelChatAttemptFailure;
 use crate::session::{
     cancellation::{TurnExecutionContext, TurnPhase, TurnTerminalOutcome},
+    context_planning::{
+        candidate::{
+            candidate_from_system_note, candidates_from_tools, refresh_seed_for_messages,
+            ContextPlanningSeed,
+        },
+        estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
+        planner::plan_context,
+        renderer::{remeasure_context_plan, render_context_plan, ContextPlanRemeasurement},
+    },
     workflow::{
         compression::{
             prepare_reactive_retry_compaction, CompactionSummarizerRequest,
@@ -65,6 +76,63 @@ fn build_model_completion_request(
     }
 }
 
+fn compute_context_planning_shadow(
+    seed: &ContextPlanningSeed,
+    legacy_messages: &[ModelMessage],
+    route: &ModelRouteDescriptor,
+    legacy_request: &ChatCompletionRequest,
+) -> Result<ContextPlanningShadowComputation> {
+    let estimator = CharFallbackContextUnitEstimator;
+    let note_was_inserted = legacy_request.messages.len()
+        == legacy_messages.len().saturating_add(1)
+        && legacy_request
+            .messages
+            .first()
+            .is_some_and(|message| message.content == TOOL_USE_EXACT_NAME_NOTE);
+    let mut provider_visible_tail = legacy_request.messages.clone();
+    if note_was_inserted {
+        provider_visible_tail.remove(0);
+    }
+    let mut provider_seed = refresh_seed_for_messages(seed, &provider_visible_tail, &estimator);
+    if note_was_inserted {
+        provider_seed.candidates.push(candidate_from_system_note(
+            TOOL_USE_EXACT_NAME_NOTE,
+            &estimator,
+        ));
+    }
+    provider_seed
+        .candidates
+        .extend(candidates_from_tools(&legacy_request.tools, &estimator)?);
+
+    let request_estimate = estimator.estimate_request(legacy_request, 0);
+    let envelope = resolve_context_budget_envelope(ContextBudgetEnvelopeInput {
+        provider_window_units: route.max_context_units,
+        policy_max_context_units: provider_seed.envelope_input.policy_max_context_units,
+        requested_output_units: 1_024,
+        min_output_reserve_units: 512,
+        tool_schema_reserve_units: request_estimate.tool_schema_units,
+        protocol_overhead_units: 128,
+        safety_margin_units: 0,
+        missing_provider_safety_margin_units: 800,
+        compaction_trigger_percent: provider_seed.envelope_input.compaction_trigger_percent,
+        hard_limit_percent: provider_seed.envelope_input.hard_limit_percent,
+        estimator_revision: estimator.revision(),
+    })
+    .map_err(|error| anyhow!("global planner shadow envelope rejected: {error:?}"))?;
+    let plan = plan_context(GlobalBudgetPlanInput {
+        envelope: envelope.clone(),
+        candidates: provider_seed.candidates,
+    })
+    .map_err(|error| anyhow!("global planner shadow rejected: {error:?}"))?;
+    let request = render_context_plan(&plan, &provider_seed.tail_messages, &legacy_request.tools)?;
+    let remeasurement = remeasure_context_plan(&plan, &request, &envelope, &estimator);
+    Ok(ContextPlanningShadowComputation {
+        plan,
+        request,
+        remeasurement,
+    })
+}
+
 pub(crate) struct ReactiveRetryLlmCompactionConfig {
     pub enabled: bool,
     pub max_input_units: u32,
@@ -80,6 +148,14 @@ pub(crate) struct ModelCompletionRetryInput {
     pub messages: Vec<ModelMessage>,
     pub metadata: ChatModelCapabilityMetadata,
     pub tools: Vec<ToolSpec>,
+    pub context_planning_seed: ContextPlanningSeed,
+}
+
+#[allow(dead_code)]
+pub(crate) struct ContextPlanningShadowComputation {
+    pub plan: PromptAssemblyPlan,
+    pub request: ChatCompletionRequest,
+    pub remeasurement: ContextPlanRemeasurement,
 }
 
 #[derive(Debug, Clone)]
@@ -250,8 +326,19 @@ impl ModelCompletionReliabilityService {
                 build_model_completion_request(&input.messages, &input.tools),
                 runtime.model_tool_name_policy(),
             )?;
+            let _shadow_computation = if input.context_planning_seed.shadow_enabled {
+                Some(compute_context_planning_shadow(
+                    &input.context_planning_seed,
+                    &input.messages,
+                    &route,
+                    &prepared_request.request,
+                ))
+            } else {
+                None
+            };
             let request_tools = prepared_request.canonical_tools;
             let tool_name_projection = prepared_request.projection;
+            let legacy_request = prepared_request.request;
             let result = await_model_completion(
                 &input.turn_context,
                 runtime.model_cancellation_safety(),
@@ -260,7 +347,8 @@ impl ModelCompletionReliabilityService {
                     &input.executing_task,
                     next_sequence_no,
                     &input.metadata,
-                    prepared_request.request,
+                    // M2 shadow invariant: only the legacy request crosses the provider boundary.
+                    legacy_request,
                     &tool_name_projection,
                     &attempt,
                 ),
@@ -374,6 +462,11 @@ impl ModelCompletionReliabilityService {
                             )
                             .await?;
                             input.messages = prepared.retry_messages.clone();
+                            input.context_planning_seed = refresh_seed_for_messages(
+                                &input.context_planning_seed,
+                                &input.messages,
+                                &CharFallbackContextUnitEstimator,
+                            );
                             state.prompt_compaction_used = true;
                             pending_compaction = Some(prepared);
                             continue;

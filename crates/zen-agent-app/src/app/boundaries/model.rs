@@ -1163,6 +1163,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             messages,
             prompt_trace,
             knowledge,
+            context_planning_seed,
             ..
         } = prompt_context_snapshot;
         Ok(PreparedModelPromptContext {
@@ -1173,6 +1174,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             skill_section_selected,
             skill_index_entry_count,
             skill_index_rendered_bytes,
+            context_planning_seed,
         })
     }
 
@@ -1442,6 +1444,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 messages: input.messages,
                 metadata: input.metadata,
                 tools: input.tools,
+                context_planning_seed: input.context_planning_seed,
             },
             &mut task_events,
             &mut next_sequence_no,
@@ -1481,6 +1484,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                     .options()
                     .max_model_tool_turns
                     .unwrap_or(MAX_MODEL_TOOL_TURNS),
+                context_planning_seed: input.context_planning_seed,
             },
             &mut task_events,
         )
