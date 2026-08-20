@@ -1,10 +1,271 @@
 use uuid::Uuid;
 use zen_agent_domain::{
     resolve_context_budget_envelope, utilization_percent, ContextBudgetDegradedReason,
-    ContextBudgetEnvelopeError, ContextBudgetEnvelopeInput, ContextBudgetPolicy,
-    ContextBudgetPolicyOverride, ContextPolicyResolutionInput, ContextPolicySource,
-    ContextPressureSource, ContextReductionPolicy, ReductionInvocation, ReductionOutcome,
+    ContextBudgetEnvelope, ContextBudgetEnvelopeError, ContextBudgetEnvelopeInput,
+    ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextCandidate, ContextCandidateDecision,
+    ContextCandidateId, ContextCandidateIdError, ContextDecisionKind, ContextDecisionReason,
+    ContextOrigin, ContextPolicyResolutionInput, ContextPolicySource, ContextPressureSource,
+    ContextReductionPolicy, ContextSectionPriority, ContextSourceKind, ContextTrimStrategy,
+    GlobalBudgetPlanInput, PlannedContextItem, PromptAssemblyPlan, ReductionInvocation,
+    ReductionOutcome,
 };
+
+#[test]
+fn context_candidate_id_rejects_empty_or_whitespace_ids() {
+    for value in ["", " ", "\t"] {
+        assert_eq!(
+            ContextCandidateId::new(value),
+            Err(ContextCandidateIdError::Empty)
+        );
+    }
+
+    let id = ContextCandidateId::new(" stable:id ").expect("nonblank ID is valid");
+    assert_eq!(id.as_str(), " stable:id ");
+}
+
+#[test]
+fn context_source_and_decision_reasons_have_stable_canonical_names() {
+    let sources = [
+        (ContextSourceKind::System, "system"),
+        (ContextSourceKind::ToolSchema, "tool_schema"),
+        (ContextSourceKind::Profile, "profile"),
+        (ContextSourceKind::Skill, "skill"),
+        (ContextSourceKind::Memory, "memory"),
+        (ContextSourceKind::Knowledge, "knowledge"),
+        (ContextSourceKind::SessionProjection, "session_projection"),
+        (ContextSourceKind::Replay, "replay"),
+        (ContextSourceKind::CurrentUser, "current_user"),
+        (ContextSourceKind::ActiveToolChain, "active_tool_chain"),
+    ];
+    for (value, expected) in sources {
+        assert_eq!(value.canonical_name(), expected);
+    }
+
+    let trims = [
+        (
+            ContextTrimStrategy::RejectIfOversized,
+            "reject_if_oversized",
+        ),
+        (
+            ContextTrimStrategy::DropUnusedToolsThenReject,
+            "drop_unused_tools_then_reject",
+        ),
+        (ContextTrimStrategy::StructuredTrim, "structured_trim"),
+        (ContextTrimStrategy::OldestFrameFirst, "oldest_frame_first"),
+        (ContextTrimStrategy::TailOrItemTrim, "tail_or_item_trim"),
+        (ContextTrimStrategy::LowestValueFirst, "lowest_value_first"),
+    ];
+    for (value, expected) in trims {
+        assert_eq!(value.canonical_name(), expected);
+    }
+
+    let kinds = [
+        (ContextDecisionKind::Selected, "selected"),
+        (ContextDecisionKind::Trimmed, "trimmed"),
+        (ContextDecisionKind::Dropped, "dropped"),
+        (ContextDecisionKind::Protected, "protected"),
+        (ContextDecisionKind::Rejected, "rejected"),
+    ];
+    for (value, expected) in kinds {
+        assert_eq!(value.canonical_name(), expected);
+    }
+
+    let reasons = [
+        (
+            ContextDecisionReason::RequiredCandidate,
+            "required_candidate",
+        ),
+        (ContextDecisionReason::ExplicitUnitCap, "explicit_unit_cap"),
+        (ContextDecisionReason::ExplicitByteCap, "explicit_byte_cap"),
+        (ContextDecisionReason::BudgetExhausted, "budget_exhausted"),
+        (ContextDecisionReason::LowerPriority, "lower_priority"),
+        (ContextDecisionReason::LowerRelevance, "lower_relevance"),
+        (
+            ContextDecisionReason::MinimumAllocationUnsatisfied,
+            "minimum_allocation_unsatisfied",
+        ),
+        (
+            ContextDecisionReason::CriticalInputExceedsBudget,
+            "critical_input_exceeds_budget",
+        ),
+        (
+            ContextDecisionReason::ProviderWindowMissingFallback,
+            "provider_window_missing_fallback",
+        ),
+    ];
+    for (value, expected) in reasons {
+        assert_eq!(value.canonical_name(), expected);
+    }
+}
+
+fn m2_candidate(id: &str, priority: ContextSectionPriority, required: bool) -> ContextCandidate {
+    ContextCandidate {
+        id: ContextCandidateId::new(id).expect("fixture ID"),
+        source: ContextSourceKind::System,
+        content: "fixture".to_owned(),
+        estimated_units: 2,
+        rendered_bytes: 7,
+        priority,
+        min_units: 0,
+        max_units: None,
+        max_rendered_bytes: None,
+        required,
+        freshness: None,
+        relevance_millis: None,
+        origin: ContextOrigin {
+            source_item_id: Some(id.to_owned()),
+            source_sequence_start: None,
+            source_sequence_end: None,
+        },
+        trim_strategy: ContextTrimStrategy::RejectIfOversized,
+    }
+}
+
+#[test]
+fn required_and_priority_are_independent_fields() {
+    let optional_critical =
+        m2_candidate("optional-critical", ContextSectionPriority::Critical, false);
+    let required_high = m2_candidate("required-high", ContextSectionPriority::High, true);
+
+    assert!(!optional_critical.required);
+    assert_eq!(optional_critical.priority, ContextSectionPriority::Critical);
+    assert!(required_high.required);
+    assert_eq!(required_high.priority, ContextSectionPriority::High);
+}
+
+#[test]
+fn global_context_planner_shadow_defaults_off_and_honors_explicit_override() {
+    assert!(!ContextBudgetPolicy::legacy_default().global_context_planner_shadow_enabled);
+
+    let resolved = ContextBudgetPolicy::resolve(ContextPolicyResolutionInput {
+        workspace_override: Some(ContextBudgetPolicyOverride {
+            global_context_planner_shadow_enabled: Some(true),
+            ..ContextBudgetPolicyOverride::default()
+        }),
+        provider_max_context_units: Some(8_000),
+        unsafe_allow_exceed_provider_window: false,
+    });
+    assert!(resolved.policy.global_context_planner_shadow_enabled);
+}
+
+#[test]
+fn prompt_assembly_plan_round_trips_byte_identically() {
+    let sources = [
+        ContextSourceKind::System,
+        ContextSourceKind::ToolSchema,
+        ContextSourceKind::Profile,
+        ContextSourceKind::Skill,
+        ContextSourceKind::Memory,
+        ContextSourceKind::Knowledge,
+        ContextSourceKind::SessionProjection,
+        ContextSourceKind::Replay,
+        ContextSourceKind::CurrentUser,
+        ContextSourceKind::ActiveToolChain,
+    ];
+    let trims = [
+        ContextTrimStrategy::RejectIfOversized,
+        ContextTrimStrategy::DropUnusedToolsThenReject,
+        ContextTrimStrategy::StructuredTrim,
+        ContextTrimStrategy::OldestFrameFirst,
+        ContextTrimStrategy::TailOrItemTrim,
+        ContextTrimStrategy::LowestValueFirst,
+    ];
+    let mut candidates = Vec::new();
+    let mut selected = Vec::new();
+    for (index, source) in sources.into_iter().enumerate() {
+        let id = ContextCandidateId::new(format!("candidate:{index:02}")).expect("fixture ID");
+        candidates.push(ContextCandidate {
+            id: id.clone(),
+            source,
+            content: format!("content-{index}"),
+            estimated_units: 3,
+            rendered_bytes: 9,
+            priority: ContextSectionPriority::Medium,
+            min_units: 1,
+            max_units: Some(3),
+            max_rendered_bytes: Some(9),
+            required: index % 2 == 0,
+            freshness: Some(index as i64),
+            relevance_millis: Some(index as u16),
+            origin: ContextOrigin {
+                source_item_id: Some(format!("origin-{index}")),
+                source_sequence_start: Some(index as i64),
+                source_sequence_end: Some(index as i64),
+            },
+            trim_strategy: trims[index % trims.len()],
+        });
+        selected.push(PlannedContextItem {
+            candidate_id: id,
+            source,
+            rendered_content: format!("content-{index}"),
+            selected_units: 3,
+            render_order: index as u16,
+        });
+    }
+    let decision_kinds = [
+        ContextDecisionKind::Selected,
+        ContextDecisionKind::Trimmed,
+        ContextDecisionKind::Dropped,
+        ContextDecisionKind::Protected,
+        ContextDecisionKind::Rejected,
+    ];
+    let decision_reasons = [
+        ContextDecisionReason::RequiredCandidate,
+        ContextDecisionReason::ExplicitUnitCap,
+        ContextDecisionReason::ExplicitByteCap,
+        ContextDecisionReason::BudgetExhausted,
+        ContextDecisionReason::LowerPriority,
+        ContextDecisionReason::LowerRelevance,
+        ContextDecisionReason::MinimumAllocationUnsatisfied,
+        ContextDecisionReason::CriticalInputExceedsBudget,
+        ContextDecisionReason::ProviderWindowMissingFallback,
+    ];
+    let decisions = decision_reasons
+        .into_iter()
+        .enumerate()
+        .map(|(index, reason)| ContextCandidateDecision {
+            candidate_id: candidates[index].id.clone(),
+            kind: decision_kinds[index % decision_kinds.len()],
+            reason,
+            before_units: 3,
+            after_units: index as u32 % 3,
+        })
+        .collect();
+    let envelope = ContextBudgetEnvelope {
+        provider_window_units: 8_000,
+        effective_window_units: 8_000,
+        requested_output_units: 1_024,
+        output_reserve_units: 1_024,
+        provider_input_capacity_units: 6_976,
+        tool_schema_reserve_units: 32,
+        protocol_overhead_units: 128,
+        safety_margin_units: 0,
+        hard_input_limit_units: 6_278,
+        candidate_capacity_units: 6_150,
+        soft_trigger_units: 4_883,
+        estimator_revision: 1,
+        degraded_reason: None,
+    };
+    let input = GlobalBudgetPlanInput {
+        envelope,
+        candidates,
+    };
+    let plan = PromptAssemblyPlan {
+        selected,
+        decisions,
+        estimated_input_units: 158,
+        remaining_units: 6_120,
+        requires_reduction: false,
+    };
+
+    let bytes = serde_json::to_vec(&(input, plan)).expect("serialize full fixture");
+    let decoded: (GlobalBudgetPlanInput, PromptAssemblyPlan) =
+        serde_json::from_slice(&bytes).expect("deserialize full fixture");
+    assert_eq!(
+        serde_json::to_vec(&decoded).expect("reserialize full fixture"),
+        bytes
+    );
+}
 
 #[test]
 fn default_context_budget_policy_matches_legacy_m1_constants() {

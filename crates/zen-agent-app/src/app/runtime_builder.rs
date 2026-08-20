@@ -471,6 +471,9 @@ impl RuntimeBuilder {
             working_memory_key_prefix: Some(policy.working_memory_key_prefix.clone()),
             working_memory_limit: Some(policy.working_memory_limit),
             working_memory_char_budget: Some(policy.working_memory_char_budget),
+            global_context_planner_shadow_enabled: Some(
+                policy.global_context_planner_shadow_enabled,
+            ),
         });
         self.config.context_budget_policy = Some(policy);
         self

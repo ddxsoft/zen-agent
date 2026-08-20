@@ -80,6 +80,211 @@ pub enum ContextBudgetEnvelopeError {
     ArithmeticOverflow,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ContextCandidateId(String);
+
+impl ContextCandidateId {
+    pub fn new(value: impl Into<String>) -> Result<Self, ContextCandidateIdError> {
+        let value = value.into();
+        if value.trim().is_empty() {
+            return Err(ContextCandidateIdError::Empty);
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextCandidateIdError {
+    Empty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ContextSourceKind {
+    System,
+    ToolSchema,
+    Profile,
+    Skill,
+    Memory,
+    Knowledge,
+    SessionProjection,
+    Replay,
+    CurrentUser,
+    ActiveToolChain,
+}
+
+impl ContextSourceKind {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::ToolSchema => "tool_schema",
+            Self::Profile => "profile",
+            Self::Skill => "skill",
+            Self::Memory => "memory",
+            Self::Knowledge => "knowledge",
+            Self::SessionProjection => "session_projection",
+            Self::Replay => "replay",
+            Self::CurrentUser => "current_user",
+            Self::ActiveToolChain => "active_tool_chain",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextTrimStrategy {
+    RejectIfOversized,
+    DropUnusedToolsThenReject,
+    StructuredTrim,
+    OldestFrameFirst,
+    TailOrItemTrim,
+    LowestValueFirst,
+}
+
+impl ContextTrimStrategy {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::RejectIfOversized => "reject_if_oversized",
+            Self::DropUnusedToolsThenReject => "drop_unused_tools_then_reject",
+            Self::StructuredTrim => "structured_trim",
+            Self::OldestFrameFirst => "oldest_frame_first",
+            Self::TailOrItemTrim => "tail_or_item_trim",
+            Self::LowestValueFirst => "lowest_value_first",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextOrigin {
+    pub source_item_id: Option<String>,
+    pub source_sequence_start: Option<i64>,
+    pub source_sequence_end: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextCandidate {
+    pub id: ContextCandidateId,
+    pub source: ContextSourceKind,
+    pub content: String,
+    pub estimated_units: u32,
+    pub rendered_bytes: usize,
+    pub priority: ContextSectionPriority,
+    pub min_units: u32,
+    pub max_units: Option<u32>,
+    pub max_rendered_bytes: Option<usize>,
+    pub required: bool,
+    pub freshness: Option<i64>,
+    pub relevance_millis: Option<u16>,
+    pub origin: ContextOrigin,
+    pub trim_strategy: ContextTrimStrategy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlobalBudgetPlanInput {
+    pub envelope: ContextBudgetEnvelope,
+    pub candidates: Vec<ContextCandidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptAssemblyPlan {
+    pub selected: Vec<PlannedContextItem>,
+    pub decisions: Vec<ContextCandidateDecision>,
+    pub estimated_input_units: u32,
+    pub remaining_units: u32,
+    pub requires_reduction: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlannedContextItem {
+    pub candidate_id: ContextCandidateId,
+    pub source: ContextSourceKind,
+    pub rendered_content: String,
+    pub selected_units: u32,
+    pub render_order: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextCandidateDecision {
+    pub candidate_id: ContextCandidateId,
+    pub kind: ContextDecisionKind,
+    pub reason: ContextDecisionReason,
+    pub before_units: u32,
+    pub after_units: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextDecisionKind {
+    Selected,
+    Trimmed,
+    Dropped,
+    Protected,
+    Rejected,
+}
+
+impl ContextDecisionKind {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Selected => "selected",
+            Self::Trimmed => "trimmed",
+            Self::Dropped => "dropped",
+            Self::Protected => "protected",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextDecisionReason {
+    RequiredCandidate,
+    ExplicitUnitCap,
+    ExplicitByteCap,
+    BudgetExhausted,
+    LowerPriority,
+    LowerRelevance,
+    MinimumAllocationUnsatisfied,
+    CriticalInputExceedsBudget,
+    ProviderWindowMissingFallback,
+}
+
+impl ContextDecisionReason {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::RequiredCandidate => "required_candidate",
+            Self::ExplicitUnitCap => "explicit_unit_cap",
+            Self::ExplicitByteCap => "explicit_byte_cap",
+            Self::BudgetExhausted => "budget_exhausted",
+            Self::LowerPriority => "lower_priority",
+            Self::LowerRelevance => "lower_relevance",
+            Self::MinimumAllocationUnsatisfied => "minimum_allocation_unsatisfied",
+            Self::CriticalInputExceedsBudget => "critical_input_exceeds_budget",
+            Self::ProviderWindowMissingFallback => "provider_window_missing_fallback",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContextPlanningError {
+    InvalidRequiredCandidate {
+        candidate_id: ContextCandidateId,
+        reason: String,
+    },
+    DuplicateCandidateId {
+        candidate_id: ContextCandidateId,
+    },
+    CriticalInputExceedsBudget {
+        required_units: u32,
+        candidate_capacity_units: u32,
+    },
+    UnsupportedEstimatorRevision {
+        envelope_revision: u16,
+        planner_revision: u16,
+    },
+    ArithmeticOverflow,
+}
+
 pub fn utilization_percent(used_units: u32, limit_units: u32) -> u8 {
     if limit_units == 0 {
         return 100;
@@ -192,6 +397,8 @@ pub struct ContextBudgetPolicy {
     pub working_memory_key_prefix: String,
     pub working_memory_limit: usize,
     pub working_memory_char_budget: usize,
+    #[serde(default)]
+    pub global_context_planner_shadow_enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -214,6 +421,8 @@ pub struct ContextBudgetPolicyOverride {
     pub working_memory_key_prefix: Option<String>,
     pub working_memory_limit: Option<usize>,
     pub working_memory_char_budget: Option<usize>,
+    #[serde(default)]
+    pub global_context_planner_shadow_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1267,6 +1476,7 @@ impl ContextBudgetPolicy {
             working_memory_key_prefix: "working.user.".to_owned(),
             working_memory_limit: 0,
             working_memory_char_budget: 0,
+            global_context_planner_shadow_enabled: false,
         }
     }
 
@@ -1349,6 +1559,9 @@ impl ContextBudgetPolicy {
             }
             if let Some(value) = override_policy.working_memory_char_budget {
                 policy.working_memory_char_budget = value;
+            }
+            if let Some(value) = override_policy.global_context_planner_shadow_enabled {
+                policy.global_context_planner_shadow_enabled = value;
             }
         }
 
