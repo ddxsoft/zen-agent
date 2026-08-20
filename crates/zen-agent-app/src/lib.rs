@@ -26,6 +26,17 @@ use zen_agent_core::bootstrap_workspace;
 pub use zen_agent_domain::KnowledgeRetrievalCompletedPayload;
 use zen_agent_domain::WorkspaceId;
 
+pub use crate::session::context_planning::estimator::ContextUnitEstimate;
+
+pub fn estimate_request_units_for_test(
+    request: &zen_agent_domain::ChatCompletionRequest,
+    protocol_overhead_units: u32,
+) -> ContextUnitEstimate {
+    use crate::session::context_planning::estimator::ContextUnitEstimator;
+    crate::session::context_planning::estimator::CharFallbackContextUnitEstimator
+        .estimate_request(request, protocol_overhead_units)
+}
+
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use app::runtime::ZenAgentApp;
