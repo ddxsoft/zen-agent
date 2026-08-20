@@ -5,8 +5,8 @@
 use anyhow::Result;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    ContextGuardState, ContextReductionPolicy, ContextReductionStats, ModelMessage,
-    ReductionApplyMetadata, ReductionOutcome, RuntimeEventRecord,
+    utilization_percent, ContextGuardState, ContextReductionPolicy, ContextReductionStats,
+    ModelMessage, ReductionApplyMetadata, ReductionOutcome, RuntimeEventRecord,
 };
 
 use super::guard;
@@ -104,13 +104,17 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
 ) -> Result<ReductionResult> {
     let used_units = input.pressure.current_used_units.unwrap_or(0);
     let max_units = input.pressure.current_limit_units.unwrap_or(100);
-    let utilization_pct = utilization_percent(used_units, max_units);
+    let current_utilization_percent = utilization_percent(used_units, max_units);
     let guard_state = input
         .production_context
         .as_ref()
         .and_then(|context| context.guard_state.as_ref());
-    let guard_decision =
-        guard::evaluate_context_guard(guard_state, &input.policy, utilization_pct, 100);
+    let guard_decision = guard::evaluate_context_guard(
+        guard_state,
+        &input.policy,
+        u32::from(current_utilization_percent),
+        100,
+    );
     let guard_state_update = input.production_context.as_ref().map(|context| {
         let now = OffsetDateTime::now_utc();
         let state = context
@@ -153,7 +157,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
         .map(|context| context.replay_baseline_ranges.as_slice())
         .unwrap_or(&[]);
 
-    if utilization_pct >= u32::from(input.policy.compaction_trigger_percent) {
+    if current_utilization_percent >= input.policy.compaction_trigger_percent {
         if let Some((source_sequence_start, source_sequence_end)) =
             event_sequence_range(&input.runtime_events)
         {
@@ -358,7 +362,8 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
                     return Ok(reduction_result);
                 }
                 let rechecked_units = super::final_pressure_recheck(&reduction_result.messages);
-                if rechecked_units < u32::from(input.policy.compaction_trigger_percent) {
+                let rechecked_utilization_percent = utilization_percent(rechecked_units, max_units);
+                if rechecked_utilization_percent < input.policy.compaction_trigger_percent {
                     return Ok(reduction_result);
                 }
                 transcript_input_messages = reduction_result.messages.clone();
@@ -575,14 +580,6 @@ fn degraded_apply_metadata(
     }
 }
 
-fn utilization_percent(used_units: u32, max_units: u32) -> u32 {
-    if max_units == 0 {
-        0
-    } else {
-        used_units.saturating_mul(100) / max_units
-    }
-}
-
 fn message_content_bytes(messages: &[ModelMessage]) -> usize {
     messages
         .iter()
@@ -594,7 +591,7 @@ fn transcript_guard_state_update(
     context: &super::orchestrator::ProductionReductionContext,
     observed: Option<ContextGuardState>,
     policy: &ContextReductionPolicy,
-    utilization_pct: u8,
+    utilization_percent: u8,
     apply_metadata: &ReductionApplyMetadata,
     now: OffsetDateTime,
 ) -> Option<ContextGuardState> {
@@ -602,10 +599,10 @@ fn transcript_guard_state_update(
         .or_else(|| context.guard_state.clone())
         .unwrap_or_else(|| ContextGuardState::new(context.session_id.clone(), now));
     if let Some(reason) = apply_metadata.degraded_reason.as_deref() {
-        return Some(state.record_compaction_failure(policy, utilization_pct, reason, now));
+        return Some(state.record_compaction_failure(policy, utilization_percent, reason, now));
     }
     if apply_metadata.apply_mode == zen_agent_domain::ReductionApplyMode::InPlaceMutate {
-        return Some(state.record_compaction_success(utilization_pct, now));
+        return Some(state.record_compaction_success(utilization_percent, now));
     }
     Some(state)
 }
@@ -629,11 +626,11 @@ pub(crate) struct GuardLinkedPipelineFixtureResult {
 
 pub(crate) fn reduce_fixture_for_test(
     policy: ContextReductionPolicy,
-    utilization_pct: u8,
+    utilization_percent: u8,
     replay_baseline_ranges: Vec<SourceSequenceRange>,
     events: Vec<RuntimeEventRecord>,
 ) -> Result<GuardLinkedPipelineFixtureResult> {
-    if policy.microcompact_enabled && utilization_pct >= policy.compaction_trigger_percent {
+    if policy.microcompact_enabled && utilization_percent >= policy.compaction_trigger_percent {
         if let Some(result) =
             microcompact::run_microcompact_stage(None, &events, &replay_baseline_ranges)?
         {
@@ -641,12 +638,12 @@ pub(crate) fn reduce_fixture_for_test(
                 outcome: result.outcome,
                 stage: "microcompact".to_owned(),
                 bytes_freed: result.bytes_freed,
-                guard_last_utilization_pct: Some(utilization_pct),
+                guard_last_utilization_pct: Some(utilization_percent),
             });
         }
     }
     if policy.deterministic_autocompact_enabled
-        && utilization_pct >= policy.compaction_trigger_percent
+        && utilization_percent >= policy.compaction_trigger_percent
     {
         if let Some(result) = deterministic_autocompact::run_deterministic_autocompact_stage(
             None,
@@ -657,7 +654,7 @@ pub(crate) fn reduce_fixture_for_test(
                 outcome: result.outcome,
                 stage: "deterministic_autocompact".to_owned(),
                 bytes_freed: result.bytes_freed,
-                guard_last_utilization_pct: Some(utilization_pct),
+                guard_last_utilization_pct: Some(utilization_percent),
             });
         }
     }
@@ -666,6 +663,6 @@ pub(crate) fn reduce_fixture_for_test(
         outcome: ReductionOutcome::NoOp,
         stage: "guard".to_owned(),
         bytes_freed: 0,
-        guard_last_utilization_pct: Some(utilization_pct),
+        guard_last_utilization_pct: Some(utilization_percent),
     })
 }

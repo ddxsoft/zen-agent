@@ -3607,3 +3607,18 @@ fn guard_linked_pipeline_failure_fixture_disables_compaction_after_three_failure
     assert_eq!(outcome.consecutive_compaction_failures, 3);
     assert_eq!(outcome.last_failure_reason.as_deref(), Some("stage_failed"));
 }
+
+#[test]
+fn reduction_recheck_compares_percent_to_percent() {
+    assert_eq!(zen_agent_domain::utilization_percent(80, 1_000), 8);
+
+    let source = include_str!("../src/session/reduction/pipeline.rs");
+    assert!(
+        !source.contains("if rechecked_units < u32::from(input.policy.compaction_trigger_percent)")
+    );
+    assert!(source.contains(
+        "let rechecked_utilization_percent = utilization_percent(rechecked_units, max_units);"
+    ));
+    assert!(source
+        .contains("if rechecked_utilization_percent < input.policy.compaction_trigger_percent"));
+}
