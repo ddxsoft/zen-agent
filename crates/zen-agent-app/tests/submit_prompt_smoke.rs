@@ -1086,9 +1086,8 @@ async fn submit_prompt_uses_context_service_snapshot_for_final_model_context() -
         })
         .count();
     assert_eq!(user_prompt_count, 1);
-    assert!(captured[0]
-        .content
-        .contains("Context Service wiring should preserve memory recall."));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(system.contains("Context Service wiring should preserve memory recall."));
 
     let diagnostics = service
         .session()
@@ -1147,7 +1146,7 @@ async fn tool_rule_projection_does_not_displace_session_continuity() -> Result<(
             "session-continuity-marker tool-rule-marker".to_owned(),
         )
         .await?;
-    let system = &captured[0].content;
+    let system = zen_agent_app::combined_system_message_content(&captured);
     assert!(system.contains("WORKSPACE TOOL RULES"));
     assert!(system.contains("tool-rule-marker"));
     assert!(system.contains("session-continuity-marker"));
@@ -1636,10 +1635,11 @@ async fn session_facade_submit_prompt_with_skills_attaches_skill_context_before_
         .await?;
 
     let captured = service.captured_messages_for_test();
-    assert!(captured[0].content.contains("Loaded skill blocks:"));
-    assert!(captured[0].content.contains("skill.safe-execution"));
-    assert!(!captured[0].content.contains("scripts/setup.ps1 content"));
-    assert!(!captured[0].content.contains("SECRET_VALUE"));
+    let system = zen_agent_app::combined_system_message_content(&captured);
+    assert!(system.contains("Loaded skill blocks:"));
+    assert!(system.contains("skill.safe-execution"));
+    assert!(!system.contains("scripts/setup.ps1 content"));
+    assert!(!system.contains("SECRET_VALUE"));
     Ok(())
 }
 
@@ -1717,11 +1717,7 @@ async fn channel_prompt_evidence_capture_builds_delivery_target() -> Result<()> 
         .await?;
 
     let captured = service.captured_messages_for_test();
-    let system = captured
-        .first()
-        .expect("captured system message")
-        .content
-        .as_str();
+    let system = zen_agent_app::combined_system_message_content(&captured);
     assert_eq!(system.matches("CHANNEL SOURCE EVIDENCE").count(), 1);
     assert!(system.contains("delivery_target=email.default:email:subject:v0.11.2-m2-target"));
     assert!(!system.contains("channel_trace_id"));
