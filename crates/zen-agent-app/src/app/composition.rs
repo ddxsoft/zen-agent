@@ -5762,10 +5762,28 @@ impl RuntimeArchitecture {
         task_id: &str,
         next_sequence_no: &mut i64,
         metadata: &ChatModelCapabilityMetadata,
+        calibration_estimate: &zen_agent_domain::ProviderUsageEstimateEvidence,
         input_tokens: Option<u32>,
         output_tokens: Option<u32>,
         total_tokens: Option<u32>,
     ) -> anyhow::Result<()> {
+        let (calibration, calibration_state) = match input_tokens {
+            Some(actual_input_tokens) => {
+                match zen_agent_domain::ProviderUsageCalibrationRecord::pair(
+                    calibration_estimate,
+                    &zen_agent_domain::ProviderUsageActualEvidence {
+                        provider_id: metadata.provider.clone(),
+                        model_id: metadata.model.clone(),
+                        invocation_id: calibration_estimate.invocation_id.clone(),
+                        actual_input_tokens,
+                    },
+                ) {
+                    Ok(record) => (Some(record), "valid_same_invocation".to_owned()),
+                    Err(reason) => (None, format!("invalid_{}", reason.canonical_name())),
+                }
+            }
+            None => (None, "missing_actual_input_tokens".to_owned()),
+        };
         self.append_runtime_event(
             session_id,
             next_sequence_no,
@@ -5779,6 +5797,9 @@ impl RuntimeArchitecture {
                     ),
                 ),
                 Some(1),
+                calibration_estimate,
+                calibration,
+                calibration_state,
                 input_tokens,
                 output_tokens,
                 total_tokens,

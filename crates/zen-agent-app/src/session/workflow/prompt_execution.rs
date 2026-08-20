@@ -255,6 +255,9 @@ impl PromptExecutionWorkflow {
         metadata: &ChatModelCapabilityMetadata,
         policy_digest: Option<String>,
         section_schema_revision: Option<u32>,
+        calibration_estimate: &zen_agent_domain::ProviderUsageEstimateEvidence,
+        calibration: Option<zen_agent_domain::ProviderUsageCalibrationRecord>,
+        calibration_state: String,
         input_tokens: Option<u32>,
         output_tokens: Option<u32>,
         total_tokens: Option<u32>,
@@ -268,6 +271,13 @@ impl PromptExecutionWorkflow {
             input_tokens,
             output_tokens,
             total_tokens,
+            invocation_id: Some(calibration_estimate.invocation_id.clone()),
+            estimator_revision: Some(calibration_estimate.estimator_revision),
+            estimated_input_units: Some(calibration_estimate.estimated_input_units),
+            observed_ratio_millis: calibration
+                .as_ref()
+                .map(|record| record.observed_ratio_millis),
+            calibration_state: Some(calibration_state),
         }
     }
 

@@ -3,11 +3,50 @@ use zen_agent_domain::{
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
     AssistantTurnCompletedPayload, ContextSignalEmittedPayload, ModelCallCompletedPayload,
     ModelCallStartedPayload, NormalizedProviderError, ProviderErrorClassifiedPayload,
-    RuntimeEventKind, SessionInterruptedPayload, SessionResumedPayload,
-    SessionSkillStateRestoredPayload, SkillContextSkippedPayload, SkillPromptIndexMeasuredPayload,
-    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
-    ToolCallStartedPayload, TurnCancelledPayload, UserPromptSubmittedPayload,
+    ProviderUsageRecordedPayload, RuntimeEventKind, SessionInterruptedPayload,
+    SessionResumedPayload, SessionSkillStateRestoredPayload, SkillContextSkippedPayload,
+    SkillPromptIndexMeasuredPayload, TaskStateChangedPayload, ToolCallCompletedPayload,
+    ToolCallRequestedPayload, ToolCallStartedPayload, TurnCancelledPayload,
+    UserPromptSubmittedPayload,
 };
+
+#[test]
+fn provider_usage_legacy_json_defaults_calibration_fields() -> anyhow::Result<()> {
+    let payload: ProviderUsageRecordedPayload = serde_json::from_str(
+        r#"{"task_id":"task-1","provider":"p","model":"m","input_tokens":10,"output_tokens":2,"total_tokens":12}"#,
+    )?;
+
+    assert_eq!(payload.invocation_id, None);
+    assert_eq!(payload.estimator_revision, None);
+    assert_eq!(payload.estimated_input_units, None);
+    assert_eq!(payload.observed_ratio_millis, None);
+    assert_eq!(payload.calibration_state, None);
+    Ok(())
+}
+
+#[test]
+fn provider_usage_calibration_fields_round_trip() -> anyhow::Result<()> {
+    let payload = ProviderUsageRecordedPayload {
+        task_id: "task-1".to_owned(),
+        provider: "p".to_owned(),
+        model: "m".to_owned(),
+        policy_digest: None,
+        section_schema_revision: None,
+        input_tokens: Some(512),
+        output_tokens: Some(8),
+        total_tokens: Some(520),
+        invocation_id: Some("call-1".to_owned()),
+        estimator_revision: Some(1),
+        estimated_input_units: Some(480),
+        observed_ratio_millis: Some(1_067),
+        calibration_state: Some("valid_same_invocation".to_owned()),
+    };
+
+    let decoded: ProviderUsageRecordedPayload =
+        serde_json::from_str(&serde_json::to_string(&payload)?)?;
+    assert_eq!(decoded, payload);
+    Ok(())
+}
 
 #[test]
 fn session_skill_metrics_events_are_bounded_and_backward_compatible() -> anyhow::Result<()> {

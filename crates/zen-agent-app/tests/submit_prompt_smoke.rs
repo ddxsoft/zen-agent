@@ -4,7 +4,8 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
     ContextBudgetPolicy, ContextSectionBudget, ContextSectionPriority, MemoryDepositionCandidate,
     MemoryDepositionKind, MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope,
-    ModelMessage, ModelMessageRole, ProviderCalibrationMode,
+    ModelCallStartedPayload, ModelMessage, ModelMessageRole, ProviderCalibrationMode,
+    ProviderUsageRecordedPayload,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
 
@@ -1455,7 +1456,9 @@ async fn submit_prompt_consumes_real_streaming_text_thinking_and_usage_events() 
     let db_url = temp_db_url("real-streaming-model");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
-        .build_app_with_chat_model(PlannedStreamingChatModel)
+        .build_app_with_chat_model(PlannedStreamingChatModel {
+            input_tokens: Some(3),
+        })
         .await?;
     let started = service.session().start_session().await?;
 
@@ -1494,6 +1497,61 @@ async fn submit_prompt_consumes_real_streaming_text_thinking_and_usage_events() 
     assert!(usage.payload_json.contains("\"input_tokens\":3"));
     assert!(usage.payload_json.contains("\"output_tokens\":2"));
     assert!(usage.payload_json.contains("\"total_tokens\":5"));
+    let usage_payload: ProviderUsageRecordedPayload = serde_json::from_str(&usage.payload_json)?;
+    let model_call = events
+        .iter()
+        .find(|event| event.event_kind == "ModelCallStarted")
+        .expect("model call started event");
+    let model_call_payload: ModelCallStartedPayload =
+        serde_json::from_str(&model_call.payload_json)?;
+    assert_eq!(
+        usage_payload.invocation_id.as_deref(),
+        Some(model_call_payload.attempt_id.as_str())
+    );
+    assert_eq!(usage_payload.estimator_revision, Some(1));
+    assert!(usage_payload
+        .estimated_input_units
+        .is_some_and(|units| units > 0));
+    assert!(usage_payload.observed_ratio_millis.is_some());
+    assert_eq!(
+        usage_payload.calibration_state.as_deref(),
+        Some("valid_same_invocation")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn provider_usage_without_input_tokens_does_not_manufacture_calibration_ratio() -> Result<()>
+{
+    let db_url = temp_db_url("streaming-usage-without-input");
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db_url)
+        .build_app_with_chat_model(PlannedStreamingChatModel { input_tokens: None })
+        .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "hello stream".to_owned())
+        .await?;
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 1)
+        .await?;
+    let usage = events
+        .iter()
+        .find(|event| event.event_kind == "ProviderUsageRecorded")
+        .expect("usage event");
+    let payload: ProviderUsageRecordedPayload = serde_json::from_str(&usage.payload_json)?;
+
+    assert_eq!(payload.input_tokens, None);
+    assert_eq!(payload.observed_ratio_millis, None);
+    assert_eq!(
+        payload.calibration_state.as_deref(),
+        Some("missing_actual_input_tokens")
+    );
+    assert!(payload.invocation_id.is_some());
+    assert_eq!(payload.estimator_revision, Some(1));
     Ok(())
 }
 
@@ -1536,7 +1594,9 @@ impl ChatModelPort for ProviderLimitedChatModel {
 }
 
 #[derive(Clone)]
-struct PlannedStreamingChatModel;
+struct PlannedStreamingChatModel {
+    input_tokens: Option<u32>,
+}
 
 #[async_trait]
 impl ChatModelPort for PlannedStreamingChatModel {
@@ -1561,7 +1621,7 @@ impl ChatModelPort for PlannedStreamingChatModel {
                 delta: "world".to_owned(),
             }),
             Ok(ChatModelStreamEvent::Usage {
-                input_tokens: Some(3),
+                input_tokens: self.input_tokens,
                 output_tokens: Some(2),
                 total_tokens: Some(5),
             }),

@@ -3,8 +3,7 @@ use zen_agent_domain::{
     resolve_context_budget_envelope, utilization_percent, ContextBudgetDegradedReason,
     ContextBudgetEnvelopeError, ContextBudgetEnvelopeInput, ContextBudgetPolicy,
     ContextBudgetPolicyOverride, ContextPolicyResolutionInput, ContextPolicySource,
-    ContextPressureSource, ContextReductionPolicy, ProviderUsageCalibrationKey,
-    ProviderUsageCalibrationRecord, ReductionInvocation, ReductionOutcome,
+    ContextPressureSource, ContextReductionPolicy, ReductionInvocation, ReductionOutcome,
 };
 
 #[test]
@@ -87,39 +86,6 @@ fn pressure_source_contract_exposes_canonical_names_and_legacy_aliases() {
         ContextPressureSource::from_diagnostic_name("provider_usage_calibrated"),
         Some(ContextPressureSource::ProviderUsageCalibrated)
     );
-}
-
-#[test]
-fn provider_usage_calibration_record_matches_key_and_freshness() {
-    let key = ProviderUsageCalibrationKey {
-        workspace_id: "workspace-a".to_owned(),
-        session_id: "session-a".to_owned(),
-        provider: "openai".to_owned(),
-        model: "gpt-test".to_owned(),
-        policy_digest: "policy-1".to_owned(),
-        section_schema_revision: 1,
-    };
-    let record = ProviderUsageCalibrationRecord {
-        key: key.clone(),
-        prompt_tokens: 512,
-        estimated_context_units: 480,
-        calibration_ratio_millis: 1_067,
-        recorded_sequence_no: 42,
-        created_at_unix_secs: 1_000,
-    };
-
-    assert_eq!(record.calibration_ratio_bucket(), "near_1x");
-    assert!(!record.is_stale_for_projection(41));
-    assert!(record.is_stale_for_projection(42));
-    assert_eq!(
-        record.pressure_source_for(&key, 1_030, 60),
-        ContextPressureSource::ProviderUsageCalibrated
-    );
-
-    let mut other_key = key.clone();
-    other_key.model = "other-model".to_owned();
-    assert_ne!(record.key, other_key);
-    assert!(record.is_stale(1_061, 60));
 }
 
 #[test]
@@ -1009,4 +975,54 @@ fn budget_envelope_properties_hold_near_u32_max() {
         assert!(envelope.hard_input_limit_units <= envelope.provider_window_units);
         assert!(envelope.soft_trigger_units < envelope.hard_input_limit_units);
     }
+}
+
+#[test]
+fn provider_usage_calibration_pairs_only_same_invocation() {
+    let estimate = zen_agent_domain::ProviderUsageEstimateEvidence {
+        provider_id: "p".to_owned(),
+        model_id: "m".to_owned(),
+        estimator_revision: 1,
+        invocation_id: "call-1".to_owned(),
+        estimated_input_units: 480,
+    };
+    let actual = zen_agent_domain::ProviderUsageActualEvidence {
+        provider_id: "p".to_owned(),
+        model_id: "m".to_owned(),
+        invocation_id: "call-1".to_owned(),
+        actual_input_tokens: 512,
+    };
+    let record = zen_agent_domain::ProviderUsageCalibrationRecord::pair(&estimate, &actual)
+        .expect("same invocation must pair");
+    assert_eq!(record.observed_ratio_millis, 1_067);
+
+    let mismatch = zen_agent_domain::ProviderUsageActualEvidence {
+        invocation_id: "call-2".to_owned(),
+        ..actual.clone()
+    };
+    assert_eq!(
+        zen_agent_domain::ProviderUsageCalibrationRecord::pair(&estimate, &mismatch),
+        Err(zen_agent_domain::ProviderUsageCalibrationInvalidReason::InvocationMismatch)
+    );
+}
+
+#[test]
+fn provider_usage_calibration_rejects_zero_estimate() {
+    let estimate = zen_agent_domain::ProviderUsageEstimateEvidence {
+        provider_id: "p".to_owned(),
+        model_id: "m".to_owned(),
+        estimator_revision: 1,
+        invocation_id: "call-1".to_owned(),
+        estimated_input_units: 0,
+    };
+    let actual = zen_agent_domain::ProviderUsageActualEvidence {
+        provider_id: "p".to_owned(),
+        model_id: "m".to_owned(),
+        invocation_id: "call-1".to_owned(),
+        actual_input_tokens: 10,
+    };
+    assert_eq!(
+        zen_agent_domain::ProviderUsageCalibrationRecord::pair(&estimate, &actual),
+        Err(zen_agent_domain::ProviderUsageCalibrationInvalidReason::ZeroEstimate)
+    );
 }

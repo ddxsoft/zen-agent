@@ -3,14 +3,18 @@ use async_trait::async_trait;
 use tokio_stream::StreamExt;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    ModelMessage, ModelOutputEvidence, ModelToolCall, NormalizedProviderError, RuntimeEventKind,
-    SessionId, ToolNameProjectionSnapshot, ToolNameResolutionDisposition,
+    ModelMessage, ModelOutputEvidence, ModelToolCall, NormalizedProviderError,
+    ProviderUsageEstimateEvidence, RuntimeEventKind, SessionId, ToolNameProjectionSnapshot,
+    ToolNameResolutionDisposition,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream, ModelAttemptContext};
 
 use crate::{
     channel::workflow::stream::{ChannelStreamSupervisorOutcome, ChannelStreamSupervisorSession},
-    session::workflow::prompt_execution::PromptExecutionWorkflow,
+    session::{
+        context_planning::estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
+        workflow::prompt_execution::PromptExecutionWorkflow,
+    },
 };
 
 pub(crate) struct ModelChatRequestInput {
@@ -91,6 +95,7 @@ pub(crate) trait ModelChatRequestRuntimePort: Sync {
         task_id: &str,
         next_sequence_no: &mut i64,
         metadata: &ChatModelCapabilityMetadata,
+        calibration_estimate: &ProviderUsageEstimateEvidence,
         input_tokens: Option<u32>,
         output_tokens: Option<u32>,
         total_tokens: Option<u32>,
@@ -153,6 +158,14 @@ impl ModelChatRequestService {
     where
         R: ModelChatRequestRuntimePort,
     {
+        let request_estimate = CharFallbackContextUnitEstimator.estimate_request(&input.request, 0);
+        let calibration_estimate = ProviderUsageEstimateEvidence {
+            provider_id: input.metadata.provider.clone(),
+            model_id: input.metadata.model.clone(),
+            estimator_revision: request_estimate.estimator_revision,
+            invocation_id: input.attempt.identity.attempt_id.clone(),
+            estimated_input_units: request_estimate.total_input_units,
+        };
         if !input.attempt.route.supports_streaming || !runtime.model_supports_streaming() {
             return runtime
                 .complete_model_request(input.request, &input.attempt)
@@ -273,6 +286,7 @@ impl ModelChatRequestService {
                                 &task_id,
                                 next_sequence_no,
                                 &metadata,
+                                &calibration_estimate,
                                 input_tokens,
                                 output_tokens,
                                 total_tokens,

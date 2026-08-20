@@ -366,6 +366,16 @@ pub struct ProviderUsageRecordedPayload {
     pub output_tokens: Option<u32>,
     #[serde(default)]
     pub total_tokens: Option<u32>,
+    #[serde(default)]
+    pub invocation_id: Option<String>,
+    #[serde(default)]
+    pub estimator_revision: Option<u16>,
+    #[serde(default)]
+    pub estimated_input_units: Option<u32>,
+    #[serde(default)]
+    pub observed_ratio_millis: Option<u32>,
+    #[serde(default)]
+    pub calibration_state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

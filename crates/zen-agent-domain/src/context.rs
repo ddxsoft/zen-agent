@@ -1165,59 +1165,87 @@ pub struct ContextDropReason {
     pub reason_code: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderUsageCalibrationKey {
-    pub workspace_id: String,
-    pub session_id: String,
-    pub provider: String,
-    pub model: String,
-    pub policy_digest: String,
-    pub section_schema_revision: u32,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderUsageEstimateEvidence {
+    pub provider_id: String,
+    pub model_id: String,
+    pub estimator_revision: u16,
+    pub invocation_id: String,
+    pub estimated_input_units: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderUsageActualEvidence {
+    pub provider_id: String,
+    pub model_id: String,
+    pub invocation_id: String,
+    pub actual_input_tokens: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderUsageCalibrationInvalidReason {
+    InvocationMismatch,
+    ProviderMismatch,
+    ModelMismatch,
+    ZeroEstimate,
+    ArithmeticOverflow,
+}
+
+impl ProviderUsageCalibrationInvalidReason {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::InvocationMismatch => "invocation_mismatch",
+            Self::ProviderMismatch => "provider_mismatch",
+            Self::ModelMismatch => "model_mismatch",
+            Self::ZeroEstimate => "zero_estimate",
+            Self::ArithmeticOverflow => "arithmetic_overflow",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderUsageCalibrationRecord {
-    pub key: ProviderUsageCalibrationKey,
-    pub prompt_tokens: u32,
-    pub estimated_context_units: u32,
-    pub calibration_ratio_millis: u32,
-    pub recorded_sequence_no: u64,
-    pub created_at_unix_secs: u64,
+    pub provider_id: String,
+    pub model_id: String,
+    pub estimator_revision: u16,
+    pub invocation_id: String,
+    pub estimated_input_units: u32,
+    pub actual_input_tokens: u32,
+    pub observed_ratio_millis: u32,
 }
 
 impl ProviderUsageCalibrationRecord {
-    pub fn is_stale(&self, now_unix_secs: u64, ttl_secs: u64) -> bool {
-        now_unix_secs.saturating_sub(self.created_at_unix_secs) > ttl_secs
-    }
-
-    pub fn matches_key(&self, key: &ProviderUsageCalibrationKey) -> bool {
-        &self.key == key
-    }
-
-    pub fn is_stale_for_projection(&self, projection_sequence_no: u64) -> bool {
-        self.recorded_sequence_no <= projection_sequence_no
-    }
-
-    pub fn calibration_ratio_bucket(&self) -> &'static str {
-        match self.calibration_ratio_millis {
-            0..=799 => "under_0_8x",
-            800..=1_249 => "near_1x",
-            1_250..=1_999 => "over_1_25x",
-            _ => "over_2x",
+    pub fn pair(
+        estimate: &ProviderUsageEstimateEvidence,
+        actual: &ProviderUsageActualEvidence,
+    ) -> Result<Self, ProviderUsageCalibrationInvalidReason> {
+        if estimate.invocation_id != actual.invocation_id {
+            return Err(ProviderUsageCalibrationInvalidReason::InvocationMismatch);
         }
-    }
-
-    pub fn pressure_source_for(
-        &self,
-        key: &ProviderUsageCalibrationKey,
-        now_unix_secs: u64,
-        ttl_secs: u64,
-    ) -> ContextPressureSource {
-        if self.matches_key(key) && !self.is_stale(now_unix_secs, ttl_secs) {
-            ContextPressureSource::ProviderUsageCalibrated
-        } else {
-            ContextPressureSource::ProviderMetadataEstimate
+        if estimate.provider_id != actual.provider_id {
+            return Err(ProviderUsageCalibrationInvalidReason::ProviderMismatch);
         }
+        if estimate.model_id != actual.model_id {
+            return Err(ProviderUsageCalibrationInvalidReason::ModelMismatch);
+        }
+        if estimate.estimated_input_units == 0 {
+            return Err(ProviderUsageCalibrationInvalidReason::ZeroEstimate);
+        }
+        let ratio = u64::from(actual.actual_input_tokens)
+            .checked_mul(1_000)
+            .ok_or(ProviderUsageCalibrationInvalidReason::ArithmeticOverflow)?
+            .div_ceil(u64::from(estimate.estimated_input_units));
+        let observed_ratio_millis = u32::try_from(ratio)
+            .map_err(|_| ProviderUsageCalibrationInvalidReason::ArithmeticOverflow)?;
+        Ok(Self {
+            provider_id: estimate.provider_id.clone(),
+            model_id: estimate.model_id.clone(),
+            estimator_revision: estimate.estimator_revision,
+            invocation_id: estimate.invocation_id.clone(),
+            estimated_input_units: estimate.estimated_input_units,
+            actual_input_tokens: actual.actual_input_tokens,
+            observed_ratio_millis,
+        })
     }
 }
 
