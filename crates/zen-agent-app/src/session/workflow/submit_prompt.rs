@@ -33,6 +33,9 @@ const M3_DEFAULT_MAX_CONTEXT_UNITS: u32 = 8_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptAssemblyTrace {
     pub used_context_units: u32,
+    pub current_estimated_input_units: u32,
+    pub estimator_revision: u16,
+    pub budget_envelope: Option<zen_agent_domain::ContextBudgetEnvelope>,
     pub max_context_units: u32,
     pub pressure_state: String,
     pub pressure_source: String,
@@ -253,6 +256,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     )?;
     messages.push(ModelMessage::user(new_prompt));
     trace.used_context_units = estimate_context_units(&messages);
+    trace.current_estimated_input_units = trace.used_context_units;
     trace.pressure_state = classify_pressure_state_with_policy(
         trace.used_context_units,
         trace.max_context_units,
@@ -287,6 +291,10 @@ fn apply_resolved_pressure_projection(
 ) {
     let calibration = resolve_prompt_pressure_calibration(pressure_input);
     apply_pressure_projection(trace, resolved, &resolved.policy, calibration);
+    trace.budget_envelope = resolve_trace_budget_envelope(trace, pressure_input, &resolved.policy);
+    if trace.budget_envelope.is_none() {
+        trace.degraded_reason = Some("context_budget_envelope_invalid".to_owned());
+    }
 }
 
 fn apply_pressure_projection(
@@ -295,16 +303,10 @@ fn apply_pressure_projection(
     pressure_policy: &ContextBudgetPolicy,
     calibration: ResolvedPressureCalibration,
 ) {
-    if let Some(calibrated_used_units) = calibration.calibrated_used_units {
-        trace.used_context_units = calibrated_used_units;
-    }
     trace.pressure_source = calibration.pressure_source.canonical_name().to_owned();
     trace.pressure_source_legacy_alias = calibration.pressure_source_legacy_alias;
     trace.calibration_source = calibration.calibration_source;
-    trace.calibration_note = merge_calibration_unit_source_note(
-        calibration.calibration_note,
-        calibration.calibrated_used_units.is_some(),
-    );
+    trace.calibration_note = calibration.calibration_note;
     trace.degraded_reason = resolved.degraded_reason.clone();
     trace.context_policy_source = context_policy_source_as_str(resolved.policy_source).to_owned();
     trace.provider_window_clamped = resolved.provider_window_clamped;
@@ -320,6 +322,29 @@ fn apply_pressure_projection(
         trace.used_context_units,
         trace.max_context_units,
     );
+}
+
+fn resolve_trace_budget_envelope(
+    trace: &PromptAssemblyTrace,
+    pressure_input: &PromptPressureInput,
+    policy: &ContextBudgetPolicy,
+) -> Option<zen_agent_domain::ContextBudgetEnvelope> {
+    zen_agent_domain::resolve_context_budget_envelope(
+        zen_agent_domain::ContextBudgetEnvelopeInput {
+            provider_window_units: pressure_input.provider_max_context_units,
+            policy_max_context_units: policy.max_context_units,
+            requested_output_units: 0,
+            min_output_reserve_units: 0,
+            tool_schema_reserve_units: 0,
+            protocol_overhead_units: 0,
+            safety_margin_units: 0,
+            missing_provider_safety_margin_units: 800,
+            compaction_trigger_percent: policy.warn_context_percent,
+            hard_limit_percent: policy.critical_context_percent,
+            estimator_revision: trace.estimator_revision,
+        },
+    )
+    .ok()
 }
 
 fn resolve_prompt_pressure_calibration(
@@ -362,6 +387,9 @@ pub fn build_prompt_pressure_trace_for_messages(
     let used_context_units = estimate_context_units(messages);
     let mut trace = PromptAssemblyTrace {
         used_context_units,
+        current_estimated_input_units: used_context_units,
+        estimator_revision: 1,
+        budget_envelope: None,
         max_context_units: M3_DEFAULT_MAX_CONTEXT_UNITS,
         pressure_state: classify_pressure_state_with_policy(
             used_context_units,
@@ -673,9 +701,7 @@ fn assemble_replay_messages_with_trace_and_sections(
         .max_context_units
         .unwrap_or(M3_DEFAULT_MAX_CONTEXT_UNITS);
     let estimated_section_units = estimated_prompt_sections_units(&sections);
-    let pressure_used_context_units = calibration
-        .calibrated_used_units
-        .unwrap_or(estimated_section_units);
+    let pressure_used_context_units = estimated_section_units;
     let pressure_state = classify_pressure_state_with_policy(
         pressure_used_context_units,
         effective_max_context_units,
@@ -765,9 +791,7 @@ fn assemble_replay_messages_with_trace_and_sections(
         }
     }
 
-    let used_context_units = calibration
-        .calibrated_used_units
-        .unwrap_or_else(|| estimate_context_units(&messages));
+    let used_context_units = estimate_context_units(&messages);
     let assembly_plan = build_context_assembly_plan_from_sections(
         used_context_units,
         effective_max_context_units,
@@ -795,6 +819,11 @@ fn assemble_replay_messages_with_trace_and_sections(
         &effective_policy,
     );
     apply_pressure_projection(&mut trace, &resolved_policy, &effective_policy, calibration);
+    trace.budget_envelope =
+        resolve_trace_budget_envelope(&trace, &pressure_input, &effective_policy);
+    if trace.budget_envelope.is_none() {
+        trace.degraded_reason = Some("context_budget_envelope_invalid".to_owned());
+    }
     apply_submit_prompt_reduction_shadow(&mut trace);
     Ok((messages, trace, composed.snapshots))
 }
@@ -870,6 +899,9 @@ fn prompt_trace_from_assembly_plan(
 ) -> PromptAssemblyTrace {
     PromptAssemblyTrace {
         used_context_units: assembly_plan.estimated_used_units,
+        current_estimated_input_units: assembly_plan.estimated_used_units,
+        estimator_revision: 1,
+        budget_envelope: None,
         max_context_units: assembly_plan.effective_max_context_units,
         pressure_state: classify_pressure_state_with_policy(
             assembly_plan.estimated_used_units,
@@ -1035,21 +1067,6 @@ pub fn resolve_llm_compaction_pressure_state(
 
 pub fn llm_compaction_pressure_gate_allows(current_state: &str, min_state: &str) -> bool {
     pressure_state_rank(current_state) >= pressure_state_rank(min_state)
-}
-
-fn merge_calibration_unit_source_note(
-    calibration_note: Option<String>,
-    uses_provider_tokens: bool,
-) -> Option<String> {
-    if !uses_provider_tokens {
-        return calibration_note;
-    }
-    let unit_note = "used_context_units_source=provider_tokens";
-    Some(match calibration_note {
-        Some(note) if note.trim().is_empty() => unit_note.to_owned(),
-        Some(note) => format!("{note}; {unit_note}"),
-        None => unit_note.to_owned(),
-    })
 }
 
 fn latest_context_signal_payload(

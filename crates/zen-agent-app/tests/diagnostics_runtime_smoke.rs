@@ -3736,7 +3736,7 @@ async fn context_pressure_uses_latest_provider_usage_as_post_call_calibration_ev
 
     assert!(second_context
         .payload_json
-        .contains("\"calibration_source\":\"latest_provider_usage\""));
+        .contains("\"calibration_source\":\"latest_provider_usage_observation\""));
     assert!(second_context
         .payload_json
         .contains("\"pressure_source\":\"provider_metadata_estimate\""));
@@ -3746,6 +3746,55 @@ async fn context_pressure_uses_latest_provider_usage_as_post_call_calibration_ev
     assert!(!second_context.payload_json.contains("provider=cost-test"));
     assert!(!second_context.payload_json.contains("model=stream-model"));
     assert!(!second_context.payload_json.contains("total=18"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn previous_provider_usage_does_not_replace_current_request_pressure() -> Result<()> {
+    let db_url = temp_db_url("current-request-pressure");
+    let service =
+        build_test_app_with_database_url_and_chat_model(&db_url, HighProviderUsageStreamingModel)
+            .await?;
+    let started = service.session().start_session().await?;
+
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "one".to_owned())
+        .await?;
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), "tiny".to_owned())
+        .await?;
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    let second_context = events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == "ContextSignalEmitted")
+        .expect("latest context signal");
+    let payload: serde_json::Value = serde_json::from_str(&second_context.payload_json)?;
+
+    assert!(payload["used_context_units"].as_u64().unwrap_or(u64::MAX) < 1_800);
+    assert_eq!(
+        payload["current_estimated_input_units"],
+        payload["used_context_units"]
+    );
+    assert_eq!(payload["estimator_revision"], 1);
+    assert!(payload.get("budget_envelope").is_some());
+
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 64)
+        .await?;
+    assert_eq!(
+        diagnostics.latest_context_current_estimated_input_units,
+        diagnostics.latest_context_used_units
+    );
+    assert_eq!(diagnostics.latest_context_estimator_revision, Some(1));
+    assert!(diagnostics.latest_context_budget_envelope.is_some());
     Ok(())
 }
 
@@ -3780,7 +3829,7 @@ async fn inspect_session_surfaces_context_pressure_source_and_calibration() -> R
     );
     assert_eq!(
         diagnostics.latest_context_calibration_source.as_deref(),
-        Some("latest_provider_usage")
+        Some("latest_provider_usage_observation")
     );
     assert_eq!(diagnostics.latest_context_degraded_reason, None);
     assert!(diagnostics.runtime_events.iter().any(|event| {
@@ -5488,6 +5537,9 @@ struct MetadataTestModel {
 struct ProviderUsageStreamingModel;
 
 #[derive(Debug, Clone)]
+struct HighProviderUsageStreamingModel;
+
+#[derive(Debug, Clone)]
 enum FailureMode {
     NormalizedTimeout,
     Unknown,
@@ -5669,6 +5721,53 @@ impl ChatModelPort for ProviderUsageStreamingModel {
             tool_calls_state: "supported".to_owned(),
             tool_calls_unsupported_reason: None,
             max_context_units: Some(4096),
+        }
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for HighProviderUsageStreamingModel {
+    async fn complete(
+        &self,
+        _request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatCompletionResult> {
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("complete fallback should not run"),
+            },
+        })
+    }
+
+    async fn stream(&self, _request: ChatCompletionRequest) -> anyhow::Result<ChatModelStream> {
+        Ok(Box::pin(tokio_stream::iter(vec![
+            Ok(ChatModelStreamEvent::MessageStarted),
+            Ok(ChatModelStreamEvent::AssistantTextDelta {
+                delta: "ok".to_owned(),
+            }),
+            Ok(ChatModelStreamEvent::Usage {
+                input_tokens: Some(1_800),
+                output_tokens: Some(1),
+                total_tokens: Some(1_801),
+            }),
+            Ok(ChatModelStreamEvent::MessageEnded {
+                finish_reason: Some("stop".to_owned()),
+            }),
+        ])))
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "high-usage-test".to_owned(),
+            model: "stream-model".to_owned(),
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(4_096),
         }
     }
 }

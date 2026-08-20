@@ -38,14 +38,25 @@ fn provider_usage_calibration_changes_next_pressure_source_when_fresh() {
         },
     );
 
-    assert_eq!(trace.pressure_source, "provider_usage_calibrated");
-    assert_eq!(trace.pressure_source_legacy_alias.as_deref(), None);
-    assert_eq!(trace.calibration_source, "provider_usage_calibrated");
-    assert_eq!(trace.used_context_units, 1_800);
+    let expected_current_units =
+        zen_agent_app::estimate_messages_units_for_test(&[ModelMessage::system("calibrated")]);
+    assert_eq!(trace.pressure_source, "provider_metadata_estimate");
+    assert_eq!(
+        trace.pressure_source_legacy_alias.as_deref(),
+        Some("estimate_provider_metadata")
+    );
+    assert_eq!(
+        trace.calibration_source,
+        "latest_provider_usage_observation"
+    );
+    assert_eq!(trace.used_context_units, expected_current_units);
+    assert_eq!(trace.current_estimated_input_units, expected_current_units);
+    assert_ne!(trace.used_context_units, 1_800);
     assert_eq!(
         trace.calibration_note.as_deref(),
-        Some("used_context_units_source=provider_tokens")
+        Some("pressure_source=current_request_estimate")
     );
+    assert_eq!(trace.estimator_revision, 1);
     assert!(!format!("{trace:?}").contains("prompt_tokens=1800"));
 }
 
@@ -96,7 +107,14 @@ fn stale_or_mismatched_provider_usage_falls_back_to_metadata_alias_compatible() 
         trace.pressure_source_legacy_alias.as_deref(),
         Some("estimate_provider_metadata")
     );
-    assert_eq!(trace.calibration_source, "stale_provider_usage");
+    assert_eq!(
+        trace.calibration_source,
+        "latest_provider_usage_observation"
+    );
+    assert_eq!(
+        trace.calibration_note.as_deref(),
+        Some("pressure_source=current_request_estimate")
+    );
 }
 
 #[test]
@@ -130,7 +148,10 @@ fn provider_usage_calibration_falls_back_after_new_projection_sequence() {
     );
 
     assert_eq!(trace.pressure_source, "provider_metadata_estimate");
-    assert_eq!(trace.calibration_source, "stale_provider_usage");
+    assert_eq!(
+        trace.calibration_source,
+        "latest_provider_usage_observation"
+    );
 }
 
 #[test]
@@ -164,7 +185,10 @@ fn mismatched_provider_usage_key_falls_back_to_metadata_estimate() {
     );
 
     assert_eq!(trace.pressure_source, "provider_metadata_estimate");
-    assert_eq!(trace.calibration_source, "usage_key_mismatch");
+    assert_eq!(
+        trace.calibration_source,
+        "latest_provider_usage_observation"
+    );
 }
 
 #[test]

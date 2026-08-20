@@ -4,8 +4,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    SessionId, SessionSkillAttachment, SessionSkillName, SessionSkillReasonCode, SessionSkillState,
-    SkillAttachmentProposal, MAX_SESSION_SKILL_REASON_CODES,
+    ContextBudgetEnvelope, SessionId, SessionSkillAttachment, SessionSkillName,
+    SessionSkillReasonCode, SessionSkillState, SkillAttachmentProposal,
+    MAX_SESSION_SKILL_REASON_CODES,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -399,6 +400,12 @@ pub struct ContextSignalEmittedPayload {
     pub task_id: String,
     pub pressure_state: String,
     pub used_context_units: u32,
+    #[serde(default)]
+    pub current_estimated_input_units: u32,
+    #[serde(default)]
+    pub estimator_revision: u16,
+    #[serde(default)]
+    pub budget_envelope: Option<ContextBudgetEnvelope>,
     pub max_context_units: u32,
     pub note: String,
     #[serde(default)]

@@ -1,16 +1,12 @@
-use std::{collections::BTreeMap, time::SystemTime};
+use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
     ContextBudgetPolicy, ContextDropReason, ContextPressureSource, ContextSectionBudget,
     ContextSectionPlanState, ContextSectionPriority, ProviderCalibrationMode,
-    ProviderUsageCalibrationKey, ProviderUsageCalibrationRecord,
 };
 
 use super::prompt_sections::{PromptSection, PromptSectionKind, PromptSectionSnapshot};
-
-const CALIBRATION_TTL_SECS: u64 = 24 * 60 * 60;
-const SECTION_SCHEMA_REVISION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContextPressureControllerInput {
@@ -64,8 +60,8 @@ pub(crate) struct ResolvedPressureCalibration {
     pub pressure_source_legacy_alias: Option<String>,
     pub calibration_source: String,
     pub calibration_note: Option<String>,
-    pub calibrated_used_units: Option<u32>,
-    pub calibrated_max_units: Option<u32>,
+    pub current_used_units: Option<u32>,
+    pub current_limit_units: Option<u32>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -143,95 +139,25 @@ impl ContextPressureController {
 pub(crate) fn resolve_pressure_calibration(
     input: PressureCalibrationInput,
 ) -> ResolvedPressureCalibration {
-    let fallback_pressure_source = if input.provider_max_context_units.is_some() {
+    let pressure_source = if input.provider_max_context_units.is_some() {
         ContextPressureSource::ProviderMetadataEstimate
     } else {
         ContextPressureSource::HeuristicEstimate
     };
-
-    let calibration_mode = input.provider_calibration_mode;
-    let latest_usage_record = latest_usage_record(&input);
-    let now_unix_secs = now_unix_secs();
-    let usage_record_is_fresh = latest_usage_record
-        .as_ref()
-        .map(|(key, record)| {
-            usage_record_matches_current_projection(&input, key, record, now_unix_secs)
-        })
-        .unwrap_or(false);
-    let pressure_source = if matches!(calibration_mode, ProviderCalibrationMode::Calibrated)
-        && usage_record_is_fresh
-    {
-        ContextPressureSource::ProviderUsageCalibrated
+    let calibration_source = if input.latest_usage_total_tokens.is_some() {
+        "latest_provider_usage_observation".to_owned()
     } else {
-        fallback_pressure_source
-    };
-
-    let calibration_source = match calibration_mode {
-        ProviderCalibrationMode::Disabled => "disabled".to_owned(),
-        ProviderCalibrationMode::DiagnosticsOnly => {
-            if input.latest_usage_total_tokens.is_some() {
-                "latest_provider_usage".to_owned()
-            } else {
-                "none".to_owned()
-            }
-        }
-        ProviderCalibrationMode::Calibrated => {
-            if let Some((key, record)) = latest_usage_record.as_ref() {
-                if usage_record_matches_current_projection(&input, key, record, now_unix_secs) {
-                    "provider_usage_calibrated".to_owned()
-                } else if record.is_stale(now_unix_secs, CALIBRATION_TTL_SECS)
-                    || input
-                        .projection_through_sequence_no
-                        .is_some_and(|projection_sequence_no| {
-                            record.is_stale_for_projection(projection_sequence_no)
-                        })
-                {
-                    "stale_provider_usage".to_owned()
-                } else if input.latest_usage_total_tokens.is_some() {
-                    "usage_key_mismatch".to_owned()
-                } else {
-                    "missing_provider_usage".to_owned()
-                }
-            } else if input.latest_usage_total_tokens.is_some() {
-                "missing_provider_usage_record".to_owned()
-            } else {
-                "none".to_owned()
-            }
-        }
+        "none".to_owned()
     };
 
     ResolvedPressureCalibration {
         pressure_source,
         pressure_source_legacy_alias: pressure_source.legacy_alias().map(str::to_owned),
         calibration_source,
-        calibration_note: None,
-        calibrated_used_units: if pressure_source == ContextPressureSource::ProviderUsageCalibrated
-        {
-            input.latest_usage_total_tokens
-        } else {
-            None
-        },
-        calibrated_max_units: input.provider_max_context_units,
+        calibration_note: Some("pressure_source=current_request_estimate".to_owned()),
+        current_used_units: None,
+        current_limit_units: input.provider_max_context_units,
     }
-}
-
-fn usage_record_matches_current_projection(
-    input: &PressureCalibrationInput,
-    key: &ProviderUsageCalibrationKey,
-    record: &ProviderUsageCalibrationRecord,
-    now_unix_secs: u64,
-) -> bool {
-    if record.pressure_source_for(key, now_unix_secs, CALIBRATION_TTL_SECS)
-        != ContextPressureSource::ProviderUsageCalibrated
-    {
-        return false;
-    }
-
-    !input
-        .projection_through_sequence_no
-        .is_some_and(|projection_sequence_no| {
-            record.is_stale_for_projection(projection_sequence_no)
-        })
 }
 
 fn decision_from_pressure_state(
@@ -373,69 +299,9 @@ fn trim_by_priority(
     }
 }
 
-fn latest_usage_record(
-    input: &PressureCalibrationInput,
-) -> Option<(ProviderUsageCalibrationKey, ProviderUsageCalibrationRecord)> {
-    let key = pressure_calibration_key(input)?;
-    let usage_key = ProviderUsageCalibrationKey {
-        workspace_id: key.workspace_id.clone(),
-        session_id: key.session_id.clone(),
-        provider: input
-            .latest_usage_provider
-            .clone()
-            .or_else(|| input.provider.clone())?,
-        model: input
-            .latest_usage_model
-            .clone()
-            .or_else(|| input.model.clone())?,
-        policy_digest: input
-            .latest_usage_policy_digest
-            .clone()
-            .unwrap_or_else(|| key.policy_digest.clone()),
-        section_schema_revision: input
-            .latest_usage_section_schema_revision
-            .unwrap_or(key.section_schema_revision),
-    };
-    let record = ProviderUsageCalibrationRecord {
-        key: usage_key,
-        prompt_tokens: input.latest_usage_total_tokens?,
-        estimated_context_units: input.latest_usage_total_tokens?,
-        calibration_ratio_millis: 1_000,
-        recorded_sequence_no: input.latest_usage_recorded_sequence_no.unwrap_or_default(),
-        created_at_unix_secs: input
-            .latest_usage_recorded_at_unix_secs
-            .unwrap_or_else(now_unix_secs),
-    };
-    Some((key, record))
-}
-
-fn pressure_calibration_key(
-    input: &PressureCalibrationInput,
-) -> Option<ProviderUsageCalibrationKey> {
-    Some(ProviderUsageCalibrationKey {
-        workspace_id: input.workspace_id.clone()?,
-        session_id: input.session_id.clone()?,
-        provider: input.provider.clone()?,
-        model: input.model.clone()?,
-        policy_digest: input.policy_digest.clone()?,
-        section_schema_revision: if input.section_schema_revision == 0 {
-            SECTION_SCHEMA_REVISION
-        } else {
-            input.section_schema_revision
-        },
-    })
-}
-
 pub(crate) fn digest_context_budget_policy(policy: &ContextBudgetPolicy) -> String {
     let payload = serde_json::to_vec(policy).unwrap_or_default();
     format!("{:x}", Sha256::digest(payload))
-}
-
-fn now_unix_secs() -> u64 {
-    match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(duration) => duration.as_secs(),
-        Err(_) => 0,
-    }
 }
 
 fn estimated_used_units_from_sections(sections: &[PromptSection]) -> u32 {

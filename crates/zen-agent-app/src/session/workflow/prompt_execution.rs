@@ -456,6 +456,9 @@ impl PromptExecutionWorkflow {
             task_id,
             pressure_state: trace.pressure_state.clone(),
             used_context_units: trace.used_context_units,
+            current_estimated_input_units: trace.current_estimated_input_units,
+            estimator_revision: trace.estimator_revision,
+            budget_envelope: trace.budget_envelope.clone(),
             max_context_units: trace.max_context_units,
             note: sanitize_diagnostic_note(&note),
             pressure_source: trace.pressure_source.clone(),
@@ -516,6 +519,13 @@ impl PromptExecutionWorkflow {
             used_context_units: latest_context
                 .map(|payload| payload.used_context_units)
                 .unwrap_or(0),
+            current_estimated_input_units: latest_context
+                .map(|payload| payload.current_estimated_input_units)
+                .unwrap_or(0),
+            estimator_revision: latest_context
+                .map(|payload| payload.estimator_revision)
+                .unwrap_or(1),
+            budget_envelope: latest_context.and_then(|payload| payload.budget_envelope.clone()),
             max_context_units: latest_context
                 .map(|payload| payload.max_context_units)
                 .unwrap_or(8_000),

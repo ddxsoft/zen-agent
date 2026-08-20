@@ -56,9 +56,22 @@ fn tool_turn_recheck_uses_same_provider_usage_calibration_contract() {
         },
     );
 
+    let expected_current_units =
+        zen_agent_app::estimate_messages_units_for_test(&[ModelMessage::system("tool-loop")]);
     assert_eq!(trace.recovery_note, "tool_loop_recheck");
-    assert_eq!(trace.pressure_source, "provider_usage_calibrated");
-    assert_eq!(trace.calibration_source, "provider_usage_calibrated");
+    assert_eq!(trace.used_context_units, expected_current_units);
+    assert_eq!(trace.current_estimated_input_units, expected_current_units);
+    assert_ne!(trace.used_context_units, 1_800);
+    assert_eq!(trace.pressure_source, "provider_metadata_estimate");
+    assert_eq!(
+        trace.calibration_source,
+        "latest_provider_usage_observation"
+    );
+    assert_eq!(
+        trace.calibration_note.as_deref(),
+        Some("pressure_source=current_request_estimate")
+    );
+    assert_eq!(trace.estimator_revision, 1);
 }
 
 #[tokio::test]

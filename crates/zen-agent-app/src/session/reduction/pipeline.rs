@@ -102,8 +102,8 @@ pub(crate) fn build_reduction_apply_plan(
 pub(crate) async fn reduce_with_guard_linked_pipeline(
     input: ReductionInput,
 ) -> Result<ReductionResult> {
-    let used_units = input.pressure.calibrated_used_units.unwrap_or(0);
-    let max_units = input.pressure.calibrated_max_units.unwrap_or(100);
+    let used_units = input.pressure.current_used_units.unwrap_or(0);
+    let max_units = input.pressure.current_limit_units.unwrap_or(100);
     let utilization_pct = utilization_percent(used_units, max_units);
     let guard_state = input
         .production_context

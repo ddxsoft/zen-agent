@@ -37,6 +37,17 @@ pub fn estimate_request_units_for_test(
         .estimate_request(request, protocol_overhead_units)
 }
 
+pub fn estimate_messages_units_for_test(messages: &[zen_agent_domain::ModelMessage]) -> u32 {
+    use crate::session::context_planning::estimator::ContextUnitEstimator;
+    let request = zen_agent_domain::ChatCompletionRequest {
+        messages: messages.to_vec(),
+        tools: Vec::new(),
+    };
+    crate::session::context_planning::estimator::CharFallbackContextUnitEstimator
+        .estimate_request(&request, 0)
+        .message_units
+}
+
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use app::runtime::ZenAgentApp;

@@ -792,6 +792,15 @@ impl PromptContextDiagnosticsReader for TurnService {
             latest_context_used_units: latest_context
                 .as_ref()
                 .map(|payload| payload.used_context_units),
+            latest_context_current_estimated_input_units: latest_context
+                .as_ref()
+                .map(|payload| payload.current_estimated_input_units),
+            latest_context_estimator_revision: latest_context
+                .as_ref()
+                .map(|payload| payload.estimator_revision),
+            latest_context_budget_envelope: latest_context
+                .as_ref()
+                .and_then(|payload| payload.budget_envelope.clone()),
             latest_context_max_units: latest_context
                 .as_ref()
                 .map(|payload| payload.max_context_units),

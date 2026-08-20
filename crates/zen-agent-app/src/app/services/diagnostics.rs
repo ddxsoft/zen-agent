@@ -229,6 +229,12 @@ impl DiagnosticsService {
             latest_provider_cost_summary: runtime_event_diagnostics.latest_provider_cost_summary,
             latest_context_pressure_state: runtime_event_diagnostics.latest_context_pressure_state,
             latest_context_used_units: runtime_event_diagnostics.latest_context_used_units,
+            latest_context_current_estimated_input_units: runtime_event_diagnostics
+                .latest_context_current_estimated_input_units,
+            latest_context_estimator_revision: runtime_event_diagnostics
+                .latest_context_estimator_revision,
+            latest_context_budget_envelope: runtime_event_diagnostics
+                .latest_context_budget_envelope,
             latest_context_max_units: runtime_event_diagnostics.latest_context_max_units,
             latest_context_pressure_source: runtime_event_diagnostics
                 .latest_context_pressure_source,
