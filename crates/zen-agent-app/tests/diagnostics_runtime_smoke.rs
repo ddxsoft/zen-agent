@@ -3809,7 +3809,7 @@ async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
     assert_eq!(tools.category, "tools");
     assert_eq!(tools.state, "ready");
     assert_eq!(tools.reason_code, "readiness.tools.ready");
-    assert!(tools.evidence_json.contains("\"registered_tool_count\":15"));
+    assert!(tools.evidence_json.contains("\"registered_tool_count\":17"));
     assert!(tools.evidence_json.contains("\"visible_tool_count\":15"));
     assert!(tools.evidence_json.contains("\"conflict_count\":0"));
     assert!(tools.evidence_json.contains("\"filesystem\""));
@@ -4318,7 +4318,12 @@ async fn aggregated_diagnostics_reports_latest_scheduled_automation_run() -> Res
             .len()
             > 8
     );
-    assert_eq!(diagnostics.scheduled_automation_degraded_reason, None);
+    assert!(diagnostics
+        .scheduled_automation_degraded_reason
+        .as_deref()
+        .is_some_and(|reason| {
+            reason.contains("schedule.run.missed") && reason.contains("action=RUN_LATEST")
+        }));
     Ok(())
 }
 
@@ -6242,7 +6247,7 @@ async fn session_diagnostics_include_tool_catalog_visibility_metadata() -> Resul
         .await?;
 
     let tool_diagnostics = diagnostics.tool_diagnostics.expect("tool diagnostics");
-    assert_eq!(tool_diagnostics.registered_tool_count, 15);
+    assert_eq!(tool_diagnostics.registered_tool_count, 17);
     assert_eq!(tool_diagnostics.visible_tool_count, 15);
     assert!(tool_diagnostics.tools.iter().any(|tool| {
         tool.name == "memory.recall_on_demand"
@@ -6302,12 +6307,20 @@ async fn aggregated_diagnostics_include_tool_catalog_counts() -> Result<()> {
         })
         .await?;
 
-    assert_eq!(diagnostics.tool_registered_count, 15);
+    assert_eq!(diagnostics.tool_registered_count, 17);
     assert_eq!(diagnostics.tool_visible_count, 15);
     assert_eq!(diagnostics.tool_conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,
-        vec!["core", "filesystem", "git", "legacy", "memory", "shell"]
+        vec![
+            "core",
+            "filesystem",
+            "git",
+            "legacy",
+            "memory",
+            "shell",
+            "skill.discovery"
+        ]
     );
     Ok(())
 }

@@ -328,7 +328,29 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
         }
 
         let dispatched = async {
-            if let Some(reason) = dependency_error {
+            let trigger = claimed_trigger(&claimed.run, store).await?;
+            if matches!(
+                trigger.scheduler_gate_policy,
+                SchedulerGatePolicy::Paused | SchedulerGatePolicy::Throttled
+            ) {
+                let mut outcome = claimed.run.clone();
+                outcome.state = ScheduledAutomationRunState::Blocked;
+                outcome.autonomy_decision_kind = "BLOCKED".to_owned();
+                outcome.scheduler_gate_policy = trigger.scheduler_gate_policy.as_str().to_owned();
+                outcome.scheduler_gate_reason = trigger
+                    .scheduler_gate_reason
+                    .as_ref()
+                    .map(|reason| reason.as_str().to_owned())
+                    .unwrap_or_else(|| "UNKNOWN".to_owned());
+                let blocked_reason = format!(
+                    "scheduler gate {} blocked scheduled automation",
+                    trigger.scheduler_gate_policy.as_str()
+                );
+                outcome.blocked_reason = blocked_reason.clone();
+                outcome.degraded_reason = blocked_reason;
+                outcome.updated_at = request.now;
+                Ok(outcome)
+            } else if let Some(reason) = dependency_error {
                 let mut outcome = claimed.run.clone();
                 outcome.state = ScheduledAutomationRunState::Blocked;
                 outcome.blocked_reason = reason.to_owned();
@@ -389,7 +411,7 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
                             .create_scheduled_automation_approval_request(
                                 &goal,
                                 &follow_up,
-                                &claimed_trigger(&claimed.run, store).await?,
+                                &trigger,
                                 schedule_intent.as_ref(),
                                 &context,
                                 request.now,
@@ -407,7 +429,7 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
                             .execute_scoped_scheduled_channel_send(
                                 &goal,
                                 &follow_up,
-                                &claimed_trigger(&claimed.run, store).await?,
+                                &trigger,
                                 schedule_intent.as_ref().expect("checked schedule intent"),
                                 &context,
                                 request.now,
@@ -419,7 +441,7 @@ pub(crate) async fn execute_configured_scheduled_automation_runs(
                             .execute_scoped_scheduled_tool_execution(
                                 &goal,
                                 &follow_up,
-                                &claimed_trigger(&claimed.run, store).await?,
+                                &trigger,
                                 schedule_intent.as_ref().expect("checked schedule intent"),
                                 &context,
                                 request.now,
