@@ -2,6 +2,7 @@ pub mod guard;
 pub(crate) mod legacy;
 pub(crate) mod orchestrator;
 pub(crate) mod pipeline;
+pub(crate) mod stage;
 pub(crate) mod stages;
 
 use anyhow::Result;
@@ -100,6 +101,18 @@ pub struct GuardLinkedPipelineFailureFixtureOutcome {
     pub compaction_disabled: bool,
     pub consecutive_compaction_failures: u8,
     pub last_failure_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageAdapterTestOutcome {
+    pub stage_id: String,
+    pub control: String,
+    pub skip_reason: Option<String>,
+    pub degraded_reason: Option<String>,
+    pub messages: Vec<ModelMessage>,
+    pub apply_metadata: zen_agent_domain::ReductionApplyMetadata,
+    pub checkpoint_updated: bool,
+    pub source_range: Option<(i64, i64)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -966,6 +979,124 @@ pub fn run_tool_projection_reload_stage_for_test(
         },
         stage: Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD.to_owned()),
         guard_state_update: None,
+    }
+}
+
+pub fn adapt_tool_projection_reload_stage_for_test(
+    messages: Vec<zen_agent_domain::ModelMessage>,
+    stub_projections: Vec<(String, String)>,
+) -> StageAdapterTestOutcome {
+    stage_adapter_test_outcome(
+        stages::tool_projection_reload::adapt_tool_projection_reload_stage(
+            messages,
+            stub_projections
+                .into_iter()
+                .map(|(tool_call_id, projected_content)| {
+                    stages::tool_projection_reload::ToolProjectionReloadProjection {
+                        tool_call_id,
+                        projected_content,
+                    }
+                })
+                .collect(),
+        ),
+    )
+}
+
+pub fn adapt_microcompact_stage_for_test(
+    messages: Vec<ModelMessage>,
+    session_id: SessionId,
+    events: Vec<RuntimeEventRecord>,
+    replay_baseline_ranges: Vec<(i64, i64)>,
+) -> Result<StageAdapterTestOutcome> {
+    let ranges = replay_baseline_ranges
+        .into_iter()
+        .map(
+            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+                source_first_sequence_no,
+                source_last_sequence_no,
+            },
+        )
+        .collect::<Vec<_>>();
+    stages::microcompact::adapt_microcompact_stage(messages, Some(session_id), &events, &ranges)
+        .map(stage_adapter_test_outcome)
+}
+
+pub fn adapt_deterministic_autocompact_stage_for_test(
+    messages: Vec<ModelMessage>,
+    session_id: SessionId,
+    events: Vec<RuntimeEventRecord>,
+    replay_baseline_ranges: Vec<(i64, i64)>,
+) -> Result<StageAdapterTestOutcome> {
+    let ranges = replay_baseline_ranges
+        .into_iter()
+        .map(
+            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+                source_first_sequence_no,
+                source_last_sequence_no,
+            },
+        )
+        .collect::<Vec<_>>();
+    stages::deterministic_autocompact::adapt_deterministic_autocompact_stage(
+        messages,
+        Some(session_id),
+        &events,
+        &ranges,
+    )
+    .map(stage_adapter_test_outcome)
+}
+
+pub fn adapt_transcript_stage_metadata_for_test(
+    messages: Vec<ModelMessage>,
+    apply_metadata: zen_agent_domain::ReductionApplyMetadata,
+) -> StageAdapterTestOutcome {
+    stage_adapter_test_outcome(
+        stages::transcript_llm_autocompact::map_transcript_stage_result(
+            messages,
+            apply_metadata,
+            None,
+        ),
+    )
+}
+
+pub fn adapt_stage_error_for_test(
+    stage_id: zen_agent_domain::ReductionStageId,
+    messages: Vec<ModelMessage>,
+    error_message: &str,
+) -> StageAdapterTestOutcome {
+    let execution = stage::stage_execution_from_error(
+        stage_id,
+        messages,
+        anyhow::anyhow!(error_message.to_owned()),
+    )
+    .expect("ordinary fixture failure must degrade and continue");
+    stage_adapter_test_outcome(execution)
+}
+
+fn stage_adapter_test_outcome(execution: stage::StageExecution) -> StageAdapterTestOutcome {
+    let (control, skip_reason) = match execution.control {
+        stage::StageControl::Continue { changed: true } => ("continue_changed".to_owned(), None),
+        stage::StageControl::Continue { changed: false } => ("continue_unchanged".to_owned(), None),
+        stage::StageControl::Skip { reason } => {
+            ("skip".to_owned(), Some(reason.canonical_name().to_owned()))
+        }
+        stage::StageControl::Terminal { .. } => ("terminal".to_owned(), None),
+    };
+    StageAdapterTestOutcome {
+        stage_id: execution.stage_id.canonical_name().to_owned(),
+        control,
+        skip_reason,
+        degraded_reason: execution
+            .degraded_reason
+            .map(|reason| reason.canonical_name().to_owned()),
+        messages: execution.messages,
+        apply_metadata: execution.apply_metadata,
+        checkpoint_updated: execution.checkpoint_update.is_some(),
+        source_range: execution.source_range.map(|range| {
+            (
+                range.source_first_sequence_no,
+                range.source_last_sequence_no,
+            )
+        }),
     }
 }
 

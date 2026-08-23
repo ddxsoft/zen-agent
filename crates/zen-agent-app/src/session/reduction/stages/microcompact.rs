@@ -1,10 +1,15 @@
 use anyhow::Result;
 use zen_agent_domain::{
-    CompactionCheckpointRecord, ReductionOutcome, RuntimeEventKind, RuntimeEventRecord, SessionId,
+    CompactionCheckpointRecord, ModelMessage, ReductionApplyMode, ReductionOutcome,
+    ReductionSkipReason, ReductionStageId, RuntimeEventKind, RuntimeEventRecord, SessionId,
     ToolCallCompletedPayload,
 };
 
-use crate::session::reduction::{pipeline, SourceSequenceRange};
+use crate::session::reduction::{
+    pipeline,
+    stage::{stage_execution_from_error, StageControl, StageExecution},
+    SourceSequenceRange,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MicrocompactStageResult {
@@ -63,6 +68,88 @@ pub(crate) fn run_microcompact_stage(
         source_sequence_end: decision.source_sequence_end,
         tool_call_id,
     }))
+}
+
+pub(crate) fn adapt_microcompact_stage(
+    messages: Vec<ModelMessage>,
+    session_id: Option<SessionId>,
+    events: &[RuntimeEventRecord],
+    replay_baseline_ranges: &[SourceSequenceRange],
+) -> Result<StageExecution> {
+    let result = match run_microcompact_stage(session_id, events, replay_baseline_ranges) {
+        Ok(result) => result,
+        Err(error) => {
+            return stage_execution_from_error(ReductionStageId::Microcompact, messages, error)
+        }
+    };
+    let Some(result) = result else {
+        let units = crate::session::reduction::final_pressure_recheck(&messages);
+        return Ok(StageExecution {
+            stage_id: ReductionStageId::Microcompact,
+            control: StageControl::Skip {
+                reason: ReductionSkipReason::NoEligibleInput,
+            },
+            messages,
+            apply_metadata: zen_agent_domain::ReductionApplyMetadata::no_apply(units),
+            checkpoint_update: None,
+            outcome: ReductionOutcome::NoOp,
+            source_range: None,
+            degraded_reason: None,
+        });
+    };
+    let source_range = SourceSequenceRange {
+        source_first_sequence_no: result.source_sequence_start,
+        source_last_sequence_no: result.source_sequence_end,
+    };
+    let Some(plan) = pipeline::build_reduction_apply_plan(
+        &messages,
+        result.source_sequence_start,
+        result.source_sequence_end,
+        result.tool_call_id.as_deref(),
+        replay_baseline_ranges,
+    ) else {
+        let units = crate::session::reduction::final_pressure_recheck(&messages);
+        return Ok(StageExecution {
+            stage_id: ReductionStageId::Microcompact,
+            control: StageControl::Skip {
+                reason: ReductionSkipReason::ReplayRangeCovered,
+            },
+            messages,
+            apply_metadata: zen_agent_domain::ReductionApplyMetadata::no_apply(units),
+            checkpoint_update: None,
+            outcome: ReductionOutcome::NoOp,
+            source_range: Some(source_range),
+            degraded_reason: None,
+        });
+    };
+    let applied_messages =
+        pipeline::apply_microcompact_to_messages(&messages, &plan, &result.decision_summary_text);
+    let apply_metadata = applied_messages
+        .as_ref()
+        .map(|applied| pipeline::applied_metadata(&messages, applied, plan.clone()))
+        .unwrap_or_else(|| pipeline::degraded_apply_metadata(&messages, plan));
+    let changed = apply_metadata.apply_mode == ReductionApplyMode::InPlaceMutate;
+    let applied_messages = if changed {
+        applied_messages.unwrap_or_else(|| messages.clone())
+    } else {
+        messages
+    };
+    Ok(StageExecution {
+        stage_id: ReductionStageId::Microcompact,
+        control: if changed {
+            StageControl::Continue { changed: true }
+        } else {
+            StageControl::Skip {
+                reason: ReductionSkipReason::NoEligibleInput,
+            }
+        },
+        messages: applied_messages,
+        apply_metadata,
+        checkpoint_update: result.checkpoint,
+        outcome: result.outcome,
+        source_range: Some(source_range),
+        degraded_reason: None,
+    })
 }
 
 fn first_tool_call_id_in_source_range(

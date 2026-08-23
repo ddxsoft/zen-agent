@@ -481,7 +481,7 @@ fn fallback_tool_message_range(
         .then_some(zen_agent_domain::ReductionApplyTarget::MessageIndexRange { start, end })
 }
 
-fn apply_microcompact_to_messages(
+pub(crate) fn apply_microcompact_to_messages(
     messages: &[ModelMessage],
     plan: &ReductionApplyPlan,
     summary_text: &str,
@@ -502,7 +502,7 @@ fn apply_microcompact_to_messages(
     }
 }
 
-fn apply_deterministic_autocompact_to_messages(
+pub(crate) fn apply_deterministic_autocompact_to_messages(
     messages: &[ModelMessage],
     plan: &ReductionApplyPlan,
     summary_text: &str,
@@ -532,7 +532,7 @@ fn apply_message_range_summary(
     Some(applied)
 }
 
-fn applied_metadata(
+pub(crate) fn applied_metadata(
     original_messages: &[ModelMessage],
     applied_messages: &[ModelMessage],
     mut plan: ReductionApplyPlan,
@@ -563,7 +563,7 @@ fn applied_metadata(
     }
 }
 
-fn degraded_apply_metadata(
+pub(crate) fn degraded_apply_metadata(
     messages: &[ModelMessage],
     plan: ReductionApplyPlan,
 ) -> ReductionApplyMetadata {

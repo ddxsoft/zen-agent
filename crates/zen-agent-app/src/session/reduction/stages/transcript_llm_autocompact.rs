@@ -3,12 +3,16 @@ use time::OffsetDateTime;
 use zen_agent_domain::{
     CompactionCheckpointRecord, CompressionLayer, ContextReductionPolicy,
     LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy, ModelMessage,
-    ReductionApplyMetadata, ReductionApplyMode, ReductionApplyTarget, RuntimeEventRecord,
-    SessionId,
+    ReductionApplyMetadata, ReductionApplyMode, ReductionApplyTarget, ReductionOutcome,
+    ReductionSkipReason, ReductionStageId, RuntimeEventRecord, SessionId,
 };
 use zen_agent_ports::ContextProjectionStorePort;
 
-use crate::session::reduction::{final_pressure_recheck, pipeline, SourceSequenceRange};
+use crate::session::reduction::{
+    final_pressure_recheck, pipeline,
+    stage::{stage_execution_from_error, StageControl, StageExecution},
+    SourceSequenceRange,
+};
 use crate::session::workflow::compression::{
     build_session_memory_checkpoint_decision, checkpoint_record_from_decision,
     CompactionSummarizerRequest,
@@ -163,6 +167,86 @@ where
         checkpoint_update: source.checkpoint,
         output,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // Wired into the ordered pipeline in M3-T3.
+pub(crate) async fn adapt_transcript_llm_autocompact_stage<P, S>(
+    messages: Vec<ModelMessage>,
+    session_id: SessionId,
+    runtime_events: &[RuntimeEventRecord],
+    replay_baseline_ranges: &[SourceSequenceRange],
+    projection_store: &P,
+    summarizer: &S,
+    policy: &ContextReductionPolicy,
+    breaker_policy: &LlmCompactionBreakerPolicy,
+    provider_label: Option<String>,
+    model_label: Option<String>,
+    now: OffsetDateTime,
+) -> Result<StageExecution>
+where
+    P: ContextProjectionStorePort + ?Sized,
+    S: LlmCompactionSummarizer + ?Sized,
+{
+    let input_messages = messages.clone();
+    match run_transcript_llm_autocompact_stage(
+        messages,
+        session_id,
+        runtime_events,
+        replay_baseline_ranges,
+        projection_store,
+        summarizer,
+        policy,
+        breaker_policy,
+        provider_label,
+        model_label,
+        now,
+    )
+    .await
+    {
+        Ok(result) => Ok(map_transcript_stage_result(
+            result.messages,
+            result.apply_metadata,
+            result.checkpoint_update,
+        )),
+        Err(error) => stage_execution_from_error(
+            ReductionStageId::TranscriptLlmAutocompact,
+            input_messages,
+            error,
+        ),
+    }
+}
+
+pub(crate) fn map_transcript_stage_result(
+    messages: Vec<ModelMessage>,
+    apply_metadata: ReductionApplyMetadata,
+    checkpoint_update: Option<CompactionCheckpointRecord>,
+) -> StageExecution {
+    let changed = apply_metadata.apply_mode == ReductionApplyMode::InPlaceMutate;
+    let skip_reason = match apply_metadata.degraded_reason.as_deref() {
+        Some("breaker_open") => Some(ReductionSkipReason::BreakerOpen),
+        Some("replay_sequence_guard") => Some(ReductionSkipReason::ReplayRangeCovered),
+        _ if !changed => Some(ReductionSkipReason::NoEligibleInput),
+        _ => None,
+    };
+    let source_range = apply_metadata.applied_source_range.map(
+        |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+            source_first_sequence_no,
+            source_last_sequence_no,
+        },
+    );
+    StageExecution {
+        stage_id: ReductionStageId::TranscriptLlmAutocompact,
+        control: skip_reason.map_or(StageControl::Continue { changed }, |reason| {
+            StageControl::Skip { reason }
+        }),
+        messages,
+        apply_metadata,
+        checkpoint_update,
+        outcome: ReductionOutcome::NoOp,
+        source_range,
+        degraded_reason: None,
+    }
 }
 
 struct TranscriptLlmSource {

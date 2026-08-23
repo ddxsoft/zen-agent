@@ -2,7 +2,10 @@ use std::collections::HashMap;
 
 use zen_agent_domain::{
     ModelMessage, ReductionApplyMetadata, ReductionApplyMode, ReductionApplyTarget,
+    ReductionOutcome, ReductionSkipReason, ReductionStageId,
 };
+
+use crate::session::reduction::stage::{StageControl, StageExecution};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ToolProjectionReloadProjection {
@@ -80,5 +83,29 @@ pub(crate) fn run_tool_projection_reload_stage(
     ToolProjectionReloadStageResult {
         messages,
         apply_metadata,
+    }
+}
+
+pub(crate) fn adapt_tool_projection_reload_stage(
+    messages: Vec<ModelMessage>,
+    projections: Vec<ToolProjectionReloadProjection>,
+) -> StageExecution {
+    let result = run_tool_projection_reload_stage(messages, projections);
+    let changed = result.apply_metadata.apply_mode == ReductionApplyMode::ProjectionReload;
+    StageExecution {
+        stage_id: ReductionStageId::ToolProjectionReload,
+        control: if changed {
+            StageControl::Continue { changed: true }
+        } else {
+            StageControl::Skip {
+                reason: ReductionSkipReason::NoEligibleInput,
+            }
+        },
+        messages: result.messages,
+        apply_metadata: result.apply_metadata,
+        checkpoint_update: None,
+        outcome: ReductionOutcome::NoOp,
+        source_range: None,
+        degraded_reason: None,
     }
 }
