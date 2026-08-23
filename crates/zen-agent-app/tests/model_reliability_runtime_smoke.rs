@@ -726,7 +726,7 @@ impl ChatModelPort for RetryScriptModel {
 }
 
 #[tokio::test]
-async fn retry_rebuild_sequence_uses_one_logical_model_call() -> Result<()> {
+async fn retry_attempts_each_record_exactly_one_final_guard_decision() -> Result<()> {
     let model = RetryScriptModel::default();
     let attempts = model.attempts.clone();
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -809,6 +809,29 @@ async fn retry_rebuild_sequence_uses_one_logical_model_call() -> Result<()> {
             .collect::<Vec<_>>(),
         vec![0, 0, 1]
     );
+    let guard_attempt_ids = events
+        .iter()
+        .filter(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .map(|event| {
+            Ok(
+                serde_json::from_str::<serde_json::Value>(&event.payload_json)?["attempt_id"]
+                    .as_str()
+                    .expect("guard attempt id")
+                    .to_owned(),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(guard_attempt_ids.len(), started_payloads.len());
+    for started in &started_payloads {
+        assert_eq!(
+            guard_attempt_ids
+                .iter()
+                .filter(|attempt_id| *attempt_id == &started.attempt_id)
+                .count(),
+            1,
+            "each attempt must own exactly one final guard decision"
+        );
+    }
     Ok(())
 }
 

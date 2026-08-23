@@ -32,12 +32,17 @@ async fn interrupt_session_persists_interrupted_state_and_emits_runtime_event() 
 }
 
 #[tokio::test]
-async fn interrupted_session_rejects_submit_prompt_until_resumed() -> Result<()> {
+async fn resume_rebuilds_request_and_rechecks_final_guard() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
         .await?;
 
     let started = service.session().start_session().await?;
+    let before = service
+        .session()
+        .submit_prompt(started.session_id.clone(), "before interrupt".to_owned())
+        .await?;
+    assert_eq!(before.assistant_text, "stub-echo: before interrupt");
     service
         .session()
         .interrupt_session(started.session_id.clone())
@@ -61,6 +66,24 @@ async fn interrupted_session_rejects_submit_prompt_until_resumed() -> Result<()>
         .submit_prompt(started.session_id.clone(), "hello world".to_owned())
         .await?;
     assert_eq!(reply.assistant_text, "stub-echo: hello world");
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let guard_attempt_ids = events
+        .iter()
+        .filter(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .map(|event| {
+            Ok(
+                serde_json::from_str::<serde_json::Value>(&event.payload_json)?["attempt_id"]
+                    .as_str()
+                    .expect("guard attempt id")
+                    .to_owned(),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(guard_attempt_ids.len(), 2);
+    assert_ne!(guard_attempt_ids[0], guard_attempt_ids[1]);
     Ok(())
 }
 

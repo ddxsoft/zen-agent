@@ -305,7 +305,7 @@ async fn second_foreground_turn_is_busy_while_first_is_active() -> Result<()> {
 }
 
 #[tokio::test]
-async fn same_session_accepts_new_turn_after_turn_cancelled() -> Result<()> {
+async fn cancel_before_provider_output_after_guard_records_no_provider_output() -> Result<()> {
     let model = GatedModel::default();
     let app = RuntimeTestBuilder::sqlite()
         .build_app_with_chat_model(model.clone())
@@ -330,6 +330,21 @@ async fn same_session_accepts_new_turn_after_turn_cancelled() -> Result<()> {
         .await?;
     assert_eq!(cancelled.outcome, CancelTurnOutcome::Accepted);
     assert_eq!(first.await?.unwrap_err().to_string(), "turn.cancelled");
+    assert_eq!(model.calls.load(Ordering::SeqCst), 1);
+    let cancelled_events = app
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+    assert_eq!(
+        cancelled_events
+            .iter()
+            .filter(|event| event.event_kind == "ContextFinalGuardEvaluated")
+            .count(),
+        1
+    );
+    assert!(!cancelled_events
+        .iter()
+        .any(|event| event.event_kind == "ModelCallCompleted"));
 
     let second_turn = Uuid::new_v4().to_string();
     let second = tokio::spawn({

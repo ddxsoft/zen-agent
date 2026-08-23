@@ -3,8 +3,9 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::Path;
 use zen_agent_domain::{
-    AssistantTurnInterruptedPayload, ContextGuardState, ContextReductionPolicy, ModelMessage,
-    ReductionApplyMode, ReductionInvocation, ReductionOutcome, RuntimeEventId, RuntimeEventKind,
+    AssistantTurnInterruptedPayload, ContextBudgetEnvelope, ContextGuardState,
+    ContextReductionPolicy, ModelMessage, ReductionApplyMetadata, ReductionApplyMode,
+    ReductionInvocation, ReductionOutcome, ReductionStageId, RuntimeEventId, RuntimeEventKind,
     RuntimeEventRecord, SessionId, ToolCallCompletedPayload,
 };
 
@@ -41,6 +42,79 @@ struct ReplayCorpusRunMetrics {
     context_exhausted: bool,
     replay_skip: bool,
     truth_event_seed: Vec<TruthEventDigest>,
+}
+
+#[test]
+fn stage_failure_below_hard_limit_fails_open_to_provider() {
+    let messages = vec![ModelMessage::user("bounded")];
+    let stage = zen_agent_app::adapt_stage_error_for_test(
+        ReductionStageId::Microcompact,
+        messages.clone(),
+        "raw stage failure must stay local",
+    );
+    assert_eq!(stage.control, "continue_unchanged");
+    assert_eq!(
+        stage.degraded_reason.as_deref(),
+        Some("stage_failed_continue")
+    );
+    assert_eq!(stage.messages, messages);
+
+    let guard = zen_agent_app::evaluate_final_hard_limit_for_test(99, envelope(100), 0, 1);
+    assert_eq!(guard.state, "safe");
+    let provider_call_count = usize::from(guard.state == "safe");
+    assert_eq!(provider_call_count, 1);
+}
+
+#[test]
+fn stage_failure_above_hard_limit_fails_closed_before_provider() {
+    let stage = zen_agent_app::adapt_stage_error_for_test(
+        ReductionStageId::Microcompact,
+        vec![ModelMessage::user("oversize")],
+        "raw stage failure must stay local",
+    );
+    assert_eq!(
+        stage.degraded_reason.as_deref(),
+        Some("stage_failed_continue")
+    );
+
+    let guard = zen_agent_app::evaluate_final_hard_limit_for_test(101, envelope(100), 0, 1);
+    assert_eq!(guard.state, "context_exhausted");
+    let provider_call_count = usize::from(guard.state == "safe");
+    assert_eq!(provider_call_count, 0);
+}
+
+#[test]
+fn breaker_open_above_hard_limit_fails_closed_before_provider() {
+    let mut metadata = ReductionApplyMetadata::no_apply(101);
+    metadata.degraded_reason = Some("breaker_open".to_owned());
+    let stage = zen_agent_app::adapt_transcript_stage_metadata_for_test(
+        vec![ModelMessage::user("oversize")],
+        metadata,
+    );
+    assert_eq!(stage.control, "skip");
+    assert_eq!(stage.skip_reason.as_deref(), Some("breaker_open"));
+
+    let guard = zen_agent_app::evaluate_final_hard_limit_for_test(101, envelope(100), 0, 0);
+    assert_eq!(guard.state, "context_exhausted");
+    assert_ne!(guard.state, "safe");
+}
+
+fn envelope(hard_input_limit_units: u32) -> ContextBudgetEnvelope {
+    ContextBudgetEnvelope {
+        provider_window_units: u32::MAX,
+        effective_window_units: u32::MAX,
+        requested_output_units: 0,
+        output_reserve_units: 0,
+        provider_input_capacity_units: u32::MAX,
+        tool_schema_reserve_units: 0,
+        protocol_overhead_units: 0,
+        safety_margin_units: 0,
+        hard_input_limit_units,
+        candidate_capacity_units: hard_input_limit_units,
+        soft_trigger_units: hard_input_limit_units.saturating_sub(1),
+        estimator_revision: 1,
+        degraded_reason: None,
+    }
 }
 
 #[test]
