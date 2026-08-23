@@ -2,9 +2,9 @@ use anyhow::Result;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, ModelMessage, ReductionApplyMetadata, ReductionApplyMode,
-    ReductionStageId, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
-    ToolCallCompletedPayload, UserPromptSubmittedPayload,
+    AssistantTurnCompletedPayload, ChatCompletionRequest, ModelMessage, ReductionApplyMetadata,
+    ReductionApplyMode, ReductionStageId, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    SessionId, ToolCallCompletedPayload, ToolInputSchema, ToolSpec, UserPromptSubmittedPayload,
 };
 
 #[test]
@@ -183,25 +183,144 @@ fn pipeline_evidence_order_is_stable_across_repeated_runs() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn changed_stage_is_remeasured_before_next_stage_gate() -> Result<()> {
+    let result = run_multi_stage_pipeline(Vec::new())?;
+    assert_eq!(result.stage_remeasure_count, 2);
+    assert_eq!(
+        result.final_estimated_input_units,
+        zen_agent_app::estimate_request_units_for_test(
+            &ChatCompletionRequest {
+                messages: result.messages.clone(),
+                tools: Vec::new(),
+            },
+            128,
+        )
+        .total_input_units
+    );
+    Ok(())
+}
+
+#[test]
+fn unchanged_or_skipped_stage_does_not_create_fake_remeasurement() -> Result<()> {
+    let session_id = SessionId(Uuid::new_v4());
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    let result = zen_agent_app::run_composable_reduction_pipeline_for_test(
+        vec![
+            ModelMessage::system("system"),
+            ModelMessage::user("current"),
+        ],
+        session_id,
+        policy,
+        90,
+        100,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    )?;
+    assert_eq!(result.stage_remeasure_count, 0);
+    Ok(())
+}
+
+#[test]
+fn remeasure_counts_tool_schema_and_protocol_once() -> Result<()> {
+    let session_id = SessionId(Uuid::new_v4());
+    let tools = vec![ToolSpec::native(
+        "native.echo",
+        "bounded echo tool",
+        ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+    )];
+    let result = zen_agent_app::run_composable_reduction_pipeline_with_request_view_for_test(
+        tool_messages_for_pipeline(),
+        session_id.clone(),
+        multi_stage_policy(),
+        90,
+        100,
+        repeated_tool_noise_events(&session_id)?,
+        vec![("tool-7".to_owned(), "bounded projection".to_owned())],
+        Vec::new(),
+        tools.clone(),
+        37,
+        true,
+    )?;
+    let expected = zen_agent_app::estimate_request_units_for_test(
+        &ChatCompletionRequest {
+            messages: result.messages.clone(),
+            tools,
+        },
+        37,
+    );
+    assert_eq!(
+        result.final_estimated_input_units,
+        expected.total_input_units
+    );
+    Ok(())
+}
+
+#[test]
+fn soft_trigger_recheck_uses_percent_derived_from_current_units() -> Result<()> {
+    let session_id = SessionId(Uuid::new_v4());
+    let result = zen_agent_app::run_composable_reduction_pipeline_with_request_view_for_test(
+        vec![
+            ModelMessage::system("system"),
+            ModelMessage::tool(
+                "tool-7",
+                Some("native.echo".to_owned()),
+                "projection_candidate ".repeat(180),
+            ),
+            ModelMessage::user("current"),
+        ],
+        session_id,
+        multi_stage_policy(),
+        9_000,
+        10_000,
+        Vec::new(),
+        vec![("tool-7".to_owned(), "small".to_owned())],
+        Vec::new(),
+        Vec::new(),
+        128,
+        true,
+    )?;
+    assert_eq!(result.applied_stages, vec!["tool_projection_reload"]);
+    assert!(result
+        .skipped_reasons
+        .iter()
+        .any(|reason| reason == "below_soft_trigger"));
+    Ok(())
+}
+
+#[test]
+fn provisional_submit_view_is_traced_but_never_treated_as_final_guard() -> Result<()> {
+    let result = run_multi_stage_pipeline(Vec::new())?;
+    assert!(result.request_view_provisional);
+    assert!(result.stage_remeasure_count > 0);
+    Ok(())
+}
+
 fn run_multi_stage_pipeline(
     replay_baseline_ranges: Vec<(i64, i64)>,
 ) -> Result<zen_agent_app::ProductionReductionTestOutcome> {
     let session_id = SessionId(Uuid::new_v4());
-    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
-    policy.new_reduction_stages_enabled = true;
-    policy.microcompact_enabled = true;
-    policy.deterministic_autocompact_enabled = true;
-    policy.compaction_trigger_percent = 60;
     zen_agent_app::run_composable_reduction_pipeline_for_test(
         tool_messages_for_pipeline(),
         session_id.clone(),
-        policy,
+        multi_stage_policy(),
         90,
         100,
         repeated_tool_noise_events(&session_id)?,
         vec![("tool-7".to_owned(), "bounded projection".to_owned())],
         replay_baseline_ranges,
     )
+}
+
+fn multi_stage_policy() -> zen_agent_domain::ContextReductionPolicy {
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.deterministic_autocompact_enabled = true;
+    policy.compaction_trigger_percent = 60;
+    policy
 }
 
 fn tool_messages_for_pipeline() -> Vec<ModelMessage> {

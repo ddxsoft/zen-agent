@@ -27,7 +27,7 @@ pub use guard::apply_context_guard_failures_for_test;
 pub(crate) use orchestrator::{
     ContextReductionOrchestrator, NoopContextReductionOrchestrator,
     ProductionContextReductionOrchestrator, ProductionReductionContext, ReductionInput,
-    SourceSequenceRange,
+    ReductionRequestView, SourceSequenceRange,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +76,9 @@ pub struct ProductionReductionTestOutcome {
     pub skipped_reasons: Vec<String>,
     pub degraded_stages: Vec<String>,
     pub remaining_reducible_stage_count: u32,
+    pub final_estimated_input_units: u32,
+    pub stage_remeasure_count: u32,
+    pub request_view_provisional: bool,
 }
 
 fn production_reduction_test_outcome(
@@ -109,6 +112,9 @@ fn production_reduction_test_outcome(
             .map(|item| item.stage_id.canonical_name().to_owned())
             .collect(),
         remaining_reducible_stage_count: result.remaining_reducible_stage_count,
+        final_estimated_input_units: result.final_estimated_input_units,
+        stage_remeasure_count: result.stage_remeasure_count,
+        request_view_provisional: result.request_view_provisional,
     }
 }
 
@@ -476,6 +482,7 @@ pub fn reduce_messages_with_production_context_for_test(
         transcript_llm_breaker_policy: LlmCompactionBreakerPolicy::default(),
         transcript_llm_provider_label: None,
         transcript_llm_model_label: None,
+        request_view: ReductionRequestView::default(),
     };
     let result = runtime.block_on(orchestrator.reduce_before_model_call(input))?;
 
@@ -533,6 +540,35 @@ pub fn run_composable_reduction_pipeline_for_test(
     runtime_events: Vec<RuntimeEventRecord>,
     projections: Vec<(String, String)>,
     replay_baseline_ranges: Vec<(i64, i64)>,
+) -> Result<ProductionReductionTestOutcome> {
+    run_composable_reduction_pipeline_with_request_view_for_test(
+        messages,
+        session_id,
+        policy,
+        used_units,
+        max_units,
+        runtime_events,
+        projections,
+        replay_baseline_ranges,
+        Vec::new(),
+        128,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_composable_reduction_pipeline_with_request_view_for_test(
+    messages: Vec<ModelMessage>,
+    session_id: SessionId,
+    policy: ContextReductionPolicy,
+    used_units: u32,
+    max_units: u32,
+    runtime_events: Vec<RuntimeEventRecord>,
+    projections: Vec<(String, String)>,
+    replay_baseline_ranges: Vec<(i64, i64)>,
+    request_tools: Vec<zen_agent_domain::ToolSpec>,
+    protocol_overhead_units: u32,
+    provisional: bool,
 ) -> Result<ProductionReductionTestOutcome> {
     let projection_records = projections
         .into_iter()
@@ -594,6 +630,11 @@ pub fn run_composable_reduction_pipeline_for_test(
         transcript_llm_breaker_policy: LlmCompactionBreakerPolicy::default(),
         transcript_llm_provider_label: None,
         transcript_llm_model_label: None,
+        request_view: ReductionRequestView {
+            tools: request_tools,
+            protocol_overhead_units,
+            provisional,
+        },
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -732,6 +773,7 @@ where
         transcript_llm_breaker_policy: breaker_policy,
         transcript_llm_provider_label: provider_label,
         transcript_llm_model_label: model_label,
+        request_view: ReductionRequestView::default(),
     };
     let result = orchestrator.reduce_before_model_call(input).await?;
 
@@ -794,6 +836,7 @@ fn reduce_messages_with_production_pressure_context_and_events_for_test(
         transcript_llm_breaker_policy: LlmCompactionBreakerPolicy::default(),
         transcript_llm_provider_label: None,
         transcript_llm_model_label: None,
+        request_view: ReductionRequestView::default(),
     };
     let result = runtime.block_on(orchestrator.reduce_before_model_call(input))?;
 
@@ -896,6 +939,8 @@ pub fn merge_production_reduction_trace_for_test(
         degraded_stages: Vec::new(),
         final_estimated_input_units: 1,
         remaining_reducible_stage_count: 0,
+        stage_remeasure_count: 0,
+        request_view_provisional: true,
     };
     apply_reduction_result_to_trace(&mut trace, invocation, &result);
     trace
@@ -998,6 +1043,7 @@ pub(crate) async fn reduce_submit_prompt_messages(
         replay_baseline_ranges,
         runtime_events,
         ReductionInvocation::SubmitPrompt,
+        ReductionRequestView::default(),
         Vec::new(),
         transcript_llm_projection_store,
         transcript_llm_summarizer,
@@ -1018,6 +1064,7 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
     replay_baseline_ranges: Vec<SourceSequenceRange>,
     runtime_events: Vec<RuntimeEventRecord>,
     tool_output_projections: Vec<zen_agent_domain::ToolOutputContextProjectionRecord>,
+    request_tools: Vec<zen_agent_domain::ToolSpec>,
     transcript_llm_projection_store: Option<Arc<dyn zen_agent_ports::ContextProjectionStorePort>>,
     transcript_llm_summarizer: Option<Arc<dyn LlmCompactionSummarizer>>,
     transcript_llm_breaker_policy: LlmCompactionBreakerPolicy,
@@ -1034,6 +1081,11 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
         replay_baseline_ranges,
         runtime_events,
         ReductionInvocation::ToolLoopRecheck,
+        ReductionRequestView {
+            tools: request_tools,
+            protocol_overhead_units: 128,
+            provisional: true,
+        },
         tool_output_projections,
         transcript_llm_projection_store,
         transcript_llm_summarizer,
@@ -1151,6 +1203,7 @@ pub fn run_tool_projection_reload_stage_for_test(
     );
     let applied =
         result.apply_metadata.apply_mode == zen_agent_domain::ReductionApplyMode::ProjectionReload;
+    let final_estimated_input_units = result.apply_metadata.effective_units_after;
 
     ProductionReductionTestOutcome {
         outcome: ReductionOutcome::NoOp,
@@ -1170,6 +1223,9 @@ pub fn run_tool_projection_reload_stage_for_test(
         skipped_reasons: Vec::new(),
         degraded_stages: Vec::new(),
         remaining_reducible_stage_count: 0,
+        final_estimated_input_units,
+        stage_remeasure_count: u32::from(applied),
+        request_view_provisional: true,
     }
 }
 
@@ -1327,6 +1383,7 @@ where
         .apply_metadata
         .effective_units_before
         .saturating_sub(result.apply_metadata.effective_units_after) as u64;
+    let final_estimated_input_units = result.apply_metadata.effective_units_after;
 
     Ok(ProductionReductionTestOutcome {
         outcome: ReductionOutcome::NoOp,
@@ -1358,6 +1415,9 @@ where
         },
         degraded_stages: Vec::new(),
         remaining_reducible_stage_count: 0,
+        final_estimated_input_units,
+        stage_remeasure_count: u32::from(applied),
+        request_view_provisional: true,
     })
 }
 
@@ -1462,6 +1522,7 @@ async fn reduce_messages_for_invocation(
     replay_baseline_ranges: Vec<SourceSequenceRange>,
     runtime_events: Vec<RuntimeEventRecord>,
     invocation: ReductionInvocation,
+    request_view: ReductionRequestView,
     tool_output_projections: Vec<zen_agent_domain::ToolOutputContextProjectionRecord>,
     transcript_llm_projection_store: Option<Arc<dyn zen_agent_ports::ContextProjectionStorePort>>,
     transcript_llm_summarizer: Option<Arc<dyn LlmCompactionSummarizer>>,
@@ -1510,6 +1571,7 @@ async fn reduce_messages_for_invocation(
             transcript_llm_breaker_policy,
             transcript_llm_provider_label,
             transcript_llm_model_label,
+            request_view,
         })
         .await?;
     apply_reduction_result_to_trace(trace, invocation, &result);

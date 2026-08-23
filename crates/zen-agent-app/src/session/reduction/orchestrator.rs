@@ -5,7 +5,7 @@ use zen_agent_domain::{
     CompactionCheckpointRecord, ContextGuardState, ContextPressureSource, ContextReductionPolicy,
     ContextReductionStats, LlmCompactionBreakerPolicy, ModelMessage, ReductionApplyMetadata,
     ReductionInvocation, ReductionOutcome, RuntimeEventRecord, SessionId,
-    ToolOutputContextProjectionRecord,
+    ToolOutputContextProjectionRecord, ToolSpec,
 };
 use zen_agent_ports::ContextProjectionStorePort;
 
@@ -28,6 +28,23 @@ pub(crate) struct ProductionReductionContext {
     pub guard_state: Option<ContextGuardState>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReductionRequestView {
+    pub tools: Vec<ToolSpec>,
+    pub protocol_overhead_units: u32,
+    pub provisional: bool,
+}
+
+impl Default for ReductionRequestView {
+    fn default() -> Self {
+        Self {
+            tools: Vec::new(),
+            protocol_overhead_units: 128,
+            provisional: true,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ReductionInput {
     pub messages: Vec<ModelMessage>,
@@ -42,6 +59,7 @@ pub(crate) struct ReductionInput {
     pub transcript_llm_breaker_policy: LlmCompactionBreakerPolicy,
     pub transcript_llm_provider_label: Option<String>,
     pub transcript_llm_model_label: Option<String>,
+    pub request_view: ReductionRequestView,
 }
 
 impl ReductionInput {
@@ -70,6 +88,7 @@ impl ReductionInput {
             transcript_llm_breaker_policy: LlmCompactionBreakerPolicy::default(),
             transcript_llm_provider_label: None,
             transcript_llm_model_label: None,
+            request_view: ReductionRequestView::default(),
         }
     }
 }
@@ -88,6 +107,8 @@ pub(crate) struct ReductionResult {
     pub degraded_stages: Vec<super::pipeline::ReductionStageEvidence>,
     pub final_estimated_input_units: u32,
     pub remaining_reducible_stage_count: u32,
+    pub stage_remeasure_count: u32,
+    pub request_view_provisional: bool,
 }
 
 #[async_trait]
@@ -154,5 +175,7 @@ pub(crate) fn reduce_messages_noop(input: ReductionInput) -> ReductionResult {
         degraded_stages: Vec::new(),
         final_estimated_input_units,
         remaining_reducible_stage_count: 0,
+        stage_remeasure_count: 0,
+        request_view_provisional: input.request_view.provisional,
     }
 }

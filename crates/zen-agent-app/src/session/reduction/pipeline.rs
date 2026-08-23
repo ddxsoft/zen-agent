@@ -11,7 +11,7 @@ use zen_agent_domain::{
 };
 
 use super::guard;
-use super::orchestrator::{ReductionInput, ReductionResult};
+use super::orchestrator::{ReductionInput, ReductionRequestView, ReductionResult};
 use super::stage::{StageControl, StageExecution};
 use super::stages::{
     deterministic_autocompact, microcompact, tool_projection_reload, transcript_llm_autocompact,
@@ -37,6 +37,8 @@ pub(crate) struct ReductionPipelineState {
     pub covered_source_ranges: Vec<SourceSequenceRange>,
     pub remaining_reducible_stage_count: u32,
     pub last_outcome: ReductionOutcome,
+    pub stage_remeasure_count: u32,
+    pub request_view_provisional: bool,
 }
 
 impl ReductionPipelineState {
@@ -54,6 +56,8 @@ impl ReductionPipelineState {
             covered_source_ranges,
             remaining_reducible_stage_count: 4,
             last_outcome: ReductionOutcome::NoOp,
+            stage_remeasure_count: 0,
+            request_view_provisional: true,
         }
     }
 
@@ -107,6 +111,31 @@ impl ReductionPipelineState {
         }
         self.remaining_reducible_stage_count = remaining;
     }
+}
+
+pub(crate) fn remeasure_reduction_state(
+    state: &mut ReductionPipelineState,
+    request_view: &ReductionRequestView,
+    estimator: &dyn crate::session::context_planning::estimator::ContextUnitEstimator,
+) -> Result<crate::session::context_planning::estimator::ContextUnitEstimate> {
+    if estimator.revision() != 1 {
+        anyhow::bail!("v0.19.0.invariant.reduction_estimator_revision");
+    }
+    let request = zen_agent_domain::ChatCompletionRequest {
+        messages: state.messages.clone(),
+        tools: request_view.tools.clone(),
+    };
+    let estimate = estimator.estimate_request(&request, request_view.protocol_overhead_units);
+    if estimate.estimator_revision != 1 {
+        anyhow::bail!("v0.19.0.invariant.reduction_estimate_revision");
+    }
+    state.current_estimated_input_units = estimate.total_input_units;
+    state.stage_remeasure_count = state.stage_remeasure_count.saturating_add(1);
+    state.request_view_provisional = request_view.provisional;
+    if let Some(last) = state.applied_stages.last_mut() {
+        last.after_input_units = estimate.total_input_units;
+    }
+    Ok(estimate)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,6 +275,8 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
             degraded_stages: Vec::new(),
             final_estimated_input_units: used_units,
             remaining_reducible_stage_count: 0,
+            stage_remeasure_count: 0,
+            request_view_provisional: input.request_view.provisional,
         });
     }
 
@@ -260,6 +291,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
         used_units.max(super::final_pressure_recheck(&input.messages)),
         covered_source_ranges,
     );
+    state.request_view_provisional = input.request_view.provisional;
     let mut last_apply_metadata = no_apply_metadata(&state.messages);
     let mut checkpoint_update = None;
     let mut final_guard_state_update = guard_state_update;
@@ -299,6 +331,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
         3,
         &mut last_apply_metadata,
         &mut checkpoint_update,
+        &input.request_view,
     );
 
     let micro_execution = if !input.policy.microcompact_enabled {
@@ -334,6 +367,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
         2,
         &mut last_apply_metadata,
         &mut checkpoint_update,
+        &input.request_view,
     );
 
     let event_range = event_sequence_range(&input.runtime_events).map(
@@ -387,6 +421,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
         1,
         &mut last_apply_metadata,
         &mut checkpoint_update,
+        &input.request_view,
     );
 
     let transcript_execution = if !input.policy.transcript_llm_autocompact_enabled {
@@ -438,6 +473,7 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
         0,
         &mut last_apply_metadata,
         &mut checkpoint_update,
+        &input.request_view,
     );
 
     let applied = !state.applied_stages.is_empty();
@@ -468,6 +504,8 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
         degraded_stages: state.degraded_stages,
         final_estimated_input_units: state.current_estimated_input_units,
         remaining_reducible_stage_count: state.remaining_reducible_stage_count,
+        stage_remeasure_count: state.stage_remeasure_count,
+        request_view_provisional: state.request_view_provisional,
     })
 }
 
@@ -495,14 +533,41 @@ fn record_execution(
     remaining: u32,
     last_apply_metadata: &mut ReductionApplyMetadata,
     checkpoint_update: &mut Option<zen_agent_domain::CompactionCheckpointRecord>,
+    request_view: &ReductionRequestView,
 ) {
-    if matches!(execution.control, StageControl::Continue { changed: true }) {
+    let changed = matches!(execution.control, StageControl::Continue { changed: true });
+    if changed {
         *last_apply_metadata = execution.apply_metadata.clone();
         if execution.checkpoint_update.is_some() {
             *checkpoint_update = execution.checkpoint_update.clone();
         }
     }
     state.record(execution, remaining);
+    if changed {
+        if remeasure_reduction_state(
+            state,
+            request_view,
+            &crate::session::context_planning::estimator::CharFallbackContextUnitEstimator,
+        )
+        .is_err()
+        {
+            let units = state.current_estimated_input_units;
+            state.degraded_stages.push(ReductionStageEvidence {
+                stage_id: state
+                    .applied_stages
+                    .last()
+                    .map(|evidence| evidence.stage_id)
+                    .unwrap_or(ReductionStageId::ToolProjectionReload),
+                reason: zen_agent_domain::ReductionDegradedReason::RemeasureFailed
+                    .canonical_name()
+                    .to_owned(),
+                before_input_units: units,
+                after_input_units: units,
+                source_range: None,
+            });
+            state.remaining_reducible_stage_count = 0;
+        }
+    }
 }
 
 fn no_apply_metadata(messages: &[ModelMessage]) -> ReductionApplyMetadata {

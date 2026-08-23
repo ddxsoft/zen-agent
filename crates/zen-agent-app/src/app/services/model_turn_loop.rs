@@ -103,6 +103,7 @@ impl ModelTurnLoopService {
             mut context_planning_seed,
         } = input;
         let mut unknown_or_invisible_reject_count = 0u32;
+        let mut reduction_request_tools = Vec::new();
         let max_model_tool_turns = max_model_tool_turns.max(1);
 
         for turn_index in 0..max_model_tool_turns {
@@ -115,6 +116,7 @@ impl ModelTurnLoopService {
                             session: session.clone(),
                             executing_task: executing_task.clone(),
                             messages: messages.clone(),
+                            request_tools: reduction_request_tools.clone(),
                         },
                         &mut next_sequence_no,
                     )
@@ -200,6 +202,7 @@ impl ModelTurnLoopService {
                     .collect::<Vec<_>>(),
             );
             let provider_callable_tool_names = Some(tool_name_projection.callable_wire_names());
+            reduction_request_tools = request_tools.clone();
 
             match completion.outcome {
                 ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {

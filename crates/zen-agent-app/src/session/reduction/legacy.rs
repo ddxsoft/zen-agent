@@ -23,5 +23,7 @@ pub(crate) fn reduce_legacy_preserved(input: ReductionInput) -> ReductionResult 
         degraded_stages: Vec::new(),
         final_estimated_input_units,
         remaining_reducible_stage_count: 0,
+        stage_remeasure_count: 0,
+        request_view_provisional: input.request_view.provisional,
     }
 }

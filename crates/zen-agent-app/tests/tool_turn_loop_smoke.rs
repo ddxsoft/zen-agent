@@ -427,6 +427,12 @@ async fn workspace_canary_override_applies_reduction_on_tool_loop_recheck() -> R
             || signal
                 .payload_json
                 .contains("reduction_stage=replay_sequence_guard")
+            || (signal
+                .payload_json
+                .contains("reduction_stage=transcript_llm_autocompact")
+                && signal
+                    .payload_json
+                    .contains(r#""reduction_outcome":"noop""#))
             || (signal.payload_json.contains("reduction_stage=guard")
                 && signal
                     .payload_json

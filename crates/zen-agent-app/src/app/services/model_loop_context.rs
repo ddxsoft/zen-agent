@@ -4,7 +4,7 @@ use std::sync::Arc;
 use zen_agent_domain::{
     ContextGuardState, ContextReductionPolicy, LlmCompactionBreakerPolicy, ModelMessage,
     RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, TaskRecord,
-    ToolCallCompletedPayload, ToolOutputContextProjectionRecord,
+    ToolCallCompletedPayload, ToolOutputContextProjectionRecord, ToolSpec,
 };
 use zen_agent_ports::ContextProjectionStorePort;
 
@@ -20,6 +20,7 @@ pub(crate) struct ModelLoopContextSignalInput {
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub messages: Vec<ModelMessage>,
+    pub request_tools: Vec<ToolSpec>,
 }
 
 #[async_trait]
@@ -103,6 +104,7 @@ impl ModelLoopContextService {
             session,
             executing_task,
             messages,
+            request_tools,
         } = input;
         let events = runtime.load_model_loop_events(&session).await?;
         let pressure_input = runtime.model_loop_pressure_input(&session, &events);
@@ -164,6 +166,7 @@ impl ModelLoopContextService {
             replay_baseline_ranges,
             events.clone(),
             tool_output_projections,
+            request_tools,
             Some(runtime.transcript_llm_projection_store()),
             Some(runtime.transcript_llm_summarizer()),
             runtime.transcript_llm_breaker_policy(),
