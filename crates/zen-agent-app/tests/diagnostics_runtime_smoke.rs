@@ -5702,7 +5702,7 @@ impl ChatModelPort for FailingMetadataTestModel {
             streaming_unsupported_reason: None,
             tool_calls_state: "supported".to_owned(),
             tool_calls_unsupported_reason: None,
-            max_context_units: Some(4096),
+            max_context_units: Some(8_000),
         }
     }
 }
@@ -5795,7 +5795,7 @@ impl ChatModelPort for ProviderUsageStreamingModel {
             streaming_unsupported_reason: None,
             tool_calls_state: "supported".to_owned(),
             tool_calls_unsupported_reason: None,
-            max_context_units: Some(4096),
+            max_context_units: Some(8_000),
         }
     }
 }
@@ -5842,7 +5842,7 @@ impl ChatModelPort for HighProviderUsageStreamingModel {
             streaming_unsupported_reason: None,
             tool_calls_state: "supported".to_owned(),
             tool_calls_unsupported_reason: None,
-            max_context_units: Some(4_096),
+            max_context_units: Some(8_000),
         }
     }
 }
@@ -5999,7 +5999,7 @@ async fn diagnostics_surface_active_provider_and_model_from_chat_model_metadata(
             streaming_unsupported_reason: None,
             tool_calls_state: "supported".to_owned(),
             tool_calls_unsupported_reason: None,
-            max_context_units: Some(4096),
+            max_context_units: Some(8_000),
             calls: Arc::new(AtomicUsize::new(0)),
         },
     )
@@ -6025,7 +6025,7 @@ async fn diagnostics_surface_active_provider_and_model_from_chat_model_metadata(
         snapshot.active_streaming_state.as_deref(),
         Some("supported")
     );
-    assert_eq!(snapshot.active_max_context_units, Some(4096));
+    assert_eq!(snapshot.active_max_context_units, Some(8_000));
     assert!(snapshot.runtime_events.iter().any(|event| {
         event.event_kind == "ModelCallStarted"
             && event
@@ -6035,7 +6035,7 @@ async fn diagnostics_surface_active_provider_and_model_from_chat_model_metadata(
             && event
                 .payload_json
                 .contains("\"tool_calls_state\":\"supported\"")
-            && event.payload_json.contains("\"max_context_units\":4096")
+            && event.payload_json.contains("\"max_context_units\":8000")
     }));
     Ok(())
 }
