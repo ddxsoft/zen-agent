@@ -400,7 +400,6 @@ pub use session::diagnostics::{
     build_llm_compaction_diagnostics as build_llm_compaction_diagnostics_for_test,
     LatestCompactionCheckpointDiagnosticsSnapshot, LlmCompactionDiagnosticsSnapshot,
 };
-pub use session::reduction::apply_context_guard_failures_for_test;
 pub use session::reduction::{
     accumulate_stage_controls_for_test, adapt_deterministic_autocompact_stage_for_test,
     adapt_microcompact_stage_for_test, adapt_stage_error_for_test,
@@ -421,6 +420,10 @@ pub use session::reduction::{
     run_transcript_llm_autocompact_stage_for_test,
     summarize_tool_output_with_optional_llm_for_test, OptionalLlmToolSummaryTestOutcome,
     ProductionReductionTestOutcome, StageAccumulationTestOutcome, StageAdapterTestOutcome,
+};
+pub use session::reduction::{
+    apply_context_guard_failures_for_test, evaluate_final_hard_limit_for_test,
+    FinalGuardTestOutcome,
 };
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, ContextStatsSnapshot, RuntimeEventDeltaSnapshot,

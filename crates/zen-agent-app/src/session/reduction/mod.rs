@@ -23,7 +23,10 @@ use crate::session::workflow::{
     },
 };
 
-pub use guard::apply_context_guard_failures_for_test;
+pub use guard::{
+    apply_context_guard_failures_for_test, evaluate_final_hard_limit_for_test,
+    FinalGuardTestOutcome,
+};
 pub(crate) use orchestrator::{
     ContextReductionOrchestrator, NoopContextReductionOrchestrator,
     ProductionContextReductionOrchestrator, ProductionReductionContext, ReductionInput,
