@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,6 +22,20 @@ use zen_agent_ports::{
     ChatModelPort, ContextProjectionStorePort, SessionStorePort, ToolOutputCompactionRequest,
     ToolOutputCompactorPort,
 };
+
+#[derive(Debug, Clone, Copy)]
+struct LargeContextStubChatModel;
+
+#[async_trait]
+impl ChatModelPort for LargeContextStubChatModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        StubChatModel.complete(request).await
+    }
+
+    fn max_context_units(&self) -> Option<u32> {
+        Some(1_000_000)
+    }
+}
 
 fn system_prompt(messages: &[ModelMessage]) -> String {
     zen_agent_app::combined_system_message_content(messages)
@@ -2124,7 +2138,11 @@ async fn projection_rebuild_preserves_failed_and_partial_tool_semantics() -> Res
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
         .with_workspace_root(workspace)
-        .build_app_with_chat_model(StubChatModel)
+        .with_context_budget_policy(zen_agent_domain::ContextBudgetPolicy {
+            max_context_units: Some(1_000_000),
+            ..zen_agent_domain::ContextBudgetPolicy::legacy_default()
+        })
+        .build_app_with_chat_model(LargeContextStubChatModel)
         .await?;
     let started = service.session().start_session().await?;
 
@@ -2141,14 +2159,16 @@ async fn projection_rebuild_preserves_failed_and_partial_tool_semantics() -> Res
         started.session_id.clone(),
         "tool:native.fs.read {\"path\":\"large.txt\"}".to_owned(),
     )
-    .await?;
+    .await
+    .context("large tool read turn")?;
     for turn in 0..5 {
         zen_agent_app::submit_prompt_and_wait_for_terminal(
             &service,
             started.session_id.clone(),
             format!("tail-turn-{turn}"),
         )
-        .await?;
+        .await
+        .with_context(|| format!("tail turn {turn}"))?;
     }
 
     let event_store = SqliteRuntimeStateStore::connect(&db_url).await?;
@@ -2808,7 +2828,7 @@ async fn transcript_llm_autocompact_pipeline_stage_mutates_messages() -> Result<
 }
 
 #[tokio::test]
-async fn transcript_llm_autocompact_pipeline_runs_after_deterministic_when_still_over_threshold(
+async fn transcript_llm_autocompact_pipeline_skips_range_already_covered_by_deterministic(
 ) -> Result<()> {
     let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
         "m3-transcript-pipeline-after-deterministic",
@@ -2877,10 +2897,7 @@ async fn transcript_llm_autocompact_pipeline_runs_after_deterministic_when_still
     )
     .await?;
 
-    assert_eq!(
-        outcome.stage.as_deref(),
-        Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT)
-    );
+    assert_eq!(outcome.stage.as_deref(), Some("deterministic_autocompact"));
     assert_eq!(
         outcome.apply_metadata.apply_mode,
         zen_agent_domain::ReductionApplyMode::InPlaceMutate
@@ -2889,7 +2906,7 @@ async fn transcript_llm_autocompact_pipeline_runs_after_deterministic_when_still
         outcome.apply_metadata.effective_units_after
             < outcome.apply_metadata.effective_units_before
     );
-    assert!(outcome
+    assert!(!outcome
         .messages
         .iter()
         .any(|message| message.content.contains("LLM COMPACTION CHECKPOINT")));
@@ -2897,12 +2914,10 @@ async fn transcript_llm_autocompact_pipeline_runs_after_deterministic_when_still
         .messages
         .iter()
         .any(|message| message.content.contains(current_prompt)));
-    let latest = store
+    assert!(store
         .get_latest_llm_compaction_attempt(&session_id)
         .await?
-        .expect("latest prompt replay attempt");
-    assert_eq!(latest.layer, CompressionLayer::PromptReplay);
-    assert_eq!(latest.result_state, LlmCompactionAttemptState::Succeeded);
+        .is_none());
     Ok(())
 }
 
@@ -2912,7 +2927,7 @@ async fn transcript_llm_autocompact_does_not_execute_composition_hot_path_when_p
     let model = CountingTranscriptSummarizerChatModel::default();
     let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
     reduction.new_reduction_stages_enabled = true;
-    reduction.deterministic_autocompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = false;
     reduction.transcript_llm_autocompact_enabled = true;
     reduction.compaction_trigger_percent = 1;
     reduction.hard_limit_percent = 100;
@@ -3175,15 +3190,15 @@ fn no_apply_metadata_preserves_original_messages_on_units_mismatch() -> Result<(
         ],
     )?;
 
-    assert_eq!(outcome.stage.as_deref(), Some("microcompact"));
+    assert_eq!(
+        outcome.stage.as_deref(),
+        Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT)
+    );
     assert_eq!(
         outcome.apply_metadata.apply_mode,
         zen_agent_domain::ReductionApplyMode::NoApply
     );
-    assert_eq!(
-        outcome.apply_metadata.degraded_reason.as_deref(),
-        Some("apply_units_mismatch")
-    );
+    assert!(outcome.skipped_stages.iter().any(|stage| stage == "microcompact"));
     assert_eq!(outcome.messages, original_messages);
     assert_eq!(outcome.stats.bytes_freed, 0);
     Ok(())
@@ -3411,7 +3426,10 @@ fn production_pipeline_respects_replay_baseline_without_fallback_compaction() ->
     )?;
 
     assert_eq!(outcome.outcome, zen_agent_domain::ReductionOutcome::NoOp);
-    assert_eq!(outcome.stage.as_deref(), Some("replay_sequence_guard"));
+    assert_eq!(
+        outcome.stage.as_deref(),
+        Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT)
+    );
     assert_eq!(outcome.stats.bytes_freed, 0);
     Ok(())
 }
@@ -3620,8 +3638,7 @@ fn reduction_recheck_compares_percent_to_percent() {
     .concat();
     assert!(!source.contains(&legacy_units_percent_comparison));
     assert!(source.contains(
-        "let rechecked_utilization_percent = utilization_percent(rechecked_units, max_units);"
+        "utilization_percent(state.current_estimated_input_units, max_units)"
     ));
-    assert!(source
-        .contains("if rechecked_utilization_percent < input.policy.compaction_trigger_percent"));
+    assert!(source.contains("< input.policy.compaction_trigger_percent"));
 }

@@ -424,7 +424,10 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
         &input.request_view,
     );
 
-    let transcript_execution = if !input.policy.transcript_llm_autocompact_enabled {
+    let transcript_execution = if !input.policy.transcript_llm_autocompact_enabled
+        || input.policy.transcript_summarizer_threshold_tokens == 0
+        || input.policy.transcript_summarizer_max_payload_tokens <= 1
+    {
         skipped_execution(
             ReductionStageId::TranscriptLlmAutocompact,
             state.messages.clone(),
