@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "used_units": 90,
+  "max_units": 100,
+  "projection_tool_call_id": "tool-7",
+  "event_sequence_start": 2,
+  "event_sequence_end": 7,
+  "expected_applied_stages": [
+    "tool_projection_reload",
+    "microcompact"
+  ],
+  "expected_later_skip_reason": "replay_range_covered"
+}

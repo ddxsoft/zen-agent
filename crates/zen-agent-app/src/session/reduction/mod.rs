@@ -71,6 +71,45 @@ pub struct ProductionReductionTestOutcome {
     pub stats: ContextReductionStats,
     pub stage: Option<String>,
     pub guard_state_update: Option<ContextGuardState>,
+    pub applied_stages: Vec<String>,
+    pub skipped_stages: Vec<String>,
+    pub skipped_reasons: Vec<String>,
+    pub degraded_stages: Vec<String>,
+    pub remaining_reducible_stage_count: u32,
+}
+
+fn production_reduction_test_outcome(
+    result: orchestrator::ReductionResult,
+) -> ProductionReductionTestOutcome {
+    ProductionReductionTestOutcome {
+        outcome: result.outcome,
+        messages: result.messages,
+        apply_metadata: result.apply_metadata,
+        stats: result.stats,
+        stage: result.stage,
+        guard_state_update: result.guard_state_update,
+        applied_stages: result
+            .applied_stages
+            .iter()
+            .map(|item| item.stage_id.canonical_name().to_owned())
+            .collect(),
+        skipped_stages: result
+            .skipped_stages
+            .iter()
+            .map(|item| item.stage_id.canonical_name().to_owned())
+            .collect(),
+        skipped_reasons: result
+            .skipped_stages
+            .iter()
+            .map(|item| item.reason.clone())
+            .collect(),
+        degraded_stages: result
+            .degraded_stages
+            .iter()
+            .map(|item| item.stage_id.canonical_name().to_owned())
+            .collect(),
+        remaining_reducible_stage_count: result.remaining_reducible_stage_count,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +152,13 @@ pub struct StageAdapterTestOutcome {
     pub apply_metadata: zen_agent_domain::ReductionApplyMetadata,
     pub checkpoint_updated: bool,
     pub source_range: Option<(i64, i64)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageAccumulationTestOutcome {
+    pub applied_stages: Vec<String>,
+    pub skipped_stages: Vec<String>,
+    pub remaining_reducible_stage_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,14 +421,7 @@ pub fn reduce_messages_with_production_orchestrator_for_test(
         ReductionInput::legacy_noop_for_test(messages, policy, invocation),
     ))?;
 
-    Ok(ProductionReductionTestOutcome {
-        outcome: result.outcome,
-        messages: result.messages,
-        apply_metadata: result.apply_metadata,
-        stats: result.stats,
-        stage: result.stage,
-        guard_state_update: result.guard_state_update,
-    })
+    Ok(production_reduction_test_outcome(result))
 }
 
 pub fn reduce_messages_with_production_context_for_test(
@@ -440,14 +479,7 @@ pub fn reduce_messages_with_production_context_for_test(
     };
     let result = runtime.block_on(orchestrator.reduce_before_model_call(input))?;
 
-    Ok(ProductionReductionTestOutcome {
-        outcome: result.outcome,
-        messages: result.messages,
-        apply_metadata: result.apply_metadata,
-        stats: result.stats,
-        stage: result.stage,
-        guard_state_update: result.guard_state_update,
-    })
+    Ok(production_reduction_test_outcome(result))
 }
 
 pub fn reduce_messages_with_production_context_and_events_for_test(
@@ -489,6 +521,167 @@ pub fn reduce_messages_with_production_pressure_for_test(
         Some(max_units),
         events,
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_composable_reduction_pipeline_for_test(
+    messages: Vec<ModelMessage>,
+    session_id: SessionId,
+    policy: ContextReductionPolicy,
+    used_units: u32,
+    max_units: u32,
+    runtime_events: Vec<RuntimeEventRecord>,
+    projections: Vec<(String, String)>,
+    replay_baseline_ranges: Vec<(i64, i64)>,
+) -> Result<ProductionReductionTestOutcome> {
+    let projection_records = projections
+        .into_iter()
+        .map(|(tool_call_id, compacted_output_json)| {
+            let tool_name = "native.echo".to_owned();
+            let original_output_json = "projection_candidate ".repeat(180);
+            let evidence = zen_agent_domain::ToolOutputCompactionEvidence::new(
+                tool_call_id.clone(),
+                tool_name.clone(),
+                zen_agent_domain::ToolOutputCompactionRule::None,
+                original_output_json.len(),
+                compacted_output_json.len(),
+                None,
+            )?;
+            zen_agent_domain::ToolOutputContextProjectionRecord::new(
+                session_id.clone(),
+                "task-m3",
+                tool_call_id,
+                tool_name,
+                original_output_json,
+                compacted_output_json,
+                evidence,
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let replay_baseline_ranges = replay_baseline_ranges
+        .into_iter()
+        .map(
+            |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+                source_first_sequence_no,
+                source_last_sequence_no,
+            },
+        )
+        .collect();
+    let input = ReductionInput {
+        messages,
+        pressure: crate::session::workflow::context_pressure::ResolvedPressureCalibration {
+            pressure_source: ContextPressureSource::HeuristicEstimate,
+            pressure_source_legacy_alias: Some("heuristic".to_owned()),
+            calibration_source: "fixture".to_owned(),
+            calibration_note: None,
+            current_used_units: Some(used_units),
+            current_limit_units: Some(max_units),
+        },
+        policy,
+        invocation: ReductionInvocation::SubmitPrompt,
+        production_context: Some(ProductionReductionContext {
+            session_id,
+            workspace_id: "default".to_owned(),
+            invocation: ReductionInvocation::SubmitPrompt,
+            projection_through_sequence_no: None,
+            replay_baseline_ranges,
+            guard_state: None,
+        }),
+        runtime_events,
+        tool_output_projections: projection_records,
+        transcript_llm_projection_store: None,
+        transcript_llm_summarizer: None,
+        transcript_llm_breaker_policy: LlmCompactionBreakerPolicy::default(),
+        transcript_llm_provider_label: None,
+        transcript_llm_model_label: None,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let result =
+        runtime.block_on(ProductionContextReductionOrchestrator.reduce_before_model_call(input))?;
+    Ok(production_reduction_test_outcome(result))
+}
+
+pub fn accumulate_stage_controls_for_test(
+    controls: Vec<(String, String, Option<String>, Option<(i64, i64)>)>,
+) -> StageAccumulationTestOutcome {
+    let mut state = pipeline::ReductionPipelineState::new(
+        vec![ModelMessage::system("fixture")],
+        10,
+        Vec::new(),
+    );
+    let total = controls.len();
+    for (index, (stage, control, reason, source_range)) in controls.into_iter().enumerate() {
+        let stage_id = match stage.as_str() {
+            "tool_projection_reload" => zen_agent_domain::ReductionStageId::ToolProjectionReload,
+            "microcompact" => zen_agent_domain::ReductionStageId::Microcompact,
+            "deterministic_autocompact" => {
+                zen_agent_domain::ReductionStageId::DeterministicAutocompact
+            }
+            "transcript_llm_autocompact" => {
+                zen_agent_domain::ReductionStageId::TranscriptLlmAutocompact
+            }
+            other => panic!("unsupported stage fixture: {other}"),
+        };
+        let skip_reason = reason.as_deref().map(|reason| match reason {
+            "replay_range_covered" => zen_agent_domain::ReductionSkipReason::ReplayRangeCovered,
+            "below_soft_trigger" => zen_agent_domain::ReductionSkipReason::BelowSoftTrigger,
+            "disabled_by_policy" => zen_agent_domain::ReductionSkipReason::DisabledByPolicy,
+            "no_eligible_input" => zen_agent_domain::ReductionSkipReason::NoEligibleInput,
+            "breaker_open" => zen_agent_domain::ReductionSkipReason::BreakerOpen,
+            other => panic!("unsupported skip reason fixture: {other}"),
+        });
+        let stage_control = match control.as_str() {
+            "continue_changed" => stage::StageControl::Continue { changed: true },
+            "continue_unchanged" => stage::StageControl::Continue { changed: false },
+            "skip" => stage::StageControl::Skip {
+                reason: skip_reason.expect("skip fixture needs reason"),
+            },
+            other => panic!("unsupported control fixture: {other}"),
+        };
+        let mut apply_metadata =
+            zen_agent_domain::ReductionApplyMetadata::no_apply(state.current_estimated_input_units);
+        if matches!(
+            stage_control,
+            stage::StageControl::Continue { changed: true }
+        ) {
+            apply_metadata.apply_mode = zen_agent_domain::ReductionApplyMode::InPlaceMutate;
+            apply_metadata.effective_units_after =
+                apply_metadata.effective_units_before.saturating_sub(1);
+        }
+        state.record(
+            stage::StageExecution {
+                stage_id,
+                control: stage_control,
+                messages: state.messages.clone(),
+                apply_metadata,
+                checkpoint_update: None,
+                outcome: ReductionOutcome::NoOp,
+                source_range: source_range.map(
+                    |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+                        source_first_sequence_no,
+                        source_last_sequence_no,
+                    },
+                ),
+                degraded_reason: None,
+            },
+            total.saturating_sub(index + 1) as u32,
+        );
+    }
+    StageAccumulationTestOutcome {
+        applied_stages: state
+            .applied_stages
+            .iter()
+            .map(|item| item.stage_id.canonical_name().to_owned())
+            .collect(),
+        skipped_stages: state
+            .skipped_stages
+            .iter()
+            .map(|item| item.stage_id.canonical_name().to_owned())
+            .collect(),
+        remaining_reducible_stage_count: state.remaining_reducible_stage_count,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -542,14 +735,7 @@ where
     };
     let result = orchestrator.reduce_before_model_call(input).await?;
 
-    Ok(ProductionReductionTestOutcome {
-        outcome: result.outcome,
-        messages: result.messages,
-        apply_metadata: result.apply_metadata,
-        stats: result.stats,
-        stage: result.stage,
-        guard_state_update: result.guard_state_update,
-    })
+    Ok(production_reduction_test_outcome(result))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -611,14 +797,7 @@ fn reduce_messages_with_production_pressure_context_and_events_for_test(
     };
     let result = runtime.block_on(orchestrator.reduce_before_model_call(input))?;
 
-    Ok(ProductionReductionTestOutcome {
-        outcome: result.outcome,
-        messages: result.messages,
-        apply_metadata: result.apply_metadata,
-        stats: result.stats,
-        stage: result.stage,
-        guard_state_update: result.guard_state_update,
-    })
+    Ok(production_reduction_test_outcome(result))
 }
 
 pub fn assert_production_orchestrator_constructible_for_test() {
@@ -712,6 +891,11 @@ pub fn merge_production_reduction_trace_for_test(
         guard_state_update: None,
         checkpoint_update: None,
         stage: None,
+        applied_stages: Vec::new(),
+        skipped_stages: Vec::new(),
+        degraded_stages: Vec::new(),
+        final_estimated_input_units: 1,
+        remaining_reducible_stage_count: 0,
     };
     apply_reduction_result_to_trace(&mut trace, invocation, &result);
     trace
@@ -979,6 +1163,13 @@ pub fn run_tool_projection_reload_stage_for_test(
         },
         stage: Some(zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD.to_owned()),
         guard_state_update: None,
+        applied_stages: vec![
+            zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD.to_owned(),
+        ],
+        skipped_stages: Vec::new(),
+        skipped_reasons: Vec::new(),
+        degraded_stages: Vec::new(),
+        remaining_reducible_stage_count: 0,
     }
 }
 
@@ -1150,6 +1341,23 @@ where
             zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT.to_owned(),
         ),
         guard_state_update: None,
+        applied_stages: if applied {
+            vec![zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT.to_owned()]
+        } else {
+            Vec::new()
+        },
+        skipped_stages: if applied {
+            Vec::new()
+        } else {
+            vec![zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT.to_owned()]
+        },
+        skipped_reasons: if applied {
+            Vec::new()
+        } else {
+            vec!["no_eligible_input".to_owned()]
+        },
+        degraded_stages: Vec::new(),
+        remaining_reducible_stage_count: 0,
     })
 }
 

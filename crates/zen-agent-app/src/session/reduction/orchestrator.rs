@@ -83,6 +83,11 @@ pub(crate) struct ReductionResult {
     pub guard_state_update: Option<ContextGuardState>,
     pub checkpoint_update: Option<CompactionCheckpointRecord>,
     pub stage: Option<String>,
+    pub applied_stages: Vec<super::pipeline::ReductionStageEvidence>,
+    pub skipped_stages: Vec<super::pipeline::ReductionStageEvidence>,
+    pub degraded_stages: Vec<super::pipeline::ReductionStageEvidence>,
+    pub final_estimated_input_units: u32,
+    pub remaining_reducible_stage_count: u32,
 }
 
 #[async_trait]
@@ -123,6 +128,7 @@ impl ContextReductionOrchestrator for ProductionContextReductionOrchestrator {
 pub(crate) fn reduce_messages_noop(input: ReductionInput) -> ReductionResult {
     let apply_metadata =
         ReductionApplyMetadata::no_apply(super::final_pressure_recheck(&input.messages));
+    let final_estimated_input_units = apply_metadata.effective_units_after;
     let stats = ContextReductionStats {
         invocation_count: 1,
         noop_count: 1,
@@ -143,5 +149,10 @@ pub(crate) fn reduce_messages_noop(input: ReductionInput) -> ReductionResult {
         guard_state_update: None,
         checkpoint_update: None,
         stage: Some("shadow".to_owned()),
+        applied_stages: Vec::new(),
+        skipped_stages: Vec::new(),
+        degraded_stages: Vec::new(),
+        final_estimated_input_units,
+        remaining_reducible_stage_count: 0,
     }
 }

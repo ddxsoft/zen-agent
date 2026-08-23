@@ -119,6 +119,109 @@ fn stage_failure_maps_to_degraded_continue_without_losing_last_messages() {
     assert_eq!(adapted.messages, messages);
 }
 
+#[test]
+fn pipeline_applies_projection_reload_then_microcompact_in_one_invocation() -> Result<()> {
+    let first = run_multi_stage_pipeline(Vec::new())?;
+    assert_eq!(
+        first.applied_stages,
+        vec!["tool_projection_reload", "microcompact"]
+    );
+    Ok(())
+}
+
+#[test]
+fn pipeline_success_does_not_terminal_before_later_eligible_stage() -> Result<()> {
+    let result = run_multi_stage_pipeline(Vec::new())?;
+    assert!(result.messages.len() <= tool_messages_for_pipeline().len());
+    assert_eq!(result.applied_stages.len(), 2);
+    assert_ne!(result.outcome.canonical_name(), "context_exhausted");
+    Ok(())
+}
+
+#[test]
+fn replay_covered_range_skips_only_the_affected_stage() {
+    let result = zen_agent_app::accumulate_stage_controls_for_test(vec![
+        (
+            "microcompact".to_owned(),
+            "skip".to_owned(),
+            Some("replay_range_covered".to_owned()),
+            Some((2, 7)),
+        ),
+        (
+            "tool_projection_reload".to_owned(),
+            "continue_changed".to_owned(),
+            None,
+            None,
+        ),
+    ]);
+    assert_eq!(result.skipped_stages, vec!["microcompact"]);
+    assert_eq!(result.applied_stages, vec!["tool_projection_reload"]);
+    assert_eq!(result.remaining_reducible_stage_count, 0);
+}
+
+#[test]
+fn new_checkpoint_range_protects_later_stages_in_the_same_invocation() -> Result<()> {
+    let result = run_multi_stage_pipeline(Vec::new())?;
+    assert!(result
+        .skipped_stages
+        .iter()
+        .any(|stage| stage == "deterministic_autocompact"));
+    assert!(result
+        .skipped_reasons
+        .iter()
+        .any(|reason| reason == "replay_range_covered"));
+    Ok(())
+}
+
+#[test]
+fn pipeline_evidence_order_is_stable_across_repeated_runs() -> Result<()> {
+    let first = run_multi_stage_pipeline(Vec::new())?;
+    let second = run_multi_stage_pipeline(Vec::new())?;
+    assert_eq!(first.applied_stages, second.applied_stages);
+    assert_eq!(first.skipped_stages, second.skipped_stages);
+    assert_eq!(first.skipped_reasons, second.skipped_reasons);
+    Ok(())
+}
+
+fn run_multi_stage_pipeline(
+    replay_baseline_ranges: Vec<(i64, i64)>,
+) -> Result<zen_agent_app::ProductionReductionTestOutcome> {
+    let session_id = SessionId(Uuid::new_v4());
+    let mut policy = zen_agent_domain::ContextReductionPolicy::default();
+    policy.new_reduction_stages_enabled = true;
+    policy.microcompact_enabled = true;
+    policy.deterministic_autocompact_enabled = true;
+    policy.compaction_trigger_percent = 60;
+    zen_agent_app::run_composable_reduction_pipeline_for_test(
+        tool_messages_for_pipeline(),
+        session_id.clone(),
+        policy,
+        90,
+        100,
+        repeated_tool_noise_events(&session_id)?,
+        vec![("tool-7".to_owned(), "bounded projection".to_owned())],
+        replay_baseline_ranges,
+    )
+}
+
+fn tool_messages_for_pipeline() -> Vec<ModelMessage> {
+    vec![
+        ModelMessage::system("system"),
+        ModelMessage::user("prior context"),
+        ModelMessage::tool(
+            "tool-2",
+            Some("native.echo".to_owned()),
+            "repeated_tool_noise ".repeat(180),
+        ),
+        ModelMessage::tool(
+            "tool-7",
+            Some("native.echo".to_owned()),
+            "projection_candidate ".repeat(180),
+        ),
+        ModelMessage::user("current prompt"),
+    ]
+}
+
 fn tool_messages() -> Vec<ModelMessage> {
     vec![
         ModelMessage::system("system"),

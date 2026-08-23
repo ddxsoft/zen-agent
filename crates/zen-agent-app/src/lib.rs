@@ -402,12 +402,12 @@ pub use session::diagnostics::{
 };
 pub use session::reduction::apply_context_guard_failures_for_test;
 pub use session::reduction::{
-    adapt_deterministic_autocompact_stage_for_test, adapt_microcompact_stage_for_test,
-    adapt_stage_error_for_test, adapt_tool_projection_reload_stage_for_test,
-    adapt_transcript_stage_metadata_for_test, build_reduction_apply_plan_for_test,
-    final_pressure_recheck_for_test, final_pressure_recheck_trace_for_test,
-    guard_linked_pipeline_failure_fixture_for_test, inspect_production_reduction_context_for_test,
-    merge_production_reduction_trace_for_test,
+    accumulate_stage_controls_for_test, adapt_deterministic_autocompact_stage_for_test,
+    adapt_microcompact_stage_for_test, adapt_stage_error_for_test,
+    adapt_tool_projection_reload_stage_for_test, adapt_transcript_stage_metadata_for_test,
+    build_reduction_apply_plan_for_test, final_pressure_recheck_for_test,
+    final_pressure_recheck_trace_for_test, guard_linked_pipeline_failure_fixture_for_test,
+    inspect_production_reduction_context_for_test, merge_production_reduction_trace_for_test,
     production_reduction_context_from_prompt_trace_for_test,
     production_reduction_stage_order_for_test, reduce_messages_noop_for_test,
     reduce_messages_with_production_context_and_events_for_test,
@@ -415,10 +415,11 @@ pub use session::reduction::{
     reduce_messages_with_production_orchestrator_for_test,
     reduce_messages_with_production_pressure_for_test,
     reduce_messages_with_transcript_llm_pipeline_for_test, reduce_tool_output_projection_for_test,
-    replay_sequence_guard_for_test, run_guard_linked_pipeline_fixture_for_test,
-    run_tool_projection_reload_stage_for_test, run_transcript_llm_autocompact_stage_for_test,
+    replay_sequence_guard_for_test, run_composable_reduction_pipeline_for_test,
+    run_guard_linked_pipeline_fixture_for_test, run_tool_projection_reload_stage_for_test,
+    run_transcript_llm_autocompact_stage_for_test,
     summarize_tool_output_with_optional_llm_for_test, OptionalLlmToolSummaryTestOutcome,
-    StageAdapterTestOutcome,
+    ProductionReductionTestOutcome, StageAccumulationTestOutcome, StageAdapterTestOutcome,
 };
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, ContextStatsSnapshot, RuntimeEventDeltaSnapshot,

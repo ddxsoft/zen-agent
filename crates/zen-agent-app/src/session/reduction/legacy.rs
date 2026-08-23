@@ -5,6 +5,7 @@ use super::orchestrator::{ReductionInput, ReductionResult};
 pub(crate) fn reduce_legacy_preserved(input: ReductionInput) -> ReductionResult {
     let apply_metadata =
         ReductionApplyMetadata::no_apply(super::final_pressure_recheck(&input.messages));
+    let final_estimated_input_units = apply_metadata.effective_units_after;
     ReductionResult {
         outcome: ReductionOutcome::LegacyDeterministicPreserved,
         messages: input.messages,
@@ -17,5 +18,10 @@ pub(crate) fn reduce_legacy_preserved(input: ReductionInput) -> ReductionResult 
         guard_state_update: None,
         checkpoint_update: None,
         stage: Some("production".to_owned()),
+        applied_stages: Vec::new(),
+        skipped_stages: Vec::new(),
+        degraded_stages: Vec::new(),
+        final_estimated_input_units,
+        remaining_reducible_stage_count: 0,
     }
 }

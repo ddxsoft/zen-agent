@@ -235,6 +235,11 @@ fn run_entry(
             assert_eq!(entry.invocation, "submit_prompt");
             run_replay_baseline_covered(entry, policy)
         }
+        "multi_stage_projection_microcompact" => {
+            assert_eq!(entry.scenario, "submit_prompt_projection_then_microcompact");
+            assert_eq!(entry.invocation, "submit_prompt");
+            run_multi_stage_projection_microcompact(entry, policy)
+        }
         other => anyhow::bail!("unsupported replay corpus entry {other}"),
     }
 }
@@ -378,9 +383,97 @@ fn run_replay_baseline_covered(
         outcome.apply_metadata.effective_units_before,
         outcome.apply_metadata.effective_units_after,
         matches!(outcome.outcome, ReductionOutcome::ContextExhausted { .. }),
-        outcome.stage.as_deref() == Some("replay_sequence_guard")
-            && outcome.outcome == ReductionOutcome::NoOp,
+        outcome
+            .skipped_reasons
+            .iter()
+            .any(|reason| reason == "replay_range_covered"),
         truth_event_seed,
+    ))
+}
+
+fn run_multi_stage_projection_microcompact(
+    entry: &ReplayCorpusEntry,
+    policy: ContextReductionPolicy,
+) -> Result<ReplayCorpusRunMetrics> {
+    let session_id = SessionId(uuid::Uuid::new_v4());
+    let event_payloads = (2..=7)
+        .map(|sequence_no| {
+            Ok((
+                "ToolCallCompleted",
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: format!("tool-{sequence_no}"),
+                    task_id: format!("task-{sequence_no}"),
+                    turn_id: String::new(),
+                    tool_name: "native.echo".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    output_json: serde_json::json!({
+                        "contract_kind": "tool_succeeded",
+                        "truncated": true,
+                        "stdout": "repeated_tool_noise repeated_tool_noise repeated_tool_noise repeated_tool_noise",
+                        "summary": "repeated_tool_noise"
+                    })
+                    .to_string(),
+                    output_projection_json: None,
+                })?,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let runtime_events = event_payloads
+        .iter()
+        .enumerate()
+        .map(|(index, (_, payload_json))| RuntimeEventRecord {
+            event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+            session_id: session_id.clone(),
+            sequence_no: (index + 2) as i64,
+            event_kind: RuntimeEventKind::ToolCallCompleted,
+            payload_json: payload_json.clone(),
+            recorded_at: time::OffsetDateTime::from_unix_timestamp(1_700_000_000)
+                .expect("fixed timestamp"),
+        })
+        .collect();
+    let messages = vec![
+        ModelMessage::system("system"),
+        ModelMessage::user("prior context"),
+        ModelMessage::tool(
+            "tool-2",
+            Some("native.echo".to_owned()),
+            "repeated_tool_noise ".repeat(180),
+        ),
+        ModelMessage::tool(
+            "tool-7",
+            Some("native.echo".to_owned()),
+            "projection_candidate ".repeat(180),
+        ),
+        ModelMessage::user("current prompt"),
+    ];
+    let outcome = zen_agent_app::run_composable_reduction_pipeline_for_test(
+        messages,
+        session_id,
+        policy,
+        90,
+        100,
+        runtime_events,
+        vec![("tool-7".to_owned(), "bounded projection".to_owned())],
+        Vec::new(),
+    )?;
+    if !outcome.applied_stages.is_empty() {
+        assert_eq!(
+            outcome.applied_stages,
+            vec!["tool_projection_reload", "microcompact"]
+        );
+    }
+
+    Ok(metrics_from_outcome(
+        entry,
+        apply_mode_label(outcome.apply_metadata.apply_mode),
+        outcome.apply_metadata.effective_units_before,
+        outcome.apply_metadata.effective_units_after,
+        matches!(outcome.outcome, ReductionOutcome::ContextExhausted { .. }),
+        outcome
+            .skipped_reasons
+            .iter()
+            .any(|reason| reason == "replay_range_covered"),
+        truth_event_seed_from_payloads(&event_payloads),
     ))
 }
 
@@ -418,6 +511,7 @@ fn replay_corpus_manifest_loads_all_entries() -> Result<()> {
         "tool_loop_single_apply_microcompact",
         "hard_limit_compaction_disabled",
         "replay_baseline_covered",
+        "multi_stage_projection_microcompact",
     ] {
         assert!(names.contains(required), "missing corpus entry {required}");
         let fixture_dir = Path::new(MANIFEST_PATH)

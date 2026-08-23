@@ -33,6 +33,17 @@
       "expect_context_exhausted_on": false,
       "expect_replay_skip": true,
       "min_effective_units_drop": 0
+    },
+    {
+      "name": "multi_stage_projection_microcompact",
+      "scenario": "submit_prompt_projection_then_microcompact",
+      "invocation": "submit_prompt",
+      "expect_apply": true,
+      "expect_on_beats_off": true,
+      "expect_context_exhausted_off": false,
+      "expect_context_exhausted_on": false,
+      "expect_replay_skip": true,
+      "min_effective_units_drop": 1
     }
   ]
 }

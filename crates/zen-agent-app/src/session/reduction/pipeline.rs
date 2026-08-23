@@ -6,15 +6,108 @@ use anyhow::Result;
 use time::OffsetDateTime;
 use zen_agent_domain::{
     utilization_percent, ContextGuardState, ContextReductionPolicy, ContextReductionStats,
-    ModelMessage, ReductionApplyMetadata, ReductionOutcome, RuntimeEventRecord,
+    ModelMessage, ReductionApplyMetadata, ReductionOutcome, ReductionSkipReason, ReductionStageId,
+    RuntimeEventRecord,
 };
 
 use super::guard;
 use super::orchestrator::{ReductionInput, ReductionResult};
+use super::stage::{StageControl, StageExecution};
 use super::stages::{
     deterministic_autocompact, microcompact, tool_projection_reload, transcript_llm_autocompact,
 };
 use super::SourceSequenceRange;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReductionStageEvidence {
+    pub stage_id: ReductionStageId,
+    pub reason: String,
+    pub before_input_units: u32,
+    pub after_input_units: u32,
+    pub source_range: Option<SourceSequenceRange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReductionPipelineState {
+    pub messages: Vec<ModelMessage>,
+    pub current_estimated_input_units: u32,
+    pub applied_stages: Vec<ReductionStageEvidence>,
+    pub skipped_stages: Vec<ReductionStageEvidence>,
+    pub degraded_stages: Vec<ReductionStageEvidence>,
+    pub covered_source_ranges: Vec<SourceSequenceRange>,
+    pub remaining_reducible_stage_count: u32,
+    pub last_outcome: ReductionOutcome,
+}
+
+impl ReductionPipelineState {
+    pub(crate) fn new(
+        messages: Vec<ModelMessage>,
+        current_estimated_input_units: u32,
+        covered_source_ranges: Vec<SourceSequenceRange>,
+    ) -> Self {
+        Self {
+            messages,
+            current_estimated_input_units,
+            applied_stages: Vec::new(),
+            skipped_stages: Vec::new(),
+            degraded_stages: Vec::new(),
+            covered_source_ranges,
+            remaining_reducible_stage_count: 4,
+            last_outcome: ReductionOutcome::NoOp,
+        }
+    }
+
+    pub(crate) fn record(&mut self, execution: StageExecution, remaining: u32) {
+        let before_input_units = self.current_estimated_input_units;
+        let changed = matches!(execution.control, StageControl::Continue { changed: true });
+        let after_input_units = if changed {
+            execution.apply_metadata.effective_units_after
+        } else {
+            before_input_units
+        };
+        let evidence = ReductionStageEvidence {
+            stage_id: execution.stage_id,
+            reason: match &execution.control {
+                StageControl::Continue { changed: true } => {
+                    execution.outcome.canonical_name().to_owned()
+                }
+                StageControl::Continue { changed: false } => execution
+                    .degraded_reason
+                    .map(|reason| reason.canonical_name().to_owned())
+                    .unwrap_or_else(|| "unchanged".to_owned()),
+                StageControl::Skip { reason } => reason.canonical_name().to_owned(),
+                StageControl::Terminal { outcome } => outcome.canonical_name().to_owned(),
+            },
+            before_input_units,
+            after_input_units,
+            source_range: execution.source_range.clone(),
+        };
+
+        if execution.degraded_reason.is_some() {
+            self.degraded_stages.push(evidence);
+        } else if changed {
+            self.applied_stages.push(evidence);
+        } else {
+            self.skipped_stages.push(evidence);
+        }
+
+        if changed {
+            self.messages = execution.messages;
+            self.current_estimated_input_units = after_input_units;
+            self.last_outcome = execution.outcome;
+            if execution.checkpoint_update.is_some() {
+                if let Some(range) = execution.source_range {
+                    if !self.covered_source_ranges.contains(&range) {
+                        self.covered_source_ranges.push(range);
+                    }
+                }
+            }
+        } else if let StageControl::Terminal { outcome } = execution.control {
+            self.last_outcome = outcome;
+        }
+        self.remaining_reducible_stage_count = remaining;
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReplaySequenceGuardDecision {
@@ -148,318 +241,268 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
             guard_state_update,
             checkpoint_update: None,
             stage: Some("guard".to_owned()),
+            applied_stages: Vec::new(),
+            skipped_stages: Vec::new(),
+            degraded_stages: Vec::new(),
+            final_estimated_input_units: used_units,
+            remaining_reducible_stage_count: 0,
         });
     }
 
-    let replay_baseline_ranges = input
+    let original_messages = input.messages.clone();
+    let covered_source_ranges = input
         .production_context
         .as_ref()
-        .map(|context| context.replay_baseline_ranges.as_slice())
-        .unwrap_or(&[]);
+        .map(|context| context.replay_baseline_ranges.clone())
+        .unwrap_or_default();
+    let mut state = ReductionPipelineState::new(
+        input.messages.clone(),
+        used_units.max(super::final_pressure_recheck(&input.messages)),
+        covered_source_ranges,
+    );
+    let mut last_apply_metadata = no_apply_metadata(&state.messages);
+    let mut checkpoint_update = None;
+    let mut final_guard_state_update = guard_state_update;
 
-    if current_utilization_percent >= input.policy.compaction_trigger_percent {
-        if let Some((source_sequence_start, source_sequence_end)) =
-            event_sequence_range(&input.runtime_events)
-        {
-            let replay_decision = evaluate_replay_sequence_guard(
-                replay_baseline_ranges,
-                source_sequence_start,
-                source_sequence_end,
-            );
-            if !replay_decision.allowed {
-                return Ok(ReductionResult {
-                    outcome: ReductionOutcome::NoOp,
-                    apply_metadata: no_apply_metadata(&input.messages),
-                    messages: input.messages,
-                    stats: ContextReductionStats {
-                        invocation_count: 1,
-                        noop_count: 1,
-                        bytes_freed: 0,
+    let tool_execution = if current_utilization_percent < input.policy.compaction_trigger_percent {
+        skipped_execution(
+            ReductionStageId::ToolProjectionReload,
+            state.messages.clone(),
+            ReductionSkipReason::BelowSoftTrigger,
+            None,
+        )
+    } else if input.tool_output_projections.is_empty() {
+        skipped_execution(
+            ReductionStageId::ToolProjectionReload,
+            state.messages.clone(),
+            ReductionSkipReason::NoEligibleInput,
+            None,
+        )
+    } else {
+        tool_projection_reload::adapt_tool_projection_reload_stage(
+            state.messages.clone(),
+            input
+                .tool_output_projections
+                .iter()
+                .map(
+                    |projection| tool_projection_reload::ToolProjectionReloadProjection {
+                        tool_call_id: projection.tool_call_id.clone(),
+                        projected_content: projection.compacted_output_json.clone(),
                     },
-                    guard_state_update: guard_state_update.clone(),
-                    checkpoint_update: None,
-                    stage: Some("replay_sequence_guard".to_owned()),
-                });
-            }
-        }
-        if !input.tool_output_projections.is_empty() {
-            let stage_result = tool_projection_reload::run_tool_projection_reload_stage(
-                input.messages.clone(),
-                input
-                    .tool_output_projections
-                    .iter()
-                    .map(
-                        |projection| tool_projection_reload::ToolProjectionReloadProjection {
-                            tool_call_id: projection.tool_call_id.clone(),
-                            projected_content: projection.compacted_output_json.clone(),
-                        },
-                    )
-                    .collect(),
-            );
-            if stage_result.apply_metadata.apply_mode
-                == zen_agent_domain::ReductionApplyMode::ProjectionReload
-            {
-                return Ok(ReductionResult {
-                    outcome: ReductionOutcome::NoOp,
-                    stats: ContextReductionStats {
-                        invocation_count: 1,
-                        noop_count: 0,
-                        bytes_freed: message_content_bytes(&input.messages)
-                            .saturating_sub(message_content_bytes(&stage_result.messages))
-                            as u64,
-                    },
-                    apply_metadata: stage_result.apply_metadata,
-                    messages: stage_result.messages,
-                    guard_state_update: guard_state_update.clone(),
-                    checkpoint_update: None,
-                    stage: Some(
-                        zen_agent_domain::CONTEXT_REDUCTION_STAGE_TOOL_PROJECTION_RELOAD.to_owned(),
-                    ),
-                });
-            }
-        }
-        if input.policy.microcompact_enabled {
-            if let Some(result) = microcompact::run_microcompact_stage(
-                input
-                    .production_context
-                    .as_ref()
-                    .map(|context| context.session_id.clone()),
-                &input.runtime_events,
-                replay_baseline_ranges,
-            )? {
-                let Some(plan) = build_reduction_apply_plan(
-                    &input.messages,
-                    result.source_sequence_start,
-                    result.source_sequence_end,
-                    result.tool_call_id.as_deref(),
-                    replay_baseline_ranges,
-                ) else {
-                    return Ok(ReductionResult {
-                        outcome: ReductionOutcome::NoOp,
-                        apply_metadata: no_apply_metadata(&input.messages),
-                        messages: input.messages,
-                        stats: ContextReductionStats {
-                            invocation_count: 1,
-                            noop_count: 1,
-                            bytes_freed: 0,
-                        },
-                        guard_state_update,
-                        checkpoint_update: None,
-                        stage: Some("replay_sequence_guard".to_owned()),
-                    });
-                };
-                let applied_messages = apply_microcompact_to_messages(
-                    &input.messages,
-                    &plan,
-                    &result.decision_summary_text,
-                );
-                let apply_metadata = applied_messages
-                    .as_ref()
-                    .map(|messages| applied_metadata(&input.messages, messages, plan.clone()))
-                    .unwrap_or_else(|| degraded_apply_metadata(&input.messages, plan));
-                let bytes_freed = if apply_metadata.apply_mode
-                    == zen_agent_domain::ReductionApplyMode::InPlaceMutate
-                {
-                    result.bytes_freed
-                } else {
-                    0
-                };
-                let messages = if apply_metadata.apply_mode
-                    == zen_agent_domain::ReductionApplyMode::InPlaceMutate
-                {
-                    applied_messages.unwrap_or_else(|| input.messages.clone())
-                } else {
-                    input.messages.clone()
-                };
-                return Ok(ReductionResult {
-                    outcome: result.outcome,
-                    apply_metadata,
-                    messages,
-                    stats: ContextReductionStats {
-                        invocation_count: 1,
-                        noop_count: 0,
-                        bytes_freed,
-                    },
-                    guard_state_update: guard_state_update.clone(),
-                    checkpoint_update: result.checkpoint,
-                    stage: Some("microcompact".to_owned()),
-                });
-            }
-        }
-        let mut transcript_input_messages = input.messages.clone();
-        let mut deterministic_result_for_fallback = None;
-        if input.policy.deterministic_autocompact_enabled {
-            let stage_result = deterministic_autocompact::run_deterministic_autocompact_stage(
-                input
-                    .production_context
-                    .as_ref()
-                    .map(|context| context.session_id.clone()),
-                &input.runtime_events,
-                replay_baseline_ranges,
-            )?;
-            if let Some(stage_result) = stage_result {
-                let Some(plan) = build_reduction_apply_plan(
-                    &input.messages,
-                    stage_result.source_sequence_start,
-                    stage_result.source_sequence_end,
-                    None,
-                    replay_baseline_ranges,
-                ) else {
-                    return Ok(ReductionResult {
-                        outcome: ReductionOutcome::NoOp,
-                        apply_metadata: no_apply_metadata(&input.messages),
-                        messages: input.messages,
-                        stats: ContextReductionStats {
-                            invocation_count: 1,
-                            noop_count: 1,
-                            bytes_freed: 0,
-                        },
-                        guard_state_update,
-                        checkpoint_update: None,
-                        stage: Some("replay_sequence_guard".to_owned()),
-                    });
-                };
-                let applied_messages = apply_deterministic_autocompact_to_messages(
-                    &input.messages,
-                    &plan,
-                    &stage_result.decision_summary_text,
-                );
-                let apply_metadata = applied_messages
-                    .as_ref()
-                    .map(|messages| applied_metadata(&input.messages, messages, plan.clone()))
-                    .unwrap_or_else(|| degraded_apply_metadata(&input.messages, plan));
-                let bytes_freed = if apply_metadata.apply_mode
-                    == zen_agent_domain::ReductionApplyMode::InPlaceMutate
-                {
-                    stage_result.bytes_freed
-                } else {
-                    0
-                };
-                let messages = if apply_metadata.apply_mode
-                    == zen_agent_domain::ReductionApplyMode::InPlaceMutate
-                {
-                    applied_messages.unwrap_or_else(|| input.messages.clone())
-                } else {
-                    input.messages.clone()
-                };
-                let reduction_result = ReductionResult {
-                    outcome: stage_result.outcome,
-                    apply_metadata,
-                    messages,
-                    stats: ContextReductionStats {
-                        invocation_count: 1,
-                        noop_count: 0,
-                        bytes_freed,
-                    },
-                    guard_state_update: guard_state_update.clone(),
-                    checkpoint_update: stage_result.checkpoint,
-                    stage: Some("deterministic_autocompact".to_owned()),
-                };
-                if !input.policy.transcript_llm_autocompact_enabled
-                    || reduction_result.apply_metadata.apply_mode
-                        != zen_agent_domain::ReductionApplyMode::InPlaceMutate
-                {
-                    return Ok(reduction_result);
-                }
-                let rechecked_units = super::final_pressure_recheck(&reduction_result.messages);
-                let rechecked_utilization_percent = utilization_percent(rechecked_units, max_units);
-                if rechecked_utilization_percent < input.policy.compaction_trigger_percent {
-                    return Ok(reduction_result);
-                }
-                transcript_input_messages = reduction_result.messages.clone();
-                deterministic_result_for_fallback = Some(reduction_result);
-            }
-        }
-        if input.policy.transcript_llm_autocompact_enabled
-            && input.policy.transcript_summarizer_threshold_tokens > 0
-            && input.policy.transcript_summarizer_max_payload_tokens > 1
-        {
-            if let (Some(context), Some(projection_store), Some(summarizer)) = (
-                input.production_context.as_ref(),
-                input.transcript_llm_projection_store.as_ref(),
-                input.transcript_llm_summarizer.as_ref(),
-            ) {
-                let stage_result =
-                    transcript_llm_autocompact::run_transcript_llm_autocompact_stage(
-                        transcript_input_messages.clone(),
-                        context.session_id.clone(),
-                        &input.runtime_events,
-                        replay_baseline_ranges,
-                        projection_store.as_ref(),
-                        summarizer.as_ref(),
-                        &input.policy,
-                        &input.transcript_llm_breaker_policy,
-                        input.transcript_llm_provider_label.clone(),
-                        input.transcript_llm_model_label.clone(),
-                        OffsetDateTime::now_utc(),
-                    )
-                    .await?;
-                let transcript_guard_state_update = transcript_guard_state_update(
-                    context,
-                    guard_state_update.clone(),
-                    &input.policy,
-                    guard_decision.utilization_pct,
-                    &stage_result.apply_metadata,
-                    OffsetDateTime::now_utc(),
-                );
-                if stage_result.apply_metadata.apply_mode
-                    == zen_agent_domain::ReductionApplyMode::InPlaceMutate
-                {
-                    return Ok(ReductionResult {
-                        outcome: ReductionOutcome::NoOp,
-                        stats: ContextReductionStats {
-                            invocation_count: 1,
-                            noop_count: 0,
-                            bytes_freed: message_content_bytes(&transcript_input_messages)
-                                .saturating_sub(message_content_bytes(&stage_result.messages))
-                                as u64,
-                        },
-                        apply_metadata: stage_result.apply_metadata,
-                        messages: stage_result.messages,
-                        guard_state_update: transcript_guard_state_update,
-                        checkpoint_update: stage_result.checkpoint_update,
-                        stage: Some(
-                            zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT
-                                .to_owned(),
-                        ),
-                    });
-                }
-                if let Some(result) = deterministic_result_for_fallback {
-                    return Ok(result);
-                }
-                return Ok(ReductionResult {
-                    outcome: ReductionOutcome::NoOp,
-                    stats: ContextReductionStats {
-                        invocation_count: 1,
-                        noop_count: 1,
-                        bytes_freed: 0,
-                    },
-                    apply_metadata: stage_result.apply_metadata,
-                    messages: stage_result.messages,
-                    guard_state_update: transcript_guard_state_update,
-                    checkpoint_update: stage_result.checkpoint_update,
-                    stage: Some(
-                        zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT
-                            .to_owned(),
-                    ),
-                });
-            }
-        }
-    }
+                )
+                .collect(),
+        )
+    };
+    record_execution(
+        &mut state,
+        tool_execution,
+        3,
+        &mut last_apply_metadata,
+        &mut checkpoint_update,
+    );
+
+    let micro_execution = if !input.policy.microcompact_enabled {
+        skipped_execution(
+            ReductionStageId::Microcompact,
+            state.messages.clone(),
+            ReductionSkipReason::DisabledByPolicy,
+            None,
+        )
+    } else if utilization_percent(state.current_estimated_input_units, max_units)
+        < input.policy.compaction_trigger_percent
+    {
+        skipped_execution(
+            ReductionStageId::Microcompact,
+            state.messages.clone(),
+            ReductionSkipReason::BelowSoftTrigger,
+            None,
+        )
+    } else {
+        microcompact::adapt_microcompact_stage(
+            state.messages.clone(),
+            input
+                .production_context
+                .as_ref()
+                .map(|context| context.session_id.clone()),
+            &input.runtime_events,
+            &state.covered_source_ranges,
+        )?
+    };
+    record_execution(
+        &mut state,
+        micro_execution,
+        2,
+        &mut last_apply_metadata,
+        &mut checkpoint_update,
+    );
+
+    let event_range = event_sequence_range(&input.runtime_events).map(
+        |(source_first_sequence_no, source_last_sequence_no)| SourceSequenceRange {
+            source_first_sequence_no,
+            source_last_sequence_no,
+        },
+    );
+    let deterministic_execution = if !input.policy.deterministic_autocompact_enabled {
+        skipped_execution(
+            ReductionStageId::DeterministicAutocompact,
+            state.messages.clone(),
+            ReductionSkipReason::DisabledByPolicy,
+            event_range.clone(),
+        )
+    } else if event_range.as_ref().is_some_and(|range| {
+        state.covered_source_ranges.iter().any(|covered| {
+            range.source_first_sequence_no >= covered.source_first_sequence_no
+                && range.source_last_sequence_no <= covered.source_last_sequence_no
+        })
+    }) {
+        skipped_execution(
+            ReductionStageId::DeterministicAutocompact,
+            state.messages.clone(),
+            ReductionSkipReason::ReplayRangeCovered,
+            event_range.clone(),
+        )
+    } else if utilization_percent(state.current_estimated_input_units, max_units)
+        < input.policy.compaction_trigger_percent
+    {
+        skipped_execution(
+            ReductionStageId::DeterministicAutocompact,
+            state.messages.clone(),
+            ReductionSkipReason::BelowSoftTrigger,
+            event_range.clone(),
+        )
+    } else {
+        deterministic_autocompact::adapt_deterministic_autocompact_stage(
+            state.messages.clone(),
+            input
+                .production_context
+                .as_ref()
+                .map(|context| context.session_id.clone()),
+            &input.runtime_events,
+            &state.covered_source_ranges,
+        )?
+    };
+    record_execution(
+        &mut state,
+        deterministic_execution,
+        1,
+        &mut last_apply_metadata,
+        &mut checkpoint_update,
+    );
+
+    let transcript_execution = if !input.policy.transcript_llm_autocompact_enabled {
+        skipped_execution(
+            ReductionStageId::TranscriptLlmAutocompact,
+            state.messages.clone(),
+            ReductionSkipReason::DisabledByPolicy,
+            event_range,
+        )
+    } else if let (Some(context), Some(projection_store), Some(summarizer)) = (
+        input.production_context.as_ref(),
+        input.transcript_llm_projection_store.as_ref(),
+        input.transcript_llm_summarizer.as_ref(),
+    ) {
+        let execution = transcript_llm_autocompact::adapt_transcript_llm_autocompact_stage(
+            state.messages.clone(),
+            context.session_id.clone(),
+            &input.runtime_events,
+            &state.covered_source_ranges,
+            projection_store.as_ref(),
+            summarizer.as_ref(),
+            &input.policy,
+            &input.transcript_llm_breaker_policy,
+            input.transcript_llm_provider_label.clone(),
+            input.transcript_llm_model_label.clone(),
+            OffsetDateTime::now_utc(),
+        )
+        .await?;
+        final_guard_state_update = transcript_guard_state_update(
+            context,
+            final_guard_state_update,
+            &input.policy,
+            guard_decision.utilization_pct,
+            &execution.apply_metadata,
+            OffsetDateTime::now_utc(),
+        );
+        execution
+    } else {
+        skipped_execution(
+            ReductionStageId::TranscriptLlmAutocompact,
+            state.messages.clone(),
+            ReductionSkipReason::NoEligibleInput,
+            event_range,
+        )
+    };
+    record_execution(
+        &mut state,
+        transcript_execution,
+        0,
+        &mut last_apply_metadata,
+        &mut checkpoint_update,
+    );
+
+    let applied = !state.applied_stages.is_empty();
+    let stage = state
+        .applied_stages
+        .last()
+        .or_else(|| state.skipped_stages.last())
+        .or_else(|| state.degraded_stages.last())
+        .map(|item| item.stage_id.canonical_name().to_owned())
+        .or_else(|| Some("guard".to_owned()));
+    let bytes_freed = message_content_bytes(&original_messages)
+        .saturating_sub(message_content_bytes(&state.messages)) as u64;
 
     Ok(ReductionResult {
-        outcome: ReductionOutcome::NoOp,
-        apply_metadata: no_apply_metadata(&input.messages),
-        messages: input.messages,
+        outcome: state.last_outcome,
+        apply_metadata: last_apply_metadata,
+        messages: state.messages,
         stats: ContextReductionStats {
             invocation_count: 1,
-            noop_count: 1,
-            bytes_freed: 0,
+            noop_count: u64::from(!applied),
+            bytes_freed,
         },
-        guard_state_update,
-        checkpoint_update: None,
-        stage: Some("guard".to_owned()),
+        guard_state_update: final_guard_state_update,
+        checkpoint_update,
+        stage,
+        applied_stages: state.applied_stages,
+        skipped_stages: state.skipped_stages,
+        degraded_stages: state.degraded_stages,
+        final_estimated_input_units: state.current_estimated_input_units,
+        remaining_reducible_stage_count: state.remaining_reducible_stage_count,
     })
+}
+
+fn skipped_execution(
+    stage_id: ReductionStageId,
+    messages: Vec<ModelMessage>,
+    reason: ReductionSkipReason,
+    source_range: Option<SourceSequenceRange>,
+) -> StageExecution {
+    StageExecution {
+        stage_id,
+        control: StageControl::Skip { reason },
+        apply_metadata: no_apply_metadata(&messages),
+        messages,
+        checkpoint_update: None,
+        outcome: ReductionOutcome::NoOp,
+        source_range,
+        degraded_reason: None,
+    }
+}
+
+fn record_execution(
+    state: &mut ReductionPipelineState,
+    execution: StageExecution,
+    remaining: u32,
+    last_apply_metadata: &mut ReductionApplyMetadata,
+    checkpoint_update: &mut Option<zen_agent_domain::CompactionCheckpointRecord>,
+) {
+    if matches!(execution.control, StageControl::Continue { changed: true }) {
+        *last_apply_metadata = execution.apply_metadata.clone();
+        if execution.checkpoint_update.is_some() {
+            *checkpoint_update = execution.checkpoint_update.clone();
+        }
+    }
+    state.record(execution, remaining);
 }
 
 fn no_apply_metadata(messages: &[ModelMessage]) -> ReductionApplyMetadata {
