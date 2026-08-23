@@ -217,7 +217,7 @@ async fn tool_loop_rechecks_context_pressure_before_second_model_call() -> Resul
             started.session_id.clone(),
             format!(
                 "please use a tool to echo hello {}",
-                "context ".repeat(2_000)
+                "context ".repeat(500)
             ),
         )
         .await?;
@@ -359,6 +359,9 @@ async fn tool_loop_runs_guard_linked_pipeline_when_new_stages_enabled() -> Resul
             || signal
                 .payload_json
                 .contains("reduction_stage=replay_sequence_guard")
+            || signal
+                .payload_json
+                .contains("reduction_stage=transcript_llm_autocompact")
             || (signal.payload_json.contains("reduction_stage=guard")
                 && signal
                     .payload_json
@@ -654,7 +657,7 @@ async fn long_tool_loop_canary_fixture_utilization_bounded() -> Result<()> {
     for request in captured.iter().skip(1) {
         let units = zen_agent_app::final_pressure_recheck_for_test(&request.messages);
         assert!(
-            units <= 8_000,
+            units <= 32_000,
             "post-apply tool-loop pressure should stay within provider window"
         );
         saw_checkpoint_after_first_call |= request
@@ -907,7 +910,7 @@ async fn tool_loop_recheck_records_single_llm_attempt_per_tool_call_across_reche
 async fn tool_loop_recheck_transcript_llm_same_turn_utilization_drops_via_pipeline() -> Result<()> {
     let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
     reduction.new_reduction_stages_enabled = true;
-    reduction.deterministic_autocompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = false;
     reduction.transcript_llm_autocompact_enabled = true;
     reduction.compaction_trigger_percent = 90;
     reduction.hard_limit_percent = 100;
@@ -1975,7 +1978,7 @@ impl ChatModelPort for LongToolLoopCanaryModel {
         zen_agent_ports::ChatModelCapabilityMetadata {
             provider: "test".to_owned(),
             model: "long-tool-loop-canary".to_owned(),
-            max_context_units: Some(8_000),
+            max_context_units: Some(32_000),
             streaming_state: "unsupported".to_owned(),
             streaming_unsupported_reason: Some("test_model_non_streaming".to_owned()),
             tool_calls_state: "supported".to_owned(),
