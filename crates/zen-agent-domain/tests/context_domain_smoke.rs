@@ -6,8 +6,9 @@ use zen_agent_domain::{
     ContextCandidateId, ContextCandidateIdError, ContextDecisionKind, ContextDecisionReason,
     ContextOrigin, ContextPolicyResolutionInput, ContextPolicySource, ContextPressureSource,
     ContextReductionPolicy, ContextSectionPriority, ContextSourceKind, ContextTrimStrategy,
-    GlobalBudgetPlanInput, PlannedContextItem, PromptAssemblyPlan, ReductionInvocation,
-    ReductionOutcome,
+    FinalGuardReason, FinalGuardState, GlobalBudgetPlanInput, PlannedContextItem,
+    PromptAssemblyPlan, ReductionDegradedReason, ReductionInvocation, ReductionOutcome,
+    ReductionSkipReason, ReductionStageId,
 };
 
 #[test]
@@ -21,6 +22,89 @@ fn context_candidate_id_rejects_empty_or_whitespace_ids() {
 
     let id = ContextCandidateId::new(" stable:id ").expect("nonblank ID is valid");
     assert_eq!(id.as_str(), " stable:id ");
+}
+
+#[test]
+fn reduction_stage_and_control_reasons_have_stable_canonical_names() {
+    let stages = [
+        (
+            ReductionStageId::ToolProjectionReload,
+            "tool_projection_reload",
+        ),
+        (ReductionStageId::Microcompact, "microcompact"),
+        (
+            ReductionStageId::DeterministicAutocompact,
+            "deterministic_autocompact",
+        ),
+        (
+            ReductionStageId::TranscriptLlmAutocompact,
+            "transcript_llm_autocompact",
+        ),
+    ];
+    for (value, expected) in stages {
+        assert_eq!(value.canonical_name(), expected);
+    }
+
+    let skip_reasons = [
+        (ReductionSkipReason::BelowSoftTrigger, "below_soft_trigger"),
+        (ReductionSkipReason::DisabledByPolicy, "disabled_by_policy"),
+        (
+            ReductionSkipReason::ReplayRangeCovered,
+            "replay_range_covered",
+        ),
+        (ReductionSkipReason::NoEligibleInput, "no_eligible_input"),
+        (ReductionSkipReason::BreakerOpen, "breaker_open"),
+    ];
+    for (value, expected) in skip_reasons {
+        assert_eq!(value.canonical_name(), expected);
+    }
+
+    let degraded_reasons = [
+        (
+            ReductionDegradedReason::StageFailedContinue,
+            "stage_failed_continue",
+        ),
+        (
+            ReductionDegradedReason::ProvisionalRequestView,
+            "provisional_request_view",
+        ),
+        (ReductionDegradedReason::RemeasureFailed, "remeasure_failed"),
+    ];
+    for (value, expected) in degraded_reasons {
+        assert_eq!(value.canonical_name(), expected);
+    }
+}
+
+#[test]
+fn final_guard_states_and_reasons_have_stable_canonical_names() {
+    let states = [
+        (FinalGuardState::Safe, "safe"),
+        (FinalGuardState::ContinueReduction, "continue_reduction"),
+        (FinalGuardState::ContextExhausted, "context_exhausted"),
+    ];
+    for (value, expected) in states {
+        assert_eq!(value.canonical_name(), expected);
+    }
+
+    let reasons = [
+        (FinalGuardReason::WithinHardLimit, "within_hard_limit"),
+        (
+            FinalGuardReason::ReductionStillAvailable,
+            "reduction_still_available",
+        ),
+        (
+            FinalGuardReason::FinalHardLimitExceeded,
+            "final_hard_limit_exceeded",
+        ),
+        (FinalGuardReason::EnvelopeInvalid, "envelope_invalid"),
+        (
+            FinalGuardReason::PipelineIncompleteAtProviderBoundary,
+            "pipeline_incomplete_at_provider_boundary",
+        ),
+    ];
+    for (value, expected) in reasons {
+        assert_eq!(value.canonical_name(), expected);
+    }
 }
 
 #[test]

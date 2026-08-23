@@ -555,6 +555,103 @@ impl ContextReductionPolicy {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReductionStageId {
+    ToolProjectionReload,
+    Microcompact,
+    DeterministicAutocompact,
+    TranscriptLlmAutocompact,
+}
+
+impl ReductionStageId {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::ToolProjectionReload => "tool_projection_reload",
+            Self::Microcompact => "microcompact",
+            Self::DeterministicAutocompact => "deterministic_autocompact",
+            Self::TranscriptLlmAutocompact => "transcript_llm_autocompact",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReductionSkipReason {
+    BelowSoftTrigger,
+    DisabledByPolicy,
+    ReplayRangeCovered,
+    NoEligibleInput,
+    BreakerOpen,
+}
+
+impl ReductionSkipReason {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::BelowSoftTrigger => "below_soft_trigger",
+            Self::DisabledByPolicy => "disabled_by_policy",
+            Self::ReplayRangeCovered => "replay_range_covered",
+            Self::NoEligibleInput => "no_eligible_input",
+            Self::BreakerOpen => "breaker_open",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReductionDegradedReason {
+    StageFailedContinue,
+    ProvisionalRequestView,
+    RemeasureFailed,
+}
+
+impl ReductionDegradedReason {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::StageFailedContinue => "stage_failed_continue",
+            Self::ProvisionalRequestView => "provisional_request_view",
+            Self::RemeasureFailed => "remeasure_failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FinalGuardState {
+    Safe,
+    ContinueReduction,
+    ContextExhausted,
+}
+
+impl FinalGuardState {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Safe => "safe",
+            Self::ContinueReduction => "continue_reduction",
+            Self::ContextExhausted => "context_exhausted",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FinalGuardReason {
+    WithinHardLimit,
+    ReductionStillAvailable,
+    FinalHardLimitExceeded,
+    EnvelopeInvalid,
+    PipelineIncompleteAtProviderBoundary,
+}
+
+impl FinalGuardReason {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::WithinHardLimit => "within_hard_limit",
+            Self::ReductionStillAvailable => "reduction_still_available",
+            Self::FinalHardLimitExceeded => "final_hard_limit_exceeded",
+            Self::EnvelopeInvalid => "envelope_invalid",
+            Self::PipelineIncompleteAtProviderBoundary => {
+                "pipeline_incomplete_at_provider_boundary"
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReductionInvocation {
     SubmitPrompt,
     ToolLoopRecheck,
