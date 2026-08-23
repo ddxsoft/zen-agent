@@ -310,6 +310,11 @@ fn assert_runtime_event_domain_smoke() {
         effective_units_after: None,
         reduction_apply_mode: "no_apply".to_owned(),
         reduction_apply_degraded_reason: None,
+        reduction_applied_stages: Vec::new(),
+        reduction_skipped_stages: Vec::new(),
+        reduction_degraded_reasons: Vec::new(),
+        reduction_stage_remeasure_count: 0,
+        reduction_final_estimated_input_units: None,
     };
     let tool_requested = ToolCallRequestedPayload {
         tool_call_id: "call-1".to_owned(),
@@ -505,6 +510,11 @@ fn context_pressure_payload_carries_non_placeholder_accounting() {
         effective_units_after: None,
         reduction_apply_mode: "no_apply".to_owned(),
         reduction_apply_degraded_reason: None,
+        reduction_applied_stages: Vec::new(),
+        reduction_skipped_stages: Vec::new(),
+        reduction_degraded_reasons: Vec::new(),
+        reduction_stage_remeasure_count: 0,
+        reduction_final_estimated_input_units: None,
     };
 
     assert_eq!(payload.pressure_state, "WARN");
@@ -564,6 +574,11 @@ fn context_signal_payload_carries_safe_hybrid_recall_diagnostics() -> anyhow::Re
         effective_units_after: None,
         reduction_apply_mode: "no_apply".to_owned(),
         reduction_apply_degraded_reason: None,
+        reduction_applied_stages: Vec::new(),
+        reduction_skipped_stages: Vec::new(),
+        reduction_degraded_reasons: Vec::new(),
+        reduction_stage_remeasure_count: 0,
+        reduction_final_estimated_input_units: None,
     };
 
     let encoded = serde_json::to_string(&payload)?;
@@ -586,7 +601,7 @@ fn context_signal_payload_carries_safe_hybrid_recall_diagnostics() -> anyhow::Re
 }
 
 #[test]
-fn context_signal_payload_defaults_pressure_source_fields() -> anyhow::Result<()> {
+fn context_signal_legacy_json_defaults_m3_pipeline_fields() -> anyhow::Result<()> {
     let payload: ContextSignalEmittedPayload = serde_json::from_str(
         r#"{"task_id":"task-1","pressure_state":"OK","used_context_units":10,"max_context_units":8000,"note":"ok"}"#,
     )?;
@@ -595,6 +610,11 @@ fn context_signal_payload_defaults_pressure_source_fields() -> anyhow::Result<()
     assert_eq!(payload.pressure_source_legacy_alias, None);
     assert_eq!(payload.calibration_source, "");
     assert_eq!(payload.degraded_reason, None);
+    assert!(payload.reduction_applied_stages.is_empty());
+    assert!(payload.reduction_skipped_stages.is_empty());
+    assert!(payload.reduction_degraded_reasons.is_empty());
+    assert_eq!(payload.reduction_stage_remeasure_count, 0);
+    assert_eq!(payload.reduction_final_estimated_input_units, None);
     Ok(())
 }
 

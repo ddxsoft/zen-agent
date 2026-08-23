@@ -174,12 +174,31 @@ fn new_checkpoint_range_protects_later_stages_in_the_same_invocation() -> Result
 }
 
 #[test]
-fn pipeline_evidence_order_is_stable_across_repeated_runs() -> Result<()> {
+fn pipeline_trace_serializes_ordered_bounded_stage_evidence_summaries() -> Result<()> {
     let first = run_multi_stage_pipeline(Vec::new())?;
     let second = run_multi_stage_pipeline(Vec::new())?;
     assert_eq!(first.applied_stages, second.applied_stages);
     assert_eq!(first.skipped_stages, second.skipped_stages);
     assert_eq!(first.skipped_reasons, second.skipped_reasons);
+    assert!(first.applied_stages.len() <= 4);
+    assert!(first.skipped_stages.len() <= 4);
+    assert!(first.degraded_stages.len() <= 4);
+    assert!(first.stage_remeasure_count <= 4);
+    assert!(first.final_estimated_input_units > 0);
+    for stage in first
+        .applied_stages
+        .iter()
+        .chain(first.skipped_stages.iter())
+        .chain(first.degraded_stages.iter())
+    {
+        assert!([
+            "tool_projection_reload",
+            "microcompact",
+            "deterministic_autocompact",
+            "transcript_llm_autocompact",
+        ]
+        .contains(&stage.as_str()));
+    }
     Ok(())
 }
 

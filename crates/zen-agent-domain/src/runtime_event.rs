@@ -528,6 +528,16 @@ pub struct ContextSignalEmittedPayload {
     pub reduction_apply_mode: String,
     #[serde(default)]
     pub reduction_apply_degraded_reason: Option<String>,
+    #[serde(default)]
+    pub reduction_applied_stages: Vec<String>,
+    #[serde(default)]
+    pub reduction_skipped_stages: Vec<String>,
+    #[serde(default)]
+    pub reduction_degraded_reasons: Vec<String>,
+    #[serde(default)]
+    pub reduction_stage_remeasure_count: u32,
+    #[serde(default)]
+    pub reduction_final_estimated_input_units: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

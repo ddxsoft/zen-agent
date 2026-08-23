@@ -5594,6 +5594,11 @@ struct PromptTooLongThenSuccessModel {
     fail_on_call: usize,
 }
 
+#[derive(Debug, Clone)]
+struct BlockedFinalGuardModel {
+    calls: Arc<AtomicUsize>,
+}
+
 impl PromptTooLongThenSuccessModel {
     fn new(fail_on_call: usize) -> Self {
         Self {
@@ -5642,7 +5647,34 @@ impl ChatModelPort for PromptTooLongThenSuccessModel {
             streaming_unsupported_reason: None,
             tool_calls_state: "supported".to_owned(),
             tool_calls_unsupported_reason: None,
-            max_context_units: Some(4096),
+            max_context_units: Some(8_000),
+        }
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for BlockedFinalGuardModel {
+    async fn complete(
+        &self,
+        _request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatCompletionResult> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("must not be called"),
+            },
+        })
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "blocked-final-guard".to_owned(),
+            model: "blocked-final-guard".to_owned(),
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(1),
         }
     }
 }
@@ -5813,6 +5845,84 @@ impl ChatModelPort for HighProviderUsageStreamingModel {
             max_context_units: Some(4_096),
         }
     }
+}
+
+#[tokio::test]
+async fn planner_pipeline_guard_diagnostics_do_not_expose_request_content() -> Result<()> {
+    let db_url = temp_db_url("m3-pipeline-guard-redaction");
+    let model = PromptTooLongThenSuccessModel::new(1);
+    let service = build_test_app_with_database_url_and_chat_model(&db_url, model).await?;
+    let started = service.session().start_session().await?;
+    let sentinel = "M3_PIPELINE_GUARD_SECRET_SENTINEL";
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), sentinel.to_owned())
+        .await?;
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 128)
+        .await?;
+
+    let guards = diagnostics
+        .runtime_events
+        .iter()
+        .filter(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .collect::<Vec<_>>();
+    assert_eq!(guards.len(), 2);
+    assert!(guards.iter().all(|event| {
+        event.payload_json.contains("estimated_input_units")
+            && event.payload_json.contains("hard_input_limit_units")
+            && !event.payload_json.contains(sentinel)
+    }));
+    let context = diagnostics
+        .runtime_events
+        .iter()
+        .find(|event| event.event_kind == "ContextSignalEmitted")
+        .expect("context signal evidence");
+    for field in [
+        "reduction_applied_stages",
+        "reduction_skipped_stages",
+        "reduction_degraded_reasons",
+        "reduction_stage_remeasure_count",
+        "reduction_final_estimated_input_units",
+    ] {
+        assert!(context.payload_json.contains(field));
+    }
+    assert!(context.payload_json.contains("provisional_request_view"));
+    assert!(!context.payload_json.contains(sentinel));
+    Ok(())
+}
+
+#[tokio::test]
+async fn blocked_final_guard_is_visible_in_session_diagnostics() -> Result<()> {
+    let db_url = temp_db_url("m3-blocked-final-guard");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let service = build_test_app_with_database_url_and_chat_model(
+        &db_url,
+        BlockedFinalGuardModel {
+            calls: calls.clone(),
+        },
+    )
+    .await?;
+    let started = service.session().start_session().await?;
+    assert!(service
+        .session()
+        .submit_prompt(started.session_id.clone(), "bounded".to_owned())
+        .await
+        .is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 128)
+        .await?;
+    assert!(diagnostics.runtime_events.iter().any(|event| {
+        event.event_kind == "ContextFinalGuardEvaluated"
+            && event.payload_json.contains("envelope_invalid")
+            && event
+                .payload_json
+                .contains(r#""provider_call_allowed":false"#)
+    }));
+    Ok(())
 }
 
 #[tokio::test]

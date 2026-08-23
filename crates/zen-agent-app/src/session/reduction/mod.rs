@@ -915,6 +915,50 @@ pub(crate) fn apply_reduction_result_to_trace(
     trace.effective_units_after = Some(result.apply_metadata.effective_units_after);
     trace.reduction_apply_mode = result.apply_metadata.apply_mode.canonical_name().to_owned();
     trace.reduction_apply_degraded_reason = result.apply_metadata.degraded_reason.clone();
+    trace.reduction_applied_stages = result
+        .applied_stages
+        .iter()
+        .take(4)
+        .map(|evidence| evidence.stage_id.canonical_name().to_owned())
+        .collect();
+    trace.reduction_skipped_stages = result
+        .skipped_stages
+        .iter()
+        .take(4)
+        .map(|evidence| evidence.stage_id.canonical_name().to_owned())
+        .collect();
+    trace.reduction_degraded_reasons = result
+        .degraded_stages
+        .iter()
+        .filter_map(|evidence| bounded_reduction_degraded_reason(&evidence.reason))
+        .map(str::to_owned)
+        .take(4)
+        .collect();
+    if result.request_view_provisional
+        && trace.reduction_degraded_reasons.len() < 4
+        && !trace
+            .reduction_degraded_reasons
+            .iter()
+            .any(|reason| reason == "provisional_request_view")
+    {
+        trace
+            .reduction_degraded_reasons
+            .push("provisional_request_view".to_owned());
+    }
+    trace.reduction_stage_remeasure_count = result.stage_remeasure_count.min(4);
+    trace.reduction_final_estimated_input_units = Some(result.final_estimated_input_units);
+}
+
+fn bounded_reduction_degraded_reason(reason: &str) -> Option<&'static str> {
+    [
+        zen_agent_domain::ReductionDegradedReason::StageFailedContinue,
+        zen_agent_domain::ReductionDegradedReason::ProvisionalRequestView,
+        zen_agent_domain::ReductionDegradedReason::RemeasureFailed,
+    ]
+    .into_iter()
+    .find_map(|candidate| {
+        (reason == candidate.canonical_name()).then_some(candidate.canonical_name())
+    })
 }
 
 pub fn merge_production_reduction_trace_for_test(

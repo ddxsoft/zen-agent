@@ -521,6 +521,11 @@ impl PromptExecutionWorkflow {
             effective_units_after: trace.effective_units_after,
             reduction_apply_mode: trace.reduction_apply_mode.clone(),
             reduction_apply_degraded_reason: trace.reduction_apply_degraded_reason.clone(),
+            reduction_applied_stages: trace.reduction_applied_stages.clone(),
+            reduction_skipped_stages: trace.reduction_skipped_stages.clone(),
+            reduction_degraded_reasons: trace.reduction_degraded_reasons.clone(),
+            reduction_stage_remeasure_count: trace.reduction_stage_remeasure_count,
+            reduction_final_estimated_input_units: trace.reduction_final_estimated_input_units,
         }
     }
 
@@ -642,6 +647,20 @@ impl PromptExecutionWorkflow {
                 .unwrap_or_else(|| "no_apply".to_owned()),
             reduction_apply_degraded_reason: latest_context
                 .and_then(|payload| payload.reduction_apply_degraded_reason.clone()),
+            reduction_applied_stages: latest_context
+                .map(|payload| payload.reduction_applied_stages.clone())
+                .unwrap_or_default(),
+            reduction_skipped_stages: latest_context
+                .map(|payload| payload.reduction_skipped_stages.clone())
+                .unwrap_or_default(),
+            reduction_degraded_reasons: latest_context
+                .map(|payload| payload.reduction_degraded_reasons.clone())
+                .unwrap_or_default(),
+            reduction_stage_remeasure_count: latest_context
+                .map(|payload| payload.reduction_stage_remeasure_count)
+                .unwrap_or_default(),
+            reduction_final_estimated_input_units: latest_context
+                .and_then(|payload| payload.reduction_final_estimated_input_units),
         }
     }
 
