@@ -34,6 +34,7 @@ pub enum RuntimeEventKind {
     ProviderCostEstimated,
     TaskStateChanged,
     ContextSignalEmitted,
+    ContextFinalGuardEvaluated,
     KnowledgeRetrievalCompleted,
     AssistantTurnCompleted,
     TurnCancelled,
@@ -94,6 +95,7 @@ impl RuntimeEventKind {
             Self::ProviderCostEstimated => "ProviderCostEstimated",
             Self::TaskStateChanged => "TaskStateChanged",
             Self::ContextSignalEmitted => "ContextSignalEmitted",
+            Self::ContextFinalGuardEvaluated => "ContextFinalGuardEvaluated",
             Self::KnowledgeRetrievalCompleted => "KnowledgeRetrievalCompleted",
             Self::AssistantTurnCompleted => "AssistantTurnCompleted",
             Self::TurnCancelled => "TurnCancelled",
@@ -131,6 +133,22 @@ impl RuntimeEventKind {
             Self::ReactiveRetryAttemptRecorded => "ReactiveRetryAttemptRecorded",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextFinalGuardEvaluatedPayload {
+    pub task_id: String,
+    pub model_call_id: String,
+    pub attempt_id: String,
+    pub provider: String,
+    pub model: String,
+    pub state: String,
+    pub reason: String,
+    pub estimated_input_units: u32,
+    pub hard_input_limit_units: u32,
+    pub remaining_reducible_stage_count: u32,
+    pub degraded_stage_count: u32,
+    pub provider_call_allowed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

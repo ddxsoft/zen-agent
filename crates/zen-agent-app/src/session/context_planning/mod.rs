@@ -1,4 +1,5 @@
 pub(crate) mod candidate;
+pub(crate) mod envelope;
 pub(crate) mod estimator;
 pub(crate) mod planner;
 pub(crate) mod renderer;

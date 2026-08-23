@@ -200,6 +200,7 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "ProviderCostEstimated" => Ok(RuntimeEventKind::ProviderCostEstimated),
         "TaskStateChanged" => Ok(RuntimeEventKind::TaskStateChanged),
         "ContextSignalEmitted" => Ok(RuntimeEventKind::ContextSignalEmitted),
+        "ContextFinalGuardEvaluated" => Ok(RuntimeEventKind::ContextFinalGuardEvaluated),
         "AssistantTurnCompleted" => Ok(RuntimeEventKind::AssistantTurnCompleted),
         "TurnCancelled" => Ok(RuntimeEventKind::TurnCancelled),
         "SessionInterrupted" => Ok(RuntimeEventKind::SessionInterrupted),

@@ -36,6 +36,287 @@ struct ShadowParityModel {
     requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
 }
 
+#[derive(Clone)]
+struct FinalGuardRecordingModel {
+    calls: Arc<Mutex<u32>>,
+    max_context_units: Option<u32>,
+}
+
+#[derive(Clone)]
+struct FinalGuardToolLoopModel {
+    calls: Arc<Mutex<u32>>,
+}
+
+#[derive(Clone)]
+struct ReactiveGuardModel {
+    calls: Arc<Mutex<u32>>,
+}
+
+#[async_trait]
+impl ChatModelPort for ReactiveGuardModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let mut calls = self.calls.lock().expect("calls lock");
+        *calls += 1;
+        if *calls == 1 {
+            return Err(NormalizedProviderError::prompt_too_long("reactive fixture").into());
+        }
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("reactive retry guarded"),
+            },
+        })
+    }
+
+    fn supports_streaming(&self) -> bool {
+        false
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "reactive-guard".to_owned(),
+            model: "reactive-guard".to_owned(),
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("test".to_owned()),
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(8_000),
+        }
+    }
+
+    fn reliability_policy(&self) -> ModelReliabilityPolicy {
+        ModelReliabilityPolicy {
+            transient_recovery_enabled: true,
+            max_attempts_per_provider: 2,
+            max_total_attempts: 2,
+            base_delay_ms: 0,
+            max_delay_ms: 0,
+            client_rebuild_after_failures: None,
+            fallback_enabled: false,
+        }
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for FinalGuardToolLoopModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let mut calls = self.calls.lock().expect("calls lock");
+        *calls += 1;
+        Ok(if *calls == 1 {
+            ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "final-guard-tool-loop".to_owned(),
+                        tool_name: "native.echo".to_owned(),
+                        arguments_json: serde_json::json!({
+                            "text": "FINAL_GUARD_TOOL_OUTPUT ".repeat(2_000)
+                        })
+                        .to_string(),
+                    }],
+                },
+            }
+        } else {
+            ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant("must not reach second call"),
+                },
+            }
+        })
+    }
+
+    fn supports_streaming(&self) -> bool {
+        false
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "final-guard-tool-loop".to_owned(),
+            model: "final-guard-tool-loop".to_owned(),
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("test".to_owned()),
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(8_000),
+        }
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for FinalGuardRecordingModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        *self.calls.lock().expect("calls lock") += 1;
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("must not be called"),
+            },
+        })
+    }
+
+    fn supports_streaming(&self) -> bool {
+        false
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "final-guard-recording".to_owned(),
+            model: "final-guard-recording".to_owned(),
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("test".to_owned()),
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: self.max_context_units,
+        }
+    }
+}
+
+#[tokio::test]
+async fn submit_prompt_final_guard_blocks_oversize_when_reduction_disabled() -> Result<()> {
+    let calls = Arc::new(Mutex::new(0));
+    let model = FinalGuardRecordingModel {
+        calls: calls.clone(),
+        max_context_units: Some(2_048),
+    };
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.orchestrator_enabled = false;
+    reduction.new_reduction_stages_enabled = false;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_app_with_chat_model(model)
+        .await?;
+    let started = service.session().start_session().await?;
+    let sentinel = "FINAL_GUARD_RAW_PROMPT_SENTINEL ".repeat(2_000);
+    assert!(service
+        .session()
+        .submit_prompt(started.session_id.clone(), sentinel.clone())
+        .await
+        .is_err());
+    assert_eq!(*calls.lock().expect("calls lock"), 0);
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let guard = events
+        .iter()
+        .find(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .expect("final guard evidence");
+    assert!(guard.payload_json.contains("final_hard_limit_exceeded"));
+    assert!(!guard.payload_json.contains(&sentinel));
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "ProviderErrorClassified"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn envelope_invalid_records_guard_evidence_and_never_calls_provider() -> Result<()> {
+    let calls = Arc::new(Mutex::new(0));
+    let model = FinalGuardRecordingModel {
+        calls: calls.clone(),
+        max_context_units: Some(1),
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model)
+        .await?;
+    let started = service.session().start_session().await?;
+    assert!(service
+        .session()
+        .submit_prompt(started.session_id.clone(), "bounded prompt".to_owned())
+        .await
+        .is_err());
+    assert_eq!(*calls.lock().expect("calls lock"), 0);
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let guard = events
+        .iter()
+        .find(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .expect("final guard evidence");
+    assert!(guard.payload_json.contains("envelope_invalid"));
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "ProviderErrorClassified"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn tool_loop_final_guard_blocks_only_the_oversize_second_provider_call() -> Result<()> {
+    let calls = Arc::new(Mutex::new(0));
+    let model = FinalGuardToolLoopModel {
+        calls: calls.clone(),
+    };
+    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
+    reduction.orchestrator_enabled = false;
+    reduction.new_reduction_stages_enabled = false;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(reduction)
+        .build_app_with_chat_model(model)
+        .await?;
+    let started = service.session().start_session().await?;
+    assert!(service
+        .session()
+        .submit_prompt(started.session_id.clone(), "start tool loop".to_owned())
+        .await
+        .is_err());
+    assert_eq!(*calls.lock().expect("calls lock"), 1);
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let guard_events = events
+        .iter()
+        .filter(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .collect::<Vec<_>>();
+    assert_eq!(guard_events.len(), 2);
+    assert!(guard_events[0]
+        .payload_json
+        .contains(r#""provider_call_allowed":true"#));
+    assert!(guard_events[1]
+        .payload_json
+        .contains("final_hard_limit_exceeded"));
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "ProviderErrorClassified"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn reactive_retry_request_is_guarded_after_compaction_refresh() -> Result<()> {
+    let calls = Arc::new(Mutex::new(0));
+    let model = ReactiveGuardModel {
+        calls: calls.clone(),
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model)
+        .await?;
+    let started = service.session().start_session().await?;
+    let reply = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "reactive guard prompt".to_owned(),
+        )
+        .await?;
+    assert_eq!(reply.assistant_text, "reactive retry guarded");
+    assert_eq!(*calls.lock().expect("calls lock"), 2);
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let guards = events
+        .iter()
+        .filter(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .collect::<Vec<_>>();
+    assert_eq!(guards.len(), 2);
+    assert!(guards.iter().all(|event| event
+        .payload_json
+        .contains(r#""provider_call_allowed":true"#)));
+    assert_ne!(
+        serde_json::from_str::<serde_json::Value>(&guards[0].payload_json)?["attempt_id"],
+        serde_json::from_str::<serde_json::Value>(&guards[1].payload_json)?["attempt_id"]
+    );
+    Ok(())
+}
+
 #[async_trait]
 impl ChatModelPort for ShadowParityModel {
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
@@ -114,7 +395,7 @@ async fn capture_shadow_parity_requests(
 }
 
 #[tokio::test]
-async fn global_planner_shadow_keeps_legacy_request_byte_for_byte() -> Result<()> {
+async fn shadow_on_off_preserves_guarded_legacy_request_bytes() -> Result<()> {
     let (shadow_off, shadow_off_events) = capture_shadow_parity_requests(false).await?;
     let (shadow_on, shadow_on_events) = capture_shadow_parity_requests(true).await?;
 
@@ -181,6 +462,7 @@ struct FallbackScriptModel {
     attempts: Arc<Mutex<Vec<ModelAttemptContext>>>,
     fallback_tool_capabilities: Vec<bool>,
     fallback_succeeds: bool,
+    fallback_max_context_units: Option<u32>,
 }
 
 impl FallbackScriptModel {
@@ -189,6 +471,7 @@ impl FallbackScriptModel {
             attempts: Arc::new(Mutex::new(Vec::new())),
             fallback_tool_capabilities: vec![fallback_supports_tools],
             fallback_succeeds: true,
+            fallback_max_context_units: None,
         }
     }
 
@@ -256,7 +539,7 @@ impl ChatModelPort for FallbackScriptModel {
                     format!("fallback-model-{index}"),
                     *supports_tools,
                     false,
-                    None,
+                    self.fallback_max_context_units,
                     Duration::from_secs(1),
                     Duration::from_secs(1),
                 )
@@ -723,6 +1006,39 @@ async fn retry_sequence_is_identical_after_a_successful_tool_result() -> Result<
     assert!(observed[1..]
         .windows(2)
         .all(|pair| pair[0].identity.model_call_id == pair[1].identity.model_call_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn final_guard_recomputes_for_smaller_fallback_route() -> Result<()> {
+    let mut model = FallbackScriptModel::new(true);
+    model.fallback_max_context_units = Some(1_200);
+    let attempts = model.attempts.clone();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model)
+        .await?;
+    let started = service.session().start_session().await?;
+    assert!(service
+        .session()
+        .submit_prompt(started.session_id.clone(), "hello".to_owned())
+        .await
+        .is_err());
+    let observed = attempts.lock().expect("attempts lock").clone();
+    assert_eq!(observed.len(), 3, "fallback provider must not be called");
+    assert!(observed
+        .iter()
+        .all(|attempt| attempt.fallback_route_index.is_none()));
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    assert!(events.iter().any(|event| {
+        event.event_kind == "ContextFinalGuardEvaluated"
+            && event.payload_json.contains("fallback-model-0")
+            && event
+                .payload_json
+                .contains(r#""provider_call_allowed":false"#)
+    }));
     Ok(())
 }
 

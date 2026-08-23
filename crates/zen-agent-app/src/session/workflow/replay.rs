@@ -156,6 +156,7 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::ProviderCostEstimated
             | RuntimeEventKind::TaskStateChanged
             | RuntimeEventKind::ContextSignalEmitted
+            | RuntimeEventKind::ContextFinalGuardEvaluated
             | RuntimeEventKind::TurnCancelled
             | RuntimeEventKind::ProviderErrorClassified
             | RuntimeEventKind::ModelRetryScheduled

@@ -1,14 +1,43 @@
 use zen_agent_domain::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
-    AssistantTurnCompletedPayload, ContextSignalEmittedPayload, ModelCallCompletedPayload,
-    ModelCallStartedPayload, NormalizedProviderError, ProviderErrorClassifiedPayload,
-    ProviderUsageRecordedPayload, RuntimeEventKind, SessionInterruptedPayload,
-    SessionResumedPayload, SessionSkillStateRestoredPayload, SkillContextSkippedPayload,
-    SkillPromptIndexMeasuredPayload, TaskStateChangedPayload, ToolCallCompletedPayload,
-    ToolCallRequestedPayload, ToolCallStartedPayload, TurnCancelledPayload,
-    UserPromptSubmittedPayload,
+    AssistantTurnCompletedPayload, ContextFinalGuardEvaluatedPayload, ContextSignalEmittedPayload,
+    ModelCallCompletedPayload, ModelCallStartedPayload, NormalizedProviderError,
+    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventKind,
+    SessionInterruptedPayload, SessionResumedPayload, SessionSkillStateRestoredPayload,
+    SkillContextSkippedPayload, SkillPromptIndexMeasuredPayload, TaskStateChangedPayload,
+    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
+    TurnCancelledPayload, UserPromptSubmittedPayload,
 };
+
+#[test]
+fn final_guard_event_payload_is_bounded_and_round_trips() -> anyhow::Result<()> {
+    assert_eq!(
+        RuntimeEventKind::ContextFinalGuardEvaluated.as_str(),
+        "ContextFinalGuardEvaluated"
+    );
+    let payload = ContextFinalGuardEvaluatedPayload {
+        task_id: "task-1".to_owned(),
+        model_call_id: "call-1".to_owned(),
+        attempt_id: "attempt-1".to_owned(),
+        provider: "provider-1".to_owned(),
+        model: "model-1".to_owned(),
+        state: "context_exhausted".to_owned(),
+        reason: "final_hard_limit_exceeded".to_owned(),
+        estimated_input_units: 2_001,
+        hard_input_limit_units: 2_000,
+        remaining_reducible_stage_count: 0,
+        degraded_stage_count: 1,
+        provider_call_allowed: false,
+    };
+    let json = serde_json::to_string(&payload)?;
+    assert_eq!(
+        serde_json::from_str::<ContextFinalGuardEvaluatedPayload>(&json)?,
+        payload
+    );
+    assert!(!json.contains("prompt"));
+    Ok(())
+}
 
 #[test]
 fn provider_usage_legacy_json_defaults_calibration_fields() -> anyhow::Result<()> {
