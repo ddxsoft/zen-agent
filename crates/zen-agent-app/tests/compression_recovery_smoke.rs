@@ -3198,7 +3198,10 @@ fn no_apply_metadata_preserves_original_messages_on_units_mismatch() -> Result<(
         outcome.apply_metadata.apply_mode,
         zen_agent_domain::ReductionApplyMode::NoApply
     );
-    assert!(outcome.skipped_stages.iter().any(|stage| stage == "microcompact"));
+    assert!(outcome
+        .skipped_stages
+        .iter()
+        .any(|stage| stage == "microcompact"));
     assert_eq!(outcome.messages, original_messages);
     assert_eq!(outcome.stats.bytes_freed, 0);
     Ok(())
@@ -3637,8 +3640,6 @@ fn reduction_recheck_compares_percent_to_percent() {
     ]
     .concat();
     assert!(!source.contains(&legacy_units_percent_comparison));
-    assert!(source.contains(
-        "utilization_percent(state.current_estimated_input_units, max_units)"
-    ));
+    assert!(source.contains("utilization_percent(state.current_estimated_input_units, max_units)"));
     assert!(source.contains("< input.policy.compaction_trigger_percent"));
 }

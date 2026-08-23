@@ -648,8 +648,10 @@ pub fn run_composable_reduction_pipeline_with_request_view_for_test(
     Ok(production_reduction_test_outcome(result))
 }
 
+pub type StageControlTestInput = (String, String, Option<String>, Option<(i64, i64)>);
+
 pub fn accumulate_stage_controls_for_test(
-    controls: Vec<(String, String, Option<String>, Option<(i64, i64)>)>,
+    controls: Vec<StageControlTestInput>,
 ) -> StageAccumulationTestOutcome {
     let mut state = pipeline::ReductionPipelineState::new(
         vec![ModelMessage::system("fixture")],

@@ -215,10 +215,7 @@ async fn tool_loop_rechecks_context_pressure_before_second_model_call() -> Resul
         .session()
         .submit_prompt(
             started.session_id.clone(),
-            format!(
-                "please use a tool to echo hello {}",
-                "context ".repeat(500)
-            ),
+            format!("please use a tool to echo hello {}", "context ".repeat(500)),
         )
         .await?;
     let events = service

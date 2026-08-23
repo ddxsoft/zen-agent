@@ -546,30 +546,29 @@ fn record_execution(
         }
     }
     state.record(execution, remaining);
-    if changed {
-        if remeasure_reduction_state(
+    if changed
+        && remeasure_reduction_state(
             state,
             request_view,
             &crate::session::context_planning::estimator::CharFallbackContextUnitEstimator,
         )
         .is_err()
-        {
-            let units = state.current_estimated_input_units;
-            state.degraded_stages.push(ReductionStageEvidence {
-                stage_id: state
-                    .applied_stages
-                    .last()
-                    .map(|evidence| evidence.stage_id)
-                    .unwrap_or(ReductionStageId::ToolProjectionReload),
-                reason: zen_agent_domain::ReductionDegradedReason::RemeasureFailed
-                    .canonical_name()
-                    .to_owned(),
-                before_input_units: units,
-                after_input_units: units,
-                source_range: None,
-            });
-            state.remaining_reducible_stage_count = 0;
-        }
+    {
+        let units = state.current_estimated_input_units;
+        state.degraded_stages.push(ReductionStageEvidence {
+            stage_id: state
+                .applied_stages
+                .last()
+                .map(|evidence| evidence.stage_id)
+                .unwrap_or(ReductionStageId::ToolProjectionReload),
+            reason: zen_agent_domain::ReductionDegradedReason::RemeasureFailed
+                .canonical_name()
+                .to_owned(),
+            before_input_units: units,
+            after_input_units: units,
+            source_range: None,
+        });
+        state.remaining_reducible_stage_count = 0;
     }
 }
 
