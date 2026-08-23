@@ -757,6 +757,8 @@ async fn submit_prompt_runs_guard_linked_pipeline_when_new_stages_enabled() -> R
         snapshot.prompt_trace.reduction_stage == "microcompact"
             || snapshot.prompt_trace.reduction_stage == "deterministic_autocompact"
             || snapshot.prompt_trace.reduction_stage == "replay_sequence_guard"
+            || snapshot.prompt_trace.reduction_stage
+                == zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT
             || (snapshot.prompt_trace.reduction_stage == "guard"
                 && snapshot.prompt_trace.reduction_outcome == "noop"),
         "unexpected reduction stage={} outcome={} used={} max={}",
@@ -806,6 +808,8 @@ async fn submit_prompt_final_recheck_uses_applied_messages() -> Result<()> {
         snapshot.prompt_trace.reduction_stage == "microcompact"
             || snapshot.prompt_trace.reduction_stage == "deterministic_autocompact"
             || snapshot.prompt_trace.reduction_stage == "replay_sequence_guard"
+            || snapshot.prompt_trace.reduction_stage
+                == zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT
             || snapshot.prompt_trace.reduction_stage == "guard"
     );
     if snapshot.prompt_trace.reduction_stage == "microcompact"
@@ -828,7 +832,7 @@ async fn submit_prompt_final_recheck_uses_applied_messages() -> Result<()> {
 async fn submit_prompt_transcript_llm_same_turn_utilization_drops_via_pipeline() -> Result<()> {
     let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
     reduction.new_reduction_stages_enabled = true;
-    reduction.deterministic_autocompact_enabled = true;
+    reduction.deterministic_autocompact_enabled = false;
     reduction.transcript_llm_autocompact_enabled = true;
     reduction.compaction_trigger_percent = 1;
     reduction.hard_limit_percent = 100;
@@ -838,7 +842,7 @@ async fn submit_prompt_transcript_llm_same_turn_utilization_drops_via_pipeline()
 
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_context_reduction_policy(reduction)
-        .build_memory_aware()
+        .build_memory_aware_with_max_context_units(Some(32_000))
         .await?;
     let started = service.session().start_session().await?;
 
@@ -1242,7 +1246,7 @@ async fn submit_prompt_uses_provider_metadata_for_pre_call_pressure_limit() -> R
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
         .build_app_with_chat_model(ProviderLimitedChatModel {
-            max_context_units: Some(4096),
+            max_context_units: Some(8_000),
         })
         .await?;
     let started = service.session().start_session().await?;
@@ -1264,7 +1268,7 @@ async fn submit_prompt_uses_provider_metadata_for_pre_call_pressure_limit() -> R
         .find(|event| event.event_kind == "ContextSignalEmitted")
         .expect("context signal");
 
-    assert!(context.payload_json.contains("\"max_context_units\":4096"));
+    assert!(context.payload_json.contains("\"max_context_units\":8000"));
     assert!(context
         .payload_json
         .contains("\"pressure_source\":\"provider_metadata_estimate\""));
@@ -1388,7 +1392,7 @@ async fn workspace_override_is_clamped_to_provider_window() -> Result<()> {
         .with_database_url(&db_url)
         .with_context_budget_policy(policy)
         .build_app_with_chat_model(ProviderLimitedChatModel {
-            max_context_units: Some(4096),
+            max_context_units: Some(8_000),
         })
         .await?;
     let started = service.session().start_session().await?;
@@ -1410,7 +1414,7 @@ async fn workspace_override_is_clamped_to_provider_window() -> Result<()> {
         .find(|event| event.event_kind == "ContextSignalEmitted")
         .expect("context signal");
 
-    assert!(context.payload_json.contains("\"max_context_units\":4096"));
+    assert!(context.payload_json.contains("\"max_context_units\":8000"));
     assert!(context
         .payload_json
         .contains("\"provider_window_clamped\":true"));
@@ -1904,7 +1908,9 @@ async fn draft_resume_prompt_does_not_execute_tools_even_if_action_summary_menti
 #[tokio::test]
 async fn workspace_without_reduction_override_preserves_default_off_submit_prompt() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_app()
+        .build_app_with_chat_model(ProviderLimitedChatModel {
+            max_context_units: Some(32_000),
+        })
         .await?;
     let started = service.session().start_session().await?;
 
@@ -1937,7 +1943,9 @@ async fn workspace_without_reduction_override_preserves_default_off_submit_promp
 #[tokio::test]
 async fn workspace_canary_override_applies_reduction_on_submit_prompt() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_app()
+        .build_app_with_chat_model(ProviderLimitedChatModel {
+            max_context_units: Some(32_000),
+        })
         .await?;
     let started = service.session().start_session().await?;
     service
