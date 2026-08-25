@@ -1,0 +1,25 @@
+{
+  "case_id": "tool-heavy",
+  "messages": [
+    {
+      "role": "system",
+      "content": "Use only provider-visible tools and retain the active tool chain."
+    },
+    {
+      "role": "user",
+      "content": "Inspect the workspace and report the bounded result."
+    }
+  ],
+  "tools": [
+    {
+      "name": "native.fs.read",
+      "description": "Read one workspace file by its exact path.",
+      "input_schema_json": "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}"
+    },
+    {
+      "name": "native.git.status",
+      "description": "Read the bounded repository status.",
+      "input_schema_json": "{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "case_id": "required-and-optional",
+  "messages": [
+    {
+      "role": "system",
+      "content": "Follow the active workspace policy and preserve critical instructions."
+    },
+    {
+      "role": "assistant",
+      "content": "Earlier bounded replay context."
+    },
+    {
+      "role": "user",
+      "content": "Summarize the current implementation status."
+    }
+  ],
+  "tools": []
+}

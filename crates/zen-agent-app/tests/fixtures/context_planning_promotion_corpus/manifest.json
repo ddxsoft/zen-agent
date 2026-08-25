@@ -1,0 +1,17 @@
+{
+  "schema_version": "v0.19.0-m4-context-corpus-v1",
+  "cases": [
+    {
+      "case_id": "tool-heavy",
+      "file": "tool_heavy.json"
+    },
+    {
+      "case_id": "oversized-replay",
+      "file": "oversized_replay.json"
+    },
+    {
+      "case_id": "required-and-optional",
+      "file": "required_and_optional.json"
+    }
+  ]
+}

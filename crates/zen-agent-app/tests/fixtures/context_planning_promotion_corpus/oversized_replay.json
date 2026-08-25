@@ -1,0 +1,26 @@
+{
+  "case_id": "oversized-replay",
+  "messages": [
+    {
+      "role": "system",
+      "content": "Retain the current user request and remove lower-value replay first."
+    },
+    {
+      "role": "assistant",
+      "content": "Replay frame 0001 contains historical observations that are safe to omit when the context budget is exhausted."
+    },
+    {
+      "role": "assistant",
+      "content": "Replay frame 0002 contains repeated historical observations that are safe to omit when the context budget is exhausted."
+    },
+    {
+      "role": "assistant",
+      "content": "Replay frame 0003 contains repeated historical observations that are safe to omit when the context budget is exhausted."
+    },
+    {
+      "role": "user",
+      "content": "Keep this current request even when replay must be reduced."
+    }
+  ],
+  "tools": []
+}
