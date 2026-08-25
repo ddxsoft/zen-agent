@@ -1078,9 +1078,14 @@ impl RuntimeArchitecture {
             .unwrap_or_else(|| {
                 digest_context_reduction_policy(&self.options.context_reduction_policy)
             });
+        let mut release_default = self.options.context_reduction_policy.clone();
+        release_default.global_context_planner_shadow_enabled |= self
+            .options
+            .context_budget_policy
+            .global_context_planner_shadow_enabled;
         let resolved = zen_agent_domain::ContextReductionPolicy::resolve(
             zen_agent_domain::ContextReductionPolicyResolutionInput {
-                release_default: self.options.context_reduction_policy.clone(),
+                release_default,
                 workspace_override: override_record.map(|record| record.override_policy),
             },
         );
@@ -5384,6 +5389,15 @@ impl RuntimeArchitecture {
         let resolved_reduction_policy = self
             .resolved_context_reduction_policy_for_workspace(&session.workspace_id)
             .await?;
+        snapshot.context_planning_seed.mode = resolved_reduction_policy.context_planning_mode;
+        snapshot.context_planning_seed.shadow_enabled = resolved_reduction_policy
+            .policy
+            .global_context_planner_shadow_enabled;
+        snapshot.context_planning_seed.pipeline_enabled = resolved_reduction_policy
+            .policy
+            .composable_reduction_pipeline_enabled;
+        snapshot.context_planning_seed.normalization_reason =
+            resolved_reduction_policy.normalization_reason;
         let transcript_model_label = resolved_reduction_policy
             .policy
             .transcript_summarizer_model

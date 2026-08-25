@@ -634,6 +634,180 @@ fn context_reduction_policy_default_parity_with_v0_10_3() {
     assert!(!resolved.policy.deterministic_autocompact_enabled);
     assert!(!resolved.policy.tool_llm_summarizer_enabled);
     assert!(!resolved.policy.transcript_llm_autocompact_enabled);
+    assert!(!resolved.policy.global_context_planner_enabled);
+    assert!(!resolved.policy.global_context_planner_shadow_enabled);
+    assert!(!resolved.policy.composable_reduction_pipeline_enabled);
+    assert_eq!(
+        resolved.context_planning_mode,
+        zen_agent_domain::ContextPlanningRuntimeMode::Legacy
+    );
+    assert_eq!(resolved.normalization_reason, None);
+}
+
+#[test]
+fn context_planning_rollout_matrix_resolves_only_legal_modes() {
+    use zen_agent_domain::{
+        ContextPlanningPolicyNormalizationReason, ContextPlanningRuntimeMode,
+        ContextReductionPolicyResolutionInput,
+    };
+
+    let cases = [
+        (
+            false,
+            false,
+            false,
+            ContextPlanningRuntimeMode::Legacy,
+            None,
+        ),
+        (false, true, false, ContextPlanningRuntimeMode::Shadow, None),
+        (true, false, true, ContextPlanningRuntimeMode::Planned, None),
+        (true, true, true, ContextPlanningRuntimeMode::Planned, None),
+        (
+            false,
+            false,
+            true,
+            ContextPlanningRuntimeMode::Legacy,
+            Some(ContextPlanningPolicyNormalizationReason::PipelineRequiresPlanner),
+        ),
+        (
+            false,
+            true,
+            true,
+            ContextPlanningRuntimeMode::Shadow,
+            Some(ContextPlanningPolicyNormalizationReason::PipelineRequiresPlanner),
+        ),
+        (
+            true,
+            false,
+            false,
+            ContextPlanningRuntimeMode::Legacy,
+            Some(ContextPlanningPolicyNormalizationReason::PlannerRequiresPipeline),
+        ),
+        (
+            true,
+            true,
+            false,
+            ContextPlanningRuntimeMode::Shadow,
+            Some(ContextPlanningPolicyNormalizationReason::PlannerRequiresPipeline),
+        ),
+    ];
+
+    for (planner, shadow, pipeline, expected_mode, expected_reason) in cases {
+        let resolved = ContextReductionPolicy::resolve(ContextReductionPolicyResolutionInput {
+            release_default: ContextReductionPolicy {
+                global_context_planner_enabled: planner,
+                global_context_planner_shadow_enabled: shadow,
+                composable_reduction_pipeline_enabled: pipeline,
+                ..ContextReductionPolicy::default()
+            },
+            workspace_override: None,
+        });
+
+        assert_eq!(resolved.context_planning_mode, expected_mode);
+        assert_eq!(resolved.normalization_reason, expected_reason);
+        assert!(!resolved.canary_active);
+        assert_eq!(
+            resolved.policy.global_context_planner_enabled,
+            expected_mode == ContextPlanningRuntimeMode::Planned
+        );
+        assert_eq!(
+            resolved.policy.composable_reduction_pipeline_enabled,
+            expected_mode == ContextPlanningRuntimeMode::Planned
+        );
+    }
+}
+
+#[test]
+fn context_planning_rollout_vocabulary_has_stable_names() {
+    use zen_agent_domain::{ContextPlanningPolicyNormalizationReason, ContextPlanningRuntimeMode};
+
+    assert_eq!(
+        ContextPlanningRuntimeMode::Legacy.canonical_name(),
+        "legacy"
+    );
+    assert_eq!(
+        ContextPlanningRuntimeMode::Shadow.canonical_name(),
+        "shadow"
+    );
+    assert_eq!(
+        ContextPlanningRuntimeMode::Planned.canonical_name(),
+        "planned"
+    );
+    assert_eq!(
+        ContextPlanningPolicyNormalizationReason::PipelineRequiresPlanner.canonical_name(),
+        "pipeline_requires_planner"
+    );
+    assert_eq!(
+        ContextPlanningPolicyNormalizationReason::PlannerRequiresPipeline.canonical_name(),
+        "planner_requires_pipeline"
+    );
+}
+
+#[test]
+fn workspace_planning_override_beats_release_defaults_without_rewriting_raw_json() {
+    use zen_agent_domain::{
+        ContextPlanningRolloutOverride, ContextPlanningRuntimeMode, ContextReductionPolicyOverride,
+        ContextReductionPolicyResolutionInput,
+    };
+
+    let raw_json =
+        r#"{"planning":{"planner_enabled":false,"shadow_enabled":false,"pipeline_enabled":false}}"#;
+    let original = raw_json.to_owned();
+    let workspace_override: ContextReductionPolicyOverride =
+        serde_json::from_str(raw_json).expect("workspace override");
+    assert_eq!(
+        workspace_override.planning,
+        Some(ContextPlanningRolloutOverride {
+            planner_enabled: Some(false),
+            shadow_enabled: Some(false),
+            pipeline_enabled: Some(false),
+        })
+    );
+
+    let resolved = ContextReductionPolicy::resolve(ContextReductionPolicyResolutionInput {
+        release_default: ContextReductionPolicy {
+            global_context_planner_enabled: true,
+            global_context_planner_shadow_enabled: true,
+            composable_reduction_pipeline_enabled: true,
+            ..ContextReductionPolicy::default()
+        },
+        workspace_override: Some(workspace_override),
+    });
+
+    assert_eq!(
+        resolved.context_planning_mode,
+        ContextPlanningRuntimeMode::Legacy
+    );
+    assert_eq!(resolved.normalization_reason, None);
+    assert!(!resolved.canary_active);
+    assert_eq!(raw_json, original);
+}
+
+#[test]
+fn workspace_planning_override_resolving_planned_is_the_only_canary() {
+    use zen_agent_domain::{
+        ContextPlanningRolloutOverride, ContextPlanningRuntimeMode, ContextReductionPolicyOverride,
+        ContextReductionPolicyResolutionInput,
+    };
+
+    let resolved = ContextReductionPolicy::resolve(ContextReductionPolicyResolutionInput {
+        release_default: ContextReductionPolicy::default(),
+        workspace_override: Some(ContextReductionPolicyOverride {
+            planning: Some(ContextPlanningRolloutOverride {
+                planner_enabled: Some(true),
+                shadow_enabled: Some(false),
+                pipeline_enabled: Some(true),
+            }),
+            ..ContextReductionPolicyOverride::default()
+        }),
+    });
+
+    assert_eq!(
+        resolved.context_planning_mode,
+        ContextPlanningRuntimeMode::Planned
+    );
+    assert_eq!(resolved.normalization_reason, None);
+    assert!(resolved.canary_active);
 }
 
 #[test]
@@ -657,7 +831,7 @@ fn workspace_reduction_override_enables_canary_stages_only() {
         resolved.policy_source,
         zen_agent_domain::ContextPolicySource::WorkspaceOverride
     );
-    assert!(resolved.canary_active);
+    assert!(!resolved.canary_active);
     assert!(resolved.policy.new_reduction_stages_enabled);
     assert!(resolved.policy.microcompact_enabled);
     assert!(resolved.policy.deterministic_autocompact_enabled);
@@ -689,7 +863,7 @@ fn workspace_reduction_override_cannot_enable_llm_stages() {
         },
     );
 
-    assert!(resolved.canary_active);
+    assert!(!resolved.canary_active);
     assert!(!resolved.policy.tool_llm_summarizer_enabled);
     assert!(!resolved.policy.transcript_llm_autocompact_enabled);
 }
@@ -770,7 +944,7 @@ fn context_reduction_policy_deterministic_override_does_not_enable_llm_flags() {
         },
     );
 
-    assert!(resolved.canary_active);
+    assert!(!resolved.canary_active);
     assert!(resolved.policy.new_reduction_stages_enabled);
     assert!(resolved.policy.microcompact_enabled);
     assert!(resolved.policy.deterministic_autocompact_enabled);

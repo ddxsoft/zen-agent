@@ -50,6 +50,42 @@ async fn context_planning_seed_locates_sections_replay_and_current_user_by_stabl
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn legacy_budget_shadow_flag_enables_effective_shadow_without_enabling_planner() -> Result<()>
+{
+    assert_legacy_budget_shadow_compatibility().await
+}
+
+#[tokio::test]
+async fn global_context_planner_shadow_legacy_budget_compatibility() -> Result<()> {
+    assert_legacy_budget_shadow_compatibility().await
+}
+
+async fn assert_legacy_budget_shadow_compatibility() -> Result<()> {
+    let mut budget_policy = ContextBudgetPolicy::legacy_default();
+    budget_policy.global_context_planner_shadow_enabled = true;
+    let reduction_policy = zen_agent_domain::ContextReductionPolicy::default();
+    assert!(!reduction_policy.global_context_planner_enabled);
+    assert!(!reduction_policy.global_context_planner_shadow_enabled);
+    assert!(!reduction_policy.composable_reduction_pipeline_enabled);
+
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(budget_policy)
+        .with_context_reduction_policy(reduction_policy)
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "compatibility shadow")
+        .await?;
+
+    assert_eq!(
+        snapshot.context_planning_rollout_for_test(),
+        ("shadow", true, false, None)
+    );
+    Ok(())
+}
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
 
 #[test]

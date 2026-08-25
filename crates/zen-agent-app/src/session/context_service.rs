@@ -86,6 +86,20 @@ impl PromptContextSnapshot {
     pub fn context_planning_candidates_for_test(&self) -> &[zen_agent_domain::ContextCandidate] {
         &self.context_planning_seed.candidates
     }
+
+    #[doc(hidden)]
+    pub fn context_planning_rollout_for_test(
+        &self,
+    ) -> (&'static str, bool, bool, Option<&'static str>) {
+        (
+            self.context_planning_seed.mode.canonical_name(),
+            self.context_planning_seed.shadow_enabled,
+            self.context_planning_seed.pipeline_enabled,
+            self.context_planning_seed
+                .normalization_reason
+                .map(|reason| reason.canonical_name()),
+        )
+    }
 }
 
 pub(crate) struct PromptContextBuildInput<'a> {

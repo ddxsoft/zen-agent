@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
-use zen_agent_domain::{ContextReductionLlmCanaryOverride, ContextReductionPolicyOverride};
+use zen_agent_domain::{
+    ContextReductionLlmCanaryOverride, ContextReductionPolicy, ContextReductionPolicyOverride,
+    ContextReductionPolicyResolutionInput,
+};
 use zen_agent_ports::WorkspaceReductionPolicyStorePort;
 
 #[tokio::test]
@@ -93,6 +96,7 @@ async fn workspace_override_round_trips_llm_child_and_clear() -> Result<()> {
             tool_llm_summarizer_enabled: Some(true),
             transcript_llm_autocompact_enabled: Some(false),
         }),
+        planning: None,
     };
     let inserted = store
         .upsert_workspace_reduction_policy_override(
@@ -186,6 +190,49 @@ async fn workspace_override_round_trips_llm_child_and_clear() -> Result<()> {
         .get_workspace_reduction_policy_override(&workspace_id)
         .await?
         .is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn old_reduction_override_json_defaults_planning_controls_absent() -> Result<()> {
+    let db_url = temp_sqlite_database_url("workspace-reduction-policy-old-planning");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let workspace_id = format!("workspace-old-planning-{}", Uuid::new_v4());
+    let raw_json = r#"{"new_reduction_stages_enabled":true}"#;
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    sqlx::query(
+        r#"
+        INSERT INTO workspace_reduction_policy_overrides (
+            workspace_id, override_json, policy_digest, rollback_owner_note, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5)
+        "#,
+    )
+    .bind(&workspace_id)
+    .bind(raw_json)
+    .bind("sha256:old-planning")
+    .bind("operator:compatibility")
+    .bind("2026-08-25T00:00:00Z")
+    .execute(&pool)
+    .await?;
+
+    let loaded = store
+        .get_workspace_reduction_policy_override(&workspace_id)
+        .await?
+        .expect("old override");
+    assert_eq!(loaded.override_policy.planning, None);
+    let resolved = ContextReductionPolicy::resolve(ContextReductionPolicyResolutionInput {
+        release_default: ContextReductionPolicy::default(),
+        workspace_override: Some(loaded.override_policy),
+    });
+    assert_eq!(resolved.normalization_reason, None);
+
+    let stored_json: String = sqlx::query_scalar(
+        "SELECT override_json FROM workspace_reduction_policy_overrides WHERE workspace_id = ?1",
+    )
+    .bind(&workspace_id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(stored_json, raw_json);
     Ok(())
 }
 

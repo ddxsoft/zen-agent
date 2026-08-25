@@ -447,6 +447,48 @@ pub struct ContextReductionPolicy {
     pub compaction_trigger_percent: u8,
     pub hard_limit_percent: u8,
     pub max_consecutive_compaction_failures: u8,
+    pub global_context_planner_enabled: bool,
+    pub global_context_planner_shadow_enabled: bool,
+    pub composable_reduction_pipeline_enabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextPlanningRuntimeMode {
+    Legacy,
+    Shadow,
+    Planned,
+}
+
+impl ContextPlanningRuntimeMode {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Legacy => "legacy",
+            Self::Shadow => "shadow",
+            Self::Planned => "planned",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextPlanningPolicyNormalizationReason {
+    PipelineRequiresPlanner,
+    PlannerRequiresPipeline,
+}
+
+impl ContextPlanningPolicyNormalizationReason {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::PipelineRequiresPlanner => "pipeline_requires_planner",
+            Self::PlannerRequiresPipeline => "planner_requires_pipeline",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ContextPlanningRolloutOverride {
+    pub planner_enabled: Option<bool>,
+    pub shadow_enabled: Option<bool>,
+    pub pipeline_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -465,6 +507,8 @@ pub struct ContextReductionPolicyOverride {
     pub max_consecutive_compaction_failures: Option<u8>,
     #[serde(default)]
     pub llm: Option<ContextReductionLlmCanaryOverride>,
+    #[serde(default)]
+    pub planning: Option<ContextPlanningRolloutOverride>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -478,6 +522,8 @@ pub struct ResolvedContextReductionPolicy {
     pub policy: ContextReductionPolicy,
     pub policy_source: ContextPolicySource,
     pub canary_active: bool,
+    pub context_planning_mode: ContextPlanningRuntimeMode,
+    pub normalization_reason: Option<ContextPlanningPolicyNormalizationReason>,
 }
 
 impl Default for ContextReductionPolicy {
@@ -503,6 +549,9 @@ impl Default for ContextReductionPolicy {
             compaction_trigger_percent: LEGACY_WARN_CONTEXT_PERCENT,
             hard_limit_percent: LEGACY_CRITICAL_CONTEXT_PERCENT,
             max_consecutive_compaction_failures: 3,
+            global_context_planner_enabled: false,
+            global_context_planner_shadow_enabled: false,
+            composable_reduction_pipeline_enabled: false,
         }
     }
 }
@@ -540,16 +589,49 @@ impl ContextReductionPolicy {
                     policy.transcript_llm_autocompact_enabled = value;
                 }
             }
+            if let Some(planning) = override_policy.planning {
+                if let Some(value) = planning.planner_enabled {
+                    policy.global_context_planner_enabled = value;
+                }
+                if let Some(value) = planning.shadow_enabled {
+                    policy.global_context_planner_shadow_enabled = value;
+                }
+                if let Some(value) = planning.pipeline_enabled {
+                    policy.composable_reduction_pipeline_enabled = value;
+                }
+            }
         }
 
+        let normalization_reason = match (
+            policy.global_context_planner_enabled,
+            policy.composable_reduction_pipeline_enabled,
+        ) {
+            (false, true) => {
+                policy.composable_reduction_pipeline_enabled = false;
+                Some(ContextPlanningPolicyNormalizationReason::PipelineRequiresPlanner)
+            }
+            (true, false) => {
+                policy.global_context_planner_enabled = false;
+                Some(ContextPlanningPolicyNormalizationReason::PlannerRequiresPipeline)
+            }
+            _ => None,
+        };
+        let context_planning_mode = if policy.global_context_planner_enabled {
+            ContextPlanningRuntimeMode::Planned
+        } else if policy.global_context_planner_shadow_enabled {
+            ContextPlanningRuntimeMode::Shadow
+        } else {
+            ContextPlanningRuntimeMode::Legacy
+        };
         let canary_active = policy_source == ContextPolicySource::WorkspaceOverride
-            && policy.new_reduction_stages_enabled
-            && (policy.microcompact_enabled || policy.deterministic_autocompact_enabled);
+            && context_planning_mode == ContextPlanningRuntimeMode::Planned;
 
         ResolvedContextReductionPolicy {
             policy,
             policy_source,
             canary_active,
+            context_planning_mode,
+            normalization_reason,
         }
     }
 }

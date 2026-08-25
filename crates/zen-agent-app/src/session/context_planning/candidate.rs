@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use anyhow::{bail, Context, Result};
 use zen_agent_domain::{
     ChatCompletionRequest, ContextBudgetPolicy, ContextCandidate, ContextCandidateId,
-    ContextOrigin, ContextSectionPriority, ContextSourceKind, ContextTrimStrategy, ModelMessage,
-    ModelMessageRole, ToolSpec,
+    ContextOrigin, ContextPlanningPolicyNormalizationReason, ContextPlanningRuntimeMode,
+    ContextSectionPriority, ContextSourceKind, ContextTrimStrategy, ModelMessage, ModelMessageRole,
+    ToolSpec,
 };
 
 use super::estimator::ContextUnitEstimator;
@@ -15,7 +16,10 @@ use crate::session::workflow::prompt_sections::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContextPlanningSeed {
+    pub mode: ContextPlanningRuntimeMode,
     pub shadow_enabled: bool,
+    pub pipeline_enabled: bool,
+    pub normalization_reason: Option<ContextPlanningPolicyNormalizationReason>,
     pub envelope_input: ContextPlanningEnvelopeInput,
     pub candidates: Vec<ContextCandidate>,
     pub tail_messages: Vec<ModelMessage>,
@@ -37,7 +41,14 @@ pub(crate) fn seed_from_prompt_sections_and_messages(
     let mut candidates = candidates_from_prompt_sections(sections, policy, estimator);
     candidates.extend(candidates_from_messages(messages, estimator));
     ContextPlanningSeed {
+        mode: if policy.global_context_planner_shadow_enabled {
+            ContextPlanningRuntimeMode::Shadow
+        } else {
+            ContextPlanningRuntimeMode::Legacy
+        },
         shadow_enabled: policy.global_context_planner_shadow_enabled,
+        pipeline_enabled: false,
+        normalization_reason: None,
         envelope_input: ContextPlanningEnvelopeInput {
             policy_max_context_units: policy.max_context_units,
             compaction_trigger_percent: policy.warn_context_percent,
@@ -83,7 +94,10 @@ pub(crate) fn refresh_seed_for_messages(
     };
     candidates.extend(candidates_from_messages(messages, estimator));
     ContextPlanningSeed {
+        mode: seed.mode,
         shadow_enabled: seed.shadow_enabled,
+        pipeline_enabled: seed.pipeline_enabled,
+        normalization_reason: seed.normalization_reason,
         envelope_input: seed.envelope_input.clone(),
         candidates,
         tail_messages: messages.to_vec(),
@@ -95,7 +109,10 @@ pub(crate) fn disabled_seed_for_messages(
     estimator: &dyn ContextUnitEstimator,
 ) -> ContextPlanningSeed {
     ContextPlanningSeed {
+        mode: ContextPlanningRuntimeMode::Legacy,
         shadow_enabled: false,
+        pipeline_enabled: false,
+        normalization_reason: None,
         envelope_input: ContextPlanningEnvelopeInput {
             policy_max_context_units: None,
             compaction_trigger_percent: 70,
