@@ -2,9 +2,11 @@ use anyhow::Result;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, MemoryDepositionPolicy,
-    MemoryImportanceSignal, MemoryScope, ModelMessage, ModelToolCall, ProviderCalibrationMode,
-    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
+    ContextPlanningRolloutOverride, ContextReductionPolicyOverride, MemoryDepositionPolicy,
+    MemoryImportanceSignal, MemoryScope, ModelCallStartedPayload, ModelMessage, ModelMessageRole,
+    ModelToolCall, ProviderCalibrationMode, ToolCallCompletedPayload, ToolCallRequestedPayload,
+    ToolCallStartedPayload,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -1889,6 +1891,7 @@ fn run_git(workspace: &std::path::Path, args: &[&str]) -> Result<()> {
 struct LongToolLoopCanaryModel {
     max_tool_calls: usize,
     output_repeat: usize,
+    max_context_units: Option<u32>,
     call_count: Arc<Mutex<usize>>,
     captured_requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
 }
@@ -1898,6 +1901,7 @@ impl LongToolLoopCanaryModel {
         Self {
             max_tool_calls,
             output_repeat,
+            max_context_units: Some(32_000),
             call_count: Arc::new(Mutex::new(0)),
             captured_requests: Arc::new(Mutex::new(Vec::new())),
         }
@@ -1975,13 +1979,146 @@ impl ChatModelPort for LongToolLoopCanaryModel {
         zen_agent_ports::ChatModelCapabilityMetadata {
             provider: "test".to_owned(),
             model: "long-tool-loop-canary".to_owned(),
-            max_context_units: Some(32_000),
+            max_context_units: self.max_context_units,
             streaming_state: "unsupported".to_owned(),
             streaming_unsupported_reason: Some("test_model_non_streaming".to_owned()),
             tool_calls_state: "supported".to_owned(),
             tool_calls_unsupported_reason: None,
         }
     }
+}
+
+#[tokio::test]
+async fn planned_tool_round_trip_replans_after_provider_visible_tool_result() -> Result<()> {
+    let chat_model = LongToolLoopCanaryModel::new(1, 8);
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(chat_model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            started.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(true),
+                    shadow_enabled: Some(false),
+                    pipeline_enabled: Some(true),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "planned tool round trip".to_owned(),
+        )
+        .await?;
+    let requests = chat_model.captured_requests();
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[0]
+        .messages
+        .iter()
+        .any(|message| message.role == ModelMessageRole::Tool));
+    assert!(requests[1]
+        .messages
+        .iter()
+        .any(|message| message.role == ModelMessageRole::Tool));
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let started_attempts = events
+        .iter()
+        .filter(|event| event.event_kind == "ModelCallStarted")
+        .map(|event| serde_json::from_str::<ModelCallStartedPayload>(&event.payload_json))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    assert_eq!(started_attempts.len(), 2);
+    assert_ne!(
+        started_attempts[0].attempt_id,
+        started_attempts[1].attempt_id
+    );
+    assert!(started_attempts
+        .iter()
+        .all(|payload| payload.global_planner_shadow_state.starts_with("planned_")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn rollback_tool_loop_matches_legacy_requests_and_keeps_guard() -> Result<()> {
+    let workspace_root = unique_workspace("m4-tool-loop-rollback")?;
+    let legacy_model = LongToolLoopCanaryModel::new(1, 8);
+    let legacy = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace_root.clone())
+        .build_app_with_chat_model(legacy_model.clone())
+        .await?;
+    let legacy_session = legacy.session().start_session().await?;
+    legacy
+        .session()
+        .submit_prompt(legacy_session.session_id, "rollback tool loop".to_owned())
+        .await?;
+
+    let rollback_model = LongToolLoopCanaryModel::new(1, 8);
+    let rollback = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace_root)
+        .build_app_with_chat_model(rollback_model.clone())
+        .await?;
+    let rollback_session = rollback.session().start_session().await?;
+    rollback
+        .upsert_workspace_reduction_policy_override_for_test(
+            rollback_session.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(false),
+                    shadow_enabled: Some(false),
+                    pipeline_enabled: Some(false),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+    rollback
+        .session()
+        .submit_prompt(rollback_session.session_id, "rollback tool loop".to_owned())
+        .await?;
+    assert_eq!(
+        rollback_model.captured_requests(),
+        legacy_model.captured_requests()
+    );
+
+    let mut oversized_model = LongToolLoopCanaryModel::new(1, 5_000);
+    oversized_model.max_context_units = Some(8_000);
+    let oversized_calls = oversized_model.call_count.clone();
+    let oversized = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(oversized_model)
+        .await?;
+    let oversized_session = oversized.session().start_session().await?;
+    oversized
+        .upsert_workspace_reduction_policy_override_for_test(
+            oversized_session.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(false),
+                    shadow_enabled: Some(false),
+                    pipeline_enabled: Some(false),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+    assert!(oversized
+        .session()
+        .submit_prompt(
+            oversized_session.session_id,
+            "oversized rollback".to_owned()
+        )
+        .await
+        .is_err());
+    assert_eq!(*oversized_calls.lock().expect("call count lock"), 1);
+    Ok(())
 }
 
 #[derive(Clone, Default)]

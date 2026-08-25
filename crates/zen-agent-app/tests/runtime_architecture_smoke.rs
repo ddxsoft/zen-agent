@@ -10258,12 +10258,19 @@ fn context_planning_preparation_owns_shared_plan_render_and_shadow_assembly() {
             "preparation must own {owned_call}"
         );
     }
-    assert!(retry.contains("compute_context_planning_shadow("));
-    assert!(!retry.contains("fn compute_context_planning_shadow("));
-    assert!(retry.contains("build_legacy_model_request("));
+    assert_eq!(retry.matches("prepare_provider_attempt(").count(), 1);
+    assert!(!retry.contains("compute_context_planning_shadow("));
+    assert!(!retry.contains("build_legacy_model_request("));
     assert!(!retry.contains("fn build_model_completion_request("));
-
-    // Transitional until Task 4 switches retry dispatch to prepare_provider_attempt.
-    assert!(retry.contains("resolve_provider_request_envelope("));
-    assert!(retry.contains("evaluate_final_hard_limit("));
+    for owned_call in [
+        "plan_context(",
+        "render_context_plan(",
+        "resolve_provider_request_envelope(",
+        "evaluate_final_hard_limit(",
+    ] {
+        assert!(
+            !retry.contains(owned_call),
+            "retry must not duplicate {owned_call}"
+        );
+    }
 }

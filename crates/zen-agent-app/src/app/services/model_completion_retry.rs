@@ -17,7 +17,7 @@ use zen_agent_ports::{
     ModelRouteDescriptor,
 };
 
-use super::provider_tool_names::{decode_provider_tool_result, prepare_provider_tool_request};
+use super::provider_tool_names::decode_provider_tool_result;
 
 use crate::app::services::model_assistant_completion::AssistantTerminalOutcome;
 use crate::app::services::model_chat_request::ModelChatAttemptFailure;
@@ -25,11 +25,10 @@ use crate::session::{
     cancellation::{TurnExecutionContext, TurnPhase, TurnTerminalOutcome},
     context_planning::{
         candidate::{refresh_seed_for_messages, ContextPlanningSeed},
-        envelope::resolve_provider_request_envelope,
-        estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
+        estimator::CharFallbackContextUnitEstimator,
         preparation::{
-            build_legacy_model_request, compute_context_planning_shadow, prepare_provider_attempt,
-            ProviderAttemptPreparationError, ProviderAttemptPreparationInput,
+            prepare_provider_attempt, ProviderAttemptPreparationError,
+            ProviderAttemptPreparationInput,
         },
         trace::ContextPlanningShadowTrace,
     },
@@ -218,73 +217,6 @@ impl ReliabilityAttemptState {
 }
 
 impl ModelCompletionReliabilityService {
-    fn prepare_transitional_legacy_attempt(
-        input: &ModelCompletionRetryInput,
-        route: &ModelRouteDescriptor,
-        tool_name_policy: EffectiveToolNamePolicy,
-    ) -> Result<AttemptPreparedRequest> {
-        let legacy_unprojected_request = build_legacy_model_request(&input.messages, &input.tools);
-        let prepared_request =
-            prepare_provider_tool_request(legacy_unprojected_request, tool_name_policy)?;
-        let shadow_trace = if input.context_planning_seed.shadow_enabled {
-            compute_context_planning_shadow(
-                &input.context_planning_seed,
-                &input.messages,
-                route,
-                &prepared_request.request,
-            )
-        } else {
-            ContextPlanningShadowTrace::disabled(
-                CharFallbackContextUnitEstimator
-                    .estimate_request(&prepared_request.request, 128)
-                    .total_input_units,
-            )
-        };
-        let estimator = CharFallbackContextUnitEstimator;
-        let estimate = estimator.estimate_request(&prepared_request.request, 128);
-        let (guard_state, guard_reason, hard_input_limit_units) =
-            match resolve_provider_request_envelope(
-                &input.context_planning_seed,
-                route,
-                &prepared_request.request,
-                &estimator,
-            ) {
-                Ok(envelope) => {
-                    let decision = crate::session::reduction::evaluate_final_hard_limit(
-                        crate::session::reduction::FinalGuardInput {
-                            estimate: &estimate,
-                            envelope: &envelope,
-                            remaining_reducible_stage_count: 0,
-                            degraded_stage_count: 0,
-                        },
-                    );
-                    let reason = if decision.state == FinalGuardState::ContinueReduction {
-                        FinalGuardReason::PipelineIncompleteAtProviderBoundary
-                    } else {
-                        decision.reason
-                    };
-                    (decision.state, reason, decision.hard_input_limit_units)
-                }
-                Err(_) => (
-                    FinalGuardState::ContextExhausted,
-                    FinalGuardReason::EnvelopeInvalid,
-                    0,
-                ),
-            };
-        Ok(AttemptPreparedRequest {
-            request: prepared_request.request,
-            request_tools: prepared_request.canonical_tools,
-            tool_name_projection: prepared_request.projection,
-            shadow_trace,
-            estimate: estimate.total_input_units,
-            guard_state,
-            guard_reason,
-            hard_input_limit_units,
-            remaining_reducible_stage_count: 0,
-            degraded_stage_count: 0,
-        })
-    }
-
     pub(crate) async fn execute<R>(
         runtime: &R,
         mut input: ModelCompletionRetryInput,
@@ -304,57 +236,82 @@ impl ModelCompletionReliabilityService {
         loop {
             input.turn_context.checkpoint()?;
             let attempt = state.next_attempt(&input, &route);
-            let prepared = if state.total_attempts == 1 {
-                match prepare_provider_attempt(
-                    ProviderAttemptPreparationInput {
-                        seed: &input.context_planning_seed,
-                        legacy_messages: &input.messages,
-                        canonical_tools: &input.tools,
-                        route: &route,
-                        tool_name_policy: runtime.model_tool_name_policy(),
-                        mode: input.context_planning_seed.mode,
-                        pipeline_enabled: input.context_planning_seed.pipeline_enabled,
-                    },
-                    &crate::session::reduction::AppliedSubmitPromptReduction,
-                )
-                .await
-                {
-                    Ok(prepared) => AttemptPreparedRequest {
-                        request: prepared.request,
-                        request_tools: prepared.canonical_tools,
-                        tool_name_projection: prepared.tool_name_projection,
-                        shadow_trace: prepared.shadow_trace,
-                        estimate: prepared.estimate.total_input_units,
-                        guard_state: prepared.guard_decision.state,
-                        guard_reason: prepared.guard_decision.reason,
-                        hard_input_limit_units: prepared.guard_decision.hard_input_limit_units,
-                        remaining_reducible_stage_count: prepared
-                            .guard_decision
-                            .remaining_reducible_stage_count,
-                        degraded_stage_count: prepared.guard_decision.degraded_stage_count,
-                    },
-                    Err(error) => {
-                        let reason = error
-                            .downcast_ref::<ProviderAttemptPreparationError>()
-                            .map(ProviderAttemptPreparationError::kind)
-                            .unwrap_or("preparation_failed");
-                        Self::converge_local_preparation_failure(
-                            runtime,
-                            &input,
-                            next_sequence_no,
-                            task_events,
-                            reason,
-                        )
-                        .await?;
-                        return Err(anyhow!(reason));
+            let prepared = match prepare_provider_attempt(
+                ProviderAttemptPreparationInput {
+                    seed: &input.context_planning_seed,
+                    legacy_messages: &input.messages,
+                    canonical_tools: &input.tools,
+                    route: &route,
+                    tool_name_policy: runtime.model_tool_name_policy(),
+                    mode: input.context_planning_seed.mode,
+                    pipeline_enabled: input.context_planning_seed.pipeline_enabled,
+                },
+                &crate::session::reduction::AppliedSubmitPromptReduction,
+            )
+            .await
+            {
+                Ok(prepared) => AttemptPreparedRequest {
+                    request: prepared.request,
+                    request_tools: prepared.canonical_tools,
+                    tool_name_projection: prepared.tool_name_projection,
+                    shadow_trace: prepared.shadow_trace,
+                    estimate: prepared.estimate.total_input_units,
+                    guard_state: prepared.guard_decision.state,
+                    guard_reason: prepared.guard_decision.reason,
+                    hard_input_limit_units: prepared.guard_decision.hard_input_limit_units,
+                    remaining_reducible_stage_count: prepared
+                        .guard_decision
+                        .remaining_reducible_stage_count,
+                    degraded_stage_count: prepared.guard_decision.degraded_stage_count,
+                },
+                Err(error) => {
+                    let preparation_error = error.downcast_ref::<ProviderAttemptPreparationError>();
+                    let reason = preparation_error
+                        .map(ProviderAttemptPreparationError::kind)
+                        .unwrap_or("preparation_failed");
+                    let blocked_guard = match preparation_error {
+                        Some(ProviderAttemptPreparationError::FinalGuard { state, reason }) => {
+                            Some((*state, *reason))
+                        }
+                        Some(ProviderAttemptPreparationError::Envelope) => Some((
+                            FinalGuardState::ContextExhausted.canonical_name(),
+                            FinalGuardReason::EnvelopeInvalid.canonical_name(),
+                        )),
+                        _ => None,
+                    };
+                    if let Some((guard_state, guard_reason)) = blocked_guard {
+                        runtime
+                            .append_completion_retry_runtime_event(
+                                &input.session.session_id,
+                                next_sequence_no,
+                                RuntimeEventKind::ContextFinalGuardEvaluated,
+                                serde_json::to_string(&ContextFinalGuardEvaluatedPayload {
+                                    task_id: input.executing_task.task_id.0.to_string(),
+                                    model_call_id: attempt.identity.model_call_id.clone(),
+                                    attempt_id: attempt.identity.attempt_id.clone(),
+                                    provider: route.provider.clone(),
+                                    model: route.model.clone(),
+                                    state: guard_state.to_owned(),
+                                    reason: guard_reason.to_owned(),
+                                    estimated_input_units: 0,
+                                    hard_input_limit_units: 0,
+                                    remaining_reducible_stage_count: 0,
+                                    degraded_stage_count: 0,
+                                    provider_call_allowed: false,
+                                })?,
+                            )
+                            .await?;
                     }
+                    Self::converge_local_preparation_failure(
+                        runtime,
+                        &input,
+                        next_sequence_no,
+                        task_events,
+                        reason,
+                    )
+                    .await?;
+                    return Err(anyhow!(reason));
                 }
-            } else {
-                Self::prepare_transitional_legacy_attempt(
-                    &input,
-                    &route,
-                    runtime.model_tool_name_policy(),
-                )?
             };
             let shadow_trace = prepared.shadow_trace;
             Self::record_attempt_model_call_started(
@@ -416,21 +373,21 @@ impl ModelCompletionReliabilityService {
                 .await?;
                 return Err(anyhow!(reason));
             }
-            let result = await_model_completion(
-                &input.turn_context,
-                runtime.model_cancellation_safety(),
-                runtime.execute_model_completion_request(
-                    &input.session,
-                    &input.executing_task,
-                    next_sequence_no,
-                    &input.metadata,
-                    // M4 provider invariant: only a Safe prepared request crosses the boundary.
-                    provider_request,
-                    &tool_name_projection,
-                    &attempt,
-                ),
-            )
-            .await;
+            let result =
+                await_model_completion(&input.turn_context, runtime.model_cancellation_safety(), {
+                    debug_assert_eq!(guard_state, FinalGuardState::Safe);
+                    runtime.execute_model_completion_request(
+                        &input.session,
+                        &input.executing_task,
+                        next_sequence_no,
+                        &input.metadata,
+                        // M4 provider invariant: only a Safe prepared request crosses the boundary.
+                        provider_request,
+                        &tool_name_projection,
+                        &attempt,
+                    )
+                })
+                .await;
 
             match result {
                 Ok(completion) => {

@@ -3,7 +3,8 @@ use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelCallStartedPayload,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
+    ContextPlanningRolloutOverride, ContextReductionPolicyOverride, ModelCallStartedPayload,
     ModelMessage, ModelReliabilityPolicy, ModelToolCall, NormalizedProviderError,
 };
 use zen_agent_ports::{
@@ -239,7 +240,7 @@ async fn envelope_invalid_records_guard_evidence_and_never_calls_provider() -> R
 }
 
 #[tokio::test]
-async fn tool_loop_final_guard_blocks_only_the_oversize_second_provider_call() -> Result<()> {
+async fn planned_second_tool_loop_request_can_be_blocked_after_safe_first_request() -> Result<()> {
     let calls = Arc::new(Mutex::new(0));
     let model = FinalGuardToolLoopModel {
         calls: calls.clone(),
@@ -252,6 +253,19 @@ async fn tool_loop_final_guard_blocks_only_the_oversize_second_provider_call() -
         .build_app_with_chat_model(model)
         .await?;
     let started = service.session().start_session().await?;
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            started.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(true),
+                    shadow_enabled: Some(false),
+                    pipeline_enabled: Some(true),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
     assert!(service
         .session()
         .submit_prompt(started.session_id.clone(), "start tool loop".to_owned())
@@ -266,13 +280,14 @@ async fn tool_loop_final_guard_blocks_only_the_oversize_second_provider_call() -
         .iter()
         .filter(|event| event.event_kind == "ContextFinalGuardEvaluated")
         .collect::<Vec<_>>();
-    assert_eq!(guard_events.len(), 2);
+    assert_eq!(guard_events.len(), 1);
     assert!(guard_events[0]
         .payload_json
         .contains(r#""provider_call_allowed":true"#));
-    assert!(guard_events[1]
-        .payload_json
-        .contains("final_hard_limit_exceeded"));
+    assert!(events.iter().any(|event| {
+        event.event_kind == "TaskStateChanged"
+            && event.payload_json.contains("critical_input_exceeds_budget")
+    }));
     assert!(!events
         .iter()
         .any(|event| event.event_kind == "ProviderErrorClassified"));
@@ -280,7 +295,7 @@ async fn tool_loop_final_guard_blocks_only_the_oversize_second_provider_call() -
 }
 
 #[tokio::test]
-async fn reactive_retry_request_is_guarded_after_compaction_refresh() -> Result<()> {
+async fn retry_and_reactive_attempts_receive_distinct_guard_evidence() -> Result<()> {
     let calls = Arc::new(Mutex::new(0));
     let model = ReactiveGuardModel {
         calls: calls.clone(),
@@ -1062,6 +1077,52 @@ async fn final_guard_recomputes_for_smaller_fallback_route() -> Result<()> {
                 .payload_json
                 .contains(r#""provider_call_allowed":false"#)
     }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn fallback_route_rebuilds_envelope_plan_estimate_and_guard() -> Result<()> {
+    let mut model = FallbackScriptModel::new(true);
+    model.fallback_max_context_units = Some(1_200);
+    let attempts = model.attempts.clone();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model)
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            started.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(true),
+                    shadow_enabled: Some(false),
+                    pipeline_enabled: Some(true),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    let error = service
+        .session()
+        .submit_prompt(started.session_id.clone(), "planned fallback".to_owned())
+        .await
+        .expect_err("smaller fallback must be rejected locally");
+    assert!(error.to_string().contains("critical_input_exceeds_budget"));
+    assert_eq!(attempts.lock().expect("attempts lock").len(), 3);
+
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    assert!(events.iter().any(|event| {
+        event.event_kind == "TaskStateChanged"
+            && event.payload_json.contains("critical_input_exceeds_budget")
+    }));
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "ProviderErrorClassified"
+            && event.payload_json.contains("fallback-model-0")));
     Ok(())
 }
 
