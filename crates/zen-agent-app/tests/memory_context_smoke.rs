@@ -806,13 +806,19 @@ async fn diagnostics_render_pressure_and_trimming_without_raw_payloads() -> Resu
         )
         .await?;
 
-    service
+    let submit_result = service
         .session()
         .submit_prompt(
             started.session_id.clone(),
             "pressure diagnostics raw payload".to_owned(),
         )
-        .await?;
+        .await;
+    assert!(
+        submit_result
+            .as_ref()
+            .is_err_and(|error| error.to_string().contains("envelope_invalid")),
+        "an impossible one-unit envelope must fail before provider invocation"
+    );
     let diagnostics = service
         .session()
         .inspect_session(started.session_id, 0, 32)

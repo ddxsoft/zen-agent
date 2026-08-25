@@ -2,10 +2,11 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    ContextBudgetPolicy, ContextSectionBudget, ContextSectionPriority, ContextSourceKind,
-    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionSource, MemoryDepositionState,
-    MemoryId, MemoryScope, ModelCallStartedPayload, ModelMessage, ModelMessageRole,
-    ProviderCalibrationMode, ProviderUsageRecordedPayload,
+    ContextBudgetPolicy, ContextPlanningRolloutOverride, ContextReductionPolicyOverride,
+    ContextSectionBudget, ContextSectionPriority, ContextSourceKind, MemoryDepositionCandidate,
+    MemoryDepositionKind, MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope,
+    ModelCallStartedPayload, ModelMessage, ModelMessageRole, ProviderCalibrationMode,
+    ProviderUsageRecordedPayload,
 };
 
 #[tokio::test]
@@ -2043,6 +2044,230 @@ async fn workspace_canary_override_applies_reduction_on_submit_prompt() -> Resul
     assert!(signal.payload_json.contains("effective_units_before"));
     assert!(signal.payload_json.contains("effective_units_after"));
     assert!(!signal.payload_json.contains("prompt_text"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_prompt_workspace_canary_sends_planned_request() -> Result<()> {
+    let workspace_root = std::env::temp_dir().join(format!(
+        "zen-agent-m4-submit-canary-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let legacy = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace_root.clone())
+        .build_memory_aware()
+        .await?;
+    let legacy_session = legacy.session().start_session().await?;
+    legacy
+        .session()
+        .submit_prompt(
+            legacy_session.session_id,
+            "workspace canary optional replay context then answer concisely".to_owned(),
+        )
+        .await?;
+    let legacy_requests = legacy.captured_requests_for_test();
+
+    let planned = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace_root)
+        .build_memory_aware()
+        .await?;
+    let planned_session = planned.session().start_session().await?;
+    planned
+        .upsert_workspace_reduction_policy_override_for_test(
+            planned_session.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(true),
+                    shadow_enabled: Some(false),
+                    pipeline_enabled: Some(true),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+    planned
+        .session()
+        .submit_prompt(
+            planned_session.session_id.clone(),
+            "workspace canary optional replay context then answer concisely".to_owned(),
+        )
+        .await?;
+    let planned_requests = planned.captured_requests_for_test();
+    let snapshot = planned
+        .build_prompt_context_snapshot_for_test(
+            planned_session.session_id,
+            "workspace canary source evidence",
+        )
+        .await?;
+
+    assert_eq!(legacy_requests.len(), 1);
+    assert_eq!(planned_requests.len(), 1);
+    assert_ne!(planned_requests, legacy_requests);
+    assert_eq!(snapshot.context_planning_rollout_for_test().0, "planned");
+    assert_eq!(
+        snapshot.prompt_trace.context_policy_source,
+        "workspace_override"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_prompt_shadow_still_sends_byte_identical_legacy_request() -> Result<()> {
+    let workspace_root = std::env::temp_dir().join(format!(
+        "zen-agent-m4-submit-shadow-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let legacy = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace_root.clone())
+        .build_memory_aware()
+        .await?;
+    let legacy_session = legacy.session().start_session().await?;
+    legacy
+        .session()
+        .submit_prompt(legacy_session.session_id, "shadow identity".to_owned())
+        .await?;
+
+    let shadow = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace_root)
+        .build_memory_aware()
+        .await?;
+    let shadow_session = shadow.session().start_session().await?;
+    shadow
+        .upsert_workspace_reduction_policy_override_for_test(
+            shadow_session.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(false),
+                    shadow_enabled: Some(true),
+                    pipeline_enabled: Some(false),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+    shadow
+        .session()
+        .submit_prompt(shadow_session.session_id, "shadow identity".to_owned())
+        .await?;
+
+    assert_eq!(
+        shadow.captured_requests_for_test(),
+        legacy.captured_requests_for_test()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_prompt_planner_failure_calls_provider_zero_times() -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_with_max_context_units(Some(2_048))
+        .await?;
+    let started = service.session().start_session().await?;
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            started.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(true),
+                    shadow_enabled: Some(false),
+                    pipeline_enabled: Some(true),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    let _ = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            format!("required-current-user {}", "critical ".repeat(2_000)),
+        )
+        .await;
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+
+    assert!(service.captured_requests_for_test().is_empty());
+    assert!(events.iter().any(|event| {
+        event.event_kind == "TaskStateChanged"
+            && event.payload_json.contains("critical_input_exceeds_budget")
+    }));
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "ProviderErrorClassified"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_prompt_rollback_restores_legacy_request_but_keeps_final_guard() -> Result<()> {
+    let workspace_root = std::env::temp_dir().join(format!(
+        "zen-agent-m4-submit-rollback-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let baseline = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace_root.clone())
+        .build_memory_aware()
+        .await?;
+    let baseline_session = baseline.session().start_session().await?;
+    baseline
+        .session()
+        .submit_prompt(baseline_session.session_id, "rollback identity".to_owned())
+        .await?;
+
+    let rollback = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace_root)
+        .build_memory_aware()
+        .await?;
+    let rollback_session = rollback.session().start_session().await?;
+    rollback
+        .upsert_workspace_reduction_policy_override_for_test(
+            rollback_session.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(false),
+                    shadow_enabled: Some(false),
+                    pipeline_enabled: Some(false),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+    rollback
+        .session()
+        .submit_prompt(rollback_session.session_id, "rollback identity".to_owned())
+        .await?;
+    assert_eq!(
+        rollback.captured_requests_for_test(),
+        baseline.captured_requests_for_test()
+    );
+
+    let oversized = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_with_max_context_units(Some(2_048))
+        .await?;
+    let oversized_session = oversized.session().start_session().await?;
+    oversized
+        .upsert_workspace_reduction_policy_override_for_test(
+            oversized_session.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(false),
+                    shadow_enabled: Some(false),
+                    pipeline_enabled: Some(false),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let _ = oversized
+        .session()
+        .submit_prompt(
+            oversized_session.session_id,
+            format!("rollback oversized {}", "required ".repeat(2_000)),
+        )
+        .await;
+    assert!(oversized.captured_requests_for_test().is_empty());
     Ok(())
 }
 

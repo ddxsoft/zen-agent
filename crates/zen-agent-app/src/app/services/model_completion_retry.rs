@@ -27,7 +27,10 @@ use crate::session::{
         candidate::{refresh_seed_for_messages, ContextPlanningSeed},
         envelope::resolve_provider_request_envelope,
         estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
-        preparation::{build_legacy_model_request, compute_context_planning_shadow},
+        preparation::{
+            build_legacy_model_request, compute_context_planning_shadow, prepare_provider_attempt,
+            ProviderAttemptPreparationError, ProviderAttemptPreparationInput,
+        },
         trace::ContextPlanningShadowTrace,
     },
     workflow::{
@@ -73,6 +76,19 @@ pub(crate) struct AcceptedModelAttempt {
     pub completion: ChatCompletionResult,
     pub request_tools: Vec<ToolSpec>,
     pub tool_name_projection: ToolNameProjectionSnapshot,
+}
+
+struct AttemptPreparedRequest {
+    request: ChatCompletionRequest,
+    request_tools: Vec<ToolSpec>,
+    tool_name_projection: ToolNameProjectionSnapshot,
+    shadow_trace: ContextPlanningShadowTrace,
+    estimate: u32,
+    guard_state: FinalGuardState,
+    guard_reason: FinalGuardReason,
+    hard_input_limit_units: u32,
+    remaining_reducible_stage_count: u32,
+    degraded_stage_count: u32,
 }
 
 fn accepts_result(active: &ModelAttemptIdentity, returned: &ModelAttemptIdentity) -> bool {
@@ -202,6 +218,73 @@ impl ReliabilityAttemptState {
 }
 
 impl ModelCompletionReliabilityService {
+    fn prepare_transitional_legacy_attempt(
+        input: &ModelCompletionRetryInput,
+        route: &ModelRouteDescriptor,
+        tool_name_policy: EffectiveToolNamePolicy,
+    ) -> Result<AttemptPreparedRequest> {
+        let legacy_unprojected_request = build_legacy_model_request(&input.messages, &input.tools);
+        let prepared_request =
+            prepare_provider_tool_request(legacy_unprojected_request, tool_name_policy)?;
+        let shadow_trace = if input.context_planning_seed.shadow_enabled {
+            compute_context_planning_shadow(
+                &input.context_planning_seed,
+                &input.messages,
+                route,
+                &prepared_request.request,
+            )
+        } else {
+            ContextPlanningShadowTrace::disabled(
+                CharFallbackContextUnitEstimator
+                    .estimate_request(&prepared_request.request, 128)
+                    .total_input_units,
+            )
+        };
+        let estimator = CharFallbackContextUnitEstimator;
+        let estimate = estimator.estimate_request(&prepared_request.request, 128);
+        let (guard_state, guard_reason, hard_input_limit_units) =
+            match resolve_provider_request_envelope(
+                &input.context_planning_seed,
+                route,
+                &prepared_request.request,
+                &estimator,
+            ) {
+                Ok(envelope) => {
+                    let decision = crate::session::reduction::evaluate_final_hard_limit(
+                        crate::session::reduction::FinalGuardInput {
+                            estimate: &estimate,
+                            envelope: &envelope,
+                            remaining_reducible_stage_count: 0,
+                            degraded_stage_count: 0,
+                        },
+                    );
+                    let reason = if decision.state == FinalGuardState::ContinueReduction {
+                        FinalGuardReason::PipelineIncompleteAtProviderBoundary
+                    } else {
+                        decision.reason
+                    };
+                    (decision.state, reason, decision.hard_input_limit_units)
+                }
+                Err(_) => (
+                    FinalGuardState::ContextExhausted,
+                    FinalGuardReason::EnvelopeInvalid,
+                    0,
+                ),
+            };
+        Ok(AttemptPreparedRequest {
+            request: prepared_request.request,
+            request_tools: prepared_request.canonical_tools,
+            tool_name_projection: prepared_request.projection,
+            shadow_trace,
+            estimate: estimate.total_input_units,
+            guard_state,
+            guard_reason,
+            hard_input_limit_units,
+            remaining_reducible_stage_count: 0,
+            degraded_stage_count: 0,
+        })
+    }
+
     pub(crate) async fn execute<R>(
         runtime: &R,
         mut input: ModelCompletionRetryInput,
@@ -221,31 +304,59 @@ impl ModelCompletionReliabilityService {
         loop {
             input.turn_context.checkpoint()?;
             let attempt = state.next_attempt(&input, &route);
-            let legacy_unprojected_request =
-                build_legacy_model_request(&input.messages, &input.tools);
-            let unprojected_estimate = CharFallbackContextUnitEstimator
-                .estimate_request(&legacy_unprojected_request, 128)
-                .total_input_units;
-            let prepared_request_result = prepare_provider_tool_request(
-                legacy_unprojected_request,
-                runtime.model_tool_name_policy(),
-            );
-            let shadow_trace = match &prepared_request_result {
-                Ok(prepared_request) if input.context_planning_seed.shadow_enabled => {
-                    compute_context_planning_shadow(
-                        &input.context_planning_seed,
-                        &input.messages,
-                        &route,
-                        &prepared_request.request,
-                    )
+            let prepared = if state.total_attempts == 1 {
+                match prepare_provider_attempt(
+                    ProviderAttemptPreparationInput {
+                        seed: &input.context_planning_seed,
+                        legacy_messages: &input.messages,
+                        canonical_tools: &input.tools,
+                        route: &route,
+                        tool_name_policy: runtime.model_tool_name_policy(),
+                        mode: input.context_planning_seed.mode,
+                        pipeline_enabled: input.context_planning_seed.pipeline_enabled,
+                    },
+                    &crate::session::reduction::AppliedSubmitPromptReduction,
+                )
+                .await
+                {
+                    Ok(prepared) => AttemptPreparedRequest {
+                        request: prepared.request,
+                        request_tools: prepared.canonical_tools,
+                        tool_name_projection: prepared.tool_name_projection,
+                        shadow_trace: prepared.shadow_trace,
+                        estimate: prepared.estimate.total_input_units,
+                        guard_state: prepared.guard_decision.state,
+                        guard_reason: prepared.guard_decision.reason,
+                        hard_input_limit_units: prepared.guard_decision.hard_input_limit_units,
+                        remaining_reducible_stage_count: prepared
+                            .guard_decision
+                            .remaining_reducible_stage_count,
+                        degraded_stage_count: prepared.guard_decision.degraded_stage_count,
+                    },
+                    Err(error) => {
+                        let reason = error
+                            .downcast_ref::<ProviderAttemptPreparationError>()
+                            .map(ProviderAttemptPreparationError::kind)
+                            .unwrap_or("preparation_failed");
+                        Self::converge_local_preparation_failure(
+                            runtime,
+                            &input,
+                            next_sequence_no,
+                            task_events,
+                            reason,
+                        )
+                        .await?;
+                        return Err(anyhow!(reason));
+                    }
                 }
-                Ok(prepared_request) => ContextPlanningShadowTrace::disabled(
-                    CharFallbackContextUnitEstimator
-                        .estimate_request(&prepared_request.request, 128)
-                        .total_input_units,
-                ),
-                Err(_) => ContextPlanningShadowTrace::disabled(unprojected_estimate),
+            } else {
+                Self::prepare_transitional_legacy_attempt(
+                    &input,
+                    &route,
+                    runtime.model_tool_name_policy(),
+                )?
             };
+            let shadow_trace = prepared.shadow_trace;
             Self::record_attempt_model_call_started(
                 runtime,
                 &input.session,
@@ -256,43 +367,14 @@ impl ModelCompletionReliabilityService {
                 &shadow_trace,
             )
             .await?;
-            let prepared_request = prepared_request_result?;
-            let request_tools = prepared_request.canonical_tools;
-            let tool_name_projection = prepared_request.projection;
-            let legacy_request = prepared_request.request;
-            let estimator = CharFallbackContextUnitEstimator;
-            let estimate = estimator.estimate_request(&legacy_request, 128);
-            let remaining_reducible_stage_count = 0;
-            let degraded_stage_count = 0;
-            let (guard_state, guard_reason, hard_input_limit_units) =
-                match resolve_provider_request_envelope(
-                    &input.context_planning_seed,
-                    &route,
-                    &legacy_request,
-                    &estimator,
-                ) {
-                    Ok(envelope) => {
-                        let decision = crate::session::reduction::evaluate_final_hard_limit(
-                            crate::session::reduction::FinalGuardInput {
-                                estimate: &estimate,
-                                envelope: &envelope,
-                                remaining_reducible_stage_count,
-                                degraded_stage_count,
-                            },
-                        );
-                        let reason = if decision.state == FinalGuardState::ContinueReduction {
-                            FinalGuardReason::PipelineIncompleteAtProviderBoundary
-                        } else {
-                            decision.reason
-                        };
-                        (decision.state, reason, decision.hard_input_limit_units)
-                    }
-                    Err(_) => (
-                        FinalGuardState::ContextExhausted,
-                        FinalGuardReason::EnvelopeInvalid,
-                        0,
-                    ),
-                };
+            let request_tools = prepared.request_tools;
+            let tool_name_projection = prepared.tool_name_projection;
+            let provider_request = prepared.request;
+            let guard_state = prepared.guard_state;
+            let guard_reason = prepared.guard_reason;
+            let hard_input_limit_units = prepared.hard_input_limit_units;
+            let remaining_reducible_stage_count = prepared.remaining_reducible_stage_count;
+            let degraded_stage_count = prepared.degraded_stage_count;
             let provider_call_allowed = guard_state == FinalGuardState::Safe;
             runtime
                 .append_completion_retry_runtime_event(
@@ -307,7 +389,7 @@ impl ModelCompletionReliabilityService {
                         model: route.model.clone(),
                         state: guard_state.canonical_name().to_owned(),
                         reason: guard_reason.canonical_name().to_owned(),
-                        estimated_input_units: estimate.total_input_units,
+                        estimated_input_units: prepared.estimate,
                         hard_input_limit_units,
                         remaining_reducible_stage_count,
                         degraded_stage_count,
@@ -342,8 +424,8 @@ impl ModelCompletionReliabilityService {
                     &input.executing_task,
                     next_sequence_no,
                     &input.metadata,
-                    // M3 provider invariant: only a FinalGuardDecision::Safe legacy request crosses the provider boundary.
-                    legacy_request,
+                    // M4 provider invariant: only a Safe prepared request crosses the boundary.
+                    provider_request,
                     &tool_name_projection,
                     &attempt,
                 ),
@@ -832,6 +914,47 @@ impl ModelCompletionReliabilityService {
             runtime.quarantine_completion_retry_turn(&input.turn_context);
         }
         result
+    }
+
+    async fn converge_local_preparation_failure<R>(
+        runtime: &R,
+        input: &ModelCompletionRetryInput,
+        next_sequence_no: &mut i64,
+        task_events: &mut Vec<TaskEventRecord>,
+        reason: &str,
+    ) -> Result<()>
+    where
+        R: ModelCompletionRetryRuntimePort + ?Sized,
+    {
+        if !input
+            .turn_context
+            .try_claim_terminal(TurnTerminalOutcome::Failed)
+        {
+            return Err(anyhow!("turn.terminal_lost"));
+        }
+        let previous_state = input.executing_task.lifecycle_state.as_str().to_owned();
+        let updated = runtime
+            .transition_task_failed(input.executing_task.clone(), reason)
+            .await?
+            .ok_or_else(|| anyhow!("model completion task transition missing"))?;
+        runtime
+            .append_completion_retry_runtime_event(
+                &input.session.session_id,
+                next_sequence_no,
+                RuntimeEventKind::TaskStateChanged,
+                serde_json::to_string(&TaskStateChangedPayload {
+                    task_id: updated.task_id.0.to_string(),
+                    from_state: previous_state,
+                    to_state: updated.lifecycle_state.as_str().to_owned(),
+                    reason: reason.to_owned(),
+                })?,
+            )
+            .await?;
+        *task_events = runtime.reload_task_events(&updated.task_id).await?;
+        runtime.persist_completion_retry_terminal(
+            &input.turn_context,
+            (*next_sequence_no - 1).try_into().unwrap_or_default(),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -5398,6 +5398,14 @@ impl RuntimeArchitecture {
             .composable_reduction_pipeline_enabled;
         snapshot.context_planning_seed.normalization_reason =
             resolved_reduction_policy.normalization_reason;
+        snapshot.prompt_trace.context_policy_source = match resolved_reduction_policy.policy_source
+        {
+            zen_agent_domain::ContextPolicySource::WorkspaceOverride => "workspace_override",
+            zen_agent_domain::ContextPolicySource::ProviderMetadata => "provider_metadata",
+            zen_agent_domain::ContextPolicySource::ReleaseDefault => "release_default",
+            zen_agent_domain::ContextPolicySource::Degraded => "degraded",
+        }
+        .to_owned();
         let transcript_model_label = resolved_reduction_policy
             .policy
             .transcript_summarizer_model
@@ -5431,6 +5439,12 @@ impl RuntimeArchitecture {
                 .await?;
         }
         snapshot.messages = applied_reduction.messages;
+        snapshot.context_planning_seed =
+            crate::session::context_planning::candidate::refresh_seed_for_messages(
+                &snapshot.context_planning_seed,
+                &snapshot.messages,
+                &crate::session::context_planning::estimator::CharFallbackContextUnitEstimator,
+            );
         Ok(snapshot)
     }
 

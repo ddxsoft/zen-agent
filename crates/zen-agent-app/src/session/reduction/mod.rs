@@ -9,10 +9,11 @@ use anyhow::Result;
 use std::sync::Arc;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    CompressionLayer, ContextBudgetPolicy, ContextGuardState, ContextPressureSource,
-    ContextReductionPolicy, ContextReductionStats, LlmCompactionBreakerPolicy, LlmCompactionMode,
-    LlmCompactionPolicy, ModelMessage, ReductionInvocation, ReductionOutcome, RuntimeEventId,
-    RuntimeEventKind, RuntimeEventRecord, SessionId,
+    ChatCompletionRequest, CompressionLayer, ContextBudgetEnvelope, ContextBudgetPolicy,
+    ContextGuardState, ContextPressureSource, ContextReductionPolicy, ContextReductionStats,
+    LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy, ModelMessage,
+    PromptAssemblyPlan, ReductionInvocation, ReductionOutcome, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SessionId,
 };
 
 use crate::session::workflow::{
@@ -33,6 +34,30 @@ pub(crate) use orchestrator::{
     ProductionContextReductionOrchestrator, ProductionReductionContext, ReductionInput,
     ReductionRequestView, SourceSequenceRange,
 };
+
+/// SubmitPrompt has already applied the workflow-owned M3 reduction pipeline before provider
+/// preparation. This adapter preserves that result while satisfying the shared attempt boundary.
+pub(crate) struct AppliedSubmitPromptReduction;
+
+#[async_trait::async_trait]
+impl crate::session::context_planning::preparation::ProviderAttemptReductionPort
+    for AppliedSubmitPromptReduction
+{
+    async fn reduce_planned_attempt(
+        &self,
+        _plan: &PromptAssemblyPlan,
+        request: ChatCompletionRequest,
+        _envelope: &ContextBudgetEnvelope,
+    ) -> Result<crate::session::context_planning::preparation::ProviderAttemptReductionResult> {
+        Ok(
+            crate::session::context_planning::preparation::ProviderAttemptReductionResult {
+                request,
+                remaining_reducible_stage_count: 0,
+                degraded_stage_count: 0,
+            },
+        )
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReductionNoopTestOutcome {
