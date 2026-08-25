@@ -38,6 +38,156 @@ pub use crate::session::context_planning::renderer::{
     remeasure_context_plan_for_test, render_context_plan, ContextPlanRemeasurementTestSnapshot,
 };
 
+#[doc(hidden)]
+pub struct ProviderAttemptPreparationTestInput {
+    pub messages: Vec<zen_agent_domain::ModelMessage>,
+    pub tools: Vec<zen_agent_domain::ToolSpec>,
+    pub route: zen_agent_ports::ModelRouteDescriptor,
+    pub tool_name_policy: zen_agent_domain::EffectiveToolNamePolicy,
+    pub mode: zen_agent_domain::ContextPlanningRuntimeMode,
+    pub pipeline_enabled: bool,
+    pub policy_max_context_units: Option<u32>,
+}
+
+#[doc(hidden)]
+pub struct ProviderAttemptPreparationTestSnapshot {
+    pub request: zen_agent_domain::ChatCompletionRequest,
+    pub canonical_tools: Vec<zen_agent_domain::ToolSpec>,
+    pub tool_name_projection: zen_agent_domain::ToolNameProjectionSnapshot,
+    pub request_source: zen_agent_domain::ContextPlanningRuntimeMode,
+    pub shadow_state: &'static str,
+    pub estimated_input_units: u32,
+    pub hard_input_limit_units: u32,
+    pub guard_state: &'static str,
+}
+
+impl std::fmt::Debug for ProviderAttemptPreparationTestSnapshot {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProviderAttemptPreparationTestSnapshot")
+            .field("request_source", &self.request_source.canonical_name())
+            .field("shadow_state", &self.shadow_state)
+            .field("estimated_input_units", &self.estimated_input_units)
+            .field("hard_input_limit_units", &self.hard_input_limit_units)
+            .field("guard_state", &self.guard_state)
+            .finish()
+    }
+}
+
+#[doc(hidden)]
+pub struct ProviderAttemptPreparationTestError {
+    pub kind: String,
+}
+
+impl std::fmt::Debug for ProviderAttemptPreparationTestError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProviderAttemptPreparationTestError")
+            .field("kind", &self.kind)
+            .finish()
+    }
+}
+
+#[doc(hidden)]
+pub struct ProjectedProviderToolRequestTestSnapshot {
+    pub request: zen_agent_domain::ChatCompletionRequest,
+    pub canonical_tools: Vec<zen_agent_domain::ToolSpec>,
+    pub projection: zen_agent_domain::ToolNameProjectionSnapshot,
+}
+
+#[doc(hidden)]
+pub fn project_legacy_provider_request_for_test(
+    messages: &[zen_agent_domain::ModelMessage],
+    tools: &[zen_agent_domain::ToolSpec],
+    policy: zen_agent_domain::EffectiveToolNamePolicy,
+) -> anyhow::Result<ProjectedProviderToolRequestTestSnapshot> {
+    let request =
+        crate::session::context_planning::preparation::build_legacy_model_request(messages, tools);
+    let projected =
+        crate::app::services::provider_tool_names::prepare_provider_tool_request(request, policy)?;
+    Ok(ProjectedProviderToolRequestTestSnapshot {
+        request: projected.request,
+        canonical_tools: projected.canonical_tools,
+        projection: projected.projection,
+    })
+}
+
+struct NoopProviderAttemptReduction;
+
+#[async_trait::async_trait]
+impl crate::session::context_planning::preparation::ProviderAttemptReductionPort
+    for NoopProviderAttemptReduction
+{
+    async fn reduce_planned_attempt(
+        &self,
+        _plan: &zen_agent_domain::PromptAssemblyPlan,
+        request: zen_agent_domain::ChatCompletionRequest,
+        _envelope: &zen_agent_domain::ContextBudgetEnvelope,
+    ) -> anyhow::Result<crate::session::context_planning::preparation::ProviderAttemptReductionResult>
+    {
+        Ok(
+            crate::session::context_planning::preparation::ProviderAttemptReductionResult {
+                request,
+                remaining_reducible_stage_count: 0,
+                degraded_stage_count: 0,
+            },
+        )
+    }
+}
+
+#[doc(hidden)]
+pub async fn prepare_provider_attempt_for_test(
+    input: ProviderAttemptPreparationTestInput,
+) -> std::result::Result<ProviderAttemptPreparationTestSnapshot, ProviderAttemptPreparationTestError>
+{
+    let mut policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
+    policy.max_context_units = input.policy_max_context_units;
+    policy.global_context_planner_shadow_enabled =
+        input.mode == zen_agent_domain::ContextPlanningRuntimeMode::Shadow;
+    let mut seed =
+        crate::session::context_planning::candidate::seed_from_prompt_sections_and_messages(
+            &[],
+            &input.messages,
+            &policy,
+            &crate::session::context_planning::estimator::CharFallbackContextUnitEstimator,
+        );
+    seed.mode = input.mode;
+    seed.pipeline_enabled = input.pipeline_enabled;
+    let result = crate::session::context_planning::preparation::prepare_provider_attempt(
+        crate::session::context_planning::preparation::ProviderAttemptPreparationInput {
+            seed: &seed,
+            legacy_messages: &input.messages,
+            canonical_tools: &input.tools,
+            route: &input.route,
+            tool_name_policy: input.tool_name_policy,
+            mode: input.mode,
+            pipeline_enabled: input.pipeline_enabled,
+        },
+        &NoopProviderAttemptReduction,
+    )
+    .await
+    .map_err(|error| {
+        let kind = error
+            .downcast_ref::<
+                crate::session::context_planning::preparation::ProviderAttemptPreparationError,
+            >()
+            .map(|error| error.kind())
+            .unwrap_or("preparation_failed")
+            .to_owned();
+        ProviderAttemptPreparationTestError { kind }
+    })?;
+    Ok(ProviderAttemptPreparationTestSnapshot {
+        request: result.request,
+        canonical_tools: result.canonical_tools,
+        tool_name_projection: result.tool_name_projection,
+        request_source: result.request_source,
+        shadow_state: result.shadow_trace.state.canonical_name(),
+        estimated_input_units: result.estimate.total_input_units,
+        hard_input_limit_units: result.envelope.hard_input_limit_units,
+        guard_state: result.guard_decision.state.canonical_name(),
+    })
+}
+
 pub fn estimate_request_units_for_test(
     request: &zen_agent_domain::ChatCompletionRequest,
     protocol_overhead_units: u32,

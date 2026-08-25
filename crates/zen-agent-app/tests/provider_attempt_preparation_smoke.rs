@@ -1,0 +1,125 @@
+use std::time::Duration;
+
+use zen_agent_domain::{
+    ContextPlanningRuntimeMode, EffectiveToolNamePolicy, ModelMessage, ToolInputSchema, ToolSpec,
+};
+use zen_agent_ports::ModelRouteDescriptor;
+
+fn route(max_context_units: u32) -> ModelRouteDescriptor {
+    ModelRouteDescriptor::from_provider_status(
+        "primary",
+        "test-provider",
+        "test-model",
+        true,
+        false,
+        Some(max_context_units),
+        Duration::from_secs(1),
+        Duration::from_secs(1),
+    )
+}
+
+fn tool() -> ToolSpec {
+    ToolSpec::native("native.echo", "echo", ToolInputSchema::object(Vec::new()))
+}
+
+fn input(mode: ContextPlanningRuntimeMode) -> zen_agent_app::ProviderAttemptPreparationTestInput {
+    zen_agent_app::ProviderAttemptPreparationTestInput {
+        messages: vec![ModelMessage::system("system"), ModelMessage::user("hello")],
+        tools: vec![tool()],
+        route: route(8_000),
+        tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+        mode,
+        pipeline_enabled: mode == ContextPlanningRuntimeMode::Planned,
+        policy_max_context_units: None,
+    }
+}
+
+#[tokio::test]
+async fn legacy_mode_sends_projected_legacy_request_and_mandatory_guard() {
+    let fixture = input(ContextPlanningRuntimeMode::Legacy);
+    let projected = zen_agent_app::project_legacy_provider_request_for_test(
+        &fixture.messages,
+        &fixture.tools,
+        fixture.tool_name_policy,
+    )
+    .expect("projection");
+    let prepared = zen_agent_app::prepare_provider_attempt_for_test(fixture)
+        .await
+        .expect("legacy preparation");
+
+    assert_eq!(prepared.request, projected.request);
+    assert_eq!(prepared.request_source, ContextPlanningRuntimeMode::Legacy);
+    assert_eq!(prepared.guard_state, "safe");
+}
+
+#[tokio::test]
+async fn shadow_mode_sends_exact_legacy_request_and_records_bounded_plan_diff() {
+    let legacy =
+        zen_agent_app::prepare_provider_attempt_for_test(input(ContextPlanningRuntimeMode::Legacy))
+            .await
+            .expect("legacy");
+    let shadow =
+        zen_agent_app::prepare_provider_attempt_for_test(input(ContextPlanningRuntimeMode::Shadow))
+            .await
+            .expect("shadow");
+
+    assert_eq!(shadow.request, legacy.request);
+    assert_ne!(shadow.shadow_state, "disabled");
+    let debug = format!("{shadow:?}");
+    assert!(!debug.contains("hello"));
+    assert!(!debug.contains("native.echo"));
+}
+
+#[tokio::test]
+async fn planned_mode_sends_only_rendered_prompt_assembly_plan() {
+    let mut fixture = input(ContextPlanningRuntimeMode::Planned);
+    fixture
+        .messages
+        .insert(1, ModelMessage::user("optional replay ".repeat(800)));
+    let legacy =
+        zen_agent_app::prepare_provider_attempt_for_test(input(ContextPlanningRuntimeMode::Legacy))
+            .await
+            .expect("legacy");
+    let planned = zen_agent_app::prepare_provider_attempt_for_test(fixture)
+        .await
+        .expect("planned");
+
+    assert_eq!(planned.request_source, ContextPlanningRuntimeMode::Planned);
+    assert_ne!(planned.request, legacy.request);
+    assert_eq!(planned.guard_state, "safe");
+}
+
+#[tokio::test]
+async fn every_mode_blocks_oversized_provider_visible_request() {
+    for mode in [
+        ContextPlanningRuntimeMode::Legacy,
+        ContextPlanningRuntimeMode::Shadow,
+        ContextPlanningRuntimeMode::Planned,
+    ] {
+        let mut fixture = input(mode);
+        fixture.route = route(2_048);
+        fixture.messages = vec![ModelMessage::user("required ".repeat(2_000))];
+        let error = zen_agent_app::prepare_provider_attempt_for_test(fixture)
+            .await
+            .expect_err("oversized request must be blocked");
+        assert!(matches!(
+            error.kind.as_str(),
+            "final_guard_blocked" | "critical_input_exceeds_budget"
+        ));
+    }
+}
+
+#[tokio::test]
+async fn planned_mode_failure_is_typed_and_never_returns_legacy_request() {
+    let mut fixture = input(ContextPlanningRuntimeMode::Planned);
+    fixture.route = route(2_048);
+    fixture.messages = vec![ModelMessage::user("critical ".repeat(2_000))];
+    let error = zen_agent_app::prepare_provider_attempt_for_test(fixture)
+        .await
+        .expect_err("planned preparation must fail closed");
+
+    assert_eq!(error.kind, "critical_input_exceeds_budget");
+    let debug = format!("{error:?}");
+    assert!(!debug.contains("critical critical"));
+    assert!(!debug.contains("messages"));
+}

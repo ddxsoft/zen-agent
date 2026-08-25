@@ -10238,3 +10238,32 @@ fn verified_feishu_text_hands_off_through_unified_ingress_once() {
     assert!(body.contains("FeishuCallbackIngressWorkflowStep::SubmitIngress(request)"));
     assert!(!body.contains("self.submit_channel_ingress"));
 }
+
+#[test]
+fn context_planning_preparation_owns_shared_plan_render_and_shadow_assembly() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let preparation = std::fs::read_to_string(root.join("session/context_planning/preparation.rs"))
+        .expect("preparation source");
+    let retry = std::fs::read_to_string(root.join("app/services/model_completion_retry.rs"))
+        .expect("retry source");
+
+    for owned_call in [
+        "plan_context(",
+        "render_context_plan(",
+        "resolve_provider_request_envelope(",
+        "evaluate_final_hard_limit(",
+    ] {
+        assert!(
+            preparation.contains(owned_call),
+            "preparation must own {owned_call}"
+        );
+    }
+    assert!(retry.contains("compute_context_planning_shadow("));
+    assert!(!retry.contains("fn compute_context_planning_shadow("));
+    assert!(retry.contains("build_legacy_model_request("));
+    assert!(!retry.contains("fn build_model_completion_request("));
+
+    // Transitional until Task 4 switches retry dispatch to prepare_provider_attempt.
+    assert!(retry.contains("resolve_provider_request_envelope("));
+    assert!(retry.contains("evaluate_final_hard_limit("));
+}
