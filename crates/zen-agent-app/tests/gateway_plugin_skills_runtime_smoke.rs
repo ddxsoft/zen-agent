@@ -674,21 +674,21 @@ async fn prompt_execution_uses_visible_tool_resolver_for_model_request() -> Resu
             .map(|tool| tool.name.as_str())
             .collect::<Vec<_>>(),
         vec![
+            "legacy.echo",
+            "memory.recall_on_demand",
             "native.echo",
-            "native.fs.read",
-            "native.fs.write",
-            "native.fs.list",
+            "native.fs.edit",
             "native.fs.glob",
             "native.fs.grep",
-            "native.shell.run",
-            "native.fs.edit",
+            "native.fs.list",
             "native.fs.patch",
-            "native.git.status",
-            "native.git.log",
+            "native.fs.read",
+            "native.fs.write",
             "native.git.diff",
+            "native.git.log",
             "native.git.show",
-            "memory.recall_on_demand",
-            "legacy.echo",
+            "native.git.status",
+            "native.shell.run",
         ]
     );
     Ok(())
