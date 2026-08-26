@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use zen_agent_domain::{
-    ContextPlanningRuntimeMode, EffectiveToolNamePolicy, ModelMessage, ToolInputSchema, ToolSpec,
+    ContextPlanningRolloutOverride, ContextPlanningRuntimeMode, ContextReductionPolicyOverride,
+    EffectiveToolNamePolicy, ModelMessage, ToolInputSchema, ToolSpec,
 };
 use zen_agent_ports::ModelRouteDescriptor;
 
@@ -122,4 +123,65 @@ async fn planned_mode_failure_is_typed_and_never_returns_legacy_request() {
     let debug = format!("{error:?}");
     assert!(!debug.contains("critical critical"));
     assert!(!debug.contains("messages"));
+}
+
+#[tokio::test]
+async fn workspace_rollback_overrides_planned_release_default() -> anyhow::Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware_with_max_context_units(Some(2_048))
+        .await?;
+    let started = service.session().start_session().await?;
+    let release = service
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "release default")
+        .await?;
+    assert_eq!(
+        release.context_planning_rollout_for_test().0,
+        ContextPlanningRuntimeMode::Planned.canonical_name()
+    );
+
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            started.workspace_id,
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(false),
+                    shadow_enabled: Some(false),
+                    pipeline_enabled: Some(false),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let rollback = service
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "workspace rollback")
+        .await?;
+    assert_eq!(
+        rollback.context_planning_rollout_for_test().0,
+        ContextPlanningRuntimeMode::Legacy.canonical_name()
+    );
+    assert_eq!(
+        rollback.prompt_trace.context_policy_source,
+        "workspace_override"
+    );
+
+    assert!(service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            format!("workspace rollback oversized {}", "required ".repeat(2_000)),
+        )
+        .await
+        .is_err());
+    assert!(service.captured_requests_for_test().is_empty());
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    assert!(events.iter().any(|event| {
+        event.event_kind == "ContextFinalGuardEvaluated"
+            && event
+                .payload_json
+                .contains(r#""provider_call_allowed":false"#)
+    }));
+    Ok(())
 }

@@ -3,10 +3,10 @@ use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
-    ContextPlanningRolloutOverride, ContextReductionPolicyOverride, MemoryDepositionPolicy,
-    MemoryImportanceSignal, MemoryScope, ModelCallStartedPayload, ModelMessage, ModelMessageRole,
-    ModelToolCall, ProviderCalibrationMode, ToolCallCompletedPayload, ToolCallRequestedPayload,
-    ToolCallStartedPayload,
+    ContextPlanningRolloutOverride, ContextReductionPolicy, ContextReductionPolicyOverride,
+    MemoryDepositionPolicy, MemoryImportanceSignal, MemoryScope, ModelCallStartedPayload,
+    ModelMessage, ModelMessageRole, ModelToolCall, ProviderCalibrationMode,
+    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -2053,6 +2053,12 @@ async fn rollback_tool_loop_matches_legacy_requests_and_keeps_guard() -> Result<
     let legacy_model = LongToolLoopCanaryModel::new(1, 8);
     let legacy = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace_root.clone())
+        .with_context_reduction_policy(ContextReductionPolicy {
+            global_context_planner_enabled: false,
+            global_context_planner_shadow_enabled: false,
+            composable_reduction_pipeline_enabled: false,
+            ..ContextReductionPolicy::default()
+        })
         .build_app_with_chat_model(legacy_model.clone())
         .await?;
     let legacy_session = legacy.session().start_session().await?;

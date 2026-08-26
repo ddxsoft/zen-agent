@@ -549,15 +549,17 @@ impl Default for ContextReductionPolicy {
             compaction_trigger_percent: LEGACY_WARN_CONTEXT_PERCENT,
             hard_limit_percent: LEGACY_CRITICAL_CONTEXT_PERCENT,
             max_consecutive_compaction_failures: 3,
-            global_context_planner_enabled: false,
+            global_context_planner_enabled: true,
             global_context_planner_shadow_enabled: false,
-            composable_reduction_pipeline_enabled: false,
+            composable_reduction_pipeline_enabled: true,
         }
     }
 }
 
 impl ContextReductionPolicy {
     pub fn resolve(input: ContextReductionPolicyResolutionInput) -> ResolvedContextReductionPolicy {
+        let release_default_was_planned = input.release_default.global_context_planner_enabled
+            && input.release_default.composable_reduction_pipeline_enabled;
         let mut policy = input.release_default;
         let mut policy_source = ContextPolicySource::ReleaseDefault;
 
@@ -623,7 +625,8 @@ impl ContextReductionPolicy {
         } else {
             ContextPlanningRuntimeMode::Legacy
         };
-        let canary_active = policy_source == ContextPolicySource::WorkspaceOverride
+        let canary_active = !release_default_was_planned
+            && policy_source == ContextPolicySource::WorkspaceOverride
             && context_planning_mode == ContextPlanningRuntimeMode::Planned;
 
         ResolvedContextReductionPolicy {

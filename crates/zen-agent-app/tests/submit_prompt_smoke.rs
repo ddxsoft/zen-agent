@@ -4,10 +4,10 @@ use sha2::{Digest, Sha256};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
     ContextBudgetPolicy, ContextFinalGuardEvaluatedPayload, ContextPlanningRolloutOverride,
-    ContextReductionPolicyOverride, ContextSectionBudget, ContextSectionPriority,
-    ContextSourceKind, MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionSource,
-    MemoryDepositionState, MemoryId, MemoryScope, ModelCallStartedPayload, ModelMessage,
-    ModelMessageRole, ProviderCalibrationMode, ProviderUsageRecordedPayload,
+    ContextReductionPolicy, ContextReductionPolicyOverride, ContextSectionBudget,
+    ContextSectionPriority, ContextSourceKind, MemoryDepositionCandidate, MemoryDepositionKind,
+    MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope, ModelCallStartedPayload,
+    ModelMessage, ModelMessageRole, ProviderCalibrationMode, ProviderUsageRecordedPayload,
 };
 
 #[tokio::test]
@@ -67,7 +67,7 @@ async fn global_context_planner_shadow_legacy_budget_compatibility() -> Result<(
 async fn assert_legacy_budget_shadow_compatibility() -> Result<()> {
     let mut budget_policy = ContextBudgetPolicy::legacy_default();
     budget_policy.global_context_planner_shadow_enabled = true;
-    let reduction_policy = zen_agent_domain::ContextReductionPolicy::default();
+    let reduction_policy = legacy_context_reduction_policy();
     assert!(!reduction_policy.global_context_planner_enabled);
     assert!(!reduction_policy.global_context_planner_shadow_enabled);
     assert!(!reduction_policy.composable_reduction_pipeline_enabled);
@@ -2056,6 +2056,7 @@ async fn submit_prompt_workspace_canary_sends_planned_request() -> Result<()> {
     ));
     let legacy = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace_root.clone())
+        .with_context_reduction_policy(legacy_context_reduction_policy())
         .build_memory_aware()
         .await?;
     let legacy_session = legacy.session().start_session().await?;
@@ -2120,6 +2121,7 @@ async fn submit_prompt_shadow_still_sends_byte_identical_legacy_request() -> Res
     ));
     let legacy = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace_root.clone())
+        .with_context_reduction_policy(legacy_context_reduction_policy())
         .build_memory_aware()
         .await?;
     let legacy_session = legacy.session().start_session().await?;
@@ -2209,6 +2211,7 @@ async fn submit_prompt_rollback_restores_legacy_request_but_keeps_final_guard() 
     ));
     let baseline = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace_root.clone())
+        .with_context_reduction_policy(legacy_context_reduction_policy())
         .build_memory_aware()
         .await?;
     let baseline_session = baseline.session().start_session().await?;
@@ -2283,8 +2286,9 @@ async fn rollback_rehearsal_runs_all_modes_and_emits_bounded_manifest() -> Resul
         ))
     });
     std::fs::create_dir_all(&workspace_root)?;
-    let mut builder =
-        zen_agent_app::RuntimeTestBuilder::sqlite().with_workspace_root(workspace_root.clone());
+    let mut builder = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace_root.clone())
+        .with_context_reduction_policy(legacy_context_reduction_policy());
     if scripted_profile.is_some() {
         builder = builder.with_database_url(format!(
             "sqlite://{}",
@@ -2523,6 +2527,15 @@ async fn rollback_rehearsal_runs_all_modes_and_emits_bounded_manifest() -> Resul
 
 fn request_sha256(request: &ChatCompletionRequest) -> String {
     format!("{:x}", Sha256::digest(format!("{request:?}").as_bytes()))
+}
+
+fn legacy_context_reduction_policy() -> ContextReductionPolicy {
+    ContextReductionPolicy {
+        global_context_planner_enabled: false,
+        global_context_planner_shadow_enabled: false,
+        composable_reduction_pipeline_enabled: false,
+        ..ContextReductionPolicy::default()
+    }
 }
 
 fn rollback_phase_evidence(

@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
-    ContextPlanningRolloutOverride, ContextReductionPolicyOverride, ModelCallStartedPayload,
-    ModelMessage, ModelReliabilityPolicy, ModelToolCall, NormalizedProviderError,
+    ContextPlanningRolloutOverride, ContextReductionPolicy, ContextReductionPolicyOverride,
+    ModelCallStartedPayload, ModelMessage, ModelReliabilityPolicy, ModelToolCall,
+    NormalizedProviderError,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, ModelAttemptContext, ModelRouteDescriptor,
@@ -179,6 +180,9 @@ async fn submit_prompt_final_guard_blocks_oversize_when_reduction_disabled() -> 
     let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
     reduction.orchestrator_enabled = false;
     reduction.new_reduction_stages_enabled = false;
+    reduction.global_context_planner_enabled = false;
+    reduction.global_context_planner_shadow_enabled = false;
+    reduction.composable_reduction_pipeline_enabled = false;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_context_reduction_policy(reduction)
         .build_app_with_chat_model(model)
@@ -386,6 +390,7 @@ async fn capture_shadow_parity_requests(
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(std::env::temp_dir().join("zen-agent-m2-shadow-parity"))
         .with_context_budget_policy(policy)
+        .with_context_reduction_policy(legacy_context_reduction_policy())
         .build_app_with_chat_model(model)
         .await?;
     let started = service.session().start_session().await?;
@@ -850,6 +855,15 @@ async fn retry_attempts_each_record_exactly_one_final_guard_decision() -> Result
     Ok(())
 }
 
+fn legacy_context_reduction_policy() -> ContextReductionPolicy {
+    ContextReductionPolicy {
+        global_context_planner_enabled: false,
+        global_context_planner_shadow_enabled: false,
+        composable_reduction_pipeline_enabled: false,
+        ..ContextReductionPolicy::default()
+    }
+}
+
 #[tokio::test]
 async fn retry_disabled_stops_after_the_first_attempt() -> Result<()> {
     let policy = ModelReliabilityPolicy {
@@ -1053,6 +1067,7 @@ async fn final_guard_recomputes_for_smaller_fallback_route() -> Result<()> {
     model.fallback_max_context_units = Some(1_200);
     let attempts = model.attempts.clone();
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(legacy_context_reduction_policy())
         .build_app_with_chat_model(model)
         .await?;
     let started = service.session().start_session().await?;

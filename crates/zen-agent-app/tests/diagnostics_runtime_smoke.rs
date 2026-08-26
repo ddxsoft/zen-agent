@@ -58,8 +58,15 @@ fn context_diagnostics_do_not_expose_raw_secret_like_values() {
 async fn context_planning_shadow_diagnostics_expose_only_bounded_summary() -> Result<()> {
     let mut policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
     policy.global_context_planner_shadow_enabled = true;
+    let reduction_policy = ContextReductionPolicy {
+        global_context_planner_enabled: false,
+        global_context_planner_shadow_enabled: false,
+        composable_reduction_pipeline_enabled: false,
+        ..ContextReductionPolicy::default()
+    };
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_context_budget_policy(policy)
+        .with_context_reduction_policy(reduction_policy)
         .build_app()
         .await?;
     let started = service.session().start_session().await?;
