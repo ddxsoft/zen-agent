@@ -5852,3 +5852,92 @@ fn v0_18_4_release_closure_links_mainline_limits_and_rollback() {
         }
     }
 }
+
+#[test]
+fn v0_19_0_context_planning_development_closure_is_complete_and_honest() {
+    const PATHS: [&str; 10] = [
+        "docs/operations/2026-08-25-zen-agent-v0.19.0-context-planning-operator-guide.md",
+        "docs/operations/2026-08-25-zen-agent-v0.19.0-known-limitations.md",
+        "docs/operations/2026-08-25-zen-agent-v0.19.0-rollback-boundary.md",
+        "docs/operations/2026-08-25-zen-agent-v0.19.0-release-validation-notes.md",
+        "docs/operations/README.md",
+        "docs/quality/test-coverage-matrix.md",
+        "docs/plans/v0.19.0/2026-08-25-zen-agent-v0.19.0-m4-qualification-evidence.md",
+        "docs/plans/v0.19.0/2026-08-25-zen-agent-v0.19.0-m4-implementation-evidence.md",
+        "docs/architecture/v0.19/v0.19.0/2026-08-25-zen-agent-v0.19.0-development-closure.md",
+        "docs/plans/v0.19.1/2026-08-26-zen-agent-v0.19.1-entry-handoff.md",
+    ];
+
+    assert!(
+        read_workspace_file("Cargo.toml").contains("version = \"0.19.0\""),
+        "workspace development version must be 0.19.0"
+    );
+
+    let corpus = PATHS
+        .iter()
+        .map(|path| {
+            assert!(
+                workspace_root().join(path).is_file(),
+                "missing v0.19.0 development-closure path: {path}"
+            );
+            read_workspace_file(path)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    for required in [
+        "M0 characterization: NOT AVAILABLE",
+        "shadow/canary/default/rollback control matrix",
+        "real_provider_canary: PASS",
+        "qualification_basis: OWNER_EXCEPTION",
+        "technical_integrated_qualification: BLOCKED",
+        "serialized_workspace_regression: NOT_RECERTIFIED",
+        "formal_release: false",
+        "release_ready: false",
+        "v0.19.1_entry: ALLOWED",
+        "formal_release_target: v0.19.2",
+        "final_guard_disable_control: absent",
+        "estimator_relative_safety: true",
+        "actual_token_safety_claim: false",
+        "frontier: NOT IMPLEMENTED",
+        "ReplayFrame: NOT IMPLEMENTED",
+        "LLM fold promotion: NOT IMPLEMENTED",
+    ] {
+        assert!(
+            corpus.contains(required),
+            "missing v0.19.0 statement: {required}"
+        );
+    }
+
+    let closure_relative =
+        "docs/architecture/v0.19/v0.19.0/2026-08-25-zen-agent-v0.19.0-development-closure.md";
+    let closure = read_workspace_file(closure_relative);
+    assert!(closure.contains("Status: Implemented / Development-closed"));
+    assert!(!closure.contains("formal_release: true"));
+    assert!(!closure.contains("release_ready: true"));
+    assert!(!closure.contains("serialized_workspace_regression: PASS"));
+
+    for target in [
+        "../../../operations/2026-08-25-zen-agent-v0.19.0-context-planning-operator-guide.md",
+        "../../../operations/2026-08-25-zen-agent-v0.19.0-known-limitations.md",
+        "../../../operations/2026-08-25-zen-agent-v0.19.0-rollback-boundary.md",
+        "../../../operations/2026-08-25-zen-agent-v0.19.0-release-validation-notes.md",
+        "../../../plans/v0.19.0/2026-08-25-zen-agent-v0.19.0-m4-qualification-evidence.md",
+        "../../../plans/v0.19.0/2026-08-25-zen-agent-v0.19.0-m4-implementation-evidence.md",
+        "../../../plans/v0.19.1/2026-08-26-zen-agent-v0.19.1-entry-handoff.md",
+    ] {
+        assert!(
+            closure.contains(target),
+            "missing v0.19.0 closure link: {target}"
+        );
+        assert!(
+            workspace_root()
+                .join(closure_relative)
+                .parent()
+                .expect("closure parent")
+                .join(target)
+                .is_file(),
+            "v0.19.0 closure link target does not exist: {target}"
+        );
+    }
+}

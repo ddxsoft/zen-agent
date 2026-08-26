@@ -15,13 +15,13 @@ use zen_agent_app::{
 };
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestState, ApprovalRequiredPayload, ChatCompletionOutcome,
-    ChatCompletionRequest, ChatCompletionResult, McpOAuthDeviceAuthorizationJob,
-    McpOAuthDeviceAuthorizationJobId, McpOAuthGrantPolicy, McpOAuthMetadata, McpOAuthMetadataInput,
-    McpOAuthRegistration, McpOAuthRegistrationInput, McpServerId, McpTransport,
-    MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds, MemoryArchivistTrigger,
-    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
-    MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryImportanceSignal,
-    MemoryImportanceTag, MemoryScope, ModelMessage,
+    ChatCompletionRequest, ChatCompletionResult, ContextReductionPolicy,
+    McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId, McpOAuthGrantPolicy,
+    McpOAuthMetadata, McpOAuthMetadataInput, McpOAuthRegistration, McpOAuthRegistrationInput,
+    McpServerId, McpTransport, MemoryArchivistMode, MemoryArchivistPreset,
+    MemoryArchivistThresholds, MemoryArchivistTrigger, MemoryDepositionCandidate,
+    MemoryDepositionKind, MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState,
+    MemoryId, MemoryImportanceSignal, MemoryImportanceTag, MemoryScope, ModelMessage,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, ChatModelCapabilityMetadata, ChatModelPort,
@@ -6327,6 +6327,12 @@ async fn grpc_session_diagnostics_maps_compression_retry_surface() -> Result<()>
     let service = RuntimeTestBuilder::sqlite()
         .with_database_url(&config.database_url)
         .with_workspace_root(config.workspace_root.clone())
+        .with_context_reduction_policy(ContextReductionPolicy {
+            global_context_planner_enabled: false,
+            global_context_planner_shadow_enabled: false,
+            composable_reduction_pipeline_enabled: false,
+            ..ContextReductionPolicy::default()
+        })
         .build_with_chat_model(PromptTooLongThenSuccessModel::new(1))
         .await?
         .app;
@@ -9007,7 +9013,7 @@ impl ChatModelPort for PromptTooLongThenSuccessModel {
             streaming_unsupported_reason: None,
             tool_calls_state: "supported".to_owned(),
             tool_calls_unsupported_reason: None,
-            max_context_units: Some(4096),
+            max_context_units: Some(8_000),
         }
     }
 }

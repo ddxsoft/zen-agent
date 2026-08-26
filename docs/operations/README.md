@@ -1,9 +1,9 @@
 # Zen Agent 操作指南
 
-> 当前开发版本：**v0.18.4 M4**（Qualification-closed；`release_ready: false`；serialized gate NOT RUN）
-> 最后更新：2026-08-12
+> 当前开发版本：**v0.19.0 M4**（Implemented / Development-closed；`formal_release: false`；`release_ready: false`）
+> 最后更新：2026-08-26
 
-本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.18.4 已完成 M1–M3 与 M4 qualification（focused/security/performance/Windows/Linux/artifact/matching-set rollback）。当前唯一终端客户端入口是 `zen`。serialized workspace final gate 仍为 **NOT RUN**，因此本页不声明 release-ready，也不声明 v0.18 Terminal Experience COMPLETE。
+本文档是 `docs/operations/` 的**统一入口**，汇总安装、日常使用、各功能域操作与版本文档索引。v0.19.0 已完成上下文规划基本功能与开发闭环，允许进入 v0.19.1；其资格依据为 owner exception，serialized workspace 为 `NOT_RECERTIFIED`。v0.19.0 不正式发布，正式发布目标为 v0.19.2。
 
 ---
 
@@ -32,6 +32,7 @@
 
 | 版本 | 主题 | 文档 |
 | --- | --- | --- |
+| v0.19.0 | 全局上下文规划基本功能（Development-closed；not formally released） | [operator guide](2026-08-25-zen-agent-v0.19.0-context-planning-operator-guide.md) / [known limitations](2026-08-25-zen-agent-v0.19.0-known-limitations.md) / [rollback boundary](2026-08-25-zen-agent-v0.19.0-rollback-boundary.md) / [validation notes](2026-08-25-zen-agent-v0.19.0-release-validation-notes.md) / [development closure](../architecture/v0.19/v0.19.0/2026-08-25-zen-agent-v0.19.0-development-closure.md) / [v0.19.1 handoff](../plans/v0.19.1/2026-08-26-zen-agent-v0.19.1-entry-handoff.md) |
 | v0.18.4 | Qualification-closed（M1–M3 PASS；M4 qualification PASS；serialized NOT RUN；not release-ready） | [operator guide](2026-08-12-zen-agent-v0.18.4-operator-guide.md) / [migration guide](2026-08-12-zen-agent-v0.18.4-migration-guide.md) / [known limitations](2026-08-12-zen-agent-v0.18.4-known-limitations.md) / [rollback boundary](2026-08-12-zen-agent-v0.18.4-rollback-boundary.md) / [release validation](2026-08-12-zen-agent-v0.18.4-release-validation-notes.md) / [qualification closure](../architecture/v0.18/v0.18.4/2026-08-12-zen-agent-v0.18.4-release-closure.md) / [mainline status](../architecture/v0.18/2026-08-12-zen-agent-v0.18-mainline-status.md) / [command migration guide](2026-08-11-zen-agent-v0.18.4-command-migration-guide.md) / [M2 TUI migration guide](2026-08-11-zen-agent-v0.18.4-m2-tui-migration-guide.md) / [development milestones](../architecture/v0.18/v0.18.4/2026-08-11-zen-agent-v0.18.4-development-milestones.md) |
 | v0.18.3 | Unified CLI + Chat-first omitted-ui TTY default（`--ui legacy` 保留；`Implemented / Default-switched / Conditional`） | [release closure](../architecture/v0.18/v0.18.3/2026-08-11-zen-agent-v0.18.3-release-closure.md) / [operator guide](2026-08-11-zen-agent-v0.18.3-operator-guide.md) / [known limitations](2026-08-11-zen-agent-v0.18.3-known-limitations.md) / [rollback boundary](2026-08-11-zen-agent-v0.18.3-rollback-boundary.md) / [release validation](2026-08-11-zen-agent-v0.18.3-release-validation-notes.md) / [command migration guide](2026-08-10-zen-agent-v0.18.3-command-migration-guide.md) / [M5 evidence](../plans/v0.18.3/2026-08-11-zen-agent-v0.18.3-m5-implementation-evidence.md) |
 | v0.18.2 | Virtualized rich rendering + operator work views preview (opt-in `--ui next`) | [preview guide](2026-08-09-zen-agent-v0.18.2-tui-preview-guide.md) / [known limitations](2026-08-09-zen-agent-v0.18.2-known-limitations.md) / [rollback](2026-08-09-zen-agent-v0.18.2-rollback-boundary.md) / [release validation](2026-08-09-zen-agent-v0.18.2-release-validation-notes.md) / [default-switch draft](2026-08-09-zen-agent-v0.18.3-default-switch-rollback-procedure-draft.md) / [release closure](../architecture/v0.18/v0.18.2/2026-08-09-zen-agent-v0.18.2-release-closure.md) |
