@@ -40,6 +40,24 @@ fn final_guard_event_payload_is_bounded_and_round_trips() -> anyhow::Result<()> 
 }
 
 #[test]
+fn m4_final_guard_payload_loads_pre_rollout_json() -> anyhow::Result<()> {
+    let legacy = r#"{
+        "task_id":"task-legacy","model_call_id":"call-legacy",
+        "attempt_id":"attempt-legacy","provider":"stub","model":"stub",
+        "state":"safe","reason":"within_hard_limit",
+        "estimated_input_units":100,"hard_input_limit_units":200,
+        "remaining_reducible_stage_count":0,"degraded_stage_count":0,
+        "provider_call_allowed":true
+    }"#;
+
+    let decoded: ContextFinalGuardEvaluatedPayload = serde_json::from_str(legacy)?;
+    assert_eq!(decoded.state, "safe");
+    assert_eq!(decoded.reason, "within_hard_limit");
+    assert!(decoded.provider_call_allowed);
+    Ok(())
+}
+
+#[test]
 fn provider_usage_legacy_json_defaults_calibration_fields() -> anyhow::Result<()> {
     let payload: ProviderUsageRecordedPayload = serde_json::from_str(
         r#"{"task_id":"task-1","provider":"p","model":"m","input_tokens":10,"output_tokens":2,"total_tokens":12}"#,
@@ -450,7 +468,7 @@ fn model_call_started_payload_carries_provider_metadata_snapshot() -> anyhow::Re
 }
 
 #[test]
-fn model_call_started_payload_loads_legacy_json_with_shadow_defaults() -> anyhow::Result<()> {
+fn m4_model_call_started_payload_loads_legacy_json_with_additive_defaults() -> anyhow::Result<()> {
     let legacy = r#"{
         "task_id":"task-legacy","provider":"stub","model":"stub",
         "streaming_state":"unsupported","model_call_id":"call-legacy",

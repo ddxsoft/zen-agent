@@ -2058,7 +2058,14 @@ async fn rollback_tool_loop_matches_legacy_requests_and_keeps_guard() -> Result<
     let legacy_session = legacy.session().start_session().await?;
     legacy
         .session()
-        .submit_prompt(legacy_session.session_id, "rollback tool loop".to_owned())
+        .submit_prompt(
+            legacy_session.session_id.clone(),
+            "rollback tool loop".to_owned(),
+        )
+        .await?;
+    let legacy_events_before_rollback = legacy
+        .session()
+        .list_runtime_events_after(legacy_session.session_id.clone(), 0)
         .await?;
 
     let rollback_model = LongToolLoopCanaryModel::new(1, 8);
@@ -2087,6 +2094,13 @@ async fn rollback_tool_loop_matches_legacy_requests_and_keeps_guard() -> Result<
     assert_eq!(
         rollback_model.captured_requests(),
         legacy_model.captured_requests()
+    );
+    assert_eq!(
+        legacy
+            .session()
+            .list_runtime_events_after(legacy_session.session_id, 0)
+            .await?,
+        legacy_events_before_rollback
     );
 
     let mut oversized_model = LongToolLoopCanaryModel::new(1, 5_000);

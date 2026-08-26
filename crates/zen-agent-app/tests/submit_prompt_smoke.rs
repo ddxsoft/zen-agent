@@ -1,12 +1,13 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use sha2::{Digest, Sha256};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    ContextBudgetPolicy, ContextPlanningRolloutOverride, ContextReductionPolicyOverride,
-    ContextSectionBudget, ContextSectionPriority, ContextSourceKind, MemoryDepositionCandidate,
-    MemoryDepositionKind, MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope,
-    ModelCallStartedPayload, ModelMessage, ModelMessageRole, ProviderCalibrationMode,
-    ProviderUsageRecordedPayload,
+    ContextBudgetPolicy, ContextFinalGuardEvaluatedPayload, ContextPlanningRolloutOverride,
+    ContextReductionPolicyOverride, ContextSectionBudget, ContextSectionPriority,
+    ContextSourceKind, MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionSource,
+    MemoryDepositionState, MemoryId, MemoryScope, ModelCallStartedPayload, ModelMessage,
+    ModelMessageRole, ProviderCalibrationMode, ProviderUsageRecordedPayload,
 };
 
 #[tokio::test]
@@ -2269,6 +2270,322 @@ async fn submit_prompt_rollback_restores_legacy_request_but_keeps_final_guard() 
         .await;
     assert!(oversized.captured_requests_for_test().is_empty());
     Ok(())
+}
+
+#[tokio::test]
+async fn rollback_rehearsal_runs_all_modes_and_emits_bounded_manifest() -> Result<()> {
+    let scripted_profile =
+        std::env::var_os("ZEN_AGENT_M4_ROLLBACK_PROFILE").map(std::path::PathBuf::from);
+    let workspace_root = scripted_profile.clone().unwrap_or_else(|| {
+        std::env::temp_dir().join(format!(
+            "zen-agent-m4-rollback-profile-{}",
+            uuid::Uuid::new_v4()
+        ))
+    });
+    std::fs::create_dir_all(&workspace_root)?;
+    let mut builder =
+        zen_agent_app::RuntimeTestBuilder::sqlite().with_workspace_root(workspace_root.clone());
+    if scripted_profile.is_some() {
+        builder = builder.with_database_url(format!(
+            "sqlite://{}",
+            workspace_root
+                .join("state.sqlite3")
+                .to_string_lossy()
+                .replace('\\', "/")
+        ));
+    }
+    let service = builder
+        .build_memory_aware_with_max_context_units(Some(8_000))
+        .await?;
+    let safe_prompt = "rollback rehearsal optional replay context then answer concisely";
+    let oversized_prompt = format!(
+        "rollback rehearsal required input {}",
+        "required ".repeat(8_000)
+    );
+    let mut phases = Vec::new();
+
+    let legacy = service.session().start_session().await?;
+    let before = service.captured_requests_for_test().len();
+    service
+        .session()
+        .submit_prompt(legacy.session_id.clone(), safe_prompt.to_owned())
+        .await?;
+    let requests = service.captured_requests_for_test();
+    let legacy_digest = request_sha256(&requests[before]);
+    let legacy_events = service
+        .session()
+        .list_runtime_events_after(legacy.session_id, 0)
+        .await?;
+    phases.push(rollback_phase_evidence(
+        "legacy-safe",
+        &legacy_events,
+        requests.len() - before,
+        Some(legacy_digest.clone()),
+        "legacy",
+        "release_default",
+        None,
+    )?);
+
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            legacy.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(false),
+                    shadow_enabled: Some(true),
+                    pipeline_enabled: Some(false),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let shadow = service.session().start_session().await?;
+    let before = service.captured_requests_for_test().len();
+    service
+        .session()
+        .submit_prompt(shadow.session_id.clone(), safe_prompt.to_owned())
+        .await?;
+    let requests = service.captured_requests_for_test();
+    let shadow_digest = request_sha256(&requests[before]);
+    assert_eq!(shadow_digest, legacy_digest);
+    let shadow_events = service
+        .session()
+        .list_runtime_events_after(shadow.session_id, 0)
+        .await?;
+    phases.push(rollback_phase_evidence(
+        "shadow-safe",
+        &shadow_events,
+        requests.len() - before,
+        Some(shadow_digest),
+        "shadow",
+        "workspace_override",
+        None,
+    )?);
+
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            legacy.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(true),
+                    shadow_enabled: Some(false),
+                    pipeline_enabled: Some(true),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let planned = service.session().start_session().await?;
+    let before = service.captured_requests_for_test().len();
+    service
+        .session()
+        .submit_prompt(planned.session_id.clone(), safe_prompt.to_owned())
+        .await?;
+    let requests = service.captured_requests_for_test();
+    let planned_digest = request_sha256(&requests[before]);
+    assert_ne!(planned_digest, legacy_digest);
+    let planned_events_before_rollback = service
+        .session()
+        .list_runtime_events_after(planned.session_id.clone(), 0)
+        .await?;
+    phases.push(rollback_phase_evidence(
+        "planned-safe",
+        &planned_events_before_rollback,
+        requests.len() - before,
+        Some(planned_digest.clone()),
+        "planned",
+        "workspace_override",
+        None,
+    )?);
+
+    let planned_oversized = service.session().start_session().await?;
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(
+            planned_oversized.session_id.clone(),
+            &oversized_prompt,
+        )
+        .await?;
+    let before = service.captured_requests_for_test().len();
+    assert!(service
+        .session()
+        .submit_prompt(
+            planned_oversized.session_id.clone(),
+            oversized_prompt.clone(),
+        )
+        .await
+        .is_err());
+    let planned_oversized_events = service
+        .session()
+        .list_runtime_events_after(planned_oversized.session_id, 0)
+        .await?;
+    let rollout = snapshot.context_planning_rollout_for_test();
+    phases.push(rollback_phase_evidence(
+        "planned-oversize-blocked",
+        &planned_oversized_events,
+        service.captured_requests_for_test().len() - before,
+        None,
+        rollout.0,
+        &snapshot.prompt_trace.context_policy_source,
+        rollout.3,
+    )?);
+
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            legacy.workspace_id.clone(),
+            ContextReductionPolicyOverride {
+                planning: Some(ContextPlanningRolloutOverride {
+                    planner_enabled: Some(false),
+                    shadow_enabled: Some(false),
+                    pipeline_enabled: Some(false),
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let rollback = service.session().start_session().await?;
+    let before = service.captured_requests_for_test().len();
+    service
+        .session()
+        .submit_prompt(rollback.session_id.clone(), safe_prompt.to_owned())
+        .await?;
+    let requests = service.captured_requests_for_test();
+    let rollback_digest = request_sha256(&requests[before]);
+    assert_eq!(rollback_digest, legacy_digest);
+    let rollback_events = service
+        .session()
+        .list_runtime_events_after(rollback.session_id, 0)
+        .await?;
+    phases.push(rollback_phase_evidence(
+        "rollback-legacy-safe",
+        &rollback_events,
+        requests.len() - before,
+        Some(rollback_digest.clone()),
+        "legacy",
+        "workspace_override",
+        None,
+    )?);
+
+    let rollback_oversized = service.session().start_session().await?;
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(
+            rollback_oversized.session_id.clone(),
+            &oversized_prompt,
+        )
+        .await?;
+    let before = service.captured_requests_for_test().len();
+    assert!(service
+        .session()
+        .submit_prompt(rollback_oversized.session_id.clone(), oversized_prompt,)
+        .await
+        .is_err());
+    let rollback_oversized_events = service
+        .session()
+        .list_runtime_events_after(rollback_oversized.session_id, 0)
+        .await?;
+    let rollout = snapshot.context_planning_rollout_for_test();
+    phases.push(rollback_phase_evidence(
+        "rollback-legacy-oversize-blocked",
+        &rollback_oversized_events,
+        service.captured_requests_for_test().len() - before,
+        None,
+        rollout.0,
+        &snapshot.prompt_trace.context_policy_source,
+        rollout.3,
+    )?);
+
+    let planned_events_after_rollback = service
+        .session()
+        .list_runtime_events_after(planned.session_id, 0)
+        .await?;
+    assert_eq!(
+        planned_events_after_rollback,
+        planned_events_before_rollback
+    );
+    let manifest = serde_json::json!({
+        "schema_version": "v0.19.0-m4-rollback-v1",
+        "status": "PASS",
+        "phases": phases,
+        "rollback_legacy_digest_matches_initial": rollback_digest == legacy_digest,
+        "planned_digest_independently_recorded": planned_digest != legacy_digest,
+        "oversized_provider_calls_zero": true,
+        "runtime_events_before_rollback_readable": true,
+        "redaction": "bounded digests, counts, modes, guard states, and policy metadata only"
+    });
+    let encoded = serde_json::to_string_pretty(&manifest)?;
+    for forbidden in [safe_prompt, "required required", "api_key", "authorization"] {
+        assert!(!encoded.to_lowercase().contains(&forbidden.to_lowercase()));
+    }
+    if let Some(path) = std::env::var_os("ZEN_AGENT_M4_ROLLBACK_OUTPUT") {
+        std::fs::write(path, encoded)?;
+    }
+    Ok(())
+}
+
+fn request_sha256(request: &ChatCompletionRequest) -> String {
+    format!("{:x}", Sha256::digest(format!("{request:?}").as_bytes()))
+}
+
+fn rollback_phase_evidence(
+    phase: &str,
+    events: &[zen_agent_app::RuntimeEventDeltaSnapshot],
+    provider_call_count: usize,
+    request_sha256: Option<String>,
+    expected_mode: &str,
+    expected_policy_source: &str,
+    expected_normalization_reason: Option<&str>,
+) -> Result<serde_json::Value> {
+    let started = events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == "ModelCallStarted")
+        .map(|event| serde_json::from_str::<ModelCallStartedPayload>(&event.payload_json))
+        .transpose()?;
+    let guard = events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .map(|event| serde_json::from_str::<ContextFinalGuardEvaluatedPayload>(&event.payload_json))
+        .transpose()?;
+    if let Some(started) = &started {
+        assert_eq!(started.context_request_source, expected_mode);
+        assert_eq!(started.context_policy_source, expected_policy_source);
+        assert_eq!(
+            started.context_policy_normalization_reason.as_deref(),
+            expected_normalization_reason
+        );
+    }
+    let (guard_state, guard_reason, provider_call_allowed) = if let Some(guard) = guard {
+        (guard.state, guard.reason, guard.provider_call_allowed)
+    } else {
+        assert_eq!(phase, "planned-oversize-blocked");
+        assert!(events.iter().any(|event| {
+            event.event_kind == "TaskStateChanged"
+                && event.payload_json.contains("critical_input_exceeds_budget")
+        }));
+        (
+            "planner_blocked_before_final_guard".to_owned(),
+            "critical_input_exceeds_budget".to_owned(),
+            false,
+        )
+    };
+    if phase.ends_with("oversize-blocked") {
+        assert_eq!(provider_call_count, 0);
+        assert!(!provider_call_allowed);
+    } else {
+        assert_eq!(provider_call_count, 1);
+        assert!(provider_call_allowed);
+    }
+    Ok(serde_json::json!({
+        "phase": phase,
+        "request_sha256": request_sha256,
+        "provider_call_count": provider_call_count,
+        "mode": expected_mode,
+        "guard_state": guard_state,
+        "guard_reason": guard_reason,
+        "provider_call_allowed": provider_call_allowed,
+        "policy_source": expected_policy_source,
+        "normalization_reason": expected_normalization_reason,
+    }))
 }
 
 fn temp_db_url(name: &str) -> String {

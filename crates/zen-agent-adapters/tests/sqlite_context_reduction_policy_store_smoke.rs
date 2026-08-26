@@ -194,7 +194,8 @@ async fn workspace_override_round_trips_llm_child_and_clear() -> Result<()> {
 }
 
 #[tokio::test]
-async fn old_reduction_override_json_defaults_planning_controls_absent() -> Result<()> {
+async fn m4_old_reduction_override_json_defaults_planning_controls_absent_without_rewrite(
+) -> Result<()> {
     let db_url = temp_sqlite_database_url("workspace-reduction-policy-old-planning");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let workspace_id = format!("workspace-old-planning-{}", Uuid::new_v4());
@@ -226,13 +227,16 @@ async fn old_reduction_override_json_defaults_planning_controls_absent() -> Resu
     });
     assert_eq!(resolved.normalization_reason, None);
 
-    let stored_json: String = sqlx::query_scalar(
-        "SELECT override_json FROM workspace_reduction_policy_overrides WHERE workspace_id = ?1",
+    let stored: (String, String, String) = sqlx::query_as(
+        "SELECT override_json, policy_digest, updated_at \
+         FROM workspace_reduction_policy_overrides WHERE workspace_id = ?1",
     )
     .bind(&workspace_id)
     .fetch_one(&pool)
     .await?;
-    assert_eq!(stored_json, raw_json);
+    assert_eq!(stored.0, raw_json);
+    assert_eq!(stored.1, "sha256:old-planning");
+    assert_eq!(stored.2, "2026-08-25T00:00:00Z");
     Ok(())
 }
 

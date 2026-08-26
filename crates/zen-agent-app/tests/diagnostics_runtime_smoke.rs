@@ -13,14 +13,15 @@ use zen_agent_adapters::{
 };
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    CompactionCheckpointRecord, CompressionLayer, ContextReductionPolicy,
-    ContextSignalEmittedPayload, CredentialKind, CredentialReference, CredentialScope,
-    ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
-    ExternalSourceTrustReadinessState, FeishuCallbackEventMode, FeishuCallbackEvidence,
-    FeishuCallbackHandlerDisposition, FeishuChannelCheckEvidence, FeishuChannelConfig,
-    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, HookActionKind,
-    HookDefinition, HookDryRunMode, HookId, HookLifecycleEvent, HookName, HookSourceKind,
-    HookState, HookTrustState, LlmCompactionAttemptRecord, LlmCompactionAttemptState,
+    CompactionCheckpointRecord, CompressionLayer, ContextPlanningRolloutOverride,
+    ContextReductionPolicy, ContextReductionPolicyOverride, ContextSignalEmittedPayload,
+    CredentialKind, CredentialReference, CredentialScope, ExternalSourceId, ExternalSourceKind,
+    ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState,
+    FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackHandlerDisposition,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, HookActionKind, HookDefinition,
+    HookDryRunMode, HookId, HookLifecycleEvent, HookName, HookSourceKind, HookState,
+    HookTrustState, LlmCompactionAttemptRecord, LlmCompactionAttemptState,
     LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
     LlmCompactionMode, LlmCompactionPolicy, ManagedRuntimeConfig, ManagedRuntimeKind,
     ManagedRuntimeReasonCode, MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionKind,
@@ -121,6 +122,77 @@ async fn context_planning_shadow_diagnostics_expose_only_bounded_summary() -> Re
         "provider_response",
     ] {
         assert!(!bounded.to_lowercase().contains(&forbidden.to_lowercase()));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn planning_policy_normalization_reports_raw_and_resolved_without_storage_mutation(
+) -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    let raw_override = ContextReductionPolicyOverride {
+        planning: Some(ContextPlanningRolloutOverride {
+            planner_enabled: Some(false),
+            shadow_enabled: Some(false),
+            pipeline_enabled: Some(true),
+        }),
+        ..Default::default()
+    };
+    service
+        .upsert_workspace_reduction_policy_override_for_test(
+            started.workspace_id.clone(),
+            raw_override.clone(),
+        )
+        .await?;
+
+    service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "planning-policy-secret api_key authorization tool arguments provider response"
+                .to_owned(),
+        )
+        .await?;
+    let diagnostics = service
+        .session()
+        .inspect_session(started.session_id, 0, 100)
+        .await?;
+    let stored = service
+        .get_workspace_reduction_policy_override_for_test(&started.workspace_id)
+        .await?
+        .expect("workspace override remains stored");
+
+    assert_eq!(
+        diagnostics.context_request_source.as_deref(),
+        Some("legacy")
+    );
+    assert_eq!(
+        diagnostics.context_policy_source.as_deref(),
+        Some("workspace_override")
+    );
+    assert_eq!(
+        diagnostics.context_policy_normalization_reason.as_deref(),
+        Some("pipeline_requires_planner")
+    );
+    assert_eq!(stored.override_policy, raw_override);
+    let bounded = format!(
+        "{:?}{:?}{:?}",
+        diagnostics.context_request_source,
+        diagnostics.context_policy_source,
+        diagnostics.context_policy_normalization_reason,
+    )
+    .to_lowercase();
+    for forbidden in [
+        "planning-policy-secret",
+        "tool arguments",
+        "api_key",
+        "authorization",
+        "provider response",
+    ] {
+        assert!(!bounded.contains(forbidden));
     }
     Ok(())
 }
