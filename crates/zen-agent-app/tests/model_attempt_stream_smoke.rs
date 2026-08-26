@@ -118,8 +118,9 @@ impl ChatModelPort for KnownReadyToolFailureStreamModel {
         }
         let tool_name = request
             .tools
-            .first()
-            .expect("runtime request should expose at least one callable tool")
+            .iter()
+            .find(|tool| tool.name == "native.echo")
+            .expect("runtime request should expose native.echo")
             .name
             .clone();
         Ok(Box::pin(tokio_stream::iter(vec![
@@ -280,9 +281,10 @@ async fn completed_callable_tool_is_retained_when_stream_fails_afterward() -> Re
             ))
             .display()
     );
+    let model = KnownReadyToolFailureStreamModel::default();
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(database_url)
-        .build_app_with_chat_model(KnownReadyToolFailureStreamModel::default())
+        .build_app_with_chat_model(model.clone())
         .await?;
     let started = service.session().start_session().await?;
 
@@ -290,6 +292,7 @@ async fn completed_callable_tool_is_retained_when_stream_fails_afterward() -> Re
         .session()
         .submit_prompt(started.session_id.clone(), "hello".to_owned())
         .await?;
+    assert_eq!(*model.calls.lock().expect("calls lock"), 2);
     assert_eq!(result.assistant_text, "recovered");
     let events = service
         .session()

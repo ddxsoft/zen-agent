@@ -5389,28 +5389,18 @@ impl RuntimeArchitecture {
         let resolved_reduction_policy = self
             .resolved_context_reduction_policy_for_workspace(&session.workspace_id)
             .await?;
+        let resolved_policy = &resolved_reduction_policy.policy;
+        let policy_source = resolved_reduction_policy.policy_source;
         snapshot.context_planning_seed.mode = resolved_reduction_policy.context_planning_mode;
-        snapshot.context_planning_seed.shadow_enabled = resolved_reduction_policy
-            .policy
-            .global_context_planner_shadow_enabled;
-        snapshot.context_planning_seed.pipeline_enabled = resolved_reduction_policy
-            .policy
-            .composable_reduction_pipeline_enabled;
+        snapshot.context_planning_seed.shadow_enabled =
+            resolved_policy.global_context_planner_shadow_enabled;
+        snapshot.context_planning_seed.pipeline_enabled =
+            resolved_policy.composable_reduction_pipeline_enabled;
         snapshot.context_planning_seed.normalization_reason =
             resolved_reduction_policy.normalization_reason;
-        snapshot.context_planning_seed.policy_source = resolved_reduction_policy.policy_source;
-        snapshot.prompt_trace.context_policy_source = match resolved_reduction_policy.policy_source
-        {
-            zen_agent_domain::ContextPolicySource::WorkspaceOverride => "workspace_override",
-            zen_agent_domain::ContextPolicySource::ProviderMetadata => "provider_metadata",
-            zen_agent_domain::ContextPolicySource::ReleaseDefault => "release_default",
-            zen_agent_domain::ContextPolicySource::Degraded => "degraded",
-        }
-        .to_owned();
-        let transcript_model_label = resolved_reduction_policy
-            .policy
-            .transcript_summarizer_model
-            .clone();
+        snapshot.context_planning_seed.policy_source = policy_source;
+        snapshot.prompt_trace.context_policy_source = policy_source.canonical_name().to_owned();
+        let transcript_model_label = resolved_policy.transcript_summarizer_model.clone();
         let applied_reduction = crate::session::reduction::reduce_submit_prompt_messages(
             snapshot.messages,
             &mut snapshot.prompt_trace,

@@ -1449,6 +1449,17 @@ pub enum ContextPolicySource {
     Degraded,
 }
 
+impl ContextPolicySource {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::WorkspaceOverride => "workspace_override",
+            Self::ProviderMetadata => "provider_metadata",
+            Self::ReleaseDefault => "release_default",
+            Self::Degraded => "degraded",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextPolicyResolutionInput {
     pub workspace_override: Option<ContextBudgetPolicyOverride>,

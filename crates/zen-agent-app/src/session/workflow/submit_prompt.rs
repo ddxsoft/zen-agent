@@ -326,7 +326,7 @@ fn apply_pressure_projection(
     trace.calibration_source = calibration.calibration_source;
     trace.calibration_note = calibration.calibration_note;
     trace.degraded_reason = resolved.degraded_reason.clone();
-    trace.context_policy_source = context_policy_source_as_str(resolved.policy_source).to_owned();
+    trace.context_policy_source = resolved.policy_source.canonical_name().to_owned();
     trace.provider_window_clamped = resolved.provider_window_clamped;
     trace.unsafe_provider_window_override = resolved.unsafe_provider_window_override;
     trace.pressure_state = classify_pressure_state_with_policy(
@@ -866,15 +866,6 @@ fn apply_submit_prompt_reduction_shadow(trace: &mut PromptAssemblyTrace) {
     );
 }
 
-fn context_policy_source_as_str(source: ContextPolicySource) -> &'static str {
-    match source {
-        ContextPolicySource::WorkspaceOverride => "workspace_override",
-        ContextPolicySource::ProviderMetadata => "provider_metadata",
-        ContextPolicySource::ReleaseDefault => "release_default",
-        ContextPolicySource::Degraded => "degraded",
-    }
-}
-
 fn estimated_prompt_sections_units(
     sections: &[crate::session::workflow::prompt_sections::PromptSection],
 ) -> u32 {
@@ -947,7 +938,7 @@ fn prompt_trace_from_assembly_plan(
         calibration_source: "none".to_owned(),
         calibration_note: None,
         degraded_reason: assembly_plan.degraded_reason.clone(),
-        context_policy_source: context_policy_source_as_str(assembly_plan.policy_source).to_owned(),
+        context_policy_source: assembly_plan.policy_source.canonical_name().to_owned(),
         provider_window_clamped: assembly_plan.provider_window_clamped,
         unsafe_provider_window_override: assembly_plan.unsafe_provider_window_override,
         memory_count,

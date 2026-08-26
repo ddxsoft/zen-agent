@@ -474,7 +474,16 @@ impl ChatModelPort for CorrectNativeEchoChatModel {
                 outcome: ChatCompletionOutcome::ToolCalls {
                     tool_calls: vec![ModelToolCall {
                         tool_call_id: "44444444-4444-4444-8444-444444444444".to_owned(),
-                        tool_name: request.tools.first().unwrap().name.clone(),
+                        tool_name: request
+                            .tools
+                            .iter()
+                            .find(|tool| {
+                                tool.description
+                                    .starts_with("Echo text through the native Rust tool path.")
+                            })
+                            .expect("runtime request should expose native.echo")
+                            .name
+                            .clone(),
                         arguments_json: serde_json::json!({ "text": "hello" }).to_string(),
                     }],
                 },

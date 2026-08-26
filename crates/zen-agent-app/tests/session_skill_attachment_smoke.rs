@@ -4,7 +4,7 @@ use zen_agent_app::{
     PreviewSkillForSessionRequest, ResolveSkillAttachmentProposalDecision,
     ResolveSkillAttachmentProposalRequest, RuntimeBuilder, SessionSkillOperatorSource,
 };
-use zen_agent_domain::ContextBudgetPolicy;
+use zen_agent_domain::{ContextBudgetPolicy, ContextSectionBudget, ContextSectionPriority};
 
 #[tokio::test]
 async fn proposal_accept_and_detach_update_service_owned_state() -> Result<()> {
@@ -299,7 +299,12 @@ async fn confirmed_attachment_survives_multiple_turns_and_explicit_detach_stops_
 #[tokio::test]
 async fn turn_final_budget_skips_context_without_staling_persisted_attachment() -> Result<()> {
     let mut policy = ContextBudgetPolicy::legacy_default();
-    policy.max_context_units = Some(1);
+    policy.section_budgets = vec![ContextSectionBudget {
+        kind: "skill".to_owned(),
+        priority: ContextSectionPriority::Low,
+        max_rendered_bytes: Some(0),
+        max_context_units: None,
+    }];
     let app = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_context_budget_policy(policy)
         .build_memory_aware()

@@ -711,13 +711,7 @@ impl ModelCompletionReliabilityService {
             .map(|measurement| measurement.drift_units);
         payload.global_planner_requires_reduction = shadow_trace.requires_reduction;
         payload.context_request_source = planning_seed.mode.canonical_name().to_owned();
-        payload.context_policy_source = match planning_seed.policy_source {
-            zen_agent_domain::ContextPolicySource::WorkspaceOverride => "workspace_override",
-            zen_agent_domain::ContextPolicySource::ProviderMetadata => "provider_metadata",
-            zen_agent_domain::ContextPolicySource::ReleaseDefault => "release_default",
-            zen_agent_domain::ContextPolicySource::Degraded => "degraded",
-        }
-        .to_owned();
+        payload.context_policy_source = planning_seed.policy_source.canonical_name().to_owned();
         payload.context_policy_normalization_reason = planning_seed
             .normalization_reason
             .map(|reason| reason.canonical_name().to_owned());

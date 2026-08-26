@@ -79,7 +79,10 @@ impl PromptContextSnapshot {
         self.prompt_sections
             .iter()
             .find(|section| section.kind == "skill")
-            .is_none_or(|section| section.state == "selected" || section.state == "truncated")
+            .is_none_or(|section| {
+                section.state == "selected"
+                    || (section.state == "truncated" && section.rendered_bytes > 0)
+            })
     }
 
     #[doc(hidden)]

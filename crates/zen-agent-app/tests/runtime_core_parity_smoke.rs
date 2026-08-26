@@ -72,6 +72,7 @@ async fn core_plain_prompt_preserves_runtime_and_task_event_order() -> Result<()
             "ContextSignalEmitted",
             "TaskStateChanged",
             "ModelCallStarted",
+            "ContextFinalGuardEvaluated",
             "AssistantDelta",
             "ModelCallCompleted",
             "AssistantTurnCompleted",
