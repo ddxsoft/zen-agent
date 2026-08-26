@@ -54,7 +54,7 @@ fn context_diagnostics_do_not_expose_raw_secret_like_values() {
 }
 
 #[tokio::test]
-async fn planner_shadow_diagnostics_expose_only_bounded_summary() -> Result<()> {
+async fn context_planning_shadow_diagnostics_expose_only_bounded_summary() -> Result<()> {
     let mut policy = zen_agent_domain::ContextBudgetPolicy::legacy_default();
     policy.global_context_planner_shadow_enabled = true;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -91,6 +91,37 @@ async fn planner_shadow_diagnostics_expose_only_bounded_summary() -> Result<()> 
     assert!(model_call_payloads
         .iter()
         .all(|payload| !payload.contains(candidate_content_sentinel)));
+    assert_eq!(
+        diagnostics.context_request_source.as_deref(),
+        Some("shadow")
+    );
+    assert_eq!(
+        diagnostics.context_policy_source.as_deref(),
+        Some("release_default")
+    );
+    assert!(diagnostics
+        .global_planner_selected_candidate_count
+        .is_some_and(|count| count > 0));
+    assert!(diagnostics
+        .global_planner_planning_latency_micros
+        .is_some_and(|micros| micros > 0));
+    let bounded = format!(
+        "{:?}{:?}{:?}{:?}{:?}{:?}",
+        diagnostics.context_request_source,
+        diagnostics.context_policy_source,
+        diagnostics.context_policy_normalization_reason,
+        diagnostics.global_planner_selected_candidate_count,
+        diagnostics.global_planner_dropped_candidate_count,
+        diagnostics.global_planner_planning_latency_micros,
+    );
+    for forbidden in [
+        candidate_content_sentinel,
+        "api_key",
+        "authorization",
+        "provider_response",
+    ] {
+        assert!(!bounded.to_lowercase().contains(&forbidden.to_lowercase()));
+    }
     Ok(())
 }
 

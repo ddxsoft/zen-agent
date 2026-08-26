@@ -322,6 +322,7 @@ impl ModelCompletionReliabilityService {
                 &input.metadata,
                 &attempt,
                 &shadow_trace,
+                &input.context_planning_seed,
             )
             .await?;
             let request_tools = prepared.request_tools;
@@ -668,6 +669,7 @@ impl ModelCompletionReliabilityService {
         metadata: &ChatModelCapabilityMetadata,
         attempt: &ModelAttemptContext,
         shadow_trace: &ContextPlanningShadowTrace,
+        planning_seed: &ContextPlanningSeed,
     ) -> Result<()>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
@@ -708,6 +710,22 @@ impl ModelCompletionReliabilityService {
             .as_ref()
             .map(|measurement| measurement.drift_units);
         payload.global_planner_requires_reduction = shadow_trace.requires_reduction;
+        payload.context_request_source = planning_seed.mode.canonical_name().to_owned();
+        payload.context_policy_source = match planning_seed.policy_source {
+            zen_agent_domain::ContextPolicySource::WorkspaceOverride => "workspace_override",
+            zen_agent_domain::ContextPolicySource::ProviderMetadata => "provider_metadata",
+            zen_agent_domain::ContextPolicySource::ReleaseDefault => "release_default",
+            zen_agent_domain::ContextPolicySource::Degraded => "degraded",
+        }
+        .to_owned();
+        payload.context_policy_normalization_reason = planning_seed
+            .normalization_reason
+            .map(|reason| reason.canonical_name().to_owned());
+        payload.global_planner_selected_candidate_count = shadow_trace.selected_candidate_count;
+        payload.global_planner_dropped_candidate_count = shadow_trace
+            .decision_count
+            .saturating_sub(shadow_trace.selected_candidate_count);
+        payload.global_planner_planning_latency_micros = shadow_trace.planning_latency_micros;
         runtime
             .append_completion_retry_runtime_event(
                 &session.session_id,

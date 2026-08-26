@@ -5398,6 +5398,7 @@ impl RuntimeArchitecture {
             .composable_reduction_pipeline_enabled;
         snapshot.context_planning_seed.normalization_reason =
             resolved_reduction_policy.normalization_reason;
+        snapshot.context_planning_seed.policy_source = resolved_reduction_policy.policy_source;
         snapshot.prompt_trace.context_policy_source = match resolved_reduction_policy.policy_source
         {
             zen_agent_domain::ContextPolicySource::WorkspaceOverride => "workspace_override",

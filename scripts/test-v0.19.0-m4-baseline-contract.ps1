@@ -36,7 +36,9 @@ $requiredLiveCanaryFragments = @(
     "[Parameter(Mandatory)][ValidateSet('legacy','planned')][string]`$ExpectedMode",
     '[Parameter(Mandatory)][string]$OutputPath',
     'I_ACCEPT_PROVIDER_COST',
-    'm4.live_canary.task0_requires_legacy_mode',
+    'edit_workspace_policy.py',
+    'm4.live_canary.policy_override_failed',
+    'm4.live_canary.mode_mismatch',
     'm4.live_canary.final_guard_match_count',
     'v0.19.0-m4-live-canary-v1'
 )

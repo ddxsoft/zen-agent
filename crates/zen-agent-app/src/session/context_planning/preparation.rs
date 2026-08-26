@@ -1,4 +1,4 @@
-use std::{error::Error as StdError, fmt};
+use std::{error::Error as StdError, fmt, time::Instant};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -187,6 +187,7 @@ pub(crate) fn compute_context_planning_shadow(
         .iter()
         .map(|candidate| candidate.id.clone())
         .collect::<Vec<_>>();
+    let planning_started = Instant::now();
     let plan = match plan_context(GlobalBudgetPlanInput {
         envelope: envelope.clone(),
         candidates: seed.candidates,
@@ -206,7 +207,7 @@ pub(crate) fn compute_context_planning_shadow(
         }
     };
     let remeasurement = remeasure_context_plan(&plan, &request, &envelope, &estimator);
-    ContextPlanningShadowTrace::planned(
+    let mut trace = ContextPlanningShadowTrace::planned(
         plan,
         remeasurement,
         &request,
@@ -214,7 +215,13 @@ pub(crate) fn compute_context_planning_shadow(
         legacy_estimate.total_input_units,
         &all_candidate_ids,
         &envelope,
-    )
+    );
+    trace.planning_latency_micros = Some(
+        u64::try_from(planning_started.elapsed().as_micros())
+            .unwrap_or(u64::MAX)
+            .max(1),
+    );
+    trace
 }
 
 pub(crate) async fn prepare_provider_attempt(
@@ -242,6 +249,7 @@ pub(crate) async fn prepare_provider_attempt(
         .iter()
         .map(|candidate| candidate.id.clone())
         .collect::<Vec<_>>();
+    let planning_started = Instant::now();
     let plan_result = plan_context(GlobalBudgetPlanInput {
         envelope: envelope.clone(),
         candidates: seed.candidates.clone(),
@@ -270,7 +278,7 @@ pub(crate) async fn prepare_provider_attempt(
                 .map_err(|_| ProviderAttemptPreparationError::Render)?;
             let shadow_remeasurement =
                 remeasure_context_plan(&plan, &request, &envelope, &estimator);
-            let shadow_trace = ContextPlanningShadowTrace::planned(
+            let mut shadow_trace = ContextPlanningShadowTrace::planned(
                 plan.clone(),
                 shadow_remeasurement,
                 &request,
@@ -278,6 +286,11 @@ pub(crate) async fn prepare_provider_attempt(
                 legacy_estimate.total_input_units,
                 &all_candidate_ids,
                 &envelope,
+            );
+            shadow_trace.planning_latency_micros = Some(
+                u64::try_from(planning_started.elapsed().as_micros())
+                    .unwrap_or(u64::MAX)
+                    .max(1),
             );
             if input.pipeline_enabled {
                 let reduced = reduction

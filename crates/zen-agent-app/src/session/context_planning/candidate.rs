@@ -4,8 +4,8 @@ use anyhow::{bail, Context, Result};
 use zen_agent_domain::{
     ChatCompletionRequest, ContextBudgetPolicy, ContextCandidate, ContextCandidateId,
     ContextOrigin, ContextPlanningPolicyNormalizationReason, ContextPlanningRuntimeMode,
-    ContextSectionPriority, ContextSourceKind, ContextTrimStrategy, ModelMessage, ModelMessageRole,
-    ToolSpec,
+    ContextPolicySource, ContextSectionPriority, ContextSourceKind, ContextTrimStrategy,
+    ModelMessage, ModelMessageRole, ToolSpec,
 };
 
 use super::estimator::ContextUnitEstimator;
@@ -20,6 +20,7 @@ pub(crate) struct ContextPlanningSeed {
     pub shadow_enabled: bool,
     pub pipeline_enabled: bool,
     pub normalization_reason: Option<ContextPlanningPolicyNormalizationReason>,
+    pub policy_source: ContextPolicySource,
     pub envelope_input: ContextPlanningEnvelopeInput,
     pub candidates: Vec<ContextCandidate>,
     pub tail_messages: Vec<ModelMessage>,
@@ -49,6 +50,7 @@ pub(crate) fn seed_from_prompt_sections_and_messages(
         shadow_enabled: policy.global_context_planner_shadow_enabled,
         pipeline_enabled: false,
         normalization_reason: None,
+        policy_source: ContextPolicySource::ReleaseDefault,
         envelope_input: ContextPlanningEnvelopeInput {
             policy_max_context_units: policy.max_context_units,
             compaction_trigger_percent: policy.warn_context_percent,
@@ -98,6 +100,7 @@ pub(crate) fn refresh_seed_for_messages(
         shadow_enabled: seed.shadow_enabled,
         pipeline_enabled: seed.pipeline_enabled,
         normalization_reason: seed.normalization_reason,
+        policy_source: seed.policy_source,
         envelope_input: seed.envelope_input.clone(),
         candidates,
         tail_messages: messages.to_vec(),
@@ -113,6 +116,7 @@ pub(crate) fn disabled_seed_for_messages(
         shadow_enabled: false,
         pipeline_enabled: false,
         normalization_reason: None,
+        policy_source: ContextPolicySource::ReleaseDefault,
         envelope_input: ContextPlanningEnvelopeInput {
             policy_max_context_units: None,
             compaction_trigger_percent: 70,

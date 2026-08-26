@@ -366,6 +366,16 @@ impl DiagnosticsService {
             active_tool_calls_unsupported_reason: provider_tool_diagnostics
                 .active_tool_calls_unsupported_reason,
             active_max_context_units: provider_tool_diagnostics.active_max_context_units,
+            context_request_source: provider_tool_diagnostics.context_request_source,
+            context_policy_source: provider_tool_diagnostics.context_policy_source,
+            context_policy_normalization_reason: provider_tool_diagnostics
+                .context_policy_normalization_reason,
+            global_planner_selected_candidate_count: provider_tool_diagnostics
+                .global_planner_selected_candidate_count,
+            global_planner_dropped_candidate_count: provider_tool_diagnostics
+                .global_planner_dropped_candidate_count,
+            global_planner_planning_latency_micros: provider_tool_diagnostics
+                .global_planner_planning_latency_micros,
             latest_policy_tool_category: provider_tool_diagnostics.latest_policy_tool_category,
             latest_policy_tool_scope: provider_tool_diagnostics.latest_policy_tool_scope,
             latest_policy_tool_permission_level: provider_tool_diagnostics

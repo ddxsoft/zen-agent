@@ -292,6 +292,18 @@ pub struct ModelCallStartedPayload {
     pub global_planner_estimate_drift_units: Option<i64>,
     #[serde(default)]
     pub global_planner_requires_reduction: bool,
+    #[serde(default)]
+    pub context_request_source: String,
+    #[serde(default)]
+    pub context_policy_source: String,
+    #[serde(default)]
+    pub context_policy_normalization_reason: Option<String>,
+    #[serde(default)]
+    pub global_planner_selected_candidate_count: u32,
+    #[serde(default)]
+    pub global_planner_dropped_candidate_count: u32,
+    #[serde(default)]
+    pub global_planner_planning_latency_micros: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

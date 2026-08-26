@@ -193,6 +193,12 @@ impl PromptExecutionWorkflow {
             global_planner_rendered_input_units: None,
             global_planner_estimate_drift_units: None,
             global_planner_requires_reduction: false,
+            context_request_source: String::new(),
+            context_policy_source: String::new(),
+            context_policy_normalization_reason: None,
+            global_planner_selected_candidate_count: 0,
+            global_planner_dropped_candidate_count: 0,
+            global_planner_planning_latency_micros: None,
         }
     }
 

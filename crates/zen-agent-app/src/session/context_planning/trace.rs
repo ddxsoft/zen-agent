@@ -40,6 +40,7 @@ pub(crate) struct ContextPlanningShadowTrace {
     pub decision_count: u32,
     pub requires_reduction: bool,
     pub reason: Option<String>,
+    pub planning_latency_micros: Option<u64>,
 }
 
 impl ContextPlanningShadowTrace {
@@ -54,6 +55,7 @@ impl ContextPlanningShadowTrace {
             decision_count: 0,
             requires_reduction: false,
             reason: None,
+            planning_latency_micros: None,
         }
     }
 
@@ -107,6 +109,7 @@ impl ContextPlanningShadowTrace {
             decision_count: 0,
             requires_reduction: false,
             reason: Some(reason.to_owned()),
+            planning_latency_micros: None,
         }
     }
 
@@ -151,6 +154,7 @@ impl ContextPlanningShadowTrace {
             decision_count: saturating_u32(plan.decisions.len()),
             requires_reduction: plan.requires_reduction || remeasurement.exceeds_hard_input_limit,
             reason: Some(reason.to_owned()),
+            planning_latency_micros: None,
             plan: Some(plan),
             remeasurement: Some(remeasurement),
             legacy_estimated_input_units,

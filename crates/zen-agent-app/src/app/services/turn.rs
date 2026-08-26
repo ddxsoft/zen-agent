@@ -936,6 +936,24 @@ impl PromptContextDiagnosticsReader for TurnService {
             active_max_context_units: latest_model_metadata
                 .as_ref()
                 .and_then(|payload| payload.max_context_units),
+            context_request_source: latest_model_metadata
+                .as_ref()
+                .and_then(|payload| non_empty_string(payload.context_request_source.clone())),
+            context_policy_source: latest_model_metadata
+                .as_ref()
+                .and_then(|payload| non_empty_string(payload.context_policy_source.clone())),
+            context_policy_normalization_reason: latest_model_metadata
+                .as_ref()
+                .and_then(|payload| payload.context_policy_normalization_reason.clone()),
+            global_planner_selected_candidate_count: latest_model_metadata
+                .as_ref()
+                .map(|payload| payload.global_planner_selected_candidate_count),
+            global_planner_dropped_candidate_count: latest_model_metadata
+                .as_ref()
+                .map(|payload| payload.global_planner_dropped_candidate_count),
+            global_planner_planning_latency_micros: latest_model_metadata
+                .as_ref()
+                .and_then(|payload| payload.global_planner_planning_latency_micros),
             latest_policy_tool_category: latest_policy_tool_metadata.category,
             latest_policy_tool_scope: latest_policy_tool_metadata.scope,
             latest_policy_tool_permission_level: latest_policy_tool_metadata.permission_level,

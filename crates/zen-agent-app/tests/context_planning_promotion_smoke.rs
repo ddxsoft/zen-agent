@@ -73,6 +73,39 @@ struct PromotionCorpusSnapshot {
     legacy_request_sha256: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct PromotionGateInput {
+    retained_critical: u32,
+    critical_total: u32,
+    decisions_with_reason: u32,
+    decision_total: u32,
+    deterministic_replay_diff_count: u32,
+    estimated_hard_limit_crossing_count: u32,
+    planning_p95_micros: u64,
+    max_underestimate_units: u32,
+    unresolved_p1_disposition_count: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FrozenPromotionThreshold {
+    planning_p95_micros: u64,
+    max_underestimate_units: u32,
+}
+
+fn promotion_gate_passes(input: PromotionGateInput, threshold: FrozenPromotionThreshold) -> bool {
+    fn basis_points(numerator: u32, denominator: u32) -> Option<u32> {
+        (denominator != 0).then(|| numerator.saturating_mul(10_000) / denominator)
+    }
+
+    basis_points(input.retained_critical, input.critical_total) == Some(10_000)
+        && basis_points(input.decisions_with_reason, input.decision_total) == Some(10_000)
+        && input.deterministic_replay_diff_count == 0
+        && input.estimated_hard_limit_crossing_count == 0
+        && input.planning_p95_micros <= threshold.planning_p95_micros
+        && input.max_underestimate_units <= threshold.max_underestimate_units
+        && input.unresolved_p1_disposition_count == 0
+}
+
 fn load_json<T>(path: &Path) -> Result<T>
 where
     T: serde::de::DeserializeOwned,
@@ -346,4 +379,63 @@ fn m4_promotion_baseline_emits_only_bounded_deterministic_metrics() -> Result<()
     }
     println!("M4_PROMOTION_SNAPSHOT={encoded}");
     Ok(())
+}
+
+#[test]
+fn promotion_gate_applies_frozen_formulas_and_blocks_zero_denominators() {
+    let threshold = FrozenPromotionThreshold {
+        planning_p95_micros: 1_000,
+        max_underestimate_units: 800,
+    };
+    let passing = PromotionGateInput {
+        retained_critical: 9,
+        critical_total: 9,
+        decisions_with_reason: 12,
+        decision_total: 12,
+        deterministic_replay_diff_count: 0,
+        estimated_hard_limit_crossing_count: 0,
+        planning_p95_micros: 1_000,
+        max_underestimate_units: 800,
+        unresolved_p1_disposition_count: 0,
+    };
+    assert!(promotion_gate_passes(passing, threshold));
+
+    let rejected = vec![
+        PromotionGateInput {
+            retained_critical: 0,
+            critical_total: 0,
+            ..passing
+        },
+        PromotionGateInput {
+            retained_critical: 8,
+            ..passing
+        },
+        PromotionGateInput {
+            decisions_with_reason: 11,
+            ..passing
+        },
+        PromotionGateInput {
+            deterministic_replay_diff_count: 1,
+            ..passing
+        },
+        PromotionGateInput {
+            estimated_hard_limit_crossing_count: 1,
+            ..passing
+        },
+        PromotionGateInput {
+            planning_p95_micros: 1_001,
+            ..passing
+        },
+        PromotionGateInput {
+            max_underestimate_units: 801,
+            ..passing
+        },
+        PromotionGateInput {
+            unresolved_p1_disposition_count: 1,
+            ..passing
+        },
+    ];
+    assert!(rejected
+        .into_iter()
+        .all(|input| !promotion_gate_passes(input, threshold)));
 }

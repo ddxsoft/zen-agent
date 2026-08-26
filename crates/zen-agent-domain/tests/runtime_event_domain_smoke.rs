@@ -251,6 +251,12 @@ fn assert_runtime_event_domain_smoke() {
         global_planner_rendered_input_units: None,
         global_planner_estimate_drift_units: None,
         global_planner_requires_reduction: false,
+        context_request_source: String::new(),
+        context_policy_source: String::new(),
+        context_policy_normalization_reason: None,
+        global_planner_selected_candidate_count: 0,
+        global_planner_dropped_candidate_count: 0,
+        global_planner_planning_latency_micros: None,
     };
     let model_completed = ModelCallCompletedPayload {
         task_id: "task-1".to_owned(),
@@ -417,11 +423,22 @@ fn model_call_started_payload_carries_provider_metadata_snapshot() -> anyhow::Re
         global_planner_rendered_input_units: Some(101),
         global_planner_estimate_drift_units: Some(1),
         global_planner_requires_reduction: false,
+        context_request_source: "planned".to_owned(),
+        context_policy_source: "workspace_override".to_owned(),
+        context_policy_normalization_reason: None,
+        global_planner_selected_candidate_count: 3,
+        global_planner_dropped_candidate_count: 0,
+        global_planner_planning_latency_micros: Some(7),
     };
 
     let encoded = serde_json::to_string(&payload)?;
     assert!(encoded.contains("\"tool_calls_state\":\"unsupported\""));
     assert!(encoded.contains("\"max_context_units\":4000"));
+    assert!(encoded.contains("\"context_request_source\""));
+    assert!(encoded.contains("\"context_policy_source\""));
+    assert!(encoded.contains("\"global_planner_selected_candidate_count\""));
+    assert!(encoded.contains("\"global_planner_dropped_candidate_count\""));
+    assert!(encoded.contains("\"global_planner_planning_latency_micros\""));
 
     let decoded: ModelCallStartedPayload = serde_json::from_str(&encoded)?;
     assert_eq!(decoded.model, "stub-alt");
@@ -452,6 +469,12 @@ fn model_call_started_payload_loads_legacy_json_with_shadow_defaults() -> anyhow
     assert_eq!(decoded.global_planner_rendered_input_units, None);
     assert_eq!(decoded.global_planner_estimate_drift_units, None);
     assert!(!decoded.global_planner_requires_reduction);
+    assert_eq!(decoded.context_request_source, "");
+    assert_eq!(decoded.context_policy_source, "");
+    assert_eq!(decoded.context_policy_normalization_reason, None);
+    assert_eq!(decoded.global_planner_selected_candidate_count, 0);
+    assert_eq!(decoded.global_planner_dropped_candidate_count, 0);
+    assert_eq!(decoded.global_planner_planning_latency_micros, None);
     Ok(())
 }
 

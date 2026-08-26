@@ -10,10 +10,6 @@ $ErrorActionPreference = 'Stop'
 if ($env:ZEN_AGENT_M4_LIVE_CANARY_ACK -ne 'I_ACCEPT_PROVIDER_COST') {
     throw 'm4.live_canary.provider_cost_ack_missing'
 }
-if ($ExpectedMode -ne 'legacy') {
-    throw 'm4.live_canary.task0_requires_legacy_mode'
-}
-
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $sourceProfile = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $ProfileDir))
 $sourceServiceConfigPath = Join-Path $sourceProfile 'service.json'
@@ -33,9 +29,14 @@ $credentialEnvironmentName = [string]$sourceConfig.chat_model.api_key_env
 if ([string]::IsNullOrWhiteSpace($credentialEnvironmentName)) {
     throw 'm4.live_canary.credential_reference_missing'
 }
-if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($credentialEnvironmentName, 'Process'))) {
+$credentialValue = [Environment]::GetEnvironmentVariable($credentialEnvironmentName, 'Process')
+if ([string]::IsNullOrWhiteSpace($credentialValue)) {
+    $credentialValue = [Environment]::GetEnvironmentVariable($credentialEnvironmentName, 'User')
+}
+if ([string]::IsNullOrWhiteSpace($credentialValue)) {
     throw 'm4.live_canary.credential_unresolved'
 }
+[Environment]::SetEnvironmentVariable($credentialEnvironmentName, $credentialValue, 'Process')
 
 $outputFullPath = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $OutputPath))
 $outputDirectory = Split-Path -Parent $outputFullPath
@@ -54,7 +55,10 @@ $runProfile = Join-Path $runRoot 'profile'
 $serviceStdout = Join-Path $runRoot 'service.stdout.log'
 $serviceStderr = Join-Path $runRoot 'service.stderr.log'
 $extractorPath = Join-Path $runRoot 'extract_sanitized_events.py'
+$policyEditorPath = Join-Path $runRoot 'edit_workspace_policy.py'
 $serviceProcess = $null
+$databasePath = $null
+$policyApplied = $false
 
 function Wait-ForTcpEndpoint {
     param([Parameter(Mandatory)][int]$Port)
@@ -85,7 +89,7 @@ connection = sqlite3.connect(db_path)
 rows = connection.execute(
     "SELECT event_kind, payload_json FROM runtime_events "
     "WHERE session_id = ? AND event_kind IN "
-    "('ProviderUsageRecorded','ProviderErrorClassified','ContextFinalGuardEvaluated') "
+    "('ProviderUsageRecorded','ProviderErrorClassified','ContextFinalGuardEvaluated','ModelCallStarted') "
     "ORDER BY sequence_no",
     (session_id,),
 ).fetchall()
@@ -94,6 +98,7 @@ connection.close()
 usage = []
 errors = []
 guards = []
+starts = []
 sanitized = []
 for kind, payload_json in rows:
     payload = json.loads(payload_json)
@@ -120,7 +125,7 @@ for kind, payload_json in rows:
             'fallback_allowed': payload.get('fallback_allowed'),
             'recovery_disposition': payload.get('recovery_disposition'),
         }
-    else:
+    elif kind == 'ContextFinalGuardEvaluated':
         guards.append(payload)
         allowed = {
             'provider': payload.get('provider'),
@@ -132,6 +137,19 @@ for kind, payload_json in rows:
             'remaining_reducible_stage_count': payload.get('remaining_reducible_stage_count'),
             'degraded_stage_count': payload.get('degraded_stage_count'),
             'provider_call_allowed': payload.get('provider_call_allowed'),
+        }
+    else:
+        starts.append(payload)
+        allowed = {
+            'provider': payload.get('provider'),
+            'model': payload.get('model'),
+            'attempt_id': payload.get('attempt_id'),
+            'context_request_source': payload.get('context_request_source'),
+            'context_policy_source': payload.get('context_policy_source'),
+            'context_policy_normalization_reason': payload.get('context_policy_normalization_reason'),
+            'global_planner_selected_candidate_count': payload.get('global_planner_selected_candidate_count'),
+            'global_planner_dropped_candidate_count': payload.get('global_planner_dropped_candidate_count'),
+            'global_planner_planning_latency_micros': payload.get('global_planner_planning_latency_micros'),
         }
     sanitized.append({'event_kind': kind, 'payload': allowed})
 
@@ -156,6 +174,10 @@ if len(matching_guards) != 1:
 guard = matching_guards[0]
 if str(guard.get('state', '')).lower() != 'safe' or guard.get('provider_call_allowed') is not True:
     raise SystemExit('m4.live_canary.final_guard_not_safe')
+matching_starts = [start for start in starts if start.get('attempt_id') == result.get('invocation_id')]
+if len(matching_starts) != 1:
+    raise SystemExit('m4.live_canary.model_call_start_match_count')
+start = matching_starts[0]
 
 with open(events_path, 'w', encoding='utf-8', newline='\n') as handle:
     for event in sanitized:
@@ -179,8 +201,43 @@ summary = {
     'actual_input_tokens': actual,
     'usage_estimated_input_units': estimated,
     'underestimate_units': underestimate,
+    'context_request_source': start.get('context_request_source'),
+    'context_policy_source': start.get('context_policy_source'),
+    'context_policy_normalization_reason': start.get('context_policy_normalization_reason'),
+    'global_planner_selected_candidate_count': start.get('global_planner_selected_candidate_count'),
+    'global_planner_dropped_candidate_count': start.get('global_planner_dropped_candidate_count'),
+    'global_planner_planning_latency_micros': start.get('global_planner_planning_latency_micros'),
 }
 print(json.dumps(summary, sort_keys=True, separators=(',', ':')))
+'@
+
+$pythonPolicyEditor = @'
+import datetime
+import hashlib
+import json
+import sqlite3
+import sys
+
+db_path, workspace_id, action = sys.argv[1:4]
+connection = sqlite3.connect(db_path, timeout=30)
+if action == 'planned':
+    override = {'planning': {'planner_enabled': True, 'shadow_enabled': False, 'pipeline_enabled': True}}
+    override_json = json.dumps(override, sort_keys=True, separators=(',', ':'))
+    digest = 'sha256:' + hashlib.sha256(override_json.encode('utf-8')).hexdigest()
+    connection.execute(
+        "INSERT INTO workspace_reduction_policy_overrides "
+        "(workspace_id,override_json,policy_digest,rollback_owner_note,updated_at) "
+        "VALUES (?,?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET "
+        "override_json=excluded.override_json,policy_digest=excluded.policy_digest,"
+        "rollback_owner_note=excluded.rollback_owner_note,updated_at=excluded.updated_at",
+        (workspace_id, override_json, digest, 'm4-live-canary-temporary', datetime.datetime.now(datetime.timezone.utc).isoformat()),
+    )
+elif action == 'clear':
+    connection.execute('DELETE FROM workspace_reduction_policy_overrides WHERE workspace_id = ?', (workspace_id,))
+else:
+    raise SystemExit('m4.live_canary.policy_action_invalid')
+connection.commit()
+connection.close()
 '@
 
 New-Item -ItemType Directory -Force -Path $runProfile | Out-Null
@@ -221,13 +278,24 @@ try {
         throw "m4.live_canary.workspace_mismatch:expected=$WorkspaceId actual=$actualWorkspaceId"
     }
 
+    $databasePath = Join-Path $runProfile 'state.sqlite3'
+    [System.IO.File]::WriteAllText(
+        $policyEditorPath,
+        $pythonPolicyEditor,
+        [System.Text.UTF8Encoding]::new($false)
+    )
+    if ($ExpectedMode -eq 'planned') {
+        & python $policyEditorPath $databasePath $WorkspaceId planned
+        if ($LASTEXITCODE -ne 0) { throw 'm4.live_canary.policy_override_failed' }
+        $policyApplied = $true
+    }
+
     $promptText = 'Reply with exactly OK.'
     $askText = (& $cliExe --profile-dir $runProfile --output json ask --session-id $sessionId --message $promptText 2>$null) -join [Environment]::NewLine
     if ($LASTEXITCODE -ne 0) { throw 'm4.live_canary.prompt_failed' }
     $ask = $askText | ConvertFrom-Json
     if ($ask.ok -ne $true) { throw 'm4.live_canary.prompt_rejected' }
 
-    $databasePath = Join-Path $runProfile 'state.sqlite3'
     [System.IO.File]::WriteAllText(
         $extractorPath,
         $pythonExtractor,
@@ -256,6 +324,9 @@ try {
         $null -eq $summary.provider_result_count) {
         throw 'm4.live_canary.sanitized_summary_incomplete'
     }
+    if ([string]$summary.context_request_source -ne $ExpectedMode) {
+        throw 'm4.live_canary.mode_mismatch'
+    }
     $manifest = [ordered]@{
         schema_version = 'v0.19.0-m4-live-canary-v1'
         status = 'PASS'
@@ -277,6 +348,12 @@ try {
         actual_input_tokens = $summary.actual_input_tokens
         usage_estimated_input_units = $summary.usage_estimated_input_units
         underestimate_units = $summary.underestimate_units
+        context_request_source = $summary.context_request_source
+        context_policy_source = $summary.context_policy_source
+        context_policy_normalization_reason = $summary.context_policy_normalization_reason
+        global_planner_selected_candidate_count = $summary.global_planner_selected_candidate_count
+        global_planner_dropped_candidate_count = $summary.global_planner_dropped_candidate_count
+        global_planner_planning_latency_micros = $summary.global_planner_planning_latency_micros
         runtime_events_file = [System.IO.Path]::GetFileName($eventOutputPath)
     }
     $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $outputFullPath -Encoding utf8
@@ -285,6 +362,11 @@ try {
     if ($null -ne $serviceProcess -and -not $serviceProcess.HasExited) {
         Stop-Process -Id $serviceProcess.Id -Force -ErrorAction SilentlyContinue
         $serviceProcess.WaitForExit(5000) | Out-Null
+    }
+    if ($policyApplied -and $null -ne $databasePath -and
+        (Test-Path -LiteralPath $databasePath -PathType Leaf) -and
+        (Test-Path -LiteralPath $policyEditorPath -PathType Leaf)) {
+        & python $policyEditorPath $databasePath $WorkspaceId clear 2>$null
     }
     if (Test-Path -LiteralPath $runRoot) {
         if (-not $runRoot.StartsWith($expectedRunRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
