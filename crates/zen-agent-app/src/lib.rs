@@ -220,6 +220,7 @@ pub fn estimate_messages_units_for_test(messages: &[zen_agent_domain::ModelMessa
         .message_units
 }
 
+pub use app::composition::boundaries::model::load_model_loop_events_from_store_for_test;
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use app::runtime::ZenAgentApp;
@@ -244,10 +245,11 @@ pub use app::test_support::{
     combined_system_message_content, http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test,
     stdio_mcp_trust_policy_for_test, submit_prompt_and_wait_for_terminal,
     AutonomyAuditWriteFailingTestAppService, FaultInjectingAutonomyStore,
-    FaultInjectingMemoryStore, FaultInjectingProfileFactStore, MemoryAwareRecordingApp,
-    MemoryAwareZenAgentApp, ProfileRecallFailingTestAppService, ProjectionReadSpyRuntimeEventStore,
-    ProjectionReadTestAppService, RecallFailingTestAppService, RuntimeTestBuilder,
-    RuntimeTestContext, SkillPackageCatalogService, WriteFailingTestAppService,
+    FaultInjectingMemoryStore, FaultInjectingProfileFactStore, FullHistorySpyMode,
+    MemoryAwareRecordingApp, MemoryAwareZenAgentApp, ProfileRecallFailingTestAppService,
+    ProjectionReadSpyRuntimeEventStore, ProjectionReadTestAppService, RecallFailingTestAppService,
+    ReplayReadSpySnapshot, RuntimeTestBuilder, RuntimeTestContext, SkillPackageCatalogService,
+    WriteFailingTestAppService,
 };
 pub use app::wiring::{
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,

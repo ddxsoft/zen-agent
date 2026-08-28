@@ -9,7 +9,7 @@ pub use context::RuntimeTestContext;
 pub use ecosystem::{build_skill_package_catalog_service_for_test, SkillPackageCatalogService};
 pub use fault_stores::{
     FaultInjectingAutonomyStore, FaultInjectingMemoryStore, FaultInjectingProfileFactStore,
-    ProjectionReadSpyRuntimeEventStore,
+    FullHistorySpyMode, ProjectionReadSpyRuntimeEventStore, ReplayReadSpySnapshot,
 };
 pub use fixtures::{
     AutonomyAuditWriteFailingTestAppService, MemoryAwareRecordingApp,

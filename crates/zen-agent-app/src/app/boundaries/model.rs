@@ -12,6 +12,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelStream, ContextProjectionStorePort, ModelAttemptContext,
+    RuntimeEventStorePort,
 };
 
 use crate::{
@@ -68,6 +69,15 @@ use crate::{
 };
 
 use super::RuntimeArchitecture;
+
+pub async fn load_model_loop_events_from_store_for_test(
+    runtime_events: &dyn RuntimeEventStorePort,
+    session: &SessionRecord,
+) -> anyhow::Result<Vec<RuntimeEventRecord>> {
+    runtime_events
+        .list_session_events(&session.session_id)
+        .await
+}
 
 #[async_trait]
 impl ModelChatRequestEventRecorderPort for RuntimeArchitecture {
@@ -612,9 +622,7 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         &self,
         session: &SessionRecord,
     ) -> anyhow::Result<Vec<RuntimeEventRecord>> {
-        self.handles
-            .runtime_events
-            .list_session_events(&session.session_id)
+        load_model_loop_events_from_store_for_test(self.handles.runtime_events.as_ref(), session)
             .await
     }
 

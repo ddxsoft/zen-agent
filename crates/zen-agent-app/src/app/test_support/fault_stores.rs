@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicUsize, Ordering},
     Arc,
 };
 use zen_agent_adapters::SqliteRuntimeStateStore;
@@ -14,32 +14,84 @@ use zen_agent_domain::{
     MemoryImportanceRecord, MemoryImportanceReviewState, MemoryRecallAdapterPath,
     MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
     MemoryRecallReason, MemoryRecallResult, MemoryRecallZeroMatchBucket, MemoryRecord, ProfileFact,
-    ProfileFactId, ProfileFactState, RuntimeEventRecord, ScheduleIntent, ScheduleIntentId,
-    ScheduledAutomationExecutionRecord, ScheduledAutomationRun, ScheduledAutomationRunId,
-    SchedulerClaim, SchedulerMutationOutcome, SessionId, StewardshipGoal, StewardshipGoalId,
-    WatchTrigger, WatchTriggerId,
+    ProfileFactId, ProfileFactState, RuntimeEventId, RuntimeEventRecord, ScheduleIntent,
+    ScheduleIntentId, ScheduledAutomationExecutionRecord, ScheduledAutomationRun,
+    ScheduledAutomationRunId, SchedulerClaim, SchedulerMutationOutcome, SessionId, StewardshipGoal,
+    StewardshipGoalId, WatchTrigger, WatchTriggerId,
 };
 use zen_agent_ports::{
     AcceptedMemoryImportance, AutonomyStorePort, ClaimedScheduledAutomationRun,
     CommittedMemoryImportance, MemoryDepositionStateCounts, MemoryDepositionStorePort,
     MemoryEvidenceStorePort, MemoryQualityRecallEvent, MemoryStorePort, ProfileFactStorePort,
     RecurringTriggerOccurrenceReservationOutcome, RecurringTriggerOccurrenceReservationRequest,
-    RuntimeEventStorePort, ScheduledAutomationClaimRequest, ScheduledAutomationCompletionRequest,
-    ScheduledAutomationFailureRequest, ScheduledAutomationLeaseRenewRequest,
-    ScheduledAutomationRecoveryRequest, ScheduledAutomationRecoverySummary, StewardshipStorePort,
+    RuntimeEventReplayMetadata, RuntimeEventStorePort, ScheduledAutomationClaimRequest,
+    ScheduledAutomationCompletionRequest, ScheduledAutomationFailureRequest,
+    ScheduledAutomationLeaseRenewRequest, ScheduledAutomationRecoveryRequest,
+    ScheduledAutomationRecoverySummary, StewardshipStorePort,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullHistorySpyMode {
+    Blocking,
+    Observing,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReplayReadSpySnapshot {
+    pub full_history_reads: usize,
+    pub full_history_events_returned: usize,
+    pub after_frontier_reads: usize,
+    pub after_frontier_events_returned: usize,
+    pub bounded_history_reads: usize,
+    pub metadata_page_reads: usize,
+    pub materialization_reads: usize,
+    pub summary_reads: usize,
+}
+
+#[derive(Debug, Default)]
+struct ReplayReadSpyCounters {
+    full_history_reads: AtomicUsize,
+    full_history_events_returned: AtomicUsize,
+    after_frontier_reads: AtomicUsize,
+    after_frontier_events_returned: AtomicUsize,
+    bounded_history_reads: AtomicUsize,
+    metadata_page_reads: AtomicUsize,
+    materialization_reads: AtomicUsize,
+    summary_reads: AtomicUsize,
+}
+
 #[derive(Debug, Clone)]
 pub struct ProjectionReadSpyRuntimeEventStore {
     inner: SqliteRuntimeStateStore,
-    attempted_full_history_read: Arc<AtomicBool>,
+    mode: FullHistorySpyMode,
+    counters: Arc<ReplayReadSpyCounters>,
 }
 
 impl ProjectionReadSpyRuntimeEventStore {
-    #[allow(dead_code)] // test dual path: construction via runtime fixtures
-    pub(crate) fn new(inner: SqliteRuntimeStateStore) -> Self {
+    pub fn new(inner: SqliteRuntimeStateStore, mode: FullHistorySpyMode) -> Self {
         Self {
             inner,
-            attempted_full_history_read: Arc::new(AtomicBool::new(false)),
+            mode,
+            counters: Arc::new(ReplayReadSpyCounters::default()),
+        }
+    }
+
+    pub fn snapshot(&self) -> ReplayReadSpySnapshot {
+        ReplayReadSpySnapshot {
+            full_history_reads: self.counters.full_history_reads.load(Ordering::SeqCst),
+            full_history_events_returned: self
+                .counters
+                .full_history_events_returned
+                .load(Ordering::SeqCst),
+            after_frontier_reads: self.counters.after_frontier_reads.load(Ordering::SeqCst),
+            after_frontier_events_returned: self
+                .counters
+                .after_frontier_events_returned
+                .load(Ordering::SeqCst),
+            bounded_history_reads: self.counters.bounded_history_reads.load(Ordering::SeqCst),
+            metadata_page_reads: self.counters.metadata_page_reads.load(Ordering::SeqCst),
+            materialization_reads: self.counters.materialization_reads.load(Ordering::SeqCst),
+            summary_reads: self.counters.summary_reads.load(Ordering::SeqCst),
         }
     }
 }
@@ -50,21 +102,27 @@ impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
         self.inner.append_event(event).await
     }
 
-    async fn list_session_events(
-        &self,
-        _session_id: &SessionId,
-    ) -> Result<Vec<RuntimeEventRecord>> {
-        self.attempted_full_history_read
-            .store(true, Ordering::SeqCst);
-        Err(anyhow!(
-            "full history replay blocked by projection-read test spy"
-        ))
+    async fn list_session_events(&self, session_id: &SessionId) -> Result<Vec<RuntimeEventRecord>> {
+        self.counters
+            .full_history_reads
+            .fetch_add(1, Ordering::SeqCst);
+        if self.mode == FullHistorySpyMode::Blocking {
+            return Err(anyhow!(
+                "full history replay blocked by projection-read test spy"
+            ));
+        }
+        let events = self.inner.list_session_events(session_id).await?;
+        self.counters
+            .full_history_events_returned
+            .fetch_add(events.len(), Ordering::SeqCst);
+        Ok(events)
     }
 
     async fn summarize_session_events(
         &self,
         session_id: &SessionId,
     ) -> Result<zen_agent_ports::SessionRuntimeEventSummary> {
+        self.counters.summary_reads.fetch_add(1, Ordering::SeqCst);
         self.inner.summarize_session_events(session_id).await
     }
 
@@ -73,9 +131,17 @@ impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
         session_id: &SessionId,
         after_sequence_no: i64,
     ) -> Result<Vec<RuntimeEventRecord>> {
-        self.inner
+        self.counters
+            .after_frontier_reads
+            .fetch_add(1, Ordering::SeqCst);
+        let events = self
+            .inner
             .list_session_events_after(session_id, after_sequence_no)
-            .await
+            .await?;
+        self.counters
+            .after_frontier_events_returned
+            .fetch_add(events.len(), Ordering::SeqCst);
+        Ok(events)
     }
 
     async fn list_session_events_after_bounded(
@@ -84,6 +150,9 @@ impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
         after_sequence_no: i64,
         limit: usize,
     ) -> Result<Vec<RuntimeEventRecord>> {
+        self.counters
+            .bounded_history_reads
+            .fetch_add(1, Ordering::SeqCst);
         self.inner
             .list_session_events_after_bounded(session_id, after_sequence_no, limit)
             .await
@@ -96,6 +165,39 @@ impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
     ) -> Result<Vec<RuntimeEventRecord>> {
         self.inner
             .list_session_events_by_kinds(session_id, event_kinds)
+            .await
+    }
+
+    async fn list_session_event_replay_metadata_page(
+        &self,
+        session_id: &SessionId,
+        after_sequence_no: Option<i64>,
+        through_sequence_no: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventReplayMetadata>> {
+        self.counters
+            .metadata_page_reads
+            .fetch_add(1, Ordering::SeqCst);
+        self.inner
+            .list_session_event_replay_metadata_page(
+                session_id,
+                after_sequence_no,
+                through_sequence_no,
+                limit,
+            )
+            .await
+    }
+
+    async fn materialize_session_events_by_ids(
+        &self,
+        session_id: &SessionId,
+        event_ids: &[RuntimeEventId],
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        self.counters
+            .materialization_reads
+            .fetch_add(1, Ordering::SeqCst);
+        self.inner
+            .materialize_session_events_by_ids(session_id, event_ids)
             .await
     }
 }
