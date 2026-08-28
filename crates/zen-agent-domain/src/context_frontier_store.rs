@@ -158,7 +158,6 @@ impl FrontierStoreBreakerRecord {
         match self.state {
             FrontierStoreBreakerState::Closed => {
                 if self.reason.is_some()
-                    || self.consecutive_failures != 0
                     || self.opened_at.is_some()
                     || self.half_open_probe_started_at.is_some()
                 {

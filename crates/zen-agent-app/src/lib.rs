@@ -27,6 +27,13 @@ pub use zen_agent_domain::KnowledgeRetrievalCompletedPayload;
 use zen_agent_domain::WorkspaceId;
 
 #[doc(hidden)]
+pub use session::workflow::frontier_store_breaker::{
+    apply_frontier_store_observation as apply_frontier_store_observation_for_test,
+    plan_frontier_store_attempt as plan_frontier_store_attempt_for_test, FrontierStoreAttemptPlan,
+    FrontierStoreObservation,
+};
+
+#[doc(hidden)]
 pub use crate::session::context_planning::candidate::{
     context_candidates_from_messages_for_test, context_candidates_from_sections_for_test,
     context_candidates_from_tools_for_test, context_source_render_rank_for_test,

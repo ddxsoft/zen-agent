@@ -4,11 +4,12 @@ use sqlx::Row;
 use uuid::Uuid;
 use zen_agent_domain::{
     CompactionCheckpointEvidence, CompactionCheckpointId, CompactionCheckpointRecord,
-    CompressionLayer, LlmCompactionAttemptId, LlmCompactionAttemptRecord,
-    LlmCompactionAttemptState, LlmCompactionBreakerReason, LlmCompactionBreakerRecord,
-    LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionValidationFailure,
-    SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
-    ToolOutputContextProjectionId, ToolOutputContextProjectionRecord,
+    CompressionLayer, FrontierStoreBreakerRecord, FrontierStoreFailureEvidence,
+    LlmCompactionAttemptId, LlmCompactionAttemptRecord, LlmCompactionAttemptState,
+    LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
+    LlmCompactionMode, LlmCompactionValidationFailure, SessionContextProjectionId,
+    SessionContextProjectionRecord, SessionId, ToolOutputContextProjectionId,
+    ToolOutputContextProjectionRecord,
 };
 use zen_agent_ports::{
     ContextProjectionStorePort, FrontierCommitCommand, FrontierCommitOutcome,
@@ -33,6 +34,27 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
         command: ProjectionRepairCommand,
     ) -> Result<ProjectionRepairOutcome> {
         self.compare_and_repair_frontier(command).await
+    }
+
+    async fn get_frontier_store_breaker(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<FrontierStoreBreakerRecord>> {
+        self.load_frontier_store_breaker(session_id).await
+    }
+
+    async fn upsert_frontier_store_breaker(
+        &self,
+        record: FrontierStoreBreakerRecord,
+    ) -> Result<FrontierStoreBreakerRecord> {
+        self.persist_frontier_store_breaker(record).await
+    }
+
+    async fn insert_frontier_store_failure(
+        &self,
+        evidence: FrontierStoreFailureEvidence,
+    ) -> Result<FrontierStoreFailureEvidence> {
+        self.persist_frontier_store_failure(evidence).await
     }
 
     async fn get_frontier_checkpoint_by_projection_id(

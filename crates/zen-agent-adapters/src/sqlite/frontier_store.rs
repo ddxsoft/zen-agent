@@ -1,7 +1,9 @@
 use anyhow::Result;
 use std::sync::atomic::Ordering;
 use zen_agent_domain::{
-    CompactionCheckpointRecord, CompressionLayer, SessionContextProjectionId, SessionId,
+    CompactionCheckpointRecord, CompressionLayer, FrontierStoreBreakerRecord,
+    FrontierStoreBreakerState, FrontierStoreFailureEvidence, FrontierStoreFailureKind,
+    SessionContextProjectionId, SessionId,
 };
 use zen_agent_ports::{
     ExpectedFrontier, FrontierCommitCommand, FrontierCommitOutcome, FrontierCommitRejectionReason,
@@ -238,6 +240,128 @@ impl SqliteRuntimeStateStore {
             )?)),
             _ => anyhow::bail!("multiple deterministic frontier checkpoints for projection"),
         }
+    }
+
+    pub(crate) async fn load_frontier_store_breaker(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<FrontierStoreBreakerRecord>> {
+        use sqlx::Row;
+        let row = sqlx::query(
+            r#"SELECT session_id, state, reason, consecutive_failures,
+                      opened_at, half_open_probe_started_at, updated_at
+               FROM frontier_store_breakers WHERE session_id = ?1"#,
+        )
+        .bind(session_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(|row| {
+            let record = FrontierStoreBreakerRecord {
+                session_id: SessionId(uuid::Uuid::parse_str(row.get::<&str, _>("session_id"))?),
+                state: parse_frontier_breaker_state(row.get::<&str, _>("state"))?,
+                reason: row
+                    .get::<Option<&str>, _>("reason")
+                    .map(parse_frontier_failure_kind)
+                    .transpose()?,
+                consecutive_failures: u32::try_from(row.get::<i64, _>("consecutive_failures"))?,
+                opened_at: row
+                    .get::<Option<&str>, _>("opened_at")
+                    .map(parse_timestamp)
+                    .transpose()?,
+                half_open_probe_started_at: row
+                    .get::<Option<&str>, _>("half_open_probe_started_at")
+                    .map(parse_timestamp)
+                    .transpose()?,
+                updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+            };
+            record.validate()?;
+            Ok(record)
+        })
+        .transpose()
+    }
+
+    pub(crate) async fn persist_frontier_store_breaker(
+        &self,
+        record: FrontierStoreBreakerRecord,
+    ) -> Result<FrontierStoreBreakerRecord> {
+        record.validate()?;
+        sqlx::query(
+            r#"INSERT INTO frontier_store_breakers (
+                   session_id, state, reason, consecutive_failures,
+                   opened_at, half_open_probe_started_at, updated_at
+               ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+               ON CONFLICT(session_id) DO UPDATE SET
+                   state = excluded.state, reason = excluded.reason,
+                   consecutive_failures = excluded.consecutive_failures,
+                   opened_at = excluded.opened_at,
+                   half_open_probe_started_at = excluded.half_open_probe_started_at,
+                   updated_at = excluded.updated_at"#,
+        )
+        .bind(record.session_id.0.to_string())
+        .bind(record.state.as_str())
+        .bind(record.reason.map(|reason| reason.as_str().to_owned()))
+        .bind(i64::from(record.consecutive_failures))
+        .bind(record.opened_at.map(format_timestamp).transpose()?)
+        .bind(
+            record
+                .half_open_probe_started_at
+                .map(format_timestamp)
+                .transpose()?,
+        )
+        .bind(format_timestamp(record.updated_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(record)
+    }
+
+    pub(crate) async fn persist_frontier_store_failure(
+        &self,
+        evidence: FrontierStoreFailureEvidence,
+    ) -> Result<FrontierStoreFailureEvidence> {
+        evidence.validate()?;
+        sqlx::query(
+            r#"INSERT INTO frontier_store_failures (
+                   attempt_id, session_id, projection_id, operation, failure_kind,
+                   expected_frontier, candidate_frontier, created_at
+               ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+        )
+        .bind(evidence.attempt_id.0.to_string())
+        .bind(evidence.session_id.0.to_string())
+        .bind(
+            evidence
+                .projection_id
+                .as_ref()
+                .map(|projection_id| projection_id.0.to_string()),
+        )
+        .bind(evidence.operation.as_str())
+        .bind(evidence.failure_kind.as_str())
+        .bind(evidence.expected_frontier)
+        .bind(evidence.candidate_frontier)
+        .bind(format_timestamp(evidence.created_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(evidence)
+    }
+}
+
+fn parse_frontier_breaker_state(value: &str) -> Result<FrontierStoreBreakerState> {
+    match value {
+        "closed" => Ok(FrontierStoreBreakerState::Closed),
+        "open" => Ok(FrontierStoreBreakerState::Open),
+        "half_open" => Ok(FrontierStoreBreakerState::HalfOpen),
+        "operator_disabled" => Ok(FrontierStoreBreakerState::OperatorDisabled),
+        other => anyhow::bail!("unknown frontier store breaker state: {other}"),
+    }
+}
+
+fn parse_frontier_failure_kind(value: &str) -> Result<FrontierStoreFailureKind> {
+    match value {
+        "projection_read_failed" => Ok(FrontierStoreFailureKind::ProjectionReadFailed),
+        "checkpoint_lookup_failed" => Ok(FrontierStoreFailureKind::CheckpointLookupFailed),
+        "transaction_failed" => Ok(FrontierStoreFailureKind::TransactionFailed),
+        "commit_failed" => Ok(FrontierStoreFailureKind::CommitFailed),
+        "repair_failed" => Ok(FrontierStoreFailureKind::RepairFailed),
+        other => anyhow::bail!("unknown frontier store failure kind: {other}"),
     }
 }
 
