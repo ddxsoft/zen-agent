@@ -10297,3 +10297,16 @@ fn v0191_m2_frontier_planner_is_pure_and_not_product_wired() {
     assert!(!submit.contains("plan_frontier("));
     assert!(!tool_loop.contains("plan_frontier("));
 }
+
+#[test]
+fn v0191_m3_frontier_commit_is_bounded_and_not_product_wired() {
+    let coordinator = include_str!("../src/session/workflow/frontier_commit.rs");
+    for forbidden in ["Uuid::new_v4", "now_utc", "ModelProviderPort"] {
+        assert!(!coordinator.contains(forbidden));
+    }
+    assert!(coordinator.contains("MAX_CONFLICT_RECOMPUTES: u8 = 2"));
+    let submit = include_str!("../src/session/workflow/submit_prompt.rs");
+    let tool_loop = include_str!("../src/app/services/model_loop_context.rs");
+    assert!(!submit.contains("commit_frontier_with_recompute("));
+    assert!(!tool_loop.contains("commit_frontier_with_recompute("));
+}

@@ -27,6 +27,12 @@ pub use zen_agent_domain::KnowledgeRetrievalCompletedPayload;
 use zen_agent_domain::WorkspaceId;
 
 #[doc(hidden)]
+pub use session::workflow::frontier_commit::{
+    commit_frontier_with_recompute as commit_frontier_with_recompute_for_test,
+    FrontierCommitAttempt, FrontierCommitCoordinatorDecision, FrontierCommitCoordinatorEvidence,
+    FrontierCommitCoordinatorInput, FrontierConflictRecomputeStep,
+};
+#[doc(hidden)]
 pub use session::workflow::frontier_store_breaker::{
     apply_frontier_store_observation as apply_frontier_store_observation_for_test,
     plan_frontier_store_attempt as plan_frontier_store_attempt_for_test, FrontierStoreAttemptPlan,
