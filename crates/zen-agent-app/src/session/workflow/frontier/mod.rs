@@ -1,9 +1,11 @@
 mod fold;
+mod materialize;
 mod planner;
 mod selection;
 mod validation;
 
 pub use fold::{fold_frontier_summary, FrontierFoldError, FrontierFoldInput, FrontierFoldOutput};
+pub use materialize::{materialize_frontier_candidate, MaterializedFrontierCandidate};
 pub use planner::{plan_frontier, FrontierPlanInput};
 pub use selection::{
     select_frontier_prefix, FrontierPrefixSelection, FrontierSelectionDecision,

@@ -10278,6 +10278,7 @@ fn context_planning_preparation_owns_shared_plan_render_and_shadow_assembly() {
 #[test]
 fn v0191_m2_frontier_planner_is_pure_and_not_product_wired() {
     let planner = include_str!("../src/session/workflow/frontier/planner.rs");
+    let materialize = include_str!("../src/session/workflow/frontier/materialize.rs");
     for forbidden in [
         "ContextProjectionStorePort",
         ".await",
@@ -10286,6 +10287,10 @@ fn v0191_m2_frontier_planner_is_pure_and_not_product_wired() {
         "ModelProviderPort",
     ] {
         assert!(!planner.contains(forbidden), "planner contains {forbidden}");
+        assert!(
+            !materialize.contains(forbidden),
+            "materializer contains {forbidden}"
+        );
     }
     let submit = include_str!("../src/session/workflow/submit_prompt.rs");
     let tool_loop = include_str!("../src/app/services/model_loop_context.rs");

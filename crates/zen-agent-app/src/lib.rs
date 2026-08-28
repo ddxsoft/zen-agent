@@ -610,6 +610,7 @@ pub use session::workflow::compression::{
 #[doc(hidden)]
 pub use session::workflow::frontier::{
     fold_frontier_summary as fold_frontier_summary_for_test,
+    materialize_frontier_candidate as materialize_frontier_candidate_for_test,
     plan_frontier as plan_frontier_for_test,
     select_frontier_prefix as select_frontier_prefix_for_test,
     validate_frontier_candidate as validate_frontier_candidate_for_test,
@@ -620,6 +621,7 @@ pub use session::workflow::frontier::{
     FrontierPrefixSelection as FrontierPrefixSelectionForTest,
     FrontierSelectionDecision as FrontierSelectionDecisionForTest,
     FrontierSelectionInput as FrontierSelectionInputForTest,
+    MaterializedFrontierCandidate as MaterializedFrontierCandidateForTest,
 };
 pub use session::workflow::llm_compaction_breaker::{
     apply_llm_compaction_attempt as apply_llm_compaction_attempt_for_test,
