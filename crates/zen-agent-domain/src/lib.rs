@@ -7,6 +7,7 @@ mod coder_tools;
 mod compatibility;
 mod context;
 mod context_frontier;
+mod context_frontier_runtime;
 mod context_frontier_store;
 mod context_projection;
 mod context_replay;
@@ -158,6 +159,11 @@ pub use context_frontier::{
     FrontierPlanDecision, FrontierPlanningPolicy, FrontierProjectionInput,
     FrontierProjectionPayloadV1, FrontierSkipReason, FrontierTerminalReason,
     FRONTIER_SUMMARY_SCHEMA_VERSION,
+};
+pub use context_frontier_runtime::{
+    BoundedFrontierEvidence, FrontierCatchUpProgress, FrontierMessageSelection,
+    FrontierProductError, FrontierRuntimeMode, FrontierRuntimePolicy,
+    BOUNDED_FRONTIER_EVIDENCE_SCHEMA_REVISION,
 };
 pub use context_frontier_store::{
     FrontierStoreAttemptId, FrontierStoreBreakerPolicy, FrontierStoreBreakerRecord,
