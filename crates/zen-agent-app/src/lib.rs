@@ -577,13 +577,15 @@ pub use session::reduction::{
     reduce_messages_with_production_context_for_test,
     reduce_messages_with_production_orchestrator_for_test,
     reduce_messages_with_production_pressure_for_test,
-    reduce_messages_with_transcript_llm_pipeline_for_test, reduce_tool_output_projection_for_test,
+    reduce_messages_with_transcript_llm_pipeline_for_test,
+    reduce_tool_loop_recheck_messages_for_test, reduce_tool_output_projection_for_test,
     replay_sequence_guard_for_test, run_composable_reduction_pipeline_for_test,
     run_composable_reduction_pipeline_with_request_view_for_test,
     run_guard_linked_pipeline_fixture_for_test, run_tool_projection_reload_stage_for_test,
     run_transcript_llm_autocompact_stage_for_test,
     summarize_tool_output_with_optional_llm_for_test, OptionalLlmToolSummaryTestOutcome,
     ProductionReductionTestOutcome, StageAccumulationTestOutcome, StageAdapterTestOutcome,
+    ToolLoopRecheckReductionTestOutcome,
 };
 pub use session::reduction::{
     apply_context_guard_failures_for_test, evaluate_final_hard_limit_for_test,

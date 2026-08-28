@@ -94,7 +94,7 @@ fn caught_up_requires_contiguous_coverage_of_frozen_target() -> Result<()> {
 #[test]
 fn gap_budget_oversized_quarantine_and_floor_states_are_fail_safe() -> Result<()> {
     let session_id = SessionId(Uuid::new_v4());
-    let invocation = invocation(ReplayLoadTarget::Through(8))?;
+    let through_invocation = invocation(ReplayLoadTarget::Through(8))?;
     let request = ReplayWindowLoadRequest::new(session_id, None, 4);
 
     let gap = ReplayWindowLoadOutput::new(
@@ -107,7 +107,7 @@ fn gap_budget_oversized_quarantine_and_floor_states_are_fail_safe() -> Result<()
         false,
         false,
         &request,
-        invocation.snapshot(),
+        through_invocation.snapshot(),
     )?;
     assert!(!gap.bounded_steady_state_eligible());
 
@@ -129,7 +129,7 @@ fn gap_budget_oversized_quarantine_and_floor_states_are_fail_safe() -> Result<()
             false,
             false,
             &request,
-            invocation.snapshot(),
+            through_invocation.snapshot(),
         )?;
         assert!(!deferred.bounded_steady_state_eligible());
     }
@@ -148,10 +148,83 @@ fn gap_budget_oversized_quarantine_and_floor_states_are_fail_safe() -> Result<()
             false,
             protected_floor,
             &request,
-            invocation.snapshot(),
+            through_invocation.snapshot(),
         )?;
         assert!(!output.bounded_steady_state_eligible());
     }
+    Ok(())
+}
+
+#[test]
+fn state_evidence_matrix_rejects_cross_classified_outputs() -> Result<()> {
+    let session_id = SessionId(Uuid::new_v4());
+    let through_invocation = invocation(ReplayLoadTarget::Through(8))?;
+    let request = ReplayWindowLoadRequest::new(session_id, None, 4);
+    let gap = ReplaySequenceGap::new(3, 5)?;
+    let stop = ReplayLoadStopReason::ReplayLoadBudgetExhausted(ReplayLoadChargeError::EventLimit);
+
+    assert!(ReplayWindowLoadOutput::new(
+        Vec::new(),
+        None,
+        Some(gap),
+        false,
+        None,
+        ReplayLoadState::Quarantined,
+        false,
+        false,
+        &request,
+        through_invocation.snapshot(),
+    )
+    .is_err());
+    assert!(ReplayWindowLoadOutput::new(
+        Vec::new(),
+        None,
+        None,
+        true,
+        Some(stop),
+        ReplayLoadState::BlockedByProtectedFloor,
+        false,
+        true,
+        &request,
+        through_invocation.snapshot(),
+    )
+    .is_err());
+
+    let empty_invocation = invocation(ReplayLoadTarget::Empty)?;
+    let empty_request = ReplayWindowLoadRequest::new(SessionId(Uuid::new_v4()), None, 1);
+    assert!(ReplayWindowLoadOutput::new(
+        Vec::new(),
+        None,
+        None,
+        true,
+        Some(ReplayLoadStopReason::ReplayLoadBudgetExhausted(
+            ReplayLoadChargeError::EventLimit,
+        )),
+        ReplayLoadState::Deferred,
+        false,
+        false,
+        &empty_request,
+        empty_invocation.snapshot(),
+    )
+    .is_err());
+
+    assert!(ReplayWindowLoadOutput::new(
+        Vec::new(),
+        None,
+        None,
+        true,
+        Some(ReplayLoadStopReason::OversizedReplayEvent {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            payload_utf8_bytes: 64,
+            estimated_units: 16,
+        }),
+        ReplayLoadState::Deferred,
+        false,
+        false,
+        &request,
+        through_invocation.snapshot(),
+    )
+    .is_err());
     Ok(())
 }
 
@@ -165,8 +238,8 @@ impl ReplayWindowLoader for ContractProbeLoader {
         request: ReplayWindowLoadRequest,
     ) -> Result<ReplayWindowLoadOutput> {
         request.validate(invocation)?;
-        invocation.ledger_mut().charge_metadata_page()?;
-        invocation.ledger_mut().charge_event(1, 1)?;
+        invocation.charge_metadata_page()?;
+        invocation.charge_event(1, 1)?;
         ReplayWindowLoadOutput::new(
             Vec::new(),
             None,
@@ -252,8 +325,8 @@ fn winner_frontier_at_target_is_caught_up_without_resetting_exhausted_ledger() -
         ReplayLoadBudget::new(1, 1, 8, 8)?,
     )?;
     let mut invocation = ReplayInvocationLoadContext::new(snapshot);
-    invocation.ledger_mut().charge_metadata_page()?;
-    invocation.ledger_mut().charge_event(1, 1)?;
+    invocation.charge_metadata_page()?;
+    invocation.charge_event(1, 1)?;
     let request = ReplayWindowLoadRequest::new(SessionId(Uuid::new_v4()), Some(9), 1);
 
     request.validate(&invocation)?;

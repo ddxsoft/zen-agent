@@ -295,7 +295,7 @@ pub enum ReplayLoadTarget {
     Through(i64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReplayLoadBudget {
     max_events: usize,
     max_pages: usize,
@@ -338,7 +338,7 @@ impl ReplayLoadBudget {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReplayLoadSnapshot {
     initial_base_frontier: Option<i64>,
     target: ReplayLoadTarget,
@@ -420,7 +420,7 @@ impl std::fmt::Display for ReplayLoadChargeError {
 
 impl std::error::Error for ReplayLoadChargeError {}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplayLoadLedger {
     budget: ReplayLoadBudget,
     consumed_events: usize,
@@ -527,7 +527,38 @@ impl ReplayLoadLedger {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Invocation-owned replay loading state cannot be copied or reconstructed with
+/// an independently reset ledger.
+///
+/// ```compile_fail
+/// use zen_agent_domain::{
+///     ReplayInvocationLoadContext, ReplayLoadBudget, ReplayLoadSnapshot, ReplayLoadTarget,
+/// };
+/// let snapshot = ReplayLoadSnapshot::new(
+///     None,
+///     ReplayLoadTarget::Through(1),
+///     ReplayLoadBudget::new(1, 1, 1, 1).unwrap(),
+/// ).unwrap();
+/// let context = ReplayInvocationLoadContext::new(snapshot);
+/// let _reset_copy = context.clone();
+/// ```
+///
+/// ```compile_fail
+/// use zen_agent_domain::ReplayInvocationLoadContext;
+/// let _: ReplayInvocationLoadContext = serde_json::from_str("{}").unwrap();
+/// ```
+///
+/// ```compile_fail
+/// use zen_agent_domain::{
+///     ReplayInvocationLoadContext, ReplayLoadBudget, ReplayLoadLedger, ReplayLoadSnapshot,
+///     ReplayLoadTarget,
+/// };
+/// let budget = ReplayLoadBudget::new(1, 1, 1, 1).unwrap();
+/// let snapshot = ReplayLoadSnapshot::new(None, ReplayLoadTarget::Through(1), budget).unwrap();
+/// let mut context = ReplayInvocationLoadContext::new(snapshot);
+/// *context.ledger_mut() = ReplayLoadLedger::new(budget);
+/// ```
+#[derive(Debug, PartialEq, Eq)]
 pub struct ReplayInvocationLoadContext {
     snapshot: ReplayLoadSnapshot,
     ledger: ReplayLoadLedger,
@@ -549,7 +580,16 @@ impl ReplayInvocationLoadContext {
         &self.ledger
     }
 
-    pub fn ledger_mut(&mut self) -> &mut ReplayLoadLedger {
-        &mut self.ledger
+    pub fn charge_metadata_page(&mut self) -> std::result::Result<(), ReplayLoadChargeError> {
+        self.ledger.charge_metadata_page()
+    }
+
+    pub fn charge_event(
+        &mut self,
+        payload_utf8_bytes: usize,
+        estimated_units: u32,
+    ) -> std::result::Result<(), ReplayLoadChargeError> {
+        self.ledger
+            .charge_event(payload_utf8_bytes, estimated_units)
     }
 }

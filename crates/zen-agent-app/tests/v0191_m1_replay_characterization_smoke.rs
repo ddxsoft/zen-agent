@@ -5,15 +5,16 @@ use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_app::{
     load_model_loop_events_from_store_for_test, load_or_rebuild_session_prompt_context,
-    FullHistorySpyMode, ProjectionReadSpyRuntimeEventStore,
+    reduce_tool_loop_recheck_messages_for_test, FullHistorySpyMode,
+    ProjectionReadSpyRuntimeEventStore,
 };
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     AssistantTurnCompletedPayload, CompactionCheckpointRecord, ContextReductionPolicy,
-    ModelMessage, ModelToolCall, ReductionInvocation, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
-    SessionLifecycleState, SessionRecord, ToolCallCompletedPayload,
-    ToolOutputContextProjectionRecord, UserPromptSubmittedPayload,
+    ModelMessage, ModelToolCall, ReplayInvocationLoadContext, ReplayLoadBudget, ReplayLoadSnapshot,
+    ReplayLoadTarget, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    SessionContextProjectionId, SessionContextProjectionRecord, SessionId, SessionLifecycleState,
+    SessionRecord, ToolOutputContextProjectionRecord, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort, SessionStorePort};
 
@@ -302,8 +303,16 @@ async fn first_rebuild_then_subsequent_load_reuses_persisted_projection() -> Res
     Ok(())
 }
 
-#[test]
-fn tool_loop_active_chain_and_recovery_dependency_remain_invocation_local() -> Result<()> {
+#[tokio::test]
+async fn tool_loop_active_chain_and_recovery_dependency_remain_invocation_local() -> Result<()> {
+    let (store, session) = fixture(2).await?;
+    let spy = ProjectionReadSpyRuntimeEventStore::new(store, FullHistorySpyMode::Observing);
+    let durable_events = load_model_loop_events_from_store_for_test(&spy, &session).await?;
+    assert_eq!(durable_events.len(), 2);
+    assert!(durable_events
+        .iter()
+        .all(|event| !event.payload_json.contains("tool-active")));
+
     let assistant_call = ModelMessage::assistant_tool_calls(vec![ModelToolCall {
         tool_call_id: "tool-active".to_owned(),
         tool_name: "native.echo".to_owned(),
@@ -321,41 +330,37 @@ fn tool_loop_active_chain_and_recovery_dependency_remain_invocation_local() -> R
         assistant_call.clone(),
         tool_result.clone(),
     ];
-    let durable_tool_event = serde_json::to_string(&ToolCallCompletedPayload {
-        tool_call_id: "tool-durable".to_owned(),
-        task_id: "task-durable".to_owned(),
-        turn_id: "turn-durable".to_owned(),
-        tool_name: "native.echo".to_owned(),
-        outcome: "SUCCEEDED".to_owned(),
-        output_json: "durable output".to_owned(),
-        output_projection_json: None,
-    })?;
-
-    let outcome = zen_agent_app::reduce_messages_with_production_context_and_events_for_test(
+    let outcome = reduce_tool_loop_recheck_messages_for_test(
         messages.clone(),
         ContextReductionPolicy::default(),
-        ReductionInvocation::ToolLoopRecheck,
+        session.session_id.clone(),
+        session.workspace_id.clone(),
+        durable_events.clone(),
+    )
+    .await?;
+    let without_active = reduce_tool_loop_recheck_messages_for_test(
+        vec![ModelMessage::system("system"), approval_dependency.clone()],
+        ContextReductionPolicy::default(),
+        session.session_id,
+        session.workspace_id,
+        durable_events,
+    )
+    .await?;
+
+    let replay_snapshot = ReplayLoadSnapshot::new(
         None,
-        vec![],
-        Some(10),
-        vec![("ToolCallCompleted", durable_tool_event.clone())],
+        ReplayLoadTarget::Through(2),
+        ReplayLoadBudget::new(2, 1, 1_024, 256)?,
     )?;
-    let without_active =
-        zen_agent_app::reduce_messages_with_production_context_and_events_for_test(
-            vec![ModelMessage::system("system"), approval_dependency.clone()],
-            ContextReductionPolicy::default(),
-            ReductionInvocation::ToolLoopRecheck,
-            None,
-            vec![],
-            Some(10),
-            vec![("ToolCallCompleted", durable_tool_event)],
-        )?;
+    let replay_context = ReplayInvocationLoadContext::new(replay_snapshot);
 
     assert_eq!(outcome.messages, messages);
     assert_eq!(outcome.messages[1], approval_dependency);
     assert_eq!(outcome.messages[2], assistant_call);
     assert_eq!(outcome.messages[3], tool_result);
     assert!(outcome.final_estimated_input_units > without_active.final_estimated_input_units);
+    assert_eq!(replay_context.ledger().consumed_events(), 0);
+    assert_eq!(replay_context.ledger().consumed_payload_bytes(), 0);
     Ok(())
 }
 

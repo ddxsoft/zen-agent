@@ -156,6 +156,31 @@ impl ReplayWindowLoadOutput {
             _ => {}
         }
 
+        if snapshot.target() == ReplayLoadTarget::Empty && self.state != ReplayLoadState::CaughtUp {
+            return Err(anyhow!("empty replay target must be caught up"));
+        }
+        if self.gap.is_some() && self.state != ReplayLoadState::UnrepairableGap {
+            return Err(anyhow!("replay sequence gap has an inconsistent state"));
+        }
+        if self.stop_reason.is_some() && self.state != ReplayLoadState::Deferred {
+            return Err(anyhow!("replay stop reason has an inconsistent state"));
+        }
+        if let Some(ReplayLoadStopReason::OversizedReplayEvent {
+            payload_utf8_bytes,
+            estimated_units,
+            ..
+        }) = self.stop_reason.as_ref()
+        {
+            let budget = snapshot.budget();
+            if *payload_utf8_bytes <= budget.max_payload_bytes()
+                && *estimated_units <= budget.max_estimated_units()
+            {
+                return Err(anyhow!(
+                    "oversized replay event does not exceed a per-invocation limit"
+                ));
+            }
+        }
+
         match self.state {
             ReplayLoadState::CaughtUp => {
                 if self.truncated || self.gap.is_some() || self.stop_reason.is_some() {

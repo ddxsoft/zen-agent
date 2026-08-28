@@ -203,6 +203,12 @@ pub(crate) struct AppliedReduction {
     pub checkpoint_update: Option<zen_agent_domain::CompactionCheckpointRecord>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolLoopRecheckReductionTestOutcome {
+    pub messages: Vec<ModelMessage>,
+    pub final_estimated_input_units: u32,
+}
+
 pub(crate) fn estimate_message_units_for_apply_metadata(messages: &[ModelMessage]) -> u32 {
     messages
         .iter()
@@ -1169,6 +1175,44 @@ pub(crate) async fn reduce_tool_loop_recheck_messages(
         transcript_llm_model_label,
     )
     .await
+}
+
+pub async fn reduce_tool_loop_recheck_messages_for_test(
+    messages: Vec<ModelMessage>,
+    policy: ContextReductionPolicy,
+    session_id: SessionId,
+    workspace_id: String,
+    runtime_events: Vec<RuntimeEventRecord>,
+) -> Result<ToolLoopRecheckReductionTestOutcome> {
+    let mut trace =
+        crate::session::workflow::submit_prompt::build_prompt_pressure_trace_for_messages(
+            &messages,
+            crate::session::workflow::submit_prompt::PromptPressureInput::default(),
+        );
+    let applied = reduce_tool_loop_recheck_messages(
+        messages,
+        &mut trace,
+        policy,
+        session_id,
+        workspace_id,
+        None,
+        Vec::new(),
+        runtime_events,
+        Vec::new(),
+        Vec::new(),
+        None,
+        None,
+        LlmCompactionBreakerPolicy::default(),
+        None,
+        None,
+    )
+    .await?;
+    Ok(ToolLoopRecheckReductionTestOutcome {
+        messages: applied.messages,
+        final_estimated_input_units: trace
+            .reduction_final_estimated_input_units
+            .unwrap_or(trace.used_context_units),
+    })
 }
 
 pub fn production_reduction_stage_order_for_test(

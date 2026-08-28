@@ -265,10 +265,10 @@ fn invocation_load_context_keeps_one_snapshot_and_ledger() -> Result<()> {
         ReplayLoadBudget::new(2, 2, 16, 8)?,
     )?;
     let mut invocation = ReplayInvocationLoadContext::new(snapshot);
-    invocation.ledger_mut().charge_metadata_page()?;
-    invocation.ledger_mut().charge_event(4, 2)?;
-    invocation.ledger_mut().charge_metadata_page()?;
-    invocation.ledger_mut().charge_event(4, 2)?;
+    invocation.charge_metadata_page()?;
+    invocation.charge_event(4, 2)?;
+    invocation.charge_metadata_page()?;
+    invocation.charge_event(4, 2)?;
 
     assert_eq!(invocation.snapshot().target(), ReplayLoadTarget::Through(8));
     assert_eq!(invocation.ledger().remaining_events(), 0);
