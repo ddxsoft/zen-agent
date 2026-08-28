@@ -6,6 +6,7 @@ mod channel;
 mod coder_tools;
 mod compatibility;
 mod context;
+mod context_frontier;
 mod context_projection;
 mod context_replay;
 mod credential;
@@ -148,6 +149,14 @@ pub use context::{
     LEGACY_MEMORY_RECALL_CHAR_BUDGET, LEGACY_MEMORY_RECALL_LIMIT, LEGACY_MEMORY_RECALL_MIN_SCORE,
     LEGACY_PROFILE_FACT_LIMIT, LEGACY_SKILL_BLOCK_LIMIT, LEGACY_TOOL_RULE_PROMPT_CHAR_CAP,
     LEGACY_WARN_CONTEXT_PERCENT,
+};
+pub use context_frontier::{
+    DeterministicFoldSummaryV1, FrontierBaseIdentity, FrontierCandidateDraft,
+    FrontierCheckpointDelta, FrontierContractError, FrontierDecisionEvidence, FrontierFact,
+    FrontierFactSection, FrontierFactSeed, FrontierFactSourceKind, FrontierMaterializationIdentity,
+    FrontierPlanDecision, FrontierPlanningPolicy, FrontierProjectionInput,
+    FrontierProjectionPayloadV1, FrontierSkipReason, FrontierTerminalReason,
+    FRONTIER_SUMMARY_SCHEMA_VERSION,
 };
 pub use context_projection::{
     CompactionCheckpointEvidence, CompactionCheckpointId, CompactionCheckpointRecord,
