@@ -252,6 +252,10 @@ pub use app::services::memory::{
     HybridRecallGateDecision, HybridRecallGateInput, HybridRecallTriageEvidenceInput,
     MemoryQualityStoreCounts,
 };
+pub use app::services::model_loop_context::{
+    ensure_tool_loop_active_chain as ensure_tool_loop_active_chain_for_test,
+    run_bounded_frontier as run_tool_loop_bounded_frontier_for_test,
+};
 pub use app::test_support::{
     build_http_mcp_operator_service_for_test, build_runtime_mcp_operator_service_for_test,
     build_skill_package_catalog_service_for_test, build_sse_mcp_operator_service_for_test,

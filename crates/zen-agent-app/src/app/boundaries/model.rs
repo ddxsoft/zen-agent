@@ -618,7 +618,7 @@ impl ModelCallStartRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl ModelLoopContextRuntimePort for RuntimeArchitecture {
-    async fn load_model_loop_events(
+    async fn load_legacy_model_loop_events(
         &self,
         session: &SessionRecord,
     ) -> anyhow::Result<Vec<RuntimeEventRecord>> {

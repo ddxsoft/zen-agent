@@ -25,7 +25,7 @@ pub(crate) struct ModelLoopContextSignalInput {
 
 #[async_trait]
 pub(crate) trait ModelLoopContextRuntimePort: Sync {
-    async fn load_model_loop_events(
+    async fn load_legacy_model_loop_events(
         &self,
         session: &SessionRecord,
     ) -> Result<Vec<RuntimeEventRecord>>;
@@ -91,6 +91,53 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
 
 pub(crate) struct ModelLoopContextService;
 
+pub fn ensure_tool_loop_active_chain(
+    selected_messages: &[ModelMessage],
+    active_chain: &[ModelMessage],
+) -> Result<()> {
+    if active_chain.is_empty() {
+        anyhow::bail!("tool-loop active chain must not be empty");
+    }
+    if selected_messages.len() < active_chain.len()
+        || selected_messages[selected_messages.len() - active_chain.len()..] != *active_chain
+    {
+        anyhow::bail!("bounded frontier changed the protected tool-loop active chain");
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_bounded_frontier(
+    store: &dyn zen_agent_ports::ContextProjectionStorePort,
+    load_context: &mut zen_agent_domain::ReplayInvocationLoadContext,
+    recompute_step: &mut dyn crate::session::workflow::frontier_commit::FrontierConflictRecomputeStep,
+    breaker_policy: &zen_agent_domain::FrontierStoreBreakerPolicy,
+    breaker_enabled: bool,
+    initial_attempt: crate::session::workflow::frontier_commit::FrontierCommitAttempt,
+    candidates: &crate::session::workflow::bounded_frontier::FrontierCandidateRegistry,
+    pre_frontier: &[ModelMessage],
+    ephemeral: Option<&crate::session::workflow::bounded_frontier::EphemeralFrontierValidation>,
+    active_chain: &[ModelMessage],
+) -> Result<crate::session::workflow::bounded_frontier::SelectedFrontierMessages> {
+    let decision = crate::session::workflow::bounded_frontier::run_bounded_frontier(
+        store,
+        load_context,
+        recompute_step,
+        breaker_policy,
+        breaker_enabled,
+        initial_attempt,
+    )
+    .await?;
+    let selected = crate::session::workflow::bounded_frontier::select_frontier_messages(
+        &decision,
+        candidates,
+        pre_frontier,
+        ephemeral,
+    )?;
+    ensure_tool_loop_active_chain(&selected.messages, active_chain)?;
+    Ok(selected)
+}
+
 impl ModelLoopContextService {
     pub(crate) async fn emit_repeated_model_loop_context_signal<R>(
         runtime: &R,
@@ -106,7 +153,7 @@ impl ModelLoopContextService {
             messages,
             request_tools,
         } = input;
-        let events = runtime.load_model_loop_events(&session).await?;
+        let events = runtime.load_legacy_model_loop_events(&session).await?;
         let pressure_input = runtime.model_loop_pressure_input(&session, &events);
         let mut trace =
             ModelLoopContextOrchestrator::build_repeated_context_trace(&messages, pressure_input);

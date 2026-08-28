@@ -4334,7 +4334,7 @@ fn legacy_model_turn_loop_delegates_repeated_context_signal() {
         "emit_repeated_model_loop_context_signal",
         "record_model_loop_context_signal",
         "ModelLoopContextSignalInput {",
-        "load_model_loop_events",
+        "load_legacy_model_loop_events",
         "model_loop_pressure_input",
         "append_model_loop_context_runtime_event",
         "PromptExecutionWorkflow::context_signal_emitted_payload",
