@@ -12,6 +12,7 @@ mod context_projection_store;
 mod executable_lifecycle_store;
 mod external_source_trust_store;
 mod frontier_store;
+pub use frontier_store::SqliteFrontierFaultPoint;
 mod gateway_binding_store;
 mod hook_registry;
 mod knowledge_check_store;
@@ -51,6 +52,7 @@ use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::Row;
 use std::str::FromStr;
+use std::sync::{atomic::AtomicU8, Arc};
 use std::time::Duration;
 use time::OffsetDateTime;
 use zen_agent_domain::{MaintenanceJobLifecycleState, MaintenanceJobRecord};
@@ -60,6 +62,7 @@ use zen_agent_ports::{MaintenanceJobStorePort, MemoryFtsMaintenancePort};
 pub struct SqliteRuntimeStateStore {
     pub(crate) pool: sqlx::SqlitePool,
     pub(crate) fts_recall_enabled: bool,
+    pub(crate) frontier_fault: Arc<AtomicU8>,
 }
 
 impl SqliteRuntimeStateStore {
@@ -90,6 +93,7 @@ impl SqliteRuntimeStateStore {
         let store = Self {
             pool,
             fts_recall_enabled,
+            frontier_fault: Arc::new(AtomicU8::new(0)),
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         Ok(store)

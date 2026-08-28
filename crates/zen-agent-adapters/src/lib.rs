@@ -138,7 +138,7 @@ pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
 };
 #[cfg(feature = "full")]
-pub use sqlite::SqliteRuntimeStateStore;
+pub use sqlite::{SqliteFrontierFaultPoint, SqliteRuntimeStateStore};
 #[cfg(feature = "full")]
 pub use tools::{
     apply_native_fs_edit, apply_native_fs_patch, bounded_sanitized_tool_output_projection,
