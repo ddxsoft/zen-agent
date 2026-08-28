@@ -1,9 +1,11 @@
+use std::collections::HashSet;
+
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use sqlx::Row;
+use sqlx::{QueryBuilder, Row, Sqlite};
 use uuid::Uuid;
 use zen_agent_domain::{RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId};
-use zen_agent_ports::RuntimeEventStorePort;
+use zen_agent_ports::{RuntimeEventReplayMetadata, RuntimeEventStorePort};
 
 use super::session_store::parse_timestamp;
 use super::SqliteRuntimeStateStore;
@@ -101,7 +103,7 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
         };
 
         Ok(zen_agent_ports::SessionRuntimeEventSummary {
-            event_count: row.get::<i64, _>("event_count") as usize,
+            event_count: usize::try_from(row.get::<i64, _>("event_count"))?,
             last_sequence_no: Some(row.get("sequence_no")),
             last_event_kind: Some(row.get::<String, _>("event_kind")),
             last_recorded_at: Some(parse_timestamp(row.get::<&str, _>("recorded_at"))?),
@@ -113,8 +115,13 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
         session_id: &SessionId,
         after_sequence_no: i64,
     ) -> Result<Vec<RuntimeEventRecord>> {
-        self.list_session_events_after_bounded(session_id, after_sequence_no, usize::MAX)
-            .await
+        let legacy_unbounded_limit = usize::try_from(i64::MAX).unwrap_or(usize::MAX);
+        self.list_session_events_after_bounded(
+            session_id,
+            after_sequence_no,
+            legacy_unbounded_limit,
+        )
+        .await
     }
 
     async fn list_session_events_after_bounded(
@@ -123,6 +130,10 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
         after_sequence_no: i64,
         limit: usize,
     ) -> Result<Vec<RuntimeEventRecord>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let limit = i64::try_from(limit)?;
         let rows = sqlx::query(
             r#"
             SELECT event_id, session_id, sequence_no, event_kind, payload_json, recorded_at
@@ -134,7 +145,7 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
         )
         .bind(session_id.0.to_string())
         .bind(after_sequence_no)
-        .bind(limit as i64)
+        .bind(limit)
         .fetch_all(&self.pool)
         .await?;
 
@@ -168,6 +179,92 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
         let rows = query.fetch_all(&self.pool).await?;
         rows.into_iter().map(map_event_row).collect()
     }
+
+    async fn list_session_event_replay_metadata_page(
+        &self,
+        session_id: &SessionId,
+        after_sequence_no: Option<i64>,
+        through_sequence_no: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventReplayMetadata>> {
+        if through_sequence_no < 1 {
+            return Err(anyhow!("replay target sequence must be positive"));
+        }
+        if after_sequence_no.is_some_and(|sequence| sequence < 1) {
+            return Err(anyhow!("replay cursor sequence must be positive"));
+        }
+        if limit == 0 || after_sequence_no.is_some_and(|cursor| cursor >= through_sequence_no) {
+            return Ok(Vec::new());
+        }
+        let limit = i64::try_from(limit)?;
+        let rows = sqlx::query(
+            r#"
+            SELECT event_id,
+                   sequence_no,
+                   event_kind,
+                   length(CAST(payload_json AS BLOB)) AS payload_utf8_bytes,
+                   recorded_at
+            FROM runtime_events
+            WHERE session_id = ?1
+              AND (?2 IS NULL OR sequence_no > ?2)
+              AND sequence_no <= ?3
+            ORDER BY sequence_no ASC
+            LIMIT ?4
+            "#,
+        )
+        .bind(session_id.0.to_string())
+        .bind(after_sequence_no)
+        .bind(through_sequence_no)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(map_replay_metadata_row).collect()
+    }
+
+    async fn materialize_session_events_by_ids(
+        &self,
+        session_id: &SessionId,
+        event_ids: &[RuntimeEventId],
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        if event_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let requested_ids = event_ids
+            .iter()
+            .map(|event_id| event_id.0.to_string())
+            .collect::<HashSet<_>>();
+        let mut query_builder = QueryBuilder::<Sqlite>::new(
+            "SELECT event_id, session_id, sequence_no, event_kind, payload_json, recorded_at \
+             FROM runtime_events WHERE session_id = ",
+        );
+        query_builder.push_bind(session_id.0.to_string());
+        query_builder.push(" AND event_id IN (");
+        {
+            let mut separated = query_builder.separated(", ");
+            for event_id in &requested_ids {
+                separated.push_bind(event_id);
+            }
+        }
+        query_builder.push(") ORDER BY sequence_no ASC");
+
+        let rows = query_builder.build().fetch_all(&self.pool).await?;
+        let records = rows
+            .into_iter()
+            .map(map_event_row)
+            .collect::<Result<Vec<_>>>()?;
+        let mut returned_ids = HashSet::with_capacity(records.len());
+        for record in &records {
+            let event_id = record.event_id.0.to_string();
+            if !requested_ids.contains(&event_id) || !returned_ids.insert(event_id) {
+                return Err(anyhow!(
+                    "replay materialization returned an invalid event id"
+                ));
+            }
+        }
+        Ok(records)
+    }
 }
 
 fn map_event_row(row: sqlx::sqlite::SqliteRow) -> Result<RuntimeEventRecord> {
@@ -177,6 +274,16 @@ fn map_event_row(row: sqlx::sqlite::SqliteRow) -> Result<RuntimeEventRecord> {
         sequence_no: row.get("sequence_no"),
         event_kind: parse_event_kind(row.get::<&str, _>("event_kind"))?,
         payload_json: row.get("payload_json"),
+        recorded_at: parse_timestamp(row.get::<&str, _>("recorded_at"))?,
+    })
+}
+
+fn map_replay_metadata_row(row: sqlx::sqlite::SqliteRow) -> Result<RuntimeEventReplayMetadata> {
+    Ok(RuntimeEventReplayMetadata {
+        event_id: RuntimeEventId(Uuid::parse_str(row.get::<&str, _>("event_id"))?),
+        sequence_no: row.get("sequence_no"),
+        event_kind: parse_event_kind(row.get::<&str, _>("event_kind"))?,
+        payload_utf8_bytes: usize::try_from(row.get::<i64, _>("payload_utf8_bytes"))?,
         recorded_at: parse_timestamp(row.get::<&str, _>("recorded_at"))?,
     })
 }

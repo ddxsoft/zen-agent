@@ -159,3 +159,26 @@ async fn runtime_state_ports_smoke() -> Result<()> {
     assert_eq!(unseen[0].event_kind, RuntimeEventKind::UserPromptSubmitted);
     Ok(())
 }
+
+#[tokio::test]
+async fn replay_two_phase_defaults_fail_closed() -> Result<()> {
+    let store = NoopStore;
+    let session_id = SessionId(Uuid::new_v4());
+
+    let metadata_error = store
+        .list_session_event_replay_metadata_page(&session_id, None, 4, 2)
+        .await
+        .expect_err("metadata default must fail closed");
+    assert!(metadata_error
+        .to_string()
+        .contains("replay metadata page unsupported"));
+
+    let materialization_error = store
+        .materialize_session_events_by_ids(&session_id, &[])
+        .await
+        .expect_err("materialization default must fail closed");
+    assert!(materialization_error
+        .to_string()
+        .contains("replay materialization unsupported"));
+    Ok(())
+}

@@ -1,7 +1,16 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
-use zen_agent_domain::{RuntimeEventRecord, SessionId};
+use zen_agent_domain::{RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeEventReplayMetadata {
+    pub event_id: RuntimeEventId,
+    pub sequence_no: i64,
+    pub event_kind: RuntimeEventKind,
+    pub payload_utf8_bytes: usize,
+    pub recorded_at: OffsetDateTime,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRuntimeEventSummary {
@@ -40,4 +49,22 @@ pub trait RuntimeEventStorePort: Send + Sync {
         session_id: &SessionId,
         event_kinds: &[&str],
     ) -> Result<Vec<RuntimeEventRecord>>;
+
+    async fn list_session_event_replay_metadata_page(
+        &self,
+        _session_id: &SessionId,
+        _after_sequence_no: Option<i64>,
+        _through_sequence_no: i64,
+        _limit: usize,
+    ) -> Result<Vec<RuntimeEventReplayMetadata>> {
+        anyhow::bail!("replay metadata page unsupported")
+    }
+
+    async fn materialize_session_events_by_ids(
+        &self,
+        _session_id: &SessionId,
+        _event_ids: &[RuntimeEventId],
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        anyhow::bail!("replay materialization unsupported")
+    }
 }

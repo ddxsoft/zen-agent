@@ -331,6 +331,160 @@ async fn sqlite_runtime_event_store_reallocates_stale_sequence_instead_of_unique
     Ok(())
 }
 
+#[tokio::test]
+async fn replay_metadata_uses_utf8_octets_target_cursor_order_and_limit() -> Result<()> {
+    let db_url = temp_sqlite_database_url("replay-metadata");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session_id = SessionId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    store
+        .create_session(SessionRecord {
+            session_id: session_id.clone(),
+            workspace_id: "workspace-1".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    let payloads = ["ascii", "太乙玄学", "🙂🙂🙂", "tail"];
+    for payload in payloads {
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: 1,
+                event_kind: RuntimeEventKind::AssistantDelta,
+                payload_json: payload.to_owned(),
+                recorded_at: now,
+            })
+            .await?;
+    }
+
+    let first_page = store
+        .list_session_event_replay_metadata_page(&session_id, None, 3, 2)
+        .await?;
+    assert_eq!(
+        first_page
+            .iter()
+            .map(|metadata| metadata.sequence_no)
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    assert_eq!(first_page[0].payload_utf8_bytes, payloads[0].len());
+    assert_eq!(first_page[1].payload_utf8_bytes, payloads[1].len());
+
+    let second_page = store
+        .list_session_event_replay_metadata_page(&session_id, Some(2), 3, 8)
+        .await?;
+    assert_eq!(second_page.len(), 1);
+    assert_eq!(second_page[0].sequence_no, 3);
+    assert_eq!(second_page[0].payload_utf8_bytes, payloads[2].len());
+
+    assert!(store
+        .list_session_event_replay_metadata_page(&session_id, None, 0, 1)
+        .await
+        .is_err());
+    assert!(store
+        .list_session_event_replay_metadata_page(&session_id, None, 3, usize::MAX)
+        .await
+        .is_err());
+    assert!(store
+        .list_session_event_replay_metadata_page(&session_id, None, 3, 0)
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_materialization_is_selected_ordered_deduplicated_and_session_scoped() -> Result<()>
+{
+    let db_url = temp_sqlite_database_url("replay-materialization");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = OffsetDateTime::now_utc();
+    let first_session = SessionId(Uuid::new_v4());
+    let second_session = SessionId(Uuid::new_v4());
+    for session_id in [&first_session, &second_session] {
+        store
+            .create_session(SessionRecord {
+                session_id: session_id.clone(),
+                workspace_id: "workspace-1".to_owned(),
+                authorization_root: std::env::temp_dir(),
+                working_directory: std::env::temp_dir(),
+                lifecycle_state: SessionLifecycleState::Idle,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+    }
+
+    let mut first_session_events = Vec::new();
+    for payload in ["one", "two", "three"] {
+        first_session_events.push(
+            store
+                .append_event(RuntimeEventRecord {
+                    event_id: RuntimeEventId(Uuid::new_v4()),
+                    session_id: first_session.clone(),
+                    sequence_no: 1,
+                    event_kind: RuntimeEventKind::AssistantDelta,
+                    payload_json: payload.to_owned(),
+                    recorded_at: now,
+                })
+                .await?,
+        );
+    }
+    let foreign = store
+        .append_event(RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: second_session,
+            sequence_no: 1,
+            event_kind: RuntimeEventKind::AssistantDelta,
+            payload_json: "foreign".to_owned(),
+            recorded_at: now,
+        })
+        .await?;
+
+    let materialized = store
+        .materialize_session_events_by_ids(
+            &first_session,
+            &[
+                first_session_events[2].event_id.clone(),
+                first_session_events[0].event_id.clone(),
+                first_session_events[0].event_id.clone(),
+                foreign.event_id,
+                RuntimeEventId(Uuid::new_v4()),
+            ],
+        )
+        .await?;
+    assert_eq!(
+        materialized
+            .iter()
+            .map(|event| event.sequence_no)
+            .collect::<Vec<_>>(),
+        vec![1, 3]
+    );
+    assert!(store
+        .materialize_session_events_by_ids(&first_session, &[])
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn bounded_legacy_replay_rejects_unrepresentable_limit() -> Result<()> {
+    let db_url = temp_sqlite_database_url("bounded-limit-conversion");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session_id = SessionId(Uuid::new_v4());
+
+    assert!(store
+        .list_session_events_after_bounded(&session_id, 0, usize::MAX)
+        .await
+        .is_err());
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
