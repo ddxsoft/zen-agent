@@ -11,6 +11,7 @@ mod context_guard_store;
 mod context_projection_store;
 mod executable_lifecycle_store;
 mod external_source_trust_store;
+mod frontier_store;
 mod gateway_binding_store;
 mod hook_registry;
 mod knowledge_check_store;

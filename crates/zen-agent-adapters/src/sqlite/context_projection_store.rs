@@ -20,6 +20,14 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl ContextProjectionStorePort for SqliteRuntimeStateStore {
+    async fn get_frontier_checkpoint_by_projection_id(
+        &self,
+        projection_id: &SessionContextProjectionId,
+    ) -> Result<Option<CompactionCheckpointRecord>> {
+        self.load_frontier_checkpoint_by_projection_id(projection_id)
+            .await
+    }
+
     async fn upsert_latest_session_projection(
         &self,
         projection: SessionContextProjectionRecord,
@@ -38,10 +46,11 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
                 source_event_count,
                 compression_reason,
                 compressed_transcript,
+                payload_encoding,
                 created_at,
                 updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
             ON CONFLICT(session_id) DO UPDATE SET
                 projection_id = excluded.projection_id,
                 workspace_id = excluded.workspace_id,
@@ -51,6 +60,7 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
                 source_event_count = excluded.source_event_count,
                 compression_reason = excluded.compression_reason,
                 compressed_transcript = excluded.compressed_transcript,
+                payload_encoding = excluded.payload_encoding,
                 updated_at = excluded.updated_at
             "#,
         )
@@ -63,6 +73,13 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
         .bind(projection.source_event_count as i64)
         .bind(projection.compression_reason.clone())
         .bind(projection.compressed_transcript.clone())
+        .bind(
+            if projection.compression_reason == "deterministic_frontier_v1" {
+                "deterministic_frontier_json_v1"
+            } else {
+                "legacy_transcript_v0190"
+            },
+        )
         .bind(format_timestamp(projection.created_at)?)
         .bind(format_timestamp(projection.updated_at)?)
         .execute(&self.pool)
@@ -108,7 +125,8 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT projection_id, session_id, workspace_id, through_sequence_no,
                    source_first_sequence_no, source_last_sequence_no, source_event_count,
-                   compression_reason, compressed_transcript, created_at, updated_at
+                   compression_reason, compressed_transcript, payload_encoding,
+                   created_at, updated_at
             FROM session_context_projections
             WHERE session_id = ?1
             "#,
@@ -435,7 +453,9 @@ fn map_projection_envelope_row(
         source_last_sequence_no: row.get("source_last_sequence_no"),
         source_event_count: usize::try_from(row.get::<i64, _>("source_event_count"))?,
         compression_reason: row.get("compression_reason"),
-        payload_encoding: SessionProjectionPayloadEncoding::LegacyTranscriptV0190,
+        payload_encoding: parse_session_projection_payload_encoding(
+            row.get::<&str, _>("payload_encoding"),
+        )?,
         encoded_payload: row.get("compressed_transcript"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
@@ -462,7 +482,7 @@ fn map_tool_output_projection_row(
     })
 }
 
-fn map_compaction_checkpoint_row(
+pub(super) fn map_compaction_checkpoint_row(
     row: sqlx::sqlite::SqliteRow,
 ) -> Result<CompactionCheckpointRecord> {
     let input_bytes: i64 = row.get("input_bytes");
@@ -492,6 +512,20 @@ fn map_compaction_checkpoint_row(
     };
     record.validate()?;
     Ok(record)
+}
+
+fn parse_session_projection_payload_encoding(
+    value: &str,
+) -> Result<SessionProjectionPayloadEncoding> {
+    match value {
+        "legacy_transcript_v0190" => Ok(SessionProjectionPayloadEncoding::LegacyTranscriptV0190),
+        "deterministic_frontier_json_v1" => {
+            Ok(SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1)
+        }
+        other => Err(anyhow::anyhow!(
+            "unknown session projection payload encoding: {other}"
+        )),
+    }
 }
 
 fn parse_compression_layer(value: &str) -> Result<CompressionLayer> {

@@ -3048,6 +3048,92 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         "TEXT NOT NULL DEFAULT 'legacy_projection'",
     )
     .await?;
+    ensure_column(
+        pool,
+        "session_context_projections",
+        "payload_encoding",
+        "TEXT NOT NULL DEFAULT 'legacy_transcript_v0190'",
+    )
+    .await?;
+    sqlx::query(
+        "UPDATE session_context_projections
+         SET payload_encoding = 'deterministic_frontier_json_v1'
+         WHERE compression_reason = 'deterministic_frontier_v1'",
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_frontier_checkpoint_projection
+        ON compaction_checkpoints(source_projection_id)
+        WHERE layer = 'prompt_replay'
+          AND trigger_reason = 'deterministic_frontier_v1';
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS session_projection_repairs (
+            repair_id TEXT PRIMARY KEY NOT NULL,
+            session_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            projection_id TEXT NOT NULL,
+            through_sequence_no INTEGER NOT NULL,
+            source_first_sequence_no INTEGER NOT NULL,
+            source_last_sequence_no INTEGER NOT NULL,
+            source_event_count INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_session_projection_repairs_projection_time
+        ON session_projection_repairs(projection_id, created_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS frontier_store_breakers (
+            session_id TEXT PRIMARY KEY NOT NULL,
+            state TEXT NOT NULL,
+            reason TEXT,
+            consecutive_failures INTEGER NOT NULL,
+            opened_at TEXT,
+            half_open_probe_started_at TEXT,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS frontier_store_failures (
+            attempt_id TEXT PRIMARY KEY NOT NULL,
+            session_id TEXT NOT NULL,
+            projection_id TEXT,
+            operation TEXT NOT NULL,
+            failure_kind TEXT NOT NULL,
+            expected_frontier INTEGER,
+            candidate_frontier INTEGER,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_frontier_store_failures_session_time
+        ON frontier_store_failures(session_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_frontier_store_failures_projection_time
+        ON frontier_store_failures(projection_id, created_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
 
     sqlx::query(
         r#"
