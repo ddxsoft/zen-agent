@@ -23,6 +23,7 @@ pub mod workflow {
     pub mod replay_frames;
     pub mod replay_loader_contract;
     pub mod replay_projection;
+    pub mod replay_window_loader;
     pub mod resume_interrupt;
     pub mod skill_attachment;
     pub mod skill_context;
