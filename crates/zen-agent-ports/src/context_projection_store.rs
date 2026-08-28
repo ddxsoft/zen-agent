@@ -2,9 +2,10 @@ use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    CompactionCheckpointRecord, LlmCompactionAttemptRecord, LlmCompactionBreakerRecord,
-    SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
-    ToolOutputContextProjectionRecord,
+    CompactionCheckpointId, CompactionCheckpointRecord, FrontierStoreBreakerRecord,
+    FrontierStoreFailureEvidence, LlmCompactionAttemptRecord, LlmCompactionBreakerRecord,
+    ProjectionRepairEvidenceId, ProjectionRepairEvidenceRecord, SessionContextProjectionId,
+    SessionContextProjectionRecord, SessionId, ToolOutputContextProjectionRecord,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,94 @@ pub struct SessionProjectionRowToken {
     pub workspace_id: String,
     pub projection_id: SessionContextProjectionId,
     pub through_sequence_no: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExpectedFrontier {
+    Absent {
+        session_id: SessionId,
+        workspace_id: String,
+    },
+    Present {
+        session_id: SessionId,
+        workspace_id: String,
+        projection_id: SessionContextProjectionId,
+        through_sequence_no: i64,
+    },
+}
+
+impl From<SessionProjectionRowToken> for ExpectedFrontier {
+    fn from(token: SessionProjectionRowToken) -> Self {
+        Self::Present {
+            session_id: token.session_id,
+            workspace_id: token.workspace_id,
+            projection_id: token.projection_id,
+            through_sequence_no: token.through_sequence_no,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrontierCommitCommand {
+    pub expected: ExpectedFrontier,
+    pub candidate_projection: SessionContextProjectionRecord,
+    pub candidate_checkpoint: CompactionCheckpointRecord,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrontierCommitRejectionReason {
+    CandidateNotMonotonic,
+    IdentityMismatch,
+    CoverageMismatch,
+    CheckpointDeltaMismatch,
+    ProjectionLinkageMismatch,
+    InvalidCheckpointKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrontierCommitOutcome {
+    Advanced {
+        projection_id: SessionContextProjectionId,
+        through_sequence_no: i64,
+        checkpoint_id: CompactionCheckpointId,
+    },
+    Conflict {
+        current: Option<SessionProjectionRowToken>,
+    },
+    Rejected {
+        reason: FrontierCommitRejectionReason,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectionRepairCommand {
+    pub expected: ExpectedFrontier,
+    pub repaired_projection: SessionContextProjectionRecord,
+    pub repair_evidence: ProjectionRepairEvidenceRecord,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectionRepairRejectionReason {
+    ExpectedPresentRequired,
+    IdentityChanged,
+    CoverageChanged,
+    CreatedAtChanged,
+    EvidenceMismatch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectionRepairOutcome {
+    Repaired {
+        projection_id: SessionContextProjectionId,
+        through_sequence_no: i64,
+        repair_id: ProjectionRepairEvidenceId,
+    },
+    Conflict {
+        current: Option<SessionProjectionRowToken>,
+    },
+    Rejected {
+        reason: ProjectionRepairRejectionReason,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +149,50 @@ impl SessionProjectionRowEnvelope {
 
 #[async_trait]
 pub trait ContextProjectionStorePort: Send + Sync {
+    async fn compare_and_advance_session_frontier(
+        &self,
+        _command: FrontierCommitCommand,
+    ) -> Result<FrontierCommitOutcome> {
+        anyhow::bail!("atomic frontier compare-and-advance unsupported")
+    }
+
+    async fn get_frontier_checkpoint_by_projection_id(
+        &self,
+        _projection_id: &SessionContextProjectionId,
+    ) -> Result<Option<CompactionCheckpointRecord>> {
+        anyhow::bail!("frontier checkpoint lookup unsupported")
+    }
+
+    async fn compare_and_repair_session_projection(
+        &self,
+        _command: ProjectionRepairCommand,
+    ) -> Result<ProjectionRepairOutcome> {
+        anyhow::bail!("atomic frontier compare-and-repair unsupported")
+    }
+
+    async fn get_frontier_store_breaker(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<FrontierStoreBreakerRecord>> {
+        anyhow::bail!("frontier store breaker unsupported")
+    }
+
+    async fn upsert_frontier_store_breaker(
+        &self,
+        record: FrontierStoreBreakerRecord,
+    ) -> Result<FrontierStoreBreakerRecord> {
+        record.validate()?;
+        anyhow::bail!("frontier store breaker unsupported")
+    }
+
+    async fn insert_frontier_store_failure(
+        &self,
+        evidence: FrontierStoreFailureEvidence,
+    ) -> Result<FrontierStoreFailureEvidence> {
+        evidence.validate()?;
+        anyhow::bail!("frontier store failure evidence unsupported")
+    }
+
     async fn upsert_latest_session_projection(
         &self,
         projection: SessionContextProjectionRecord,

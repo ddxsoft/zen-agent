@@ -128,8 +128,10 @@ pub use coder_tools::{
 pub use compatibility::CompatibilityCatalogPort;
 pub use context_guard_store::ContextGuardStorePort;
 pub use context_projection_store::{
-    ContextProjectionStorePort, SessionProjectionPayloadEncoding, SessionProjectionRowEnvelope,
-    SessionProjectionRowToken,
+    ContextProjectionStorePort, ExpectedFrontier, FrontierCommitCommand, FrontierCommitOutcome,
+    FrontierCommitRejectionReason, ProjectionRepairCommand, ProjectionRepairOutcome,
+    ProjectionRepairRejectionReason, SessionProjectionPayloadEncoding,
+    SessionProjectionRowEnvelope, SessionProjectionRowToken,
 };
 pub use credential_pool::{
     CredentialLookupRequest, CredentialMetadataSnapshot, CredentialPoolPort,
