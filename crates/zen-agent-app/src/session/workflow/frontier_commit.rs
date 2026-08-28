@@ -204,6 +204,34 @@ pub async fn commit_frontier_with_recompute(
                 {
                     Ok(next) => next,
                     Err(_) => {
+                        let failure_kind = FrontierStoreFailureKind::ProjectionReadFailed;
+                        let failure = FrontierStoreFailureEvidence {
+                            attempt_id: attempt.attempt_id.clone(),
+                            session_id: attempt.command.candidate_projection.session_id.clone(),
+                            projection_id: Some(
+                                attempt.command.candidate_projection.projection_id.clone(),
+                            ),
+                            operation: FrontierStoreOperation::ReadProjection,
+                            failure_kind,
+                            expected_frontier: expected_frontier(&attempt.command.expected),
+                            candidate_frontier: Some(
+                                attempt.command.candidate_projection.through_sequence_no,
+                            ),
+                            created_at: attempt.observed_at,
+                        };
+                        let _ = input.store.insert_frontier_store_failure(failure).await;
+                        if let Ok(updated) = apply_frontier_store_observation(
+                            input.breaker_policy,
+                            &breaker,
+                            FrontierStoreObservation::Failure(failure_kind),
+                            attempt.observed_at,
+                        ) {
+                            breaker = updated;
+                            let _ = input
+                                .store
+                                .upsert_frontier_store_breaker(breaker.clone())
+                                .await;
+                        }
                         return Ok(FrontierCommitCoordinatorDecision::StoreReadDegraded {
                             evidence: evidence(
                                 &attempt,

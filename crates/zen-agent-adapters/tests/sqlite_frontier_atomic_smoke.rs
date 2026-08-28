@@ -126,7 +126,9 @@ async fn every_advance_fault_rolls_back_projection_checkpoint_and_truth() -> Res
     .enumerate()
     {
         let (store, db_url) = seeded_store(&format!("fault-{ordinal}")).await?;
+        insert_runtime_truth_fixture(&db_url).await?;
         let truth_before = runtime_truth_snapshot(&db_url).await?;
+        assert_eq!(truth_before.0, 1);
         store.set_frontier_fault_for_test(point);
         let result = store
             .compare_and_advance_session_frontier(command(
@@ -197,6 +199,45 @@ async fn concurrent_absent_writers_produce_one_winner_and_one_conflict() -> Resu
     );
     assert_eq!(projection_and_checkpoint_counts(&db_url).await?, (1, 1));
     assert_eq!(runtime_truth_count(&db_url).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn corrupt_current_coverage_is_degraded_without_any_write() -> Result<()> {
+    let (store, db_url) = seeded_store("corrupt-current").await?;
+    let first = command(
+        ExpectedFrontier::Absent {
+            session_id: fixed_session_id(),
+            workspace_id: "workspace-m3".to_owned(),
+        },
+        1,
+        4,
+        60,
+    );
+    store
+        .compare_and_advance_session_frontier(first.clone())
+        .await?;
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    sqlx::query("UPDATE session_context_projections SET source_last_sequence_no = 3")
+        .execute(&pool)
+        .await?;
+    let before = projection_and_checkpoint_counts(&db_url).await?;
+    let second = command(
+        ExpectedFrontier::Present {
+            session_id: fixed_session_id(),
+            workspace_id: "workspace-m3".to_owned(),
+            projection_id: first.candidate_projection.projection_id,
+            through_sequence_no: 4,
+        },
+        5,
+        8,
+        61,
+    );
+    assert!(store
+        .compare_and_advance_session_frontier(second)
+        .await
+        .is_err());
+    assert_eq!(projection_and_checkpoint_counts(&db_url).await?, before);
     Ok(())
 }
 
@@ -293,6 +334,20 @@ async fn runtime_truth_snapshot(db_url: &str) -> Result<(i64, String)> {
     .fetch_one(&pool)
     .await?;
     Ok((count, digest))
+}
+
+async fn insert_runtime_truth_fixture(db_url: &str) -> Result<()> {
+    let pool = sqlx::SqlitePool::connect(db_url).await?;
+    sqlx::query(
+        "INSERT INTO runtime_events
+         (event_id, session_id, sequence_no, event_kind, payload_json, recorded_at)
+         VALUES (?1, ?2, 1, 'UserPromptSubmitted', '{}', '1970-01-01T00:00:00Z')",
+    )
+    .bind(Uuid::from_u128(900).to_string())
+    .bind(fixed_session_id().0.to_string())
+    .execute(&pool)
+    .await?;
+    Ok(())
 }
 
 fn fixed_session_id() -> SessionId {

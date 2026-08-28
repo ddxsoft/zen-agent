@@ -181,6 +181,20 @@ struct ChargingRecomputeStep {
     calls: usize,
 }
 
+struct FailingReloadStep;
+
+#[async_trait]
+impl FrontierConflictRecomputeStep for FailingReloadStep {
+    async fn reload_and_recompute(
+        &mut self,
+        _current: Option<SessionProjectionRowToken>,
+        _load_context: &mut ReplayInvocationLoadContext,
+        _recompute_ordinal: u8,
+    ) -> Result<Option<FrontierCommitAttempt>> {
+        anyhow::bail!("scripted reload failure")
+    }
+}
+
 #[async_trait]
 impl FrontierConflictRecomputeStep for ChargingRecomputeStep {
     async fn reload_and_recompute(
@@ -398,6 +412,30 @@ async fn rejected_no_candidate_open_breaker_and_ledger_exhaustion_are_bounded() 
     ));
     assert_eq!(exhausted.attempts.load(Ordering::SeqCst), 2);
     assert_eq!(load_context.ledger().consumed_pages(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn conflict_reload_failure_records_typed_read_failure_without_blind_cas() -> Result<()> {
+    let store = ScriptedFrontierStore::new([ScriptedCommit::Conflict(token(4))]);
+    let policy = FrontierStoreBreakerPolicy::default();
+    let mut load_context = replay_context()?;
+    let mut recompute = FailingReloadStep;
+    let decision = commit_frontier_with_recompute_for_test(FrontierCommitCoordinatorInput {
+        store: &store,
+        load_context: &mut load_context,
+        recompute_step: &mut recompute,
+        breaker_policy: &policy,
+        breaker_enabled: true,
+        initial_attempt: attempt(0, 4, 11),
+    })
+    .await?;
+    assert!(matches!(
+        decision,
+        FrontierCommitCoordinatorDecision::StoreReadDegraded { .. }
+    ));
+    assert_eq!(store.attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(store.failure_inserts.load(Ordering::SeqCst), 1);
     Ok(())
 }
 

@@ -46,7 +46,7 @@ async fn same_frontier_repair_preserves_identity_coverage_and_checkpoint_linkage
             .await?,
         Some(checkpoint_before)
     );
-    assert_eq!(counts(&db_url).await?, (1, 1, 1, 0));
+    assert_eq!(counts(&db_url).await?, (1, 1, 1, 1));
     drop(store);
     let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
     assert_eq!(
@@ -140,6 +140,7 @@ async fn committed_fixture(
             updated_at: OffsetDateTime::UNIX_EPOCH,
         })
         .await?;
+    insert_runtime_truth_fixture(&db_url).await?;
     let command = advance_command();
     store
         .compare_and_advance_session_frontier(command.clone())
@@ -232,6 +233,19 @@ async fn corrupt_payload(db_url: &str) -> Result<()> {
     sqlx::query("UPDATE session_context_projections SET compressed_transcript = 'malformed'")
         .execute(&pool)
         .await?;
+    Ok(())
+}
+async fn insert_runtime_truth_fixture(db_url: &str) -> Result<()> {
+    let pool = sqlx::SqlitePool::connect(db_url).await?;
+    sqlx::query(
+        "INSERT INTO runtime_events
+         (event_id, session_id, sequence_no, event_kind, payload_json, recorded_at)
+         VALUES (?1, ?2, 1, 'UserPromptSubmitted', '{}', '1970-01-01T00:00:00Z')",
+    )
+    .bind(Uuid::from_u128(901).to_string())
+    .bind(fixed_session_id().0.to_string())
+    .execute(&pool)
+    .await?;
     Ok(())
 }
 async fn counts(db_url: &str) -> Result<(i64, i64, i64, i64)> {

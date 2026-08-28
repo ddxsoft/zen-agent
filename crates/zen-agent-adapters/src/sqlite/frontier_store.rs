@@ -548,7 +548,7 @@ async fn load_stored_frontier(
     .fetch_optional(&mut **transaction)
     .await?;
     row.map(|row| {
-        Ok(StoredFrontier {
+        let stored = StoredFrontier {
             token: SessionProjectionRowToken {
                 projection_id: SessionContextProjectionId(uuid::Uuid::parse_str(
                     row.get::<&str, _>("projection_id"),
@@ -561,7 +561,21 @@ async fn load_stored_frontier(
             source_last_sequence_no: row.get("source_last_sequence_no"),
             source_event_count: usize::try_from(row.get::<i64, _>("source_event_count"))?,
             created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
-        })
+        };
+        let count = stored
+            .source_last_sequence_no
+            .checked_sub(stored.source_first_sequence_no)
+            .and_then(|distance| distance.checked_add(1))
+            .and_then(|count| usize::try_from(count).ok());
+        if stored.token.workspace_id.trim().is_empty()
+            || stored.token.through_sequence_no < 1
+            || stored.source_first_sequence_no < 1
+            || stored.source_last_sequence_no != stored.token.through_sequence_no
+            || count != Some(stored.source_event_count)
+        {
+            anyhow::bail!("stored frontier coverage metadata is invalid");
+        }
+        Ok(stored)
     })
     .transpose()
 }

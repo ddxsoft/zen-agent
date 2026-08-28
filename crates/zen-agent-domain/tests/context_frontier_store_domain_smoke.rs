@@ -2,9 +2,10 @@ use anyhow::Result;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    FrontierStoreAttemptId, FrontierStoreBreakerPolicy, FrontierStoreFailureEvidence,
-    FrontierStoreFailureKind, FrontierStoreOperation, ProjectionRepairEvidenceId,
-    ProjectionRepairEvidenceRecord, ProjectionRepairReason, SessionContextProjectionId, SessionId,
+    FrontierStoreAttemptId, FrontierStoreBreakerPolicy, FrontierStoreBreakerRecord,
+    FrontierStoreBreakerState, FrontierStoreFailureEvidence, FrontierStoreFailureKind,
+    FrontierStoreOperation, ProjectionRepairEvidenceId, ProjectionRepairEvidenceRecord,
+    ProjectionRepairReason, SessionContextProjectionId, SessionId,
 };
 
 #[test]
@@ -28,6 +29,20 @@ fn frontier_store_policy_and_reason_codes_are_frozen() -> Result<()> {
         "transaction_failed"
     );
     Ok(())
+}
+
+#[test]
+fn breaker_timestamps_must_follow_open_then_probe_then_update_order() {
+    let invalid = FrontierStoreBreakerRecord {
+        session_id: SessionId(Uuid::from_u128(9)),
+        state: FrontierStoreBreakerState::HalfOpen,
+        reason: Some(FrontierStoreFailureKind::CommitFailed),
+        consecutive_failures: 3,
+        opened_at: Some(OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(2)),
+        half_open_probe_started_at: Some(OffsetDateTime::UNIX_EPOCH),
+        updated_at: OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1),
+    };
+    assert!(invalid.validate().is_err());
 }
 
 #[test]

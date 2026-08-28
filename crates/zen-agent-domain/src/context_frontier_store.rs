@@ -169,6 +169,9 @@ impl FrontierStoreBreakerRecord {
                     || self.consecutive_failures == 0
                     || self.opened_at.is_none()
                     || self.half_open_probe_started_at.is_some()
+                    || self
+                        .opened_at
+                        .is_some_and(|opened_at| opened_at > self.updated_at)
                 {
                     anyhow::bail!("open frontier store breaker state is invalid");
                 }
@@ -178,6 +181,12 @@ impl FrontierStoreBreakerRecord {
                     || self.consecutive_failures == 0
                     || self.opened_at.is_none()
                     || self.half_open_probe_started_at.is_none()
+                    || self
+                        .opened_at
+                        .zip(self.half_open_probe_started_at)
+                        .is_some_and(|(opened_at, probe_at)| {
+                            opened_at > probe_at || probe_at > self.updated_at
+                        })
                 {
                     anyhow::bail!("half-open frontier store breaker state is invalid");
                 }
