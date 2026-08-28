@@ -12,7 +12,8 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ContextProjectionStorePort, FrontierCommitCommand, FrontierCommitOutcome,
-    SessionProjectionPayloadEncoding, SessionProjectionRowEnvelope, SessionProjectionRowToken,
+    ProjectionRepairCommand, ProjectionRepairOutcome, SessionProjectionPayloadEncoding,
+    SessionProjectionRowEnvelope, SessionProjectionRowToken,
 };
 
 use super::session_store::{format_timestamp, parse_timestamp};
@@ -25,6 +26,13 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
         command: FrontierCommitCommand,
     ) -> Result<FrontierCommitOutcome> {
         self.compare_and_advance_frontier(command).await
+    }
+
+    async fn compare_and_repair_session_projection(
+        &self,
+        command: ProjectionRepairCommand,
+    ) -> Result<ProjectionRepairOutcome> {
+        self.compare_and_repair_frontier(command).await
     }
 
     async fn get_frontier_checkpoint_by_projection_id(

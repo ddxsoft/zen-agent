@@ -5,11 +5,12 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ExpectedFrontier, FrontierCommitCommand, FrontierCommitOutcome, FrontierCommitRejectionReason,
+    ProjectionRepairCommand, ProjectionRepairOutcome, ProjectionRepairRejectionReason,
     SessionProjectionRowToken,
 };
 
 use super::context_projection_store::map_compaction_checkpoint_row;
-use super::session_store::format_timestamp;
+use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +30,9 @@ pub enum SqliteFrontierFaultPoint {
 struct StoredFrontier {
     token: SessionProjectionRowToken,
     source_first_sequence_no: i64,
+    source_last_sequence_no: i64,
     source_event_count: usize,
+    created_at: time::OffsetDateTime,
 }
 
 impl SqliteRuntimeStateStore {
@@ -137,6 +140,73 @@ impl SqliteRuntimeStateStore {
             projection_id: candidate.projection_id.clone(),
             through_sequence_no: candidate.through_sequence_no,
             checkpoint_id: command.candidate_checkpoint.evidence.checkpoint_id.clone(),
+        })
+    }
+
+    pub(crate) async fn compare_and_repair_frontier(
+        &self,
+        command: ProjectionRepairCommand,
+    ) -> Result<ProjectionRepairOutcome> {
+        if let Err(reason) = validate_projection_repair_command(&command) {
+            return Ok(ProjectionRepairOutcome::Rejected { reason });
+        }
+        let repaired = &command.repaired_projection;
+        let mut transaction = self.pool.begin().await?;
+        let current = load_stored_frontier(&mut transaction, &repaired.session_id).await?;
+        if !expected_matches(&command.expected, current.as_ref()) {
+            transaction.rollback().await?;
+            return Ok(ProjectionRepairOutcome::Conflict {
+                current: current.map(|value| value.token),
+            });
+        }
+        let current = current.expect("present expected state matched a row");
+        if let Err(reason) = validate_repair_against_current(&command, &current) {
+            transaction.rollback().await?;
+            return Ok(ProjectionRepairOutcome::Rejected { reason });
+        }
+        let ExpectedFrontier::Present {
+            session_id,
+            workspace_id,
+            projection_id,
+            through_sequence_no,
+        } = &command.expected
+        else {
+            unreachable!("repair validation requires present expected state")
+        };
+        let updated = sqlx::query(
+            r#"UPDATE session_context_projections SET
+                   compression_reason = ?1, compressed_transcript = ?2,
+                   payload_encoding = 'deterministic_frontier_json_v1', updated_at = ?3
+               WHERE session_id = ?4 AND workspace_id = ?5
+                 AND projection_id = ?6 AND through_sequence_no = ?7"#,
+        )
+        .bind(repaired.compression_reason.clone())
+        .bind(repaired.compressed_transcript.clone())
+        .bind(format_timestamp(repaired.updated_at)?)
+        .bind(session_id.0.to_string())
+        .bind(workspace_id)
+        .bind(projection_id.0.to_string())
+        .bind(*through_sequence_no)
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected();
+        if updated != 1 {
+            transaction.rollback().await?;
+            return Ok(ProjectionRepairOutcome::Conflict { current: None });
+        }
+        self.fail_at_configured_frontier_point(
+            SqliteFrontierFaultPoint::AfterRepairProjectionWrite,
+        )?;
+        insert_repair_evidence(&mut transaction, &command.repair_evidence).await?;
+        self.fail_at_configured_frontier_point(
+            SqliteFrontierFaultPoint::AfterRepairEvidenceInsert,
+        )?;
+        self.fail_at_configured_frontier_point(SqliteFrontierFaultPoint::BeforeRepairCommit)?;
+        transaction.commit().await?;
+        Ok(ProjectionRepairOutcome::Repaired {
+            projection_id: repaired.projection_id.clone(),
+            through_sequence_no: repaired.through_sequence_no,
+            repair_id: command.repair_evidence.repair_id.clone(),
         })
     }
 
@@ -256,6 +326,68 @@ fn validate_coverage(
     Ok(())
 }
 
+fn validate_projection_repair_command(
+    command: &ProjectionRepairCommand,
+) -> std::result::Result<(), ProjectionRepairRejectionReason> {
+    let ExpectedFrontier::Present {
+        session_id,
+        workspace_id,
+        projection_id,
+        through_sequence_no: _,
+    } = &command.expected
+    else {
+        return Err(ProjectionRepairRejectionReason::ExpectedPresentRequired);
+    };
+    let repaired = &command.repaired_projection;
+    if repaired.validate().is_err() {
+        return Err(ProjectionRepairRejectionReason::CoverageChanged);
+    }
+    if repaired.compression_reason != "deterministic_frontier_v1"
+        || &repaired.session_id != session_id
+        || &repaired.workspace_id != workspace_id
+        || &repaired.projection_id != projection_id
+    {
+        return Err(ProjectionRepairRejectionReason::IdentityChanged);
+    }
+    let evidence = &command.repair_evidence;
+    if evidence.validate().is_err()
+        || evidence.session_id != repaired.session_id
+        || evidence.workspace_id != repaired.workspace_id
+        || evidence.projection_id != repaired.projection_id
+        || evidence.through_sequence_no != repaired.through_sequence_no
+        || evidence.source_first_sequence_no != repaired.source_first_sequence_no
+        || evidence.source_last_sequence_no != repaired.source_last_sequence_no
+        || evidence.source_event_count != repaired.source_event_count
+    {
+        return Err(ProjectionRepairRejectionReason::EvidenceMismatch);
+    }
+    Ok(())
+}
+
+fn validate_repair_against_current(
+    command: &ProjectionRepairCommand,
+    current: &StoredFrontier,
+) -> std::result::Result<(), ProjectionRepairRejectionReason> {
+    let repaired = &command.repaired_projection;
+    if repaired.projection_id != current.token.projection_id
+        || repaired.session_id != current.token.session_id
+        || repaired.workspace_id != current.token.workspace_id
+    {
+        return Err(ProjectionRepairRejectionReason::IdentityChanged);
+    }
+    if repaired.through_sequence_no != current.token.through_sequence_no
+        || repaired.source_first_sequence_no != current.source_first_sequence_no
+        || repaired.source_last_sequence_no != current.source_last_sequence_no
+        || repaired.source_event_count != current.source_event_count
+    {
+        return Err(ProjectionRepairRejectionReason::CoverageChanged);
+    }
+    if repaired.created_at != current.created_at {
+        return Err(ProjectionRepairRejectionReason::CreatedAtChanged);
+    }
+    Ok(())
+}
+
 fn expected_matches(expected: &ExpectedFrontier, current: Option<&StoredFrontier>) -> bool {
     match (expected, current) {
         (ExpectedFrontier::Absent { .. }, None) => true,
@@ -302,7 +434,9 @@ async fn load_stored_frontier(
                 through_sequence_no: row.get("through_sequence_no"),
             },
             source_first_sequence_no: row.get("source_first_sequence_no"),
+            source_last_sequence_no: row.get("source_last_sequence_no"),
             source_event_count: usize::try_from(row.get::<i64, _>("source_event_count"))?,
+            created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         })
     })
     .transpose()
@@ -337,6 +471,32 @@ async fn insert_checkpoint(
     .bind(evidence.dropped_policy.clone())
     .bind(evidence.source_projection_id.clone())
     .bind(evidence.retry_attempt_id.clone())
+    .bind(format_timestamp(evidence.created_at)?)
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
+}
+
+async fn insert_repair_evidence(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    evidence: &zen_agent_domain::ProjectionRepairEvidenceRecord,
+) -> Result<()> {
+    sqlx::query(
+        r#"INSERT INTO session_projection_repairs (
+               repair_id, session_id, workspace_id, projection_id,
+               through_sequence_no, source_first_sequence_no,
+               source_last_sequence_no, source_event_count, reason, created_at
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"#,
+    )
+    .bind(evidence.repair_id.0.to_string())
+    .bind(evidence.session_id.0.to_string())
+    .bind(evidence.workspace_id.clone())
+    .bind(evidence.projection_id.0.to_string())
+    .bind(evidence.through_sequence_no)
+    .bind(evidence.source_first_sequence_no)
+    .bind(evidence.source_last_sequence_no)
+    .bind(i64::try_from(evidence.source_event_count)?)
+    .bind(evidence.reason.as_str())
     .bind(format_timestamp(evidence.created_at)?)
     .execute(&mut **transaction)
     .await?;

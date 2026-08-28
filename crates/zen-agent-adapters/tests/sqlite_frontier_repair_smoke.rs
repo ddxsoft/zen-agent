@@ -1,0 +1,264 @@
+use anyhow::Result;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_adapters::{SqliteFrontierFaultPoint, SqliteRuntimeStateStore};
+use zen_agent_domain::{
+    CompactionCheckpointEvidence, CompactionCheckpointId, CompactionCheckpointRecord,
+    CompressionLayer, ProjectionRepairEvidenceId, ProjectionRepairEvidenceRecord,
+    ProjectionRepairReason, SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
+    SessionLifecycleState, SessionRecord,
+};
+use zen_agent_ports::{
+    ContextProjectionStorePort, ExpectedFrontier, FrontierCommitCommand, ProjectionRepairCommand,
+    ProjectionRepairOutcome, SessionProjectionRowToken, SessionStorePort,
+};
+
+#[tokio::test]
+async fn same_frontier_repair_preserves_identity_coverage_and_checkpoint_linkage() -> Result<()> {
+    let (store, db_url, committed) = committed_fixture("repair").await?;
+    let checkpoint_before = store
+        .get_frontier_checkpoint_by_projection_id(&committed.projection_id)
+        .await?
+        .expect("checkpoint");
+    corrupt_payload(&db_url).await?;
+    let repaired = repaired_projection(&committed);
+    assert!(matches!(
+        store
+            .compare_and_repair_session_projection(repair_command(
+                &committed,
+                repaired.clone(),
+                300
+            ))
+            .await?,
+        ProjectionRepairOutcome::Repaired {
+            through_sequence_no: 4,
+            ..
+        }
+    ));
+    let after = store
+        .get_latest_session_projection(&fixed_session_id())
+        .await?
+        .expect("projection");
+    assert_eq!(after, repaired);
+    assert_eq!(
+        store
+            .get_frontier_checkpoint_by_projection_id(&after.projection_id)
+            .await?,
+        Some(checkpoint_before)
+    );
+    assert_eq!(counts(&db_url).await?, (1, 1, 1, 0));
+    drop(store);
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    assert_eq!(
+        reopened
+            .get_latest_session_projection(&fixed_session_id())
+            .await?,
+        Some(repaired)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn repair_identity_changes_and_stale_tokens_write_nothing() -> Result<()> {
+    let (store, db_url, committed) = committed_fixture("repair-reject").await?;
+    let before = counts(&db_url).await?;
+    let mut changed = repaired_projection(&committed);
+    changed.projection_id = SessionContextProjectionId(Uuid::from_u128(999));
+    assert!(matches!(
+        store
+            .compare_and_repair_session_projection(repair_command(&committed, changed, 301))
+            .await?,
+        ProjectionRepairOutcome::Rejected { .. }
+    ));
+    let mut stale = repair_command(&committed, repaired_projection(&committed), 302);
+    if let ExpectedFrontier::Present {
+        through_sequence_no,
+        ..
+    } = &mut stale.expected
+    {
+        *through_sequence_no = 3;
+    }
+    assert!(matches!(
+        store.compare_and_repair_session_projection(stale).await?,
+        ProjectionRepairOutcome::Conflict { .. }
+    ));
+    assert_eq!(counts(&db_url).await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_repair_fault_rolls_back_payload_and_evidence() -> Result<()> {
+    for (ordinal, point) in [
+        SqliteFrontierFaultPoint::AfterRepairProjectionWrite,
+        SqliteFrontierFaultPoint::AfterRepairEvidenceInsert,
+        SqliteFrontierFaultPoint::BeforeRepairCommit,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (store, db_url, committed) =
+            committed_fixture(&format!("repair-fault-{ordinal}")).await?;
+        corrupt_payload(&db_url).await?;
+        let before = counts(&db_url).await?;
+        store.set_frontier_fault_for_test(point);
+        assert!(store
+            .compare_and_repair_session_projection(repair_command(
+                &committed,
+                repaired_projection(&committed),
+                310 + ordinal as u128
+            ))
+            .await
+            .is_err());
+        store.set_frontier_fault_for_test(SqliteFrontierFaultPoint::None);
+        assert_eq!(counts(&db_url).await?, before);
+        let loaded = store
+            .get_latest_session_projection(&fixed_session_id())
+            .await?
+            .expect("projection");
+        assert_eq!(loaded.compressed_transcript, "malformed");
+    }
+    Ok(())
+}
+
+async fn committed_fixture(
+    name: &str,
+) -> Result<(
+    SqliteRuntimeStateStore,
+    String,
+    SessionContextProjectionRecord,
+)> {
+    let db_url = temp_sqlite_database_url(name);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store
+        .create_session(SessionRecord {
+            session_id: fixed_session_id(),
+            workspace_id: "workspace-m3".to_owned(),
+            authorization_root: std::env::temp_dir(),
+            working_directory: std::env::temp_dir(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?;
+    let command = advance_command();
+    store
+        .compare_and_advance_session_frontier(command.clone())
+        .await?;
+    Ok((store, db_url, command.candidate_projection))
+}
+
+fn advance_command() -> FrontierCommitCommand {
+    let projection_id = SessionContextProjectionId(Uuid::from_u128(10));
+    FrontierCommitCommand {
+        expected: ExpectedFrontier::Absent {
+            session_id: fixed_session_id(),
+            workspace_id: "workspace-m3".to_owned(),
+        },
+        candidate_projection: SessionContextProjectionRecord {
+            projection_id: projection_id.clone(),
+            session_id: fixed_session_id(),
+            workspace_id: "workspace-m3".to_owned(),
+            through_sequence_no: 4,
+            source_first_sequence_no: 1,
+            source_last_sequence_no: 4,
+            source_event_count: 4,
+            compression_reason: "deterministic_frontier_v1".to_owned(),
+            compressed_transcript: "{\"frontier\":4}".to_owned(),
+            created_at: fixed_time(4),
+            updated_at: fixed_time(4),
+        },
+        candidate_checkpoint: CompactionCheckpointRecord {
+            evidence: CompactionCheckpointEvidence {
+                checkpoint_id: CompactionCheckpointId(Uuid::from_u128(110)),
+                session_id: fixed_session_id(),
+                layer: CompressionLayer::PromptReplay,
+                trigger_reason: "deterministic_frontier_v1".to_owned(),
+                source_sequence_start: 1,
+                source_sequence_end: 4,
+                input_bytes: 100,
+                output_bytes: 50,
+                input_units: 25,
+                output_units: 10,
+                retention_policy: "retain_frontier".to_owned(),
+                dropped_policy: "drop_folded_delta".to_owned(),
+                created_at: fixed_time(4),
+                source_projection_id: Some(projection_id.0.to_string()),
+                retry_attempt_id: None,
+            },
+        },
+    }
+}
+
+fn repaired_projection(
+    committed: &SessionContextProjectionRecord,
+) -> SessionContextProjectionRecord {
+    let mut repaired = committed.clone();
+    repaired.compressed_transcript = "{\"repaired\":true}".to_owned();
+    repaired.updated_at = fixed_time(20);
+    repaired
+}
+
+fn repair_command(
+    committed: &SessionContextProjectionRecord,
+    repaired: SessionContextProjectionRecord,
+    id: u128,
+) -> ProjectionRepairCommand {
+    ProjectionRepairCommand {
+        expected: SessionProjectionRowToken {
+            session_id: committed.session_id.clone(),
+            workspace_id: committed.workspace_id.clone(),
+            projection_id: committed.projection_id.clone(),
+            through_sequence_no: committed.through_sequence_no,
+        }
+        .into(),
+        repair_evidence: ProjectionRepairEvidenceRecord {
+            repair_id: ProjectionRepairEvidenceId(Uuid::from_u128(id)),
+            session_id: committed.session_id.clone(),
+            workspace_id: committed.workspace_id.clone(),
+            projection_id: committed.projection_id.clone(),
+            through_sequence_no: 4,
+            source_first_sequence_no: 1,
+            source_last_sequence_no: 4,
+            source_event_count: 4,
+            reason: ProjectionRepairReason::MalformedDeterministicPayload,
+            created_at: fixed_time(20),
+        },
+        repaired_projection: repaired,
+    }
+}
+
+async fn corrupt_payload(db_url: &str) -> Result<()> {
+    let pool = sqlx::SqlitePool::connect(db_url).await?;
+    sqlx::query("UPDATE session_context_projections SET compressed_transcript = 'malformed'")
+        .execute(&pool)
+        .await?;
+    Ok(())
+}
+async fn counts(db_url: &str) -> Result<(i64, i64, i64, i64)> {
+    let pool = sqlx::SqlitePool::connect(db_url).await?;
+    Ok((
+        sqlx::query_scalar("SELECT COUNT(*) FROM session_context_projections")
+            .fetch_one(&pool)
+            .await?,
+        sqlx::query_scalar("SELECT COUNT(*) FROM compaction_checkpoints")
+            .fetch_one(&pool)
+            .await?,
+        sqlx::query_scalar("SELECT COUNT(*) FROM session_projection_repairs")
+            .fetch_one(&pool)
+            .await?,
+        sqlx::query_scalar("SELECT COUNT(*) FROM runtime_events")
+            .fetch_one(&pool)
+            .await?,
+    ))
+}
+fn fixed_session_id() -> SessionId {
+    SessionId(Uuid::from_u128(1))
+}
+fn fixed_time(value: i64) -> OffsetDateTime {
+    OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(value)
+}
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
