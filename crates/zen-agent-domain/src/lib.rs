@@ -7,6 +7,7 @@ mod coder_tools;
 mod compatibility;
 mod context;
 mod context_projection;
+mod context_replay;
 mod credential;
 mod ecosystem;
 mod extensions;
@@ -156,6 +157,11 @@ pub use context_projection::{
     LlmCompactionMode, LlmCompactionPolicy, LlmCompactionValidationFailure,
     ProjectionLifecycleSource, SessionContextProjectionId, SessionContextProjectionRecord,
     ToolOutputContextProjectionId, ToolOutputContextProjectionRecord,
+};
+pub use context_replay::{
+    InvocationMessageSpan, MessageIndexSpan, MessageOrigin, ReplayFrame, ReplayFrameCoverage,
+    ReplayFrameKind, ReplayFrameRejectionReason, ReplayProtection, ReplayProtectionReason,
+    SourceSequenceRange,
 };
 pub use credential::{
     CredentialAuditEvent, CredentialId, CredentialKind, CredentialRedactionPolicy,
