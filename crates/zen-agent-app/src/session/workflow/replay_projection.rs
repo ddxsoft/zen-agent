@@ -6,7 +6,7 @@ use zen_agent_ports::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplayProjectionPayload {
     LegacyTranscript(String),
-    DeterministicFrontierJson(serde_json::Value),
+    DeterministicFrontierJson(zen_agent_domain::FrontierProjectionPayloadV1),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,16 +38,32 @@ pub fn decode_replay_projection(
             })
         }
         SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1 => {
-            match serde_json::from_str(&envelope.encoded_payload) {
-                Ok(payload) => Ok(ReplayProjectionDecodeStatus::Decoded {
+            let payload = match serde_json::from_str::<zen_agent_domain::FrontierProjectionPayloadV1>(
+                &envelope.encoded_payload,
+            ) {
+                Ok(payload) => payload,
+                Err(_) => {
+                    return Ok(ReplayProjectionDecodeStatus::Quarantined {
+                        token,
+                        reason_code: "projection_payload_decode_failed",
+                    });
+                }
+            };
+            if payload.validate().is_err()
+                || payload.source_first_sequence_no != envelope.source_first_sequence_no
+                || payload.source_last_sequence_no != envelope.source_last_sequence_no
+                || payload.source_last_sequence_no != token.through_sequence_no
+                || payload.source_event_count != envelope.source_event_count
+            {
+                return Ok(ReplayProjectionDecodeStatus::Quarantined {
                     token,
-                    payload: ReplayProjectionPayload::DeterministicFrontierJson(payload),
-                }),
-                Err(_) => Ok(ReplayProjectionDecodeStatus::Quarantined {
-                    token,
-                    reason_code: "projection_payload_decode_failed",
-                }),
+                    reason_code: "projection_payload_validation_failed",
+                });
             }
+            Ok(ReplayProjectionDecodeStatus::Decoded {
+                token,
+                payload: ReplayProjectionPayload::DeterministicFrontierJson(payload),
+            })
         }
     }
 }

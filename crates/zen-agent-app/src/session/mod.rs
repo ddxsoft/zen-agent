@@ -11,6 +11,7 @@ pub mod snapshot;
 pub mod workflow {
     pub mod compression;
     pub mod context_pressure;
+    pub mod frontier;
     pub mod llm_compaction_breaker;
     pub mod llm_compaction_integration;
     pub mod prompt_execution;

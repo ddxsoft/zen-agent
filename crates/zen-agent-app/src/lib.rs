@@ -607,6 +607,12 @@ pub use session::workflow::compression::{
     CompactionSummarizerRequest, CompactionSummarizerResult, CompressionWorkflowDecision,
     ReactiveRetryCompactionDecision,
 };
+#[doc(hidden)]
+pub use session::workflow::frontier::{
+    fold_frontier_summary as fold_frontier_summary_for_test,
+    FrontierFoldError as FrontierFoldErrorForTest, FrontierFoldInput as FrontierFoldInputForTest,
+    FrontierFoldOutput as FrontierFoldOutputForTest,
+};
 pub use session::workflow::llm_compaction_breaker::{
     apply_llm_compaction_attempt as apply_llm_compaction_attempt_for_test,
     plan_llm_compaction_attempt as plan_llm_compaction_attempt_for_test,
