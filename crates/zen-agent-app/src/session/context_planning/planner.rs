@@ -17,7 +17,7 @@ pub fn plan_context(
     plan_context_with_estimator(input, &CharFallbackContextUnitEstimator)
 }
 
-fn plan_context_with_estimator(
+pub(crate) fn plan_context_with_estimator(
     mut input: GlobalBudgetPlanInput,
     estimator: &dyn ContextUnitEstimator,
 ) -> Result<PromptAssemblyPlan, ContextPlanningError> {

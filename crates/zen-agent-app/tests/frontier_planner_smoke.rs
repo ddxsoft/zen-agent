@@ -5,9 +5,10 @@ use zen_agent_domain::{
     ChatCompletionRequest, ContextBudgetEnvelope, ContextBudgetPolicy, DeterministicFoldSummaryV1,
     FrontierBaseIdentity, FrontierFact, FrontierFactSection, FrontierFactSeed,
     FrontierFactSourceKind, FrontierPlanDecision, FrontierPlanningPolicy, FrontierProjectionInput,
-    FrontierProjectionPayloadV1, MessageIndexSpan, ModelMessage, ModelMessageRole, ReplayFrame,
-    ReplayFrameCoverage, ReplayFrameKind, ReplayProtection, ReplayProtectionReason,
-    SessionContextProjectionId, SessionId, SourceSequenceRange, FRONTIER_SUMMARY_SCHEMA_VERSION,
+    FrontierProjectionPayloadV1, InvocationMessageSpan, MessageIndexSpan, ModelMessage,
+    ModelMessageRole, ReplayFrame, ReplayFrameCoverage, ReplayFrameKind, ReplayProtection,
+    ReplayProtectionReason, SessionContextProjectionId, SessionId, SourceSequenceRange,
+    FRONTIER_SUMMARY_SCHEMA_VERSION,
 };
 
 fn frame(
@@ -91,6 +92,7 @@ fn planner_returns_identical_candidate_for_identical_complete_input() -> Result<
         ModelMessage::assistant("old answer 3"),
         ModelMessage::user("protected current user"),
         ModelMessage::assistant("protected recent answer"),
+        ModelMessage::user("current invocation user"),
     ];
     let frames = vec![
         frame(1, 2, 0, 2, ReplayProtection::Foldable)?,
@@ -103,6 +105,13 @@ fn planner_returns_identical_candidate_for_identical_complete_input() -> Result<
             8,
             ReplayProtection::Protected(ReplayProtectionReason::RecentCompleteExchange),
         )?,
+        ReplayFrame {
+            coverage: ReplayFrameCoverage::invocation_only(InvocationMessageSpan::new(0, 1)?),
+            kind: ReplayFrameKind::CurrentInput,
+            estimated_units: 10,
+            protection: ReplayProtection::Protected(ReplayProtectionReason::CurrentUser),
+            message_span: Some(MessageIndexSpan::new(8, 9)?),
+        },
     ];
     let facts = vec![FrontierFactSeed {
         section: FrontierFactSection::Goal,
@@ -221,6 +230,7 @@ fn facts_beyond_prefix_are_excluded_and_protected_messages_stay_exact() -> Resul
         ModelMessage::assistant("older-protected-2"),
         ModelMessage::user("protected-current"),
         ModelMessage::assistant("protected-answer"),
+        ModelMessage::user("current-invocation"),
     ];
     let frames = vec![
         frame(1, 2, 0, 2, ReplayProtection::Foldable)?,
@@ -233,6 +243,13 @@ fn facts_beyond_prefix_are_excluded_and_protected_messages_stay_exact() -> Resul
             8,
             ReplayProtection::Protected(ReplayProtectionReason::RecentCompleteExchange),
         )?,
+        ReplayFrame {
+            coverage: ReplayFrameCoverage::invocation_only(InvocationMessageSpan::new(0, 1)?),
+            kind: ReplayFrameKind::CurrentInput,
+            estimated_units: 10,
+            protection: ReplayProtection::Protected(ReplayProtectionReason::CurrentUser),
+            message_span: Some(MessageIndexSpan::new(8, 9)?),
+        },
     ];
     let FrontierPlanDecision::Candidate(candidate) = plan(
         FrontierBaseIdentity::Absent {

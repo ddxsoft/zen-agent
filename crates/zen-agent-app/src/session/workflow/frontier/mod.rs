@@ -1,12 +1,18 @@
 mod fold;
 mod planner;
 mod selection;
+mod validation;
 
 pub use fold::{fold_frontier_summary, FrontierFoldError, FrontierFoldInput, FrontierFoldOutput};
 pub use planner::{plan_frontier, FrontierPlanInput};
 pub use selection::{
     select_frontier_prefix, FrontierPrefixSelection, FrontierSelectionDecision,
     FrontierSelectionInput,
+};
+#[doc(hidden)]
+pub use validation::{
+    validate_frontier_candidate, FrontierCandidateValidationDecision,
+    FrontierCandidateValidationInput,
 };
 
 pub(super) fn request_rendered_bytes(

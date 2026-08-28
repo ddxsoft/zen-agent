@@ -10,6 +10,10 @@ use crate::session::context_planning::estimator::{
     CharFallbackContextUnitEstimator, ContextUnitEstimator,
 };
 
+use super::validation::{
+    validate_frontier_candidate, FrontierCandidateValidationDecision,
+    FrontierCandidateValidationInput,
+};
 use super::{
     fold_frontier_summary, request_rendered_bytes, select_frontier_prefix, FrontierFoldInput,
     FrontierSelectionDecision, FrontierSelectionInput,
@@ -168,7 +172,73 @@ pub fn plan_frontier(input: FrontierPlanInput<'_>) -> Result<FrontierPlanDecisio
         evidence,
     };
     draft.validate()?;
-    Ok(FrontierPlanDecision::Candidate(draft))
+    let (protected_messages, required_system_fragments) = protected_content(
+        input.frames,
+        input.messages,
+        selected.selected_frame_count,
+        selected.selected_message_span,
+    )?;
+    match validate_frontier_candidate(FrontierCandidateValidationInput {
+        draft,
+        before_request: input.before_request,
+        envelope: input.envelope,
+        context_policy: input.context_policy,
+        protected_messages: &protected_messages,
+        required_system_fragments: &required_system_fragments,
+        keep_recent_target_units: keep_recent,
+    })? {
+        FrontierCandidateValidationDecision::Valid(draft) => {
+            Ok(FrontierPlanDecision::Candidate(draft))
+        }
+        FrontierCandidateValidationDecision::Skipped(reason, draft) => {
+            Ok(FrontierPlanDecision::Skipped {
+                reason,
+                evidence: draft.evidence,
+            })
+        }
+        FrontierCandidateValidationDecision::Terminal(reason, draft) => {
+            Ok(FrontierPlanDecision::Terminal {
+                reason,
+                evidence: draft.evidence,
+            })
+        }
+    }
+}
+
+fn protected_content(
+    frames: &[ReplayFrame],
+    messages: &[ModelMessage],
+    selected_frame_count: usize,
+    selected_span: zen_agent_domain::MessageIndexSpan,
+) -> Result<(Vec<ModelMessage>, Vec<String>)> {
+    let mut protected_indexes = vec![false; messages.len()];
+    for frame in frames.iter().skip(selected_frame_count) {
+        if frame.is_frontier_eligible() && !frame.coverage.is_invocation_local() {
+            continue;
+        }
+        let Some(span) = frame.message_span else {
+            continue;
+        };
+        if span.end_exclusive > messages.len() {
+            return Err(anyhow!("frontier protected message span out of bounds"));
+        }
+        for protected in &mut protected_indexes[span.start..span.end_exclusive] {
+            *protected = true;
+        }
+    }
+    let mut protected_messages = Vec::new();
+    let mut required_system_fragments = Vec::new();
+    for (index, message) in messages.iter().enumerate() {
+        let outside_selected = index < selected_span.start || index >= selected_span.end_exclusive;
+        if matches!(message.role, zen_agent_domain::ModelMessageRole::System) && outside_selected {
+            required_system_fragments.push(message.content.clone());
+        } else if protected_indexes[index]
+            && !matches!(message.role, zen_agent_domain::ModelMessageRole::System)
+        {
+            protected_messages.push(message.clone());
+        }
+    }
+    Ok((protected_messages, required_system_fragments))
 }
 
 fn validate_input_alignment(input: &FrontierPlanInput<'_>) -> Result<()> {
