@@ -35,6 +35,58 @@ use crate::{
     },
 };
 
+pub fn ensure_submit_current_user_once(
+    mut messages: Vec<ModelMessage>,
+    prompt_text: &str,
+    invocation_local_already_attached: bool,
+) -> Result<Vec<ModelMessage>> {
+    if invocation_local_already_attached {
+        let current = messages
+            .last()
+            .ok_or_else(|| anyhow::anyhow!("attached current submit input is missing"))?;
+        if current.role != zen_agent_domain::ModelMessageRole::User
+            || current.content != prompt_text
+        {
+            anyhow::bail!("attached current submit input does not match the invocation boundary");
+        }
+    } else {
+        messages.push(ModelMessage::user(prompt_text));
+    }
+    Ok(messages)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_bounded_frontier(
+    store: &dyn zen_agent_ports::ContextProjectionStorePort,
+    load_context: &mut zen_agent_domain::ReplayInvocationLoadContext,
+    recompute_step: &mut dyn crate::session::workflow::frontier_commit::FrontierConflictRecomputeStep,
+    breaker_policy: &zen_agent_domain::FrontierStoreBreakerPolicy,
+    breaker_enabled: bool,
+    initial_attempt: crate::session::workflow::frontier_commit::FrontierCommitAttempt,
+    candidates: &crate::session::workflow::bounded_frontier::FrontierCandidateRegistry,
+    pre_frontier: &[ModelMessage],
+    ephemeral: Option<&crate::session::workflow::bounded_frontier::EphemeralFrontierValidation>,
+    prompt_text: &str,
+) -> Result<crate::session::workflow::bounded_frontier::SelectedFrontierMessages> {
+    let decision = crate::session::workflow::bounded_frontier::run_bounded_frontier(
+        store,
+        load_context,
+        recompute_step,
+        breaker_policy,
+        breaker_enabled,
+        initial_attempt,
+    )
+    .await?;
+    let mut selected = crate::session::workflow::bounded_frontier::select_frontier_messages(
+        &decision,
+        candidates,
+        pre_frontier,
+        ephemeral,
+    )?;
+    selected.messages = ensure_submit_current_user_once(selected.messages, prompt_text, true)?;
+    Ok(selected)
+}
+
 const M3_DEFAULT_MAX_CONTEXT_UNITS: u32 = 8_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptAssemblyTrace {

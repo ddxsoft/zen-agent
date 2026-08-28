@@ -3,16 +3,20 @@ use time::OffsetDateTime;
 use zen_agent_core::{compress_transcript_for_context, ContextCompressionPolicy};
 use zen_agent_domain::{
     AssistantTurnCompletedPayload, AssistantTurnFailedPayload, AssistantTurnInterruptedPayload,
-    CompactionCheckpointRecord, CompressionTriggerReason, ProjectionLifecycleSource,
-    RuntimeEventKind, RuntimeEventRecord, SessionContextProjectionRecord, SessionId,
-    ToolCallCompletedPayload, TranscriptItem, TranscriptItemRole, TurnCancelledPayload,
-    UserPromptSubmittedPayload,
+    CompactionCheckpointRecord, CompressionTriggerReason, FrontierRuntimeMode,
+    ProjectionLifecycleSource, ReplayLoadBudget, RuntimeEventKind, RuntimeEventRecord,
+    SessionContextProjectionRecord, SessionId, ToolCallCompletedPayload, TranscriptItem,
+    TranscriptItemRole, TurnCancelledPayload, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort};
 
-use super::compression::{
-    build_microcompact_decision, build_session_memory_checkpoint_decision,
-    checkpoint_record_from_decision,
+use super::{
+    bounded_frontier::{freeze_frontier_invocation, PreparedFrontierInvocation},
+    compression::{
+        build_microcompact_decision, build_session_memory_checkpoint_decision,
+        checkpoint_record_from_decision,
+    },
+    replay_projection::decode_replay_projection,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +34,25 @@ pub struct SessionPromptContext {
     pub source_last_sequence_no: Option<i64>,
     pub source_event_count: usize,
     pub compression_reason: Option<String>,
+}
+
+pub async fn prepare_bounded_submit_frontier(
+    mode: FrontierRuntimeMode,
+    session_id: &SessionId,
+    event_store: &dyn RuntimeEventStorePort,
+    projection_store: &dyn ContextProjectionStorePort,
+    budget: ReplayLoadBudget,
+) -> Result<PreparedFrontierInvocation> {
+    if mode == FrontierRuntimeMode::Legacy {
+        anyhow::bail!("legacy submit path does not prepare a bounded frontier");
+    }
+    let projection = decode_replay_projection(
+        projection_store
+            .get_latest_session_projection_row_envelope(session_id)
+            .await?,
+    )?;
+    let summary = event_store.summarize_session_events(session_id).await?;
+    freeze_frontier_invocation(mode, session_id.clone(), summary, projection, budget)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
