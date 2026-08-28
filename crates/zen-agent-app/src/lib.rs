@@ -609,6 +609,13 @@ pub use session::snapshot::{
     SessionDiagnosticsSnapshot, SessionRuntimeSnapshot, SessionTranscriptItemSnapshot,
     SessionTranscriptSnapshot,
 };
+pub use session::workflow::bounded_frontier::{
+    freeze_frontier_invocation as freeze_frontier_invocation_for_test,
+    load_frontier_catch_up as load_frontier_catch_up_for_test,
+    product_error_for_noneligible as product_error_for_noneligible_for_test,
+    PreparedBoundedReplay as PreparedBoundedReplayForTest,
+    PreparedFrontierInvocation as PreparedFrontierInvocationForTest,
+};
 pub use session::workflow::compression::{
     build_microcompact_decision as build_microcompact_decision_for_test,
     build_reactive_retry_compaction_decision as build_reactive_retry_compaction_decision_for_test,

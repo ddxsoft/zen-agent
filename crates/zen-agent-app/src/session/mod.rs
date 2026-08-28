@@ -9,6 +9,7 @@ pub(crate) mod session_skill_state;
 pub mod snapshot;
 
 pub mod workflow {
+    pub mod bounded_frontier;
     pub mod compression;
     pub mod context_pressure;
     pub mod frontier;
