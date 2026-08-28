@@ -612,6 +612,11 @@ pub use session::workflow::replay::{
     load_or_rebuild_session_prompt_context, project_assistant_terminal,
     AssistantTerminalProjection, SessionPromptContext,
 };
+pub use session::workflow::replay_frames::{
+    build_replay_frames as build_replay_frames_for_test,
+    validate_frontier_prefix as validate_frontier_prefix_for_test, ReplayAtomicGroupKey,
+    ReplayFrameBuildError, ReplayFrameBuildResult, ReplayFrameSeed,
+};
 pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test,
     build_prompt_pressure_trace_for_messages as build_prompt_pressure_trace_for_messages_for_test,

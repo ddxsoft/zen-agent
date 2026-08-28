@@ -20,6 +20,10 @@ impl SourceSequenceRange {
     pub fn is_immediately_before(self, other: Self) -> bool {
         self.end.checked_add(1) == Some(other.start)
     }
+
+    pub fn validate(self) -> Result<()> {
+        Self::new(self.start, self.end).map(|_| ())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -38,6 +42,10 @@ impl InvocationMessageSpan {
             end_exclusive,
         })
     }
+
+    pub fn validate(self) -> Result<()> {
+        Self::new(self.start, self.end_exclusive).map(|_| ())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -55,6 +63,10 @@ impl MessageIndexSpan {
             start,
             end_exclusive,
         })
+    }
+
+    pub fn validate(self) -> Result<()> {
+        Self::new(self.start, self.end_exclusive).map(|_| ())
     }
 }
 
@@ -165,7 +177,16 @@ impl ReplayFrameCoverage {
     }
 
     pub fn validate(self) -> Result<()> {
-        Self::new(self.durable_range, self.invocation_span).map(|_| ())
+        if self.durable_range.is_none() && self.invocation_span.is_none() {
+            return Err(anyhow!("replay coverage must not be empty"));
+        }
+        if let Some(range) = self.durable_range {
+            range.validate()?;
+        }
+        if let Some(span) = self.invocation_span {
+            span.validate()?;
+        }
+        Ok(())
     }
 }
 
@@ -239,6 +260,9 @@ pub struct ReplayFrame {
 impl ReplayFrame {
     pub fn validate(&self) -> Result<()> {
         self.coverage.validate()?;
+        if let Some(message_span) = self.message_span {
+            message_span.validate()?;
+        }
         if self.coverage.is_invocation_local() && self.protection == ReplayProtection::Foldable {
             return Err(anyhow!("invocation-local replay frame must be protected"));
         }

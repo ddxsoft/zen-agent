@@ -33,6 +33,36 @@ fn invocation_spans_never_need_fake_durable_sequences() -> Result<()> {
 }
 
 #[test]
+fn validation_rejects_public_field_construction_that_bypasses_constructors() {
+    let invalid_range = ReplayFrameCoverage {
+        durable_range: Some(SourceSequenceRange { start: 0, end: 2 }),
+        invocation_span: None,
+    };
+    assert!(invalid_range.validate().is_err());
+
+    let invalid_invocation = ReplayFrameCoverage {
+        durable_range: None,
+        invocation_span: Some(InvocationMessageSpan {
+            start: 3,
+            end_exclusive: 3,
+        }),
+    };
+    assert!(invalid_invocation.validate().is_err());
+
+    let invalid_message = ReplayFrame {
+        coverage: ReplayFrameCoverage::durable_only(SourceSequenceRange { start: 1, end: 1 }),
+        kind: ReplayFrameKind::CompletedTurn,
+        estimated_units: 1,
+        protection: ReplayProtection::Foldable,
+        message_span: Some(MessageIndexSpan {
+            start: 2,
+            end_exclusive: 2,
+        }),
+    };
+    assert!(invalid_message.validate().is_err());
+}
+
+#[test]
 fn message_origins_validate_without_guessing_coordinates() -> Result<()> {
     let projection = MessageOrigin::Projection {
         projection_id: SessionContextProjectionId(Uuid::nil()),
