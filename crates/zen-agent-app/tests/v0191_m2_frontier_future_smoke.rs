@@ -7,12 +7,13 @@ fn m3_atomic_compare_and_advance_port_exists() {
 }
 
 #[test]
-#[ignore = "enabled in M4 when both hot paths use bounded frontier planning"]
+#[ignore = "enabled in M4-T7 after both hot paths use the shared bounded workflow"]
 fn m4_submit_and_tool_loop_are_frontier_wired() {
+    let shared = include_str!("../src/session/workflow/bounded_frontier.rs");
     let submit = include_str!("../src/session/workflow/submit_prompt.rs");
     let tool_loop = include_str!("../src/app/services/model_loop_context.rs");
-    assert!(
-        submit.contains("plan_frontier(") && tool_loop.contains("plan_frontier("),
-        "both SubmitPrompt and ToolLoopRecheck must use frontier planning"
-    );
+    assert!(shared.contains("plan_frontier("));
+    assert!(shared.contains("commit_frontier_with_recompute("));
+    assert!(submit.contains("run_bounded_frontier("));
+    assert!(tool_loop.contains("run_bounded_frontier("));
 }
