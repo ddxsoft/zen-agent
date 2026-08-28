@@ -20,6 +20,8 @@ async fn same_frontier_repair_preserves_identity_coverage_and_checkpoint_linkage
         .get_frontier_checkpoint_by_projection_id(&committed.projection_id)
         .await?
         .expect("checkpoint");
+    let truth_before = runtime_truth_snapshot(&db_url).await?;
+    assert_eq!(truth_before.0, 1);
     corrupt_payload(&db_url).await?;
     let repaired = repaired_projection(&committed);
     assert!(matches!(
@@ -47,6 +49,7 @@ async fn same_frontier_repair_preserves_identity_coverage_and_checkpoint_linkage
         Some(checkpoint_before)
     );
     assert_eq!(counts(&db_url).await?, (1, 1, 1, 1));
+    assert_eq!(runtime_truth_snapshot(&db_url).await?, truth_before);
     drop(store);
     let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
     assert_eq!(
@@ -62,6 +65,7 @@ async fn same_frontier_repair_preserves_identity_coverage_and_checkpoint_linkage
 async fn repair_identity_changes_and_stale_tokens_write_nothing() -> Result<()> {
     let (store, db_url, committed) = committed_fixture("repair-reject").await?;
     let before = counts(&db_url).await?;
+    let truth_before = runtime_truth_snapshot(&db_url).await?;
     let mut changed = repaired_projection(&committed);
     changed.projection_id = SessionContextProjectionId(Uuid::from_u128(999));
     assert!(matches!(
@@ -83,6 +87,7 @@ async fn repair_identity_changes_and_stale_tokens_write_nothing() -> Result<()> 
         ProjectionRepairOutcome::Conflict { .. }
     ));
     assert_eq!(counts(&db_url).await?, before);
+    assert_eq!(runtime_truth_snapshot(&db_url).await?, truth_before);
     Ok(())
 }
 
@@ -100,6 +105,7 @@ async fn every_repair_fault_rolls_back_payload_and_evidence() -> Result<()> {
             committed_fixture(&format!("repair-fault-{ordinal}")).await?;
         corrupt_payload(&db_url).await?;
         let before = counts(&db_url).await?;
+        let truth_before = runtime_truth_snapshot(&db_url).await?;
         store.set_frontier_fault_for_test(point);
         assert!(store
             .compare_and_repair_session_projection(repair_command(
@@ -111,6 +117,7 @@ async fn every_repair_fault_rolls_back_payload_and_evidence() -> Result<()> {
             .is_err());
         store.set_frontier_fault_for_test(SqliteFrontierFaultPoint::None);
         assert_eq!(counts(&db_url).await?, before);
+        assert_eq!(runtime_truth_snapshot(&db_url).await?, truth_before);
         let loaded = store
             .get_latest_session_projection(&fixed_session_id())
             .await?
@@ -264,6 +271,20 @@ async fn counts(db_url: &str) -> Result<(i64, i64, i64, i64)> {
             .fetch_one(&pool)
             .await?,
     ))
+}
+async fn runtime_truth_snapshot(db_url: &str) -> Result<(i64, String)> {
+    let pool = sqlx::SqlitePool::connect(db_url).await?;
+    let count = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_events")
+        .fetch_one(&pool)
+        .await?;
+    let digest = sqlx::query_scalar(
+        "SELECT COALESCE(hex(group_concat(event_id || ':' || sequence_no || ':' || payload_json, '|')), '')
+         FROM (SELECT event_id, sequence_no, payload_json FROM runtime_events
+               ORDER BY session_id, sequence_no, event_id)",
+    )
+    .fetch_one(&pool)
+    .await?;
+    Ok((count, digest))
 }
 fn fixed_session_id() -> SessionId {
     SessionId(Uuid::from_u128(1))
