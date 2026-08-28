@@ -610,9 +610,10 @@ pub use session::workflow::compression::{
 #[doc(hidden)]
 pub use session::workflow::frontier::{
     fold_frontier_summary as fold_frontier_summary_for_test,
+    plan_frontier as plan_frontier_for_test,
     select_frontier_prefix as select_frontier_prefix_for_test,
     FrontierFoldError as FrontierFoldErrorForTest, FrontierFoldInput as FrontierFoldInputForTest,
-    FrontierFoldOutput as FrontierFoldOutputForTest,
+    FrontierFoldOutput as FrontierFoldOutputForTest, FrontierPlanInput as FrontierPlanInputForTest,
     FrontierPrefixSelection as FrontierPrefixSelectionForTest,
     FrontierSelectionDecision as FrontierSelectionDecisionForTest,
     FrontierSelectionInput as FrontierSelectionInputForTest,

@@ -10274,3 +10274,21 @@ fn context_planning_preparation_owns_shared_plan_render_and_shadow_assembly() {
         );
     }
 }
+
+#[test]
+fn v0191_m2_frontier_planner_is_pure_and_not_product_wired() {
+    let planner = include_str!("../src/session/workflow/frontier/planner.rs");
+    for forbidden in [
+        "ContextProjectionStorePort",
+        ".await",
+        "Uuid::new_v4",
+        "now_utc",
+        "ModelProviderPort",
+    ] {
+        assert!(!planner.contains(forbidden), "planner contains {forbidden}");
+    }
+    let submit = include_str!("../src/session/workflow/submit_prompt.rs");
+    let tool_loop = include_str!("../src/app/services/model_loop_context.rs");
+    assert!(!submit.contains("plan_frontier("));
+    assert!(!tool_loop.contains("plan_frontier("));
+}
