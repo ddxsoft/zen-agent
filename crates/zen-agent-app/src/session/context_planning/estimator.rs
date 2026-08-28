@@ -12,6 +12,7 @@ pub struct ContextUnitEstimate {
 pub trait ContextUnitEstimator: Send + Sync {
     fn revision(&self) -> u16;
     fn estimate_text(&self, text: &str) -> u32;
+    fn upper_bound_for_bytes(&self, utf8_bytes: usize) -> u32;
     fn estimate_request(
         &self,
         request: &ChatCompletionRequest,
@@ -55,6 +56,11 @@ impl ContextUnitEstimator for CharFallbackContextUnitEstimator {
     fn estimate_text(&self, text: &str) -> u32 {
         let chars = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
         chars.saturating_add(3) / 4
+    }
+
+    fn upper_bound_for_bytes(&self, utf8_bytes: usize) -> u32 {
+        let bytes = u32::try_from(utf8_bytes).unwrap_or(u32::MAX);
+        bytes.saturating_add(3) / 4
     }
 
     fn estimate_request(

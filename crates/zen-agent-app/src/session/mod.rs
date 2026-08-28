@@ -18,6 +18,7 @@ pub mod workflow {
     pub mod prompt_sections;
     pub mod replay;
     pub mod replay_frames;
+    pub mod replay_loader_contract;
     pub mod resume_interrupt;
     pub mod skill_attachment;
     pub mod skill_context;

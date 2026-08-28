@@ -2,8 +2,9 @@ use anyhow::Result;
 use uuid::Uuid;
 use zen_agent_domain::{
     InvocationMessageSpan, MessageIndexSpan, MessageOrigin, ReplayFrame, ReplayFrameCoverage,
-    ReplayFrameKind, ReplayFrameRejectionReason, ReplayProtection, ReplayProtectionReason,
-    SessionContextProjectionId, SourceSequenceRange,
+    ReplayFrameKind, ReplayFrameRejectionReason, ReplayInvocationLoadContext, ReplayLoadBudget,
+    ReplayLoadChargeError, ReplayLoadLedger, ReplayLoadSnapshot, ReplayLoadTarget,
+    ReplayProtection, ReplayProtectionReason, SessionContextProjectionId, SourceSequenceRange,
 };
 
 #[test]
@@ -212,4 +213,65 @@ fn rejection_reason_codes_are_canonical() {
     for (reason, code) in cases {
         assert_eq!(reason.as_str(), code);
     }
+}
+
+#[test]
+fn replay_load_snapshot_uses_typed_empty_target_and_validates_frontier() -> Result<()> {
+    let budget = ReplayLoadBudget::new(8, 2, 1_024, 256)?;
+    let empty = ReplayLoadSnapshot::new(None, ReplayLoadTarget::Empty, budget)?;
+    assert_eq!(empty.target(), ReplayLoadTarget::Empty);
+    assert_eq!(empty.initial_base_frontier(), None);
+
+    assert!(ReplayLoadSnapshot::new(Some(1), ReplayLoadTarget::Empty, budget).is_err());
+    assert!(ReplayLoadSnapshot::new(None, ReplayLoadTarget::Through(0), budget).is_err());
+    assert!(ReplayLoadSnapshot::new(Some(5), ReplayLoadTarget::Through(4), budget).is_err());
+    assert!(ReplayLoadBudget::new(0, 1, 1, 1).is_err());
+    assert!(ReplayLoadBudget::new(1, 0, 1, 1).is_err());
+    assert!(ReplayLoadBudget::new(1, 1, 0, 1).is_err());
+    assert!(ReplayLoadBudget::new(1, 1, 1, 0).is_err());
+    Ok(())
+}
+
+#[test]
+fn replay_load_ledger_rejects_atomically_and_accumulates_across_retries() -> Result<()> {
+    let budget = ReplayLoadBudget::new(2, 1, 8, 4)?;
+    let mut ledger = ReplayLoadLedger::new(budget);
+    ledger.charge_metadata_page()?;
+    ledger.charge_event(4, 2)?;
+
+    let before = ledger.clone();
+    assert_eq!(
+        ledger.charge_event(5, 2),
+        Err(ReplayLoadChargeError::PayloadByteLimit)
+    );
+    assert_eq!(ledger, before, "rejected event charge must be atomic");
+    assert_eq!(
+        ledger.charge_metadata_page(),
+        Err(ReplayLoadChargeError::PageLimit)
+    );
+    assert_eq!(ledger, before, "rejected page charge must be atomic");
+    assert_eq!(ledger.consumed_events(), 1);
+    assert_eq!(ledger.consumed_pages(), 1);
+    assert_eq!(ledger.consumed_payload_bytes(), 4);
+    assert_eq!(ledger.consumed_estimated_units(), 2);
+    Ok(())
+}
+
+#[test]
+fn invocation_load_context_keeps_one_snapshot_and_ledger() -> Result<()> {
+    let snapshot = ReplayLoadSnapshot::new(
+        Some(2),
+        ReplayLoadTarget::Through(8),
+        ReplayLoadBudget::new(2, 2, 16, 8)?,
+    )?;
+    let mut invocation = ReplayInvocationLoadContext::new(snapshot);
+    invocation.ledger_mut().charge_metadata_page()?;
+    invocation.ledger_mut().charge_event(4, 2)?;
+    invocation.ledger_mut().charge_metadata_page()?;
+    invocation.ledger_mut().charge_event(4, 2)?;
+
+    assert_eq!(invocation.snapshot().target(), ReplayLoadTarget::Through(8));
+    assert_eq!(invocation.ledger().remaining_events(), 0);
+    assert_eq!(invocation.ledger().remaining_pages(), 0);
+    Ok(())
 }

@@ -160,8 +160,9 @@ pub use context_projection::{
 };
 pub use context_replay::{
     InvocationMessageSpan, MessageIndexSpan, MessageOrigin, ReplayFrame, ReplayFrameCoverage,
-    ReplayFrameKind, ReplayFrameRejectionReason, ReplayProtection, ReplayProtectionReason,
-    SourceSequenceRange,
+    ReplayFrameKind, ReplayFrameRejectionReason, ReplayInvocationLoadContext, ReplayLoadBudget,
+    ReplayLoadChargeError, ReplayLoadLedger, ReplayLoadSnapshot, ReplayLoadState, ReplayLoadTarget,
+    ReplayProtection, ReplayProtectionReason, SourceSequenceRange,
 };
 pub use credential::{
     CredentialAuditEvent, CredentialId, CredentialKind, CredentialRedactionPolicy,

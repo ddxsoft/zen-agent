@@ -288,3 +288,268 @@ impl ReplayFrame {
             && self.validate().is_ok()
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReplayLoadTarget {
+    Empty,
+    Through(i64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayLoadBudget {
+    max_events: usize,
+    max_pages: usize,
+    max_payload_bytes: usize,
+    max_estimated_units: u32,
+}
+
+impl ReplayLoadBudget {
+    pub fn new(
+        max_events: usize,
+        max_pages: usize,
+        max_payload_bytes: usize,
+        max_estimated_units: u32,
+    ) -> Result<Self> {
+        if max_events == 0 || max_pages == 0 || max_payload_bytes == 0 || max_estimated_units == 0 {
+            return Err(anyhow!("replay load budget limits must be positive"));
+        }
+        Ok(Self {
+            max_events,
+            max_pages,
+            max_payload_bytes,
+            max_estimated_units,
+        })
+    }
+
+    pub fn max_events(self) -> usize {
+        self.max_events
+    }
+
+    pub fn max_pages(self) -> usize {
+        self.max_pages
+    }
+
+    pub fn max_payload_bytes(self) -> usize {
+        self.max_payload_bytes
+    }
+
+    pub fn max_estimated_units(self) -> u32 {
+        self.max_estimated_units
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayLoadSnapshot {
+    initial_base_frontier: Option<i64>,
+    target: ReplayLoadTarget,
+    budget: ReplayLoadBudget,
+}
+
+impl ReplayLoadSnapshot {
+    pub fn new(
+        initial_base_frontier: Option<i64>,
+        target: ReplayLoadTarget,
+        budget: ReplayLoadBudget,
+    ) -> Result<Self> {
+        if initial_base_frontier.is_some_and(|frontier| frontier < 1) {
+            return Err(anyhow!("initial replay frontier must be positive"));
+        }
+        match target {
+            ReplayLoadTarget::Empty if initial_base_frontier.is_some() => {
+                return Err(anyhow!("empty replay target cannot have a base frontier"));
+            }
+            ReplayLoadTarget::Through(target) if target < 1 => {
+                return Err(anyhow!("replay load target must be positive"));
+            }
+            ReplayLoadTarget::Through(target)
+                if initial_base_frontier.is_some_and(|frontier| target < frontier) =>
+            {
+                return Err(anyhow!("replay load target precedes base frontier"));
+            }
+            _ => {}
+        }
+        Ok(Self {
+            initial_base_frontier,
+            target,
+            budget,
+        })
+    }
+
+    pub fn initial_base_frontier(self) -> Option<i64> {
+        self.initial_base_frontier
+    }
+
+    pub fn target(self) -> ReplayLoadTarget {
+        self.target
+    }
+
+    pub fn budget(self) -> ReplayLoadBudget {
+        self.budget
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReplayLoadState {
+    CaughtUp,
+    Deferred,
+    Quarantined,
+    UnrepairableGap,
+    BlockedByProtectedFloor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReplayLoadChargeError {
+    EventLimit,
+    PageLimit,
+    PayloadByteLimit,
+    EstimatedUnitLimit,
+    ArithmeticOverflow,
+}
+
+impl std::fmt::Display for ReplayLoadChargeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::EventLimit => "replay event limit exceeded",
+            Self::PageLimit => "replay metadata page limit exceeded",
+            Self::PayloadByteLimit => "replay payload byte limit exceeded",
+            Self::EstimatedUnitLimit => "replay estimated unit limit exceeded",
+            Self::ArithmeticOverflow => "replay load charge arithmetic overflow",
+        })
+    }
+}
+
+impl std::error::Error for ReplayLoadChargeError {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayLoadLedger {
+    budget: ReplayLoadBudget,
+    consumed_events: usize,
+    consumed_pages: usize,
+    consumed_payload_bytes: usize,
+    consumed_estimated_units: u32,
+}
+
+impl ReplayLoadLedger {
+    pub fn new(budget: ReplayLoadBudget) -> Self {
+        Self {
+            budget,
+            consumed_events: 0,
+            consumed_pages: 0,
+            consumed_payload_bytes: 0,
+            consumed_estimated_units: 0,
+        }
+    }
+
+    pub fn charge_metadata_page(&mut self) -> std::result::Result<(), ReplayLoadChargeError> {
+        let candidate = self
+            .consumed_pages
+            .checked_add(1)
+            .ok_or(ReplayLoadChargeError::ArithmeticOverflow)?;
+        if candidate > self.budget.max_pages {
+            return Err(ReplayLoadChargeError::PageLimit);
+        }
+        self.consumed_pages = candidate;
+        Ok(())
+    }
+
+    pub fn charge_event(
+        &mut self,
+        payload_utf8_bytes: usize,
+        estimated_units: u32,
+    ) -> std::result::Result<(), ReplayLoadChargeError> {
+        let candidate_events = self
+            .consumed_events
+            .checked_add(1)
+            .ok_or(ReplayLoadChargeError::ArithmeticOverflow)?;
+        let candidate_bytes = self
+            .consumed_payload_bytes
+            .checked_add(payload_utf8_bytes)
+            .ok_or(ReplayLoadChargeError::ArithmeticOverflow)?;
+        let candidate_units = self
+            .consumed_estimated_units
+            .checked_add(estimated_units)
+            .ok_or(ReplayLoadChargeError::ArithmeticOverflow)?;
+
+        if candidate_events > self.budget.max_events {
+            return Err(ReplayLoadChargeError::EventLimit);
+        }
+        if candidate_bytes > self.budget.max_payload_bytes {
+            return Err(ReplayLoadChargeError::PayloadByteLimit);
+        }
+        if candidate_units > self.budget.max_estimated_units {
+            return Err(ReplayLoadChargeError::EstimatedUnitLimit);
+        }
+
+        self.consumed_events = candidate_events;
+        self.consumed_payload_bytes = candidate_bytes;
+        self.consumed_estimated_units = candidate_units;
+        Ok(())
+    }
+
+    pub fn budget(&self) -> ReplayLoadBudget {
+        self.budget
+    }
+
+    pub fn consumed_events(&self) -> usize {
+        self.consumed_events
+    }
+
+    pub fn consumed_pages(&self) -> usize {
+        self.consumed_pages
+    }
+
+    pub fn consumed_payload_bytes(&self) -> usize {
+        self.consumed_payload_bytes
+    }
+
+    pub fn consumed_estimated_units(&self) -> u32 {
+        self.consumed_estimated_units
+    }
+
+    pub fn remaining_events(&self) -> usize {
+        self.budget.max_events.saturating_sub(self.consumed_events)
+    }
+
+    pub fn remaining_pages(&self) -> usize {
+        self.budget.max_pages.saturating_sub(self.consumed_pages)
+    }
+
+    pub fn remaining_payload_bytes(&self) -> usize {
+        self.budget
+            .max_payload_bytes
+            .saturating_sub(self.consumed_payload_bytes)
+    }
+
+    pub fn remaining_estimated_units(&self) -> u32 {
+        self.budget
+            .max_estimated_units
+            .saturating_sub(self.consumed_estimated_units)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayInvocationLoadContext {
+    snapshot: ReplayLoadSnapshot,
+    ledger: ReplayLoadLedger,
+}
+
+impl ReplayInvocationLoadContext {
+    pub fn new(snapshot: ReplayLoadSnapshot) -> Self {
+        Self {
+            ledger: ReplayLoadLedger::new(snapshot.budget()),
+            snapshot,
+        }
+    }
+
+    pub fn snapshot(&self) -> ReplayLoadSnapshot {
+        self.snapshot
+    }
+
+    pub fn ledger(&self) -> &ReplayLoadLedger {
+        &self.ledger
+    }
+
+    pub fn ledger_mut(&mut self) -> &mut ReplayLoadLedger {
+        &mut self.ledger
+    }
+}

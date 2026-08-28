@@ -197,6 +197,18 @@ pub fn estimate_request_units_for_test(
         .estimate_request(request, protocol_overhead_units)
 }
 
+pub fn estimate_text_units_for_test(text: &str) -> u32 {
+    use crate::session::context_planning::estimator::ContextUnitEstimator;
+    crate::session::context_planning::estimator::CharFallbackContextUnitEstimator
+        .estimate_text(text)
+}
+
+pub fn upper_bound_units_for_bytes_for_test(utf8_bytes: usize) -> u32 {
+    use crate::session::context_planning::estimator::ContextUnitEstimator;
+    crate::session::context_planning::estimator::CharFallbackContextUnitEstimator
+        .upper_bound_for_bytes(utf8_bytes)
+}
+
 pub fn estimate_messages_units_for_test(messages: &[zen_agent_domain::ModelMessage]) -> u32 {
     use crate::session::context_planning::estimator::ContextUnitEstimator;
     let request = zen_agent_domain::ChatCompletionRequest {
@@ -616,6 +628,10 @@ pub use session::workflow::replay_frames::{
     build_replay_frames as build_replay_frames_for_test,
     validate_frontier_prefix as validate_frontier_prefix_for_test, ReplayAtomicGroupKey,
     ReplayFrameBuildError, ReplayFrameBuildResult, ReplayFrameSeed,
+};
+pub use session::workflow::replay_loader_contract::{
+    ReplayLoadStopReason, ReplaySequenceGap, ReplayWindowLoadOutput, ReplayWindowLoadRequest,
+    ReplayWindowLoader,
 };
 pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test,
