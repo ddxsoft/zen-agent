@@ -3,12 +3,64 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
+    CompactionCheckpointRecord, SessionContextProjectionRecord, ToolOutputContextProjectionRecord,
+};
+use zen_agent_domain::{
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
     SessionRecord,
 };
-use zen_agent_ports::{RuntimeEventStorePort, SessionListQuery, SessionStorePort};
+use zen_agent_ports::{
+    ContextProjectionStorePort, RuntimeEventStorePort, SessionListQuery, SessionStorePort,
+};
 
 struct NoopStore;
+
+struct NoopProjectionStore;
+
+#[async_trait]
+impl ContextProjectionStorePort for NoopProjectionStore {
+    async fn upsert_latest_session_projection(
+        &self,
+        projection: SessionContextProjectionRecord,
+    ) -> Result<SessionContextProjectionRecord> {
+        Ok(projection)
+    }
+
+    async fn get_latest_session_projection(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<SessionContextProjectionRecord>> {
+        Ok(None)
+    }
+
+    async fn insert_tool_output_projection(
+        &self,
+        projection: ToolOutputContextProjectionRecord,
+    ) -> Result<ToolOutputContextProjectionRecord> {
+        Ok(projection)
+    }
+
+    async fn get_tool_output_projection(
+        &self,
+        _tool_call_id: &str,
+    ) -> Result<Option<ToolOutputContextProjectionRecord>> {
+        Ok(None)
+    }
+
+    async fn insert_compaction_checkpoint(
+        &self,
+        checkpoint: CompactionCheckpointRecord,
+    ) -> Result<CompactionCheckpointRecord> {
+        Ok(checkpoint)
+    }
+
+    async fn get_latest_compaction_checkpoint(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<CompactionCheckpointRecord>> {
+        Ok(None)
+    }
+}
 
 #[async_trait]
 impl SessionStorePort for NoopStore {
@@ -180,5 +232,17 @@ async fn replay_two_phase_defaults_fail_closed() -> Result<()> {
     assert!(materialization_error
         .to_string()
         .contains("replay materialization unsupported"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn projection_row_envelope_default_fails_closed() -> Result<()> {
+    let error = NoopProjectionStore
+        .get_latest_session_projection_row_envelope(&SessionId(Uuid::new_v4()))
+        .await
+        .expect_err("projection envelope default must fail closed");
+    assert!(error
+        .to_string()
+        .contains("projection row envelope unsupported"));
     Ok(())
 }

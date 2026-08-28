@@ -633,6 +633,10 @@ pub use session::workflow::replay_loader_contract::{
     ReplayLoadStopReason, ReplaySequenceGap, ReplayWindowLoadOutput, ReplayWindowLoadRequest,
     ReplayWindowLoader,
 };
+pub use session::workflow::replay_projection::{
+    decode_replay_projection as decode_replay_projection_for_test, ReplayProjectionDecodeStatus,
+    ReplayProjectionPayload,
+};
 pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test,
     build_prompt_pressure_trace_for_messages as build_prompt_pressure_trace_for_messages_for_test,

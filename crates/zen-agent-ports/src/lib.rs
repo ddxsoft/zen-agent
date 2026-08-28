@@ -127,7 +127,10 @@ pub use coder_tools::{
 };
 pub use compatibility::CompatibilityCatalogPort;
 pub use context_guard_store::ContextGuardStorePort;
-pub use context_projection_store::ContextProjectionStorePort;
+pub use context_projection_store::{
+    ContextProjectionStorePort, SessionProjectionPayloadEncoding, SessionProjectionRowEnvelope,
+    SessionProjectionRowToken,
+};
 pub use credential_pool::{
     CredentialLookupRequest, CredentialMetadataSnapshot, CredentialPoolPort,
     CredentialReadinessQuery, CredentialReadinessSnapshot, ResolvedCredentialSecret,

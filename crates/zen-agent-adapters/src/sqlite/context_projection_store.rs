@@ -10,7 +10,10 @@ use zen_agent_domain::{
     SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
     ToolOutputContextProjectionId, ToolOutputContextProjectionRecord,
 };
-use zen_agent_ports::ContextProjectionStorePort;
+use zen_agent_ports::{
+    ContextProjectionStorePort, SessionProjectionPayloadEncoding, SessionProjectionRowEnvelope,
+    SessionProjectionRowToken,
+};
 
 use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
@@ -95,6 +98,26 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
         .await?;
 
         row.map(map_projection_row).transpose()
+    }
+
+    async fn get_latest_session_projection_row_envelope(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<SessionProjectionRowEnvelope>> {
+        let row = sqlx::query(
+            r#"
+            SELECT projection_id, session_id, workspace_id, through_sequence_no,
+                   source_first_sequence_no, source_last_sequence_no, source_event_count,
+                   compression_reason, compressed_transcript, created_at, updated_at
+            FROM session_context_projections
+            WHERE session_id = ?1
+            "#,
+        )
+        .bind(session_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(map_projection_envelope_row).transpose()
     }
 
     async fn insert_tool_output_projection(
@@ -394,6 +417,31 @@ fn map_projection_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionContextProj
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
     })
+}
+
+fn map_projection_envelope_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<SessionProjectionRowEnvelope> {
+    let envelope = SessionProjectionRowEnvelope {
+        token: SessionProjectionRowToken {
+            projection_id: SessionContextProjectionId(Uuid::parse_str(
+                row.get::<&str, _>("projection_id"),
+            )?),
+            session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
+            workspace_id: row.get("workspace_id"),
+            through_sequence_no: row.get("through_sequence_no"),
+        },
+        source_first_sequence_no: row.get("source_first_sequence_no"),
+        source_last_sequence_no: row.get("source_last_sequence_no"),
+        source_event_count: usize::try_from(row.get::<i64, _>("source_event_count"))?,
+        compression_reason: row.get("compression_reason"),
+        payload_encoding: SessionProjectionPayloadEncoding::LegacyTranscriptV0190,
+        encoded_payload: row.get("compressed_transcript"),
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+        updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+    };
+    envelope.validate_metadata()?;
+    Ok(envelope)
 }
 
 fn map_tool_output_projection_row(

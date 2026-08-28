@@ -80,6 +80,39 @@ async fn sqlite_context_projection_roundtrips_compression_metadata() -> Result<(
 }
 
 #[tokio::test]
+async fn projection_row_envelope_returns_none_or_trusted_legacy_metadata() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v0191-projection-row-envelope");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+
+    assert!(store
+        .get_latest_session_projection_row_envelope(&session.session_id)
+        .await?
+        .is_none());
+
+    let projection = make_projection(&session, 8, "legacy transcript");
+    let projection_id = projection.projection_id.clone();
+    store.upsert_latest_session_projection(projection).await?;
+    let envelope = store
+        .get_latest_session_projection_row_envelope(&session.session_id)
+        .await?
+        .expect("projection row envelope");
+
+    envelope.validate_metadata()?;
+    assert_eq!(envelope.token.session_id, session.session_id);
+    assert_eq!(envelope.token.workspace_id, session.workspace_id);
+    assert_eq!(envelope.token.projection_id, projection_id);
+    assert_eq!(envelope.token.through_sequence_no, 8);
+    assert_eq!(
+        envelope.payload_encoding,
+        zen_agent_ports::SessionProjectionPayloadEncoding::LegacyTranscriptV0190
+    );
+    assert_eq!(envelope.encoded_payload, "legacy transcript");
+    Ok(())
+}
+
+#[tokio::test]
 async fn sqlite_projection_store_replaces_latest_projection_lifecycle_metadata() -> Result<()> {
     let db_url = temp_sqlite_database_url("v031-m1-projection-replace");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
