@@ -610,8 +610,12 @@ pub use session::workflow::compression::{
 #[doc(hidden)]
 pub use session::workflow::frontier::{
     fold_frontier_summary as fold_frontier_summary_for_test,
+    select_frontier_prefix as select_frontier_prefix_for_test,
     FrontierFoldError as FrontierFoldErrorForTest, FrontierFoldInput as FrontierFoldInputForTest,
     FrontierFoldOutput as FrontierFoldOutputForTest,
+    FrontierPrefixSelection as FrontierPrefixSelectionForTest,
+    FrontierSelectionDecision as FrontierSelectionDecisionForTest,
+    FrontierSelectionInput as FrontierSelectionInputForTest,
 };
 pub use session::workflow::llm_compaction_breaker::{
     apply_llm_compaction_attempt as apply_llm_compaction_attempt_for_test,
