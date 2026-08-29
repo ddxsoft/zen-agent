@@ -9,12 +9,12 @@ use zen_agent_adapters::{BuiltinToolOutputCompactor, SqliteRuntimeStateStore, St
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     AssistantTurnCompletedPayload, ChatCompletionOutcome, ChatCompletionRequest,
-    ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer, LlmCompactionAttemptRecord,
-    LlmCompactionAttemptState, LlmCompactionBreakerPolicy, LlmCompactionBreakerReason,
-    LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionPolicy,
-    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
-    MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope, ModelMessage,
-    NormalizedProviderError, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer, FrontierRuntimeMode,
+    LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerPolicy,
+    LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
+    LlmCompactionMode, LlmCompactionPolicy, MemoryDepositionCandidate, MemoryDepositionKind,
+    MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope,
+    ModelMessage, NormalizedProviderError, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     SessionContextProjectionRecord, SessionId, SessionLifecycleState, SessionRecord,
     ToolCallCompletedPayload, ToolOutputContextProjectionRecord, UserPromptSubmittedPayload,
 };
@@ -870,6 +870,7 @@ async fn hard_limit_with_disabled_compaction_returns_context_exhausted() -> Resu
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_context_budget_policy(budget_policy)
         .with_context_reduction_policy(reduction_policy)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_app()
         .await?;
     let started = service.session().start_session().await?;
@@ -1435,6 +1436,7 @@ impl ContextProjectionStorePort for FailingProjectionStore {
 #[tokio::test]
 async fn context_service_reuses_projection_and_preserves_recovery_metadata() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -1464,6 +1466,7 @@ async fn context_service_reuses_projection_and_preserves_recovery_metadata() -> 
 #[tokio::test]
 async fn default_llm_compaction_policy_does_not_change_prompt_compression_path() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -1495,6 +1498,7 @@ async fn enabled_llm_compaction_uses_stub_summary_for_prompt_checkpoint() -> Res
     policy.mode = LlmCompactionMode::LlmAssisted;
     policy.min_pressure_state = "OK".to_owned();
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?
         .with_llm_compaction_policy_for_test(policy);
@@ -1890,6 +1894,7 @@ async fn reopened_submit_prefers_persisted_projection_and_replays_only_tail_turn
     let db_url = temp_sqlite_database_url("compression-recovery");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -1906,6 +1911,7 @@ async fn reopened_submit_prefers_persisted_projection_and_replays_only_tail_turn
 
     let reopened = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let captured = reopened
@@ -1999,6 +2005,7 @@ async fn reopened_submit_reuses_persisted_projection_after_tool_turn_without_ful
     let db_url = temp_sqlite_database_url("p4-m3-tool-recovery");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -2021,6 +2028,7 @@ async fn reopened_submit_reuses_persisted_projection_after_tool_turn_without_ful
 
     let reopened = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let captured = reopened
@@ -2043,6 +2051,7 @@ async fn resumed_prompt_explains_recovery_inputs_after_projection_reuse() -> Res
     let db_url = temp_sqlite_database_url("m3-recovery-explanation");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -2068,6 +2077,7 @@ async fn resumed_prompt_explains_recovery_inputs_after_projection_reuse() -> Res
 
     let reopened = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let captured = reopened
@@ -2198,6 +2208,7 @@ async fn latest_projection_reuse_replays_tail_tool_failure_after_reopen() -> Res
     let db_url = temp_sqlite_database_url("m4-tail-tool-failure");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -2214,6 +2225,7 @@ async fn latest_projection_reuse_replays_tail_tool_failure_after_reopen() -> Res
 
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_app()
         .await?;
     let _ = service
@@ -2228,6 +2240,7 @@ async fn latest_projection_reuse_replays_tail_tool_failure_after_reopen() -> Res
 
     let reopened = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let captured = reopened
