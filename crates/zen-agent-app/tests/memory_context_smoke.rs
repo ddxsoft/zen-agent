@@ -3,8 +3,8 @@ use uuid::Uuid;
 use zen_agent_app::CreateStewardshipGoalRequest;
 use zen_agent_app::MemoryOnDemandRecallInput;
 use zen_agent_domain::{
-    ContextBudgetPolicy, ContextSectionBudget, ContextSectionPriority, MemoryArchivistMode,
-    MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
+    ContextBudgetPolicy, ContextSectionBudget, ContextSectionPriority, FrontierRuntimeMode,
+    MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionCandidate, MemoryDepositionKind,
     MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState, MemoryId,
     MemoryImportanceSignal, MemoryImportanceTag, MemoryScope,
 };
@@ -740,6 +740,7 @@ async fn context_snapshot_exposes_pressure_controller_section_states_without_raw
 
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_context_budget_policy(policy)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -790,6 +791,7 @@ async fn diagnostics_render_pressure_and_trimming_without_raw_payloads() -> Resu
 
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_context_budget_policy(policy)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -1424,6 +1426,7 @@ async fn long_session_uses_projection_and_continues_when_memory_recall_degrades(
     let db_url = temp_sqlite_database_url("v031-m2-long-session-memory-degraded");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -1438,6 +1441,7 @@ async fn long_session_uses_projection_and_continues_when_memory_recall_degrades(
 
     let degraded = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_recall_failing()
         .await?;
     let captured = degraded
