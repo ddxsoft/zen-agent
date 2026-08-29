@@ -39,6 +39,7 @@ pub enum FrontierRuntimeResolutionReason {
     MissingWorkspaceOverride,
     MalformedWorkspaceOverride,
     UnsupportedWorkspaceOverride,
+    PolicyStoreReadDegraded,
     PromotionGateNotSatisfied,
 }
 
@@ -95,6 +96,7 @@ impl ResolvedFrontierRuntimePolicy {
                     self.reason,
                     FrontierRuntimeResolutionReason::MalformedWorkspaceOverride
                         | FrontierRuntimeResolutionReason::UnsupportedWorkspaceOverride
+                        | FrontierRuntimeResolutionReason::PolicyStoreReadDegraded
                         | FrontierRuntimeResolutionReason::PromotionGateNotSatisfied
                 ) && self.configured_mode == FrontierRuntimeMode::Legacy
                     && self.effective_mode == FrontierRuntimeMode::Legacy

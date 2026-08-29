@@ -23,6 +23,7 @@ mod extension_catalog;
 mod external_source_trust_store;
 mod feishu_callback;
 mod feishu_delivery;
+mod frontier_runtime_policy_store;
 mod gateway_binding_store;
 mod hook_registry;
 mod knowledge;
@@ -155,6 +156,10 @@ pub use feishu_callback::{
 pub use feishu_delivery::{
     FeishuOutboundTransportPort, FeishuSendTextRequest, FeishuSendTextResult,
     FeishuTransportCheckRequest, FeishuTransportCheckResult,
+};
+pub use frontier_runtime_policy_store::{
+    WorkspaceFrontierRuntimePolicyEnvelope, WorkspaceFrontierRuntimePolicyOverrideRecord,
+    WorkspaceFrontierRuntimePolicyStorePort,
 };
 pub use gateway_binding_store::GatewayBindingStorePort;
 pub use hook_registry::{

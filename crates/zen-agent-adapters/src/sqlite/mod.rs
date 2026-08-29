@@ -13,6 +13,7 @@ mod executable_lifecycle_store;
 mod external_source_trust_store;
 mod frontier_store;
 pub use frontier_store::SqliteFrontierFaultPoint;
+mod frontier_runtime_policy_store;
 mod gateway_binding_store;
 mod hook_registry;
 mod knowledge_check_store;

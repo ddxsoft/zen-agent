@@ -11,7 +11,7 @@ use zen_agent_adapters::{
     StaticToolRegistry, StubChatModel,
 };
 use zen_agent_domain::{
-    ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextReductionPolicy,
+    ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextReductionPolicy, FrontierRuntimeMode,
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendSourceScope, KnowledgeHit,
     KnowledgePromptRetrievalPolicy, KnowledgeReasonCode, KnowledgeStaticValidationError,
     LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryDepositionPolicy, PersonalBudgetLimit,
@@ -37,7 +37,8 @@ use zen_agent_ports::{
     SkillAttachmentProposalStorePort, SkillCandidateStorePort, SkillEffectivenessFeedbackStorePort,
     SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
     TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort, WorkspaceReductionPolicyStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort, WorkspaceFrontierRuntimePolicyStorePort,
+    WorkspaceReductionPolicyStorePort,
 };
 
 use crate::{
@@ -210,6 +211,9 @@ pub struct RuntimeDependencyConfig {
     context_budget_policy: Option<ContextBudgetPolicy>,
     context_budget_policy_override: Option<ContextBudgetPolicyOverride>,
     context_reduction_policy: Option<ContextReductionPolicy>,
+    frontier_release_default: Option<FrontierRuntimeMode>,
+    frontier_kill_switch: Option<bool>,
+    frontier_runtime_policy_store: Option<Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>>,
     channel_streaming: Option<crate::channel::workflow::stream::ChannelStreamSupervisorConfig>,
     channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     max_model_tool_turns: Option<usize>,
@@ -484,6 +488,24 @@ impl RuntimeBuilder {
         self
     }
 
+    pub fn with_frontier_release_default(mut self, mode: FrontierRuntimeMode) -> Self {
+        self.config.frontier_release_default = Some(mode);
+        self
+    }
+
+    pub fn with_frontier_kill_switch(mut self, enabled: bool) -> Self {
+        self.config.frontier_kill_switch = Some(enabled);
+        self
+    }
+
+    pub fn with_frontier_runtime_policy_store(
+        mut self,
+        store: Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>,
+    ) -> Self {
+        self.config.frontier_runtime_policy_store = Some(store);
+        self
+    }
+
     pub fn with_channel_transport_registry(
         mut self,
         registry: Arc<dyn ChannelTransportRegistryPort>,
@@ -666,6 +688,9 @@ impl RuntimeBuilder {
             context_budget_policy: self.config.context_budget_policy.unwrap_or_default(),
             context_budget_policy_override: self.config.context_budget_policy_override,
             context_reduction_policy: self.config.context_reduction_policy.unwrap_or_default(),
+            frontier_release_default: self.config.frontier_release_default.unwrap_or_default(),
+            frontier_kill_switch: self.config.frontier_kill_switch.unwrap_or(false),
+            frontier_runtime_policy_store: self.config.frontier_runtime_policy_store,
             channel_streaming: self.config.channel_streaming.unwrap_or_default(),
             channel_transport_registry: self.config.channel_transport_registry,
             max_model_tool_turns: self.config.max_model_tool_turns,
@@ -799,6 +824,9 @@ where
     if runtime_options.external_source_trust_policy_store.is_none() {
         runtime_options.external_source_trust_policy_store = Some(Arc::new(store.clone()));
     }
+    if runtime_options.frontier_runtime_policy_store.is_none() {
+        runtime_options.frontier_runtime_policy_store = Some(Arc::new(store.clone()));
+    }
     if runtime_options.executable_source_lifecycle_store.is_none() {
         runtime_options.executable_source_lifecycle_store = Some(Arc::new(store.clone()));
     }
@@ -876,6 +904,39 @@ fn unique_workspace_root() -> PathBuf {
         "zen-agent-runtime-workspace-{}",
         uuid::Uuid::new_v4()
     ))
+}
+
+struct EmptyWorkspaceFrontierRuntimePolicyStore;
+
+#[async_trait::async_trait]
+impl WorkspaceFrontierRuntimePolicyStorePort for EmptyWorkspaceFrontierRuntimePolicyStore {
+    async fn upsert_workspace_frontier_runtime_policy_override(
+        &self,
+        _workspace_id: String,
+        _override_policy: zen_agent_domain::FrontierRuntimePolicyOverride,
+        _rollback_owner_note: String,
+        _updated_at: time::OffsetDateTime,
+    ) -> anyhow::Result<zen_agent_ports::WorkspaceFrontierRuntimePolicyOverrideRecord> {
+        Err(anyhow::anyhow!(
+            "frontier runtime policy store is not configured"
+        ))
+    }
+
+    async fn get_workspace_frontier_runtime_policy_override(
+        &self,
+        _workspace_id: &str,
+    ) -> anyhow::Result<Option<zen_agent_ports::WorkspaceFrontierRuntimePolicyEnvelope>> {
+        Ok(None)
+    }
+
+    async fn clear_workspace_frontier_runtime_policy_override(
+        &self,
+        _workspace_id: &str,
+    ) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!(
+            "frontier runtime policy store is not configured"
+        ))
+    }
 }
 
 #[allow(dead_code)] // optional accessor for layered runtime hosts
@@ -990,6 +1051,10 @@ where
             Arc::new(zen_agent_channel_composition::ChannelTransportRegistry::default())
         });
     let stewardship_handle = Arc::new(stewardship_store.clone());
+    let frontier_runtime_policy = runtime_options
+        .frontier_runtime_policy_store
+        .clone()
+        .unwrap_or_else(|| Arc::new(EmptyWorkspaceFrontierRuntimePolicyStore));
     let session_skill_deps = runtime_options
         .session_skill_deps
         .clone()
@@ -1018,6 +1083,7 @@ where
             workspace_reduction_policy: Arc::new(workspace_reduction_policy_store.clone()),
             reduction_metrics: Arc::new(workspace_reduction_policy_store.clone()),
             canary_promotion: Arc::new(workspace_reduction_policy_store.clone()),
+            frontier_runtime_policy,
             tool_registry: Arc::new(tool_registry.clone()),
             tool_executor: Arc::new(tool_executor.clone()),
             prompt_guard: Arc::new(prompt_guard.clone()),

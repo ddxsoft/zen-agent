@@ -4,11 +4,14 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ChatCompletionRequest, ContextBudgetPolicy, ContextReductionPolicy, ExternalSourceTrustPolicy,
-    LlmCompactionPolicy, ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode,
-    MemoryDepositionPolicy, ModelMessage, RuntimeResolutionEvidence, RuntimeResolutionSource,
-    RuntimeResolutionState, RuntimeSideEffectMode,
+    FrontierRuntimeMode, LlmCompactionPolicy, ManagedRuntimeConfig, ManagedRuntimeKind,
+    ManagedRuntimeReasonCode, MemoryDepositionPolicy, ModelMessage, RuntimeResolutionEvidence,
+    RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode,
 };
-use zen_agent_ports::{ChannelTransportRegistryPort, ChatModelPort, CredentialPoolPort};
+use zen_agent_ports::{
+    ChannelTransportRegistryPort, ChatModelPort, CredentialPoolPort,
+    WorkspaceFrontierRuntimePolicyStorePort,
+};
 
 use crate::{
     app::{
@@ -35,6 +38,10 @@ pub struct RuntimeTestBuilder {
     pub(crate) memory_deposition_policy: Option<MemoryDepositionPolicy>,
     pub(crate) context_budget_policy: Option<ContextBudgetPolicy>,
     pub(crate) context_reduction_policy: Option<ContextReductionPolicy>,
+    pub(crate) frontier_release_default: Option<FrontierRuntimeMode>,
+    pub(crate) frontier_kill_switch: Option<bool>,
+    pub(crate) frontier_runtime_policy_store:
+        Option<Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>>,
     pub(crate) channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
     pub(crate) credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub(crate) faulty_memory_quality_rollup: bool,
@@ -143,6 +150,24 @@ impl RuntimeTestBuilder {
         self
     }
 
+    pub fn with_frontier_release_default(mut self, mode: FrontierRuntimeMode) -> Self {
+        self.frontier_release_default = Some(mode);
+        self
+    }
+
+    pub fn with_frontier_kill_switch(mut self, enabled: bool) -> Self {
+        self.frontier_kill_switch = Some(enabled);
+        self
+    }
+
+    pub fn with_frontier_runtime_policy_store(
+        mut self,
+        store: Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>,
+    ) -> Self {
+        self.frontier_runtime_policy_store = Some(store);
+        self
+    }
+
     pub fn with_credential_pool(mut self, credential_pool: Arc<dyn CredentialPoolPort>) -> Self {
         self.credential_pool = Some(credential_pool);
         self
@@ -188,6 +213,9 @@ impl RuntimeTestBuilder {
         let memory_deposition_policy = self.memory_deposition_policy.clone();
         let context_budget_policy = self.context_budget_policy.clone();
         let context_reduction_policy = self.context_reduction_policy.clone();
+        let frontier_release_default = self.frontier_release_default;
+        let frontier_kill_switch = self.frontier_kill_switch;
+        let frontier_runtime_policy_store = self.frontier_runtime_policy_store.clone();
         let channel_transport_registry = self.channel_transport_registry.clone();
         let credential_pool = self.credential_pool.clone();
         let knowledge = self.knowledge.clone();
@@ -220,6 +248,15 @@ impl RuntimeTestBuilder {
         }
         if let Some(policy) = context_reduction_policy {
             builder = builder.with_context_reduction_policy(policy);
+        }
+        if let Some(mode) = frontier_release_default {
+            builder = builder.with_frontier_release_default(mode);
+        }
+        if let Some(enabled) = frontier_kill_switch {
+            builder = builder.with_frontier_kill_switch(enabled);
+        }
+        if let Some(store) = frontier_runtime_policy_store {
+            builder = builder.with_frontier_runtime_policy_store(store);
         }
         if let Some(pool) = credential_pool {
             builder = builder.with_credential_pool(pool);
@@ -268,6 +305,9 @@ impl RuntimeTestBuilder {
         let memory_deposition_policy = self.memory_deposition_policy.clone();
         let context_budget_policy = self.context_budget_policy.clone();
         let context_reduction_policy = self.context_reduction_policy.clone();
+        let frontier_release_default = self.frontier_release_default;
+        let frontier_kill_switch = self.frontier_kill_switch;
+        let frontier_runtime_policy_store = self.frontier_runtime_policy_store.clone();
         let channel_transport_registry = self.channel_transport_registry.clone();
         let credential_pool = self.credential_pool.clone();
         let knowledge = self.knowledge.clone();
@@ -300,6 +340,15 @@ impl RuntimeTestBuilder {
         }
         if let Some(policy) = context_reduction_policy {
             builder = builder.with_context_reduction_policy(policy);
+        }
+        if let Some(mode) = frontier_release_default {
+            builder = builder.with_frontier_release_default(mode);
+        }
+        if let Some(enabled) = frontier_kill_switch {
+            builder = builder.with_frontier_kill_switch(enabled);
+        }
+        if let Some(store) = frontier_runtime_policy_store {
+            builder = builder.with_frontier_runtime_policy_store(store);
         }
         if let Some(pool) = credential_pool {
             builder = builder.with_credential_pool(pool);

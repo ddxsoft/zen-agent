@@ -161,7 +161,7 @@ use zen_agent_ports::{
     SkillRegistryStorePort, StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort,
     TaskGraphStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
     ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort,
-    ToolSpecQuery, WorkspaceReductionPolicyStorePort,
+    ToolSpecQuery, WorkspaceFrontierRuntimePolicyStorePort, WorkspaceReductionPolicyStorePort,
 };
 
 #[path = "composition_helpers.rs"]
@@ -221,6 +221,9 @@ pub(crate) struct RuntimeOptions {
     pub context_budget_policy: ContextBudgetPolicy,
     pub context_budget_policy_override: Option<ContextBudgetPolicyOverride>,
     pub context_reduction_policy: ContextReductionPolicy,
+    pub frontier_release_default: zen_agent_domain::FrontierRuntimeMode,
+    pub frontier_kill_switch: bool,
+    pub frontier_runtime_policy_store: Option<Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>>,
     pub hybrid_recall_triage_evidence:
         Option<crate::app::services::memory::HybridRecallTriageEvidenceInput>,
     pub channel_streaming: crate::channel::workflow::stream::ChannelStreamSupervisorConfig,
@@ -261,26 +264,8 @@ pub struct RuntimeOptionsSnapshot {
     pub skill_discovery_tools_enabled: bool,
     pub skill_proposal_creation_enabled: bool,
     pub session_skill_prompt_inheritance_enabled: bool,
-}
-impl RuntimeOptions {
-    pub(crate) fn snapshot(&self) -> RuntimeOptionsSnapshot {
-        RuntimeOptionsSnapshot {
-            credential_pool_configured: self.credential_pool.is_some(),
-            mcp_client_configured: self.mcp_client.is_some(),
-            mcp_operator_store_configured: self.mcp_operator_store.is_some(),
-            hook_registry_configured: self.hook_registry.is_some(),
-            remote_registry_catalog_configured: self.remote_registry_catalog.is_some(),
-            llm_compaction_enabled: self.llm_compaction_policy.enabled,
-            llm_compaction_deterministic_fallback_available: true,
-            hybrid_recall_enabled: self.context_budget_policy.hybrid_recall_enabled,
-            remote_embedding_enabled: self.context_budget_policy.remote_embedding_enabled,
-            memory_deposition_enabled: self.memory_deposition_policy.enabled,
-            knowledge_configured: self.knowledge.is_some(),
-            skill_discovery_tools_enabled: self.skill_discovery_tools_enabled,
-            skill_proposal_creation_enabled: self.skill_proposal_creation_enabled,
-            session_skill_prompt_inheritance_enabled: self.session_skill_prompt_inheritance_enabled,
-        }
-    }
+    pub frontier_release_default: zen_agent_domain::FrontierRuntimeMode,
+    pub frontier_kill_switch: bool,
 }
 pub trait TaskGraphRuntimeStore:
     TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort
@@ -418,6 +403,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub workspace_reduction_policy: Arc<dyn WorkspaceReductionPolicyStorePort>,
     pub reduction_metrics: Arc<dyn ReductionMetricsStorePort>,
     pub canary_promotion: Arc<dyn CanaryPromotionStorePort>,
+    pub frontier_runtime_policy: Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>,
     pub tool_registry: Arc<dyn ToolRegistryPort>,
     pub tool_executor: Arc<dyn ToolExecutorPort>,
     pub prompt_guard: Arc<dyn PromptGuardPort>,
@@ -1052,6 +1038,12 @@ impl RuntimeArchitecture {
 
     pub(crate) fn canary_promotion_store(&self) -> &dyn CanaryPromotionStorePort {
         self.handles.canary_promotion.as_ref()
+    }
+
+    pub(crate) fn frontier_runtime_policy_store(
+        &self,
+    ) -> &dyn WorkspaceFrontierRuntimePolicyStorePort {
+        self.handles.frontier_runtime_policy.as_ref()
     }
 
     pub(crate) async fn resolved_context_reduction_policy_for_workspace(

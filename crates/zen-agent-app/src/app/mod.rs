@@ -4,6 +4,7 @@ pub(crate) mod coordinator;
 pub(crate) mod core_types;
 pub mod runtime;
 pub mod runtime_builder;
+mod runtime_options;
 pub(crate) mod services;
 pub mod test_builders;
 pub mod test_support;

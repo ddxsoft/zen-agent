@@ -2808,6 +2808,29 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS workspace_frontier_runtime_policy_overrides (
+            workspace_id TEXT PRIMARY KEY NOT NULL,
+            override_json TEXT NOT NULL,
+            policy_digest TEXT NOT NULL,
+            rollback_owner_note TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_workspace_frontier_runtime_policy_overrides_updated
+        ON workspace_frontier_runtime_policy_overrides(updated_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE INDEX IF NOT EXISTS idx_workspace_reduction_policy_overrides_updated
         ON workspace_reduction_policy_overrides(updated_at DESC);
         "#,

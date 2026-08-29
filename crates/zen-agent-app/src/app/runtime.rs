@@ -233,6 +233,130 @@ impl ZenAgentApp {
         self.architecture().options().snapshot()
     }
 
+    pub async fn resolve_frontier_runtime_policy_for_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> anyhow::Result<zen_agent_domain::ResolvedFrontierRuntimePolicy> {
+        anyhow::ensure!(
+            !workspace_id.trim().is_empty(),
+            "workspace id must not be empty"
+        );
+        use zen_agent_domain::{
+            FrontierRuntimeMode, FrontierRuntimePolicySource, FrontierRuntimeResolutionInput,
+            FrontierRuntimeResolutionReason, ResolvedFrontierRuntimePolicy,
+        };
+        use zen_agent_ports::WorkspaceFrontierRuntimePolicyEnvelope;
+
+        let options = self.architecture().options();
+        let envelope = match self
+            .architecture()
+            .frontier_runtime_policy_store()
+            .get_workspace_frontier_runtime_policy_override(workspace_id)
+            .await
+        {
+            Ok(envelope) => envelope,
+            Err(_) if options.frontier_kill_switch => {
+                return zen_agent_domain::resolve_frontier_runtime_policy(
+                    FrontierRuntimeResolutionInput {
+                        release_default: options.frontier_release_default,
+                        workspace_override: None,
+                        workspace_override_malformed: false,
+                        workspace_override_unsupported: false,
+                        kill_switch: true,
+                    },
+                );
+            }
+            Err(_) => {
+                let resolved = ResolvedFrontierRuntimePolicy {
+                    configured_mode: FrontierRuntimeMode::Legacy,
+                    effective_mode: FrontierRuntimeMode::Legacy,
+                    source: FrontierRuntimePolicySource::FailClosed,
+                    reason: FrontierRuntimeResolutionReason::PolicyStoreReadDegraded,
+                    mandatory_final_guard_enabled: true,
+                };
+                resolved.validate()?;
+                return Ok(resolved);
+            }
+        };
+        let (workspace_override, malformed, unsupported) = match envelope {
+            Some(WorkspaceFrontierRuntimePolicyEnvelope::Decoded(record)) => {
+                (Some(record.override_policy), false, false)
+            }
+            Some(WorkspaceFrontierRuntimePolicyEnvelope::Malformed { reason_code, .. }) => {
+                let unsupported = reason_code == "unsupported_workspace_override";
+                (None, !unsupported, unsupported)
+            }
+            None => (None, false, false),
+        };
+        zen_agent_domain::resolve_frontier_runtime_policy(FrontierRuntimeResolutionInput {
+            release_default: options.frontier_release_default,
+            workspace_override,
+            workspace_override_malformed: malformed,
+            workspace_override_unsupported: unsupported,
+            kill_switch: options.frontier_kill_switch,
+        })
+    }
+
+    pub async fn upsert_workspace_frontier_runtime_policy_override(
+        &self,
+        workspace_id: String,
+        override_policy: zen_agent_domain::FrontierRuntimePolicyOverride,
+        rollback_owner_note: String,
+    ) -> anyhow::Result<zen_agent_ports::WorkspaceFrontierRuntimePolicyOverrideRecord> {
+        anyhow::ensure!(
+            !workspace_id.trim().is_empty(),
+            "workspace id must not be empty"
+        );
+        anyhow::ensure!(
+            !rollback_owner_note.trim().is_empty(),
+            "rollback owner note must not be empty"
+        );
+        self.architecture()
+            .frontier_runtime_policy_store()
+            .upsert_workspace_frontier_runtime_policy_override(
+                workspace_id,
+                override_policy,
+                rollback_owner_note,
+                time::OffsetDateTime::now_utc(),
+            )
+            .await
+    }
+
+    pub async fn get_workspace_frontier_runtime_policy_override(
+        &self,
+        workspace_id: &str,
+    ) -> anyhow::Result<Option<zen_agent_ports::WorkspaceFrontierRuntimePolicyEnvelope>> {
+        anyhow::ensure!(
+            !workspace_id.trim().is_empty(),
+            "workspace id must not be empty"
+        );
+        self.architecture()
+            .frontier_runtime_policy_store()
+            .get_workspace_frontier_runtime_policy_override(workspace_id)
+            .await
+    }
+
+    pub async fn clear_workspace_frontier_runtime_policy_override(
+        &self,
+        workspace_id: &str,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !workspace_id.trim().is_empty(),
+            "workspace id must not be empty"
+        );
+        self.architecture()
+            .frontier_runtime_policy_store()
+            .clear_workspace_frontier_runtime_policy_override(workspace_id)
+            .await
+    }
+
+    pub fn assess_frontier_development_promotion(
+        &self,
+        input: zen_agent_domain::FrontierDevelopmentPromotionInput,
+    ) -> zen_agent_domain::FrontierDevelopmentPromotionVerdict {
+        input.assess()
+    }
+
     pub fn runtime_service_names_for_test(&self) -> Vec<&'static str> {
         self.architecture().service_names()
     }
