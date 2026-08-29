@@ -7,7 +7,6 @@ fn m3_atomic_compare_and_advance_port_exists() {
 }
 
 #[test]
-#[ignore = "enabled in M4-T7 after both hot paths use the shared bounded workflow"]
 fn m4_submit_and_tool_loop_are_frontier_wired() {
     let shared = include_str!("../src/session/workflow/bounded_frontier.rs");
     let submit = include_str!("../src/session/workflow/submit_prompt.rs");
