@@ -5,8 +5,8 @@ use std::time::Duration;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
     ContextPlanningRolloutOverride, ContextReductionPolicy, ContextReductionPolicyOverride,
-    ModelCallStartedPayload, ModelMessage, ModelReliabilityPolicy, ModelToolCall,
-    NormalizedProviderError,
+    FrontierRuntimeMode, ModelCallStartedPayload, ModelMessage, ModelReliabilityPolicy,
+    ModelToolCall, NormalizedProviderError,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, ModelAttemptContext, ModelRouteDescriptor,
@@ -219,6 +219,7 @@ async fn envelope_invalid_records_guard_evidence_and_never_calls_provider() -> R
         max_context_units: Some(1),
     };
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_app_with_chat_model(model)
         .await?;
     let started = service.session().start_session().await?;
