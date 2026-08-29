@@ -7,9 +7,9 @@ pub const BOUNDED_FRONTIER_EVIDENCE_SCHEMA_REVISION: u16 = 1;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FrontierRuntimeMode {
-    #[default]
     Legacy,
     Shadow,
+    #[default]
     Bounded,
 }
 

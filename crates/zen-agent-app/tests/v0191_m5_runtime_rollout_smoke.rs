@@ -66,22 +66,26 @@ impl WorkspaceFrontierRuntimePolicyStorePort for FaultyPolicyStore {
 }
 
 #[tokio::test]
-async fn runtime_defaults_to_legacy_before_m5_promotion() -> Result<()> {
+async fn development_candidate_defaults_to_bounded_after_m5_promotion() -> Result<()> {
     let app = RuntimeTestBuilder::sqlite().build_app().await?;
     let resolved = app
         .resolve_frontier_runtime_policy_for_workspace("workspace-default")
         .await?;
 
-    assert_eq!(resolved.configured_mode, FrontierRuntimeMode::Legacy);
-    assert_eq!(resolved.effective_mode, FrontierRuntimeMode::Legacy);
+    assert_eq!(resolved.configured_mode, FrontierRuntimeMode::Bounded);
+    assert_eq!(resolved.effective_mode, FrontierRuntimeMode::Bounded);
     assert_eq!(resolved.source, FrontierRuntimePolicySource::ReleaseDefault);
     assert!(resolved.mandatory_final_guard_enabled);
+    assert!(!app.runtime_options_for_test().llm_compaction_enabled);
     Ok(())
 }
 
 #[tokio::test]
 async fn runtime_resolves_explicit_workspace_bounded_canary() -> Result<()> {
-    let app = RuntimeTestBuilder::sqlite().build_app().await?;
+    let app = RuntimeTestBuilder::sqlite()
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
+        .build_app()
+        .await?;
     app.upsert_workspace_frontier_runtime_policy_override(
         "workspace-canary".to_owned(),
         FrontierRuntimePolicyOverride {

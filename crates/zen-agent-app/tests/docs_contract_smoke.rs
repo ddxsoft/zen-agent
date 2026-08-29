@@ -18,6 +18,16 @@ const V0_10_5_OPERATOR_GUIDE: &str =
 const V0_10_5_LLM_CANARY_SLO: &str = include_str!(
     "../../../docs/operations/2026-07-02-zen-agent-v0.10.5-llm-canary-slo-contract.md"
 );
+const V0_19_1_FRONTIER_OPERATOR_GUIDE: &str = include_str!(
+    "../../../docs/operations/2026-08-29-zen-agent-v0.19.1-frontier-operator-guide.md"
+);
+const V0_19_1_KNOWN_LIMITATIONS: &str =
+    include_str!("../../../docs/operations/2026-08-29-zen-agent-v0.19.1-known-limitations.md");
+const V0_19_1_DEVELOPMENT_VALIDATION_NOTES: &str = include_str!(
+    "../../../docs/operations/2026-08-29-zen-agent-v0.19.1-development-validation-notes.md"
+);
+const V0_19_1_ROLLBACK_BOUNDARY: &str =
+    include_str!("../../../docs/operations/2026-08-29-zen-agent-v0.19.1-rollback-boundary.md");
 
 #[test]
 fn v0_10_2_m4_docs_capture_rollout_and_replay_contracts() {
@@ -151,6 +161,26 @@ fn v0_10_5_m4_docs_capture_llm_canary_boundary_and_non_goals() {
         "no automatic LLM promotion",
         "full serialized regression remains M5",
         "raw summarizer payloads are never exposed",
+    ] {
+        assert!(combined.contains(required), "missing {required}");
+    }
+}
+
+#[test]
+fn v0191_m5_operations_docs_match_rollout_boundary() {
+    let combined = format!(
+        "{V0_19_1_FRONTIER_OPERATOR_GUIDE}\n{V0_19_1_KNOWN_LIMITATIONS}\n{V0_19_1_DEVELOPMENT_VALIDATION_NOTES}\n{V0_19_1_ROLLBACK_BOUNDARY}"
+    );
+    for required in [
+        "kill-switch > workspace override > release default",
+        "projection/checkpoint/frontier/truth",
+        "mandatory final guard",
+        "OWNER_EXCEPTION",
+        "NOT_RECERTIFIED",
+        "BLOCKED",
+        "release_ready=false",
+        "v0.19.2",
+        "LLM fold default-off",
     ] {
         assert!(combined.contains(required), "missing {required}");
     }
