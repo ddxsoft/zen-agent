@@ -161,6 +161,7 @@ pub(crate) fn build_prompt_context_snapshot(
     let channel_evidence = input.channel_evidence;
     let replay_events = input.replay_events;
     let prompt_context = input.prompt_context;
+    let frontier_policy = prompt_context.frontier_policy;
     let recovery_note = input.recovery_note;
     let (messages, mut prompt_trace, prompt_sections, context_planning_seed) =
         assemble_turn_messages_with_trace_and_sections(
@@ -192,6 +193,19 @@ pub(crate) fn build_prompt_context_snapshot(
             input.pressure_input,
             recovery_note.clone(),
         )?;
+    if let Some(policy) = frontier_policy {
+        prompt_trace.frontier_configured_mode = policy.configured_mode.as_str().to_owned();
+        prompt_trace.frontier_effective_mode = policy.effective_mode.as_str().to_owned();
+        prompt_trace.frontier_policy_source = policy.source.as_str().to_owned();
+        prompt_trace.frontier_resolution_reason = policy.reason.as_str().to_owned();
+        prompt_trace.frontier_selection = match policy.effective_mode {
+            zen_agent_domain::FrontierRuntimeMode::Legacy => "legacy",
+            zen_agent_domain::FrontierRuntimeMode::Shadow => "shadow",
+            zen_agent_domain::FrontierRuntimeMode::Bounded => "pre_frontier",
+        }
+        .to_owned();
+        prompt_trace.frontier_final_guard_required = policy.mandatory_final_guard_enabled;
+    }
     prompt_trace.profile_context_state = input.profile_context_state.to_ascii_uppercase();
     prompt_trace.working_memory_state = input.working_memory_state.clone();
     prompt_trace.working_memory_selected_count = input.working_memory_selected_count;

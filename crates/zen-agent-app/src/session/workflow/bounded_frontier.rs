@@ -54,7 +54,7 @@ pub struct FrontierOwnedPlanInput {
 }
 
 impl FrontierOwnedPlanInput {
-    fn borrowed(&self) -> FrontierPlanInput<'_> {
+    pub(crate) fn borrowed(&self) -> FrontierPlanInput<'_> {
         FrontierPlanInput {
             base: self.base.clone(),
             projection: self.projection.clone(),
@@ -393,6 +393,33 @@ pub async fn run_bounded_frontier(
         initial_attempt,
     })
     .await
+}
+
+/// The single product write barrier for frontier rollout. Legacy and shadow may
+/// plan and validate candidates, but only bounded mode can cross into the M4
+/// compare-and-advance coordinator.
+pub async fn run_mode_aware_frontier(
+    mode: FrontierRuntimeMode,
+    store: &dyn ContextProjectionStorePort,
+    load_context: &mut ReplayInvocationLoadContext,
+    recompute_step: &mut dyn FrontierConflictRecomputeStep,
+    breaker_policy: &zen_agent_domain::FrontierStoreBreakerPolicy,
+    breaker_enabled: bool,
+    initial_attempt: FrontierCommitAttempt,
+) -> Result<Option<FrontierCommitCoordinatorDecision>> {
+    if mode != FrontierRuntimeMode::Bounded {
+        return Ok(None);
+    }
+    run_bounded_frontier(
+        store,
+        load_context,
+        recompute_step,
+        breaker_policy,
+        breaker_enabled,
+        initial_attempt,
+    )
+    .await
+    .map(Some)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

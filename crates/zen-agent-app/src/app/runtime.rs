@@ -241,60 +241,12 @@ impl ZenAgentApp {
             !workspace_id.trim().is_empty(),
             "workspace id must not be empty"
         );
-        use zen_agent_domain::{
-            FrontierRuntimeMode, FrontierRuntimePolicySource, FrontierRuntimeResolutionInput,
-            FrontierRuntimeResolutionReason, ResolvedFrontierRuntimePolicy,
-        };
-        use zen_agent_ports::WorkspaceFrontierRuntimePolicyEnvelope;
-
-        let options = self.architecture().options();
-        let envelope = match self
-            .architecture()
-            .frontier_runtime_policy_store()
-            .get_workspace_frontier_runtime_policy_override(workspace_id)
-            .await
-        {
-            Ok(envelope) => envelope,
-            Err(_) if options.frontier_kill_switch => {
-                return zen_agent_domain::resolve_frontier_runtime_policy(
-                    FrontierRuntimeResolutionInput {
-                        release_default: options.frontier_release_default,
-                        workspace_override: None,
-                        workspace_override_malformed: false,
-                        workspace_override_unsupported: false,
-                        kill_switch: true,
-                    },
-                );
-            }
-            Err(_) => {
-                let resolved = ResolvedFrontierRuntimePolicy {
-                    configured_mode: FrontierRuntimeMode::Legacy,
-                    effective_mode: FrontierRuntimeMode::Legacy,
-                    source: FrontierRuntimePolicySource::FailClosed,
-                    reason: FrontierRuntimeResolutionReason::PolicyStoreReadDegraded,
-                    mandatory_final_guard_enabled: true,
-                };
-                resolved.validate()?;
-                return Ok(resolved);
-            }
-        };
-        let (workspace_override, malformed, unsupported) = match envelope {
-            Some(WorkspaceFrontierRuntimePolicyEnvelope::Decoded(record)) => {
-                (Some(record.override_policy), false, false)
-            }
-            Some(WorkspaceFrontierRuntimePolicyEnvelope::Malformed { reason_code, .. }) => {
-                let unsupported = reason_code == "unsupported_workspace_override";
-                (None, !unsupported, unsupported)
-            }
-            None => (None, false, false),
-        };
-        zen_agent_domain::resolve_frontier_runtime_policy(FrontierRuntimeResolutionInput {
-            release_default: options.frontier_release_default,
-            workspace_override,
-            workspace_override_malformed: malformed,
-            workspace_override_unsupported: unsupported,
-            kill_switch: options.frontier_kill_switch,
-        })
+        crate::app::frontier_rollout::resolve_frontier_runtime_policy(
+            self.architecture().options(),
+            self.architecture().frontier_runtime_policy_store(),
+            workspace_id,
+        )
+        .await
     }
 
     pub async fn upsert_workspace_frontier_runtime_policy_override(

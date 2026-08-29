@@ -1529,8 +1529,15 @@ impl RuntimeArchitecture {
             .get_session_record(&session_id_value)
             .await?
             .ok_or_else(|| anyhow!("session not found"))?;
+        let resolved_frontier = crate::app::frontier_rollout::resolve_frontier_runtime_policy(
+            &self.options,
+            self.frontier_runtime_policy_store(),
+            &session.workspace_id,
+        )
+        .await?;
         let prompt_context =
-            crate::session::workflow::replay::load_or_rebuild_session_prompt_context(
+            crate::session::workflow::replay::load_submit_prompt_context_for_frontier_policy(
+                resolved_frontier,
                 &session.session_id,
                 &session.workspace_id,
                 &*self.handles.runtime_events,
@@ -5422,6 +5429,7 @@ impl RuntimeArchitecture {
                 .await?;
         }
         snapshot.messages = applied_reduction.messages;
+        self.apply_submit_frontier_rollout(&mut snapshot).await?;
         snapshot.context_planning_seed =
             crate::session::context_planning::candidate::refresh_seed_for_messages(
                 &snapshot.context_planning_seed,

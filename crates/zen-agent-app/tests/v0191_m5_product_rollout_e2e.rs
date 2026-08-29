@@ -1,0 +1,321 @@
+use anyhow::Result;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_app::RuntimeTestBuilder;
+use zen_agent_domain::{
+    AssistantTurnCompletedPayload, FrontierRuntimeMode, FrontierRuntimePolicyOverride,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, UserPromptSubmittedPayload,
+};
+use zen_agent_ports::{
+    ContextProjectionStorePort, RuntimeEventStorePort, SessionProjectionPayloadEncoding,
+};
+
+#[tokio::test]
+async fn submit_shadow_preserves_legacy_messages_and_performs_zero_frontier_writes() -> Result<()> {
+    let db_url = temp_database_url("shadow-parity");
+    let app = RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url.clone())
+        .build_memory_aware()
+        .await?;
+    let started = app.session().start_session().await?;
+    seed_long_history(&db_url, &started.session_id, 10).await?;
+
+    // Warm the legacy projection, then compare shadow against the stable legacy
+    // read path from the exact same persisted frontier.
+    let _ = app
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "current-user")
+        .await?;
+    let legacy = app
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "current-user")
+        .await?;
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session_id = SessionId(Uuid::parse_str(&started.session_id)?);
+    let before = store
+        .get_latest_session_projection_row_envelope(&session_id)
+        .await?;
+
+    app.upsert_workspace_frontier_runtime_policy_override(
+        started.workspace_id.clone(),
+        FrontierRuntimePolicyOverride {
+            mode: FrontierRuntimeMode::Shadow,
+        },
+        "operator:shadow".to_owned(),
+    )
+    .await?;
+    let shadow = app
+        .build_prompt_context_snapshot_for_test(started.session_id, "current-user")
+        .await?;
+    let after = store
+        .get_latest_session_projection_row_envelope(&session_id)
+        .await?;
+
+    assert_eq!(shadow.messages, legacy.messages);
+    assert_eq!(shadow.prompt_trace.frontier_effective_mode, "shadow");
+    assert_eq!(shadow.prompt_trace.frontier_cas_count, 0);
+    assert_eq!(after, before, "shadow must not mutate frontier state");
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_explicit_workspace_bounded_canary_commits_frontier() -> Result<()> {
+    let db_url = temp_database_url("bounded-canary");
+    let app = RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url.clone())
+        .build_memory_aware()
+        .await?;
+    let started = app.session().start_session().await?;
+    seed_long_history(&db_url, &started.session_id, 14).await?;
+    app.upsert_workspace_frontier_runtime_policy_override(
+        started.workspace_id.clone(),
+        FrontierRuntimePolicyOverride {
+            mode: FrontierRuntimeMode::Bounded,
+        },
+        "operator:canary".to_owned(),
+    )
+    .await?;
+
+    let snapshot = app
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "current-user")
+        .await?;
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let envelope = store
+        .get_latest_session_projection_row_envelope(&SessionId(Uuid::parse_str(
+            &started.session_id,
+        )?))
+        .await?
+        .expect("bounded canary projection");
+
+    assert_eq!(snapshot.prompt_trace.frontier_effective_mode, "bounded");
+    assert_eq!(
+        snapshot.prompt_trace.frontier_policy_source,
+        "workspace_override"
+    );
+    assert_eq!(snapshot.prompt_trace.frontier_selection, "committed");
+    assert_eq!(snapshot.prompt_trace.frontier_cas_count, 1);
+    assert_eq!(
+        envelope.payload_encoding,
+        SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1
+    );
+    assert_eq!(
+        snapshot
+            .messages
+            .iter()
+            .filter(|message| message.content == "current-user")
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn bounded_canary_migrates_a_legacy_projection_with_its_exact_source_range() -> Result<()> {
+    let db_url = temp_database_url("legacy-migration");
+    let app = RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url.clone())
+        .build_memory_aware()
+        .await?;
+    let started = app.session().start_session().await?;
+    seed_long_history(&db_url, &started.session_id, 10).await?;
+    let _ = app
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "legacy-warmup")
+        .await?;
+    seed_long_history(&db_url, &started.session_id, 10).await?;
+    app.upsert_workspace_frontier_runtime_policy_override(
+        started.workspace_id,
+        FrontierRuntimePolicyOverride {
+            mode: FrontierRuntimeMode::Bounded,
+        },
+        "operator:migrate".to_owned(),
+    )
+    .await?;
+
+    let snapshot = app
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "migration-user")
+        .await?;
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let envelope = store
+        .get_latest_session_projection_row_envelope(&SessionId(Uuid::parse_str(
+            &started.session_id,
+        )?))
+        .await?
+        .expect("migrated deterministic frontier");
+    assert_eq!(snapshot.prompt_trace.frontier_selection, "committed");
+    assert_eq!(
+        envelope.payload_encoding,
+        SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1
+    );
+    assert_eq!(
+        envelope.source_event_count,
+        usize::try_from(envelope.source_last_sequence_no - envelope.source_first_sequence_no + 1)?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_canary_override_is_isolated_by_workspace() -> Result<()> {
+    let db_url = temp_database_url("workspace-isolation");
+    let app = RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url.clone())
+        .build_memory_aware()
+        .await?;
+    let control = app.session().start_session().await?;
+    seed_long_history(&db_url, &control.session_id, 14).await?;
+    app.upsert_workspace_frontier_runtime_policy_override(
+        "unrelated-workspace".to_owned(),
+        FrontierRuntimePolicyOverride {
+            mode: FrontierRuntimeMode::Bounded,
+        },
+        "operator:isolated-canary".to_owned(),
+    )
+    .await?;
+
+    let control_snapshot = app
+        .build_prompt_context_snapshot_for_test(control.session_id.clone(), "control-user")
+        .await?;
+    assert_eq!(
+        control_snapshot.prompt_trace.frontier_effective_mode,
+        "legacy"
+    );
+    assert_eq!(control_snapshot.prompt_trace.frontier_cas_count, 0);
+
+    app.upsert_workspace_frontier_runtime_policy_override(
+        control.workspace_id,
+        FrontierRuntimePolicyOverride {
+            mode: FrontierRuntimeMode::Bounded,
+        },
+        "operator:actual-canary".to_owned(),
+    )
+    .await?;
+    let canary_snapshot = app
+        .build_prompt_context_snapshot_for_test(control.session_id, "canary-user")
+        .await?;
+    assert_eq!(
+        canary_snapshot.prompt_trace.frontier_effective_mode,
+        "bounded"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_kill_switch_forces_legacy_and_zero_new_frontier_writes() -> Result<()> {
+    let db_url = temp_database_url("kill-switch");
+    let app = RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url.clone())
+        .with_frontier_kill_switch(true)
+        .build_memory_aware()
+        .await?;
+    let started = app.session().start_session().await?;
+    seed_long_history(&db_url, &started.session_id, 14).await?;
+    app.upsert_workspace_frontier_runtime_policy_override(
+        started.workspace_id,
+        FrontierRuntimePolicyOverride {
+            mode: FrontierRuntimeMode::Bounded,
+        },
+        "operator:killed".to_owned(),
+    )
+    .await?;
+
+    let snapshot = app
+        .build_prompt_context_snapshot_for_test(started.session_id, "current-user")
+        .await?;
+    assert_eq!(snapshot.prompt_trace.frontier_effective_mode, "legacy");
+    assert_eq!(snapshot.prompt_trace.frontier_policy_source, "kill_switch");
+    assert_eq!(snapshot.prompt_trace.frontier_cas_count, 0);
+    assert!(snapshot.prompt_trace.frontier_final_guard_required);
+    Ok(())
+}
+
+#[tokio::test]
+async fn bounded_submit_provider_attempt_has_exactly_one_final_guard() -> Result<()> {
+    let db_url = temp_database_url("bounded-final-guard");
+    let app = RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url.clone())
+        .build_memory_aware()
+        .await?;
+    let started = app.session().start_session().await?;
+    seed_long_history(&db_url, &started.session_id, 14).await?;
+    app.upsert_workspace_frontier_runtime_policy_override(
+        started.workspace_id,
+        FrontierRuntimePolicyOverride {
+            mode: FrontierRuntimeMode::Bounded,
+        },
+        "operator:final-guard".to_owned(),
+    )
+    .await?;
+
+    zen_agent_app::submit_prompt_and_wait_for_terminal(
+        &app,
+        started.session_id.clone(),
+        "provider-current-user",
+    )
+    .await?;
+    let events = app
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let provider_attempts = events
+        .iter()
+        .filter(|event| event.event_kind == "ModelCallStarted")
+        .count();
+    let final_guards = events
+        .iter()
+        .filter(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .count();
+    assert!(provider_attempts > 0);
+    assert_eq!(final_guards, provider_attempts);
+    Ok(())
+}
+
+async fn seed_long_history(database_url: &str, session_id: &str, turns: usize) -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(database_url).await?;
+    let session_id = SessionId(Uuid::parse_str(session_id)?);
+    let mut sequence_no = store
+        .summarize_session_events(&session_id)
+        .await?
+        .last_sequence_no
+        .unwrap_or(0)
+        + 1;
+    for turn in 0..turns {
+        let repeated = format!("history-{turn}-{}", "x".repeat(2_000));
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no,
+                event_kind: RuntimeEventKind::UserPromptSubmitted,
+                payload_json: serde_json::to_string(&UserPromptSubmittedPayload {
+                    turn_id: format!("turn-{turn}"),
+                    prompt_text: repeated,
+                })?,
+                recorded_at: fixed_time(sequence_no),
+            })
+            .await?;
+        sequence_no += 1;
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no,
+                event_kind: RuntimeEventKind::AssistantTurnCompleted,
+                payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
+                    task_id: format!("task-{turn}"),
+                    turn_id: format!("turn-{turn}"),
+                    assistant_text: format!("assistant-{turn}-{}", "y".repeat(2_000)),
+                })?,
+                recorded_at: fixed_time(sequence_no),
+            })
+            .await?;
+        sequence_no += 1;
+    }
+    Ok(())
+}
+
+fn fixed_time(sequence_no: i64) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_800_000_000 + sequence_no).expect("fixed time")
+}
+
+fn temp_database_url(name: &str) -> String {
+    let path = std::env::temp_dir().join(format!("zen-agent-m5-{name}-{}.sqlite3", Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}

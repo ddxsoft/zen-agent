@@ -60,7 +60,6 @@ use crate::{
                 apply_llm_compaction_summary, ApplyLlmCompactionInput, LlmCompactionSummarizer,
                 OwnedChatModelLlmCompactionSummarizer, StubLlmCompactionSummarizer,
             },
-            replay::load_or_rebuild_session_prompt_context,
             skill_attachment::SkillAttachmentResolution,
             submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
         },
@@ -618,6 +617,42 @@ impl ModelCallStartRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl ModelLoopContextRuntimePort for RuntimeArchitecture {
+    async fn resolve_model_loop_frontier_policy(
+        &self,
+        workspace_id: &str,
+    ) -> anyhow::Result<zen_agent_domain::ResolvedFrontierRuntimePolicy> {
+        crate::app::frontier_rollout::resolve_frontier_runtime_policy(
+            &self.options,
+            self.frontier_runtime_policy_store(),
+            workspace_id,
+        )
+        .await
+    }
+
+    async fn load_model_loop_frontier_context(
+        &self,
+        session: &SessionRecord,
+        resolved: zen_agent_domain::ResolvedFrontierRuntimePolicy,
+    ) -> anyhow::Result<crate::session::workflow::replay::SessionPromptContext> {
+        crate::session::workflow::replay::load_submit_prompt_context_for_frontier_policy(
+            resolved,
+            &session.session_id,
+            &session.workspace_id,
+            self.handles.runtime_events.as_ref(),
+            self.handles.context_projections.as_ref(),
+            &ContextCompressionPolicy::for_p4_m2(),
+        )
+        .await
+    }
+
+    fn frontier_context_budget_policy(&self) -> zen_agent_domain::ContextBudgetPolicy {
+        self.options.context_budget_policy.clone()
+    }
+
+    fn frontier_projection_store(&self) -> Arc<dyn ContextProjectionStorePort> {
+        self.handles.context_projections.clone()
+    }
+
     async fn load_legacy_model_loop_events(
         &self,
         session: &SessionRecord,
@@ -914,14 +949,22 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         input: PreparedSubmitPromptContextInput,
     ) -> anyhow::Result<PreparedSubmitPromptContextOutcome> {
         let PreparedSubmitPromptContextInput { session } = input;
-        let mut prompt_context = load_or_rebuild_session_prompt_context(
-            &session.session_id,
+        let resolved_frontier = crate::app::frontier_rollout::resolve_frontier_runtime_policy(
+            &self.options,
+            self.frontier_runtime_policy_store(),
             &session.workspace_id,
-            &*self.handles.runtime_events,
-            &*self.handles.context_projections,
-            &ContextCompressionPolicy::for_p4_m2(),
         )
         .await?;
+        let mut prompt_context =
+            crate::session::workflow::replay::load_submit_prompt_context_for_frontier_policy(
+                resolved_frontier,
+                &session.session_id,
+                &session.workspace_id,
+                &*self.handles.runtime_events,
+                &*self.handles.context_projections,
+                &ContextCompressionPolicy::for_p4_m2(),
+            )
+            .await?;
         self.apply_optional_llm_compaction_to_prompt_context(&session, &mut prompt_context)
             .await?;
         Ok(PreparedSubmitPromptContextOutcome { prompt_context })

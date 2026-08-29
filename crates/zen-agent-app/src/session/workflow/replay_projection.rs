@@ -15,6 +15,8 @@ pub enum ReplayProjectionDecodeStatus {
     Decoded {
         token: SessionProjectionRowToken,
         payload: ReplayProjectionPayload,
+        source_first_sequence_no: i64,
+        source_event_count: usize,
     },
     Quarantined {
         token: SessionProjectionRowToken,
@@ -29,12 +31,16 @@ pub fn decode_replay_projection(
         return Ok(ReplayProjectionDecodeStatus::Absent);
     };
     envelope.validate_metadata()?;
+    let source_first_sequence_no = envelope.source_first_sequence_no;
+    let source_event_count = envelope.source_event_count;
     let token = envelope.token;
     match envelope.payload_encoding {
         SessionProjectionPayloadEncoding::LegacyTranscriptV0190 => {
             Ok(ReplayProjectionDecodeStatus::Decoded {
                 token,
                 payload: ReplayProjectionPayload::LegacyTranscript(envelope.encoded_payload),
+                source_first_sequence_no,
+                source_event_count,
             })
         }
         SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1 => {
@@ -63,6 +69,8 @@ pub fn decode_replay_projection(
             Ok(ReplayProjectionDecodeStatus::Decoded {
                 token,
                 payload: ReplayProjectionPayload::DeterministicFrontierJson(payload),
+                source_first_sequence_no,
+                source_event_count,
             })
         }
     }

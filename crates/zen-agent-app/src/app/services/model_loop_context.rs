@@ -25,6 +25,21 @@ pub(crate) struct ModelLoopContextSignalInput {
 
 #[async_trait]
 pub(crate) trait ModelLoopContextRuntimePort: Sync {
+    async fn resolve_model_loop_frontier_policy(
+        &self,
+        workspace_id: &str,
+    ) -> Result<zen_agent_domain::ResolvedFrontierRuntimePolicy>;
+
+    async fn load_model_loop_frontier_context(
+        &self,
+        session: &SessionRecord,
+        resolved: zen_agent_domain::ResolvedFrontierRuntimePolicy,
+    ) -> Result<crate::session::workflow::replay::SessionPromptContext>;
+
+    fn frontier_context_budget_policy(&self) -> zen_agent_domain::ContextBudgetPolicy;
+
+    fn frontier_projection_store(&self) -> Arc<dyn ContextProjectionStorePort>;
+
     async fn load_legacy_model_loop_events(
         &self,
         session: &SessionRecord,
@@ -153,10 +168,30 @@ impl ModelLoopContextService {
             messages,
             request_tools,
         } = input;
-        let events = runtime.load_legacy_model_loop_events(&session).await?;
+        let resolved_frontier = runtime
+            .resolve_model_loop_frontier_policy(&session.workspace_id)
+            .await?;
+        let mut frontier_context = runtime
+            .load_model_loop_frontier_context(&session, resolved_frontier)
+            .await?;
+        if resolved_frontier.effective_mode == zen_agent_domain::FrontierRuntimeMode::Legacy {
+            frontier_context.replay_events =
+                runtime.load_legacy_model_loop_events(&session).await?;
+        }
+        let events = frontier_context.replay_events.clone();
         let pressure_input = runtime.model_loop_pressure_input(&session, &events);
         let mut trace =
             ModelLoopContextOrchestrator::build_repeated_context_trace(&messages, pressure_input);
+        trace.frontier_configured_mode = resolved_frontier.configured_mode.as_str().to_owned();
+        trace.frontier_effective_mode = resolved_frontier.effective_mode.as_str().to_owned();
+        trace.frontier_policy_source = resolved_frontier.source.as_str().to_owned();
+        trace.frontier_resolution_reason = resolved_frontier.reason.as_str().to_owned();
+        trace.frontier_selection = match resolved_frontier.effective_mode {
+            zen_agent_domain::FrontierRuntimeMode::Legacy => "legacy",
+            zen_agent_domain::FrontierRuntimeMode::Shadow => "shadow",
+            zen_agent_domain::FrontierRuntimeMode::Bounded => "pre_frontier",
+        }
+        .to_owned();
         let guard_state = runtime.context_guard_state(&session.session_id).await?;
         let replay_baseline_ranges = runtime
             .latest_compaction_replay_baseline_ranges(&session.session_id)
@@ -203,7 +238,7 @@ impl ModelLoopContextService {
         let reduction_policy = runtime
             .context_reduction_policy_for_workspace(&session.workspace_id)
             .await?;
-        let applied_reduction = crate::session::reduction::reduce_tool_loop_recheck_messages(
+        let mut applied_reduction = crate::session::reduction::reduce_tool_loop_recheck_messages(
             messages,
             &mut trace,
             reduction_policy.clone(),
@@ -219,6 +254,17 @@ impl ModelLoopContextService {
             runtime.transcript_llm_breaker_policy(),
             runtime.transcript_llm_provider_label(),
             runtime.transcript_llm_model_label(&reduction_policy),
+        )
+        .await?;
+        let protected_suffix_len = active_tool_chain_suffix_len(&applied_reduction.messages);
+        crate::app::frontier_rollout::apply_frontier_rollout_to_messages(
+            &mut applied_reduction.messages,
+            &mut trace,
+            &frontier_context,
+            &session.workspace_id,
+            protected_suffix_len,
+            &runtime.frontier_context_budget_policy(),
+            runtime.frontier_projection_store().as_ref(),
         )
         .await?;
         if let Some(ref guard_state) = applied_reduction.guard_state_update {
@@ -267,6 +313,15 @@ impl ModelLoopContextService {
             .append_model_loop_reduction_metric_sample(session, executing_task, trace)
             .await
     }
+}
+
+fn active_tool_chain_suffix_len(messages: &[ModelMessage]) -> usize {
+    messages
+        .iter()
+        .rposition(|message| !message.tool_calls.is_empty())
+        .map(|start| messages.len() - start)
+        .unwrap_or(1)
+        .min(messages.len())
 }
 
 pub(crate) struct ModelLoopContextOrchestrator;

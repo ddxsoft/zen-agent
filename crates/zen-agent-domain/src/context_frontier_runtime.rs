@@ -31,6 +31,17 @@ pub enum FrontierRuntimePolicySource {
     FailClosed,
 }
 
+impl FrontierRuntimePolicySource {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReleaseDefault => "release_default",
+            Self::WorkspaceOverride => "workspace_override",
+            Self::KillSwitch => "kill_switch",
+            Self::FailClosed => "fail_closed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FrontierRuntimeResolutionReason {
     ReleaseDefaultSelected,
@@ -41,6 +52,21 @@ pub enum FrontierRuntimeResolutionReason {
     UnsupportedWorkspaceOverride,
     PolicyStoreReadDegraded,
     PromotionGateNotSatisfied,
+}
+
+impl FrontierRuntimeResolutionReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReleaseDefaultSelected => "release_default_selected",
+            Self::ExplicitWorkspaceOverride => "explicit_workspace_override",
+            Self::KillSwitchEnabled => "kill_switch_enabled",
+            Self::MissingWorkspaceOverride => "missing_workspace_override",
+            Self::MalformedWorkspaceOverride => "malformed_workspace_override",
+            Self::UnsupportedWorkspaceOverride => "unsupported_workspace_override",
+            Self::PolicyStoreReadDegraded => "policy_store_read_degraded",
+            Self::PromotionGateNotSatisfied => "promotion_gate_not_satisfied",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

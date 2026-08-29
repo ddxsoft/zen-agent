@@ -11,16 +11,23 @@ use zen_agent_domain::{
 use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort};
 
 use super::{
-    bounded_frontier::{freeze_frontier_invocation, PreparedFrontierInvocation},
+    bounded_frontier::{
+        freeze_frontier_invocation, load_frontier_catch_up, PreparedFrontierInvocation,
+    },
     compression::{
         build_microcompact_decision, build_session_memory_checkpoint_decision,
         checkpoint_record_from_decision,
     },
-    replay_projection::decode_replay_projection,
+    replay_projection::{
+        decode_replay_projection, ReplayProjectionDecodeStatus, ReplayProjectionPayload,
+    },
+    replay_window_loader::StoreReplayWindowLoader,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionPromptContext {
+    pub frontier_policy: Option<zen_agent_domain::ResolvedFrontierRuntimePolicy>,
+    pub frontier_invocation: Option<PreparedFrontierInvocation>,
     pub compressed_block: Option<String>,
     pub checkpoint_block: Option<String>,
     pub checkpoint_layer: Option<String>,
@@ -53,6 +60,118 @@ pub async fn prepare_bounded_submit_frontier(
     )?;
     let summary = event_store.summarize_session_events(session_id).await?;
     freeze_frontier_invocation(mode, session_id.clone(), summary, projection, budget)
+}
+
+pub async fn load_submit_prompt_context_for_frontier_policy(
+    resolved: zen_agent_domain::ResolvedFrontierRuntimePolicy,
+    session_id: &SessionId,
+    workspace_id: &str,
+    event_store: &dyn RuntimeEventStorePort,
+    projection_store: &dyn ContextProjectionStorePort,
+    policy: &ContextCompressionPolicy,
+) -> Result<SessionPromptContext> {
+    if resolved.effective_mode == FrontierRuntimeMode::Legacy {
+        let mut context = load_or_rebuild_session_prompt_context(
+            session_id,
+            workspace_id,
+            event_store,
+            projection_store,
+            policy,
+        )
+        .await?;
+        context.frontier_policy = Some(resolved);
+        return Ok(context);
+    }
+
+    let budget = ReplayLoadBudget::new(16_384, 256, 8 * 1024 * 1024, 2_000_000)?;
+    let prepared = prepare_bounded_submit_frontier(
+        resolved.effective_mode,
+        session_id,
+        event_store,
+        projection_store,
+        budget,
+    )
+    .await?;
+
+    if resolved.effective_mode == FrontierRuntimeMode::Shadow {
+        let mut context = load_legacy_session_prompt_context_read_only(
+            session_id,
+            workspace_id,
+            event_store,
+            projection_store,
+            policy,
+        )
+        .await?;
+        context.frontier_policy = Some(resolved);
+        context.frontier_invocation = Some(prepared);
+        return Ok(context);
+    }
+
+    let loader = StoreReplayWindowLoader::new(event_store);
+    let replay = load_frontier_catch_up(&prepared, &loader, 128, false, false).await?;
+    if replay.progress.state != zen_agent_domain::ReplayLoadState::CaughtUp {
+        anyhow::bail!("bounded frontier replay did not reach the frozen target");
+    }
+    let (compressed_block, through_sequence_no, source_first_sequence_no, source_event_count) =
+        match &prepared.projection {
+            ReplayProjectionDecodeStatus::Absent => (None, None, None, 0),
+            ReplayProjectionDecodeStatus::Decoded {
+                token,
+                payload,
+                source_first_sequence_no,
+                source_event_count,
+            } => {
+                let (rendered, first, count) = match payload {
+                    ReplayProjectionPayload::LegacyTranscript(value) => (
+                        value.clone(),
+                        *source_first_sequence_no,
+                        *source_event_count,
+                    ),
+                    ReplayProjectionPayload::DeterministicFrontierJson(payload) => (
+                        format!(
+                            "ZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n{}",
+                            serde_json::to_string(payload)?
+                        ),
+                        payload.source_first_sequence_no,
+                        payload.source_event_count,
+                    ),
+                };
+                (
+                    Some(rendered),
+                    Some(token.through_sequence_no),
+                    Some(first),
+                    count,
+                )
+            }
+            ReplayProjectionDecodeStatus::Quarantined { .. } => {
+                anyhow::bail!("bounded frontier projection is quarantined")
+            }
+        };
+    let latest_sequence_no = match prepared.snapshot.target() {
+        zen_agent_domain::ReplayLoadTarget::Empty => 0,
+        zen_agent_domain::ReplayLoadTarget::Through(value) => value,
+    };
+    Ok(SessionPromptContext {
+        frontier_policy: Some(resolved),
+        frontier_invocation: Some(prepared),
+        compressed_block,
+        checkpoint_block: None,
+        checkpoint_layer: None,
+        checkpoint_source_range: None,
+        replay_events: replay.output.durable_events,
+        through_sequence_no,
+        latest_sequence_no,
+        used_persisted_projection: through_sequence_no.is_some(),
+        projection_source: if through_sequence_no.is_some() {
+            ProjectionLifecycleSource::Persisted.as_str().to_owned()
+        } else {
+            ProjectionLifecycleSource::None.as_str().to_owned()
+        },
+        source_first_sequence_no,
+        source_last_sequence_no: through_sequence_no,
+        source_event_count,
+        compression_reason: None,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,6 +377,51 @@ where
     E: RuntimeEventStorePort + ?Sized,
     P: ContextProjectionStorePort + ?Sized,
 {
+    load_legacy_session_prompt_context(
+        session_id,
+        workspace_id,
+        event_store,
+        projection_store,
+        policy,
+        true,
+    )
+    .await
+}
+
+pub async fn load_legacy_session_prompt_context_read_only<E, P>(
+    session_id: &SessionId,
+    workspace_id: &str,
+    event_store: &E,
+    projection_store: &P,
+    policy: &ContextCompressionPolicy,
+) -> Result<SessionPromptContext>
+where
+    E: RuntimeEventStorePort + ?Sized,
+    P: ContextProjectionStorePort + ?Sized,
+{
+    load_legacy_session_prompt_context(
+        session_id,
+        workspace_id,
+        event_store,
+        projection_store,
+        policy,
+        false,
+    )
+    .await
+}
+
+async fn load_legacy_session_prompt_context<E, P>(
+    session_id: &SessionId,
+    workspace_id: &str,
+    event_store: &E,
+    projection_store: &P,
+    policy: &ContextCompressionPolicy,
+    persist_rebuild: bool,
+) -> Result<SessionPromptContext>
+where
+    E: RuntimeEventStorePort + ?Sized,
+    P: ContextProjectionStorePort + ?Sized,
+{
     match projection_store
         .get_latest_session_projection(session_id)
         .await
@@ -280,6 +444,8 @@ where
                 .unwrap_or(projection.through_sequence_no);
 
             return Ok(SessionPromptContext {
+                frontier_policy: None,
+                frontier_invocation: None,
                 compressed_block: Some(projection.compressed_transcript),
                 checkpoint_block: checkpoint.as_ref().map(render_checkpoint_block),
                 checkpoint_layer: checkpoint
@@ -312,6 +478,8 @@ where
                 .unwrap_or(0);
 
             return Ok(SessionPromptContext {
+                frontier_policy: None,
+                frontier_invocation: None,
                 compressed_block: None,
                 checkpoint_block: None,
                 checkpoint_layer: None,
@@ -344,25 +512,28 @@ where
         decision.compressed_block.clone(),
     ) {
         let now = OffsetDateTime::now_utc();
-        let projection = projection_store
-            .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
-                session_id.clone(),
-                workspace_id.to_owned(),
-                decision
-                    .source_first_sequence_no
-                    .unwrap_or(through_sequence_no),
-                through_sequence_no,
-                decision.source_event_count.max(1),
-                decision.compression_reason.clone().unwrap_or_else(|| {
-                    CompressionTriggerReason::ThresholdExceeded
-                        .as_str()
-                        .to_owned()
-                }),
-                compressed_transcript,
-                now,
-            ))
-            .await?;
-        source_projection_id = Some(projection.projection_id.0.to_string());
+        let candidate = SessionContextProjectionRecord::new_for_compression(
+            session_id.clone(),
+            workspace_id.to_owned(),
+            decision
+                .source_first_sequence_no
+                .unwrap_or(through_sequence_no),
+            through_sequence_no,
+            decision.source_event_count.max(1),
+            decision.compression_reason.clone().unwrap_or_else(|| {
+                CompressionTriggerReason::ThresholdExceeded
+                    .as_str()
+                    .to_owned()
+            }),
+            compressed_transcript,
+            now,
+        );
+        if persist_rebuild {
+            let projection = projection_store
+                .upsert_latest_session_projection(candidate)
+                .await?;
+            source_projection_id = Some(projection.projection_id.0.to_string());
+        }
     }
 
     let checkpoint_decision = match build_microcompact_decision(&prior_events)? {
@@ -379,15 +550,17 @@ where
         .as_ref()
         .map(|decision| (decision.source_sequence_start, decision.source_sequence_end));
 
-    if let Some(checkpoint_decision) = checkpoint_decision.as_ref() {
-        if let Ok(checkpoint) = checkpoint_record_from_decision(
-            session_id.clone(),
-            checkpoint_decision,
-            source_projection_id,
-        ) {
-            let _ = projection_store
-                .insert_compaction_checkpoint(checkpoint)
-                .await;
+    if persist_rebuild {
+        if let Some(checkpoint_decision) = checkpoint_decision.as_ref() {
+            if let Ok(checkpoint) = checkpoint_record_from_decision(
+                session_id.clone(),
+                checkpoint_decision,
+                source_projection_id,
+            ) {
+                let _ = projection_store
+                    .insert_compaction_checkpoint(checkpoint)
+                    .await;
+            }
         }
     }
 
@@ -401,6 +574,8 @@ where
 
     let has_compressed_block = decision.compressed_block.is_some();
     Ok(SessionPromptContext {
+        frontier_policy: None,
+        frontier_invocation: None,
         compressed_block: decision.compressed_block,
         checkpoint_block,
         checkpoint_layer,
