@@ -28,6 +28,14 @@ const V0_19_1_DEVELOPMENT_VALIDATION_NOTES: &str = include_str!(
 );
 const V0_19_1_ROLLBACK_BOUNDARY: &str =
     include_str!("../../../docs/operations/2026-08-29-zen-agent-v0.19.1-rollback-boundary.md");
+const V0_19_1_M5_EVIDENCE: &str = include_str!(
+    "../../../docs/plans/v0.19.1/2026-08-29-zen-agent-v0.19.1-m5-implementation-evidence.md"
+);
+const V0_19_1_DEVELOPMENT_CLOSURE: &str =
+    include_str!("../../../docs/plans/v0.19.1/2026-08-29-zen-agent-v0.19.1-development-closure.md");
+const V0_19_2_HANDOFF: &str = include_str!(
+    "../../../docs/plans/v0.19.1/2026-08-29-zen-agent-v0.19.2-formal-qualification-handoff.md"
+);
 
 #[test]
 fn v0_10_2_m4_docs_capture_rollout_and_replay_contracts() {
@@ -183,5 +191,28 @@ fn v0191_m5_operations_docs_match_rollout_boundary() {
         "LLM fold default-off",
     ] {
         assert!(combined.contains(required), "missing {required}");
+    }
+}
+
+#[test]
+fn v0191_m5_closure_docs_preserve_development_only_boundary() {
+    let combined =
+        format!("{V0_19_1_M5_EVIDENCE}\n{V0_19_1_DEVELOPMENT_CLOSURE}\n{V0_19_2_HANDOFF}");
+    for required in [
+        "Implemented / Development-closed",
+        "technical_integrated_qualification = BLOCKED",
+        "serialized_workspace_regression = NOT_RECERTIFIED",
+        "release_ready = false",
+        "formal_release_target = v0.19.2",
+        "current-candidate serialized workspace PASS",
+    ] {
+        assert!(combined.contains(required), "missing {required}");
+    }
+    for forbidden in [
+        "release_ready = true",
+        "technical_integrated_qualification = PASS",
+        "serialized_workspace_regression = PASS",
+    ] {
+        assert!(!combined.contains(forbidden), "forbidden {forbidden}");
     }
 }
