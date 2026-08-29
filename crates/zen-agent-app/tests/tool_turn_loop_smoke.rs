@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
     ContextPlanningRolloutOverride, ContextReductionPolicy, ContextReductionPolicyOverride,
-    MemoryDepositionPolicy, MemoryImportanceSignal, MemoryScope, ModelCallStartedPayload,
-    ModelMessage, ModelMessageRole, ModelToolCall, ProviderCalibrationMode,
-    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
+    FrontierRuntimeMode, MemoryDepositionPolicy, MemoryImportanceSignal, MemoryScope,
+    ModelCallStartedPayload, ModelMessage, ModelMessageRole, ModelToolCall,
+    ProviderCalibrationMode, ToolCallCompletedPayload, ToolCallRequestedPayload,
+    ToolCallStartedPayload,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -920,6 +921,7 @@ async fn tool_loop_recheck_transcript_llm_same_turn_utilization_drops_via_pipeli
     let chat_model = LongToolLoopCanaryModel::new(1, 9_000);
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_context_reduction_policy(reduction)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_app_with_chat_model(chat_model.clone())
         .await?;
     let started = service.session().start_session().await?;
