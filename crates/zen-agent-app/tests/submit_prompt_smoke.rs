@@ -5,9 +5,10 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
     ContextBudgetPolicy, ContextFinalGuardEvaluatedPayload, ContextPlanningRolloutOverride,
     ContextReductionPolicy, ContextReductionPolicyOverride, ContextSectionBudget,
-    ContextSectionPriority, ContextSourceKind, MemoryDepositionCandidate, MemoryDepositionKind,
-    MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope, ModelCallStartedPayload,
-    ModelMessage, ModelMessageRole, ProviderCalibrationMode, ProviderUsageRecordedPayload,
+    ContextSectionPriority, ContextSourceKind, FrontierRuntimeMode, MemoryDepositionCandidate,
+    MemoryDepositionKind, MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope,
+    ModelCallStartedPayload, ModelMessage, ModelMessageRole, ProviderCalibrationMode,
+    ProviderUsageRecordedPayload,
 };
 
 #[tokio::test]
@@ -432,6 +433,7 @@ async fn critical_pressure_trace_reports_controller_decision_and_dropped_section
     policy.max_context_units = Some(1);
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_context_budget_policy(policy)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -1033,6 +1035,7 @@ fn submit_prompt_same_turn_utilization_drops_after_stage() -> Result<()> {
 #[tokio::test]
 async fn production_reduction_context_uses_prompt_checkpoint_and_guard_state() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -1405,6 +1408,7 @@ async fn context_policy_warn_and_critical_thresholds_drive_pressure_state() -> R
     policy.critical_context_percent = 2;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_context_budget_policy(policy)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -1467,6 +1471,7 @@ async fn provider_window_clamp_drives_section_pressure_trimming() -> Result<()> 
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
         .with_context_budget_policy(policy)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware_with_max_context_units(Some(1))
         .await?;
     let started = service.session().start_session().await?;
