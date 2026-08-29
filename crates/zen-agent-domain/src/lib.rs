@@ -161,9 +161,12 @@ pub use context_frontier::{
     FRONTIER_SUMMARY_SCHEMA_VERSION,
 };
 pub use context_frontier_runtime::{
-    BoundedFrontierEvidence, FrontierCatchUpProgress, FrontierMessageSelection,
-    FrontierProductError, FrontierRuntimeMode, FrontierRuntimePolicy,
-    BOUNDED_FRONTIER_EVIDENCE_SCHEMA_REVISION,
+    resolve_frontier_runtime_policy, BoundedFrontierEvidence, FrontierCatchUpProgress,
+    FrontierDevelopmentPromotionBlockReason, FrontierDevelopmentPromotionInput,
+    FrontierDevelopmentPromotionVerdict, FrontierMessageSelection, FrontierProductError,
+    FrontierRuntimeMode, FrontierRuntimePolicy, FrontierRuntimePolicyOverride,
+    FrontierRuntimePolicySource, FrontierRuntimeResolutionInput, FrontierRuntimeResolutionReason,
+    ResolvedFrontierRuntimePolicy, BOUNDED_FRONTIER_EVIDENCE_SCHEMA_REVISION,
 };
 pub use context_frontier_store::{
     FrontierStoreAttemptId, FrontierStoreBreakerPolicy, FrontierStoreBreakerRecord,

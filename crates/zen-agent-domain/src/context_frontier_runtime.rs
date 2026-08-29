@@ -5,8 +5,9 @@ use crate::{ReplayLoadState, ReplayLoadTarget, SourceSequenceRange};
 
 pub const BOUNDED_FRONTIER_EVIDENCE_SCHEMA_REVISION: u16 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FrontierRuntimeMode {
+    #[default]
     Legacy,
     Shadow,
     Bounded,
@@ -18,6 +19,194 @@ impl FrontierRuntimeMode {
             Self::Legacy => "legacy",
             Self::Shadow => "shadow",
             Self::Bounded => "bounded",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FrontierRuntimePolicySource {
+    ReleaseDefault,
+    WorkspaceOverride,
+    KillSwitch,
+    FailClosed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FrontierRuntimeResolutionReason {
+    ReleaseDefaultSelected,
+    ExplicitWorkspaceOverride,
+    KillSwitchEnabled,
+    MissingWorkspaceOverride,
+    MalformedWorkspaceOverride,
+    UnsupportedWorkspaceOverride,
+    PromotionGateNotSatisfied,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrontierRuntimePolicyOverride {
+    pub mode: FrontierRuntimeMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrontierRuntimeResolutionInput {
+    pub release_default: FrontierRuntimeMode,
+    pub workspace_override: Option<FrontierRuntimePolicyOverride>,
+    pub workspace_override_malformed: bool,
+    pub workspace_override_unsupported: bool,
+    pub kill_switch: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolvedFrontierRuntimePolicy {
+    pub configured_mode: FrontierRuntimeMode,
+    pub effective_mode: FrontierRuntimeMode,
+    pub source: FrontierRuntimePolicySource,
+    pub reason: FrontierRuntimeResolutionReason,
+    pub mandatory_final_guard_enabled: bool,
+}
+
+impl ResolvedFrontierRuntimePolicy {
+    pub const fn is_explicit_workspace_canary(self) -> bool {
+        matches!(self.source, FrontierRuntimePolicySource::WorkspaceOverride)
+            && matches!(self.effective_mode, FrontierRuntimeMode::Bounded)
+    }
+
+    pub fn validate(self) -> Result<()> {
+        if !self.mandatory_final_guard_enabled {
+            return Err(anyhow!(
+                "frontier rollout cannot disable mandatory final guard"
+            ));
+        }
+        let consistent = match self.source {
+            FrontierRuntimePolicySource::ReleaseDefault => {
+                self.reason == FrontierRuntimeResolutionReason::ReleaseDefaultSelected
+                    && self.configured_mode == self.effective_mode
+            }
+            FrontierRuntimePolicySource::WorkspaceOverride => {
+                self.reason == FrontierRuntimeResolutionReason::ExplicitWorkspaceOverride
+                    && self.configured_mode == self.effective_mode
+            }
+            FrontierRuntimePolicySource::KillSwitch => {
+                self.reason == FrontierRuntimeResolutionReason::KillSwitchEnabled
+                    && self.effective_mode == FrontierRuntimeMode::Legacy
+            }
+            FrontierRuntimePolicySource::FailClosed => {
+                matches!(
+                    self.reason,
+                    FrontierRuntimeResolutionReason::MalformedWorkspaceOverride
+                        | FrontierRuntimeResolutionReason::UnsupportedWorkspaceOverride
+                        | FrontierRuntimeResolutionReason::PromotionGateNotSatisfied
+                ) && self.configured_mode == FrontierRuntimeMode::Legacy
+                    && self.effective_mode == FrontierRuntimeMode::Legacy
+            }
+        };
+        if !consistent {
+            return Err(anyhow!(
+                "frontier rollout source, reason, and mode disagree"
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub fn resolve_frontier_runtime_policy(
+    input: FrontierRuntimeResolutionInput,
+) -> Result<ResolvedFrontierRuntimePolicy> {
+    let resolved = if input.kill_switch {
+        ResolvedFrontierRuntimePolicy {
+            configured_mode: input
+                .workspace_override
+                .map_or(input.release_default, |value| value.mode),
+            effective_mode: FrontierRuntimeMode::Legacy,
+            source: FrontierRuntimePolicySource::KillSwitch,
+            reason: FrontierRuntimeResolutionReason::KillSwitchEnabled,
+            mandatory_final_guard_enabled: true,
+        }
+    } else if input.workspace_override_malformed {
+        ResolvedFrontierRuntimePolicy {
+            configured_mode: FrontierRuntimeMode::Legacy,
+            effective_mode: FrontierRuntimeMode::Legacy,
+            source: FrontierRuntimePolicySource::FailClosed,
+            reason: FrontierRuntimeResolutionReason::MalformedWorkspaceOverride,
+            mandatory_final_guard_enabled: true,
+        }
+    } else if input.workspace_override_unsupported {
+        ResolvedFrontierRuntimePolicy {
+            configured_mode: FrontierRuntimeMode::Legacy,
+            effective_mode: FrontierRuntimeMode::Legacy,
+            source: FrontierRuntimePolicySource::FailClosed,
+            reason: FrontierRuntimeResolutionReason::UnsupportedWorkspaceOverride,
+            mandatory_final_guard_enabled: true,
+        }
+    } else if let Some(workspace_override) = input.workspace_override {
+        ResolvedFrontierRuntimePolicy {
+            configured_mode: workspace_override.mode,
+            effective_mode: workspace_override.mode,
+            source: FrontierRuntimePolicySource::WorkspaceOverride,
+            reason: FrontierRuntimeResolutionReason::ExplicitWorkspaceOverride,
+            mandatory_final_guard_enabled: true,
+        }
+    } else {
+        ResolvedFrontierRuntimePolicy {
+            configured_mode: input.release_default,
+            effective_mode: input.release_default,
+            source: FrontierRuntimePolicySource::ReleaseDefault,
+            reason: FrontierRuntimeResolutionReason::ReleaseDefaultSelected,
+            mandatory_final_guard_enabled: true,
+        }
+    };
+    resolved.validate()?;
+    Ok(resolved)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrontierDevelopmentPromotionInput {
+    pub focused_scoped_pass: bool,
+    pub endurance_pass: bool,
+    pub resilience_pass: bool,
+    pub rollback_pass: bool,
+    pub docs_current: bool,
+    pub owner_boundary_visible: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FrontierDevelopmentPromotionBlockReason {
+    FocusedScopedGate,
+    EnduranceGate,
+    ResilienceGate,
+    RollbackGate,
+    DocumentationGate,
+    OwnerBoundaryGate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FrontierDevelopmentPromotionVerdict {
+    Promote,
+    Hold {
+        reason: FrontierDevelopmentPromotionBlockReason,
+    },
+}
+
+impl FrontierDevelopmentPromotionInput {
+    pub const fn assess(self) -> FrontierDevelopmentPromotionVerdict {
+        let reason = if !self.focused_scoped_pass {
+            Some(FrontierDevelopmentPromotionBlockReason::FocusedScopedGate)
+        } else if !self.endurance_pass {
+            Some(FrontierDevelopmentPromotionBlockReason::EnduranceGate)
+        } else if !self.resilience_pass {
+            Some(FrontierDevelopmentPromotionBlockReason::ResilienceGate)
+        } else if !self.rollback_pass {
+            Some(FrontierDevelopmentPromotionBlockReason::RollbackGate)
+        } else if !self.docs_current {
+            Some(FrontierDevelopmentPromotionBlockReason::DocumentationGate)
+        } else if !self.owner_boundary_visible {
+            Some(FrontierDevelopmentPromotionBlockReason::OwnerBoundaryGate)
+        } else {
+            None
+        };
+        match reason {
+            Some(reason) => FrontierDevelopmentPromotionVerdict::Hold { reason },
+            None => FrontierDevelopmentPromotionVerdict::Promote,
         }
     }
 }
