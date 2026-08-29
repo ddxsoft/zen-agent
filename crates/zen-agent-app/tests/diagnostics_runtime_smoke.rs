@@ -19,9 +19,9 @@ use zen_agent_domain::{
     ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState,
     FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackHandlerDisposition,
     FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
-    FeishuChannelReadinessState, FeishuChannelReasonCode, HookActionKind, HookDefinition,
-    HookDryRunMode, HookId, HookLifecycleEvent, HookName, HookSourceKind, HookState,
-    HookTrustState, LlmCompactionAttemptRecord, LlmCompactionAttemptState,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, FrontierRuntimeMode, HookActionKind,
+    HookDefinition, HookDryRunMode, HookId, HookLifecycleEvent, HookName, HookSourceKind,
+    HookState, HookTrustState, LlmCompactionAttemptRecord, LlmCompactionAttemptState,
     LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
     LlmCompactionMode, LlmCompactionPolicy, ManagedRuntimeConfig, ManagedRuntimeKind,
     ManagedRuntimeReasonCode, MemoryArchivistMode, MemoryArchivistTrigger, MemoryDepositionKind,
@@ -5298,6 +5298,7 @@ async fn memory_write_success_is_visible_in_diagnostics() -> Result<()> {
 #[tokio::test]
 async fn inspect_session_reports_m3_context_memory_compression_recovery_state() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -6007,13 +6008,14 @@ async fn planner_pipeline_guard_diagnostics_do_not_expose_request_content() -> R
 async fn blocked_final_guard_is_visible_in_session_diagnostics() -> Result<()> {
     let db_url = temp_db_url("m3-blocked-final-guard");
     let calls = Arc::new(AtomicUsize::new(0));
-    let service = build_test_app_with_database_url_and_chat_model(
-        &db_url,
-        BlockedFinalGuardModel {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
+        .build_with_chat_model(BlockedFinalGuardModel {
             calls: calls.clone(),
-        },
-    )
-    .await?;
+        })
+        .await?
+        .app;
     let started = service.session().start_session().await?;
     assert!(service
         .session()
