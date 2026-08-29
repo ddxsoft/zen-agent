@@ -1,7 +1,7 @@
 use anyhow::Result;
 use std::path::PathBuf;
 use uuid::Uuid;
-use zen_agent_domain::TaskLifecycleState;
+use zen_agent_domain::{FrontierRuntimeMode, TaskLifecycleState};
 
 #[tokio::test]
 async fn interrupt_session_persists_interrupted_state_and_emits_runtime_event() -> Result<()> {
@@ -345,6 +345,7 @@ async fn resumed_session_can_continue_after_reopen_with_persisted_projection() -
     let db_url = temp_sqlite_database_url("resume-projection");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -363,6 +364,7 @@ async fn resumed_session_can_continue_after_reopen_with_persisted_projection() -
 
     let reopened = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     reopened
