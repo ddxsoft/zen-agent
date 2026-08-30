@@ -32,6 +32,7 @@ use crate::memory::privacy::{evaluate_embedding_query_privacy, EmbeddingQueryPri
 use crate::memory::workflow::importance::{
     apply_importance_rerank, MAX_IMPORTANCE_RERANK_CANDIDATES,
 };
+use crate::memory::workflow::recall_fusion::execute_recall_fusion_shadow;
 use crate::memory::workflow::retrieval::{plan_hybrid_memory_recall, HybridRecallPlannerInput};
 
 const MAX_TOOL_RULE_PROJECTION_CANDIDATES: usize = 16;
@@ -95,7 +96,15 @@ impl PromptContextService {
             .recall_memories_for_context_with_diagnostics(query.clone())
             .await?;
         if !self.context_policy.hybrid_recall_enabled {
-            return Ok(fts_outcome);
+            return Ok(execute_recall_fusion_shadow(
+                self.deps.memories.as_ref(),
+                self.deps.vector_index.as_deref(),
+                query,
+                false,
+                fts_outcome,
+            )
+            .await
+            .production);
         }
 
         let memory_quality = fetch_workspace_memory_quality_snapshot(
@@ -146,13 +155,23 @@ impl PromptContextService {
         } else {
             Vec::new()
         };
-        Ok(plan_hybrid_memory_recall(HybridRecallPlannerInput {
-            query,
+        let include_vector = gate.allowed;
+        let production = plan_hybrid_memory_recall(HybridRecallPlannerInput {
+            query: query.clone(),
             gate,
             fts_outcome,
             vector_candidates,
             candidate_records,
-        }))
+        });
+        Ok(execute_recall_fusion_shadow(
+            self.deps.memories.as_ref(),
+            self.deps.vector_index.as_deref(),
+            query,
+            include_vector,
+            production,
+        )
+        .await
+        .production)
     }
 }
 

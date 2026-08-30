@@ -1,11 +1,13 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Instant};
 
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
-    MemoryIdentity, MemoryRecord, RecallCandidate, RecallChannel, RecallChannelBatch,
-    RecallChannelRequest, RecallChannelScore, RecallDecisionReason, RecallFusionReasonCount,
-    RecallFusionShadowReport, RECALL_FUSION_SHADOW_SCHEMA_REVISION,
+    MemoryIdentity, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecord, RecallCandidate,
+    RecallChannel, RecallChannelBatch, RecallChannelDegradedReason, RecallChannelRequest,
+    RecallChannelScore, RecallDecisionReason, RecallFusionReasonCount, RecallFusionShadowReport,
+    RECALL_FUSION_SHADOW_SCHEMA_REVISION,
 };
+use zen_agent_ports::{MemoryStorePort, MemoryVectorIndexPort};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecallFusionShadowInput {
@@ -19,6 +21,63 @@ pub struct RecallFusionShadowInput {
 pub struct RecallFusionShadowOutput {
     pub candidates: Vec<RecallCandidate>,
     pub report: RecallFusionShadowReport,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecallFusionShadowExecution {
+    pub production: MemoryRecallOutcome,
+    pub shadow: RecallFusionShadowOutput,
+}
+
+pub async fn execute_recall_fusion_shadow(
+    memory_store: &dyn MemoryStorePort,
+    vector_store: Option<&dyn MemoryVectorIndexPort>,
+    query: MemoryRecallQuery,
+    include_vector: bool,
+    production: MemoryRecallOutcome,
+) -> RecallFusionShadowExecution {
+    let started = Instant::now();
+    let request = RecallChannelRequest::for_query(query.clone());
+    let (fts, keyword, vector) = tokio::join!(
+        memory_store.load_fts_recall_channel(request.clone()),
+        memory_store.load_keyword_recall_channel(request.clone()),
+        async {
+            if include_vector {
+                match vector_store {
+                    Some(store) => Some(store.load_vector_recall_channel(request.clone()).await),
+                    None => None,
+                }
+            } else {
+                None
+            }
+        }
+    );
+    let mut batches = vec![
+        channel_result_or_degraded(RecallChannel::Fts, fts),
+        channel_result_or_degraded(RecallChannel::Keyword, keyword),
+    ];
+    if let Some(vector) = vector {
+        batches.push(channel_result_or_degraded(RecallChannel::Vector, vector));
+    }
+    let mut identities = batches
+        .iter()
+        .flat_map(|batch| batch.hits.iter().map(|hit| hit.identity.clone()))
+        .collect::<Vec<_>>();
+    identities.sort();
+    identities.dedup();
+    let (authoritative_records, authoritative_store_degraded) = memory_store
+        .resolve_recall_records(&query, &identities)
+        .await
+        .map(|records| (records, false))
+        .unwrap_or_else(|_| (Vec::new(), true));
+    let mut shadow = merge_recall_fusion_shadow(RecallFusionShadowInput {
+        request,
+        batches,
+        authoritative_records,
+        authoritative_store_degraded,
+    });
+    shadow.report.elapsed_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    RecallFusionShadowExecution { production, shadow }
 }
 
 pub fn merge_recall_fusion_shadow(input: RecallFusionShadowInput) -> RecallFusionShadowOutput {
@@ -147,6 +206,19 @@ fn score_preference(left: &RecallChannelScore, right: &RecallChannelScore) -> st
         .then_with(|| left.score_revision.cmp(&right.score_revision))
         .then_with(|| left.index_revision.cmp(&right.index_revision))
         .then_with(|| left.matched_terms.cmp(&right.matched_terms))
+}
+
+fn channel_result_or_degraded(
+    channel: RecallChannel,
+    result: anyhow::Result<RecallChannelBatch>,
+) -> RecallChannelBatch {
+    result.unwrap_or_else(|_| RecallChannelBatch {
+        channel,
+        hits: Vec::new(),
+        scanned_count: 0,
+        truncated: false,
+        degraded_reason: Some(RecallChannelDegradedReason::IoFailure),
+    })
 }
 
 fn authoritative_record_key(record: &MemoryRecord) -> String {

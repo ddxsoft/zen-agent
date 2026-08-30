@@ -1,14 +1,142 @@
 use anyhow::Result;
-use std::path::PathBuf;
+use async_trait::async_trait;
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Instant,
+};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    MemoryId, MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome,
-    MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope,
-    MemoryVectorCandidate, SessionId, SessionLifecycleState, SessionRecord,
+    MemoryId, MemoryIdentity, MemoryRecallAdapterPath, MemoryRecallDiagnostics,
+    MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord,
+    MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState, RecallChannel, RecallChannelBatch,
+    RecallChannelHit, RecallChannelRequest, RecallChannelScore, RecallDecisionReason, SessionId,
+    SessionLifecycleState, SessionRecord,
 };
-use zen_agent_ports::{MemoryStorePort, SessionStorePort};
+use zen_agent_ports::{
+    MemoryQualityRecallEvent, MemoryStorePort, MemoryVectorIndexPort, SessionStorePort,
+};
+
+#[tokio::test]
+async fn shadow_execution_is_fault_isolated_without_mutating_production() {
+    let production = production_fixture();
+
+    let one_channel_fault = RawRecallFake::new(4).with_fts_failure();
+    let execution = zen_agent_app::execute_recall_fusion_shadow(
+        &one_channel_fault,
+        Some(&one_channel_fault),
+        recall_query(),
+        true,
+        production.clone(),
+    )
+    .await;
+    assert_eq!(execution.production, production);
+    assert_eq!(
+        serde_json::to_vec(&execution.production).expect("serialize shadow production"),
+        serde_json::to_vec(&production).expect("serialize frozen production")
+    );
+    assert_eq!(
+        execution
+            .production
+            .results
+            .iter()
+            .map(|result| result.record.memory_id.clone())
+            .collect::<Vec<_>>(),
+        production
+            .results
+            .iter()
+            .map(|result| result.record.memory_id.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(execution.production.diagnostics, production.diagnostics);
+    assert_eq!(execution.shadow.candidates.len(), 4);
+    one_channel_fault.assert_single_attempts(true);
+
+    let all_channel_faults = RawRecallFake::new(4).with_all_channel_failures();
+    let execution = zen_agent_app::execute_recall_fusion_shadow(
+        &all_channel_faults,
+        Some(&all_channel_faults),
+        recall_query(),
+        true,
+        production.clone(),
+    )
+    .await;
+    assert_eq!(execution.production, production);
+    assert!(execution.shadow.candidates.is_empty());
+    all_channel_faults.assert_single_attempts(true);
+
+    let authoritative_fault = RawRecallFake::new(4).with_authoritative_failure();
+    let execution = zen_agent_app::execute_recall_fusion_shadow(
+        &authoritative_fault,
+        Some(&authoritative_fault),
+        recall_query(),
+        true,
+        production.clone(),
+    )
+    .await;
+    assert_eq!(execution.production, production);
+    assert!(execution.shadow.candidates.is_empty());
+    assert_eq!(
+        shadow_reason_count(
+            &execution.shadow,
+            RecallDecisionReason::AuthoritativeStoreDegraded
+        ),
+        4
+    );
+    authoritative_fault.assert_single_attempts(true);
+
+    let vector_denied = RawRecallFake::new(4);
+    let execution = zen_agent_app::execute_recall_fusion_shadow(
+        &vector_denied,
+        Some(&vector_denied),
+        recall_query(),
+        false,
+        production.clone(),
+    )
+    .await;
+    assert_eq!(execution.production, production);
+    vector_denied.assert_single_attempts(false);
+}
+
+#[tokio::test]
+async fn shadow_execution_characterizes_bounded_latency_without_retries() {
+    for hit_count in [1usize, 32, 128] {
+        for _ in 0..20 {
+            let fake = RawRecallFake::new(hit_count);
+            let _ = zen_agent_app::execute_recall_fusion_shadow(
+                &fake,
+                Some(&fake),
+                recall_query_for_raw_hits(hit_count),
+                true,
+                production_fixture(),
+            )
+            .await;
+        }
+        let mut elapsed = Vec::with_capacity(100);
+        for _ in 0..100 {
+            let fake = RawRecallFake::new(hit_count);
+            let started = Instant::now();
+            let execution = zen_agent_app::execute_recall_fusion_shadow(
+                &fake,
+                Some(&fake),
+                recall_query_for_raw_hits(hit_count),
+                true,
+                production_fixture(),
+            )
+            .await;
+            elapsed.push(started.elapsed().as_micros());
+            assert_eq!(execution.shadow.candidates.len(), hit_count);
+            fake.assert_single_attempts(true);
+        }
+        elapsed.sort_unstable();
+        eprintln!(
+            "shadow hits_per_channel={hit_count} p50_us={} p95_us={}",
+            elapsed[49], elapsed[94]
+        );
+    }
+}
 
 #[test]
 fn legacy_hybrid_can_select_non_adjacent_duplicate_identity() {
@@ -189,6 +317,12 @@ fn recall_query() -> MemoryRecallQuery {
     }
 }
 
+fn recall_query_for_raw_hits(hit_count: usize) -> MemoryRecallQuery {
+    let mut query = recall_query();
+    query.limit = hit_count.div_ceil(4).max(1);
+    query
+}
+
 async fn sqlite_unmatched_session_fixture(
 ) -> Result<(SqliteRuntimeStateStore, MemoryRecallQuery, MemoryId)> {
     let store =
@@ -254,4 +388,245 @@ fn middle_id() -> MemoryId {
 
 fn tail_id() -> MemoryId {
     MemoryId(Uuid::from_u128(3))
+}
+
+struct RawRecallFake {
+    hit_count: usize,
+    fail_fts: bool,
+    fail_keyword: bool,
+    fail_vector: bool,
+    fail_authoritative: bool,
+    fts_calls: AtomicUsize,
+    keyword_calls: AtomicUsize,
+    vector_calls: AtomicUsize,
+    authoritative_calls: AtomicUsize,
+}
+
+impl RawRecallFake {
+    fn new(hit_count: usize) -> Self {
+        Self {
+            hit_count,
+            fail_fts: false,
+            fail_keyword: false,
+            fail_vector: false,
+            fail_authoritative: false,
+            fts_calls: AtomicUsize::new(0),
+            keyword_calls: AtomicUsize::new(0),
+            vector_calls: AtomicUsize::new(0),
+            authoritative_calls: AtomicUsize::new(0),
+        }
+    }
+
+    fn with_fts_failure(mut self) -> Self {
+        self.fail_fts = true;
+        self
+    }
+
+    fn with_all_channel_failures(mut self) -> Self {
+        self.fail_fts = true;
+        self.fail_keyword = true;
+        self.fail_vector = true;
+        self
+    }
+
+    fn with_authoritative_failure(mut self) -> Self {
+        self.fail_authoritative = true;
+        self
+    }
+
+    fn batch(&self, channel: RecallChannel) -> RecallChannelBatch {
+        RecallChannelBatch {
+            channel,
+            hits: (0..self.hit_count)
+                .map(|index| {
+                    let identity = MemoryIdentity(MemoryId(Uuid::from_u128(index as u128 + 100)));
+                    RecallChannelHit {
+                        identity,
+                        score: RecallChannelScore {
+                            channel,
+                            native_score_micros: 100,
+                            score_revision: 1,
+                            matched_terms: vec!["release".to_owned()],
+                            index_revision: (channel == RecallChannel::Vector).then_some(1),
+                        },
+                    }
+                })
+                .collect(),
+            scanned_count: self.hit_count as u32,
+            truncated: false,
+            degraded_reason: None,
+        }
+    }
+
+    fn assert_single_attempts(&self, include_vector: bool) {
+        assert_eq!(self.fts_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(self.keyword_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            self.vector_calls.load(Ordering::SeqCst),
+            usize::from(include_vector)
+        );
+        assert_eq!(self.authoritative_calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[async_trait]
+impl MemoryStorePort for RawRecallFake {
+    async fn create_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord> {
+        Ok(memory)
+    }
+
+    async fn update_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord> {
+        Ok(memory)
+    }
+
+    async fn get_memory(&self, _memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
+        Ok(None)
+    }
+
+    async fn load_fts_recall_channel(
+        &self,
+        _request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch> {
+        self.fts_calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail_fts {
+            anyhow::bail!("fts fault")
+        }
+        Ok(self.batch(RecallChannel::Fts))
+    }
+
+    async fn load_keyword_recall_channel(
+        &self,
+        _request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch> {
+        self.keyword_calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail_keyword {
+            anyhow::bail!("keyword fault")
+        }
+        Ok(self.batch(RecallChannel::Keyword))
+    }
+
+    async fn resolve_recall_records(
+        &self,
+        _query: &MemoryRecallQuery,
+        identities: &[MemoryIdentity],
+    ) -> Result<Vec<MemoryRecord>> {
+        self.authoritative_calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail_authoritative {
+            anyhow::bail!("authoritative fault")
+        }
+        Ok(identities
+            .iter()
+            .cloned()
+            .map(|identity| {
+                let mut record = MemoryRecord::new_workspace(
+                    "default".to_owned(),
+                    "authoritative".to_owned(),
+                    "authoritative content".to_owned(),
+                    OffsetDateTime::UNIX_EPOCH,
+                );
+                record.memory_id = identity.0;
+                record
+            })
+            .collect())
+    }
+
+    async fn recall_memories_for_context(
+        &self,
+        _query: MemoryRecallQuery,
+    ) -> Result<Vec<MemoryRecallResult>> {
+        Ok(Vec::new())
+    }
+
+    async fn recall_memories_for_context_with_diagnostics(
+        &self,
+        _query: MemoryRecallQuery,
+    ) -> Result<MemoryRecallOutcome> {
+        Ok(production_fixture())
+    }
+
+    async fn list_memories_for_context(
+        &self,
+        _workspace_id: &str,
+        _session_id: Option<&SessionId>,
+    ) -> Result<Vec<MemoryRecord>> {
+        Ok(Vec::new())
+    }
+
+    async fn list_memory_quality_recall_events(
+        &self,
+        _workspace_id: &str,
+        _since: OffsetDateTime,
+        _until: OffsetDateTime,
+        _limit: u32,
+    ) -> Result<Vec<MemoryQualityRecallEvent>> {
+        Ok(Vec::new())
+    }
+
+    async fn count_committed_memories(&self, _workspace_id: &str) -> Result<u32> {
+        Ok(0)
+    }
+}
+
+#[async_trait]
+impl MemoryVectorIndexPort for RawRecallFake {
+    async fn inspect_memory_vector_index(
+        &self,
+        _workspace_id: &str,
+    ) -> Result<MemoryVectorIndexState> {
+        Ok(MemoryVectorIndexState::Ready)
+    }
+
+    async fn rebuild_committed_memory_vectors(&self, _workspace_id: &str) -> Result<u32> {
+        Ok(0)
+    }
+
+    async fn query_memory_vector_candidates(
+        &self,
+        _query: MemoryRecallQuery,
+    ) -> Result<Vec<MemoryVectorCandidate>> {
+        Ok(Vec::new())
+    }
+
+    async fn load_vector_recall_channel(
+        &self,
+        _request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch> {
+        self.vector_calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail_vector {
+            anyhow::bail!("vector fault")
+        }
+        Ok(self.batch(RecallChannel::Vector))
+    }
+
+    async fn delete_memory_vector_index(&self, _workspace_id: &str) -> Result<u32> {
+        Ok(0)
+    }
+}
+
+fn production_fixture() -> MemoryRecallOutcome {
+    MemoryRecallOutcome {
+        results: vec![fts_hit(shared_id(), 100, 12)],
+        diagnostics: MemoryRecallDiagnostics {
+            adapter_path: MemoryRecallAdapterPath::Fts,
+            candidate_count: 1,
+            scored_count: 1,
+            post_min_score_count: 1,
+            selected_count: 1,
+            zero_match_bucket: None,
+            degraded_reason: None,
+        },
+    }
+}
+
+fn shadow_reason_count(
+    output: &zen_agent_app::RecallFusionShadowOutput,
+    reason: RecallDecisionReason,
+) -> u32 {
+    output
+        .report
+        .reason_counts
+        .iter()
+        .find(|count| count.reason == reason)
+        .map(|count| count.count)
+        .unwrap_or_default()
 }
