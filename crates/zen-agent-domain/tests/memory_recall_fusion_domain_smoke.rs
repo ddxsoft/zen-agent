@@ -38,6 +38,8 @@ fn decision_reasons_are_canonical_and_complete() {
             "invalid_channel_score",
             "authoritative_record_missing",
             "authoritative_store_degraded",
+            "knowledge_identity_conflict",
+            "knowledge_content_alias",
         ]
     );
 }

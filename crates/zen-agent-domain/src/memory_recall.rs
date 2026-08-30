@@ -1,5 +1,6 @@
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{MemoryId, MemoryRecallQuery, MemoryRecord};
 
@@ -11,6 +12,110 @@ pub const RAW_RECALL_IDENTITY_LIMIT_MAX: usize =
     RAW_RECALL_HIT_LIMIT_MAX * RAW_RECALL_CHANNEL_COUNT_MAX;
 pub const RAW_RECALL_MATCHED_TERM_LIMIT: usize = 32;
 pub const RAW_RECALL_MATCHED_TERM_BYTE_LIMIT: usize = 128;
+pub const RECALL_SCORING_REVISION_V1: u16 = 2;
+pub const RECALL_NATIVE_SCORE_REVISION_V1: u16 = 1;
+pub const RECALL_RELEVANCE_MAX_MILLIS: u16 = 1_000;
+pub const RECALL_SCOPE_BOOST_MAX_MILLIS: u16 = 30;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecallScoringPolicyV1 {
+    pub scoring_revision: u16,
+    pub channel_score_revision: u16,
+    pub base_relevance_gate_millis: u16,
+    pub scope_boost_cap_millis: u16,
+    pub final_relevance_cap_millis: u16,
+}
+
+impl RecallScoringPolicyV1 {
+    pub const fn release_default() -> Self {
+        Self {
+            scoring_revision: RECALL_SCORING_REVISION_V1,
+            channel_score_revision: RECALL_NATIVE_SCORE_REVISION_V1,
+            base_relevance_gate_millis: 1,
+            scope_boost_cap_millis: RECALL_SCOPE_BOOST_MAX_MILLIS,
+            final_relevance_cap_millis: RECALL_RELEVANCE_MAX_MILLIS,
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.scoring_revision > 0,
+            "recall scoring revision must be positive"
+        );
+        ensure!(
+            self.channel_score_revision > 0,
+            "recall channel score revision must be positive"
+        );
+        ensure!(
+            self.base_relevance_gate_millis <= RECALL_RELEVANCE_MAX_MILLIS,
+            "recall relevance gate exceeds common domain"
+        );
+        ensure!(
+            self.scope_boost_cap_millis <= RECALL_SCOPE_BOOST_MAX_MILLIS,
+            "recall scope boost cap exceeds approved maximum"
+        );
+        ensure!(
+            self.final_relevance_cap_millis == RECALL_RELEVANCE_MAX_MILLIS,
+            "recall final relevance cap must be 1000"
+        );
+        Ok(())
+    }
+
+    pub fn digest(&self) -> Result<String> {
+        self.validate()?;
+        let mut hasher = Sha256::new();
+        hasher.update(b"recall-scoring-policy-v1\n");
+        hasher.update(self.scoring_revision.to_be_bytes());
+        hasher.update(self.channel_score_revision.to_be_bytes());
+        hasher.update(self.base_relevance_gate_millis.to_be_bytes());
+        hasher.update(self.scope_boost_cap_millis.to_be_bytes());
+        hasher.update(self.final_relevance_cap_millis.to_be_bytes());
+        Ok(format!("{:x}", hasher.finalize()))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RecallRolloutMode {
+    #[default]
+    Legacy,
+    Shadow,
+    Canary,
+    ReleaseDefault,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RecallRolloutPolicy {
+    #[serde(default)]
+    pub configured_mode: RecallRolloutMode,
+    #[serde(default)]
+    pub canary_basis_points: u16,
+    #[serde(default)]
+    pub kill_switch: bool,
+}
+
+impl RecallRolloutPolicy {
+    pub const fn release_default() -> Self {
+        Self {
+            configured_mode: RecallRolloutMode::ReleaseDefault,
+            canary_basis_points: 0,
+            kill_switch: false,
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.canary_basis_points <= 10_000,
+            "recall canary basis points exceed 10000"
+        );
+        ensure!(
+            matches!(self.configured_mode, RecallRolloutMode::Canary)
+                || self.canary_basis_points == 0,
+            "non-canary recall mode must not carry canary allocation"
+        );
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MemoryIdentity(pub MemoryId);
@@ -206,6 +311,62 @@ impl RecallCandidate {
             final_relevance_millis: 0,
         }
     }
+
+    pub fn validate_scored(&self) -> Result<()> {
+        ensure!(
+            self.record.memory_id == self.identity.0,
+            "recall candidate identity mismatch"
+        );
+        ensure!(
+            self.base_relevance_millis <= RECALL_RELEVANCE_MAX_MILLIS,
+            "base relevance exceeds common domain"
+        );
+        ensure!(
+            self.scope_boost_millis <= RECALL_SCOPE_BOOST_MAX_MILLIS,
+            "scope boost exceeds approved maximum"
+        );
+        ensure!(
+            self.final_relevance_millis <= RECALL_RELEVANCE_MAX_MILLIS,
+            "final relevance exceeds common domain"
+        );
+        ensure!(
+            self.final_relevance_millis >= self.base_relevance_millis,
+            "final relevance is below base relevance"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecallGatedCandidate {
+    pub candidate: RecallCandidate,
+    pub base_relevance_millis: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecallGateOutput {
+    pub admitted: Vec<RecallGatedCandidate>,
+    pub reason_counts: Vec<RecallFusionReasonCount>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RecallCandidateBoosts {
+    pub scope_millis: u16,
+    pub importance_millis: u16,
+    pub recency_millis: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecallSelectionPolicy {
+    pub top_k: usize,
+    pub char_budget: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecallSelectionOutput {
+    pub selected: Vec<RecallCandidate>,
+    pub reason_counts: Vec<RecallFusionReasonCount>,
+    pub selected_chars: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -221,10 +382,12 @@ pub enum RecallDecisionReason {
     InvalidChannelScore,
     AuthoritativeRecordMissing,
     AuthoritativeStoreDegraded,
+    KnowledgeIdentityConflict,
+    KnowledgeContentAlias,
 }
 
 impl RecallDecisionReason {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Selected,
         Self::DuplicateMerged,
         Self::BelowRelevanceGate,
@@ -235,6 +398,8 @@ impl RecallDecisionReason {
         Self::InvalidChannelScore,
         Self::AuthoritativeRecordMissing,
         Self::AuthoritativeStoreDegraded,
+        Self::KnowledgeIdentityConflict,
+        Self::KnowledgeContentAlias,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -249,6 +414,8 @@ impl RecallDecisionReason {
             Self::InvalidChannelScore => "invalid_channel_score",
             Self::AuthoritativeRecordMissing => "authoritative_record_missing",
             Self::AuthoritativeStoreDegraded => "authoritative_store_degraded",
+            Self::KnowledgeIdentityConflict => "knowledge_identity_conflict",
+            Self::KnowledgeContentAlias => "knowledge_content_alias",
         }
     }
 }
