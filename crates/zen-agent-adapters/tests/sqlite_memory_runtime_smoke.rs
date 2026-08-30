@@ -22,6 +22,144 @@ use zen_agent_ports::{
 };
 
 #[tokio::test]
+async fn raw_vector_recall_ignores_legacy_limits_and_preserves_revision() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("raw-vector")).await?;
+    for index in 0..40 {
+        store
+            .create_memory(make_workspace_memory(
+                "default",
+                &format!("signal {index:03}"),
+                "shared signal content",
+            ))
+            .await?;
+    }
+    assert_eq!(store.rebuild_committed_memory_vectors("default").await?, 40);
+    let request = RecallChannelRequest::for_query(raw_recall_query(1, u32::MAX));
+    assert_eq!(request.hit_limit, 32);
+
+    let first = store.load_vector_recall_channel(request.clone()).await?;
+    let second = store.load_vector_recall_channel(request.clone()).await?;
+    assert_eq!(first, second);
+    assert_eq!(first.hits.len(), 32);
+    assert!(first.truncated);
+    first.validate_for(&request, RecallChannel::Vector)?;
+    assert!(first.hits.iter().all(|hit| {
+        hit.score.channel == RecallChannel::Vector && hit.score.index_revision == Some(1)
+    }));
+    assert!(first.hits.iter().all(|hit| hit.score.validate().is_ok()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn raw_vector_recall_enforces_tenant_and_scope_isolation() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("raw-vector-scope")).await?;
+    let eligible = make_workspace_memory("default", "signal", "signal");
+    let ineligible = make_workspace_memory("other", "signal", "signal");
+    store.create_memory(eligible.clone()).await?;
+    store.create_memory(ineligible.clone()).await?;
+    store.rebuild_committed_memory_vectors("default").await?;
+
+    let batch = store
+        .load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(
+            4,
+            u32::MAX,
+        )))
+        .await?;
+    assert_eq!(batch.hits.len(), 1);
+    assert_eq!(batch.hits[0].identity.0, eligible.memory_id);
+    assert_ne!(batch.hits[0].identity.0, ineligible.memory_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn raw_vector_recall_caps_at_128_and_reports_payload_limit() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("raw-vector-caps")).await?;
+    for index in 0..129 {
+        store
+            .create_memory(make_workspace_memory(
+                "default",
+                &format!("signal {index:03}"),
+                "signal",
+            ))
+            .await?;
+    }
+    store.rebuild_committed_memory_vectors("default").await?;
+    let batch = store
+        .load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(
+            usize::MAX,
+            u32::MAX,
+        )))
+        .await?;
+    assert_eq!(batch.hits.len(), 128);
+    assert!(batch.truncated);
+
+    let payload_store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("raw-vector-payload-cap"))
+            .await?;
+    payload_store
+        .create_memory(make_workspace_memory(
+            "default",
+            "signal",
+            &format!("signal {}", "x".repeat(256 * 1024)),
+        ))
+        .await?;
+    payload_store
+        .rebuild_committed_memory_vectors("default")
+        .await?;
+    let batch = payload_store
+        .load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(
+            4,
+            u32::MAX,
+        )))
+        .await?;
+    assert!(batch.truncated);
+    assert_eq!(
+        batch.degraded_reason,
+        Some(RecallChannelDegradedReason::PayloadLimitExceeded)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn raw_vector_recall_exclusive_lock_is_bounded_by_adapter_timeout() -> Result<()> {
+    let db_url = temp_sqlite_database_url("raw-vector-timeout");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store
+        .create_memory(make_workspace_memory("default", "signal", "signal"))
+        .await?;
+    store.rebuild_committed_memory_vectors("default").await?;
+    let lock_pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let mut lock = lock_pool.acquire().await?;
+    sqlx::query("BEGIN EXCLUSIVE").execute(&mut *lock).await?;
+    let blocked_store = store.clone();
+    let blocked_writer = tokio::spawn(async move {
+        blocked_store
+            .create_memory(make_workspace_memory(
+                "default",
+                "blocked vector writer",
+                "signal",
+            ))
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(3),
+        store.load_vector_recall_channel(RecallChannelRequest::for_query(raw_recall_query(4, 1))),
+    )
+    .await;
+    sqlx::query("ROLLBACK").execute(&mut *lock).await?;
+    tokio::time::timeout(Duration::from_secs(3), blocked_writer)
+        .await
+        .expect("blocked writer should resume after rollback")??;
+    assert!(result.is_ok(), "adapter call exceeded three seconds");
+    assert!(result.expect("bounded result").is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn raw_recall_lexical_channels_ignore_legacy_limits_and_are_stable() -> Result<()> {
     let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("raw-lexical")).await?;
     for index in 0..40 {

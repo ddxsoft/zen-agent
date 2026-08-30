@@ -30,6 +30,7 @@ use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
 
 const RAW_KEYWORD_SCAN_LIMIT: usize = 512;
+const RAW_VECTOR_SCAN_LIMIT: usize = 512;
 const RAW_RECALL_PAYLOAD_BYTE_LIMIT: usize = 256 * 1024;
 const RAW_RECALL_IO_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -755,9 +756,87 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
 
     async fn load_vector_recall_channel(
         &self,
-        _request: RecallChannelRequest,
+        request: RecallChannelRequest,
     ) -> Result<RecallChannelBatch> {
-        anyhow::bail!("raw recall channel unsupported by fixture")
+        request.validate()?;
+        let query_terms = tokenize_recall_prompt(&request.query.prompt);
+        if query_terms.is_empty() {
+            return Ok(empty_recall_channel_batch(RecallChannel::Vector));
+        }
+        let rows = tokio::time::timeout(
+            RAW_RECALL_IO_TIMEOUT,
+            sqlx::query(
+                "SELECT memory_id, index_revision, content_terms FROM memory_vector_index WHERE (?2 = 1 AND scope = 'USER') OR (?3 = 1 AND scope = 'WORKSPACE' AND workspace_id = ?1) ORDER BY memory_id ASC LIMIT ?4",
+            )
+            .bind(&request.query.workspace_id)
+            .bind(request.query.scopes.contains(&MemoryScope::User))
+            .bind(request.query.scopes.contains(&MemoryScope::Workspace))
+            .bind(RAW_VECTOR_SCAN_LIMIT.saturating_add(1) as i64)
+            .fetch_all(&self.pool),
+        )
+        .await
+        .map_err(|_| anyhow!("raw vector recall timed out"))??;
+
+        let provider_prefiltered = rows.len() > RAW_VECTOR_SCAN_LIMIT;
+        let mut payload_bytes = 0usize;
+        let mut scanned_count = 0usize;
+        let mut payload_limited = false;
+        let mut hits = Vec::new();
+        for row in rows.into_iter().take(RAW_VECTOR_SCAN_LIMIT) {
+            let content_terms = row.get::<&str, _>("content_terms");
+            if payload_bytes.saturating_add(content_terms.len()) > RAW_RECALL_PAYLOAD_BYTE_LIMIT {
+                payload_limited = true;
+                break;
+            }
+            payload_bytes = payload_bytes.saturating_add(content_terms.len());
+            scanned_count = scanned_count.saturating_add(1);
+            let indexed_terms = content_terms.split_whitespace().collect::<HashSet<_>>();
+            let matched_terms = query_terms
+                .iter()
+                .filter(|term| indexed_terms.contains(term.as_str()))
+                .collect::<Vec<_>>();
+            if matched_terms.is_empty() {
+                continue;
+            }
+            let overlap = saturating_u32(matched_terms.len());
+            let index_revision = u64::try_from(row.get::<i64, _>("index_revision"))?;
+            let evidence = matched_terms
+                .into_iter()
+                .filter(|term| term.len() <= zen_agent_domain::RAW_RECALL_MATCHED_TERM_BYTE_LIMIT)
+                .take(zen_agent_domain::RAW_RECALL_MATCHED_TERM_LIMIT)
+                .cloned()
+                .collect();
+            hits.push(RecallChannelHit {
+                identity: MemoryIdentity(MemoryId(Uuid::parse_str(
+                    row.get::<&str, _>("memory_id"),
+                )?)),
+                score: RecallChannelScore {
+                    channel: RecallChannel::Vector,
+                    native_score_micros: i64::from(overlap) * 100_000,
+                    score_revision: 1,
+                    matched_terms: evidence,
+                    index_revision: Some(index_revision),
+                },
+            });
+        }
+        hits.sort_by(raw_recall_hit_order);
+        let hit_limited = hits.len() > request.hit_limit;
+        hits.truncate(request.hit_limit);
+        let truncated = provider_prefiltered || payload_limited || hit_limited;
+        let degraded_reason = if payload_limited {
+            Some(RecallChannelDegradedReason::PayloadLimitExceeded)
+        } else if provider_prefiltered {
+            Some(RecallChannelDegradedReason::ProviderNativePrefilter)
+        } else {
+            None
+        };
+        Ok(RecallChannelBatch {
+            channel: RecallChannel::Vector,
+            hits,
+            scanned_count: saturating_u32(scanned_count),
+            truncated,
+            degraded_reason,
+        })
     }
 }
 
