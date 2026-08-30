@@ -200,7 +200,7 @@ async fn legacy_sqlite_session_scope_can_survive_without_term_match() -> Result<
 }
 
 #[test]
-#[ignore = "v0.19.2 M2 switches production selection to normalized identity-first recall"]
+#[ignore = "M2 Task 8 switches production to normalized identity-first recall"]
 fn production_recall_selects_each_identity_once() {
     let outcome = plan_legacy_fixture(
         recall_query(),
@@ -212,7 +212,7 @@ fn production_recall_selects_each_identity_once() {
 }
 
 #[tokio::test]
-#[ignore = "v0.19.2 M2 moves relevance gate ahead of scope boost"]
+#[ignore = "M2 Task 8 moves shared relevance gate before all boosts"]
 async fn unmatched_session_memory_does_not_cross_shared_relevance_gate() -> Result<()> {
     let (store, query, _) = sqlite_unmatched_session_fixture().await?;
     let outcome = store

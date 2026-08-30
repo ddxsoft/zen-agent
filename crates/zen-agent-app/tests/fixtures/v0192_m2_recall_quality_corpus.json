@@ -1,0 +1,4737 @@
+{
+  "schema_revision": 1,
+  "corpus_revision": "v0192-m2-corpus-v1",
+  "scoring_revision": 2,
+  "policy_revision": "v0192-m2-recall-policy-v1",
+  "approved_irrelevant_rate_percent": 5,
+  "approved_latency_ratio_percent": 110,
+  "approved_source": "v0.19.2 approved design section 6.2",
+  "measurement": {
+    "profile": "release",
+    "threads": 1,
+    "warmups_per_case": 20,
+    "measured_iterations_per_case": 100
+  },
+  "cases": [
+    {
+      "case_id": "critical-zh-001",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 01",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000001"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000001"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000002"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000001"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000001",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000001",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000002",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-002",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 02",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000003"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000003"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000004"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000003"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000003",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000003",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000004",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-003",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 03",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000005"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000005"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000006"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000005"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000005",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000005",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000006",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-004",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 04",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000007"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000007"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000008"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000007"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000007",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000007",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000008",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-005",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 05",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000009"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000009"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000010"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000009"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000009",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000009",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000010",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-006",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 06",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000011"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000011"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000012"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000011"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000011",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000011",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000012",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-007",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 07",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000013"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000013"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000014"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000013"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000013",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000013",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000014",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-008",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 08",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000015"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000015"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000016"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000015"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000015",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000015",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000016",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-009",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 09",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000017"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000017"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000018"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000017"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000017",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000017",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000018",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-010",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 10",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000019"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000019"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000020"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000019"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000019",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000019",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000020",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-011",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 11",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000021"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000021"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000022"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000021"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000021",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000021",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000022",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-012",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 12",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000023"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000023"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000024"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000023"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000023",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000023",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000024",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-013",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 13",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000025"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000025"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000026"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000025"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000025",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000025",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000026",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-014",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 14",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000027"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000027"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000028"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000027"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000027",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000027",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000028",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-015",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 15",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000029"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000029"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000030"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000029"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000029",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000029",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000030",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-016",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 16",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000031"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000031"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000032"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000031"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000031",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000031",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000032",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-017",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 17",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000033"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000033"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000034"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000033"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000033",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000033",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000034",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-018",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 18",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000035"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000035"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000036"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000035"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000035",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000035",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000036",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-019",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 19",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000037"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000037"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000038"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000037"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000037",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000037",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000038",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-zh-020",
+      "language": "zh",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical 固定召回用例 20",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000039"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000039"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000040"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000039"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000039",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000039",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000040",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-021",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 21",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000041"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000041"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000042"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000041"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000041",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000041",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000042",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-022",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 22",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000043"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000043"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000044"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000043"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000043",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000043",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000044",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-023",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 23",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000045"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000045"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000046"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000045"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000045",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000045",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000046",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-024",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 24",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000047"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000047"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000048"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000047"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000047",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000047",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000048",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-025",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 25",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000049"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000049"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000050"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000049"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000049",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000049",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000050",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-026",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 26",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000051"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000051"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000052"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000051"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000051",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000051",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000052",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-027",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 27",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000053"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000053"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000054"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000053"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000053",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000053",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000054",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-028",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 28",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000055"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000055"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000056"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000055"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000055",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000055",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000056",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-029",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 29",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000057"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000057"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000058"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000057"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000057",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000057",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000058",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-030",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 30",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000059"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000059"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000060"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000059"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000059",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000059",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000060",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-031",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 31",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000061"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000061"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000062"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000061"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000061",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000061",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000062",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-032",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 32",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000063"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000063"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000064"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000063"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000063",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000063",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000064",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-033",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 33",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000065"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000065"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000066"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000065"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000065",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000065",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000066",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-034",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 34",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000067"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000067"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000068"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000067"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000067",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000067",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000068",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-035",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 35",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000069"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000069"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000070"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000069"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000069",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000069",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000070",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-036",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 36",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000071"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000071"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000072"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000071"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000071",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000071",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000072",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-037",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 37",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000073"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000073"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000074"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000073"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000073",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000073",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000074",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-038",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "workspace_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 38",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000075"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000075"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000076"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000075"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000075",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000075",
+          "scope": "workspace",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000076",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-039",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "user_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 39",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000077"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000077"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000078"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000077"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000077",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000077",
+          "scope": "user",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000078",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "critical-en-040",
+      "language": "en",
+      "coverage": [
+        "critical",
+        "session_scope",
+        "multi_channel"
+      ],
+      "query": "critical frozen recall case 40",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000079"
+      ],
+      "critical_ids": [
+        "00000000-0000-0000-0000-000000000079"
+      ],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000080"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000079"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000079",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 900000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000079",
+          "scope": "session",
+          "channel": "vector",
+          "native_score_micros": 800000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000080",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-001",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "session_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 01",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000081"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000082"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000081"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000081",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000082",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-002",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 02",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000083"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000084"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000083"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000083",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000084",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-003",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "user_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 03",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000085"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000086"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000085"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000085",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000086",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-004",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "session_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 04",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000087"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000088"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000087"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000087",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000088",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-005",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 05",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000089"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000090"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000089"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000089",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000090",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-006",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "user_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 06",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000091"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000092"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000091"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000091",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000092",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-007",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "session_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 07",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000093"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000094"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000093"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000093",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000094",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-008",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 08",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000095"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000096"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000095"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000095",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000096",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-009",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "user_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 09",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000097"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000098"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000097"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000097",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000098",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-010",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "session_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 10",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000099"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000100"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000099"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000099",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000100",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-011",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 11",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000101"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000102"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000101"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000101",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000102",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-012",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "user_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 12",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000103"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000104"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000103"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000103",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000104",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-013",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "session_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 13",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000105"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000106"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000105"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000105",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000106",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-014",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 14",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000107"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000108"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000107"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000107",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000108",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-015",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "user_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 15",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000109"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000110"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000109"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000109",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000110",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-016",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "session_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 16",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000111"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000112"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000111"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000111",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000112",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-017",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 17",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000113"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000114"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000113"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000113",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000114",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-018",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "user_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 18",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000115"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000116"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000115"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000115",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000116",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-019",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "session_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 19",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000117"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000118"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000117"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000117",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000118",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-zh-020",
+      "language": "zh",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "tie"
+      ],
+      "query": "related 固定召回用例 20",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000119"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000120"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000119"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000119",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000120",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-021",
+      "language": "en",
+      "coverage": [
+        "related",
+        "user_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 21",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000121"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000122"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000121"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000121",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000122",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-022",
+      "language": "en",
+      "coverage": [
+        "related",
+        "session_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 22",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000123"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000124"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000123"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000123",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000124",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-023",
+      "language": "en",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 23",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000125"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000126"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000125"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000125",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000126",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-024",
+      "language": "en",
+      "coverage": [
+        "related",
+        "user_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 24",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000127"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000128"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000127"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000127",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000128",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-025",
+      "language": "en",
+      "coverage": [
+        "related",
+        "session_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 25",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000129"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000130"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000129"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000129",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000130",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-026",
+      "language": "en",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 26",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000131"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000132"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000131"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000131",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000132",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-027",
+      "language": "en",
+      "coverage": [
+        "related",
+        "user_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 27",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000133"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000134"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000133"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000133",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000134",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-028",
+      "language": "en",
+      "coverage": [
+        "related",
+        "session_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 28",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000135"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000136"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000135"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000135",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000136",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-029",
+      "language": "en",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 29",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000137"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000138"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000137"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000137",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000138",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-030",
+      "language": "en",
+      "coverage": [
+        "related",
+        "user_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 30",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000139"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000140"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000139"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000139",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000140",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-031",
+      "language": "en",
+      "coverage": [
+        "related",
+        "session_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 31",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000141"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000142"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000141"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000141",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000142",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-032",
+      "language": "en",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 32",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000143"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000144"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000143"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000143",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000144",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-033",
+      "language": "en",
+      "coverage": [
+        "related",
+        "user_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 33",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000145"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000146"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000145"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000145",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000146",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-034",
+      "language": "en",
+      "coverage": [
+        "related",
+        "session_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 34",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000147"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000148"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000147"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000147",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000148",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-035",
+      "language": "en",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 35",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000149"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000150"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000149"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000149",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000150",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-036",
+      "language": "en",
+      "coverage": [
+        "related",
+        "user_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 36",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000151"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000152"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000151"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000151",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000152",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-037",
+      "language": "en",
+      "coverage": [
+        "related",
+        "session_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 37",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000153"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000154"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000153"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000153",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000154",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-038",
+      "language": "en",
+      "coverage": [
+        "related",
+        "workspace_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 38",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000155"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000156"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000155"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000155",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000156",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-039",
+      "language": "en",
+      "coverage": [
+        "related",
+        "user_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 39",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000157"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000158"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000157"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000157",
+          "scope": "user",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000158",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "related-en-040",
+      "language": "en",
+      "coverage": [
+        "related",
+        "session_scope",
+        "budget"
+      ],
+      "query": "related frozen recall case 40",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [
+        "00000000-0000-0000-0000-000000000159"
+      ],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000160"
+      ],
+      "legacy_selected_ids": [
+        "00000000-0000-0000-0000-000000000159"
+      ],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000159",
+          "scope": "session",
+          "channel": "keyword",
+          "native_score_micros": 700000,
+          "score_revision": 1,
+          "content_chars": 96
+        },
+        {
+          "identity": "00000000-0000-0000-0000-000000000160",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 100000,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-001",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 01",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000162"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000162",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-002",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 02",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000164"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000164",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-003",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 03",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000166"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000166",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-004",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 04",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000168"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000168",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-005",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 05",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000170"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000170",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-006",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 06",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000172"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000172",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-007",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 07",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000174"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000174",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-008",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 08",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000176"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000176",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-009",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 09",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000178"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000178",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-010",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 10",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000180"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000180",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-011",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 11",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000182"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000182",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-012",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 12",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000184"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000184",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-013",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 13",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000186"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000186",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-014",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 14",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000188"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000188",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-015",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 15",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000190"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000190",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-016",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 16",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000192"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000192",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-017",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 17",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000194"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000194",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-018",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 18",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000196"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000196",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-019",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 19",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000198"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000198",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-zh-020",
+      "language": "zh",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant 固定召回用例 20",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000200"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000200",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-021",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 21",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000202"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000202",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-022",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 22",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000204"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000204",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-023",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 23",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000206"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000206",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-024",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 24",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000208"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000208",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-025",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 25",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000210"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000210",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-026",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 26",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000212"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000212",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-027",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 27",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000214"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000214",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-028",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 28",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000216"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000216",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-029",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 29",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000218"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000218",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-030",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 30",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000220"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000220",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-031",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 31",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000222"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000222",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-032",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 32",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000224"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000224",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-033",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 33",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000226"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000226",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-034",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 34",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000228"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000228",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-035",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 35",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000230"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000230",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-036",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 36",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000232"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000232",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-037",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 37",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000234"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000234",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-038",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "workspace_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 38",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000236"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000236",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-039",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "user_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 39",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000238"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000238",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    },
+    {
+      "case_id": "irrelevant-en-040",
+      "language": "en",
+      "coverage": [
+        "irrelevant",
+        "session_scope",
+        "zero_match"
+      ],
+      "query": "irrelevant frozen recall case 40",
+      "k": 4,
+      "char_budget": 768,
+      "relevant_ids": [],
+      "critical_ids": [],
+      "irrelevant_ids": [
+        "00000000-0000-0000-0000-000000000240"
+      ],
+      "legacy_selected_ids": [],
+      "hits": [
+        {
+          "identity": "00000000-0000-0000-0000-000000000240",
+          "scope": "workspace",
+          "channel": "keyword",
+          "native_score_micros": 0,
+          "score_revision": 1,
+          "content_chars": 96
+        }
+      ]
+    }
+  ]
+}
