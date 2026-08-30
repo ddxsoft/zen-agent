@@ -11,4 +11,7 @@ pub use coordinator::{
 pub use diagnostics::{
     KnowledgeAggregateDiagnostics, KnowledgeBackendDiagnostic, KnowledgeLatencyBucket,
 };
-pub use ranking::{KnowledgeHitPolicy, KnowledgeHitPolicyDecision, KnowledgeTrustTier};
+pub use ranking::{
+    normalize_knowledge_hits, KnowledgeHitPolicy, KnowledgeHitPolicyDecision,
+    KnowledgeIdentitySelection, KnowledgeTrustTier,
+};

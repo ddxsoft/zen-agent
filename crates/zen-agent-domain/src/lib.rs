@@ -51,9 +51,10 @@ mod transcript;
 pub use knowledge::{
     KnowledgeAdapterKind, KnowledgeBackendAccessPolicy, KnowledgeBackendCapabilities,
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendLocation,
-    KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeChunkId, KnowledgeCitation,
-    KnowledgeContentDigest, KnowledgeContentType, KnowledgeDocument, KnowledgeDocumentContent,
-    KnowledgeDocumentId, KnowledgeExcerpt, KnowledgeFreshness, KnowledgeHit, KnowledgeMetadata,
+    KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeCandidateIdentity,
+    KnowledgeChunkId, KnowledgeCitation, KnowledgeContentDigest, KnowledgeContentType,
+    KnowledgeDedupKey, KnowledgeDocument, KnowledgeDocumentContent, KnowledgeDocumentId,
+    KnowledgeExcerpt, KnowledgeFreshness, KnowledgeHit, KnowledgeMetadata,
     KnowledgePromptRetrievalPolicy, KnowledgeQuery, KnowledgeQueryText, KnowledgeReasonCode,
     KnowledgeReasonMessage, KnowledgeReference, KnowledgeRelevance, KnowledgeRequestOrigin,
     KnowledgeRequestScope, KnowledgeSearchDiagnostics, KnowledgeSearchResult, KnowledgeSearchState,

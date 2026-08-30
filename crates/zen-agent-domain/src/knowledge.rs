@@ -8,7 +8,9 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::{CredentialReference, ExternalSourceTrustPolicyId, SessionId, WorkspaceId};
+use crate::{
+    ContextCandidateId, CredentialReference, ExternalSourceTrustPolicyId, SessionId, WorkspaceId,
+};
 
 pub const MAX_KNOWLEDGE_ID_BYTES: usize = 128;
 pub const MAX_KNOWLEDGE_QUERY_BYTES: usize = 4_096;
@@ -327,6 +329,44 @@ pub struct KnowledgeReference {
     pub chunk_id: Option<KnowledgeChunkId>,
     pub uri: Option<KnowledgeUri>,
     pub content_digest: Option<KnowledgeContentDigest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct KnowledgeCandidateIdentity {
+    pub backend_id: KnowledgeBackendId,
+    pub source_id: KnowledgeSourceId,
+    pub document_id: KnowledgeDocumentId,
+    pub chunk_id: Option<KnowledgeChunkId>,
+}
+
+impl KnowledgeCandidateIdentity {
+    pub fn from_reference(reference: &KnowledgeReference) -> Self {
+        Self {
+            backend_id: reference.backend_id.clone(),
+            source_id: reference.source_id.clone(),
+            document_id: reference.document_id.clone(),
+            chunk_id: reference.chunk_id.clone(),
+        }
+    }
+
+    pub fn context_candidate_id(&self) -> ContextCandidateId {
+        let suffix = self.chunk_id.as_ref().map_or_else(
+            || "document".to_owned(),
+            |chunk_id| format!("chunk:{chunk_id}"),
+        );
+        ContextCandidateId::new(format!(
+            "knowledge:{}:{}:{}:{suffix}",
+            self.backend_id, self.source_id, self.document_id
+        ))
+        .expect("validated knowledge identity always produces a non-empty candidate id")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KnowledgeDedupKey {
+    ContentDigest(KnowledgeContentDigest),
+    CanonicalUri(String),
+    StableTuple(KnowledgeCandidateIdentity),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

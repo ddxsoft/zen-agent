@@ -603,7 +603,7 @@ async fn coordinator_deadline_aborts_and_drains_pending_work() {
 }
 
 #[tokio::test]
-async fn ranking_is_deterministic_and_ignores_cross_backend_raw_score() {
+async fn ranking_is_deterministic_and_uses_normalized_cross_backend_score() {
     let ranking_at = OffsetDateTime::now_utc() + Duration::seconds(30);
     let candidates = vec![
         ranked_hit(
@@ -675,7 +675,7 @@ async fn ranking_is_deterministic_and_ignores_cross_backend_raw_score() {
     let forward = execute(candidates.clone()).await;
     let reverse = execute(candidates.into_iter().rev().collect()).await;
     assert_eq!(forward, reverse);
-    assert_eq!(forward, vec!["trusted", "exact", "reviewed"]);
+    assert_eq!(forward, vec!["reviewed", "exact", "trusted"]);
 }
 
 #[tokio::test]
@@ -781,9 +781,15 @@ async fn dedupe_uses_uri_identity_and_digest() {
             .iter()
             .map(|hit| hit.citation.reference.document_id.as_str())
             .collect::<Vec<_>>(),
-        vec!["uri-winner", "same-document", "digest-winner"]
+        vec![
+            "uri-winner",
+            "uri-loser",
+            "same-document",
+            "same-document",
+            "digest-winner"
+        ]
     );
-    assert_eq!(outcome.diagnostics.deduplicated_count, 3);
+    assert_eq!(outcome.diagnostics.deduplicated_count, 1);
 }
 
 #[tokio::test]

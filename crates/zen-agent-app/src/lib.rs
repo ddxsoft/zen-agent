@@ -373,10 +373,11 @@ pub use extensions::skill_daily_plan_service::{
     focused_plan_from_catalog, recommended_plan_from_snapshot, SkillDailyPlanError,
 };
 pub use knowledge::{
-    KnowledgeAggregateDiagnostics, KnowledgeBackendDiagnostic, KnowledgeCoordinator,
-    KnowledgeCoordinatorError, KnowledgeCoordinatorErrorKind, KnowledgeCoordinatorRequest,
-    KnowledgeCoordinatorResult, KnowledgeHitPolicy, KnowledgeHitPolicyDecision,
-    KnowledgeLatencyBucket, KnowledgeTrustTier,
+    normalize_knowledge_hits, KnowledgeAggregateDiagnostics, KnowledgeBackendDiagnostic,
+    KnowledgeCoordinator, KnowledgeCoordinatorError, KnowledgeCoordinatorErrorKind,
+    KnowledgeCoordinatorRequest, KnowledgeCoordinatorResult, KnowledgeHitPolicy,
+    KnowledgeHitPolicyDecision, KnowledgeIdentitySelection, KnowledgeLatencyBucket,
+    KnowledgeTrustTier,
 };
 pub use learning::skill_effectiveness::{
     AttachmentDecisionFact, AttributedSkill, AutomaticRecordingDisposition,
@@ -494,6 +495,7 @@ pub use memory::privacy::{
 };
 pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use memory::workflow::deposition::MemoryDepositionProposalInput;
+pub use memory::workflow::importance::build_recall_candidate_boosts;
 pub use memory::workflow::on_demand_recall::{
     MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
 };
@@ -505,7 +507,6 @@ pub use memory::workflow::recall_scoring::{
     finalize_recall_selection, normalize_and_gate_recall_candidates, normalize_channel_score,
     RecallScoreNormalizer,
 };
-pub use memory::workflow::importance::build_recall_candidate_boosts;
 pub use memory::workflow::retrieval::{
     normalized_candidates_to_outcome,
     plan_hybrid_memory_recall as plan_hybrid_memory_recall_for_test,
