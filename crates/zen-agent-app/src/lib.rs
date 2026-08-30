@@ -497,6 +497,9 @@ pub use memory::workflow::deposition::MemoryDepositionProposalInput;
 pub use memory::workflow::on_demand_recall::{
     MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
 };
+pub use memory::workflow::recall_fusion::{
+    merge_recall_fusion_shadow, RecallFusionShadowInput, RecallFusionShadowOutput,
+};
 pub use memory::workflow::retrieval::{
     plan_hybrid_memory_recall as plan_hybrid_memory_recall_for_test, HybridRecallPlannerInput,
 };

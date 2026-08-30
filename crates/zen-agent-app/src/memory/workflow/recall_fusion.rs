@@ -1,0 +1,171 @@
+use std::collections::BTreeMap;
+
+use sha2::{Digest, Sha256};
+use zen_agent_domain::{
+    MemoryIdentity, MemoryRecord, RecallCandidate, RecallChannel, RecallChannelBatch,
+    RecallChannelRequest, RecallChannelScore, RecallDecisionReason, RecallFusionReasonCount,
+    RecallFusionShadowReport, RECALL_FUSION_SHADOW_SCHEMA_REVISION,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecallFusionShadowInput {
+    pub request: RecallChannelRequest,
+    pub batches: Vec<RecallChannelBatch>,
+    pub authoritative_records: Vec<MemoryRecord>,
+    pub authoritative_store_degraded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecallFusionShadowOutput {
+    pub candidates: Vec<RecallCandidate>,
+    pub report: RecallFusionShadowReport,
+}
+
+pub fn merge_recall_fusion_shadow(input: RecallFusionShadowInput) -> RecallFusionShadowOutput {
+    let channel_count = saturating_u32(input.batches.len());
+    let raw_hit_count = input.batches.iter().fold(0u32, |count, batch| {
+        count.saturating_add(saturating_u32(batch.hits.len()))
+    });
+    let mut reasons = BTreeMap::<RecallDecisionReason, u32>::new();
+    let mut scores = BTreeMap::<MemoryIdentity, BTreeMap<RecallChannel, RecallChannelScore>>::new();
+
+    for batch in input.batches {
+        if batch.degraded_reason.is_some() {
+            increment_reason(&mut reasons, RecallDecisionReason::ChannelDegraded, 1);
+        }
+        if batch.validate_for(&input.request, batch.channel).is_err() {
+            increment_reason(
+                &mut reasons,
+                RecallDecisionReason::InvalidChannelScore,
+                saturating_u32(batch.hits.len()),
+            );
+            continue;
+        }
+        for hit in batch.hits {
+            if hit.score.channel != batch.channel || hit.score.validate().is_err() {
+                increment_reason(&mut reasons, RecallDecisionReason::InvalidChannelScore, 1);
+                continue;
+            }
+            if scores.contains_key(&hit.identity) {
+                increment_reason(&mut reasons, RecallDecisionReason::DuplicateMerged, 1);
+            }
+            let channel_scores = scores.entry(hit.identity).or_default();
+            match channel_scores.entry(batch.channel) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(hit.score);
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    if score_preference(&hit.score, entry.get()).is_gt() {
+                        entry.insert(hit.score);
+                    }
+                }
+            }
+        }
+    }
+
+    let unique_identity_count = saturating_u32(scores.len());
+    let mut records = BTreeMap::<MemoryIdentity, MemoryRecord>::new();
+    for record in input.authoritative_records {
+        let identity = MemoryIdentity(record.memory_id.clone());
+        records
+            .entry(identity)
+            .and_modify(|existing| {
+                if authoritative_record_key(&record) < authoritative_record_key(existing) {
+                    *existing = record.clone();
+                }
+            })
+            .or_insert(record);
+    }
+
+    let mut candidates = Vec::new();
+    for (identity, channel_scores) in scores {
+        if input.authoritative_store_degraded {
+            increment_reason(
+                &mut reasons,
+                RecallDecisionReason::AuthoritativeStoreDegraded,
+                1,
+            );
+            continue;
+        }
+        let Some(record) = records.remove(&identity) else {
+            increment_reason(
+                &mut reasons,
+                RecallDecisionReason::AuthoritativeRecordMissing,
+                1,
+            );
+            continue;
+        };
+        if record.validate().is_err() || record.memory_id != identity.0 {
+            increment_reason(
+                &mut reasons,
+                RecallDecisionReason::AuthoritativeRecordMissing,
+                1,
+            );
+            continue;
+        }
+        candidates.push(RecallCandidate::unscored_shadow(
+            identity,
+            record,
+            channel_scores.into_values().collect(),
+        ));
+        increment_reason(&mut reasons, RecallDecisionReason::Selected, 1);
+    }
+
+    let identity_set_digest = sha256_hex(
+        candidates
+            .iter()
+            .map(|candidate| candidate.identity.0 .0.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+            .as_bytes(),
+    );
+    let reason_counts = RecallDecisionReason::ALL
+        .into_iter()
+        .map(|reason| RecallFusionReasonCount {
+            reason,
+            count: reasons.get(&reason).copied().unwrap_or_default(),
+        })
+        .collect();
+    RecallFusionShadowOutput {
+        report: RecallFusionShadowReport {
+            schema_revision: RECALL_FUSION_SHADOW_SCHEMA_REVISION,
+            channel_count,
+            raw_hit_count,
+            unique_identity_count,
+            merged_candidate_count: saturating_u32(candidates.len()),
+            reason_counts,
+            identity_set_digest,
+            elapsed_micros: 0,
+        },
+        candidates,
+    }
+}
+
+fn score_preference(left: &RecallChannelScore, right: &RecallChannelScore) -> std::cmp::Ordering {
+    left.native_score_micros
+        .cmp(&right.native_score_micros)
+        .then_with(|| left.score_revision.cmp(&right.score_revision))
+        .then_with(|| left.index_revision.cmp(&right.index_revision))
+        .then_with(|| left.matched_terms.cmp(&right.matched_terms))
+}
+
+fn authoritative_record_key(record: &MemoryRecord) -> String {
+    serde_json::to_string(record).unwrap_or_default()
+}
+
+fn increment_reason(
+    reasons: &mut BTreeMap<RecallDecisionReason, u32>,
+    reason: RecallDecisionReason,
+    count: u32,
+) {
+    let current = reasons.entry(reason).or_default();
+    *current = current.saturating_add(count);
+}
+
+fn saturating_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
