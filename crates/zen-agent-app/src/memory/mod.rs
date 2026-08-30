@@ -11,6 +11,7 @@ pub mod workflow {
     pub mod importance;
     pub mod on_demand_recall;
     pub mod recall_fusion;
+    pub mod recall_scoring;
     pub mod retrieval;
     pub mod write;
 }
