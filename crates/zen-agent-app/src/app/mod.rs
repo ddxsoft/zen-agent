@@ -3,6 +3,7 @@ pub(crate) mod contracts;
 pub(crate) mod coordinator;
 pub(crate) mod core_types;
 mod frontier_rollout;
+pub(crate) mod recall_rollout;
 pub mod runtime;
 pub mod runtime_builder;
 mod runtime_options;

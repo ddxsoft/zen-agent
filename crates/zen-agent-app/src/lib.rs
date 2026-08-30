@@ -236,6 +236,11 @@ pub fn estimate_messages_units_for_test(messages: &[zen_agent_domain::ModelMessa
 pub use app::composition::boundaries::model::load_model_loop_events_from_store_for_test;
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
+pub use app::recall_rollout::{
+    resolve_recall_runtime_decision, RecallProductionPath, RecallRuntimeDecision,
+    RecallRuntimeDecisionReason, RECALL_PROMOTION_CORPUS_DIGEST, RECALL_PROMOTION_POLICY_DIGEST,
+    RECALL_PROMOTION_RESULT_DIGEST,
+};
 pub use app::runtime::ZenAgentApp;
 pub use app::runtime_builder::{
     KnowledgeOperatorCatalogInput, KnowledgeOperatorSourceInput, RuntimeBuilder,

@@ -15,7 +15,7 @@ use zen_agent_domain::{
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendSourceScope, KnowledgeHit,
     KnowledgePromptRetrievalPolicy, KnowledgeReasonCode, KnowledgeStaticValidationError,
     LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryDepositionPolicy, PersonalBudgetLimit,
-    WorkspaceId, MAX_KNOWLEDGE_ALLOWED_BACKENDS,
+    RecallRolloutPolicy, WorkspaceId, MAX_KNOWLEDGE_ALLOWED_BACKENDS,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -213,6 +213,7 @@ pub struct RuntimeDependencyConfig {
     context_reduction_policy: Option<ContextReductionPolicy>,
     frontier_release_default: Option<FrontierRuntimeMode>,
     frontier_kill_switch: Option<bool>,
+    recall_rollout_policy: Option<RecallRolloutPolicy>,
     frontier_runtime_policy_store: Option<Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>>,
     channel_streaming: Option<crate::channel::workflow::stream::ChannelStreamSupervisorConfig>,
     channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
@@ -498,6 +499,11 @@ impl RuntimeBuilder {
         self
     }
 
+    pub fn with_recall_rollout_policy(mut self, policy: RecallRolloutPolicy) -> Self {
+        self.config.recall_rollout_policy = Some(policy);
+        self
+    }
+
     pub fn with_frontier_runtime_policy_store(
         mut self,
         store: Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>,
@@ -690,6 +696,10 @@ impl RuntimeBuilder {
             context_reduction_policy: self.config.context_reduction_policy.unwrap_or_default(),
             frontier_release_default: self.config.frontier_release_default.unwrap_or_default(),
             frontier_kill_switch: self.config.frontier_kill_switch.unwrap_or(false),
+            recall_rollout_policy: self
+                .config
+                .recall_rollout_policy
+                .unwrap_or_else(RecallRolloutPolicy::release_default),
             frontier_runtime_policy_store: self.config.frontier_runtime_policy_store,
             channel_streaming: self.config.channel_streaming.unwrap_or_default(),
             channel_transport_registry: self.config.channel_transport_registry,

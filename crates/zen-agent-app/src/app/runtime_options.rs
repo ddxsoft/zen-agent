@@ -2,6 +2,9 @@ use super::composition::{RuntimeOptions, RuntimeOptionsSnapshot};
 
 impl RuntimeOptions {
     pub(crate) fn snapshot(&self) -> RuntimeOptionsSnapshot {
+        let recall_decision =
+            crate::resolve_recall_runtime_decision(&self.recall_rollout_policy, "runtime-default")
+                .expect("composed recall rollout policy must be valid");
         RuntimeOptionsSnapshot {
             credential_pool_configured: self.credential_pool.is_some(),
             mcp_client_configured: self.mcp_client.is_some(),
@@ -19,6 +22,10 @@ impl RuntimeOptions {
             session_skill_prompt_inheritance_enabled: self.session_skill_prompt_inheritance_enabled,
             frontier_release_default: self.frontier_release_default,
             frontier_kill_switch: self.frontier_kill_switch,
+            recall_rollout_configured_mode: self.recall_rollout_policy.configured_mode,
+            recall_rollout_effective_default: recall_decision.effective_production,
+            recall_rollout_kill_switch: self.recall_rollout_policy.kill_switch,
+            recall_rollout_canary_basis_points: self.recall_rollout_policy.canary_basis_points,
         }
     }
 }
