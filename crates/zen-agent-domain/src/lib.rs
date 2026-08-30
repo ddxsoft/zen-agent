@@ -24,6 +24,7 @@ mod maintenance_job;
 mod managed_runtime;
 mod mcp;
 mod memory;
+mod memory_recall;
 mod model_reliability;
 mod policy;
 mod profile;
@@ -286,6 +287,14 @@ pub use memory::{
     MemoryRecallScoreBreakdown, MemoryRecallStateRate, MemoryRecallZeroMatchBucket, MemoryRecord,
     MemoryRuntimeState, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState,
     MemoryZeroMatchBucketRate, VectorCandidateReadiness,
+};
+pub use memory_recall::{
+    MemoryIdentity, RecallCandidate, RecallChannel, RecallChannelBatch,
+    RecallChannelDegradedReason, RecallChannelHit, RecallChannelRequest, RecallChannelScore,
+    RecallDecisionReason, RecallFusionReasonCount, RecallFusionShadowReport,
+    RAW_RECALL_CHANNEL_COUNT_MAX, RAW_RECALL_HIT_LIMIT_MAX, RAW_RECALL_HIT_LIMIT_MIN,
+    RAW_RECALL_IDENTITY_LIMIT_MAX, RAW_RECALL_MATCHED_TERM_BYTE_LIMIT,
+    RAW_RECALL_MATCHED_TERM_LIMIT, RECALL_FUSION_SHADOW_SCHEMA_REVISION,
 };
 pub use model_reliability::{
     classify_recovery, deterministic_retry_delay_ms, ModelAttemptIdentity, ModelOutputEvidence,
