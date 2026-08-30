@@ -1,7 +1,10 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use anyhow::Result;
 use zen_agent_domain::{
-    MemoryRecallQuery, RecallCandidate, RecallChannelScore, RecallDecisionReason,
-    RecallFusionReasonCount, RecallGateOutput, RecallGatedCandidate, RecallScoringPolicyV1,
+    MemoryIdentity, MemoryRecallQuery, RecallCandidate, RecallCandidateBoosts, RecallChannelScore,
+    RecallDecisionReason, RecallFusionReasonCount, RecallGateOutput, RecallGatedCandidate,
+    RecallScoringPolicyV1, RecallSelectionOutput, RecallSelectionPolicy,
 };
 
 #[derive(Debug, Clone)]
@@ -96,6 +99,82 @@ pub fn normalize_and_gate_recall_candidates(
             .zip(counts)
             .map(|(reason, count)| RecallFusionReasonCount { reason, count })
             .collect(),
+    }
+}
+
+pub fn finalize_recall_selection(
+    admitted: Vec<RecallGatedCandidate>,
+    boosts: &BTreeMap<MemoryIdentity, RecallCandidateBoosts>,
+    policy: &RecallScoringPolicyV1,
+    selection: RecallSelectionPolicy,
+) -> RecallSelectionOutput {
+    let mut counts = [0_u32; RecallDecisionReason::ALL.len()];
+    let mut seen = BTreeSet::new();
+    let mut ranked = Vec::with_capacity(admitted.len());
+
+    for mut gated in admitted {
+        if !seen.insert(gated.candidate.identity.clone()) {
+            increment_reason(&mut counts, RecallDecisionReason::DuplicateMerged);
+            continue;
+        }
+        let applied = boosts
+            .get(&gated.candidate.identity)
+            .copied()
+            .unwrap_or_default();
+        let scope = applied.scope_millis.min(policy.scope_boost_cap_millis);
+        let importance = applied
+            .importance_millis
+            .min(policy.final_relevance_cap_millis);
+        let recency = applied
+            .recency_millis
+            .min(policy.final_relevance_cap_millis);
+        gated.candidate.scope_boost_millis = scope;
+        gated.candidate.final_relevance_millis = gated
+            .base_relevance_millis
+            .saturating_add(scope)
+            .saturating_add(importance)
+            .saturating_add(recency)
+            .min(policy.final_relevance_cap_millis);
+        ranked.push(gated.candidate);
+    }
+
+    ranked.sort_by(|left, right| {
+        right
+            .final_relevance_millis
+            .cmp(&left.final_relevance_millis)
+            .then_with(|| right.base_relevance_millis.cmp(&left.base_relevance_millis))
+            .then_with(|| left.identity.cmp(&right.identity))
+    });
+
+    let mut selected = Vec::with_capacity(selection.top_k.min(ranked.len()));
+    let mut selected_chars = 0usize;
+    for (index, candidate) in ranked.into_iter().enumerate() {
+        if index >= selection.top_k {
+            increment_reason(&mut counts, RecallDecisionReason::TopKExceeded);
+            continue;
+        }
+        let cost = candidate
+            .record
+            .title
+            .len()
+            .saturating_add(candidate.record.content.len());
+        if selected_chars.saturating_add(cost) > selection.char_budget {
+            increment_reason(&mut counts, RecallDecisionReason::RetrievalBudgetExceeded);
+            continue;
+        }
+        selected_chars = selected_chars.saturating_add(cost);
+        increment_reason(&mut counts, RecallDecisionReason::Selected);
+        selected.push(candidate);
+    }
+
+    RecallSelectionOutput {
+        selected,
+        reason_counts: RecallDecisionReason::ALL
+            .into_iter()
+            .zip(counts)
+            .map(|(reason, count)| RecallFusionReasonCount { reason, count })
+            .collect(),
+        selected_chars,
     }
 }
 

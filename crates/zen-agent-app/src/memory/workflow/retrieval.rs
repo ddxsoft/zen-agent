@@ -1,11 +1,13 @@
 use async_trait::async_trait;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, MemoryEvidenceChunk,
     MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
-    MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecord,
-    MemoryVectorCandidate, ModelMessage,
+    MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown,
+    MemoryRecallZeroMatchBucket, MemoryRecord, MemoryVectorCandidate, ModelMessage,
+    RecallDecisionReason, RecallFusionShadowReport, RecallSelectionOutput,
+    RECALL_SCORING_REVISION_V1,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -20,6 +22,10 @@ pub struct HybridRecallPlannerInput {
 }
 
 pub fn plan_hybrid_memory_recall(input: HybridRecallPlannerInput) -> MemoryRecallOutcome {
+    plan_legacy_hybrid_memory_recall(input)
+}
+
+pub fn plan_legacy_hybrid_memory_recall(input: HybridRecallPlannerInput) -> MemoryRecallOutcome {
     if !input.gate.allowed {
         return degraded_fts_outcome(input.fts_outcome, input.gate);
     }
@@ -106,6 +112,78 @@ pub fn plan_hybrid_memory_recall(input: HybridRecallPlannerInput) -> MemoryRecal
         },
         results,
     }
+}
+
+pub fn normalized_candidates_to_outcome(
+    selection: RecallSelectionOutput,
+    merge_report: &RecallFusionShadowReport,
+) -> MemoryRecallOutcome {
+    let budget_drops = reason_count(&selection, RecallDecisionReason::RetrievalBudgetExceeded);
+    let top_k_drops = reason_count(&selection, RecallDecisionReason::TopKExceeded);
+    let selected_count = selection.selected.len() as u32;
+    let results = selection
+        .selected
+        .into_iter()
+        .map(|candidate| {
+            let matched_terms = candidate
+                .channel_scores
+                .iter()
+                .flat_map(|score| score.matched_terms.iter().cloned())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let importance_boost = candidate
+                .final_relevance_millis
+                .saturating_sub(candidate.base_relevance_millis)
+                .saturating_sub(candidate.scope_boost_millis);
+            MemoryRecallResult {
+                record: candidate.record,
+                score: u32::from(candidate.final_relevance_millis),
+                reason: MemoryRecallReason::ContentTermMatch,
+                matched_terms,
+                degraded_reason: None,
+                score_breakdown: Some(MemoryRecallScoreBreakdown {
+                    scoring_version: RECALL_SCORING_REVISION_V1,
+                    title_exact: 0,
+                    title_partial: 0,
+                    content_term: 0,
+                    scope_boost: u32::from(candidate.scope_boost_millis),
+                    importance_boost: u32::from(importance_boost),
+                    recency_boost: 0,
+                    fts_rank_component: None,
+                    vector_score_component: None,
+                    normalized_score_component: Some(u32::from(candidate.base_relevance_millis)),
+                    adapter_path: MemoryRecallAdapterPath::HybridVectorFts,
+                }),
+            }
+        })
+        .collect();
+    MemoryRecallOutcome {
+        results,
+        diagnostics: MemoryRecallDiagnostics {
+            adapter_path: MemoryRecallAdapterPath::HybridVectorFts,
+            candidate_count: merge_report.unique_identity_count,
+            scored_count: merge_report.merged_candidate_count,
+            post_min_score_count: selected_count
+                .saturating_add(budget_drops)
+                .saturating_add(top_k_drops),
+            selected_count,
+            zero_match_bucket: (selected_count == 0).then_some(if budget_drops > 0 {
+                MemoryRecallZeroMatchBucket::BudgetExhausted
+            } else {
+                MemoryRecallZeroMatchBucket::BelowMinScore
+            }),
+            degraded_reason: None,
+        },
+    }
+}
+
+fn reason_count(selection: &RecallSelectionOutput, reason: RecallDecisionReason) -> u32 {
+    selection
+        .reason_counts
+        .iter()
+        .find(|item| item.reason == reason)
+        .map_or(0, |item| item.count)
 }
 
 fn degraded_fts_outcome(

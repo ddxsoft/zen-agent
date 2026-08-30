@@ -502,10 +502,14 @@ pub use memory::workflow::recall_fusion::{
     RecallFusionShadowInput, RecallFusionShadowOutput,
 };
 pub use memory::workflow::recall_scoring::{
-    normalize_and_gate_recall_candidates, normalize_channel_score, RecallScoreNormalizer,
+    finalize_recall_selection, normalize_and_gate_recall_candidates, normalize_channel_score,
+    RecallScoreNormalizer,
 };
+pub use memory::workflow::importance::build_recall_candidate_boosts;
 pub use memory::workflow::retrieval::{
-    plan_hybrid_memory_recall as plan_hybrid_memory_recall_for_test, HybridRecallPlannerInput,
+    normalized_candidates_to_outcome,
+    plan_hybrid_memory_recall as plan_hybrid_memory_recall_for_test,
+    plan_legacy_hybrid_memory_recall, HybridRecallPlannerInput,
 };
 pub use provider_check::{
     run_provider_check, snapshot_from_evidence, ProviderCheckRequest, ProviderCheckRunInput,

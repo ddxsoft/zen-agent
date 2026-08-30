@@ -1,11 +1,74 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use zen_agent_domain::{
-    MemoryRecallOutcome, MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryScope,
+    MemoryIdentity, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult,
+    MemoryRecallScoreBreakdown, MemoryScope, RecallCandidateBoosts, RecallGatedCandidate,
+    RecallScoringPolicyV1,
 };
 use zen_agent_ports::{AcceptedMemoryImportance, CommittedMemoryImportance};
 
 pub(crate) const MAX_IMPORTANCE_RERANK_CANDIDATES: usize = 64;
+
+pub fn build_recall_candidate_boosts(
+    admitted: &[RecallGatedCandidate],
+    query: &MemoryRecallQuery,
+    committed_tags: &[CommittedMemoryImportance],
+    legacy_annotations: &[AcceptedMemoryImportance],
+    policy: &RecallScoringPolicyV1,
+) -> BTreeMap<MemoryIdentity, RecallCandidateBoosts> {
+    let committed_by_memory_id = committed_tags
+        .iter()
+        .fold(HashMap::new(), |mut tags, item| {
+            tags.entry(item.memory_id.clone()).or_insert(item.tag);
+            tags
+        });
+    let legacy_by_memory_id =
+        legacy_annotations
+            .iter()
+            .fold(HashMap::new(), |mut annotations, item| {
+                annotations
+                    .entry(item.memory_id.clone())
+                    .or_insert(item.importance_signal);
+                annotations
+            });
+
+    admitted
+        .iter()
+        .map(|item| {
+            let candidate = &item.candidate;
+            let scope_millis = match candidate.record.scope {
+                MemoryScope::Session
+                    if candidate.record.session_id.as_ref() == query.session_id.as_ref() =>
+                {
+                    30
+                }
+                MemoryScope::Workspace => 6,
+                MemoryScope::User => 4,
+                MemoryScope::Session => 0,
+            }
+            .min(policy.scope_boost_cap_millis);
+            let importance_millis = committed_by_memory_id
+                .get(&candidate.record.memory_id)
+                .map(|tag| tag.recall_boost())
+                .or_else(|| {
+                    legacy_by_memory_id
+                        .get(&candidate.record.memory_id)
+                        .map(|signal| signal.recall_boost())
+                })
+                .unwrap_or_default()
+                .min(u32::from(policy.final_relevance_cap_millis))
+                as u16;
+            (
+                candidate.identity.clone(),
+                RecallCandidateBoosts {
+                    scope_millis,
+                    importance_millis,
+                    recency_millis: 0,
+                },
+            )
+        })
+        .collect()
+}
 
 pub(crate) fn apply_importance_rerank(
     mut outcome: MemoryRecallOutcome,
