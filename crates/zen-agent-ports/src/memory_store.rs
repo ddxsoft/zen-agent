@@ -5,10 +5,11 @@ use zen_agent_domain::{
     MemoryDepositionCandidate, MemoryDepositionRunSummary, MemoryEvidenceChunk,
     MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
     MemoryEvidenceLifecycleState, MemoryEvidenceQuery, MemoryEvidenceReviewState,
-    MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryId, MemoryImportanceRecord,
-    MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
-    MemoryImportanceTag, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult, MemoryRecord,
-    MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState, SessionId,
+    MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryId, MemoryIdentity,
+    MemoryImportanceRecord, MemoryImportanceReviewState, MemoryImportanceSignal,
+    MemoryImportanceSource, MemoryImportanceTag, MemoryRecallOutcome, MemoryRecallQuery,
+    MemoryRecallResult, MemoryRecord, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState,
+    RecallChannelBatch, RecallChannelRequest, SessionId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +38,19 @@ pub trait MemoryStorePort: Send + Sync {
     async fn create_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord>;
     async fn update_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord>;
     async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>>;
+    async fn load_fts_recall_channel(
+        &self,
+        request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch>;
+    async fn load_keyword_recall_channel(
+        &self,
+        request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch>;
+    async fn resolve_recall_records(
+        &self,
+        query: &MemoryRecallQuery,
+        identities: &[MemoryIdentity],
+    ) -> Result<Vec<MemoryRecord>>;
     async fn recall_memories_for_context(
         &self,
         query: MemoryRecallQuery,
@@ -107,6 +121,10 @@ pub trait MemoryVectorIndexPort: Send + Sync {
         &self,
         query: MemoryRecallQuery,
     ) -> Result<Vec<MemoryVectorCandidate>>;
+    async fn load_vector_recall_channel(
+        &self,
+        request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch>;
     async fn delete_memory_vector_index(&self, workspace_id: &str) -> Result<u32>;
 }
 

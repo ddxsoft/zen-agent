@@ -11,13 +11,13 @@ use zen_agent_domain::{
     MemoryDepositionRunSummary, MemoryEvidenceChunk, MemoryEvidenceChunkId,
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId,
-    MemoryImportanceRecord, MemoryImportanceReviewState, MemoryRecallAdapterPath,
+    MemoryIdentity, MemoryImportanceRecord, MemoryImportanceReviewState, MemoryRecallAdapterPath,
     MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery,
     MemoryRecallReason, MemoryRecallResult, MemoryRecallZeroMatchBucket, MemoryRecord, ProfileFact,
-    ProfileFactId, ProfileFactState, RuntimeEventId, RuntimeEventRecord, ScheduleIntent,
-    ScheduleIntentId, ScheduledAutomationExecutionRecord, ScheduledAutomationRun,
-    ScheduledAutomationRunId, SchedulerClaim, SchedulerMutationOutcome, SessionId, StewardshipGoal,
-    StewardshipGoalId, WatchTrigger, WatchTriggerId,
+    ProfileFactId, ProfileFactState, RecallChannelBatch, RecallChannelRequest, RuntimeEventId,
+    RuntimeEventRecord, ScheduleIntent, ScheduleIntentId, ScheduledAutomationExecutionRecord,
+    ScheduledAutomationRun, ScheduledAutomationRunId, SchedulerClaim, SchedulerMutationOutcome,
+    SessionId, StewardshipGoal, StewardshipGoalId, WatchTrigger, WatchTriggerId,
 };
 use zen_agent_ports::{
     AcceptedMemoryImportance, AutonomyStorePort, ClaimedScheduledAutomationRun,
@@ -274,6 +274,28 @@ impl MemoryStorePort for FaultInjectingMemoryStore {
 
     async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
         self.inner.get_memory(memory_id).await
+    }
+
+    async fn load_fts_recall_channel(
+        &self,
+        _request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch> {
+        anyhow::bail!("raw recall channel unsupported by fixture")
+    }
+
+    async fn load_keyword_recall_channel(
+        &self,
+        _request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch> {
+        anyhow::bail!("raw recall channel unsupported by fixture")
+    }
+
+    async fn resolve_recall_records(
+        &self,
+        _query: &MemoryRecallQuery,
+        _identities: &[MemoryIdentity],
+    ) -> Result<Vec<MemoryRecord>> {
+        anyhow::bail!("raw recall channel unsupported by fixture")
     }
 
     async fn recall_memories_for_context(

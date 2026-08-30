@@ -913,13 +913,13 @@ mod tests {
         MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
         MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
         MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState,
-        MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryImportanceRecord,
-        MemoryImportanceReviewState, MemoryRecallAdapterPath, MemoryRecallDiagnostics,
-        MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult, MemoryRecallScoreBreakdown,
-        MemoryRecord, ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope,
-        ProfileFactState, SessionId, SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId,
-        SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness, SkillVersionId,
-        SkillVersionRolloutState,
+        MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryIdentity,
+        MemoryImportanceRecord, MemoryImportanceReviewState, MemoryRecallAdapterPath,
+        MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult,
+        MemoryRecallScoreBreakdown, MemoryRecord, ProfileFact, ProfileFactId, ProfileFactKind,
+        ProfileFactScope, ProfileFactState, RecallChannelBatch, RecallChannelRequest, SessionId,
+        SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
+        SkillVersion, SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
     };
     use zen_agent_ports::{
         AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
@@ -1488,6 +1488,28 @@ mod tests {
                 .iter()
                 .find(|memory| &memory.memory_id == memory_id)
                 .cloned())
+        }
+
+        async fn load_fts_recall_channel(
+            &self,
+            _request: RecallChannelRequest,
+        ) -> Result<RecallChannelBatch> {
+            anyhow::bail!("raw recall channel unsupported by fixture")
+        }
+
+        async fn load_keyword_recall_channel(
+            &self,
+            _request: RecallChannelRequest,
+        ) -> Result<RecallChannelBatch> {
+            anyhow::bail!("raw recall channel unsupported by fixture")
+        }
+
+        async fn resolve_recall_records(
+            &self,
+            _query: &MemoryRecallQuery,
+            _identities: &[MemoryIdentity],
+        ) -> Result<Vec<MemoryRecord>> {
+            anyhow::bail!("raw recall channel unsupported by fixture")
         }
 
         async fn recall_memories_for_context(

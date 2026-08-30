@@ -11,7 +11,7 @@ use zen_agent_domain::{
     MemoryImportanceTag, MemoryRecallAdapterPath, MemoryRecallDegradedReason,
     MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
     MemoryRecallResult, MemoryRecord, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState,
-    SessionId, TaskId,
+    RecallChannel, RecallChannelBatch, RecallChannelRequest, SessionId, TaskId,
 };
 use zen_agent_ports::{
     AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
@@ -19,7 +19,10 @@ use zen_agent_ports::{
     MemoryVectorIndexPort,
 };
 
-struct InMemoryFakeStore;
+#[derive(Default)]
+struct InMemoryFakeStore {
+    raw_requests: std::sync::Mutex<Vec<(RecallChannel, RecallChannelRequest)>>,
+}
 
 #[derive(Default)]
 struct InMemoryDepositionStore {
@@ -40,6 +43,30 @@ impl MemoryStorePort for InMemoryFakeStore {
 
     async fn get_memory(&self, _memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
         Ok(None)
+    }
+
+    async fn load_fts_recall_channel(
+        &self,
+        request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch> {
+        self.record_raw_request(RecallChannel::Fts, request.clone());
+        Ok(empty_raw_batch(RecallChannel::Fts, &request))
+    }
+
+    async fn load_keyword_recall_channel(
+        &self,
+        request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch> {
+        self.record_raw_request(RecallChannel::Keyword, request.clone());
+        Ok(empty_raw_batch(RecallChannel::Keyword, &request))
+    }
+
+    async fn resolve_recall_records(
+        &self,
+        _query: &MemoryRecallQuery,
+        _identities: &[zen_agent_domain::MemoryIdentity],
+    ) -> Result<Vec<MemoryRecord>> {
+        Ok(Vec::new())
     }
 
     async fn recall_memories_for_context(
@@ -174,8 +201,35 @@ impl MemoryVectorIndexPort for InMemoryFakeStore {
         Ok(Vec::new())
     }
 
+    async fn load_vector_recall_channel(
+        &self,
+        request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch> {
+        self.record_raw_request(RecallChannel::Vector, request.clone());
+        Ok(empty_raw_batch(RecallChannel::Vector, &request))
+    }
+
     async fn delete_memory_vector_index(&self, _workspace_id: &str) -> Result<u32> {
         Ok(0)
+    }
+}
+
+impl InMemoryFakeStore {
+    fn record_raw_request(&self, channel: RecallChannel, request: RecallChannelRequest) {
+        self.raw_requests
+            .lock()
+            .expect("raw request lock poisoned")
+            .push((channel, request));
+    }
+}
+
+fn empty_raw_batch(channel: RecallChannel, _request: &RecallChannelRequest) -> RecallChannelBatch {
+    RecallChannelBatch {
+        channel,
+        hits: Vec::new(),
+        scanned_count: 0,
+        truncated: false,
+        degraded_reason: None,
     }
 }
 
@@ -416,8 +470,79 @@ impl MemoryDepositionStorePort for InMemoryDepositionStore {
 }
 
 #[tokio::test]
+async fn raw_recall_port_preserves_bounded_requests_for_every_channel() -> Result<()> {
+    let store = InMemoryFakeStore::default();
+
+    for (limit, expected_hit_limit) in [(1, 32), (20, 80), (usize::MAX, 128)] {
+        let query = MemoryRecallQuery {
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+            prompt: "release plan".to_owned(),
+            limit,
+            char_budget: 777,
+            min_score: Some(73),
+            now: OffsetDateTime::UNIX_EPOCH,
+        };
+        let request = RecallChannelRequest::for_query(query.clone());
+        assert_eq!(request.hit_limit, expected_hit_limit);
+
+        let lexical_port: &dyn MemoryStorePort = &store;
+        let fts = lexical_port
+            .load_fts_recall_channel(request.clone())
+            .await?;
+        fts.validate_for(&request, RecallChannel::Fts)?;
+        let keyword = lexical_port
+            .load_keyword_recall_channel(request.clone())
+            .await?;
+        keyword.validate_for(&request, RecallChannel::Keyword)?;
+
+        let vector_port: &dyn MemoryVectorIndexPort = &store;
+        let vector = vector_port
+            .load_vector_recall_channel(request.clone())
+            .await?;
+        vector.validate_for(&request, RecallChannel::Vector)?;
+    }
+
+    let recorded = store
+        .raw_requests
+        .lock()
+        .expect("raw request lock poisoned");
+    assert_eq!(recorded.len(), 9);
+    for (_, request) in recorded.iter() {
+        assert_eq!(request.query.char_budget, 777);
+        assert_eq!(request.query.min_score, Some(73));
+        assert!(matches!(request.hit_limit, 32 | 80 | 128));
+        assert_eq!(
+            request.hit_limit,
+            request.query.limit.saturating_mul(4).clamp(32, 128)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn raw_recall_port_authoritative_resolution_is_object_safe() -> Result<()> {
+    let store = InMemoryFakeStore::default();
+    let query = MemoryRecallQuery {
+        workspace_id: "default".to_owned(),
+        session_id: None,
+        scopes: vec![MemoryScope::Workspace],
+        prompt: "release plan".to_owned(),
+        limit: 4,
+        char_budget: 1024,
+        min_score: Some(10),
+        now: OffsetDateTime::UNIX_EPOCH,
+    };
+
+    let port: &dyn MemoryStorePort = &store;
+    assert!(port.resolve_recall_records(&query, &[]).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn memory_store_port_exposes_context_query_contract() -> Result<()> {
-    let store = InMemoryFakeStore;
+    let store = InMemoryFakeStore::default();
     let records = store.list_memories_for_context("default", None).await?;
     assert!(records.is_empty());
     Ok(())
@@ -436,7 +561,7 @@ fn memory_quality_rollup_port_contract_is_service_owned() {
 
 #[tokio::test]
 async fn memory_vector_index_port_is_optional_and_rebuildable() -> Result<()> {
-    let store = InMemoryFakeStore;
+    let store = InMemoryFakeStore::default();
     assert_eq!(
         store.inspect_memory_vector_index("default").await?.as_str(),
         "disabled"
@@ -461,7 +586,7 @@ async fn memory_vector_index_port_is_optional_and_rebuildable() -> Result<()> {
 
 #[tokio::test]
 async fn memory_store_port_exposes_selective_recall_contract() -> Result<()> {
-    let store = InMemoryFakeStore;
+    let store = InMemoryFakeStore::default();
     let results = store
         .recall_memories_for_context(MemoryRecallQuery {
             workspace_id: "default".to_owned(),
@@ -494,7 +619,7 @@ async fn memory_store_port_exposes_selective_recall_contract() -> Result<()> {
 
 #[tokio::test]
 async fn legacy_recall_vector_path_does_not_apply_importance_boost() -> Result<()> {
-    let store = InMemoryFakeStore;
+    let store = InMemoryFakeStore::default();
     let results = store
         .recall_memories_for_context(MemoryRecallQuery {
             workspace_id: "default".to_owned(),
@@ -519,7 +644,7 @@ async fn legacy_recall_vector_path_does_not_apply_importance_boost() -> Result<(
 
 #[tokio::test]
 async fn memory_evidence_store_port_exposes_ingest_and_query_contract() -> Result<()> {
-    let store = InMemoryFakeStore;
+    let store = InMemoryFakeStore::default();
     let receipt = store
         .ingest_memory_evidence(MemoryEvidenceIngestBatch {
             workspace_id: "default".to_owned(),

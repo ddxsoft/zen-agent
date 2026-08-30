@@ -11,11 +11,12 @@ use zen_agent_domain::{
     MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
     MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
     MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink,
-    MemoryFtsBackfillStatus, MemoryId, MemoryImportanceRecord, MemoryImportanceReviewState,
-    MemoryImportanceSignal, MemoryImportanceSource, MemoryImportanceTag, MemoryRecallAdapterPath,
-    MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
-    MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecallZeroMatchBucket, MemoryRecord,
-    MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState, SessionId, TaskId,
+    MemoryFtsBackfillStatus, MemoryId, MemoryIdentity, MemoryImportanceRecord,
+    MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
+    MemoryImportanceTag, MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome,
+    MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown,
+    MemoryRecallZeroMatchBucket, MemoryRecord, MemoryScope, MemoryVectorCandidate,
+    MemoryVectorIndexState, RecallChannelBatch, RecallChannelRequest, SessionId, TaskId,
 };
 use zen_agent_ports::{
     AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
@@ -113,6 +114,28 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         .await?;
 
         row.map(map_memory_row).transpose()
+    }
+
+    async fn load_fts_recall_channel(
+        &self,
+        _request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch> {
+        anyhow::bail!("raw recall channel unsupported by fixture")
+    }
+
+    async fn load_keyword_recall_channel(
+        &self,
+        _request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch> {
+        anyhow::bail!("raw recall channel unsupported by fixture")
+    }
+
+    async fn resolve_recall_records(
+        &self,
+        _query: &MemoryRecallQuery,
+        _identities: &[MemoryIdentity],
+    ) -> Result<Vec<MemoryRecord>> {
+        anyhow::bail!("raw recall channel unsupported by fixture")
     }
 
     async fn recall_memories_for_context(
@@ -535,6 +558,13 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected() as u32)
+    }
+
+    async fn load_vector_recall_channel(
+        &self,
+        _request: RecallChannelRequest,
+    ) -> Result<RecallChannelBatch> {
+        anyhow::bail!("raw recall channel unsupported by fixture")
     }
 }
 
