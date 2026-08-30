@@ -1,6 +1,6 @@
 use anyhow::Result;
 use sqlx::Row;
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
@@ -13,12 +13,204 @@ use zen_agent_domain::{
     MemoryEvidenceSourceLink, MemoryFtsBackfillStatus, MemoryImportanceRecord,
     MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
     MemoryImportanceTag, MemoryRecallQuery, MemoryRecallReason, MemoryRecord, MemoryScope,
-    MemoryVectorIndexState, SessionId, SessionLifecycleState, SessionRecord, TaskId,
+    MemoryVectorIndexState, RecallChannel, RecallChannelDegradedReason, RecallChannelRequest,
+    SessionId, SessionLifecycleState, SessionRecord, TaskId,
 };
 use zen_agent_ports::{
     MaintenanceJobStorePort, MemoryDepositionStorePort, MemoryEvidenceStorePort,
     MemoryFtsMaintenancePort, MemoryStorePort, MemoryVectorIndexPort, SessionStorePort,
 };
+
+#[tokio::test]
+async fn raw_recall_lexical_channels_ignore_legacy_limits_and_are_stable() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("raw-lexical")).await?;
+    for index in 0..40 {
+        store
+            .create_memory(make_workspace_memory(
+                "default",
+                &format!("signal {index:03}"),
+                "shared signal content",
+            ))
+            .await?;
+    }
+    let request = RecallChannelRequest::for_query(raw_recall_query(1, u32::MAX));
+    assert_eq!(request.hit_limit, 32);
+
+    let fts_first = store.load_fts_recall_channel(request.clone()).await?;
+    let fts_second = store.load_fts_recall_channel(request.clone()).await?;
+    assert_eq!(fts_first, fts_second);
+    assert_eq!(fts_first.hits.len(), 32);
+    assert!(fts_first.truncated);
+    fts_first.validate_for(&request, RecallChannel::Fts)?;
+
+    let keyword_first = store.load_keyword_recall_channel(request.clone()).await?;
+    let keyword_second = store.load_keyword_recall_channel(request.clone()).await?;
+    assert_eq!(keyword_first, keyword_second);
+    assert_eq!(keyword_first.hits.len(), 32);
+    assert!(keyword_first.truncated);
+    keyword_first.validate_for(&request, RecallChannel::Keyword)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn raw_recall_lexical_channels_enforce_scope_and_exclude_scope_boost() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("raw-scope")).await?;
+    let session = make_idle_session();
+    let session_id = session.session_id.clone();
+    store.create_session(session).await?;
+    let other_session = make_idle_session();
+    let other_session_id = other_session.session_id.clone();
+    store.create_session(other_session).await?;
+    let eligible = [
+        make_user_memory("signal", "shared signal content"),
+        make_workspace_memory("default", "signal", "shared signal content"),
+        make_session_memory(
+            "default",
+            session_id.clone(),
+            "signal",
+            "shared signal content",
+        ),
+    ];
+    for memory in eligible.iter().cloned() {
+        store.create_memory(memory).await?;
+    }
+    store
+        .create_memory(make_workspace_memory(
+            "other",
+            "signal",
+            "shared signal content",
+        ))
+        .await?;
+    store
+        .create_memory(make_session_memory(
+            "default",
+            other_session_id,
+            "signal",
+            "shared signal content",
+        ))
+        .await?;
+
+    let mut query = raw_recall_query(8, u32::MAX);
+    query.session_id = Some(session_id);
+    query.scopes = vec![
+        MemoryScope::User,
+        MemoryScope::Workspace,
+        MemoryScope::Session,
+    ];
+    let request = RecallChannelRequest::for_query(query);
+    let keyword = store.load_keyword_recall_channel(request.clone()).await?;
+    assert_eq!(keyword.hits.len(), 3);
+    assert!(keyword
+        .hits
+        .windows(2)
+        .all(|pair| pair[0].score.native_score_micros == pair[1].score.native_score_micros));
+    let eligible_ids = eligible
+        .iter()
+        .map(|memory| memory.memory_id.clone())
+        .collect::<std::collections::HashSet<_>>();
+    assert!(keyword
+        .hits
+        .iter()
+        .all(|hit| eligible_ids.contains(&hit.identity.0)));
+
+    let fts = store.load_fts_recall_channel(request).await?;
+    assert_eq!(fts.hits.len(), 3);
+    assert!(fts
+        .hits
+        .iter()
+        .all(|hit| eligible_ids.contains(&hit.identity.0)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn raw_recall_keyword_reports_payload_cap_and_fts_caps_at_128() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("raw-caps")).await?;
+    for index in 0..129 {
+        store
+            .create_memory(make_workspace_memory(
+                "default",
+                &format!("signal {index:03}"),
+                "signal",
+            ))
+            .await?;
+    }
+    let request = RecallChannelRequest::for_query(raw_recall_query(usize::MAX, u32::MAX));
+    let fts = store.load_fts_recall_channel(request).await?;
+    assert_eq!(fts.hits.len(), 128);
+    assert!(fts.truncated);
+
+    let payload_store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("raw-payload-cap")).await?;
+    payload_store
+        .create_memory(make_workspace_memory(
+            "default",
+            "signal",
+            &format!("signal {}", "x".repeat(256 * 1024)),
+        ))
+        .await?;
+    let keyword = payload_store
+        .load_keyword_recall_channel(RecallChannelRequest::for_query(raw_recall_query(
+            4,
+            u32::MAX,
+        )))
+        .await?;
+    assert!(keyword.truncated);
+    assert_eq!(
+        keyword.degraded_reason,
+        Some(RecallChannelDegradedReason::PayloadLimitExceeded)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn raw_recall_authoritative_resolution_reads_current_store_content() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("raw-resolve")).await?;
+    let mut memory = make_workspace_memory("default", "signal", "current store content");
+    store.create_memory(memory.clone()).await?;
+    memory.content = "updated authoritative content".to_owned();
+    store.update_memory(memory.clone()).await?;
+    let identity = zen_agent_domain::MemoryIdentity(memory.memory_id.clone());
+    let records = store
+        .resolve_recall_records(
+            &raw_recall_query(4, u32::MAX),
+            &[identity.clone(), identity],
+        )
+        .await?;
+    assert_eq!(records, vec![memory]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn raw_recall_exclusive_lock_is_bounded_by_adapter_timeout() -> Result<()> {
+    let db_url = temp_sqlite_database_url("raw-timeout");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store
+        .create_memory(make_workspace_memory("default", "signal", "signal"))
+        .await?;
+    let lock_pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let mut lock = lock_pool.acquire().await?;
+    sqlx::query("BEGIN EXCLUSIVE").execute(&mut *lock).await?;
+    let blocked_store = store.clone();
+    let blocked_writer = tokio::spawn(async move {
+        blocked_store
+            .create_memory(make_workspace_memory("default", "blocked writer", "signal"))
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(3),
+        store.load_keyword_recall_channel(RecallChannelRequest::for_query(raw_recall_query(4, 1))),
+    )
+    .await;
+    sqlx::query("ROLLBACK").execute(&mut *lock).await?;
+    tokio::time::timeout(Duration::from_secs(3), blocked_writer)
+        .await
+        .expect("blocked writer should resume after rollback")??;
+    assert!(result.is_ok(), "adapter call exceeded three seconds");
+    assert!(result.expect("bounded result").is_err());
+    Ok(())
+}
 
 #[tokio::test]
 async fn sqlite_memory_fts_schema_is_created() -> Result<()> {
@@ -1393,6 +1585,19 @@ fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
     sqlite_url_from_path(path)
+}
+
+fn raw_recall_query(limit: usize, min_score: u32) -> MemoryRecallQuery {
+    MemoryRecallQuery {
+        workspace_id: "default".to_owned(),
+        session_id: None,
+        scopes: vec![MemoryScope::Workspace],
+        prompt: "signal".to_owned(),
+        limit,
+        char_budget: 1,
+        min_score: Some(min_score),
+        now: OffsetDateTime::UNIX_EPOCH,
+    }
 }
 
 fn sqlite_url_from_path(path: PathBuf) -> String {

@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sqlx::{QueryBuilder, Row};
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Duration};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
@@ -16,7 +16,9 @@ use zen_agent_domain::{
     MemoryImportanceTag, MemoryRecallAdapterPath, MemoryRecallDiagnostics, MemoryRecallOutcome,
     MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecallScoreBreakdown,
     MemoryRecallZeroMatchBucket, MemoryRecord, MemoryScope, MemoryVectorCandidate,
-    MemoryVectorIndexState, RecallChannelBatch, RecallChannelRequest, SessionId, TaskId,
+    MemoryVectorIndexState, RecallChannel, RecallChannelBatch, RecallChannelDegradedReason,
+    RecallChannelHit, RecallChannelRequest, RecallChannelScore, SessionId, TaskId,
+    RAW_RECALL_IDENTITY_LIMIT_MAX,
 };
 use zen_agent_ports::{
     AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
@@ -26,6 +28,10 @@ use zen_agent_ports::{
 
 use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
+
+const RAW_KEYWORD_SCAN_LIMIT: usize = 512;
+const RAW_RECALL_PAYLOAD_BYTE_LIMIT: usize = 256 * 1024;
+const RAW_RECALL_IO_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[async_trait]
 impl MemoryStorePort for SqliteRuntimeStateStore {
@@ -118,24 +124,211 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
 
     async fn load_fts_recall_channel(
         &self,
-        _request: RecallChannelRequest,
+        request: RecallChannelRequest,
     ) -> Result<RecallChannelBatch> {
-        anyhow::bail!("raw recall channel unsupported by fixture")
+        request.validate()?;
+        let terms = tokenize_recall_prompt(&request.query.prompt);
+        if terms.is_empty() {
+            return Ok(empty_recall_channel_batch(RecallChannel::Fts));
+        }
+        let match_query = terms
+            .iter()
+            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let rows = tokio::time::timeout(
+            RAW_RECALL_IO_TIMEOUT,
+            sqlx::query(
+                "SELECT memories.memory_id, memories.title, memories.content, bm25(memory_fts, 4.0, 1.0) AS rank FROM memory_fts JOIN memories ON memory_fts.memory_id = memories.memory_id WHERE memory_fts MATCH ?1 AND ((?4 = 1 AND memories.scope = 'USER') OR (?5 = 1 AND memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2) OR (?6 = 1 AND memories.scope = 'SESSION' AND memories.workspace_id = ?2 AND memories.session_id = ?3)) ORDER BY rank ASC, memories.memory_id ASC LIMIT ?7",
+            )
+            .bind(match_query)
+            .bind(&request.query.workspace_id)
+            .bind(request.query.session_id.as_ref().map(|id| id.0.to_string()))
+            .bind(request.query.scopes.contains(&MemoryScope::User))
+            .bind(request.query.scopes.contains(&MemoryScope::Workspace))
+            .bind(request.query.scopes.contains(&MemoryScope::Session))
+            .bind(request.hit_limit.saturating_add(1) as i64)
+            .fetch_all(&self.pool),
+        )
+        .await
+        .map_err(|_| anyhow!("raw FTS recall timed out"))??;
+
+        let scanned_count = saturating_u32(rows.len());
+        let mut hits = rows
+            .into_iter()
+            .map(|row| {
+                let title = row.get::<&str, _>("title").to_ascii_lowercase();
+                let content = row.get::<&str, _>("content").to_ascii_lowercase();
+                Ok(RecallChannelHit {
+                    identity: MemoryIdentity(MemoryId(Uuid::parse_str(
+                        row.get::<&str, _>("memory_id"),
+                    )?)),
+                    score: RecallChannelScore {
+                        channel: RecallChannel::Fts,
+                        native_score_micros: fts_native_score_micros(row.get::<f64, _>("rank"))?,
+                        score_revision: 1,
+                        matched_terms: terms
+                            .iter()
+                            .filter(|term| {
+                                term.len() <= zen_agent_domain::RAW_RECALL_MATCHED_TERM_BYTE_LIMIT
+                                    && (title.contains(term.as_str())
+                                        || content.contains(term.as_str()))
+                            })
+                            .take(zen_agent_domain::RAW_RECALL_MATCHED_TERM_LIMIT)
+                            .cloned()
+                            .collect(),
+                        index_revision: None,
+                    },
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        hits.sort_by(raw_recall_hit_order);
+        let truncated = hits.len() > request.hit_limit;
+        hits.truncate(request.hit_limit);
+        Ok(RecallChannelBatch {
+            channel: RecallChannel::Fts,
+            hits,
+            scanned_count,
+            truncated,
+            degraded_reason: truncated
+                .then_some(RecallChannelDegradedReason::ProviderNativePrefilter),
+        })
     }
 
     async fn load_keyword_recall_channel(
         &self,
-        _request: RecallChannelRequest,
+        request: RecallChannelRequest,
     ) -> Result<RecallChannelBatch> {
-        anyhow::bail!("raw recall channel unsupported by fixture")
+        request.validate()?;
+        let terms = tokenize_recall_prompt(&request.query.prompt);
+        if terms.is_empty() {
+            return Ok(empty_recall_channel_batch(RecallChannel::Keyword));
+        }
+        let rows = tokio::time::timeout(
+            RAW_RECALL_IO_TIMEOUT,
+            sqlx::query(
+                "SELECT memory_id, title, content FROM memories WHERE (?3 = 1 AND scope = 'USER') OR (?4 = 1 AND scope = 'WORKSPACE' AND workspace_id = ?1) OR (?5 = 1 AND scope = 'SESSION' AND workspace_id = ?1 AND session_id = ?2) ORDER BY memory_id ASC LIMIT ?6",
+            )
+            .bind(&request.query.workspace_id)
+            .bind(request.query.session_id.as_ref().map(|id| id.0.to_string()))
+            .bind(request.query.scopes.contains(&MemoryScope::User))
+            .bind(request.query.scopes.contains(&MemoryScope::Workspace))
+            .bind(request.query.scopes.contains(&MemoryScope::Session))
+            .bind(RAW_KEYWORD_SCAN_LIMIT.saturating_add(1) as i64)
+            .fetch_all(&self.pool),
+        )
+        .await
+        .map_err(|_| anyhow!("raw keyword recall timed out"))??;
+
+        let provider_prefiltered = rows.len() > RAW_KEYWORD_SCAN_LIMIT;
+        let mut payload_bytes = 0usize;
+        let mut scanned_count = 0usize;
+        let mut payload_limited = false;
+        let mut hits = Vec::new();
+        for row in rows.into_iter().take(RAW_KEYWORD_SCAN_LIMIT) {
+            let title = row.get::<&str, _>("title");
+            let content = row.get::<&str, _>("content");
+            let next_bytes = title.len().saturating_add(content.len());
+            if payload_bytes.saturating_add(next_bytes) > RAW_RECALL_PAYLOAD_BYTE_LIMIT {
+                payload_limited = true;
+                break;
+            }
+            payload_bytes = payload_bytes.saturating_add(next_bytes);
+            scanned_count = scanned_count.saturating_add(1);
+            if let Some((native_score_micros, matched_terms)) =
+                keyword_native_score(title, content, &request.query.prompt, &terms)
+            {
+                hits.push(RecallChannelHit {
+                    identity: MemoryIdentity(MemoryId(Uuid::parse_str(
+                        row.get::<&str, _>("memory_id"),
+                    )?)),
+                    score: RecallChannelScore {
+                        channel: RecallChannel::Keyword,
+                        native_score_micros,
+                        score_revision: 1,
+                        matched_terms,
+                        index_revision: None,
+                    },
+                });
+            }
+        }
+        hits.sort_by(raw_recall_hit_order);
+        let hit_limited = hits.len() > request.hit_limit;
+        hits.truncate(request.hit_limit);
+        let truncated = provider_prefiltered || payload_limited || hit_limited;
+        let degraded_reason = if payload_limited {
+            Some(RecallChannelDegradedReason::PayloadLimitExceeded)
+        } else if provider_prefiltered {
+            Some(RecallChannelDegradedReason::ProviderNativePrefilter)
+        } else {
+            None
+        };
+        Ok(RecallChannelBatch {
+            channel: RecallChannel::Keyword,
+            hits,
+            scanned_count: saturating_u32(scanned_count),
+            truncated,
+            degraded_reason,
+        })
     }
 
     async fn resolve_recall_records(
         &self,
-        _query: &MemoryRecallQuery,
-        _identities: &[MemoryIdentity],
+        query: &MemoryRecallQuery,
+        identities: &[MemoryIdentity],
     ) -> Result<Vec<MemoryRecord>> {
-        anyhow::bail!("raw recall channel unsupported by fixture")
+        query.validate()?;
+        anyhow::ensure!(
+            identities.len() <= RAW_RECALL_IDENTITY_LIMIT_MAX,
+            "raw recall identity limit exceeded"
+        );
+        let mut identities = identities.to_vec();
+        identities.sort();
+        identities.dedup();
+        if identities.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut builder = QueryBuilder::new(
+            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE memory_id IN (",
+        );
+        {
+            let mut separated = builder.separated(", ");
+            for identity in &identities {
+                separated.push_bind(identity.0 .0.to_string());
+            }
+        }
+        builder.push(") AND ((");
+        builder
+            .push_bind(query.scopes.contains(&MemoryScope::User))
+            .push(" = 1 AND scope = 'USER') OR (")
+            .push_bind(query.scopes.contains(&MemoryScope::Workspace))
+            .push(" = 1 AND scope = 'WORKSPACE' AND workspace_id = ")
+            .push_bind(&query.workspace_id)
+            .push(") OR (")
+            .push_bind(query.scopes.contains(&MemoryScope::Session))
+            .push(" = 1 AND scope = 'SESSION' AND workspace_id = ")
+            .push_bind(&query.workspace_id)
+            .push(" AND session_id = ")
+            .push_bind(query.session_id.as_ref().map(|id| id.0.to_string()))
+            .push(")) ORDER BY memory_id ASC");
+        let rows =
+            tokio::time::timeout(RAW_RECALL_IO_TIMEOUT, builder.build().fetch_all(&self.pool))
+                .await
+                .map_err(|_| anyhow!("authoritative recall resolution timed out"))??;
+        let mut records = rows
+            .into_iter()
+            .map(map_memory_row)
+            .collect::<Result<Vec<_>>>()?;
+        for record in &records {
+            record.validate()?;
+            anyhow::ensure!(
+                query.scopes.contains(&record.scope) && memory_matches_query_scope(record, query),
+                "authoritative recall record escaped query scope"
+            );
+        }
+        records.sort_by(|left, right| left.memory_id.0.cmp(&right.memory_id.0));
+        Ok(records)
     }
 
     async fn recall_memories_for_context(
@@ -650,6 +843,73 @@ fn tokenize_recall_prompt(prompt: &str) -> Vec<String> {
             }
         })
         .collect()
+}
+
+fn empty_recall_channel_batch(channel: RecallChannel) -> RecallChannelBatch {
+    RecallChannelBatch {
+        channel,
+        hits: Vec::new(),
+        scanned_count: 0,
+        truncated: false,
+        degraded_reason: None,
+    }
+}
+
+fn saturating_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+fn fts_native_score_micros(rank: f64) -> Result<i64> {
+    anyhow::ensure!(rank.is_finite(), "non-finite FTS rank");
+    Ok((-rank * 1_000_000.0)
+        .round()
+        .clamp(i64::MIN as f64, i64::MAX as f64) as i64)
+}
+
+fn keyword_native_score(
+    title: &str,
+    content: &str,
+    prompt: &str,
+    terms: &[String],
+) -> Option<(i64, Vec<String>)> {
+    let title = title.to_ascii_lowercase();
+    let content = content.to_ascii_lowercase();
+    let prompt = prompt.trim().to_ascii_lowercase();
+    let mut title_exact = 0u32;
+    let mut title_partial = 0u32;
+    let mut content_term = 0u32;
+    let mut matched_terms = Vec::new();
+    if !prompt.is_empty() && title.contains(&prompt) {
+        title_exact = 60;
+    }
+    for term in terms {
+        let title_match = title.contains(term);
+        let content_match = content.contains(term);
+        if title_match {
+            title_partial = title_partial.saturating_add(20);
+        }
+        if content_match {
+            content_term = content_term.saturating_add(8);
+        }
+        if (title_match || content_match)
+            && term.len() <= zen_agent_domain::RAW_RECALL_MATCHED_TERM_BYTE_LIMIT
+            && matched_terms.len() < zen_agent_domain::RAW_RECALL_MATCHED_TERM_LIMIT
+        {
+            matched_terms.push(term.clone());
+        }
+    }
+    let native_score = title_exact
+        .saturating_add(title_partial)
+        .saturating_add(content_term);
+    (native_score > 0).then(|| (i64::from(native_score) * 1_000, matched_terms))
+}
+
+fn raw_recall_hit_order(left: &RecallChannelHit, right: &RecallChannelHit) -> std::cmp::Ordering {
+    right
+        .score
+        .native_score_micros
+        .cmp(&left.score.native_score_micros)
+        .then_with(|| left.identity.cmp(&right.identity))
 }
 
 fn memory_scope_rank(scope: &MemoryScope) -> i64 {
