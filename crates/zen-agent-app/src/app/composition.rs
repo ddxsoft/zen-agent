@@ -601,7 +601,7 @@ impl RuntimeServices {
             allowed_backend_ids: knowledge_deps.allowed_backend_ids,
             operator: knowledge_deps.operator,
         }));
-        let prompt_context = Arc::new(PromptContextService::new_with_policy(
+        let prompt_context = Arc::new(PromptContextService::new_with_policies(
             PromptContextServiceDeps {
                 memories: handles.memories.clone(),
                 memory_deposition: handles.memory_deposition.clone(),
@@ -613,6 +613,7 @@ impl RuntimeServices {
                 knowledge: Some(knowledge.clone()),
             },
             options.context_budget_policy.clone(),
+            options.recall_rollout_policy.clone(),
         ));
         let task = Arc::new(TaskService::new(TaskServiceDeps {
             tasks: handles.tasks.clone(),

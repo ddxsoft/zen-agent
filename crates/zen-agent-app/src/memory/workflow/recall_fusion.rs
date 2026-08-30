@@ -36,6 +36,18 @@ pub async fn execute_recall_fusion_shadow(
     include_vector: bool,
     production: MemoryRecallOutcome,
 ) -> RecallFusionShadowExecution {
+    let shadow = execute_recall_fusion(memory_store, vector_store, query, include_vector).await;
+    RecallFusionShadowExecution { production, shadow }
+}
+
+/// Executes each enabled raw recall channel once and resolves the resulting
+/// identities once against the authoritative memory store.
+pub async fn execute_recall_fusion(
+    memory_store: &dyn MemoryStorePort,
+    vector_store: Option<&dyn MemoryVectorIndexPort>,
+    query: MemoryRecallQuery,
+    include_vector: bool,
+) -> RecallFusionShadowOutput {
     let started = Instant::now();
     let request = RecallChannelRequest::for_query(query.clone());
     let (fts, keyword, vector) = tokio::join!(
@@ -77,7 +89,7 @@ pub async fn execute_recall_fusion_shadow(
         authoritative_store_degraded,
     });
     shadow.report.elapsed_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-    RecallFusionShadowExecution { production, shadow }
+    shadow
 }
 
 pub fn merge_recall_fusion_shadow(input: RecallFusionShadowInput) -> RecallFusionShadowOutput {

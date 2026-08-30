@@ -12,8 +12,8 @@ use zen_agent_domain::{
     MemoryId, MemoryIdentity, MemoryRecallAdapterPath, MemoryRecallDiagnostics,
     MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult, MemoryRecord,
     MemoryScope, MemoryVectorCandidate, MemoryVectorIndexState, RecallChannel, RecallChannelBatch,
-    RecallChannelHit, RecallChannelRequest, RecallChannelScore, RecallDecisionReason, SessionId,
-    SessionLifecycleState, SessionRecord,
+    RecallChannelHit, RecallChannelRequest, RecallChannelScore, RecallDecisionReason,
+    RecallScoringPolicyV1, SessionId, SessionLifecycleState, SessionRecord,
 };
 use zen_agent_ports::{
     MemoryQualityRecallEvent, MemoryStorePort, MemoryVectorIndexPort, SessionStorePort,
@@ -200,9 +200,8 @@ async fn legacy_sqlite_session_scope_can_survive_without_term_match() -> Result<
 }
 
 #[test]
-#[ignore = "M2 Task 8 switches production to normalized identity-first recall"]
 fn production_recall_selects_each_identity_once() {
-    let outcome = plan_legacy_fixture(
+    let outcome = plan_normalized_fixture(
         recall_query(),
         vec![fts_hit(shared_id(), 100, 12), fts_hit(middle_id(), 500, 12)],
         vec![vector_hit(shared_id(), 900, 12)],
@@ -212,15 +211,88 @@ fn production_recall_selects_each_identity_once() {
 }
 
 #[tokio::test]
-#[ignore = "M2 Task 8 moves shared relevance gate before all boosts"]
 async fn unmatched_session_memory_does_not_cross_shared_relevance_gate() -> Result<()> {
     let (store, query, _) = sqlite_unmatched_session_fixture().await?;
-    let outcome = store
-        .recall_memories_for_context_with_diagnostics(query)
-        .await?;
+    let fusion = zen_agent_app::execute_recall_fusion(&store, None, query.clone(), false).await;
+    let outcome = zen_agent_app::plan_normalized_memory_recall(
+        &query,
+        fusion,
+        &[],
+        &[],
+        &RecallScoringPolicyV1::release_default(),
+    )?;
 
     assert!(outcome.results.is_empty());
     Ok(())
+}
+
+fn plan_normalized_fixture(
+    query: MemoryRecallQuery,
+    fts_results: Vec<MemoryRecallResult>,
+    vector_fixtures: Vec<(MemoryVectorCandidate, MemoryRecord)>,
+) -> MemoryRecallOutcome {
+    let request = RecallChannelRequest::for_query(query.clone());
+    let fts_hits = fts_results
+        .iter()
+        .map(|result| RecallChannelHit {
+            identity: MemoryIdentity(result.record.memory_id.clone()),
+            score: RecallChannelScore {
+                channel: RecallChannel::Fts,
+                native_score_micros: i64::from(result.score) * 1_000,
+                score_revision: 1,
+                matched_terms: result.matched_terms.clone(),
+                index_revision: None,
+            },
+        })
+        .collect::<Vec<_>>();
+    let vector_hits = vector_fixtures
+        .iter()
+        .map(|(candidate, record)| RecallChannelHit {
+            identity: MemoryIdentity(record.memory_id.clone()),
+            score: RecallChannelScore {
+                channel: RecallChannel::Vector,
+                native_score_micros: i64::from(candidate.score) * 1_000,
+                score_revision: 1,
+                matched_terms: Vec::new(),
+                index_revision: Some(1),
+            },
+        })
+        .collect::<Vec<_>>();
+    let authoritative_records = fts_results
+        .into_iter()
+        .map(|result| result.record)
+        .chain(vector_fixtures.into_iter().map(|(_, record)| record))
+        .collect();
+    let fusion =
+        zen_agent_app::merge_recall_fusion_shadow(zen_agent_app::RecallFusionShadowInput {
+            request,
+            batches: vec![
+                RecallChannelBatch {
+                    channel: RecallChannel::Fts,
+                    scanned_count: fts_hits.len() as u32,
+                    hits: fts_hits,
+                    truncated: false,
+                    degraded_reason: None,
+                },
+                RecallChannelBatch {
+                    channel: RecallChannel::Vector,
+                    scanned_count: vector_hits.len() as u32,
+                    hits: vector_hits,
+                    truncated: false,
+                    degraded_reason: None,
+                },
+            ],
+            authoritative_records,
+            authoritative_store_degraded: false,
+        });
+    zen_agent_app::plan_normalized_memory_recall(
+        &query,
+        fusion,
+        &[],
+        &[],
+        &RecallScoringPolicyV1::release_default(),
+    )
+    .expect("normalized fixture is valid")
 }
 
 fn plan_legacy_fixture(

@@ -7,7 +7,8 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ContextBudgetPolicy, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryFailureCategory,
     MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallZeroMatchBucket, MemoryRecord,
-    MemoryRuntimeState, MemoryScope, MemoryVectorIndexState, SessionId,
+    MemoryRuntimeState, MemoryScope, MemoryVectorIndexState, RecallRolloutPolicy,
+    RecallScoringPolicyV1, RecallSelectionPolicy, SessionId,
 };
 use zen_agent_ports::{
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
@@ -30,10 +31,16 @@ use crate::memory::diagnostics::{
 };
 use crate::memory::privacy::{evaluate_embedding_query_privacy, EmbeddingQueryPrivacyInput};
 use crate::memory::workflow::importance::{
-    apply_importance_rerank, MAX_IMPORTANCE_RERANK_CANDIDATES,
+    apply_importance_rerank, build_recall_candidate_boosts, MAX_IMPORTANCE_RERANK_CANDIDATES,
 };
-use crate::memory::workflow::recall_fusion::execute_recall_fusion_shadow;
-use crate::memory::workflow::retrieval::{plan_hybrid_memory_recall, HybridRecallPlannerInput};
+use crate::memory::workflow::recall_fusion::execute_recall_fusion;
+use crate::memory::workflow::recall_scoring::{
+    finalize_recall_selection, normalize_and_gate_recall_candidates, RecallScoreNormalizer,
+};
+use crate::memory::workflow::retrieval::{
+    normalized_candidates_to_outcome, plan_hybrid_memory_recall, HybridRecallPlannerInput,
+};
+use crate::{resolve_recall_runtime_decision, RecallProductionPath};
 
 const MAX_TOOL_RULE_PROJECTION_CANDIDATES: usize = 16;
 
@@ -53,6 +60,7 @@ pub(crate) struct PromptContextServiceDeps {
 pub(crate) struct PromptContextService {
     deps: PromptContextServiceDeps,
     context_policy: ContextBudgetPolicy,
+    recall_rollout_policy: RecallRolloutPolicy,
 }
 
 impl PromptContextService {
@@ -65,9 +73,18 @@ impl PromptContextService {
         deps: PromptContextServiceDeps,
         context_policy: ContextBudgetPolicy,
     ) -> Self {
+        Self::new_with_policies(deps, context_policy, RecallRolloutPolicy::default())
+    }
+
+    pub(crate) fn new_with_policies(
+        deps: PromptContextServiceDeps,
+        context_policy: ContextBudgetPolicy,
+        recall_rollout_policy: RecallRolloutPolicy,
+    ) -> Self {
         Self {
             deps,
             context_policy,
+            recall_rollout_policy,
         }
     }
 
@@ -89,22 +106,25 @@ impl PromptContextService {
     async fn recall_memories_for_prompt(
         &self,
         query: MemoryRecallQuery,
-    ) -> Result<MemoryRecallOutcome> {
+    ) -> Result<(MemoryRecallOutcome, Option<String>, bool)> {
+        let rollout =
+            resolve_recall_runtime_decision(&self.recall_rollout_policy, &query.workspace_id)?;
+        if rollout.effective_production == RecallProductionPath::Normalized {
+            let (outcome, note) = self.recall_normalized_memories_for_prompt(query).await?;
+            return Ok((outcome, note, true));
+        }
+
         let fts_outcome = self
             .deps
             .memories
             .recall_memories_for_context_with_diagnostics(query.clone())
             .await?;
         if !self.context_policy.hybrid_recall_enabled {
-            return Ok(execute_recall_fusion_shadow(
-                self.deps.memories.as_ref(),
-                self.deps.vector_index.as_deref(),
-                query,
-                false,
-                fts_outcome,
-            )
-            .await
-            .production);
+            if rollout.shadow_compare {
+                let _ = self.recall_normalized_memories_for_prompt(query).await;
+                return Ok((fts_outcome, None, false));
+            }
+            return Ok((fts_outcome, None, false));
         }
 
         let memory_quality = fetch_workspace_memory_quality_snapshot(
@@ -155,7 +175,6 @@ impl PromptContextService {
         } else {
             Vec::new()
         };
-        let include_vector = gate.allowed;
         let production = plan_hybrid_memory_recall(HybridRecallPlannerInput {
             query: query.clone(),
             gate,
@@ -163,15 +182,116 @@ impl PromptContextService {
             vector_candidates,
             candidate_records,
         });
-        Ok(execute_recall_fusion_shadow(
+        if rollout.shadow_compare {
+            let _ = self.recall_normalized_memories_for_prompt(query).await;
+            Ok((production, None, false))
+        } else {
+            Ok((production, None, false))
+        }
+    }
+
+    async fn recall_normalized_memories_for_prompt(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<(MemoryRecallOutcome, Option<String>)> {
+        let include_vector = if self.context_policy.hybrid_recall_enabled {
+            let memory_quality = fetch_workspace_memory_quality_snapshot(
+                self.deps.memories.as_ref(),
+                self.deps.memory_deposition.as_ref(),
+                &query.workspace_id,
+            )
+            .await?;
+            let query_privacy = evaluate_embedding_query_privacy(EmbeddingQueryPrivacyInput {
+                query_text: query.prompt.clone(),
+                remote: self.context_policy.remote_embedding_enabled,
+                policy: self.context_policy.clone(),
+                provider_boundary_ref: None,
+            });
+            let vector_index_available = match self.deps.vector_index.as_ref() {
+                Some(index) => matches!(
+                    index
+                        .inspect_memory_vector_index(&query.workspace_id)
+                        .await?,
+                    MemoryVectorIndexState::Ready
+                ),
+                None => false,
+            };
+            build_hybrid_recall_gate_decision(HybridRecallGateInput {
+                policy: self.context_policy.clone(),
+                memory_quality,
+                triage_evidence: self.deps.hybrid_triage_evidence.clone(),
+                privacy_allowed: query_privacy.allowed,
+                vector_index_available,
+            })
+            .allowed
+        } else {
+            false
+        };
+        let fusion = execute_recall_fusion(
             self.deps.memories.as_ref(),
             self.deps.vector_index.as_deref(),
-            query,
+            query.clone(),
             include_vector,
-            production,
         )
-        .await
-        .production)
+        .await;
+        let policy = RecallScoringPolicyV1::release_default();
+        let normalizer = RecallScoreNormalizer::new(policy.clone())?;
+        let gate = normalize_and_gate_recall_candidates(&normalizer, &query, fusion.candidates);
+        if gate.admitted.is_empty() {
+            let selection = finalize_recall_selection(
+                gate.admitted,
+                &Default::default(),
+                &policy,
+                RecallSelectionPolicy {
+                    top_k: self.context_policy.memory_recall_limit,
+                    char_budget: query.char_budget,
+                },
+            );
+            return Ok((
+                normalized_candidates_to_outcome(selection, &fusion.report),
+                None,
+            ));
+        }
+        let memory_ids = gate
+            .admitted
+            .iter()
+            .map(|candidate| candidate.candidate.record.memory_id.clone())
+            .collect::<Vec<_>>();
+        let committed_tags = self
+            .deps
+            .memory_deposition
+            .list_committed_memory_importance_tags(&query.workspace_id, &memory_ids)
+            .await;
+        let annotations = self
+            .deps
+            .memory_deposition
+            .list_accepted_memory_importance(&query.workspace_id, &memory_ids)
+            .await;
+        let note = match (&committed_tags, &annotations) {
+            (Err(_), Err(_)) => Some("importance_lookup_failed".to_owned()),
+            (Err(_), Ok(_)) => Some("importance_tag_lookup_failed_legacy_used".to_owned()),
+            _ => None,
+        };
+        let boosts = build_recall_candidate_boosts(
+            &gate.admitted,
+            &query,
+            &committed_tags.unwrap_or_default(),
+            &annotations.unwrap_or_default(),
+            &policy,
+        );
+        let selection = finalize_recall_selection(
+            gate.admitted,
+            &boosts,
+            &policy,
+            RecallSelectionPolicy {
+                top_k: self.context_policy.memory_recall_limit,
+                char_budget: query.char_budget,
+            },
+        );
+        Ok((
+            normalized_candidates_to_outcome(selection, &fusion.report),
+            note,
+        ))
     }
 }
 
@@ -210,14 +330,17 @@ impl PromptContextSources for PromptContextService {
                 }
             });
         let mut memory_recall = match memory_recall_result {
-            Ok(outcome) => {
-                let (outcome, note_override) = self
-                    .apply_importance_to_prompt_recall(
+            Ok((outcome, normalized_note, importance_applied)) => {
+                let (outcome, note_override) = if importance_applied {
+                    (outcome, normalized_note)
+                } else {
+                    self.apply_importance_to_prompt_recall(
                         &input.workspace_id,
                         outcome,
                         self.context_policy.memory_recall_limit,
                     )
-                    .await;
+                    .await
+                };
                 build_memory_recall_source_data(
                     outcome,
                     note_override,
@@ -921,7 +1044,10 @@ fn bound_tool_rule_memories_for_prompt(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    };
 
     use anyhow::Result;
     use async_trait::async_trait;
@@ -936,9 +1062,11 @@ mod tests {
         MemoryImportanceRecord, MemoryImportanceReviewState, MemoryRecallAdapterPath,
         MemoryRecallDiagnostics, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallResult,
         MemoryRecallScoreBreakdown, MemoryRecord, ProfileFact, ProfileFactId, ProfileFactKind,
-        ProfileFactScope, ProfileFactState, RecallChannelBatch, RecallChannelRequest, SessionId,
-        SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
-        SkillVersion, SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
+        ProfileFactScope, ProfileFactState, RecallChannel, RecallChannelBatch, RecallChannelHit,
+        RecallChannelRequest, RecallChannelScore, RecallRolloutMode, RecallRolloutPolicy,
+        SessionId, SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId,
+        SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness, SkillVersionId,
+        SkillVersionRolloutState,
     };
     use zen_agent_ports::{
         AcceptedMemoryImportance, CommittedMemoryImportance, MemoryDepositionStateCounts,
@@ -1006,6 +1134,135 @@ mod tests {
                 .map(|query| (&query.workspace_id, &query.session_id)),
             Some((&"workspace-1".to_string(), &Some(session_id)))
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn recall_rollout_dispatches_release_default_and_kill_switch_to_product_paths(
+    ) -> Result<()> {
+        let memory_id = MemoryId(Uuid::new_v4());
+        let first = MemoryRecallResult {
+            record: MemoryRecord::new_workspace(
+                "workspace-1".to_owned(),
+                String::new(),
+                "first".to_owned(),
+                OffsetDateTime::UNIX_EPOCH,
+            ),
+            score: 20,
+            reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
+            matched_terms: vec!["release".to_owned()],
+            degraded_reason: None,
+            score_breakdown: None,
+        };
+        let mut first = first;
+        first.record.memory_id = memory_id.clone();
+        let mut duplicate = first.clone();
+        duplicate.record.content = "second".to_owned();
+        duplicate.score = 30;
+        let memories = Arc::new(FakeMemoryStore::with_recall_results(vec![first, duplicate]));
+        let query = MemoryRecallQuery {
+            workspace_id: "workspace-1".to_owned(),
+            session_id: None,
+            scopes: vec![zen_agent_domain::MemoryScope::Workspace],
+            prompt: "release".to_owned(),
+            limit: 8,
+            char_budget: 4096,
+            min_score: Some(1),
+            now: OffsetDateTime::UNIX_EPOCH,
+        };
+
+        let promoted = prompt_context_service_with_rollout(
+            memories.clone(),
+            RecallRolloutPolicy::release_default(),
+        );
+        let (normalized, _, importance_applied) =
+            promoted.recall_memories_for_prompt(query.clone()).await?;
+        assert!(importance_applied);
+        assert_eq!(normalized.results.len(), 1);
+
+        let canary = prompt_context_service_with_rollout(
+            memories.clone(),
+            RecallRolloutPolicy {
+                configured_mode: RecallRolloutMode::Canary,
+                canary_basis_points: 10_000,
+                kill_switch: false,
+            },
+        );
+        let (normalized, _, importance_applied) =
+            canary.recall_memories_for_prompt(query.clone()).await?;
+        assert!(importance_applied);
+        assert_eq!(normalized.results.len(), 1);
+
+        let raw_calls_before_shadow = memories.raw_fts_calls.load(Ordering::SeqCst);
+        let shadow = prompt_context_service_with_rollout(
+            memories.clone(),
+            RecallRolloutPolicy {
+                configured_mode: RecallRolloutMode::Shadow,
+                canary_basis_points: 0,
+                kill_switch: false,
+            },
+        );
+        let (legacy, _, importance_applied) =
+            shadow.recall_memories_for_prompt(query.clone()).await?;
+        assert!(!importance_applied);
+        assert_eq!(legacy.results.len(), 2);
+        assert_eq!(
+            memories.raw_fts_calls.load(Ordering::SeqCst),
+            raw_calls_before_shadow + 1
+        );
+
+        let raw_calls_before_rollback = memories.raw_fts_calls.load(Ordering::SeqCst);
+        let rollback = prompt_context_service_with_rollout(
+            memories.clone(),
+            RecallRolloutPolicy {
+                configured_mode: RecallRolloutMode::ReleaseDefault,
+                canary_basis_points: 0,
+                kill_switch: true,
+            },
+        );
+        let (legacy, _, importance_applied) = rollback.recall_memories_for_prompt(query).await?;
+        assert!(!importance_applied);
+        assert_eq!(legacy.results.len(), 2);
+        assert_eq!(
+            memories.raw_fts_calls.load(Ordering::SeqCst),
+            raw_calls_before_rollback
+        );
+
+        let mut below_gate = MemoryRecallResult {
+            record: MemoryRecord::new_workspace(
+                "workspace-1".to_owned(),
+                String::new(),
+                "irrelevant".to_owned(),
+                OffsetDateTime::UNIX_EPOCH,
+            ),
+            score: 0,
+            reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
+            matched_terms: Vec::new(),
+            degraded_reason: None,
+            score_breakdown: None,
+        };
+        below_gate.record.memory_id = MemoryId(Uuid::new_v4());
+        let deposition = Arc::new(FakeMemoryDepositionStore::default());
+        let gated = prompt_context_service_with_rollout_and_deposition(
+            Arc::new(FakeMemoryStore::with_recall_results(vec![below_gate])),
+            deposition.clone(),
+            RecallRolloutPolicy::release_default(),
+        );
+        let (outcome, _, importance_applied) = gated
+            .recall_memories_for_prompt(MemoryRecallQuery {
+                workspace_id: "workspace-1".to_owned(),
+                session_id: None,
+                scopes: vec![zen_agent_domain::MemoryScope::Workspace],
+                prompt: "release".to_owned(),
+                limit: 8,
+                char_budget: 4096,
+                min_score: Some(1),
+                now: OffsetDateTime::UNIX_EPOCH,
+            })
+            .await?;
+        assert!(importance_applied);
+        assert!(outcome.results.is_empty());
+        assert_eq!(deposition.importance_lookup_calls.load(Ordering::SeqCst), 0);
         Ok(())
     }
 
@@ -1352,9 +1609,42 @@ mod tests {
         })
     }
 
+    fn prompt_context_service_with_rollout(
+        memories: Arc<FakeMemoryStore>,
+        recall_rollout_policy: RecallRolloutPolicy,
+    ) -> PromptContextService {
+        prompt_context_service_with_rollout_and_deposition(
+            memories,
+            Arc::new(FakeMemoryDepositionStore::default()),
+            recall_rollout_policy,
+        )
+    }
+
+    fn prompt_context_service_with_rollout_and_deposition(
+        memories: Arc<FakeMemoryStore>,
+        memory_deposition: Arc<FakeMemoryDepositionStore>,
+        recall_rollout_policy: RecallRolloutPolicy,
+    ) -> PromptContextService {
+        PromptContextService::new_with_policies(
+            PromptContextServiceDeps {
+                memories,
+                memory_deposition,
+                evidence: Arc::new(FakeMemoryEvidenceStore::default()),
+                profiles: Arc::new(FakeProfileFactStore::default()),
+                skill_registry: Arc::new(FakeSkillRegistryStore::default()),
+                vector_index: None,
+                hybrid_triage_evidence: None,
+                knowledge: None,
+            },
+            zen_agent_domain::ContextBudgetPolicy::legacy_default(),
+            recall_rollout_policy,
+        )
+    }
+
     #[derive(Default)]
     struct FakeMemoryDepositionStore {
         annotations: Vec<AcceptedMemoryImportance>,
+        importance_lookup_calls: AtomicUsize,
     }
 
     #[async_trait]
@@ -1386,6 +1676,7 @@ mod tests {
             _workspace_id: &str,
             _memory_ids: &[MemoryId],
         ) -> Result<Vec<AcceptedMemoryImportance>> {
+            self.importance_lookup_calls.fetch_add(1, Ordering::SeqCst);
             Ok(self.annotations.clone())
         }
 
@@ -1412,6 +1703,7 @@ mod tests {
             _workspace_id: &str,
             _memory_ids: &[MemoryId],
         ) -> Result<Vec<CommittedMemoryImportance>> {
+            self.importance_lookup_calls.fetch_add(1, Ordering::SeqCst);
             Ok(Vec::new())
         }
 
@@ -1467,6 +1759,7 @@ mod tests {
         recall_error: Option<String>,
         last_request: Mutex<Option<(String, Option<SessionId>)>>,
         last_recall_query: Mutex<Option<MemoryRecallQuery>>,
+        raw_fts_calls: AtomicUsize,
     }
 
     impl FakeMemoryStore {
@@ -1477,6 +1770,7 @@ mod tests {
                 recall_error: None,
                 last_request: Mutex::new(None),
                 last_recall_query: Mutex::new(None),
+                raw_fts_calls: AtomicUsize::new(0),
             }
         }
 
@@ -1487,6 +1781,7 @@ mod tests {
                 recall_error: Some(message.to_string()),
                 last_request: Mutex::new(None),
                 last_recall_query: Mutex::new(None),
+                raw_fts_calls: AtomicUsize::new(0),
             }
         }
     }
@@ -1513,22 +1808,57 @@ mod tests {
             &self,
             _request: RecallChannelRequest,
         ) -> Result<RecallChannelBatch> {
-            anyhow::bail!("raw recall channel unsupported by fixture")
+            self.raw_fts_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(RecallChannelBatch {
+                channel: RecallChannel::Fts,
+                hits: self
+                    .recall_results
+                    .iter()
+                    .map(|result| RecallChannelHit {
+                        identity: MemoryIdentity(result.record.memory_id.clone()),
+                        score: RecallChannelScore {
+                            channel: RecallChannel::Fts,
+                            native_score_micros: i64::from(result.score) * 1_000,
+                            score_revision: 1,
+                            matched_terms: result.matched_terms.clone(),
+                            index_revision: None,
+                        },
+                    })
+                    .collect(),
+                scanned_count: self.recall_results.len() as u32,
+                truncated: false,
+                degraded_reason: None,
+            })
         }
 
         async fn load_keyword_recall_channel(
             &self,
             _request: RecallChannelRequest,
         ) -> Result<RecallChannelBatch> {
-            anyhow::bail!("raw recall channel unsupported by fixture")
+            Ok(RecallChannelBatch {
+                channel: RecallChannel::Keyword,
+                hits: Vec::new(),
+                scanned_count: 0,
+                truncated: false,
+                degraded_reason: None,
+            })
         }
 
         async fn resolve_recall_records(
             &self,
             _query: &MemoryRecallQuery,
-            _identities: &[MemoryIdentity],
+            identities: &[MemoryIdentity],
         ) -> Result<Vec<MemoryRecord>> {
-            anyhow::bail!("raw recall channel unsupported by fixture")
+            Ok(self
+                .recall_results
+                .iter()
+                .filter(|result| {
+                    identities
+                        .iter()
+                        .any(|identity| identity.0 == result.record.memory_id)
+                })
+                .map(|result| result.record.clone())
+                .collect())
         }
 
         async fn recall_memories_for_context(

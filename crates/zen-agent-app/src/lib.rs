@@ -505,12 +505,12 @@ pub use memory::workflow::on_demand_recall::{
     MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection,
 };
 pub use memory::workflow::recall_fusion::{
-    execute_recall_fusion_shadow, merge_recall_fusion_shadow, RecallFusionShadowExecution,
-    RecallFusionShadowInput, RecallFusionShadowOutput,
+    execute_recall_fusion, execute_recall_fusion_shadow, merge_recall_fusion_shadow,
+    RecallFusionShadowExecution, RecallFusionShadowInput, RecallFusionShadowOutput,
 };
 pub use memory::workflow::recall_scoring::{
     finalize_recall_selection, normalize_and_gate_recall_candidates, normalize_channel_score,
-    RecallScoreNormalizer,
+    plan_normalized_memory_recall, RecallScoreNormalizer,
 };
 pub use memory::workflow::retrieval::{
     normalized_candidates_to_outcome,

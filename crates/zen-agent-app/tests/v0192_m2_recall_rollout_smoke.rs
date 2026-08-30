@@ -1,7 +1,16 @@
+use std::collections::BTreeMap;
 use zen_agent_app::{
     resolve_recall_runtime_decision, RecallProductionPath, RecallRuntimeDecisionReason,
 };
-use zen_agent_domain::{RecallRolloutMode, RecallRolloutPolicy};
+
+use time::OffsetDateTime;
+use zen_agent_domain::{
+    ContextBudgetEnvelope, ContextCandidate, ContextCandidateId, ContextDecisionKind,
+    ContextDecisionReason, ContextOrigin, ContextSectionPriority, ContextSourceKind,
+    ContextTrimStrategy, GlobalBudgetPlanInput, MemoryIdentity, MemoryRecord, RecallCandidate,
+    RecallDecisionReason, RecallGatedCandidate, RecallRolloutMode, RecallRolloutPolicy,
+    RecallScoringPolicyV1, RecallSelectionPolicy,
+};
 
 #[test]
 fn rollout_matrix_is_deterministic_and_kill_switch_is_fail_closed() {
@@ -127,6 +136,87 @@ async fn runtime_builder_defaults_to_promoted_policy_and_override_is_isolated() 
         rollback_snapshot.llm_compaction_enabled,
         default_snapshot.llm_compaction_enabled
     );
+}
+
+#[test]
+fn global_planner_drop_keeps_planner_reason_separate_from_retrieval_reasons() {
+    let record = MemoryRecord::new_workspace(
+        "workspace-a".to_owned(),
+        String::new(),
+        "abcdefgh".to_owned(),
+        OffsetDateTime::UNIX_EPOCH,
+    );
+    let identity = MemoryIdentity(record.memory_id.clone());
+    let selection = zen_agent_app::finalize_recall_selection(
+        vec![RecallGatedCandidate {
+            candidate: RecallCandidate {
+                identity,
+                record,
+                channel_scores: Vec::new(),
+                base_relevance_millis: 20,
+                scope_boost_millis: 0,
+                final_relevance_millis: 20,
+            },
+            base_relevance_millis: 20,
+        }],
+        &BTreeMap::new(),
+        &RecallScoringPolicyV1::release_default(),
+        RecallSelectionPolicy {
+            top_k: 1,
+            char_budget: 64,
+        },
+    );
+    assert_eq!(selection.selected.len(), 1);
+    assert!(selection.reason_counts.iter().all(|item| !matches!(
+        item.reason,
+        RecallDecisionReason::RetrievalBudgetExceeded | RecallDecisionReason::TopKExceeded
+    )));
+
+    let plan = zen_agent_app::plan_context(GlobalBudgetPlanInput {
+        envelope: ContextBudgetEnvelope {
+            provider_window_units: 101,
+            effective_window_units: 101,
+            requested_output_units: 100,
+            output_reserve_units: 100,
+            provider_input_capacity_units: 1,
+            tool_schema_reserve_units: 0,
+            protocol_overhead_units: 0,
+            safety_margin_units: 0,
+            hard_input_limit_units: 1,
+            candidate_capacity_units: 1,
+            soft_trigger_units: 1,
+            estimator_revision: 1,
+            degraded_reason: None,
+        },
+        candidates: vec![ContextCandidate {
+            id: ContextCandidateId::new("memory:admitted").unwrap(),
+            source: ContextSourceKind::Memory,
+            content: "abcdefgh".to_owned(),
+            estimated_units: 2,
+            rendered_bytes: 8,
+            priority: ContextSectionPriority::Medium,
+            min_units: 0,
+            max_units: None,
+            max_rendered_bytes: None,
+            required: false,
+            freshness: None,
+            relevance_millis: Some(20),
+            origin: ContextOrigin {
+                source_item_id: Some("memory:admitted".to_owned()),
+                source_sequence_start: None,
+                source_sequence_end: None,
+            },
+            trim_strategy: ContextTrimStrategy::RejectIfOversized,
+        }],
+    })
+    .unwrap();
+    let decision = plan
+        .decisions
+        .iter()
+        .find(|item| item.candidate_id.as_str() == "memory:admitted")
+        .unwrap();
+    assert_eq!(decision.kind, ContextDecisionKind::Dropped);
+    assert_eq!(decision.reason, ContextDecisionReason::BudgetExhausted);
 }
 
 fn policy(

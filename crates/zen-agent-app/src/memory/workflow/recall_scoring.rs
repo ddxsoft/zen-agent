@@ -6,6 +6,12 @@ use zen_agent_domain::{
     RecallDecisionReason, RecallFusionReasonCount, RecallGateOutput, RecallGatedCandidate,
     RecallScoringPolicyV1, RecallSelectionOutput, RecallSelectionPolicy,
 };
+use zen_agent_ports::{AcceptedMemoryImportance, CommittedMemoryImportance};
+
+use super::{
+    importance::build_recall_candidate_boosts, recall_fusion::RecallFusionShadowOutput,
+    retrieval::normalized_candidates_to_outcome,
+};
 
 #[derive(Debug, Clone)]
 pub struct RecallScoreNormalizer {
@@ -25,6 +31,35 @@ impl RecallScoreNormalizer {
     pub fn normalize(&self, score: &RecallChannelScore) -> Result<u16, RecallDecisionReason> {
         normalize_channel_score(score, &self.policy)
     }
+}
+
+pub fn plan_normalized_memory_recall(
+    query: &MemoryRecallQuery,
+    fusion: RecallFusionShadowOutput,
+    committed_tags: &[CommittedMemoryImportance],
+    legacy_annotations: &[AcceptedMemoryImportance],
+    policy: &RecallScoringPolicyV1,
+) -> Result<zen_agent_domain::MemoryRecallOutcome> {
+    let RecallFusionShadowOutput { candidates, report } = fusion;
+    let normalizer = RecallScoreNormalizer::new(policy.clone())?;
+    let gate = normalize_and_gate_recall_candidates(&normalizer, query, candidates);
+    let boosts = build_recall_candidate_boosts(
+        &gate.admitted,
+        query,
+        committed_tags,
+        legacy_annotations,
+        policy,
+    );
+    let selection = finalize_recall_selection(
+        gate.admitted,
+        &boosts,
+        policy,
+        RecallSelectionPolicy {
+            top_k: query.limit,
+            char_budget: query.char_budget,
+        },
+    );
+    Ok(normalized_candidates_to_outcome(selection, &report))
 }
 
 pub fn normalize_channel_score(
