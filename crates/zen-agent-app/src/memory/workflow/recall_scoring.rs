@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use anyhow::Result;
 use zen_agent_domain::{
@@ -97,6 +97,7 @@ pub fn normalize_and_gate_recall_candidates(
         reason_counts: RecallDecisionReason::ALL
             .into_iter()
             .zip(counts)
+            .filter(|(_, count)| *count > 0)
             .map(|(reason, count)| RecallFusionReasonCount { reason, count })
             .collect(),
     }
@@ -109,14 +110,9 @@ pub fn finalize_recall_selection(
     selection: RecallSelectionPolicy,
 ) -> RecallSelectionOutput {
     let mut counts = [0_u32; RecallDecisionReason::ALL.len()];
-    let mut seen = BTreeSet::new();
     let mut ranked = Vec::with_capacity(admitted.len());
 
     for mut gated in admitted {
-        if !seen.insert(gated.candidate.identity.clone()) {
-            increment_reason(&mut counts, RecallDecisionReason::DuplicateMerged);
-            continue;
-        }
         let applied = boosts
             .get(&gated.candidate.identity)
             .copied()
@@ -137,6 +133,10 @@ pub fn finalize_recall_selection(
             .min(policy.final_relevance_cap_millis);
         ranked.push(gated.candidate);
     }
+
+    debug_assert!(ranked
+        .windows(2)
+        .all(|pair| pair[0].identity != pair[1].identity));
 
     ranked.sort_by(|left, right| {
         right
@@ -172,6 +172,7 @@ pub fn finalize_recall_selection(
         reason_counts: RecallDecisionReason::ALL
             .into_iter()
             .zip(counts)
+            .filter(|(_, count)| *count > 0)
             .map(|(reason, count)| RecallFusionReasonCount { reason, count })
             .collect(),
         selected_chars,
