@@ -2,6 +2,7 @@ mod approval_request_store;
 mod autonomy_store;
 mod background_job_store;
 mod budget;
+mod calibration_store;
 mod canary_promotion_store;
 mod channel_adapter;
 mod channel_delivery_governance;
@@ -83,6 +84,10 @@ pub use background_job_store::{
     BackgroundJobStorePort, ClaimedBackgroundJob,
 };
 pub use budget::{BudgetLedgerPort, BudgetUsageQuery};
+pub use calibration_store::{
+    CalibrationObservationDisposition, CalibrationStoreError, CalibrationStorePort,
+    ObserveCalibrationSampleOutcome, ObserveCalibrationSampleRequest,
+};
 pub use canary_promotion_store::CanaryPromotionStorePort;
 pub use channel_adapter::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelTransportPort, NormalizedChannelInbound,
