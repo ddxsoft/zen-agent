@@ -2,6 +2,7 @@ mod approval_request_store;
 mod autonomy_store;
 mod background_job_store;
 mod budget_ledger;
+mod calibration_store;
 mod canary_promotion_store;
 mod channel_delivery_governance_store;
 mod channel_pairing_store;

@@ -3959,6 +3959,40 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS calibration_states (
+            provider_id TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            estimator_revision INTEGER NOT NULL,
+            policy_revision INTEGER NOT NULL,
+            sample_count INTEGER NOT NULL,
+            ewma_ratio_millis INTEGER NOT NULL,
+            last_observed_ratio_millis INTEGER NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(provider_id, model_id, estimator_revision, policy_revision)
+        );
+
+        CREATE TABLE IF NOT EXISTS calibration_observations (
+            observation_id TEXT PRIMARY KEY,
+            observation_digest TEXT NOT NULL,
+            provider_id TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            estimator_revision INTEGER NOT NULL,
+            policy_revision INTEGER NOT NULL,
+            observed_ratio_millis INTEGER NOT NULL,
+            observed_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_calibration_observations_key_time
+        ON calibration_observations(
+            provider_id, model_id, estimator_revision, policy_revision, observed_at
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
     Ok(())
 }
 
