@@ -3,6 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
+use zen_agent_domain::{
+    absolute_error, advance_calibration_state, relative_error, resolve_calibrated_input_units,
+    signed_error, underestimation_ratio, validate_calibration_record, CalibrationKey,
+    CalibrationPolicyV1, CalibrationRatio, CalibrationState, ProviderUsageCalibrationRecord,
+};
 
 const PROMOTION_MANIFEST: &str = include_str!("fixtures/v0192_m3_calibration_promotion_keys.json");
 const REPLAY_CORPUS: &str = include_str!("fixtures/v0192_m3_calibration_replay.json");
@@ -46,7 +52,19 @@ struct ReplayKey {
     model_id: String,
     estimator_revision: u16,
     promotion: bool,
+    training_sample_count: usize,
+    evaluation_sample_count: usize,
+    expected_raw_metrics: ExpectedMetrics,
     samples: Vec<ReplaySample>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+struct ExpectedMetrics {
+    p50_absolute_error_units: u32,
+    p95_absolute_error_units: u32,
+    p50_relative_error_bps: u32,
+    p95_relative_error_bps: u32,
+    p99_underestimation_ratio_bps: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,6 +120,21 @@ fn canonical_json(value: &Value) -> String {
 
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+impl CandidatePolicy {
+    fn domain_policy(&self, policy_revision: u16) -> CalibrationPolicyV1 {
+        CalibrationPolicyV1 {
+            policy_revision,
+            active_sample_floor: self.floor,
+            new_sample_weight_num: self.new_weight_num,
+            weight_den: self.weight_den,
+            observed_ratio_min_millis: self.sample_min,
+            observed_ratio_max_millis: self.sample_max,
+            effective_ratio_min_millis: self.effective_min,
+            effective_ratio_max_millis: self.effective_max,
+        }
+    }
 }
 
 #[test]
@@ -221,51 +254,221 @@ fn manifest_contract_requires_explicit_stable_samples_and_controls() {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Ratio {
-    numerator: u32,
-    denominator: u32,
-}
-
-impl Ratio {
-    fn new(numerator: u32, denominator: u32) -> Self {
-        let divisor = gcd(numerator, denominator);
-        Self {
-            numerator: numerator / divisor,
-            denominator: denominator / divisor,
-        }
-    }
-}
-
-fn gcd(mut left: u32, mut right: u32) -> u32 {
-    while right != 0 {
-        let remainder = left % right;
-        left = right;
-        right = remainder;
-    }
-    left.max(1)
-}
-
-fn signed_error(estimate: i32, actual: i32) -> i32 {
-    estimate - actual
-}
-
-fn absolute_error(estimate: u32, actual: u32) -> u32 {
-    estimate.abs_diff(actual)
-}
-
-fn relative_error(estimate: u32, actual: u32) -> Ratio {
-    Ratio::new(estimate.abs_diff(actual), actual)
-}
-
-fn underestimation_ratio(estimate: u32, actual: u32) -> Ratio {
-    Ratio::new(actual.saturating_sub(estimate), actual)
-}
-
 #[test]
 fn metric_formula_matches_hand_computed_examples() {
     assert_eq!(signed_error(120, 100), 20);
     assert_eq!(absolute_error(80, 100), 20);
-    assert_eq!(relative_error(80, 100), Ratio::new(1, 5));
-    assert_eq!(underestimation_ratio(80, 100), Ratio::new(1, 5));
+    assert_eq!(relative_error(80, 100), CalibrationRatio::new(1, 5));
+    assert_eq!(underestimation_ratio(80, 100), CalibrationRatio::new(1, 5));
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CandidateResult {
+    id: String,
+    metrics: ExpectedMetrics,
+    state_ratio_millis: u32,
+}
+
+fn percentile(sorted: &mut [u32], percentile: usize) -> u32 {
+    sorted.sort_unstable();
+    let rank = (sorted.len() * percentile).div_ceil(100).max(1);
+    sorted[rank - 1]
+}
+
+fn metrics(estimates: impl Iterator<Item = (u32, u32)>) -> ExpectedMetrics {
+    let pairs = estimates.collect::<Vec<_>>();
+    let mut absolute = pairs
+        .iter()
+        .map(|(estimate, actual)| absolute_error(*estimate, *actual))
+        .collect::<Vec<_>>();
+    let mut relative = pairs
+        .iter()
+        .map(|(estimate, actual)| relative_error(*estimate, *actual).basis_points_ceil())
+        .collect::<Vec<_>>();
+    let mut under = pairs
+        .iter()
+        .map(|(estimate, actual)| underestimation_ratio(*estimate, *actual).basis_points_ceil())
+        .collect::<Vec<_>>();
+    ExpectedMetrics {
+        p50_absolute_error_units: percentile(&mut absolute.clone(), 50),
+        p95_absolute_error_units: percentile(&mut absolute, 95),
+        p50_relative_error_bps: percentile(&mut relative.clone(), 50),
+        p95_relative_error_bps: percentile(&mut relative, 95),
+        p99_underestimation_ratio_bps: percentile(&mut under, 99),
+    }
+}
+
+fn evaluate_candidate(
+    corpus: &ReplayCorpus,
+    candidate: &CandidatePolicy,
+    key: &ReplayKey,
+) -> CandidateResult {
+    assert_eq!(
+        key.training_sample_count + key.evaluation_sample_count,
+        key.samples.len()
+    );
+    let policy = candidate.domain_policy(corpus.policy_revision);
+    policy.validate().expect("candidate policy");
+    let calibration_key = CalibrationKey {
+        provider_id: key.provider_id.clone(),
+        model_id: key.model_id.clone(),
+        estimator_revision: key.estimator_revision,
+    };
+    let mut state: Option<CalibrationState> = None;
+    for sample in key.samples.iter().take(key.training_sample_count) {
+        let record = ProviderUsageCalibrationRecord {
+            provider_id: calibration_key.provider_id.clone(),
+            model_id: calibration_key.model_id.clone(),
+            estimator_revision: calibration_key.estimator_revision,
+            invocation_id: sample.invocation_id.clone(),
+            estimated_input_units: sample.estimated_input_units,
+            actual_input_tokens: sample.actual_input_tokens,
+            observed_ratio_millis: 0,
+        };
+        let observation = validate_calibration_record(&record, &policy).expect("valid replay row");
+        state = Some(
+            advance_calibration_state(
+                state.as_ref(),
+                &observation,
+                &policy,
+                OffsetDateTime::UNIX_EPOCH,
+            )
+            .expect("advance replay state"),
+        );
+    }
+    let state = state.expect("training state");
+    let metrics = metrics(
+        key.samples
+            .iter()
+            .skip(key.training_sample_count)
+            .map(|sample| {
+                let decision = resolve_calibrated_input_units(
+                    sample.estimated_input_units,
+                    Some(&state),
+                    &policy,
+                );
+                (decision.effective_input_units, sample.actual_input_tokens)
+            }),
+    );
+    CandidateResult {
+        id: candidate.id.clone(),
+        metrics,
+        state_ratio_millis: state.ewma_ratio_millis,
+    }
+}
+
+fn result_digest(results: &[CandidateResult], selected: &str) -> String {
+    let mut ordered = results.to_vec();
+    ordered.sort_by(|left, right| left.id.cmp(&right.id));
+    let body = ordered
+        .iter()
+        .map(|result| {
+            format!(
+                "{}:{}:{}:{}:{}:{}:{}",
+                result.id,
+                result.state_ratio_millis,
+                result.metrics.p50_absolute_error_units,
+                result.metrics.p95_absolute_error_units,
+                result.metrics.p50_relative_error_bps,
+                result.metrics.p95_relative_error_bps,
+                result.metrics.p99_underestimation_ratio_bps
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    sha256_hex(format!("v0192-m3-calibration-result-v1\n{selected}\n{body}").as_bytes())
+}
+
+#[test]
+fn offline_policy_selection_is_deterministic_and_freezes_provisional_candidate() {
+    let corpus: ReplayCorpus = serde_json::from_str(REPLAY_CORPUS).expect("corpus");
+    let corpus_value: Value = serde_json::from_str(REPLAY_CORPUS).expect("corpus value");
+    let promotion_keys = corpus
+        .keys
+        .iter()
+        .filter(|key| key.promotion)
+        .collect::<Vec<_>>();
+    assert!(!promotion_keys.is_empty());
+    assert!(promotion_keys.iter().all(|key| {
+        key.samples.len() >= corpus.minimum_valid_samples_per_key && key.evaluation_sample_count > 0
+    }));
+    assert_eq!(
+        corpus
+            .isolation_controls
+            .iter()
+            .filter(|control| control.expected == "accepted")
+            .count(),
+        0,
+        "invalid controls must never be accepted"
+    );
+
+    let key = promotion_keys[0];
+    let raw = metrics(
+        key.samples
+            .iter()
+            .skip(key.training_sample_count)
+            .map(|sample| (sample.estimated_input_units, sample.actual_input_tokens)),
+    );
+    assert_eq!(raw, key.expected_raw_metrics);
+
+    let results = corpus
+        .candidate_policies
+        .iter()
+        .map(|candidate| evaluate_candidate(&corpus, candidate, key))
+        .collect::<Vec<_>>();
+    let mut eligible = results
+        .iter()
+        .filter(|result| {
+            result.metrics.p50_absolute_error_units <= raw.p50_absolute_error_units
+                && result.metrics.p95_absolute_error_units <= raw.p95_absolute_error_units
+                && result.metrics.p50_relative_error_bps <= raw.p50_relative_error_bps
+                && result.metrics.p95_relative_error_bps < raw.p95_relative_error_bps
+                && result.metrics.p99_underestimation_ratio_bps
+                    <= u32::from(corpus.approved_p99_underestimation_ratio_bps)
+        })
+        .collect::<Vec<_>>();
+    eligible.sort_by_key(|result| {
+        (
+            result.metrics.p95_relative_error_bps,
+            result.metrics.p95_absolute_error_units,
+            result.metrics.p99_underestimation_ratio_bps,
+            result.id.as_str(),
+        )
+    });
+    let selected = eligible.first().expect("eligible policy");
+    assert_eq!(selected.id, "provisional-32-1of8");
+    assert_eq!(
+        corpus
+            .candidate_policies
+            .iter()
+            .find(|candidate| candidate.id == selected.id)
+            .expect("selected candidate")
+            .domain_policy(corpus.policy_revision),
+        CalibrationPolicyV1::v0192_m3_selected()
+    );
+
+    let digest = result_digest(&results, &selected.id);
+    let mut reversed = results.clone();
+    reversed.reverse();
+    assert_eq!(digest, result_digest(&reversed, &selected.id));
+
+    println!(
+        "corpus_digest={}",
+        sha256_hex(canonical_json(&corpus_value).as_bytes())
+    );
+    println!(
+        "policy_digest={}",
+        CalibrationPolicyV1::v0192_m3_selected().digest()
+    );
+    println!("result_digest={digest}");
+    for result in results {
+        println!(
+            "candidate={} state_ratio={} p95_abs={} p95_rel_bps={} p99_under_bps={}",
+            result.id,
+            result.state_ratio_millis,
+            result.metrics.p95_absolute_error_units,
+            result.metrics.p95_relative_error_bps,
+            result.metrics.p99_underestimation_ratio_bps
+        );
+    }
 }

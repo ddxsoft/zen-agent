@@ -1585,6 +1585,7 @@ pub enum ProviderUsageCalibrationInvalidReason {
     ProviderMismatch,
     ModelMismatch,
     ZeroEstimate,
+    ZeroActualUsage,
     ArithmeticOverflow,
 }
 
@@ -1595,6 +1596,7 @@ impl ProviderUsageCalibrationInvalidReason {
             Self::ProviderMismatch => "provider_mismatch",
             Self::ModelMismatch => "model_mismatch",
             Self::ZeroEstimate => "zero_estimate",
+            Self::ZeroActualUsage => "zero_actual_usage",
             Self::ArithmeticOverflow => "arithmetic_overflow",
         }
     }
@@ -1627,6 +1629,9 @@ impl ProviderUsageCalibrationRecord {
         }
         if estimate.estimated_input_units == 0 {
             return Err(ProviderUsageCalibrationInvalidReason::ZeroEstimate);
+        }
+        if actual.actual_input_tokens == 0 {
+            return Err(ProviderUsageCalibrationInvalidReason::ZeroActualUsage);
         }
         let ratio = u64::from(actual.actual_input_tokens)
             .checked_mul(1_000)
