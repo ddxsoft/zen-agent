@@ -1,0 +1,11 @@
+{
+  "schema_revision": 1,
+  "source_profile_sha256": "9d3997eb711632e3397edb6b0f8ec29ad0867460a3d2af4746a3144565c31c7b",
+  "keys": [
+    {
+      "provider_id": "openai-compatible",
+      "model_id": "deepseek-ai/DeepSeek-V4-Flash",
+      "estimator_revision": 1
+    }
+  ]
+}
