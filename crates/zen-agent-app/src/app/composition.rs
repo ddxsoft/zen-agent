@@ -229,6 +229,7 @@ pub(crate) struct RuntimeOptions {
     pub frontier_release_default: zen_agent_domain::FrontierRuntimeMode,
     pub frontier_kill_switch: bool,
     pub recall_rollout_policy: zen_agent_domain::RecallRolloutPolicy,
+    pub calibration_rollout_policy: zen_agent_domain::CalibrationRolloutPolicy,
     pub frontier_runtime_policy_store: Option<Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>>,
     pub hybrid_recall_triage_evidence:
         Option<crate::app::services::memory::HybridRecallTriageEvidenceInput>,
@@ -276,6 +277,10 @@ pub struct RuntimeOptionsSnapshot {
     pub recall_rollout_effective_default: crate::RecallProductionPath,
     pub recall_rollout_kill_switch: bool,
     pub recall_rollout_canary_basis_points: u16,
+    pub calibration_rollout_configured_mode: zen_agent_domain::CalibrationRolloutMode,
+    pub calibration_rollout_effective_default: zen_agent_domain::CalibrationProductionPath,
+    pub calibration_rollout_kill_switch: bool,
+    pub calibration_rollout_canary_basis_points: u16,
 }
 pub trait TaskGraphRuntimeStore:
     TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort

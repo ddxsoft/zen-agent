@@ -11,11 +11,12 @@ use zen_agent_adapters::{
     StaticToolRegistry, StubChatModel,
 };
 use zen_agent_domain::{
-    ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextReductionPolicy, FrontierRuntimeMode,
-    KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendSourceScope, KnowledgeHit,
-    KnowledgePromptRetrievalPolicy, KnowledgeReasonCode, KnowledgeStaticValidationError,
-    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryDepositionPolicy, PersonalBudgetLimit,
-    RecallRolloutPolicy, WorkspaceId, MAX_KNOWLEDGE_ALLOWED_BACKENDS,
+    CalibrationRolloutPolicy, ContextBudgetPolicy, ContextBudgetPolicyOverride,
+    ContextReductionPolicy, FrontierRuntimeMode, KnowledgeBackendDescriptor, KnowledgeBackendId,
+    KnowledgeBackendSourceScope, KnowledgeHit, KnowledgePromptRetrievalPolicy, KnowledgeReasonCode,
+    KnowledgeStaticValidationError, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
+    MemoryDepositionPolicy, PersonalBudgetLimit, RecallRolloutPolicy, WorkspaceId,
+    MAX_KNOWLEDGE_ALLOWED_BACKENDS,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -234,6 +235,7 @@ pub struct RuntimeDependencyConfig {
     frontier_release_default: Option<FrontierRuntimeMode>,
     frontier_kill_switch: Option<bool>,
     recall_rollout_policy: Option<RecallRolloutPolicy>,
+    calibration_rollout_policy: Option<CalibrationRolloutPolicy>,
     frontier_runtime_policy_store: Option<Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>>,
     channel_streaming: Option<crate::channel::workflow::stream::ChannelStreamSupervisorConfig>,
     channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
@@ -524,6 +526,11 @@ impl RuntimeBuilder {
         self
     }
 
+    pub fn with_calibration_rollout_policy(mut self, policy: CalibrationRolloutPolicy) -> Self {
+        self.config.calibration_rollout_policy = Some(policy);
+        self
+    }
+
     pub fn with_frontier_runtime_policy_store(
         mut self,
         store: Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>,
@@ -720,6 +727,7 @@ impl RuntimeBuilder {
                 .config
                 .recall_rollout_policy
                 .unwrap_or_else(RecallRolloutPolicy::release_default),
+            calibration_rollout_policy: self.config.calibration_rollout_policy.unwrap_or_default(),
             frontier_runtime_policy_store: self.config.frontier_runtime_policy_store,
             channel_streaming: self.config.channel_streaming.unwrap_or_default(),
             channel_transport_registry: self.config.channel_transport_registry,

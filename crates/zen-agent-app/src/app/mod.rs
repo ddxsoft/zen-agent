@@ -1,3 +1,4 @@
+pub(crate) mod calibration_rollout;
 pub(crate) mod composition;
 pub(crate) mod contracts;
 pub(crate) mod coordinator;

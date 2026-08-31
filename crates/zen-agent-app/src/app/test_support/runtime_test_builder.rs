@@ -3,10 +3,11 @@ use std::{collections::BTreeMap, ops::Deref, path::PathBuf, sync::Arc};
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ChatCompletionRequest, ContextBudgetPolicy, ContextReductionPolicy, ExternalSourceTrustPolicy,
-    FrontierRuntimeMode, LlmCompactionPolicy, ManagedRuntimeConfig, ManagedRuntimeKind,
-    ManagedRuntimeReasonCode, MemoryDepositionPolicy, ModelMessage, RuntimeResolutionEvidence,
-    RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode,
+    CalibrationRolloutPolicy, ChatCompletionRequest, ContextBudgetPolicy, ContextReductionPolicy,
+    ExternalSourceTrustPolicy, FrontierRuntimeMode, LlmCompactionPolicy, ManagedRuntimeConfig,
+    ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryDepositionPolicy, ModelMessage,
+    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
+    RuntimeSideEffectMode,
 };
 use zen_agent_ports::{
     ChannelTransportRegistryPort, ChatModelPort, CredentialPoolPort,
@@ -40,6 +41,7 @@ pub struct RuntimeTestBuilder {
     pub(crate) context_reduction_policy: Option<ContextReductionPolicy>,
     pub(crate) frontier_release_default: Option<FrontierRuntimeMode>,
     pub(crate) frontier_kill_switch: Option<bool>,
+    pub(crate) calibration_rollout_policy: Option<CalibrationRolloutPolicy>,
     pub(crate) frontier_runtime_policy_store:
         Option<Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>>,
     pub(crate) channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
@@ -160,6 +162,11 @@ impl RuntimeTestBuilder {
         self
     }
 
+    pub fn with_calibration_rollout_policy(mut self, policy: CalibrationRolloutPolicy) -> Self {
+        self.calibration_rollout_policy = Some(policy);
+        self
+    }
+
     pub fn with_frontier_runtime_policy_store(
         mut self,
         store: Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>,
@@ -215,6 +222,7 @@ impl RuntimeTestBuilder {
         let context_reduction_policy = self.context_reduction_policy.clone();
         let frontier_release_default = self.frontier_release_default;
         let frontier_kill_switch = self.frontier_kill_switch;
+        let calibration_rollout_policy = self.calibration_rollout_policy.clone();
         let frontier_runtime_policy_store = self.frontier_runtime_policy_store.clone();
         let channel_transport_registry = self.channel_transport_registry.clone();
         let credential_pool = self.credential_pool.clone();
@@ -254,6 +262,9 @@ impl RuntimeTestBuilder {
         }
         if let Some(enabled) = frontier_kill_switch {
             builder = builder.with_frontier_kill_switch(enabled);
+        }
+        if let Some(policy) = calibration_rollout_policy {
+            builder = builder.with_calibration_rollout_policy(policy);
         }
         if let Some(store) = frontier_runtime_policy_store {
             builder = builder.with_frontier_runtime_policy_store(store);
@@ -307,6 +318,7 @@ impl RuntimeTestBuilder {
         let context_reduction_policy = self.context_reduction_policy.clone();
         let frontier_release_default = self.frontier_release_default;
         let frontier_kill_switch = self.frontier_kill_switch;
+        let calibration_rollout_policy = self.calibration_rollout_policy.clone();
         let frontier_runtime_policy_store = self.frontier_runtime_policy_store.clone();
         let channel_transport_registry = self.channel_transport_registry.clone();
         let credential_pool = self.credential_pool.clone();
@@ -346,6 +358,9 @@ impl RuntimeTestBuilder {
         }
         if let Some(enabled) = frontier_kill_switch {
             builder = builder.with_frontier_kill_switch(enabled);
+        }
+        if let Some(policy) = calibration_rollout_policy {
+            builder = builder.with_calibration_rollout_policy(policy);
         }
         if let Some(store) = frontier_runtime_policy_store {
             builder = builder.with_frontier_runtime_policy_store(store);

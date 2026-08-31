@@ -7,6 +7,26 @@ use zen_agent_domain::{
     ProviderUsageEstimateEvidence,
 };
 
+#[test]
+fn rollout_policy_defaults_cold_and_round_trips_additively() -> anyhow::Result<()> {
+    let default = zen_agent_domain::CalibrationRolloutPolicy::default();
+    assert_eq!(
+        default.configured_mode,
+        zen_agent_domain::CalibrationRolloutMode::DiagnosticsOnly
+    );
+    assert_eq!(default.canary_basis_points, 0);
+    assert!(!default.kill_switch);
+    default.validate().expect("default policy");
+
+    let legacy_json: zen_agent_domain::CalibrationRolloutPolicy = serde_json::from_str("{}")?;
+    assert_eq!(legacy_json, default);
+    assert_eq!(
+        zen_agent_domain::CalibrationRolloutPolicy::release_default().configured_mode,
+        zen_agent_domain::CalibrationRolloutMode::ReleaseDefault
+    );
+    Ok(())
+}
+
 fn key() -> CalibrationKey {
     CalibrationKey {
         provider_id: "openai-compatible".to_owned(),

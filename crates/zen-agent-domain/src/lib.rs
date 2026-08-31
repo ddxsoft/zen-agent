@@ -97,7 +97,9 @@ pub use calibration::{
     absolute_error, advance_calibration_state, relative_error, resolve_calibrated_input_units,
     signed_error, underestimation_ratio, validate_calibration_record, CalibrationEstimateDecision,
     CalibrationEstimateDecisionReason, CalibrationInvalidReason, CalibrationKey,
-    CalibrationObservation, CalibrationPolicyV1, CalibrationRatio, CalibrationState,
+    CalibrationObservation, CalibrationPolicyV1, CalibrationProductionPath, CalibrationRatio,
+    CalibrationRolloutMode, CalibrationRolloutPolicy, CalibrationRuntimeDecisionReason,
+    CalibrationState,
 };
 pub use channel::{
     build_delivery_target, build_external_thread_key, evaluate_channel_delivery_governance,

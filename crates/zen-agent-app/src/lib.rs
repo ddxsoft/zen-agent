@@ -27,6 +27,12 @@ pub use zen_agent_domain::KnowledgeRetrievalCompletedPayload;
 use zen_agent_domain::WorkspaceId;
 
 #[doc(hidden)]
+pub use app::calibration_rollout::{
+    resolve_calibration_runtime, AttemptCalibration, CalibrationBucketStatus,
+    CalibrationRuntimeDecision, ResolvedAttemptCalibration,
+};
+
+#[doc(hidden)]
 pub use session::workflow::calibration::{
     observe_prepared_calibration, prepare_calibration_usage, CalibrationObservationOutcome,
     CalibrationUsagePreparation,

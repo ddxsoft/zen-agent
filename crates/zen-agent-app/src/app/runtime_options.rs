@@ -5,6 +5,18 @@ impl RuntimeOptions {
         let recall_decision =
             crate::resolve_recall_runtime_decision(&self.recall_rollout_policy, "runtime-default")
                 .expect("composed recall rollout policy must be valid");
+        let calibration_decision = crate::resolve_calibration_runtime(
+            &self.calibration_rollout_policy,
+            "runtime-default",
+            &zen_agent_domain::CalibrationKey {
+                provider_id: "runtime-default".to_owned(),
+                model_id: "runtime-default".to_owned(),
+                estimator_revision: 1,
+            },
+            crate::CalibrationBucketStatus::Active {
+                effective_ratio_millis: 1_000,
+            },
+        );
         RuntimeOptionsSnapshot {
             credential_pool_configured: self.credential_pool.is_some(),
             mcp_client_configured: self.mcp_client.is_some(),
@@ -26,6 +38,14 @@ impl RuntimeOptions {
             recall_rollout_effective_default: recall_decision.effective_production,
             recall_rollout_kill_switch: self.recall_rollout_policy.kill_switch,
             recall_rollout_canary_basis_points: self.recall_rollout_policy.canary_basis_points,
+            calibration_rollout_configured_mode: self.calibration_rollout_policy.configured_mode,
+            calibration_rollout_effective_default: calibration_decision
+                .decision
+                .effective_production,
+            calibration_rollout_kill_switch: self.calibration_rollout_policy.kill_switch,
+            calibration_rollout_canary_basis_points: self
+                .calibration_rollout_policy
+                .canary_basis_points,
         }
     }
 }

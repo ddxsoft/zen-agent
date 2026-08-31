@@ -403,3 +403,62 @@ fn gcd(mut left: u32, mut right: u32) -> u32 {
     }
     left.max(1)
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CalibrationRolloutMode {
+    #[default]
+    DiagnosticsOnly,
+    Shadow,
+    Canary,
+    ReleaseDefault,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CalibrationRolloutPolicy {
+    pub configured_mode: CalibrationRolloutMode,
+    pub canary_basis_points: u16,
+    pub kill_switch: bool,
+}
+
+impl CalibrationRolloutPolicy {
+    pub fn release_default() -> Self {
+        Self {
+            configured_mode: CalibrationRolloutMode::ReleaseDefault,
+            canary_basis_points: 0,
+            kill_switch: false,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), CalibrationInvalidReason> {
+        if self.canary_basis_points <= 10_000 {
+            Ok(())
+        } else {
+            Err(CalibrationInvalidReason::PolicyInvalid)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalibrationProductionPath {
+    Cold,
+    Calibrated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalibrationRuntimeDecisionReason {
+    KillSwitch,
+    DiagnosticsOnly,
+    Shadow,
+    CanaryNotSelected,
+    CanarySelected,
+    ReleaseDefault,
+    MissingState,
+    PolicyRevisionMismatch,
+    UnderSampleFloor,
+    StoreReadFailed,
+    InvalidConfiguration,
+}
