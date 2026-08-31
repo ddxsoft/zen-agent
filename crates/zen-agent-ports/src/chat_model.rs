@@ -96,6 +96,19 @@ impl ModelAttemptContext {
 pub type ChatModelStream =
     std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<ChatModelStreamEvent>> + Send>>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormalizedProviderUsage {
+    pub input_tokens: Option<u32>,
+    pub output_tokens: Option<u32>,
+    pub total_tokens: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatCompletionWithUsage {
+    pub completion: ChatCompletionResult,
+    pub usage: Option<NormalizedProviderUsage>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionCancellationSafety {
     Cooperative,
@@ -124,6 +137,17 @@ pub trait ChatModelPort: Send + Sync {
         _attempt: &ModelAttemptContext,
     ) -> Result<ChatCompletionResult> {
         self.complete(request).await
+    }
+
+    async fn complete_attempt_with_usage(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> Result<ChatCompletionWithUsage> {
+        Ok(ChatCompletionWithUsage {
+            completion: self.complete_attempt(request, attempt).await?,
+            usage: None,
+        })
     }
 
     async fn stream_attempt(

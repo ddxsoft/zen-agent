@@ -1,13 +1,14 @@
 use zen_agent_domain::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
-    AssistantTurnCompletedPayload, ContextFinalGuardEvaluatedPayload, ContextSignalEmittedPayload,
-    ModelCallCompletedPayload, ModelCallStartedPayload, NormalizedProviderError,
-    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventKind,
-    SessionInterruptedPayload, SessionResumedPayload, SessionSkillStateRestoredPayload,
-    SkillContextSkippedPayload, SkillPromptIndexMeasuredPayload, TaskStateChangedPayload,
-    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
-    TurnCancelledPayload, UserPromptSubmittedPayload,
+    AssistantTurnCompletedPayload, CalibrationObservationDegradedPayload,
+    ContextFinalGuardEvaluatedPayload, ContextSignalEmittedPayload, ModelCallCompletedPayload,
+    ModelCallStartedPayload, NormalizedProviderError, ProviderErrorClassifiedPayload,
+    ProviderUsageRecordedPayload, RuntimeEventKind, SessionInterruptedPayload,
+    SessionResumedPayload, SessionSkillStateRestoredPayload, SkillContextSkippedPayload,
+    SkillPromptIndexMeasuredPayload, TaskStateChangedPayload, ToolCallCompletedPayload,
+    ToolCallRequestedPayload, ToolCallStartedPayload, TurnCancelledPayload,
+    UserPromptSubmittedPayload,
 };
 
 #[test]
@@ -87,11 +88,36 @@ fn provider_usage_calibration_fields_round_trip() -> anyhow::Result<()> {
         estimated_input_units: Some(480),
         observed_ratio_millis: Some(1_067),
         calibration_state: Some("valid_same_invocation".to_owned()),
+        calibration_observation_id: None,
     };
 
     let decoded: ProviderUsageRecordedPayload =
         serde_json::from_str(&serde_json::to_string(&payload)?)?;
     assert_eq!(decoded, payload);
+    Ok(())
+}
+
+#[test]
+fn calibration_observation_degraded_payload_is_sanitized_and_round_trips() -> anyhow::Result<()> {
+    assert_eq!(
+        RuntimeEventKind::CalibrationObservationDegraded.as_str(),
+        "CalibrationObservationDegraded"
+    );
+    let payload = CalibrationObservationDegradedPayload {
+        task_id: "task-1".to_owned(),
+        observation_id: "digest-1".to_owned(),
+        provider: "provider-a".to_owned(),
+        model: "model-a".to_owned(),
+        estimator_revision: 1,
+        reason: "calibration.store_unavailable".to_owned(),
+    };
+    let json = serde_json::to_string(&payload)?;
+    assert_eq!(
+        serde_json::from_str::<CalibrationObservationDegradedPayload>(&json)?,
+        payload
+    );
+    assert!(!json.contains("prompt"));
+    assert!(!json.contains("secret"));
     Ok(())
 }
 

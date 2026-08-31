@@ -27,6 +27,12 @@ pub use zen_agent_domain::KnowledgeRetrievalCompletedPayload;
 use zen_agent_domain::WorkspaceId;
 
 #[doc(hidden)]
+pub use session::workflow::calibration::{
+    observe_prepared_calibration, prepare_calibration_usage, CalibrationObservationOutcome,
+    CalibrationUsagePreparation,
+};
+
+#[doc(hidden)]
 pub use session::workflow::frontier_commit::{
     commit_frontier_with_recompute as commit_frontier_with_recompute_for_test,
     FrontierCommitAttempt, FrontierCommitCoordinatorDecision, FrontierCommitCoordinatorEvidence,

@@ -272,6 +272,7 @@ impl PromptExecutionWorkflow {
         calibration_estimate: &zen_agent_domain::ProviderUsageEstimateEvidence,
         calibration: Option<zen_agent_domain::ProviderUsageCalibrationRecord>,
         calibration_state: String,
+        calibration_observation_id: Option<String>,
         input_tokens: Option<u32>,
         output_tokens: Option<u32>,
         total_tokens: Option<u32>,
@@ -292,6 +293,7 @@ impl PromptExecutionWorkflow {
                 .as_ref()
                 .map(|record| record.observed_ratio_millis),
             calibration_state: Some(calibration_state),
+            calibration_observation_id,
         }
     }
 

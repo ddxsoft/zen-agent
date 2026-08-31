@@ -11,7 +11,10 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelMessageRole, ModelToolCall, NormalizedProviderError, ToolInputField, ToolSpec,
 };
-use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ExecutionCancellationSafety};
+use zen_agent_ports::{
+    ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelPort,
+    ExecutionCancellationSafety, ModelAttemptContext, NormalizedProviderUsage,
+};
 
 const DEFAULT_MAX_TOKENS: u32 = 1024;
 const MAX_PROVIDER_ERROR_BODY_BYTES: usize = 4096;
@@ -55,15 +58,11 @@ impl AnthropicCompatibleChatModel {
     fn endpoint(&self) -> String {
         format!("{}/v1/messages", self.base_url)
     }
-}
 
-#[async_trait]
-impl ChatModelPort for AnthropicCompatibleChatModel {
-    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
-        ExecutionCancellationSafety::Cooperative
-    }
-
-    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+    async fn complete_with_usage(
+        &self,
+        request: ChatCompletionRequest,
+    ) -> Result<ChatCompletionWithUsage> {
         let body = map_request(&self.model, &request)?;
         let response = self
             .client
@@ -74,7 +73,6 @@ impl ChatModelPort for AnthropicCompatibleChatModel {
             .send()
             .await
             .map_err(classify_transport_error)?;
-
         let status = response.status();
         let retry_after_ms = parse_retry_after(response.headers());
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
@@ -94,7 +92,6 @@ impl ChatModelPort for AnthropicCompatibleChatModel {
                 NormalizedProviderError::http_status(status.as_u16(), retry_after_ms).into(),
             );
         }
-
         let response_text = response.text().await.map_err(|error| {
             NormalizedProviderError::http_error(format!(
                 "failed to read provider response body: {error}"
@@ -102,56 +99,43 @@ impl ChatModelPort for AnthropicCompatibleChatModel {
         })?;
         let decoded: AnthropicMessagesResponse = serde_json::from_str(&response_text)
             .map_err(|error| NormalizedProviderError::schema_mismatch(error.to_string()))?;
-        let mut tool_calls = Vec::new();
-        for block in decoded.content {
-            match block.block_type.as_str() {
-                "tool_use" => {
-                    let id = block.id.ok_or_else(|| {
-                        NormalizedProviderError::schema_mismatch(
-                            "anthropic tool_use block missing id",
-                        )
-                    })?;
-                    let name = block.name.ok_or_else(|| {
-                        NormalizedProviderError::schema_mismatch(
-                            "anthropic tool_use block missing name",
-                        )
-                    })?;
-                    let input = block.input.unwrap_or_else(|| json!({}));
-                    if !input.is_object() {
-                        return Err(NormalizedProviderError::schema_mismatch(
-                            "anthropic tool_use input must be a json object",
-                        )
-                        .into());
-                    }
-                    tool_calls.push(ModelToolCall {
-                        tool_call_id: id,
-                        tool_name: name,
-                        arguments_json: input.to_string(),
-                    });
-                }
-                "text" => {
-                    if let Some(text) = block.text.filter(|text| !text.is_empty()) {
-                        return Ok(ChatCompletionResult {
-                            outcome: ChatCompletionOutcome::FinalAssistantMessage {
-                                assistant_message: ModelMessage::assistant(text),
-                            },
-                        });
-                    }
-                }
-                _ => {}
+        let usage = decoded.usage.map(|usage| {
+            let input_tokens: Option<u32> =
+                usage.input_tokens.and_then(|value| value.try_into().ok());
+            let output_tokens: Option<u32> =
+                usage.output_tokens.and_then(|value| value.try_into().ok());
+            let total_tokens = input_tokens
+                .zip(output_tokens)
+                .and_then(|(input, output)| input.checked_add(output));
+            NormalizedProviderUsage {
+                input_tokens,
+                output_tokens,
+                total_tokens,
             }
-        }
+        });
+        Ok(ChatCompletionWithUsage {
+            completion: decode_anthropic_content(decoded.content)?,
+            usage,
+        })
+    }
+}
 
-        if !tool_calls.is_empty() {
-            return Ok(ChatCompletionResult {
-                outcome: ChatCompletionOutcome::ToolCalls { tool_calls },
-            });
-        }
+#[async_trait]
+impl ChatModelPort for AnthropicCompatibleChatModel {
+    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Cooperative
+    }
 
-        Err(NormalizedProviderError::schema_mismatch(
-            "provider response missing assistant text content",
-        )
-        .into())
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        Ok(self.complete_with_usage(request).await?.completion)
+    }
+
+    async fn complete_attempt_with_usage(
+        &self,
+        request: ChatCompletionRequest,
+        _attempt: &ModelAttemptContext,
+    ) -> Result<ChatCompletionWithUsage> {
+        self.complete_with_usage(request).await
     }
 
     fn provider_label(&self) -> String {
@@ -181,6 +165,55 @@ impl ChatModelPort for AnthropicCompatibleChatModel {
             max_context_units: None,
         }
     }
+}
+
+fn decode_anthropic_content(content: Vec<AnthropicContentBlock>) -> Result<ChatCompletionResult> {
+    let mut tool_calls = Vec::new();
+    for block in content {
+        match block.block_type.as_str() {
+            "tool_use" => {
+                let id = block.id.ok_or_else(|| {
+                    NormalizedProviderError::schema_mismatch("anthropic tool_use block missing id")
+                })?;
+                let name = block.name.ok_or_else(|| {
+                    NormalizedProviderError::schema_mismatch(
+                        "anthropic tool_use block missing name",
+                    )
+                })?;
+                let input = block.input.unwrap_or_else(|| json!({}));
+                if !input.is_object() {
+                    return Err(NormalizedProviderError::schema_mismatch(
+                        "anthropic tool_use input must be a json object",
+                    )
+                    .into());
+                }
+                tool_calls.push(ModelToolCall {
+                    tool_call_id: id,
+                    tool_name: name,
+                    arguments_json: input.to_string(),
+                });
+            }
+            "text" => {
+                if let Some(text) = block.text.filter(|text| !text.is_empty()) {
+                    return Ok(ChatCompletionResult {
+                        outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                            assistant_message: ModelMessage::assistant(text),
+                        },
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    if !tool_calls.is_empty() {
+        return Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::ToolCalls { tool_calls },
+        });
+    }
+    Err(NormalizedProviderError::schema_mismatch(
+        "provider response missing assistant text content",
+    )
+    .into())
 }
 
 fn classify_transport_error(error: reqwest::Error) -> anyhow::Error {
@@ -359,6 +392,13 @@ fn map_input_field(field: &ToolInputField) -> Value {
 #[derive(Debug, Deserialize)]
 struct AnthropicMessagesResponse {
     content: Vec<AnthropicContentBlock>,
+    usage: Option<AnthropicUsage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AnthropicUsage {
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]

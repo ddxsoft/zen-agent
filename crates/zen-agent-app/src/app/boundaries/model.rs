@@ -11,8 +11,8 @@ use zen_agent_domain::{
     ToolNameProjectionSnapshot, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
 };
 use zen_agent_ports::{
-    ChatModelCapabilityMetadata, ChatModelStream, ContextProjectionStorePort, ModelAttemptContext,
-    RuntimeEventStorePort,
+    ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelStream,
+    ContextProjectionStorePort, ModelAttemptContext, RuntimeEventStorePort,
 };
 
 use crate::{
@@ -103,10 +103,10 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-    ) -> anyhow::Result<ChatCompletionResult> {
+    ) -> anyhow::Result<ChatCompletionWithUsage> {
         self.handles
             .chat_model
-            .complete_attempt(request, attempt)
+            .complete_attempt_with_usage(request, attempt)
             .await
     }
 

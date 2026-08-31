@@ -123,6 +123,7 @@ pub use channel_worker_lease::{
     ChannelWorkerLeaseAcquireRequest, ChannelWorkerLeaseAcquireResult, ChannelWorkerLeasePort,
     ChannelWorkerLeaseTickRecordRequest,
 };
+pub use chat_model::{ChatCompletionWithUsage, NormalizedProviderUsage};
 pub use chat_model::{
     ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream, ExecutionCancellationSafety,
     ModelAttemptContext, ModelRouteDescriptor,

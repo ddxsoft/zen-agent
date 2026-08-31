@@ -83,6 +83,10 @@ use crate::{
             SessionTranscriptSnapshot,
         },
         workflow::{
+            calibration::{
+                observe_prepared_calibration, prepare_calibration_usage,
+                CalibrationObservationOutcome, CalibrationUsagePreparation,
+            },
             llm_compaction_integration::{
                 apply_llm_compaction_summary, ApplyLlmCompactionInput,
                 ChatModelLlmCompactionSummarizer, OwnedChatModelLlmCompactionSummarizer,
@@ -121,7 +125,8 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
 use zen_agent_domain::{
     scheduled_action_uuid, ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState,
-    ApprovalSafetyContext, AutonomyActionKind, AutonomyLevel, ChannelDeliverySourceEvidence,
+    ApprovalSafetyContext, AutonomyActionKind, AutonomyLevel,
+    CalibrationObservationDegradedPayload, CalibrationPolicyV1, ChannelDeliverySourceEvidence,
     ChannelPromptEvidenceRecordedPayload, CompressionLayer, ContextBudgetPolicy,
     ContextBudgetPolicyOverride, ContextGuardState, ContextPolicySource, ContextReductionPolicy,
     DelegationScopeId, DeliveryAttemptId, ExecutableSourceLifecycleEvidence,
@@ -130,8 +135,8 @@ use zen_agent_domain::{
     LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy, McpAuthorizationState,
     McpCatalogSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
     MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
-    PersonalBudgetLimit, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
+    PersonalBudgetLimit, ProviderUsageActualEvidence, ProviderUsageRecordedPayload, RuntimeEventId,
+    RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
     ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState,
     SchedulerGatePolicy, SessionId, SkillContextBlock, StewardshipGoal, StewardshipGoalId,
     TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord,
@@ -141,8 +146,8 @@ use zen_agent_domain::{
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    CanaryPromotionStorePort, ChannelDeliveryGovernanceStatePort, ChannelPairingStorePort,
-    ChannelStorePort, ChannelTraceStorePort, ChannelTransportRegistryPort,
+    CalibrationStorePort, CanaryPromotionStorePort, ChannelDeliveryGovernanceStatePort,
+    ChannelPairingStorePort, ChannelStorePort, ChannelTraceStorePort, ChannelTransportRegistryPort,
     ChatModelCapabilityMetadata, ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort,
     CredentialPoolPort, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
     ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
@@ -393,6 +398,7 @@ pub(crate) struct RuntimeDependencyHandles {
     pub session_skill_confirmations: Arc<dyn SessionSkillConfirmationStorePort>,
     pub session_skill_operations: Arc<dyn SessionSkillOperationsStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
+    pub calibration: Arc<dyn CalibrationStorePort>,
     pub tasks: Arc<dyn TaskStorePort>,
     pub task_graphs: Arc<dyn TaskGraphRuntimeStore>,
     pub task_events: Arc<dyn TaskEventStorePort>,
@@ -5792,23 +5798,40 @@ impl RuntimeArchitecture {
         output_tokens: Option<u32>,
         total_tokens: Option<u32>,
     ) -> anyhow::Result<()> {
-        let (calibration, calibration_state) = match input_tokens {
-            Some(actual_input_tokens) => {
-                match zen_agent_domain::ProviderUsageCalibrationRecord::pair(
-                    calibration_estimate,
-                    &zen_agent_domain::ProviderUsageActualEvidence {
-                        provider_id: metadata.provider.clone(),
-                        model_id: metadata.model.clone(),
-                        invocation_id: calibration_estimate.invocation_id.clone(),
-                        actual_input_tokens,
-                    },
-                ) {
-                    Ok(record) => (Some(record), "valid_same_invocation".to_owned()),
-                    Err(reason) => (None, format!("invalid_{}", reason.canonical_name())),
-                }
+        let policy = CalibrationPolicyV1::v0192_m3_selected();
+        let actual = input_tokens.map(|actual_input_tokens| ProviderUsageActualEvidence {
+            provider_id: metadata.provider.clone(),
+            model_id: metadata.model.clone(),
+            invocation_id: calibration_estimate.invocation_id.clone(),
+            actual_input_tokens,
+        });
+        let prepared = prepare_calibration_usage(&policy, calibration_estimate, actual);
+        let (calibration, calibration_state, calibration_observation_id) = match &prepared {
+            CalibrationUsagePreparation::MissingUsage => {
+                (None, "missing_actual_input_tokens".to_owned(), None)
             }
-            None => (None, "missing_actual_input_tokens".to_owned()),
+            CalibrationUsagePreparation::Rejected { reason } => {
+                (None, format!("invalid_{}", reason.canonical_name()), None)
+            }
+            CalibrationUsagePreparation::Valid {
+                observation_id,
+                observation,
+            } => (
+                Some(zen_agent_domain::ProviderUsageCalibrationRecord {
+                    provider_id: observation.key.provider_id.clone(),
+                    model_id: observation.key.model_id.clone(),
+                    estimator_revision: observation.key.estimator_revision,
+                    invocation_id: observation.invocation_id.clone(),
+                    estimated_input_units: observation.estimated_input_units,
+                    actual_input_tokens: observation.actual_input_tokens,
+                    observed_ratio_millis: observation.observed_ratio_millis,
+                }),
+                "valid_same_invocation".to_owned(),
+                Some(observation_id.clone()),
+            ),
         };
+        // The immutable provider truth is authoritative: never mutate calibration
+        // state unless this append has succeeded.
         self.append_runtime_event(
             session_id,
             next_sequence_no,
@@ -5825,12 +5848,42 @@ impl RuntimeArchitecture {
                 calibration_estimate,
                 calibration,
                 calibration_state,
+                calibration_observation_id.clone(),
                 input_tokens,
                 output_tokens,
                 total_tokens,
             ))?,
         )
         .await?;
+
+        if let CalibrationObservationOutcome::Degraded { reason } = observe_prepared_calibration(
+            self.handles.calibration.as_ref(),
+            &policy,
+            &prepared,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await
+        {
+            if let Some(observation_id) = calibration_observation_id {
+                // Provider success remains successful when calibration persistence
+                // is unavailable; diagnostics are intentionally best effort.
+                let _ = self
+                    .append_runtime_event(
+                        session_id,
+                        next_sequence_no,
+                        RuntimeEventKind::CalibrationObservationDegraded,
+                        serde_json::to_string(&CalibrationObservationDegradedPayload {
+                            task_id: task_id.to_owned(),
+                            provider: metadata.provider.clone(),
+                            model: metadata.model.clone(),
+                            estimator_revision: calibration_estimate.estimator_revision,
+                            observation_id,
+                            reason,
+                        })?,
+                    )
+                    .await;
+            }
+        }
 
         let cost = self
             .options

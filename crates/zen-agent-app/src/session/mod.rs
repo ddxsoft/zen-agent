@@ -10,6 +10,7 @@ pub mod snapshot;
 
 pub mod workflow {
     pub mod bounded_frontier;
+    pub(crate) mod calibration;
     pub mod compression;
     pub mod context_pressure;
     pub mod frontier;

@@ -31,6 +31,7 @@ pub enum RuntimeEventKind {
     AssistantDelta,
     AssistantThinkingDelta,
     ProviderUsageRecorded,
+    CalibrationObservationDegraded,
     ProviderCostEstimated,
     TaskStateChanged,
     ContextSignalEmitted,
@@ -92,6 +93,7 @@ impl RuntimeEventKind {
             Self::AssistantDelta => "AssistantDelta",
             Self::AssistantThinkingDelta => "AssistantThinkingDelta",
             Self::ProviderUsageRecorded => "ProviderUsageRecorded",
+            Self::CalibrationObservationDegraded => "CalibrationObservationDegraded",
             Self::ProviderCostEstimated => "ProviderCostEstimated",
             Self::TaskStateChanged => "TaskStateChanged",
             Self::ContextSignalEmitted => "ContextSignalEmitted",
@@ -422,6 +424,18 @@ pub struct ProviderUsageRecordedPayload {
     pub observed_ratio_millis: Option<u32>,
     #[serde(default)]
     pub calibration_state: Option<String>,
+    #[serde(default)]
+    pub calibration_observation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalibrationObservationDegradedPayload {
+    pub task_id: String,
+    pub provider: String,
+    pub model: String,
+    pub estimator_revision: u16,
+    pub observation_id: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

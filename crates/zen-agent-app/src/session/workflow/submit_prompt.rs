@@ -856,6 +856,7 @@ fn assemble_replay_messages_with_trace_and_sections(
             | RuntimeEventKind::AssistantDelta
             | RuntimeEventKind::AssistantThinkingDelta
             | RuntimeEventKind::ProviderUsageRecorded
+            | RuntimeEventKind::CalibrationObservationDegraded
             | RuntimeEventKind::ProviderCostEstimated
             | RuntimeEventKind::TaskStateChanged
             | RuntimeEventKind::ContextSignalEmitted

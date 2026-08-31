@@ -9,7 +9,7 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelToolCall, NormalizedProviderError, ToolInputSchema, ToolSpec,
 };
-use zen_agent_ports::ChatModelPort;
+use zen_agent_ports::{ChatModelPort, ModelAttemptContext, ModelRouteDescriptor};
 
 #[test]
 fn anthropic_compatible_chat_model_is_frozen_as_legacy_complete_adapter() {
@@ -80,6 +80,44 @@ async fn anthropic_messages_request_maps_roles_headers_and_decodes_final_text() 
         body["tools"][0]["input_schema"]["required"],
         serde_json::json!(["text"])
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn anthropic_complete_attempt_with_usage_normalizes_and_sums_usage() -> Result<()> {
+    let server = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(
+            200,
+            r#"{
+              "content":[{"type":"text","text":"done"}],
+              "usage":{"input_tokens":10,"output_tokens":2}
+            }"#,
+        )],
+        Arc::new(Mutex::new(Vec::new())),
+    )
+    .await?;
+    let model = zen_agent_adapters::AnthropicCompatibleChatModel::new(
+        server.base_url(),
+        "claude-test".to_owned(),
+        "test-key".to_owned(),
+        "2023-06-01".to_owned(),
+        Duration::from_secs(5),
+    )?;
+    let route = ModelRouteDescriptor::from_metadata(model.capability_metadata());
+    let attempt = ModelAttemptContext::for_route("turn", "call", 1, 0, None, &route);
+    let result = model
+        .complete_attempt_with_usage(
+            ChatCompletionRequest {
+                messages: vec![ModelMessage::user("hello")],
+                tools: Vec::new(),
+            },
+            &attempt,
+        )
+        .await?;
+    let usage = result.usage.expect("normalized usage");
+    assert_eq!(usage.input_tokens, Some(10));
+    assert_eq!(usage.output_tokens, Some(2));
+    assert_eq!(usage.total_tokens, Some(12));
     Ok(())
 }
 

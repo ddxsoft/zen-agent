@@ -11,7 +11,10 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelMessageRole, ModelToolCall, NormalizedProviderError, ToolInputField, ToolSpec,
 };
-use zen_agent_ports::{ChatModelPort, ExecutionCancellationSafety};
+use zen_agent_ports::{
+    ChatCompletionWithUsage, ChatModelPort, ExecutionCancellationSafety, ModelAttemptContext,
+    NormalizedProviderUsage,
+};
 
 // v0.7.7: retained for explicit rollback compatibility. New Provider runtime
 // streaming, fallback, and catalog behavior belongs to zen-agent-llm-bridge/taiyi.
@@ -46,25 +49,16 @@ impl OpenAiCompatibleChatModel {
     fn endpoint(&self) -> String {
         format!("{}/chat/completions", self.base_url)
     }
-}
 
-#[async_trait]
-impl ChatModelPort for OpenAiCompatibleChatModel {
-    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
-        ExecutionCancellationSafety::Cooperative
-    }
-
-    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+    async fn complete_with_usage(
+        &self,
+        request: ChatCompletionRequest,
+    ) -> Result<ChatCompletionWithUsage> {
         let body = json!({
             "model": self.model,
-            "messages": request
-                .messages
-                .iter()
-                .map(map_message)
-                .collect::<Vec<_>>(),
+            "messages": request.messages.iter().map(map_message).collect::<Vec<_>>(),
             "tools": request.tools.iter().map(map_tool_spec).collect::<Vec<_>>(),
         });
-
         let response = self
             .client
             .post(self.endpoint())
@@ -73,10 +67,8 @@ impl ChatModelPort for OpenAiCompatibleChatModel {
             .send()
             .await
             .map_err(classify_transport_error)?;
-
         let status = response.status();
         let retry_after_ms = parse_retry_after(response.headers());
-
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
             return Err(NormalizedProviderError::auth_rejected(status.as_u16()).into());
         }
@@ -90,9 +82,15 @@ impl ChatModelPort for OpenAiCompatibleChatModel {
                 "failed to read provider success response: {error}"
             ))
         })?;
-
         let decoded: OpenAiCompatibleResponse = serde_json::from_str(&response_text)
             .map_err(|error| NormalizedProviderError::schema_mismatch(error.to_string()))?;
+        let usage = decoded.usage.map(|usage| NormalizedProviderUsage {
+            input_tokens: usage.prompt_tokens.and_then(|value| value.try_into().ok()),
+            output_tokens: usage
+                .completion_tokens
+                .and_then(|value| value.try_into().ok()),
+            total_tokens: usage.total_tokens.and_then(|value| value.try_into().ok()),
+        });
         let message = decoded
             .choices
             .into_iter()
@@ -101,36 +99,59 @@ impl ChatModelPort for OpenAiCompatibleChatModel {
                 NormalizedProviderError::schema_mismatch("provider response missing first choice")
             })?
             .message;
+        Ok(ChatCompletionWithUsage {
+            completion: decode_openai_message(message)?,
+            usage,
+        })
+    }
+}
 
-        if let Some(tool_calls) = message.tool_calls {
-            let tool_calls = tool_calls
-                .into_iter()
-                .map(|tool_call| ModelToolCall {
-                    tool_call_id: tool_call.id,
-                    tool_name: tool_call.function.name,
-                    arguments_json: tool_call.function.arguments,
-                })
-                .collect::<Vec<_>>();
-            if !tool_calls.is_empty() {
-                return Ok(ChatCompletionResult {
-                    outcome: ChatCompletionOutcome::ToolCalls { tool_calls },
-                });
-            }
-        }
+#[async_trait]
+impl ChatModelPort for OpenAiCompatibleChatModel {
+    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
+        ExecutionCancellationSafety::Cooperative
+    }
 
-        if let Some(content) = message.content {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        Ok(self.complete_with_usage(request).await?.completion)
+    }
+
+    async fn complete_attempt_with_usage(
+        &self,
+        request: ChatCompletionRequest,
+        _attempt: &ModelAttemptContext,
+    ) -> Result<ChatCompletionWithUsage> {
+        self.complete_with_usage(request).await
+    }
+}
+
+fn decode_openai_message(message: OpenAiCompatibleMessage) -> Result<ChatCompletionResult> {
+    if let Some(tool_calls) = message.tool_calls {
+        let tool_calls = tool_calls
+            .into_iter()
+            .map(|tool_call| ModelToolCall {
+                tool_call_id: tool_call.id,
+                tool_name: tool_call.function.name,
+                arguments_json: tool_call.function.arguments,
+            })
+            .collect::<Vec<_>>();
+        if !tool_calls.is_empty() {
             return Ok(ChatCompletionResult {
-                outcome: ChatCompletionOutcome::FinalAssistantMessage {
-                    assistant_message: ModelMessage::assistant(content),
-                },
+                outcome: ChatCompletionOutcome::ToolCalls { tool_calls },
             });
         }
-
-        Err(NormalizedProviderError::schema_mismatch(
-            "provider response missing assistant content and tool_calls",
-        )
-        .into())
     }
+    if let Some(content) = message.content {
+        return Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant(content),
+            },
+        });
+    }
+    Err(NormalizedProviderError::schema_mismatch(
+        "provider response missing assistant content and tool_calls",
+    )
+    .into())
 }
 
 fn classify_transport_error(error: reqwest::Error) -> anyhow::Error {
@@ -252,6 +273,14 @@ fn map_input_field(field: &ToolInputField) -> Value {
 #[derive(Debug, Deserialize)]
 struct OpenAiCompatibleResponse {
     choices: Vec<OpenAiCompatibleChoice>,
+    usage: Option<OpenAiCompatibleUsage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenAiCompatibleUsage {
+    prompt_tokens: Option<u64>,
+    completion_tokens: Option<u64>,
+    total_tokens: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]

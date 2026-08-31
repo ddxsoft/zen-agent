@@ -295,6 +295,7 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::AssistantDelta
             | RuntimeEventKind::AssistantThinkingDelta
             | RuntimeEventKind::ProviderUsageRecorded
+            | RuntimeEventKind::CalibrationObservationDegraded
             | RuntimeEventKind::ProviderCostEstimated
             | RuntimeEventKind::TaskStateChanged
             | RuntimeEventKind::ContextSignalEmitted

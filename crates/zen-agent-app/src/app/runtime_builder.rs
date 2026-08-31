@@ -19,9 +19,9 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    CanaryPromotionStorePort, ChannelDeliveryGovernanceStatePort, ChannelPairingStorePort,
-    ChannelStorePort, ChannelTraceStorePort, ChannelTransportRegistryPort, ChatModelPort,
-    ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
+    CalibrationStorePort, CanaryPromotionStorePort, ChannelDeliveryGovernanceStatePort,
+    ChannelPairingStorePort, ChannelStorePort, ChannelTraceStorePort, ChannelTransportRegistryPort,
+    ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
     ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
     ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
     HookRegistryPort, KnowledgeBackendCheckPort, KnowledgeBackendRegistryPort,
@@ -48,6 +48,26 @@ use crate::{
     session::workflow::skill_attachment::SkillAttachmentPolicySource,
     McpOperatorConfigCatalogInput,
 };
+
+struct UnavailableCalibrationStore;
+
+#[async_trait::async_trait]
+impl CalibrationStorePort for UnavailableCalibrationStore {
+    async fn get_calibration_state(
+        &self,
+        _key: &zen_agent_domain::CalibrationKey,
+        _policy_revision: u16,
+    ) -> anyhow::Result<Option<zen_agent_domain::CalibrationState>> {
+        Ok(None)
+    }
+
+    async fn observe_valid_sample(
+        &self,
+        _request: zen_agent_ports::ObserveCalibrationSampleRequest,
+    ) -> anyhow::Result<zen_agent_ports::ObserveCalibrationSampleOutcome> {
+        anyhow::bail!("calibration store unavailable")
+    }
+}
 
 #[derive(Clone)]
 pub struct RuntimeKnowledgeDeps {
@@ -828,6 +848,9 @@ where
 {
     std::fs::create_dir_all(&workspace_root)?;
     let workspace_root = std::fs::canonicalize(workspace_root)?;
+    if runtime_options.sqlite_runtime_state_store.is_none() {
+        runtime_options.sqlite_runtime_state_store = Some(store.clone());
+    }
     store
         .backfill_session_workspace_bindings(&workspace_root)
         .await?;
@@ -1069,6 +1092,11 @@ where
         .session_skill_deps
         .clone()
         .expect("runtime session skill dependencies must be configured");
+    let calibration: Arc<dyn CalibrationStorePort> = runtime_options
+        .sqlite_runtime_state_store
+        .clone()
+        .map(|store| Arc::new(store) as Arc<dyn CalibrationStorePort>)
+        .unwrap_or_else(|| Arc::new(UnavailableCalibrationStore));
 
     RuntimeArchitecture::new(
         RuntimeDependencyHandles {
@@ -1078,6 +1106,7 @@ where
             session_skill_confirmations: session_skill_deps.confirmation_store,
             session_skill_operations: session_skill_deps.operations_store,
             runtime_events: Arc::new(runtime_event_store.clone()),
+            calibration,
             tasks: Arc::new(task_store.clone()),
             task_graphs: Arc::new(task_store.clone()),
             task_events: Arc::new(task_event_store.clone()),

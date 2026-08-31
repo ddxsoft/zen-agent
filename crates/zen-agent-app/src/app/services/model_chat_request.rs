@@ -7,7 +7,10 @@ use zen_agent_domain::{
     ProviderUsageEstimateEvidence, RuntimeEventKind, SessionId, ToolNameProjectionSnapshot,
     ToolNameResolutionDisposition,
 };
-use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream, ModelAttemptContext};
+use zen_agent_ports::{
+    ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelStream, ModelAttemptContext,
+    NormalizedProviderUsage,
+};
 
 use crate::{
     channel::workflow::stream::{ChannelStreamSupervisorOutcome, ChannelStreamSupervisorSession},
@@ -62,7 +65,7 @@ pub(crate) trait ModelChatRequestRuntimePort: Sync {
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-    ) -> Result<ChatCompletionResult>;
+    ) -> Result<ChatCompletionWithUsage>;
 
     async fn stream_model_request(
         &self,
@@ -158,18 +161,42 @@ impl ModelChatRequestService {
     where
         R: ModelChatRequestRuntimePort,
     {
+        let effective_metadata = ChatModelCapabilityMetadata {
+            provider: input.attempt.route.provider.clone(),
+            model: input.attempt.route.model.clone(),
+            streaming_state: input.metadata.streaming_state.clone(),
+            streaming_unsupported_reason: input.metadata.streaming_unsupported_reason.clone(),
+            tool_calls_state: input.metadata.tool_calls_state.clone(),
+            tool_calls_unsupported_reason: input.metadata.tool_calls_unsupported_reason.clone(),
+            max_context_units: input.attempt.route.max_context_units,
+        };
         let request_estimate = CharFallbackContextUnitEstimator.estimate_request(&input.request, 0);
         let calibration_estimate = ProviderUsageEstimateEvidence {
-            provider_id: input.metadata.provider.clone(),
-            model_id: input.metadata.model.clone(),
+            provider_id: effective_metadata.provider.clone(),
+            model_id: effective_metadata.model.clone(),
             estimator_revision: request_estimate.estimator_revision,
             invocation_id: input.attempt.identity.attempt_id.clone(),
             estimated_input_units: request_estimate.total_input_units,
         };
         if !input.attempt.route.supports_streaming || !runtime.model_supports_streaming() {
-            return runtime
+            let completed = runtime
                 .complete_model_request(input.request, &input.attempt)
-                .await;
+                .await?;
+            if let Some(usage) = completed.usage {
+                runtime
+                    .record_stream_provider_usage(
+                        &input.session_id,
+                        &input.task_id,
+                        next_sequence_no,
+                        &effective_metadata,
+                        &calibration_estimate,
+                        usage.input_tokens,
+                        usage.output_tokens,
+                        usage.total_tokens,
+                    )
+                    .await?;
+            }
+            return Ok(completed.completion);
         }
 
         let ModelChatRequestInput {
@@ -177,7 +204,7 @@ impl ModelChatRequestService {
             task_id,
             attempt,
             turn_id,
-            metadata,
+            metadata: _,
             request,
             tool_name_projection,
         } = input;
@@ -192,6 +219,7 @@ impl ModelChatRequestService {
         let mut active_tool_call_id: Option<String> = None;
         let mut active_tool_call_name: Option<String> = None;
         let mut active_tool_call_arguments = String::new();
+        let mut provider_usage: Option<NormalizedProviderUsage> = None;
 
         let stream_result: Result<()> = async {
             loop {
@@ -280,18 +308,11 @@ impl ModelChatRequestService {
                         output_tokens,
                         total_tokens,
                     } => {
-                        runtime
-                            .record_stream_provider_usage(
-                                &session_id,
-                                &task_id,
-                                next_sequence_no,
-                                &metadata,
-                                &calibration_estimate,
-                                input_tokens,
-                                output_tokens,
-                                total_tokens,
-                            )
-                            .await?;
+                        provider_usage = Some(NormalizedProviderUsage {
+                            input_tokens,
+                            output_tokens,
+                            total_tokens,
+                        });
                     }
                     ChatModelStreamEvent::MessageEnded { .. } => {}
                 }
@@ -299,6 +320,23 @@ impl ModelChatRequestService {
             Ok(())
         }
         .await;
+        let usage_record_result = match provider_usage {
+            Some(usage) => {
+                runtime
+                    .record_stream_provider_usage(
+                        &session_id,
+                        &task_id,
+                        next_sequence_no,
+                        &effective_metadata,
+                        &calibration_estimate,
+                        usage.input_tokens,
+                        usage.output_tokens,
+                        usage.total_tokens,
+                    )
+                    .await
+            }
+            None => Ok(()),
+        };
         if let Err(error) = stream_result {
             if let Some(supervisor) = channel_stream_supervisor.take() {
                 let _ = runtime.abandon_channel_stream_supervisor(supervisor).await;
@@ -315,6 +353,7 @@ impl ModelChatRequestService {
             };
             return Err(failure.into());
         }
+        usage_record_result?;
 
         if let Some(supervisor) = channel_stream_supervisor.take() {
             runtime
