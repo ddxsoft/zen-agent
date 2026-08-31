@@ -158,9 +158,17 @@ function Invoke-OneCall([string]$RunProfile, [string]$DatabasePath, [string]$Pro
     if ($created.ok -ne $true -or [string]$created.data.workspace_id -ne $WorkspaceId) { Stop-Canary 'workspace_mismatch' }
     $sessionId = [string]$created.data.session_id
     $body = if ($PromptUnits -le 8) { 'Reply with exactly OK.' } else { 'x' * [Math]::Max(1, ($PromptUnits * 4) - 32) }
-    $askText = ($body | & $cliExe --profile-dir $RunProfile --output json ask --session-id $sessionId 2>$null) -join [Environment]::NewLine
+    $askOutput = @($body | & $cliExe --profile-dir $RunProfile --output json ask --session-id $sessionId 2>&1)
+    $askExitCode = $LASTEXITCODE
     $body = $null
-    if ($LASTEXITCODE -ne 0) { Stop-Canary 'provider_call_failed' }
+    if ($askExitCode -ne 0) {
+        $safeMatch = [regex]::Match(($askOutput -join "`n"), '(?i)"code"\s*:\s*"([a-z0-9_.-]+)"')
+        if ($safeMatch.Success) {
+            Stop-Canary ('provider_call_failed_' + $safeMatch.Groups[1].Value.ToLowerInvariant())
+        }
+        Stop-Canary 'provider_call_failed'
+    }
+    $askText = $askOutput -join [Environment]::NewLine
     $asked = $askText | ConvertFrom-Json
     if ($asked.ok -ne $true) { Stop-Canary 'provider_call_rejected' }
     $extractOutput = @(& python $extractorPath $DatabasePath $sessionId $Provider $Model 2>&1)
@@ -215,6 +223,7 @@ try {
                 if ($record.usage_present -ne $true) { Stop-Canary 'warmup_usage_missing' }
                 $allRecords.Add($record)
             }
+            Write-Output "M3 calibration live canary progress route=$provider/$model phase=warmup successes=$($scenario.warmup_usage_success_minimum)"
             $last = $allRecords[$allRecords.Count - 1]
             $limit = [int]$last.hard_input_limit_units
             if ($limit -le 0) { Stop-Canary 'hard_limit_missing' }
@@ -222,7 +231,7 @@ try {
                 [ordered]@{ name='mid'; minimum=[int]$scenario.active_mid_pressure_minimum; low=[int]$scenario.mid_pressure_min_bps; high=[int]$scenario.mid_pressure_max_bps; target=8000 },
                 [ordered]@{ name='high'; minimum=[int]$scenario.active_high_pressure_safe_minimum; low=([int]$scenario.high_pressure_min_exclusive_bps + 1); high=[int]$scenario.high_pressure_max_bps; target=9500 }
             )) {
-                $accepted = 0; $attempts = 0; $promptUnits = [Math]::Max(1, [int][Math]::Floor($limit * $tier.target / 10000.0))
+                $accepted = 0; $attempts = 0; $promptUnits = [Math]::Max(1, [int][Math]::Floor($limit * $tier.target / 40000.0))
                 while ($accepted -lt $tier.minimum -and $attempts -lt 24) {
                     $attempts++
                     $record = Invoke-OneCall $runProfile $databasePath $provider $model $promptUnits
@@ -230,9 +239,10 @@ try {
                     $bps = [int]$record.calibrated_utilization_bps
                     if ($record.usage_present -eq $true -and $record.production_path -eq 'calibrated' -and $record.final_guard_state -eq 'safe' -and $bps -ge $tier.low -and $bps -le $tier.high) { $accepted++ }
                     elseif ($bps -gt 0) { $promptUnits = [Math]::Max(1, [int][Math]::Floor($promptUnits * $tier.target / [double]$bps)) }
-                    else { $promptUnits = [Math]::Max(1, [int][Math]::Floor($limit * $tier.target / 10000.0)) }
+                    else { $promptUnits = [Math]::Max(1, [int][Math]::Floor($limit * $tier.target / 40000.0)) }
                 }
                 if ($accepted -lt $tier.minimum) { Stop-Canary "$($tier.name)_pressure_unreachable" }
+                Write-Output "M3 calibration live canary progress route=$provider/$model phase=$($tier.name) successes=$accepted attempts=$attempts"
             }
         } finally {
             if ($null -ne $process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue; $process.WaitForExit(5000) | Out-Null }

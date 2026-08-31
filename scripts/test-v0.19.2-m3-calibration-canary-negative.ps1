@@ -159,6 +159,11 @@ try {
         if ($null -ne $savedAck) { $env:ZEN_AGENT_M3_LIVE_CANARY_ACK = $savedAck }
     }
 
+    $runnerSource = Get-Content -Raw -LiteralPath $liveRunner
+    if ($runnerSource -notmatch [regex]::Escape('$limit * $tier.target / 40000.0')) {
+        throw 'live runner initial pressure probe is not bounded by the 4x calibration ratio ceiling'
+    }
+
     Write-Output 'M3 calibration canary negative tests status=PASS'
 } finally {
     if (Test-Path -LiteralPath $fixtureRoot) {
