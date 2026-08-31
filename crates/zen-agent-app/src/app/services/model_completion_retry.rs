@@ -25,7 +25,7 @@ use crate::session::{
     cancellation::{TurnExecutionContext, TurnPhase, TurnTerminalOutcome},
     context_planning::{
         candidate::{refresh_seed_for_messages, ContextPlanningSeed},
-        estimator::CharFallbackContextUnitEstimator,
+        estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
         preparation::{
             prepare_provider_attempt, ProviderAttemptPreparationError,
             ProviderAttemptPreparationInput,
@@ -40,6 +40,7 @@ use crate::session::{
         prompt_execution::PromptExecutionWorkflow,
     },
 };
+use crate::{CalibrationRuntimeDecision, ResolvedAttemptCalibration};
 
 fn bounded_model_failure_message(category: &str) -> &'static str {
     match category {
@@ -83,6 +84,9 @@ struct AttemptPreparedRequest {
     tool_name_projection: ToolNameProjectionSnapshot,
     shadow_trace: ContextPlanningShadowTrace,
     estimate: u32,
+    raw_estimate: u32,
+    calibration_effective_estimate: u32,
+    calibration: ResolvedAttemptCalibration,
     guard_state: FinalGuardState,
     guard_reason: FinalGuardReason,
     hard_input_limit_units: u32,
@@ -108,6 +112,15 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
     fn model_primary_route(&self) -> ModelRouteDescriptor;
 
     fn model_fallback_routes(&self) -> Vec<ModelRouteDescriptor>;
+
+    fn calibration_rollout_mode(&self) -> zen_agent_domain::CalibrationRolloutMode;
+
+    async fn resolve_attempt_calibration(
+        &self,
+        workspace_id: &str,
+        route: &ModelRouteDescriptor,
+        estimator_revision: u16,
+    ) -> ResolvedAttemptCalibration;
 
     async fn execute_model_completion_request(
         &self,
@@ -236,6 +249,13 @@ impl ModelCompletionReliabilityService {
         loop {
             input.turn_context.checkpoint()?;
             let attempt = state.next_attempt(&input, &route);
+            let resolved_calibration = runtime
+                .resolve_attempt_calibration(
+                    &input.session.workspace_id,
+                    &route,
+                    CharFallbackContextUnitEstimator.revision(),
+                )
+                .await;
             let prepared = match prepare_provider_attempt(
                 ProviderAttemptPreparationInput {
                     seed: &input.context_planning_seed,
@@ -245,6 +265,7 @@ impl ModelCompletionReliabilityService {
                     tool_name_policy: runtime.model_tool_name_policy(),
                     mode: input.context_planning_seed.mode,
                     pipeline_enabled: input.context_planning_seed.pipeline_enabled,
+                    calibration: resolved_calibration.attempt,
                 },
                 &crate::session::reduction::AppliedSubmitPromptReduction,
             )
@@ -256,6 +277,11 @@ impl ModelCompletionReliabilityService {
                     tool_name_projection: prepared.tool_name_projection,
                     shadow_trace: prepared.shadow_trace,
                     estimate: prepared.estimate.total_input_units,
+                    raw_estimate: prepared.raw_estimate.total_input_units,
+                    calibration_effective_estimate: prepared
+                        .calibration_effective_estimate
+                        .total_input_units,
+                    calibration: resolved_calibration,
                     guard_state: prepared.guard_decision.state,
                     guard_reason: prepared.guard_decision.reason,
                     hard_input_limit_units: prepared.guard_decision.hard_input_limit_units,
@@ -323,6 +349,9 @@ impl ModelCompletionReliabilityService {
                 &attempt,
                 &shadow_trace,
                 &input.context_planning_seed,
+                &prepared.calibration.decision,
+                prepared.raw_estimate,
+                prepared.calibration_effective_estimate,
             )
             .await?;
             let request_tools = prepared.request_tools;
@@ -670,6 +699,9 @@ impl ModelCompletionReliabilityService {
         attempt: &ModelAttemptContext,
         shadow_trace: &ContextPlanningShadowTrace,
         planning_seed: &ContextPlanningSeed,
+        calibration: &CalibrationRuntimeDecision,
+        raw_estimated_input_units: u32,
+        effective_estimated_input_units: u32,
     ) -> Result<()>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
@@ -720,6 +752,23 @@ impl ModelCompletionReliabilityService {
             .decision_count
             .saturating_sub(shadow_trace.selected_candidate_count);
         payload.global_planner_planning_latency_micros = shadow_trace.planning_latency_micros;
+        payload.calibration_configured_mode = Some(
+            runtime
+                .calibration_rollout_mode()
+                .canonical_name()
+                .to_owned(),
+        );
+        payload.calibration_production_path = Some(
+            match calibration.effective_production {
+                zen_agent_domain::CalibrationProductionPath::Cold => "cold",
+                zen_agent_domain::CalibrationProductionPath::Calibrated => "calibrated",
+            }
+            .to_owned(),
+        );
+        payload.calibration_reason = Some(calibration.reason.canonical_name().to_owned());
+        payload.calibration_canary_bucket = calibration.canary_bucket;
+        payload.calibration_raw_estimated_input_units = Some(raw_estimated_input_units);
+        payload.calibration_effective_estimated_input_units = Some(effective_estimated_input_units);
         runtime
             .append_completion_retry_runtime_event(
                 &session.session_id,

@@ -199,6 +199,12 @@ impl PromptExecutionWorkflow {
             global_planner_selected_candidate_count: 0,
             global_planner_dropped_candidate_count: 0,
             global_planner_planning_latency_micros: None,
+            calibration_configured_mode: None,
+            calibration_production_path: None,
+            calibration_reason: None,
+            calibration_canary_bucket: None,
+            calibration_raw_estimated_input_units: None,
+            calibration_effective_estimated_input_units: None,
         }
     }
 

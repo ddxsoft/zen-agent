@@ -414,6 +414,35 @@ pub enum CalibrationRolloutMode {
     ReleaseDefault,
 }
 
+impl CalibrationRolloutMode {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::DiagnosticsOnly => "diagnostics_only",
+            Self::Shadow => "shadow",
+            Self::Canary => "canary",
+            Self::ReleaseDefault => "release_default",
+        }
+    }
+}
+
+impl CalibrationRuntimeDecisionReason {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::KillSwitch => "kill_switch",
+            Self::DiagnosticsOnly => "diagnostics_only",
+            Self::Shadow => "shadow",
+            Self::CanaryNotSelected => "canary_not_selected",
+            Self::CanarySelected => "canary_selected",
+            Self::ReleaseDefault => "release_default",
+            Self::MissingState => "missing_state",
+            Self::PolicyRevisionMismatch => "policy_revision_mismatch",
+            Self::UnderSampleFloor => "under_sample_floor",
+            Self::StoreReadFailed => "store_read_failed",
+            Self::InvalidConfiguration => "invalid_configuration",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct CalibrationRolloutPolicy {

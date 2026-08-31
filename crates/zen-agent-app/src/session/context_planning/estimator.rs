@@ -23,6 +23,41 @@ pub trait ContextUnitEstimator: Send + Sync {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CharFallbackContextUnitEstimator;
 
+#[derive(Debug, Clone)]
+pub struct CalibratedContextUnitEstimator<E> {
+    inner: E,
+    effective_ratio_millis: u32,
+}
+
+impl<E> CalibratedContextUnitEstimator<E> {
+    pub fn new(inner: E, effective_ratio_millis: u32) -> Self {
+        Self {
+            inner,
+            effective_ratio_millis: effective_ratio_millis.max(1_000),
+        }
+    }
+}
+
+pub fn calibrate_optional_candidate_units(
+    raw_units: u32,
+    required: bool,
+    effective_ratio_millis: u32,
+) -> u32 {
+    if required {
+        raw_units
+    } else {
+        scale_units_ceil(raw_units, effective_ratio_millis.max(1_000))
+    }
+}
+
+fn scale_units_ceil(raw_units: u32, effective_ratio_millis: u32) -> u32 {
+    u64::from(raw_units)
+        .checked_mul(u64::from(effective_ratio_millis))
+        .map(|value| value.div_ceil(1_000))
+        .and_then(|value| u32::try_from(value).ok())
+        .unwrap_or(u32::MAX)
+}
+
 impl CharFallbackContextUnitEstimator {
     fn estimate_message(&self, message: &ModelMessage) -> u32 {
         let tool_call_units = message.tool_calls.iter().fold(0_u32, |total, call| {
@@ -82,6 +117,46 @@ impl ContextUnitEstimator for CharFallbackContextUnitEstimator {
             tool_schema_units,
             protocol_overhead_units,
             total_input_units,
+        }
+    }
+}
+
+impl<E> ContextUnitEstimator for CalibratedContextUnitEstimator<E>
+where
+    E: ContextUnitEstimator,
+{
+    fn revision(&self) -> u16 {
+        self.inner.revision()
+    }
+
+    fn estimate_text(&self, text: &str) -> u32 {
+        scale_units_ceil(self.inner.estimate_text(text), self.effective_ratio_millis)
+    }
+
+    fn upper_bound_for_bytes(&self, utf8_bytes: usize) -> u32 {
+        scale_units_ceil(
+            self.inner.upper_bound_for_bytes(utf8_bytes),
+            self.effective_ratio_millis,
+        )
+    }
+
+    fn estimate_request(
+        &self,
+        request: &ChatCompletionRequest,
+        protocol_overhead_units: u32,
+    ) -> ContextUnitEstimate {
+        let raw = self.inner.estimate_request(request, 0);
+        let message_units = scale_units_ceil(raw.message_units, self.effective_ratio_millis);
+        let tool_schema_units =
+            scale_units_ceil(raw.tool_schema_units, self.effective_ratio_millis);
+        ContextUnitEstimate {
+            estimator_revision: raw.estimator_revision,
+            message_units,
+            tool_schema_units,
+            protocol_overhead_units,
+            total_input_units: message_units
+                .saturating_add(tool_schema_units)
+                .saturating_add(protocol_overhead_units),
         }
     }
 }

@@ -242,7 +242,12 @@ fn validate_candidate(
     }
     let content_units = estimator.estimate_text(&candidate.content);
     if (structured_message && candidate.estimated_units < content_units)
-        || (!structured_message && candidate.estimated_units != content_units)
+        || (!structured_message
+            && if candidate.required {
+                candidate.estimated_units != content_units
+            } else {
+                candidate.estimated_units < content_units
+            })
     {
         return Some("estimated_units_mismatch");
     }

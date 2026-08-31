@@ -301,6 +301,12 @@ fn assert_runtime_event_domain_smoke() {
         global_planner_selected_candidate_count: 0,
         global_planner_dropped_candidate_count: 0,
         global_planner_planning_latency_micros: None,
+        calibration_configured_mode: None,
+        calibration_production_path: None,
+        calibration_reason: None,
+        calibration_canary_bucket: None,
+        calibration_raw_estimated_input_units: None,
+        calibration_effective_estimated_input_units: None,
     };
     let model_completed = ModelCallCompletedPayload {
         task_id: "task-1".to_owned(),
@@ -473,6 +479,12 @@ fn model_call_started_payload_carries_provider_metadata_snapshot() -> anyhow::Re
         global_planner_selected_candidate_count: 3,
         global_planner_dropped_candidate_count: 0,
         global_planner_planning_latency_micros: Some(7),
+        calibration_configured_mode: Some("canary".to_owned()),
+        calibration_production_path: Some("calibrated".to_owned()),
+        calibration_reason: Some("canary_selected".to_owned()),
+        calibration_canary_bucket: Some(42),
+        calibration_raw_estimated_input_units: Some(100),
+        calibration_effective_estimated_input_units: Some(125),
     };
 
     let encoded = serde_json::to_string(&payload)?;
@@ -483,6 +495,7 @@ fn model_call_started_payload_carries_provider_metadata_snapshot() -> anyhow::Re
     assert!(encoded.contains("\"global_planner_selected_candidate_count\""));
     assert!(encoded.contains("\"global_planner_dropped_candidate_count\""));
     assert!(encoded.contains("\"global_planner_planning_latency_micros\""));
+    assert!(encoded.contains("\"calibration_production_path\":\"calibrated\""));
 
     let decoded: ModelCallStartedPayload = serde_json::from_str(&encoded)?;
     assert_eq!(decoded.model, "stub-alt");
@@ -490,6 +503,24 @@ fn model_call_started_payload_carries_provider_metadata_snapshot() -> anyhow::Re
         decoded.tool_calls_unsupported_reason.as_deref(),
         Some("model_unsupported")
     );
+    Ok(())
+}
+
+#[test]
+fn calibration_rollout_fields_load_legacy_defaults() -> anyhow::Result<()> {
+    let legacy = r#"{
+        "task_id":"task-legacy","provider":"stub","model":"stub",
+        "streaming_state":"unsupported","model_call_id":"call-legacy",
+        "attempt_id":"attempt-legacy","attempt_no":1,"provider_generation":0,
+        "is_fallback":false
+    }"#;
+    let decoded: ModelCallStartedPayload = serde_json::from_str(legacy)?;
+    assert_eq!(decoded.calibration_configured_mode, None);
+    assert_eq!(decoded.calibration_production_path, None);
+    assert_eq!(decoded.calibration_reason, None);
+    assert_eq!(decoded.calibration_canary_bucket, None);
+    assert_eq!(decoded.calibration_raw_estimated_input_units, None);
+    assert_eq!(decoded.calibration_effective_estimated_input_units, None);
     Ok(())
 }
 
@@ -518,6 +549,8 @@ fn m4_model_call_started_payload_loads_legacy_json_with_additive_defaults() -> a
     assert_eq!(decoded.context_policy_normalization_reason, None);
     assert_eq!(decoded.global_planner_selected_candidate_count, 0);
     assert_eq!(decoded.global_planner_dropped_candidate_count, 0);
+    assert_eq!(decoded.calibration_configured_mode, None);
+    assert_eq!(decoded.calibration_production_path, None);
     assert_eq!(decoded.global_planner_planning_latency_micros, None);
     Ok(())
 }

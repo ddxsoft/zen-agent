@@ -260,6 +260,54 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         self.handles.chat_model.fallback_routes()
     }
 
+    fn calibration_rollout_mode(&self) -> zen_agent_domain::CalibrationRolloutMode {
+        self.options.calibration_rollout_policy.configured_mode
+    }
+
+    async fn resolve_attempt_calibration(
+        &self,
+        workspace_id: &str,
+        route: &zen_agent_ports::ModelRouteDescriptor,
+        estimator_revision: u16,
+    ) -> crate::ResolvedAttemptCalibration {
+        let policy = zen_agent_domain::CalibrationPolicyV1::v0192_m3_selected();
+        let key = zen_agent_domain::CalibrationKey {
+            provider_id: route.provider.clone(),
+            model_id: route.model.clone(),
+            estimator_revision,
+        };
+        let bucket = match self
+            .handles
+            .calibration
+            .get_calibration_state(&key, policy.policy_revision)
+            .await
+        {
+            Err(_) => crate::CalibrationBucketStatus::ReadFailed,
+            Ok(None) => crate::CalibrationBucketStatus::Missing,
+            Ok(Some(state)) if state.policy_revision != policy.policy_revision => {
+                crate::CalibrationBucketStatus::PolicyRevisionMismatch
+            }
+            Ok(Some(state)) if state.sample_count < policy.active_sample_floor => {
+                crate::CalibrationBucketStatus::UnderSampleFloor {
+                    sample_count: state.sample_count,
+                    required: policy.active_sample_floor,
+                }
+            }
+            Ok(Some(state)) => crate::CalibrationBucketStatus::Active {
+                effective_ratio_millis: state.ewma_ratio_millis.clamp(
+                    policy.effective_ratio_min_millis,
+                    policy.effective_ratio_max_millis,
+                ),
+            },
+        };
+        crate::resolve_calibration_runtime(
+            &self.options.calibration_rollout_policy,
+            workspace_id,
+            &key,
+            bucket,
+        )
+    }
+
     async fn execute_model_completion_request(
         &self,
         session: &SessionRecord,

@@ -15,7 +15,7 @@ pub enum CalibrationBucketStatus {
     ReadFailed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalibrationRuntimeDecision {
     pub effective_production: CalibrationProductionPath,
     pub shadow_compare: bool,
@@ -23,7 +23,7 @@ pub struct CalibrationRuntimeDecision {
     pub reason: CalibrationRuntimeDecisionReason,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttemptCalibration {
     Cold {
@@ -37,7 +37,7 @@ pub enum AttemptCalibration {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedAttemptCalibration {
     pub decision: CalibrationRuntimeDecision,
     pub attempt: AttemptCalibration,

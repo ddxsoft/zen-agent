@@ -1,10 +1,15 @@
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
 use zen_agent_domain::{
-    ContextPlanningRuntimeMode, EffectiveToolNamePolicy, ModelMessage, ToolInputSchema, ToolSpec,
+    CalibrationKey, CalibrationObservation, CalibrationPolicyV1, CalibrationRolloutPolicy,
+    ContextPlanningRuntimeMode, EffectiveToolNamePolicy, ModelCallStartedPayload, ModelMessage,
+    ToolInputSchema, ToolSpec,
 };
-use zen_agent_ports::ModelRouteDescriptor;
+use zen_agent_ports::{
+    CalibrationStorePort, ModelRouteDescriptor, ObserveCalibrationSampleRequest,
+};
 
 fn cold_input() -> zen_agent_app::ProviderAttemptPreparationTestInput {
     zen_agent_app::ProviderAttemptPreparationTestInput {
@@ -56,14 +61,81 @@ async fn cold_path_preserves_current_request_and_final_guard_inputs() {
     );
 }
 
-#[test]
-#[ignore = "M3 Task 6 applies only a prior active calibration bucket"]
-fn active_prior_bucket_increases_later_attempt_estimate() {
-    panic!("M3 Task 6 product behavior is not implemented");
+#[tokio::test]
+async fn active_prior_bucket_increases_later_attempt_estimate() -> anyhow::Result<()> {
+    let database_url = temp_db_url("active-prior");
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+    let policy = CalibrationPolicyV1::v0192_m3_selected();
+    let key = CalibrationKey {
+        provider_id: "configured".to_owned(),
+        model_id: "configured".to_owned(),
+        estimator_revision: 1,
+    };
+    for ordinal in 0..policy.active_sample_floor {
+        store
+            .observe_valid_sample(ObserveCalibrationSampleRequest {
+                observation_id: format!("prior-{ordinal}"),
+                observation: CalibrationObservation {
+                    key: key.clone(),
+                    invocation_id: format!("prior-invocation-{ordinal}"),
+                    estimated_input_units: 80,
+                    actual_input_tokens: 100,
+                    observed_ratio_millis: 1_250,
+                },
+                policy: policy.clone(),
+                observed_at: OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(ordinal as i64),
+            })
+            .await?;
+    }
+    drop(store);
+
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url)
+        .with_calibration_rollout_policy(CalibrationRolloutPolicy::release_default())
+        .build_app()
+        .await?;
+    let session = app.session().start_session().await?;
+    let reply = app
+        .session()
+        .submit_prompt(session.session_id.clone(), "later attempt".to_owned())
+        .await?;
+    assert_eq!(reply.assistant_text, "stub-echo: later attempt");
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id, 1)
+        .await?;
+    let started = events
+        .iter()
+        .find(|event| event.event_kind == "ModelCallStarted")
+        .expect("model call started");
+    let payload: ModelCallStartedPayload = serde_json::from_str(&started.payload_json)?;
+    assert_eq!(
+        payload.calibration_production_path.as_deref(),
+        Some("calibrated")
+    );
+    assert_eq!(
+        payload.calibration_reason.as_deref(),
+        Some("release_default")
+    );
+    assert!(payload.calibration_raw_estimated_input_units.is_some());
+    assert!(
+        payload.calibration_effective_estimated_input_units
+            > payload.calibration_raw_estimated_input_units
+    );
+    Ok(())
 }
 
 #[test]
 #[ignore = "M3 Task 9 promotes calibration release default after live canary"]
 fn calibration_release_default_is_product_effective() {
     panic!("M3 Task 9 product behavior is not implemented");
+}
+
+fn temp_db_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!(
+        "zen-agent-m3-characterization-{name}-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }

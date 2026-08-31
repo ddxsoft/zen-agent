@@ -306,6 +306,18 @@ pub struct ModelCallStartedPayload {
     pub global_planner_dropped_candidate_count: u32,
     #[serde(default)]
     pub global_planner_planning_latency_micros: Option<u64>,
+    #[serde(default)]
+    pub calibration_configured_mode: Option<String>,
+    #[serde(default)]
+    pub calibration_production_path: Option<String>,
+    #[serde(default)]
+    pub calibration_reason: Option<String>,
+    #[serde(default)]
+    pub calibration_canary_bucket: Option<u16>,
+    #[serde(default)]
+    pub calibration_raw_estimated_input_units: Option<u32>,
+    #[serde(default)]
+    pub calibration_effective_estimated_input_units: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

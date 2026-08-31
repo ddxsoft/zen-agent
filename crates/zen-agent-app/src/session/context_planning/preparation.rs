@@ -15,7 +15,10 @@ use super::{
         ContextPlanningSeed,
     },
     envelope::resolve_provider_request_envelope,
-    estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimate, ContextUnitEstimator},
+    estimator::{
+        calibrate_optional_candidate_units, CalibratedContextUnitEstimator,
+        CharFallbackContextUnitEstimator, ContextUnitEstimate, ContextUnitEstimator,
+    },
     planner::plan_context,
     renderer::{remeasure_context_plan, render_context_plan},
     trace::ContextPlanningShadowTrace,
@@ -23,6 +26,7 @@ use super::{
 use crate::{
     app::services::provider_tool_names::prepare_provider_tool_request,
     session::reduction::{evaluate_final_hard_limit, guard::FinalGuardDecision, FinalGuardInput},
+    AttemptCalibration,
 };
 
 pub(crate) const TOOL_USE_EXACT_NAME_NOTE: &str =
@@ -39,6 +43,7 @@ pub(crate) struct ProviderAttemptPreparationInput<'a> {
     pub tool_name_policy: EffectiveToolNamePolicy,
     pub mode: ContextPlanningRuntimeMode,
     pub pipeline_enabled: bool,
+    pub calibration: AttemptCalibration,
 }
 
 #[async_trait]
@@ -64,6 +69,8 @@ pub(crate) struct PreparedProviderAttempt {
     pub request_source: ContextPlanningRuntimeMode,
     pub shadow_trace: ContextPlanningShadowTrace,
     pub estimate: ContextUnitEstimate,
+    pub raw_estimate: ContextUnitEstimate,
+    pub calibration_effective_estimate: ContextUnitEstimate,
     pub envelope: ContextBudgetEnvelope,
     pub guard_decision: FinalGuardDecision,
 }
@@ -228,21 +235,52 @@ pub(crate) async fn prepare_provider_attempt(
     input: ProviderAttemptPreparationInput<'_>,
     reduction: &dyn ProviderAttemptReductionPort,
 ) -> Result<PreparedProviderAttempt> {
-    let estimator = CharFallbackContextUnitEstimator;
+    let raw_estimator = CharFallbackContextUnitEstimator;
+    let effective_ratio_millis = match input.calibration {
+        AttemptCalibration::Cold { .. } => None,
+        AttemptCalibration::Shadow {
+            effective_ratio_millis,
+        }
+        | AttemptCalibration::Production {
+            effective_ratio_millis,
+        } => Some(effective_ratio_millis),
+    };
+    let calibrated_estimator = effective_ratio_millis
+        .map(|ratio| CalibratedContextUnitEstimator::new(raw_estimator, ratio));
+    let production_calibration = matches!(input.calibration, AttemptCalibration::Production { .. });
+    let estimator: &dyn ContextUnitEstimator = if production_calibration {
+        calibrated_estimator
+            .as_ref()
+            .expect("production calibration has a ratio")
+    } else {
+        &raw_estimator
+    };
     let unprojected = build_legacy_model_request(input.legacy_messages, input.canonical_tools);
     let projected = prepare_provider_tool_request(unprojected, input.tool_name_policy)
         .map_err(|_| ProviderAttemptPreparationError::Projection)?;
     let legacy_request = projected.request;
-    let legacy_estimate = estimator.estimate_request(&legacy_request, 128);
+    let legacy_estimate = raw_estimator.estimate_request(&legacy_request, 128);
     let seed = provider_seed(
         input.seed,
         input.legacy_messages,
         &legacy_request,
-        &estimator,
+        &raw_estimator,
     )?;
     let envelope =
-        resolve_provider_request_envelope(&seed, input.route, &legacy_request, &estimator)
+        resolve_provider_request_envelope(&seed, input.route, &legacy_request, &raw_estimator)
             .map_err(|_| ProviderAttemptPreparationError::Envelope)?;
+
+    let mut planning_candidates = seed.candidates.clone();
+    if production_calibration {
+        let ratio = effective_ratio_millis.expect("production calibration ratio");
+        for candidate in &mut planning_candidates {
+            candidate.estimated_units = calibrate_optional_candidate_units(
+                candidate.estimated_units,
+                candidate.required,
+                ratio,
+            );
+        }
+    }
 
     let all_candidate_ids = seed
         .candidates
@@ -252,7 +290,7 @@ pub(crate) async fn prepare_provider_attempt(
     let planning_started = Instant::now();
     let plan_result = plan_context(GlobalBudgetPlanInput {
         envelope: envelope.clone(),
-        candidates: seed.candidates.clone(),
+        candidates: planning_candidates,
     });
     let (request, shadow_trace, remaining_reducible_stage_count, degraded_stage_count) = match input
         .mode
@@ -277,7 +315,7 @@ pub(crate) async fn prepare_provider_attempt(
             let request = render_context_plan(&plan, &seed.tail_messages, &legacy_request.tools)
                 .map_err(|_| ProviderAttemptPreparationError::Render)?;
             let shadow_remeasurement =
-                remeasure_context_plan(&plan, &request, &envelope, &estimator);
+                remeasure_context_plan(&plan, &request, &envelope, estimator);
             let mut shadow_trace = ContextPlanningShadowTrace::planned(
                 plan.clone(),
                 shadow_remeasurement,
@@ -309,7 +347,12 @@ pub(crate) async fn prepare_provider_attempt(
         }
     };
 
+    let raw_estimate = raw_estimator.estimate_request(&request, envelope.protocol_overhead_units);
     let estimate = estimator.estimate_request(&request, envelope.protocol_overhead_units);
+    let calibration_effective_estimate = calibrated_estimator
+        .as_ref()
+        .map(|estimator| estimator.estimate_request(&request, envelope.protocol_overhead_units))
+        .unwrap_or(estimate);
     let guard_decision = evaluate_final_hard_limit(FinalGuardInput {
         estimate: &estimate,
         envelope: &envelope,
@@ -331,6 +374,8 @@ pub(crate) async fn prepare_provider_attempt(
         request_source: input.mode,
         shadow_trace,
         estimate,
+        raw_estimate,
+        calibration_effective_estimate,
         envelope,
         guard_decision,
     })

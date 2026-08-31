@@ -58,6 +58,10 @@ pub use crate::session::context_planning::candidate::{
     ContextCandidateSectionTestInput,
 };
 pub use crate::session::context_planning::estimator::ContextUnitEstimate;
+#[doc(hidden)]
+pub use crate::session::context_planning::estimator::{
+    calibrate_optional_candidate_units, CalibratedContextUnitEstimator, ContextUnitEstimator,
+};
 pub use crate::session::context_planning::planner::plan_context;
 pub use crate::session::context_planning::renderer::{
     remeasure_context_plan_for_test, render_context_plan, ContextPlanRemeasurementTestSnapshot,
@@ -187,6 +191,9 @@ pub async fn prepare_provider_attempt_for_test(
             tool_name_policy: input.tool_name_policy,
             mode: input.mode,
             pipeline_enabled: input.pipeline_enabled,
+            calibration: crate::AttemptCalibration::Cold {
+                reason: zen_agent_domain::CalibrationRuntimeDecisionReason::DiagnosticsOnly,
+            },
         },
         &NoopProviderAttemptReduction,
     )
