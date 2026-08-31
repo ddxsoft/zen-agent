@@ -69,12 +69,21 @@ if ($unexpected.Count -ne 0) {
 
 $before = Invoke-Git @('show', "${canarySha}:$runtimeBuilderPath") 'canary_runtime_builder_missing'
 $after = Invoke-Git @('show', "${promotionSha}:$runtimeBuilderPath") 'promotion_runtime_builder_missing'
-$coldExpression = 'self.config.calibration_rollout_policy.unwrap_or_default()'
-$releaseExpression = 'self.config.calibration_rollout_policy.unwrap_or_else(CalibrationRolloutPolicy::release_default)'
-$occurrences = ([regex]::Matches($before, [regex]::Escape($coldExpression))).Count
-if ($occurrences -ne 1 -or $before.Contains($releaseExpression)) { Stop-Gate 'canary_fallback_expression_invalid' }
-$expectedAfter = $before.Replace($coldExpression, $releaseExpression)
-if ($after -ne $expectedAfter) { Stop-Gate 'promotion_change_invalid' }
+$coldPattern = 'self\s*\.\s*config\s*\.\s*calibration_rollout_policy\s*\.\s*unwrap_or_default\s*\(\s*\)'
+$releasePattern = 'self\s*\.\s*config\s*\.\s*calibration_rollout_policy\s*\.\s*unwrap_or_else\s*\(\s*CalibrationRolloutPolicy\s*::\s*release_default\s*\)'
+if (([regex]::Matches($before, $coldPattern)).Count -ne 1 -or
+    ([regex]::Matches($before, $releasePattern)).Count -ne 0) {
+    Stop-Gate 'canary_fallback_expression_invalid'
+}
+if (([regex]::Matches($after, $coldPattern)).Count -ne 0 -or
+    ([regex]::Matches($after, $releasePattern)).Count -ne 1) {
+    Stop-Gate 'promotion_change_invalid'
+}
+$canonicalBefore = [regex]::Replace($before, $coldPattern, '__CALIBRATION_ROLLOUT_FALLBACK__')
+$canonicalAfter = [regex]::Replace($after, $releasePattern, '__CALIBRATION_ROLLOUT_FALLBACK__')
+$normalizedBefore = [regex]::Replace($canonicalBefore, '\s+', '')
+$normalizedAfter = [regex]::Replace($canonicalAfter, '\s+', '')
+if ($normalizedAfter -ne $normalizedBefore) { Stop-Gate 'promotion_change_invalid' }
 
 & git -C $repoRoot merge-base --is-ancestor $promotionSha $currentSha 2>$null
 if ($LASTEXITCODE -ne 0) { Stop-Gate 'promotion_not_ancestor_of_current' }

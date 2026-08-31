@@ -163,6 +163,10 @@ try {
     if ($runnerSource -notmatch [regex]::Escape('$limit * $tier.target / 40000.0')) {
         throw 'live runner initial pressure probe is not bounded by the 4x calibration ratio ceiling'
     }
+    $promotionSource = Get-Content -Raw -LiteralPath $promotionValidator
+    if ($promotionSource -notmatch [regex]::Escape("[regex]::Replace(`$canonicalBefore, '\s+', '')")) {
+        throw 'promotion validator does not normalize rustfmt-only whitespace around the one allowed expression change'
+    }
 
     Write-Output 'M3 calibration canary negative tests status=PASS'
 } finally {
