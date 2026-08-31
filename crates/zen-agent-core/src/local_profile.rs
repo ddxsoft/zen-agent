@@ -99,6 +99,9 @@ pub struct ServiceProfileConfig {
     /// Optional breaker tuning for LLM compaction attempts.
     #[serde(default)]
     pub llm_compaction_breaker: Option<LlmCompactionBreakerProfileConfig>,
+    /// Explicit calibration rollout override. Omit to remain diagnostics-only.
+    #[serde(default)]
+    pub calibration_rollout: Option<zen_agent_domain::CalibrationRolloutPolicy>,
     pub chat_model: ChatModelProfileConfig,
 }
 
@@ -361,6 +364,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             max_model_tool_turns: None,
             llm_compaction: None,
             llm_compaction_breaker: None,
+            calibration_rollout: None,
             chat_model: ChatModelProfileConfig {
                 provider: DEFAULT_CHAT_MODEL_PROVIDER.to_owned(),
                 base_url: None,

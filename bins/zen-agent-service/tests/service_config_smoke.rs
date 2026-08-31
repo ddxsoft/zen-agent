@@ -1274,6 +1274,83 @@ fn model_reliability_defaults_are_bounded_and_fallback_is_off() -> anyhow::Resul
 }
 
 #[test]
+fn calibration_rollout_profile_is_explicit_bounded_and_default_safe() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+          "bind_address":"127.0.0.1:50051",
+          "chat_model":{"provider":"stub"}
+        }"#,
+    )?;
+    let defaulted = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    assert_eq!(defaulted.calibration_rollout_policy, None);
+
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+          "bind_address":"127.0.0.1:50051",
+          "calibration_rollout":{"mode":"canary","canary_basis_points":10000,"kill_switch":false},
+          "chat_model":{"provider":"stub"}
+        }"#,
+    )?;
+    let canary = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    assert_eq!(
+        canary.calibration_rollout_policy,
+        Some(zen_agent_domain::CalibrationRolloutPolicy {
+            configured_mode: zen_agent_domain::CalibrationRolloutMode::Canary,
+            canary_basis_points: 10_000,
+            kill_switch: false,
+        })
+    );
+
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+          "bind_address":"127.0.0.1:50051",
+          "calibration_rollout":{"mode":"canary","canary_basis_points":10001,"kill_switch":false},
+          "chat_model":{"provider":"stub"}
+        }"#,
+    )?;
+    let error = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )
+    .expect_err("out-of-range canary must fail");
+    assert!(error
+        .to_string()
+        .contains("calibration canary_basis_points must be in 0..=10000"));
+
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+          "bind_address":"127.0.0.1:50051",
+          "calibration_rollout":{"mode":"release_default","kill_switch":false},
+          "chat_model":{"provider":"stub"}
+        }"#,
+    )?;
+    let error =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+            .expect_err("profile must not bypass source-bound release promotion");
+    assert!(error
+        .to_string()
+        .contains("calibration release_default cannot be selected by profile"));
+    Ok(())
+}
+
+#[test]
 fn model_reliability_resolves_model_timeouts_and_explicit_fallback() -> anyhow::Result<()> {
     let _guard = env_lock();
     clear_service_env();

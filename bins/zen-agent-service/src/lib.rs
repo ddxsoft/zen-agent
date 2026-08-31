@@ -53,6 +53,7 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
         session_skill_cleanup_batch_limit: 100,
         llm_compaction_policy: Default::default(),
         llm_compaction_breaker_policy: Default::default(),
+        calibration_rollout_policy: None,
         chat_model: ResolvedChatModelConfig::stub_default(),
     })
     .await
@@ -127,6 +128,7 @@ where
             session_skill_cleanup_batch_limit: 100,
             llm_compaction_policy: Default::default(),
             llm_compaction_breaker_policy: Default::default(),
+            calibration_rollout_policy: None,
             chat_model: ResolvedChatModelConfig::stub_default(),
         },
         shutdown,
@@ -198,6 +200,7 @@ where
             session_skill_cleanup_batch_limit: 100,
             llm_compaction_policy: Default::default(),
             llm_compaction_breaker_policy: Default::default(),
+            calibration_rollout_policy: None,
             chat_model: ResolvedChatModelConfig::stub_default(),
         },
         shutdown,

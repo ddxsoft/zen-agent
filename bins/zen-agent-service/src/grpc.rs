@@ -854,6 +854,9 @@ impl ControlPlaneGrpc {
             .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog))
             .with_remote_registry_evidence_store(Arc::new(provider_profiles.clone()))
             .with_remote_registry_review_store(Arc::new(provider_profiles.clone()));
+        if let Some(policy) = config.calibration_rollout_policy.clone() {
+            app_builder = app_builder.with_calibration_rollout_policy(policy);
+        }
         if let Some(transport) = feishu_transport_override {
             let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
                 .with_feishu_outbound_for_test(transport);
@@ -11561,6 +11564,12 @@ mod model_reliability_projection_tests {
                     global_planner_selected_candidate_count: 0,
                     global_planner_dropped_candidate_count: 0,
                     global_planner_planning_latency_micros: None,
+                    calibration_configured_mode: None,
+                    calibration_production_path: None,
+                    calibration_reason: None,
+                    calibration_canary_bucket: None,
+                    calibration_raw_estimated_input_units: None,
+                    calibration_effective_estimated_input_units: None,
                 },
             ),
             event!(

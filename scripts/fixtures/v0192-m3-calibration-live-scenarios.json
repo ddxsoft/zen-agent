@@ -1,0 +1,16 @@
+{
+  "schema_revision": 1,
+  "promotion_key_source": "frozen_promotion_key_manifest",
+  "estimator_revision": 1,
+  "warmup_usage_success_minimum": 32,
+  "active_mid_pressure_minimum": 8,
+  "active_high_pressure_safe_minimum": 4,
+  "total_usage_success_minimum": 44,
+  "mid_pressure_min_bps": 7000,
+  "mid_pressure_max_bps": 9000,
+  "high_pressure_min_exclusive_bps": 9000,
+  "high_pressure_max_bps": 10000,
+  "utilization_denominator": "hard_input_limit_units",
+  "context_overflow_maximum": 0,
+  "invalid_accepted_maximum": 0
+}

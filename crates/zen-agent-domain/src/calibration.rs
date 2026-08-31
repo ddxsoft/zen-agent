@@ -446,6 +446,7 @@ impl CalibrationRuntimeDecisionReason {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct CalibrationRolloutPolicy {
+    #[serde(alias = "mode")]
     pub configured_mode: CalibrationRolloutMode,
     pub canary_basis_points: u16,
     pub kill_switch: bool,

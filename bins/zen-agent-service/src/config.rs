@@ -20,12 +20,12 @@ use zen_agent_core::{
     UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
-    summarize_channel_delivery_worker_holder, EffectiveToolNamePolicy, KnowledgeAdapterKind,
-    KnowledgeBackendDescriptor, KnowledgeBackendLocation, KnowledgeHit, KnowledgeReasonCode,
-    LlmCompactionBreakerPolicy, LlmCompactionFallbackPolicy, LlmCompactionMode,
-    LlmCompactionPolicy, MemoryArchivistMode, MemoryArchivistPreset, MemoryArchivistThresholds,
-    MemoryArchivistTrigger, MemoryDepositionPolicy, ModelReliabilityPolicy, ProviderApiFormat,
-    ToolNamePolicy,
+    summarize_channel_delivery_worker_holder, CalibrationRolloutPolicy, EffectiveToolNamePolicy,
+    KnowledgeAdapterKind, KnowledgeBackendDescriptor, KnowledgeBackendLocation, KnowledgeHit,
+    KnowledgeReasonCode, LlmCompactionBreakerPolicy, LlmCompactionFallbackPolicy,
+    LlmCompactionMode, LlmCompactionPolicy, MemoryArchivistMode, MemoryArchivistPreset,
+    MemoryArchivistThresholds, MemoryArchivistTrigger, MemoryDepositionPolicy,
+    ModelReliabilityPolicy, ProviderApiFormat, ToolNamePolicy,
 };
 use zen_agent_ports::KnowledgeCheckStorePort;
 
@@ -58,6 +58,7 @@ pub struct ResolvedServiceConfig {
     pub session_skill_cleanup_batch_limit: u32,
     pub llm_compaction_policy: LlmCompactionPolicy,
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
+    pub calibration_rollout_policy: Option<CalibrationRolloutPolicy>,
     pub chat_model: ResolvedChatModelConfig,
 }
 
@@ -719,6 +720,22 @@ pub fn resolve_service_config(
             .as_ref()
             .and_then(|config| config.llm_compaction_breaker.as_ref()),
     )?;
+    let calibration_rollout_policy = profile
+        .as_ref()
+        .and_then(|config| config.calibration_rollout.clone());
+    if let Some(policy) = &calibration_rollout_policy {
+        policy
+            .validate()
+            .map_err(|_| anyhow!("calibration canary_basis_points must be in 0..=10000"))?;
+        if matches!(
+            policy.configured_mode,
+            zen_agent_domain::CalibrationRolloutMode::ReleaseDefault
+        ) {
+            return Err(anyhow!(
+                "calibration release_default cannot be selected by profile"
+            ));
+        }
+    }
     let skill_discovery_tools_enabled = match env::var("ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED") {
         Ok(raw) => parse_bool("ZEN_AGENT_SKILL_DISCOVERY_TOOLS_ENABLED", &raw)?,
         Err(env::VarError::NotPresent) => true,
@@ -787,6 +804,7 @@ pub fn resolve_service_config(
         session_skill_cleanup_batch_limit,
         llm_compaction_policy,
         llm_compaction_breaker_policy,
+        calibration_rollout_policy,
         chat_model,
     })
 }
