@@ -727,7 +727,10 @@ impl RuntimeBuilder {
                 .config
                 .recall_rollout_policy
                 .unwrap_or_else(RecallRolloutPolicy::release_default),
-            calibration_rollout_policy: self.config.calibration_rollout_policy.unwrap_or_default(),
+            calibration_rollout_policy: self
+                .config
+                .calibration_rollout_policy
+                .unwrap_or_else(CalibrationRolloutPolicy::release_default),
             frontier_runtime_policy_store: self.config.frontier_runtime_policy_store,
             channel_streaming: self.config.channel_streaming.unwrap_or_default(),
             channel_transport_registry: self.config.channel_transport_registry,

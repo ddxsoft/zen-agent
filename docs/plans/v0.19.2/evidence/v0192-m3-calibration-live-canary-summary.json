@@ -1,0 +1,28 @@
+{
+  "schema_revision": 1,
+  "status": "PASS",
+  "canary_source_sha": "1228f6dc35bde1f6d85c7c010ec77102517112fd",
+  "build_profile": "release",
+  "source_profile_sha256": "9d3997eb711632e3397edb6b0f8ec29ad0867460a3d2af4746a3144565c31c7b",
+  "promotion_key_manifest_digest": "621f4287ef9fb0e88f882cd19895bb751495f3b3eef3c8b60c7d6bc661208fef",
+  "scenario_manifest_digest": "78a10126ea303f309b70a77af9041bd1c9fef6069061b4dcb26c10fced874095",
+  "configured_mode": "canary",
+  "canary_basis_points": 10000,
+  "corpus_digest": "ad7875704c5496384432d3b0258f27f1d011b2b5da6ac5e13162d6019a8c258f",
+  "policy_digest": "61e979e0d26e63702266783f2012add98a11f1c4a9d5ac266449380243f3d98c",
+  "result_digest": "132b7c93363be53344fac51f02823ca474408e6457c0db6abb4e54651733c0f0",
+  "promotion_keys": [
+    {
+      "provider": "openai-compatible",
+      "model": "deepseek-ai/DeepSeek-V4-Flash",
+      "estimator_revision": 1,
+      "warmup_usage_success_count": 32,
+      "active_mid_pressure_count": 11,
+      "active_high_pressure_safe_count": 4,
+      "total_usage_success_count": 47,
+      "final_guard_safe_count": 47,
+      "context_overflow_count": 0,
+      "invalid_accepted_count": 0
+    }
+  ]
+}

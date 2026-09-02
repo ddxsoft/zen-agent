@@ -184,7 +184,7 @@ fn invalid_identity_or_active_ratio_is_sanitized_and_cold() -> anyhow::Result<()
 }
 
 #[tokio::test]
-async fn runtime_builder_defaults_diagnostics_only_without_changing_other_rollouts(
+async fn runtime_builder_defaults_release_calibration_without_changing_other_rollouts(
 ) -> anyhow::Result<()> {
     let default_app = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(temp_db_url("default"))
@@ -193,11 +193,11 @@ async fn runtime_builder_defaults_diagnostics_only_without_changing_other_rollou
     let default = default_app.runtime_options_for_test();
     assert_eq!(
         default.calibration_rollout_configured_mode,
-        CalibrationRolloutMode::DiagnosticsOnly
+        CalibrationRolloutMode::ReleaseDefault
     );
     assert_eq!(
         default.calibration_rollout_effective_default,
-        CalibrationProductionPath::Cold
+        CalibrationProductionPath::Calibrated
     );
     assert!(!default.calibration_rollout_kill_switch);
     assert_eq!(default.calibration_rollout_canary_basis_points, 0);
@@ -210,19 +210,19 @@ async fn runtime_builder_defaults_diagnostics_only_without_changing_other_rollou
         RecallProductionPath::Normalized
     );
 
-    let release_app = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .with_database_url(temp_db_url("release"))
-        .with_calibration_rollout_policy(CalibrationRolloutPolicy::release_default())
+    let rollback_app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(temp_db_url("rollback"))
+        .with_calibration_rollout_policy(CalibrationRolloutPolicy::default())
         .build_app()
         .await?;
-    let release = release_app.runtime_options_for_test();
+    let rollback = rollback_app.runtime_options_for_test();
     assert_eq!(
-        release.calibration_rollout_configured_mode,
-        CalibrationRolloutMode::ReleaseDefault
+        rollback.calibration_rollout_configured_mode,
+        CalibrationRolloutMode::DiagnosticsOnly
     );
     assert_eq!(
-        release.calibration_rollout_effective_default,
-        CalibrationProductionPath::Calibrated
+        rollback.calibration_rollout_effective_default,
+        CalibrationProductionPath::Cold
     );
     Ok(())
 }

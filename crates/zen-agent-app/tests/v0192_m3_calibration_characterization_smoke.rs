@@ -3,8 +3,9 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    CalibrationKey, CalibrationObservation, CalibrationPolicyV1, CalibrationRolloutPolicy,
-    ContextPlanningRuntimeMode, EffectiveToolNamePolicy, ModelCallStartedPayload, ModelMessage,
+    CalibrationKey, CalibrationObservation, CalibrationPolicyV1, CalibrationProductionPath,
+    CalibrationRolloutMode, CalibrationRolloutPolicy, ContextPlanningRuntimeMode,
+    EffectiveToolNamePolicy, FrontierRuntimeMode, ModelCallStartedPayload, ModelMessage,
     ToolInputSchema, ToolSpec,
 };
 use zen_agent_ports::{
@@ -125,10 +126,31 @@ async fn active_prior_bucket_increases_later_attempt_estimate() -> anyhow::Resul
     Ok(())
 }
 
-#[test]
-#[ignore = "M3 Task 9 promotes calibration release default after live canary"]
-fn calibration_release_default_is_product_effective() {
-    panic!("M3 Task 9 product behavior is not implemented");
+#[tokio::test]
+async fn calibration_release_default_is_product_effective() -> anyhow::Result<()> {
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(temp_db_url("release-default"))
+        .build_app()
+        .await?;
+    let options = app.runtime_options_for_test();
+
+    assert_eq!(
+        options.calibration_rollout_configured_mode,
+        CalibrationRolloutMode::ReleaseDefault
+    );
+    assert_eq!(
+        options.calibration_rollout_effective_default,
+        CalibrationProductionPath::Calibrated
+    );
+    assert_eq!(
+        options.recall_rollout_effective_default,
+        zen_agent_app::RecallProductionPath::Normalized
+    );
+    assert_eq!(
+        options.frontier_release_default,
+        FrontierRuntimeMode::Bounded
+    );
+    Ok(())
 }
 
 fn temp_db_url(name: &str) -> String {
