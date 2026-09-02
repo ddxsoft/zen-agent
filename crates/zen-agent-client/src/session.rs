@@ -10,9 +10,14 @@ use crate::mapping::{
     map_task_snapshot, map_tool_diagnostics_snapshot,
 };
 use crate::snapshots::{
-    CancelTurnOutcomeSnapshot, CancelTurnRequestSnapshot, CancelTurnSnapshot,
-    SessionDiagnosticsSnapshot, SessionListSnapshot, SessionSnapshot, SessionTranscriptSnapshot,
-    SubmitPromptSnapshot, TranscriptItemSnapshot, ValidatedResourcePath,
+    AssemblyEvidenceV2ClientSnapshot, BudgetEvidenceV2ClientSnapshot,
+    CalibrationEvidenceV2ClientSnapshot, CancelTurnOutcomeSnapshot, CancelTurnRequestSnapshot,
+    CancelTurnSnapshot, ContextControlEvidenceV2ClientSnapshot,
+    ContextEvidenceReasonCountClientSnapshot, ContextEvidenceReasonSnapshot,
+    FrontierEvidenceV2ClientSnapshot, RecallEvidenceV2ClientSnapshot,
+    ReductionEvidenceV2ClientSnapshot, SessionDiagnosticsSnapshot, SessionListSnapshot,
+    SessionSnapshot, SessionTranscriptSnapshot, SubmitPromptSnapshot, TranscriptItemSnapshot,
+    ValidatedResourcePath,
 };
 use crate::util::{non_empty, non_zero, non_zero_i64};
 use zen_agent_proto::control::{
@@ -278,6 +283,10 @@ pub async fn get_session_diagnostics(
         .map_err(crate::connect::map_status)?
         .into_inner();
 
+    let context_control_evidence_v2 = reply
+        .context_control_evidence_v2
+        .map(map_context_control_evidence_v2);
+
     Ok(SessionDiagnosticsSnapshot {
         session: map_session_snapshot(reply.session.ok_or_else(|| ClientError::RpcFailed {
             code: "MISSING_FIELD".to_owned(),
@@ -310,6 +319,10 @@ pub async fn get_session_diagnostics(
         context_effective_units_after: non_zero(reply.context_effective_units_after),
         reduction_apply_mode: non_empty(reply.reduction_apply_mode),
         reduction_apply_degraded_reason: non_empty(reply.reduction_apply_degraded_reason),
+        context_control_evidence_v2,
+        context_evidence_authority_source: non_empty(reply.context_evidence_authority_source),
+        context_evidence_conflict_count: reply.context_evidence_conflict_count,
+        context_evidence_degraded_reason: non_empty(reply.context_evidence_degraded_reason),
         model_reliability: reply.model_reliability.map(map_model_reliability_snapshot),
         assistant_terminal: reply
             .assistant_terminal
@@ -492,4 +505,392 @@ pub async fn resume_session(
         authorization_root: reply.authorization_root.into(),
         working_directory: reply.working_directory.into(),
     })
+}
+
+#[allow(dead_code)] // Kept in lockstep with the complete wire category contract.
+#[derive(Clone, Copy)]
+enum ContextEvidenceReasonCategory {
+    ContextBudgetDegraded,
+    ContextDecision,
+    ContextPlanningNormalization,
+    ReductionStage,
+    ReductionSkip,
+    ReductionDegraded,
+    FinalGuard,
+    FrontierRuntime,
+    FrontierSkip,
+    FrontierTerminal,
+    RecallChannelDegraded,
+    RecallDecision,
+    RecallRuntime,
+    CalibrationEstimate,
+    CalibrationRuntime,
+    CalibrationInvalid,
+}
+
+impl ContextEvidenceReasonCategory {
+    fn values(self) -> &'static [&'static str] {
+        match self {
+            Self::ContextBudgetDegraded => &["provider_window_missing_fallback"],
+            Self::ContextDecision => &[
+                "required_candidate",
+                "explicit_unit_cap",
+                "explicit_byte_cap",
+                "budget_exhausted",
+                "lower_priority",
+                "lower_relevance",
+                "minimum_allocation_unsatisfied",
+                "critical_input_exceeds_budget",
+                "provider_window_missing_fallback",
+            ],
+            Self::ContextPlanningNormalization => {
+                &["pipeline_requires_planner", "planner_requires_pipeline"]
+            }
+            Self::ReductionStage => &[
+                "tool_projection_reload",
+                "microcompact",
+                "deterministic_autocompact",
+                "transcript_llm_autocompact",
+            ],
+            Self::ReductionSkip => &[
+                "below_soft_trigger",
+                "disabled_by_policy",
+                "replay_range_covered",
+                "no_eligible_input",
+                "breaker_open",
+            ],
+            Self::ReductionDegraded => &[
+                "stage_failed_continue",
+                "provisional_request_view",
+                "remeasure_failed",
+            ],
+            Self::FinalGuard => &[
+                "within_hard_limit",
+                "reduction_still_available",
+                "final_hard_limit_exceeded",
+                "envelope_invalid",
+                "pipeline_incomplete_at_provider_boundary",
+            ],
+            Self::FrontierRuntime => &[
+                "release_default_selected",
+                "explicit_workspace_override",
+                "kill_switch_enabled",
+                "missing_workspace_override",
+                "malformed_workspace_override",
+                "unsupported_workspace_override",
+                "policy_store_read_degraded",
+                "promotion_gate_not_satisfied",
+            ],
+            Self::FrontierSkip => &[
+                "not_triggered",
+                "replay_already_within_target",
+                "no_foldable_prefix",
+                "legacy_projection_unsafe",
+                "summary_schema_invalid",
+                "summary_budget_exceeded",
+                "projection_budget_exceeded",
+                "secret_like_content",
+                "no_measurable_benefit",
+            ],
+            Self::FrontierTerminal => &[
+                "invalid_base_identity",
+                "non_contiguous_replay",
+                "protected_floor_before_target",
+                "candidate_not_monotonic",
+                "checkpoint_delta_mismatch",
+                "candidate_rerender_failed",
+                "protected_message_lost",
+            ],
+            Self::RecallChannelDegraded => &[
+                "io_timeout",
+                "io_failure",
+                "payload_limit_exceeded",
+                "provider_native_prefilter",
+                "unsupported",
+            ],
+            Self::RecallDecision => &[
+                "selected",
+                "duplicate_merged",
+                "below_relevance_gate",
+                "top_k_exceeded",
+                "retrieval_budget_exceeded",
+                "planner_budget_exceeded",
+                "channel_degraded",
+                "invalid_channel_score",
+                "authoritative_record_missing",
+                "authoritative_store_degraded",
+                "knowledge_identity_conflict",
+                "knowledge_content_alias",
+            ],
+            Self::RecallRuntime => &[
+                "legacy_configured",
+                "shadow_configured",
+                "canary_selected",
+                "canary_not_selected",
+                "release_default",
+                "kill_switch",
+            ],
+            Self::CalibrationEstimate => &[
+                "missing_state",
+                "policy_revision_mismatch",
+                "under_sample_floor",
+                "active",
+                "arithmetic_overflow",
+            ],
+            Self::CalibrationRuntime => &[
+                "kill_switch",
+                "diagnostics_only",
+                "shadow",
+                "canary_not_selected",
+                "canary_selected",
+                "release_default",
+                "missing_state",
+                "policy_revision_mismatch",
+                "under_sample_floor",
+                "store_read_failed",
+                "invalid_configuration",
+            ],
+            Self::CalibrationInvalid => &[
+                "invocation_mismatch",
+                "provider_mismatch",
+                "model_mismatch",
+                "zero_estimate",
+                "zero_actual_usage",
+                "arithmetic_overflow",
+                "policy_invalid",
+            ],
+        }
+    }
+}
+
+fn map_context_control_evidence_v2(
+    evidence: zen_agent_proto::control::ContextControlEvidenceV2Snapshot,
+) -> ContextControlEvidenceV2ClientSnapshot {
+    ContextControlEvidenceV2ClientSnapshot {
+        schema_revision: evidence.schema_revision,
+        budget: evidence.budget.map(map_budget_evidence_v2),
+        assembly: evidence.assembly.map(map_assembly_evidence_v2),
+        reduction: evidence.reduction.map(map_reduction_evidence_v2),
+        frontier: evidence.frontier.map(map_frontier_evidence_v2),
+        recall: evidence.recall.map(map_recall_evidence_v2),
+        calibration: evidence.calibration.map(map_calibration_evidence_v2),
+    }
+}
+
+fn map_budget_evidence_v2(
+    section: zen_agent_proto::control::BudgetEvidenceV2Snapshot,
+) -> BudgetEvidenceV2ClientSnapshot {
+    BudgetEvidenceV2ClientSnapshot {
+        section_schema_revision: section.section_schema_revision,
+        estimator_revision: section.estimator_revision,
+        provider_window_units: section.provider_window_units,
+        output_reserve_units: section.output_reserve_units,
+        protocol_overhead_units: section.protocol_overhead_units,
+        hard_input_limit_units: section.hard_input_limit_units,
+        raw_estimated_input_units: section.raw_estimated_input_units,
+        effective_estimated_input_units: section.effective_estimated_input_units,
+        pressure_state: section.pressure_state,
+        degraded_reason: map_optional_context_reason(
+            ContextEvidenceReasonCategory::ContextBudgetDegraded,
+            section.degraded_reason,
+        ),
+        final_guard_evaluation: section.final_guard_evaluation,
+        final_guard_state: non_empty(section.final_guard_state),
+        final_guard_reason: map_optional_context_reason(
+            ContextEvidenceReasonCategory::FinalGuard,
+            section.final_guard_reason,
+        ),
+        provider_call_allowed: section.provider_call_allowed,
+    }
+}
+
+fn map_assembly_evidence_v2(
+    section: zen_agent_proto::control::AssemblyEvidenceV2Snapshot,
+) -> AssemblyEvidenceV2ClientSnapshot {
+    AssemblyEvidenceV2ClientSnapshot {
+        section_schema_revision: section.section_schema_revision,
+        request_source: section.request_source,
+        policy_source: section.policy_source,
+        normalization_reason: map_optional_context_reason(
+            ContextEvidenceReasonCategory::ContextPlanningNormalization,
+            section.normalization_reason,
+        ),
+        candidate_count: section.candidate_count,
+        decision_count: section.decision_count,
+        selected_candidate_count: section.selected_candidate_count,
+        dropped_candidate_count: section.dropped_candidate_count,
+        decision_reason_counts: section
+            .decision_reason_counts
+            .into_iter()
+            .map(|value| ContextEvidenceReasonCountClientSnapshot {
+                reason: map_required_context_reason(
+                    ContextEvidenceReasonCategory::ContextDecision,
+                    &value.reason,
+                ),
+                count: value.count,
+            })
+            .collect(),
+        estimated_input_units: section.estimated_input_units,
+        rendered_input_units: section.rendered_input_units,
+        estimate_drift_units: section.estimate_drift_units,
+        requires_reduction: section.requires_reduction,
+        planning_latency_micros: section.planning_latency_micros,
+    }
+}
+
+fn map_reduction_evidence_v2(
+    section: zen_agent_proto::control::ReductionEvidenceV2Snapshot,
+) -> ReductionEvidenceV2ClientSnapshot {
+    ReductionEvidenceV2ClientSnapshot {
+        section_schema_revision: section.section_schema_revision,
+        invocation: section.invocation,
+        apply_mode: section.apply_mode,
+        effective_units_before: section.effective_units_before,
+        effective_units_after: section.effective_units_after,
+        applied_stages: map_context_reason_values(
+            ContextEvidenceReasonCategory::ReductionStage,
+            section.applied_stages,
+        ),
+        skipped_reasons: map_context_reason_values(
+            ContextEvidenceReasonCategory::ReductionSkip,
+            section.skipped_reasons,
+        ),
+        degraded_reasons: map_context_reason_values(
+            ContextEvidenceReasonCategory::ReductionDegraded,
+            section.degraded_reasons,
+        ),
+        stage_remeasure_count: section.stage_remeasure_count,
+        final_estimated_input_units: section.final_estimated_input_units,
+        final_guard_evaluation: section.final_guard_evaluation,
+        final_guard_state: non_empty(section.final_guard_state),
+        final_guard_reason: map_optional_context_reason(
+            ContextEvidenceReasonCategory::FinalGuard,
+            section.final_guard_reason,
+        ),
+        provider_call_allowed: section.provider_call_allowed,
+    }
+}
+
+fn map_frontier_evidence_v2(
+    section: zen_agent_proto::control::FrontierEvidenceV2Snapshot,
+) -> FrontierEvidenceV2ClientSnapshot {
+    FrontierEvidenceV2ClientSnapshot {
+        section_schema_revision: section.section_schema_revision,
+        configured_mode: section.configured_mode,
+        effective_mode: section.effective_mode,
+        policy_source: section.policy_source,
+        resolution_reason: map_required_context_reason(
+            ContextEvidenceReasonCategory::FrontierRuntime,
+            &section.resolution_reason,
+        ),
+        selection: section.selection,
+        skip_reason: map_optional_context_reason(
+            ContextEvidenceReasonCategory::FrontierSkip,
+            section.skip_reason,
+        ),
+        terminal_reason: map_optional_context_reason(
+            ContextEvidenceReasonCategory::FrontierTerminal,
+            section.terminal_reason,
+        ),
+        source_sequence_start: section.source_sequence_start,
+        source_sequence_end: section.source_sequence_end,
+        checkpoint_id: non_empty(section.checkpoint_id),
+        projection_through_sequence_no: section.projection_through_sequence_no,
+        cas_count: section.cas_count,
+        cas_outcome: section.cas_outcome,
+        final_guard_required: section.final_guard_required,
+    }
+}
+
+fn map_recall_evidence_v2(
+    section: zen_agent_proto::control::RecallEvidenceV2Snapshot,
+) -> RecallEvidenceV2ClientSnapshot {
+    RecallEvidenceV2ClientSnapshot {
+        section_schema_revision: section.section_schema_revision,
+        score_revision: section.score_revision,
+        configured_mode: section.configured_mode,
+        production_path: section.production_path,
+        runtime_reason: map_required_context_reason(
+            ContextEvidenceReasonCategory::RecallRuntime,
+            &section.runtime_reason,
+        ),
+        channel_count: section.channel_count,
+        raw_hit_count: section.raw_hit_count,
+        unique_identity_count: section.unique_identity_count,
+        merged_candidate_count: section.merged_candidate_count,
+        scored_count: section.scored_count,
+        post_gate_count: section.post_gate_count,
+        selected_count: section.selected_count,
+        reason_counts: section
+            .reason_counts
+            .into_iter()
+            .map(|value| ContextEvidenceReasonCountClientSnapshot {
+                reason: map_required_context_reason(
+                    ContextEvidenceReasonCategory::RecallDecision,
+                    &value.reason,
+                ),
+                count: value.count,
+            })
+            .collect(),
+    }
+}
+
+fn map_calibration_evidence_v2(
+    section: zen_agent_proto::control::CalibrationEvidenceV2Snapshot,
+) -> CalibrationEvidenceV2ClientSnapshot {
+    CalibrationEvidenceV2ClientSnapshot {
+        section_schema_revision: section.section_schema_revision,
+        evaluation: section.evaluation,
+        state: non_empty(section.state),
+        provider_id: non_empty(section.provider_id),
+        model_id: non_empty(section.model_id),
+        estimator_revision: section.estimator_revision,
+        policy_revision: section.policy_revision,
+        configured_mode: section.configured_mode,
+        production_path: non_empty(section.production_path),
+        runtime_reason: map_optional_context_reason(
+            ContextEvidenceReasonCategory::CalibrationRuntime,
+            section.runtime_reason,
+        ),
+        estimate_reason: map_optional_context_reason(
+            ContextEvidenceReasonCategory::CalibrationEstimate,
+            section.estimate_reason,
+        ),
+        invalid_reason: map_optional_context_reason(
+            ContextEvidenceReasonCategory::CalibrationInvalid,
+            section.invalid_reason,
+        ),
+        raw_estimated_input_units: section.raw_estimated_input_units,
+        effective_estimated_input_units: section.effective_estimated_input_units,
+        effective_ratio_millis: section.effective_ratio_millis,
+        canary_bucket: section.canary_bucket,
+    }
+}
+
+fn map_optional_context_reason(
+    category: ContextEvidenceReasonCategory,
+    value: String,
+) -> Option<ContextEvidenceReasonSnapshot> {
+    non_empty(value).map(|value| map_required_context_reason(category, &value))
+}
+
+fn map_required_context_reason(
+    category: ContextEvidenceReasonCategory,
+    value: &str,
+) -> ContextEvidenceReasonSnapshot {
+    if category.values().contains(&value) {
+        ContextEvidenceReasonSnapshot::Known(value.to_owned())
+    } else {
+        ContextEvidenceReasonSnapshot::Unknown
+    }
+}
+
+fn map_context_reason_values(
+    category: ContextEvidenceReasonCategory,
+    values: Vec<String>,
+) -> Vec<ContextEvidenceReasonSnapshot> {
+    values
+        .into_iter()
+        .map(|value| map_required_context_reason(category, &value))
+        .collect()
 }

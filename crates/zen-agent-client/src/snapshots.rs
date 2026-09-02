@@ -598,6 +598,157 @@ pub struct AssistantTerminalSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContextEvidenceReasonSnapshot {
+    Known(String),
+    Unknown,
+}
+
+impl ContextEvidenceReasonSnapshot {
+    pub fn canonical_name(&self) -> &str {
+        match self {
+            Self::Known(value) => value.as_str(),
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+impl serde::Serialize for ContextEvidenceReasonSnapshot {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.canonical_name())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ContextEvidenceReasonCountClientSnapshot {
+    pub reason: ContextEvidenceReasonSnapshot,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BudgetEvidenceV2ClientSnapshot {
+    pub section_schema_revision: u32,
+    pub estimator_revision: u32,
+    pub provider_window_units: u32,
+    pub output_reserve_units: u32,
+    pub protocol_overhead_units: u32,
+    pub hard_input_limit_units: u32,
+    pub raw_estimated_input_units: u32,
+    pub effective_estimated_input_units: u32,
+    pub pressure_state: String,
+    pub degraded_reason: Option<ContextEvidenceReasonSnapshot>,
+    pub final_guard_evaluation: String,
+    pub final_guard_state: Option<String>,
+    pub final_guard_reason: Option<ContextEvidenceReasonSnapshot>,
+    pub provider_call_allowed: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AssemblyEvidenceV2ClientSnapshot {
+    pub section_schema_revision: u32,
+    pub request_source: String,
+    pub policy_source: String,
+    pub normalization_reason: Option<ContextEvidenceReasonSnapshot>,
+    pub candidate_count: u32,
+    pub decision_count: u32,
+    pub selected_candidate_count: u32,
+    pub dropped_candidate_count: u32,
+    pub decision_reason_counts: Vec<ContextEvidenceReasonCountClientSnapshot>,
+    pub estimated_input_units: u32,
+    pub rendered_input_units: u32,
+    pub estimate_drift_units: i64,
+    pub requires_reduction: bool,
+    pub planning_latency_micros: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ReductionEvidenceV2ClientSnapshot {
+    pub section_schema_revision: u32,
+    pub invocation: String,
+    pub apply_mode: String,
+    pub effective_units_before: u32,
+    pub effective_units_after: u32,
+    pub applied_stages: Vec<ContextEvidenceReasonSnapshot>,
+    pub skipped_reasons: Vec<ContextEvidenceReasonSnapshot>,
+    pub degraded_reasons: Vec<ContextEvidenceReasonSnapshot>,
+    pub stage_remeasure_count: u32,
+    pub final_estimated_input_units: u32,
+    pub final_guard_evaluation: String,
+    pub final_guard_state: Option<String>,
+    pub final_guard_reason: Option<ContextEvidenceReasonSnapshot>,
+    pub provider_call_allowed: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FrontierEvidenceV2ClientSnapshot {
+    pub section_schema_revision: u32,
+    pub configured_mode: String,
+    pub effective_mode: String,
+    pub policy_source: String,
+    pub resolution_reason: ContextEvidenceReasonSnapshot,
+    pub selection: String,
+    pub skip_reason: Option<ContextEvidenceReasonSnapshot>,
+    pub terminal_reason: Option<ContextEvidenceReasonSnapshot>,
+    pub source_sequence_start: Option<i64>,
+    pub source_sequence_end: Option<i64>,
+    pub checkpoint_id: Option<String>,
+    pub projection_through_sequence_no: Option<i64>,
+    pub cas_count: u32,
+    pub cas_outcome: String,
+    pub final_guard_required: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RecallEvidenceV2ClientSnapshot {
+    pub section_schema_revision: u32,
+    pub score_revision: u32,
+    pub configured_mode: String,
+    pub production_path: String,
+    pub runtime_reason: ContextEvidenceReasonSnapshot,
+    pub channel_count: u32,
+    pub raw_hit_count: u32,
+    pub unique_identity_count: u32,
+    pub merged_candidate_count: u32,
+    pub scored_count: u32,
+    pub post_gate_count: u32,
+    pub selected_count: u32,
+    pub reason_counts: Vec<ContextEvidenceReasonCountClientSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CalibrationEvidenceV2ClientSnapshot {
+    pub section_schema_revision: u32,
+    pub evaluation: String,
+    pub state: Option<String>,
+    pub provider_id: Option<String>,
+    pub model_id: Option<String>,
+    pub estimator_revision: u32,
+    pub policy_revision: u32,
+    pub configured_mode: String,
+    pub production_path: Option<String>,
+    pub runtime_reason: Option<ContextEvidenceReasonSnapshot>,
+    pub estimate_reason: Option<ContextEvidenceReasonSnapshot>,
+    pub invalid_reason: Option<ContextEvidenceReasonSnapshot>,
+    pub raw_estimated_input_units: u32,
+    pub effective_estimated_input_units: u32,
+    pub effective_ratio_millis: Option<u32>,
+    pub canary_bucket: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ContextControlEvidenceV2ClientSnapshot {
+    pub schema_revision: u32,
+    pub budget: Option<BudgetEvidenceV2ClientSnapshot>,
+    pub assembly: Option<AssemblyEvidenceV2ClientSnapshot>,
+    pub reduction: Option<ReductionEvidenceV2ClientSnapshot>,
+    pub frontier: Option<FrontierEvidenceV2ClientSnapshot>,
+    pub recall: Option<RecallEvidenceV2ClientSnapshot>,
+    pub calibration: Option<CalibrationEvidenceV2ClientSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionDiagnosticsSnapshot {
     pub session: SessionSnapshot,
     pub latest_task: Option<TaskSnapshot>,
@@ -618,6 +769,10 @@ pub struct SessionDiagnosticsSnapshot {
     pub context_effective_units_after: Option<u32>,
     pub reduction_apply_mode: Option<String>,
     pub reduction_apply_degraded_reason: Option<String>,
+    pub context_control_evidence_v2: Option<ContextControlEvidenceV2ClientSnapshot>,
+    pub context_evidence_authority_source: Option<String>,
+    pub context_evidence_conflict_count: u32,
+    pub context_evidence_degraded_reason: Option<String>,
     pub model_reliability: Option<ModelReliabilitySnapshot>,
     pub assistant_terminal: Option<AssistantTerminalSnapshot>,
     pub memory_recall_state: Option<String>,
@@ -858,6 +1013,10 @@ impl SessionDiagnosticsSnapshot {
             context_effective_units_after: None,
             reduction_apply_mode: None,
             reduction_apply_degraded_reason: None,
+            context_control_evidence_v2: None,
+            context_evidence_authority_source: None,
+            context_evidence_conflict_count: 0,
+            context_evidence_degraded_reason: None,
             model_reliability: None,
             assistant_terminal: None,
             memory_recall_state: None,

@@ -727,7 +727,169 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
             lines.push(format!("ecosystem.next_action {action}"));
         }
     }
+    append_context_evidence_v2(&mut lines, snapshot);
     lines.join("\n") + "\n"
+}
+
+fn append_context_evidence_v2(
+    lines: &mut Vec<String>,
+    snapshot: &client::SessionDiagnosticsSnapshot,
+) {
+    let Some(evidence) = snapshot.context_control_evidence_v2.as_ref() else {
+        return;
+    };
+
+    lines.push("context_evidence_v2:".to_owned());
+    lines.push(format!(
+        "  schema_revision={} authority={} conflicts={} degraded={}",
+        evidence.schema_revision,
+        snapshot
+            .context_evidence_authority_source
+            .as_deref()
+            .unwrap_or("unknown"),
+        snapshot.context_evidence_conflict_count,
+        snapshot
+            .context_evidence_degraded_reason
+            .as_deref()
+            .unwrap_or("none")
+    ));
+    if let Some(section) = evidence.budget.as_ref() {
+        lines.push(format!(
+            "  budget: pressure={} effective_input={} hard_limit={} guard={}{}",
+            evidence_label_or(&section.pressure_state, "unknown"),
+            section.effective_estimated_input_units,
+            section.hard_input_limit_units,
+            format_context_guard(
+                &section.final_guard_evaluation,
+                section.final_guard_state.as_deref(),
+                section.final_guard_reason.as_ref(),
+            ),
+            format_context_allowed(section.provider_call_allowed)
+        ));
+    }
+    if let Some(section) = evidence.assembly.as_ref() {
+        let reasons = if section.decision_reason_counts.is_empty() {
+            "none".to_owned()
+        } else {
+            section
+                .decision_reason_counts
+                .iter()
+                .map(|value| format!("{}:{}", value.reason.canonical_name(), value.count))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        lines.push(format!(
+            "  assembly: source={} policy={} candidates={} selected={} dropped={} reasons={} reduction={}",
+            evidence_label_or(&section.request_source, "unknown"),
+            evidence_label_or(&section.policy_source, "unknown"),
+            section.candidate_count,
+            section.selected_candidate_count,
+            section.dropped_candidate_count,
+            reasons,
+            section.requires_reduction
+        ));
+    }
+    if let Some(section) = evidence.reduction.as_ref() {
+        lines.push(format!(
+            "  reduction: mode={} units={}/{} stages={} degraded={} guard={}{}",
+            evidence_label_or(&section.apply_mode, "unknown"),
+            section.effective_units_before,
+            section.effective_units_after,
+            section.applied_stages.len(),
+            section.degraded_reasons.len(),
+            format_context_guard(
+                &section.final_guard_evaluation,
+                section.final_guard_state.as_deref(),
+                section.final_guard_reason.as_ref(),
+            ),
+            format_context_allowed(section.provider_call_allowed)
+        ));
+    }
+    if let Some(section) = evidence.frontier.as_ref() {
+        let range = match (section.source_sequence_start, section.source_sequence_end) {
+            (Some(start), Some(end)) => format!("{start}..{end}"),
+            _ => "-".to_owned(),
+        };
+        lines.push(format!(
+            "  frontier: configured={} effective={} selection={} reason={} range={} cas={}/{}",
+            evidence_label_or(&section.configured_mode, "unknown"),
+            evidence_label_or(&section.effective_mode, "unknown"),
+            evidence_label_or(&section.selection, "unknown"),
+            section.resolution_reason.canonical_name(),
+            range,
+            evidence_label_or(&section.cas_outcome, "unknown"),
+            section.cas_count
+        ));
+    }
+    if let Some(section) = evidence.recall.as_ref() {
+        lines.push(format!(
+            "  recall: path={} candidates={} post_gate={} selected={} reason={}",
+            evidence_label_or(&section.production_path, "unknown"),
+            section.merged_candidate_count,
+            section.post_gate_count,
+            section.selected_count,
+            section.runtime_reason.canonical_name()
+        ));
+    }
+    if let Some(section) = evidence.calibration.as_ref() {
+        if section.evaluation == "not_evaluated" {
+            lines.push("  calibration: evaluation=not_evaluated".to_owned());
+        } else {
+            let route = match (section.provider_id.as_deref(), section.model_id.as_deref()) {
+                (Some(provider), Some(model)) => format!("{provider}/{model}"),
+                _ => "-".to_owned(),
+            };
+            lines.push(format!(
+                "  calibration: evaluation={} state={} route={} raw={} effective={} ratio={} reason={}",
+                evidence_label_or(&section.evaluation, "unknown"),
+                section.state.as_deref().unwrap_or("none"),
+                route,
+                section.raw_estimated_input_units,
+                section.effective_estimated_input_units,
+                section
+                    .effective_ratio_millis
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "-".to_owned()),
+                section
+                    .runtime_reason
+                    .as_ref()
+                    .map(|reason| reason.canonical_name())
+                    .unwrap_or("none")
+            ));
+        }
+    }
+}
+
+fn evidence_label_or<'a>(value: &'a str, fallback: &'a str) -> &'a str {
+    if value.is_empty() {
+        fallback
+    } else {
+        value
+    }
+}
+
+fn format_context_guard(
+    evaluation: &str,
+    state: Option<&str>,
+    reason: Option<&client::ContextEvidenceReasonSnapshot>,
+) -> String {
+    if evaluation == "not_evaluated" {
+        return "not_evaluated".to_owned();
+    }
+    format!(
+        "{}/{}/{}",
+        evidence_label_or(evaluation, "unknown"),
+        state.unwrap_or("none"),
+        reason
+            .map(|reason| reason.canonical_name())
+            .unwrap_or("none")
+    )
+}
+
+fn format_context_allowed(allowed: Option<bool>) -> String {
+    allowed
+        .map(|value| format!(" allowed={value}"))
+        .unwrap_or_default()
 }
 
 fn format_compression_retry_surface(snapshot: &client::SessionDiagnosticsSnapshot) -> String {
@@ -4167,9 +4329,14 @@ fn runtime_events_json(events: Vec<client::RuntimeEventSnapshot>) -> Vec<serde_j
         .collect()
 }
 
-pub(crate) fn session_diagnostics_json_value(
+pub fn session_diagnostics_json_value(
     snapshot: client::SessionDiagnosticsSnapshot,
 ) -> serde_json::Value {
+    let context_evidence_v2 = snapshot
+        .context_control_evidence_v2
+        .as_ref()
+        .and_then(|evidence| serde_json::to_value(evidence).ok())
+        .unwrap_or(serde_json::Value::Null);
     serde_json::json!({
         "session_id": snapshot.session.session_id,
         "diagnostics": {
@@ -4196,7 +4363,11 @@ pub(crate) fn session_diagnostics_json_value(
                 "active_model": snapshot.active_model,
                 "latest_provider_error_category": snapshot.latest_provider_error_category,
                 "latest_provider_error_message": snapshot.latest_provider_error_message
-            }
+            },
+            "context_evidence_v2": context_evidence_v2,
+            "context_evidence_authority_source": snapshot.context_evidence_authority_source,
+            "context_evidence_conflict_count": snapshot.context_evidence_conflict_count,
+            "context_evidence_degraded_reason": snapshot.context_evidence_degraded_reason
         },
         "events": runtime_events_json(snapshot.runtime_events)
     })
