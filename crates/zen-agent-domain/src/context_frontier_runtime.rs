@@ -55,6 +55,17 @@ pub enum FrontierRuntimeResolutionReason {
 }
 
 impl FrontierRuntimeResolutionReason {
+    pub const ALL: [Self; 8] = [
+        Self::ReleaseDefaultSelected,
+        Self::ExplicitWorkspaceOverride,
+        Self::KillSwitchEnabled,
+        Self::MissingWorkspaceOverride,
+        Self::MalformedWorkspaceOverride,
+        Self::UnsupportedWorkspaceOverride,
+        Self::PolicyStoreReadDegraded,
+        Self::PromotionGateNotSatisfied,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ReleaseDefaultSelected => "release_default_selected",
@@ -66,6 +77,12 @@ impl FrontierRuntimeResolutionReason {
             Self::PolicyStoreReadDegraded => "policy_store_read_degraded",
             Self::PromotionGateNotSatisfied => "promotion_gate_not_satisfied",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.as_str() == value)
     }
 }
 

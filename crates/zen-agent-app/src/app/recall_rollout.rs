@@ -1,6 +1,7 @@
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+pub use zen_agent_domain::{RecallProductionPath, RecallRuntimeDecisionReason};
 use zen_agent_domain::{RecallRolloutMode, RecallRolloutPolicy};
 
 pub const RECALL_PROMOTION_CORPUS_DIGEST: &str =
@@ -9,24 +10,6 @@ pub const RECALL_PROMOTION_POLICY_DIGEST: &str =
     "63c7a5fbaa022d6ac6b9f19d0f3f2c222e3f0618d5da221b24751b91c1a6a9f3";
 pub const RECALL_PROMOTION_RESULT_DIGEST: &str =
     "3906e2a7576a1b75d967714812bab18fe69dc89c0570114c9bec8acfb09ace1f";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RecallProductionPath {
-    Legacy,
-    Normalized,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RecallRuntimeDecisionReason {
-    LegacyConfigured,
-    ShadowConfigured,
-    CanarySelected,
-    CanaryNotSelected,
-    ReleaseDefault,
-    KillSwitch,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecallRuntimeDecision {

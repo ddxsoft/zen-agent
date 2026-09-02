@@ -84,6 +84,69 @@ pub enum RecallRolloutMode {
     ReleaseDefault,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecallProductionPath {
+    Legacy,
+    Normalized,
+}
+
+impl RecallProductionPath {
+    pub const ALL: [Self; 2] = [Self::Legacy, Self::Normalized];
+
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Legacy => "legacy",
+            Self::Normalized => "normalized",
+        }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.canonical_name() == value)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecallRuntimeDecisionReason {
+    LegacyConfigured,
+    ShadowConfigured,
+    CanarySelected,
+    CanaryNotSelected,
+    ReleaseDefault,
+    KillSwitch,
+}
+
+impl RecallRuntimeDecisionReason {
+    pub const ALL: [Self; 6] = [
+        Self::LegacyConfigured,
+        Self::ShadowConfigured,
+        Self::CanarySelected,
+        Self::CanaryNotSelected,
+        Self::ReleaseDefault,
+        Self::KillSwitch,
+    ];
+
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::LegacyConfigured => "legacy_configured",
+            Self::ShadowConfigured => "shadow_configured",
+            Self::CanarySelected => "canary_selected",
+            Self::CanaryNotSelected => "canary_not_selected",
+            Self::ReleaseDefault => "release_default",
+            Self::KillSwitch => "kill_switch",
+        }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.canonical_name() == value)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct RecallRolloutPolicy {
     #[serde(default)]
@@ -240,6 +303,14 @@ pub enum RecallChannelDegradedReason {
 }
 
 impl RecallChannelDegradedReason {
+    pub const ALL: [Self; 5] = [
+        Self::IoTimeout,
+        Self::IoFailure,
+        Self::PayloadLimitExceeded,
+        Self::ProviderNativePrefilter,
+        Self::Unsupported,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::IoTimeout => "io_timeout",
@@ -248,6 +319,12 @@ impl RecallChannelDegradedReason {
             Self::ProviderNativePrefilter => "provider_native_prefilter",
             Self::Unsupported => "unsupported",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.as_str() == value)
     }
 }
 
@@ -417,6 +494,12 @@ impl RecallDecisionReason {
             Self::KnowledgeIdentityConflict => "knowledge_identity_conflict",
             Self::KnowledgeContentAlias => "knowledge_content_alias",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.as_str() == value)
     }
 }
 

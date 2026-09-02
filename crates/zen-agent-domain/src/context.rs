@@ -26,10 +26,18 @@ pub enum ContextBudgetDegradedReason {
 }
 
 impl ContextBudgetDegradedReason {
+    pub const ALL: [Self; 1] = [Self::ProviderWindowMissingFallback];
+
     pub fn canonical_name(self) -> &'static str {
         match self {
             Self::ProviderWindowMissingFallback => "provider_window_missing_fallback",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.canonical_name() == value)
     }
 }
 
@@ -250,6 +258,18 @@ pub enum ContextDecisionReason {
 }
 
 impl ContextDecisionReason {
+    pub const ALL: [Self; 9] = [
+        Self::RequiredCandidate,
+        Self::ExplicitUnitCap,
+        Self::ExplicitByteCap,
+        Self::BudgetExhausted,
+        Self::LowerPriority,
+        Self::LowerRelevance,
+        Self::MinimumAllocationUnsatisfied,
+        Self::CriticalInputExceedsBudget,
+        Self::ProviderWindowMissingFallback,
+    ];
+
     pub fn canonical_name(self) -> &'static str {
         match self {
             Self::RequiredCandidate => "required_candidate",
@@ -262,6 +282,12 @@ impl ContextDecisionReason {
             Self::CriticalInputExceedsBudget => "critical_input_exceeds_budget",
             Self::ProviderWindowMissingFallback => "provider_window_missing_fallback",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.canonical_name() == value)
     }
 }
 
@@ -476,11 +502,19 @@ pub enum ContextPlanningPolicyNormalizationReason {
 }
 
 impl ContextPlanningPolicyNormalizationReason {
+    pub const ALL: [Self; 2] = [Self::PipelineRequiresPlanner, Self::PlannerRequiresPipeline];
+
     pub fn canonical_name(self) -> &'static str {
         match self {
             Self::PipelineRequiresPlanner => "pipeline_requires_planner",
             Self::PlannerRequiresPipeline => "planner_requires_pipeline",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.canonical_name() == value)
     }
 }
 
@@ -648,6 +682,13 @@ pub enum ReductionStageId {
 }
 
 impl ReductionStageId {
+    pub const ALL: [Self; 4] = [
+        Self::ToolProjectionReload,
+        Self::Microcompact,
+        Self::DeterministicAutocompact,
+        Self::TranscriptLlmAutocompact,
+    ];
+
     pub fn canonical_name(self) -> &'static str {
         match self {
             Self::ToolProjectionReload => "tool_projection_reload",
@@ -655,6 +696,12 @@ impl ReductionStageId {
             Self::DeterministicAutocompact => "deterministic_autocompact",
             Self::TranscriptLlmAutocompact => "transcript_llm_autocompact",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.canonical_name() == value)
     }
 }
 
@@ -668,6 +715,14 @@ pub enum ReductionSkipReason {
 }
 
 impl ReductionSkipReason {
+    pub const ALL: [Self; 5] = [
+        Self::BelowSoftTrigger,
+        Self::DisabledByPolicy,
+        Self::ReplayRangeCovered,
+        Self::NoEligibleInput,
+        Self::BreakerOpen,
+    ];
+
     pub fn canonical_name(self) -> &'static str {
         match self {
             Self::BelowSoftTrigger => "below_soft_trigger",
@@ -676,6 +731,12 @@ impl ReductionSkipReason {
             Self::NoEligibleInput => "no_eligible_input",
             Self::BreakerOpen => "breaker_open",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.canonical_name() == value)
     }
 }
 
@@ -687,12 +748,24 @@ pub enum ReductionDegradedReason {
 }
 
 impl ReductionDegradedReason {
+    pub const ALL: [Self; 3] = [
+        Self::StageFailedContinue,
+        Self::ProvisionalRequestView,
+        Self::RemeasureFailed,
+    ];
+
     pub fn canonical_name(self) -> &'static str {
         match self {
             Self::StageFailedContinue => "stage_failed_continue",
             Self::ProvisionalRequestView => "provisional_request_view",
             Self::RemeasureFailed => "remeasure_failed",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.canonical_name() == value)
     }
 }
 
@@ -723,6 +796,14 @@ pub enum FinalGuardReason {
 }
 
 impl FinalGuardReason {
+    pub const ALL: [Self; 5] = [
+        Self::WithinHardLimit,
+        Self::ReductionStillAvailable,
+        Self::FinalHardLimitExceeded,
+        Self::EnvelopeInvalid,
+        Self::PipelineIncompleteAtProviderBoundary,
+    ];
+
     pub fn canonical_name(self) -> &'static str {
         match self {
             Self::WithinHardLimit => "within_hard_limit",
@@ -733,6 +814,12 @@ impl FinalGuardReason {
                 "pipeline_incomplete_at_provider_boundary"
             }
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.canonical_name() == value)
     }
 }
 

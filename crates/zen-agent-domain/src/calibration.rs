@@ -157,6 +157,32 @@ pub enum CalibrationEstimateDecisionReason {
     ArithmeticOverflow,
 }
 
+impl CalibrationEstimateDecisionReason {
+    pub const ALL: [Self; 5] = [
+        Self::MissingState,
+        Self::PolicyRevisionMismatch,
+        Self::UnderSampleFloor,
+        Self::Active,
+        Self::ArithmeticOverflow,
+    ];
+
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::MissingState => "missing_state",
+            Self::PolicyRevisionMismatch => "policy_revision_mismatch",
+            Self::UnderSampleFloor => "under_sample_floor",
+            Self::Active => "active",
+            Self::ArithmeticOverflow => "arithmetic_overflow",
+        }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.canonical_name() == value)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalibrationEstimateDecision {
     pub raw_input_units: u32,
@@ -165,7 +191,8 @@ pub struct CalibrationEstimateDecision {
     pub reason: CalibrationEstimateDecisionReason,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CalibrationInvalidReason {
     InvocationMismatch,
     ProviderMismatch,
@@ -177,6 +204,16 @@ pub enum CalibrationInvalidReason {
 }
 
 impl CalibrationInvalidReason {
+    pub const ALL: [Self; 7] = [
+        Self::InvocationMismatch,
+        Self::ProviderMismatch,
+        Self::ModelMismatch,
+        Self::ZeroEstimate,
+        Self::ZeroActualUsage,
+        Self::ArithmeticOverflow,
+        Self::PolicyInvalid,
+    ];
+
     pub fn canonical_name(self) -> &'static str {
         match self {
             Self::InvocationMismatch => "invocation_mismatch",
@@ -187,6 +224,12 @@ impl CalibrationInvalidReason {
             Self::ArithmeticOverflow => "arithmetic_overflow",
             Self::PolicyInvalid => "policy_invalid",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.canonical_name() == value)
     }
 }
 
@@ -426,6 +469,20 @@ impl CalibrationRolloutMode {
 }
 
 impl CalibrationRuntimeDecisionReason {
+    pub const ALL: [Self; 11] = [
+        Self::KillSwitch,
+        Self::DiagnosticsOnly,
+        Self::Shadow,
+        Self::CanaryNotSelected,
+        Self::CanarySelected,
+        Self::ReleaseDefault,
+        Self::MissingState,
+        Self::PolicyRevisionMismatch,
+        Self::UnderSampleFloor,
+        Self::StoreReadFailed,
+        Self::InvalidConfiguration,
+    ];
+
     pub fn canonical_name(self) -> &'static str {
         match self {
             Self::KillSwitch => "kill_switch",
@@ -440,6 +497,12 @@ impl CalibrationRuntimeDecisionReason {
             Self::StoreReadFailed => "store_read_failed",
             Self::InvalidConfiguration => "invalid_configuration",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.canonical_name() == value)
     }
 }
 

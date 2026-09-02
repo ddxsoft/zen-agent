@@ -2,11 +2,20 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use zen_agent_domain::{
-    CalibrationEstimateDecisionReason, CalibrationInvalidReason, CalibrationRuntimeDecisionReason,
-    ContextBudgetDegradedReason, ContextDecisionReason, ContextPlanningPolicyNormalizationReason,
-    FinalGuardReason, FrontierRuntimeResolutionReason, FrontierSkipReason, FrontierTerminalReason,
-    RecallChannelDegradedReason, RecallDecisionReason, ReductionDegradedReason,
-    ReductionSkipReason, ReductionStageId,
+    AssemblyEvidence, BudgetEvidence, CalibrationAttemptState, CalibrationEstimateDecisionReason,
+    CalibrationEvaluation, CalibrationEvidence, CalibrationInvalidReason,
+    CalibrationProductionPath, CalibrationRolloutMode, CalibrationRuntimeDecisionReason,
+    ContextBudgetDegradedReason, ContextControlEvidenceV2, ContextDecisionReason,
+    ContextDecisionReasonCount, ContextPlanningPolicyNormalizationReason,
+    ContextPlanningRuntimeMode, ContextPolicySource, EvidencePressureState, FinalGuardEvaluation,
+    FinalGuardReason, FinalGuardState, FrontierCasOutcome, FrontierEvidence,
+    FrontierMessageSelection, FrontierRuntimeMode, FrontierRuntimePolicySource,
+    FrontierRuntimeResolutionReason, FrontierSkipReason, FrontierTerminalReason,
+    RecallChannelDegradedReason, RecallDecisionReason, RecallEvidence, RecallFusionReasonCount,
+    RecallProductionPath, RecallRolloutMode, RecallRuntimeDecisionReason, ReductionApplyMode,
+    ReductionDegradedReason, ReductionEvidence, ReductionInvocationKind, ReductionSkipReason,
+    ReductionStageId, CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION,
+    CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
 };
 
 #[derive(Debug, Deserialize)]
@@ -37,16 +46,6 @@ fn names(values: impl IntoIterator<Item = &'static str>) -> Vec<String> {
     values.into_iter().map(str::to_owned).collect()
 }
 
-fn calibration_estimate_name(reason: CalibrationEstimateDecisionReason) -> &'static str {
-    match reason {
-        CalibrationEstimateDecisionReason::MissingState => "missing_state",
-        CalibrationEstimateDecisionReason::PolicyRevisionMismatch => "policy_revision_mismatch",
-        CalibrationEstimateDecisionReason::UnderSampleFloor => "under_sample_floor",
-        CalibrationEstimateDecisionReason::Active => "active",
-        CalibrationEstimateDecisionReason::ArithmeticOverflow => "arithmetic_overflow",
-    }
-}
-
 #[test]
 fn reason_catalog_matches_pre_m4_enums() {
     let catalog = catalog();
@@ -66,114 +65,54 @@ fn reason_catalog_matches_pre_m4_enums() {
     let expected: BTreeMap<String, Vec<String>> = BTreeMap::from([
         (
             "context_budget_degraded",
-            names([ContextBudgetDegradedReason::ProviderWindowMissingFallback.canonical_name()]),
+            names(
+                ContextBudgetDegradedReason::ALL.map(ContextBudgetDegradedReason::canonical_name),
+            ),
         ),
         (
             "context_decision",
-            names([
-                ContextDecisionReason::RequiredCandidate.canonical_name(),
-                ContextDecisionReason::ExplicitUnitCap.canonical_name(),
-                ContextDecisionReason::ExplicitByteCap.canonical_name(),
-                ContextDecisionReason::BudgetExhausted.canonical_name(),
-                ContextDecisionReason::LowerPriority.canonical_name(),
-                ContextDecisionReason::LowerRelevance.canonical_name(),
-                ContextDecisionReason::MinimumAllocationUnsatisfied.canonical_name(),
-                ContextDecisionReason::CriticalInputExceedsBudget.canonical_name(),
-                ContextDecisionReason::ProviderWindowMissingFallback.canonical_name(),
-            ]),
+            names(ContextDecisionReason::ALL.map(ContextDecisionReason::canonical_name)),
         ),
         (
             "context_planning_normalization",
-            names([
-                ContextPlanningPolicyNormalizationReason::PipelineRequiresPlanner.canonical_name(),
-                ContextPlanningPolicyNormalizationReason::PlannerRequiresPipeline.canonical_name(),
-            ]),
+            names(
+                ContextPlanningPolicyNormalizationReason::ALL
+                    .map(ContextPlanningPolicyNormalizationReason::canonical_name),
+            ),
         ),
         (
             "reduction_stage",
-            names([
-                ReductionStageId::ToolProjectionReload.canonical_name(),
-                ReductionStageId::Microcompact.canonical_name(),
-                ReductionStageId::DeterministicAutocompact.canonical_name(),
-                ReductionStageId::TranscriptLlmAutocompact.canonical_name(),
-            ]),
+            names(ReductionStageId::ALL.map(ReductionStageId::canonical_name)),
         ),
         (
             "reduction_skip",
-            names([
-                ReductionSkipReason::BelowSoftTrigger.canonical_name(),
-                ReductionSkipReason::DisabledByPolicy.canonical_name(),
-                ReductionSkipReason::ReplayRangeCovered.canonical_name(),
-                ReductionSkipReason::NoEligibleInput.canonical_name(),
-                ReductionSkipReason::BreakerOpen.canonical_name(),
-            ]),
+            names(ReductionSkipReason::ALL.map(ReductionSkipReason::canonical_name)),
         ),
         (
             "reduction_degraded",
-            names([
-                ReductionDegradedReason::StageFailedContinue.canonical_name(),
-                ReductionDegradedReason::ProvisionalRequestView.canonical_name(),
-                ReductionDegradedReason::RemeasureFailed.canonical_name(),
-            ]),
+            names(ReductionDegradedReason::ALL.map(ReductionDegradedReason::canonical_name)),
         ),
         (
             "final_guard",
-            names([
-                FinalGuardReason::WithinHardLimit.canonical_name(),
-                FinalGuardReason::ReductionStillAvailable.canonical_name(),
-                FinalGuardReason::FinalHardLimitExceeded.canonical_name(),
-                FinalGuardReason::EnvelopeInvalid.canonical_name(),
-                FinalGuardReason::PipelineIncompleteAtProviderBoundary.canonical_name(),
-            ]),
+            names(FinalGuardReason::ALL.map(FinalGuardReason::canonical_name)),
         ),
         (
             "frontier_runtime",
-            names([
-                FrontierRuntimeResolutionReason::ReleaseDefaultSelected.as_str(),
-                FrontierRuntimeResolutionReason::ExplicitWorkspaceOverride.as_str(),
-                FrontierRuntimeResolutionReason::KillSwitchEnabled.as_str(),
-                FrontierRuntimeResolutionReason::MissingWorkspaceOverride.as_str(),
-                FrontierRuntimeResolutionReason::MalformedWorkspaceOverride.as_str(),
-                FrontierRuntimeResolutionReason::UnsupportedWorkspaceOverride.as_str(),
-                FrontierRuntimeResolutionReason::PolicyStoreReadDegraded.as_str(),
-                FrontierRuntimeResolutionReason::PromotionGateNotSatisfied.as_str(),
-            ]),
+            names(
+                FrontierRuntimeResolutionReason::ALL.map(FrontierRuntimeResolutionReason::as_str),
+            ),
         ),
         (
             "frontier_skip",
-            names([
-                FrontierSkipReason::NotTriggered.as_str(),
-                FrontierSkipReason::ReplayAlreadyWithinTarget.as_str(),
-                FrontierSkipReason::NoFoldablePrefix.as_str(),
-                FrontierSkipReason::LegacyProjectionUnsafe.as_str(),
-                FrontierSkipReason::SummarySchemaInvalid.as_str(),
-                FrontierSkipReason::SummaryBudgetExceeded.as_str(),
-                FrontierSkipReason::ProjectionBudgetExceeded.as_str(),
-                FrontierSkipReason::SecretLikeContent.as_str(),
-                FrontierSkipReason::NoMeasurableBenefit.as_str(),
-            ]),
+            names(FrontierSkipReason::ALL.map(FrontierSkipReason::as_str)),
         ),
         (
             "frontier_terminal",
-            names([
-                FrontierTerminalReason::InvalidBaseIdentity.as_str(),
-                FrontierTerminalReason::NonContiguousReplay.as_str(),
-                FrontierTerminalReason::ProtectedFloorBeforeTarget.as_str(),
-                FrontierTerminalReason::CandidateNotMonotonic.as_str(),
-                FrontierTerminalReason::CheckpointDeltaMismatch.as_str(),
-                FrontierTerminalReason::CandidateRerenderFailed.as_str(),
-                FrontierTerminalReason::ProtectedMessageLost.as_str(),
-            ]),
+            names(FrontierTerminalReason::ALL.map(FrontierTerminalReason::as_str)),
         ),
         (
             "recall_channel_degraded",
-            names([
-                RecallChannelDegradedReason::IoTimeout.as_str(),
-                RecallChannelDegradedReason::IoFailure.as_str(),
-                RecallChannelDegradedReason::PayloadLimitExceeded.as_str(),
-                RecallChannelDegradedReason::ProviderNativePrefilter.as_str(),
-                RecallChannelDegradedReason::Unsupported.as_str(),
-            ]),
+            names(RecallChannelDegradedReason::ALL.map(RecallChannelDegradedReason::as_str)),
         ),
         (
             "recall_decision",
@@ -181,55 +120,27 @@ fn reason_catalog_matches_pre_m4_enums() {
         ),
         (
             "recall_runtime",
-            names([
-                "legacy_configured",
-                "shadow_configured",
-                "canary_selected",
-                "canary_not_selected",
-                "release_default",
-                "kill_switch",
-            ]),
+            names(
+                RecallRuntimeDecisionReason::ALL.map(RecallRuntimeDecisionReason::canonical_name),
+            ),
         ),
         (
             "calibration_estimate",
             names(
-                [
-                    CalibrationEstimateDecisionReason::MissingState,
-                    CalibrationEstimateDecisionReason::PolicyRevisionMismatch,
-                    CalibrationEstimateDecisionReason::UnderSampleFloor,
-                    CalibrationEstimateDecisionReason::Active,
-                    CalibrationEstimateDecisionReason::ArithmeticOverflow,
-                ]
-                .map(calibration_estimate_name),
+                CalibrationEstimateDecisionReason::ALL
+                    .map(CalibrationEstimateDecisionReason::canonical_name),
             ),
         ),
         (
             "calibration_runtime",
-            names([
-                CalibrationRuntimeDecisionReason::KillSwitch.canonical_name(),
-                CalibrationRuntimeDecisionReason::DiagnosticsOnly.canonical_name(),
-                CalibrationRuntimeDecisionReason::Shadow.canonical_name(),
-                CalibrationRuntimeDecisionReason::CanaryNotSelected.canonical_name(),
-                CalibrationRuntimeDecisionReason::CanarySelected.canonical_name(),
-                CalibrationRuntimeDecisionReason::ReleaseDefault.canonical_name(),
-                CalibrationRuntimeDecisionReason::MissingState.canonical_name(),
-                CalibrationRuntimeDecisionReason::PolicyRevisionMismatch.canonical_name(),
-                CalibrationRuntimeDecisionReason::UnderSampleFloor.canonical_name(),
-                CalibrationRuntimeDecisionReason::StoreReadFailed.canonical_name(),
-                CalibrationRuntimeDecisionReason::InvalidConfiguration.canonical_name(),
-            ]),
+            names(
+                CalibrationRuntimeDecisionReason::ALL
+                    .map(CalibrationRuntimeDecisionReason::canonical_name),
+            ),
         ),
         (
             "calibration_invalid",
-            names([
-                CalibrationInvalidReason::InvocationMismatch.canonical_name(),
-                CalibrationInvalidReason::ProviderMismatch.canonical_name(),
-                CalibrationInvalidReason::ModelMismatch.canonical_name(),
-                CalibrationInvalidReason::ZeroEstimate.canonical_name(),
-                CalibrationInvalidReason::ZeroActualUsage.canonical_name(),
-                CalibrationInvalidReason::ArithmeticOverflow.canonical_name(),
-                CalibrationInvalidReason::PolicyInvalid.canonical_name(),
-            ]),
+            names(CalibrationInvalidReason::ALL.map(CalibrationInvalidReason::canonical_name)),
         ),
     ])
     .into_iter()
@@ -239,10 +150,430 @@ fn reason_catalog_matches_pre_m4_enums() {
     assert_eq!(catalog.categories, expected);
 }
 
+fn complete_evidence() -> ContextControlEvidenceV2 {
+    ContextControlEvidenceV2 {
+        schema_revision: CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION,
+        budget: BudgetEvidence {
+            section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
+            estimator_revision: 1,
+            provider_window_units: 8_000,
+            output_reserve_units: 1_000,
+            protocol_overhead_units: 256,
+            hard_input_limit_units: 6_278,
+            raw_estimated_input_units: 640,
+            effective_estimated_input_units: 640,
+            pressure_state: EvidencePressureState::Ok,
+            degraded_reason: None,
+            final_guard: FinalGuardEvaluation::NotEvaluated,
+        },
+        assembly: AssemblyEvidence {
+            section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
+            request_source: ContextPlanningRuntimeMode::Planned,
+            policy_source: ContextPolicySource::ReleaseDefault,
+            normalization_reason: None,
+            candidate_count: 5,
+            decision_count: 5,
+            selected_candidate_count: 3,
+            dropped_candidate_count: 2,
+            decision_reason_counts: vec![
+                ContextDecisionReasonCount {
+                    reason: ContextDecisionReason::RequiredCandidate,
+                    count: 3,
+                },
+                ContextDecisionReasonCount {
+                    reason: ContextDecisionReason::LowerRelevance,
+                    count: 2,
+                },
+            ],
+            estimated_input_units: 640,
+            rendered_input_units: 640,
+            estimate_drift_units: 0,
+            requires_reduction: false,
+            planning_latency_micros: 17,
+        },
+        reduction: ReductionEvidence {
+            section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
+            invocation: ReductionInvocationKind::SubmitPrompt,
+            apply_mode: ReductionApplyMode::NoApply,
+            effective_units_before: 640,
+            effective_units_after: 640,
+            applied_stages: Vec::new(),
+            skipped_reasons: vec![ReductionSkipReason::BelowSoftTrigger],
+            degraded_reasons: Vec::new(),
+            stage_remeasure_count: 0,
+            final_estimated_input_units: 640,
+            final_guard: FinalGuardEvaluation::NotEvaluated,
+        },
+        frontier: FrontierEvidence {
+            section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
+            configured_mode: FrontierRuntimeMode::Bounded,
+            effective_mode: FrontierRuntimeMode::Bounded,
+            policy_source: FrontierRuntimePolicySource::ReleaseDefault,
+            resolution_reason: FrontierRuntimeResolutionReason::ReleaseDefaultSelected,
+            selection: FrontierMessageSelection::PreFrontier,
+            skip_reason: Some(FrontierSkipReason::NotTriggered),
+            terminal_reason: None,
+            source_sequence_start: None,
+            source_sequence_end: None,
+            checkpoint_id: None,
+            projection_through_sequence_no: None,
+            cas_count: 0,
+            cas_outcome: FrontierCasOutcome::NotAttempted,
+            final_guard_required: true,
+        },
+        recall: RecallEvidence {
+            section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
+            score_revision: 1,
+            configured_mode: RecallRolloutMode::ReleaseDefault,
+            production_path: RecallProductionPath::Normalized,
+            runtime_reason: RecallRuntimeDecisionReason::ReleaseDefault,
+            channel_count: 2,
+            raw_hit_count: 5,
+            unique_identity_count: 4,
+            merged_candidate_count: 1,
+            scored_count: 4,
+            post_gate_count: 3,
+            selected_count: 2,
+            reason_counts: vec![RecallFusionReasonCount {
+                reason: RecallDecisionReason::Selected,
+                count: 2,
+            }],
+        },
+        calibration: CalibrationEvidence {
+            section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
+            estimator_revision: 1,
+            policy_revision: 1,
+            configured_mode: CalibrationRolloutMode::ReleaseDefault,
+            evaluation: CalibrationEvaluation::NotEvaluated,
+        },
+    }
+}
+
 #[test]
-#[ignore = "M4 Task 2 defines ContextControlEvidenceV2"]
 fn context_control_evidence_v2_is_complete_and_typed() {
-    panic!("M4 domain V2 contract is not implemented");
+    let evidence = complete_evidence();
+    evidence.validate().expect("complete V2 evidence validates");
+    let encoded = serde_json::to_string(&evidence).expect("V2 evidence serializes");
+    assert_eq!(evidence.schema_revision, 2);
+    assert_eq!(evidence.budget.section_schema_revision, 1);
+    assert_eq!(evidence.assembly.section_schema_revision, 1);
+    assert_eq!(evidence.reduction.section_schema_revision, 1);
+    assert_eq!(evidence.frontier.section_schema_revision, 1);
+    assert_eq!(evidence.recall.section_schema_revision, 1);
+    assert_eq!(evidence.calibration.section_schema_revision, 1);
+    assert!(!encoded.contains("prompt"));
+    assert!(!encoded.contains("payload"));
+    assert!(!encoded.contains("credential"));
+}
+
+fn assert_canonical_round_trip<T>(
+    values: &[T],
+    canonical_name: impl Fn(T) -> &'static str,
+    parse: impl Fn(&str) -> Option<T>,
+) where
+    T: Copy + std::fmt::Debug + PartialEq,
+{
+    for value in values {
+        let name = canonical_name(*value);
+        assert_eq!(parse(name), Some(*value));
+        assert_eq!(parse(&name.to_ascii_uppercase()), None);
+        assert_eq!(parse(&format!(" {name}")), None);
+    }
+}
+
+#[test]
+fn canonical_reason_and_stage_parsers_are_exhaustive_and_strict() {
+    assert_canonical_round_trip(
+        &ContextBudgetDegradedReason::ALL,
+        ContextBudgetDegradedReason::canonical_name,
+        ContextBudgetDegradedReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &ContextDecisionReason::ALL,
+        ContextDecisionReason::canonical_name,
+        ContextDecisionReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &ContextPlanningPolicyNormalizationReason::ALL,
+        ContextPlanningPolicyNormalizationReason::canonical_name,
+        ContextPlanningPolicyNormalizationReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &ReductionStageId::ALL,
+        ReductionStageId::canonical_name,
+        ReductionStageId::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &ReductionSkipReason::ALL,
+        ReductionSkipReason::canonical_name,
+        ReductionSkipReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &ReductionDegradedReason::ALL,
+        ReductionDegradedReason::canonical_name,
+        ReductionDegradedReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &FinalGuardReason::ALL,
+        FinalGuardReason::canonical_name,
+        FinalGuardReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &FrontierRuntimeResolutionReason::ALL,
+        FrontierRuntimeResolutionReason::as_str,
+        FrontierRuntimeResolutionReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &FrontierSkipReason::ALL,
+        FrontierSkipReason::as_str,
+        FrontierSkipReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &FrontierTerminalReason::ALL,
+        FrontierTerminalReason::as_str,
+        FrontierTerminalReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &RecallChannelDegradedReason::ALL,
+        RecallChannelDegradedReason::as_str,
+        RecallChannelDegradedReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &RecallDecisionReason::ALL,
+        RecallDecisionReason::as_str,
+        RecallDecisionReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &RecallRuntimeDecisionReason::ALL,
+        RecallRuntimeDecisionReason::canonical_name,
+        RecallRuntimeDecisionReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &CalibrationEstimateDecisionReason::ALL,
+        CalibrationEstimateDecisionReason::canonical_name,
+        CalibrationEstimateDecisionReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &CalibrationRuntimeDecisionReason::ALL,
+        CalibrationRuntimeDecisionReason::canonical_name,
+        CalibrationRuntimeDecisionReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &CalibrationInvalidReason::ALL,
+        CalibrationInvalidReason::canonical_name,
+        CalibrationInvalidReason::parse_canonical,
+    );
+    assert_canonical_round_trip(
+        &EvidencePressureState::ALL,
+        EvidencePressureState::canonical_name,
+        EvidencePressureState::parse_canonical,
+    );
+}
+
+fn assert_invalid(
+    mut evidence: ContextControlEvidenceV2,
+    mutate: impl FnOnce(&mut ContextControlEvidenceV2),
+    expected: &str,
+) {
+    mutate(&mut evidence);
+    let error = evidence.validate().expect_err("mutated evidence must fail");
+    assert!(
+        error.to_string().contains(expected),
+        "expected error containing {expected:?}, got {error:#}"
+    );
+}
+
+fn evaluated_calibration(provider_id: String) -> CalibrationEvaluation {
+    CalibrationEvaluation::Evaluated {
+        state: CalibrationAttemptState::Calibrated,
+        provider_id,
+        model_id: "model-a".to_owned(),
+        production_path: CalibrationProductionPath::Calibrated,
+        runtime_reason: CalibrationRuntimeDecisionReason::ReleaseDefault,
+        estimate_reason: Some(CalibrationEstimateDecisionReason::Active),
+        invalid_reason: None,
+        raw_estimated_input_units: 640,
+        effective_estimated_input_units: 810,
+        effective_ratio_millis: Some(1_266),
+        canary_bucket: Some(9_999),
+    }
+}
+
+#[test]
+fn context_evidence_validation_rejects_revision_count_frontier_guard_and_calibration_errors() {
+    assert_invalid(
+        complete_evidence(),
+        |value| value.schema_revision = 1,
+        "root revision",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| value.recall.section_schema_revision = 2,
+        "recall evidence section revision",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| value.assembly.decision_reason_counts[0].count = 0,
+        "reason count must be nonzero",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| {
+            value
+                .assembly
+                .decision_reason_counts
+                .push(value.assembly.decision_reason_counts[0].clone());
+        },
+        "decision reasons must be unique",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| value.assembly.decision_reason_counts[0].count = 2,
+        "reason counts must conserve decisions",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| value.frontier.terminal_reason = Some(FrontierTerminalReason::InvalidBaseIdentity),
+        "mutually exclusive",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| value.frontier.cas_count = 1,
+        "CAS count and outcome",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| value.frontier.cas_outcome = FrontierCasOutcome::ShadowBarrier,
+        "shadow barrier requires shadow mode",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| {
+            value.frontier.source_sequence_start = Some(5);
+            value.frontier.source_sequence_end = Some(4);
+        },
+        "source range is invalid",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| value.frontier.checkpoint_id = Some(String::new()),
+        "checkpoint id must not be empty",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| {
+            value.budget.final_guard = FinalGuardEvaluation::Evaluated {
+                state: FinalGuardState::Safe,
+                reason: FinalGuardReason::WithinHardLimit,
+                provider_call_allowed: false,
+            };
+        },
+        "final guard state",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| value.calibration.evaluation = evaluated_calibration("界".repeat(43)),
+        "provider id exceeds byte limit",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| value.calibration.evaluation = evaluated_calibration(String::new()),
+        "provider id must not be empty",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| {
+            value.calibration.evaluation = evaluated_calibration("provider-a".to_owned());
+            let CalibrationEvaluation::Evaluated {
+                raw_estimated_input_units,
+                effective_estimated_input_units,
+                ..
+            } = &mut value.calibration.evaluation
+            else {
+                unreachable!()
+            };
+            *raw_estimated_input_units = 811;
+            *effective_estimated_input_units = 810;
+        },
+        "effective estimate cannot be below raw",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| {
+            value.calibration.evaluation = evaluated_calibration("provider-a".to_owned());
+            let CalibrationEvaluation::Evaluated {
+                effective_ratio_millis,
+                ..
+            } = &mut value.calibration.evaluation
+            else {
+                unreachable!()
+            };
+            *effective_ratio_millis = Some(999);
+        },
+        "ratio must be at least 1000",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| {
+            value.calibration.evaluation = evaluated_calibration("provider-a".to_owned());
+            let CalibrationEvaluation::Evaluated { canary_bucket, .. } =
+                &mut value.calibration.evaluation
+            else {
+                unreachable!()
+            };
+            *canary_bucket = Some(10_000);
+        },
+        "canary bucket",
+    );
+    assert_invalid(
+        complete_evidence(),
+        |value| value.reduction.applied_stages = vec![ReductionStageId::Microcompact; 300],
+        "reduction evidence section exceeds byte limit",
+    );
+}
+
+#[test]
+fn evaluated_states_and_all_frontier_cas_outcomes_validate() {
+    let exact_identifier = format!("{}ab", "界".repeat(42));
+    assert_eq!(exact_identifier.len(), 128);
+
+    let mut calibrated = complete_evidence();
+    calibrated.calibration.evaluation = evaluated_calibration(exact_identifier);
+    calibrated.budget.final_guard = FinalGuardEvaluation::Evaluated {
+        state: FinalGuardState::Safe,
+        reason: FinalGuardReason::WithinHardLimit,
+        provider_call_allowed: true,
+    };
+    calibrated.reduction.final_guard = FinalGuardEvaluation::Evaluated {
+        state: FinalGuardState::ContextExhausted,
+        reason: FinalGuardReason::FinalHardLimitExceeded,
+        provider_call_allowed: false,
+    };
+    calibrated.validate().expect("evaluated states validate");
+
+    for outcome in FrontierCasOutcome::ALL {
+        let mut evidence = complete_evidence();
+        evidence.frontier.cas_outcome = outcome;
+        match outcome {
+            FrontierCasOutcome::NotAttempted
+            | FrontierCasOutcome::BreakerOpen
+            | FrontierCasOutcome::StoreReadDegraded => {}
+            FrontierCasOutcome::ShadowBarrier => {
+                evidence.frontier.effective_mode = FrontierRuntimeMode::Shadow;
+            }
+            FrontierCasOutcome::Advanced => {
+                evidence.frontier.cas_count = 1;
+                evidence.frontier.selection = FrontierMessageSelection::Committed;
+                evidence.frontier.skip_reason = None;
+                evidence.frontier.source_sequence_start = Some(1);
+                evidence.frontier.source_sequence_end = Some(9);
+            }
+            _ => evidence.frontier.cas_count = 1,
+        }
+        evidence.validate().unwrap_or_else(|error| {
+            panic!("{} must validate: {error:#}", outcome.canonical_name())
+        });
+    }
 }
 
 #[test]

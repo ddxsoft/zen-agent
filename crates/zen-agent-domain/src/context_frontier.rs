@@ -548,6 +548,18 @@ pub enum FrontierSkipReason {
 }
 
 impl FrontierSkipReason {
+    pub const ALL: [Self; 9] = [
+        Self::NotTriggered,
+        Self::ReplayAlreadyWithinTarget,
+        Self::NoFoldablePrefix,
+        Self::LegacyProjectionUnsafe,
+        Self::SummarySchemaInvalid,
+        Self::SummaryBudgetExceeded,
+        Self::ProjectionBudgetExceeded,
+        Self::SecretLikeContent,
+        Self::NoMeasurableBenefit,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NotTriggered => "not_triggered",
@@ -560,6 +572,12 @@ impl FrontierSkipReason {
             Self::SecretLikeContent => "secret_like_content",
             Self::NoMeasurableBenefit => "no_measurable_benefit",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.as_str() == value)
     }
 }
 
@@ -576,6 +594,16 @@ pub enum FrontierTerminalReason {
 }
 
 impl FrontierTerminalReason {
+    pub const ALL: [Self; 7] = [
+        Self::InvalidBaseIdentity,
+        Self::NonContiguousReplay,
+        Self::ProtectedFloorBeforeTarget,
+        Self::CandidateNotMonotonic,
+        Self::CheckpointDeltaMismatch,
+        Self::CandidateRerenderFailed,
+        Self::ProtectedMessageLost,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::InvalidBaseIdentity => "invalid_base_identity",
@@ -586,6 +614,12 @@ impl FrontierTerminalReason {
             Self::CandidateRerenderFailed => "candidate_rerender_failed",
             Self::ProtectedMessageLost => "protected_message_lost",
         }
+    }
+
+    pub fn parse_canonical(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.as_str() == value)
     }
 }
 

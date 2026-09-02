@@ -7,6 +7,7 @@ mod channel;
 mod coder_tools;
 mod compatibility;
 mod context;
+mod context_evidence;
 mod context_frontier;
 mod context_frontier_runtime;
 mod context_frontier_store;
@@ -163,6 +164,15 @@ pub use context::{
     LEGACY_PROFILE_FACT_LIMIT, LEGACY_SKILL_BLOCK_LIMIT, LEGACY_TOOL_RULE_PROMPT_CHAR_CAP,
     LEGACY_WARN_CONTEXT_PERCENT,
 };
+pub use context_evidence::{
+    AssemblyEvidence, BudgetEvidence, CalibrationAttemptState, CalibrationEvaluation,
+    CalibrationEvidence, ContextControlEvidenceV2, ContextDecisionReasonCount,
+    EvidencePressureState, FinalGuardEvaluation, FrontierCasOutcome, FrontierEvidence,
+    RecallEvidence, ReductionEvidence, CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION,
+    CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION, CONTEXT_EVIDENCE_DETAIL_MAX_BYTES,
+    CONTEXT_EVIDENCE_IDENTIFIER_MAX_BYTES, CONTEXT_EVIDENCE_REASON_MAX_BYTES,
+    CONTEXT_EVIDENCE_ROOT_MAX_BYTES, CONTEXT_EVIDENCE_SECTION_MAX_BYTES,
+};
 pub use context_frontier::{
     DeterministicFoldSummaryV1, FrontierBaseIdentity, FrontierCandidateDraft,
     FrontierCheckpointDelta, FrontierContractError, FrontierDecisionEvidence, FrontierFact,
@@ -302,12 +312,13 @@ pub use memory_recall::{
     MemoryIdentity, RecallCandidate, RecallCandidateBoosts, RecallChannel, RecallChannelBatch,
     RecallChannelDegradedReason, RecallChannelHit, RecallChannelRequest, RecallChannelScore,
     RecallDecisionReason, RecallFusionReasonCount, RecallFusionShadowReport, RecallGateOutput,
-    RecallGatedCandidate, RecallRolloutMode, RecallRolloutPolicy, RecallScoringPolicyV1,
-    RecallSelectionOutput, RecallSelectionPolicy, RAW_RECALL_CHANNEL_COUNT_MAX,
-    RAW_RECALL_HIT_LIMIT_MAX, RAW_RECALL_HIT_LIMIT_MIN, RAW_RECALL_IDENTITY_LIMIT_MAX,
-    RAW_RECALL_MATCHED_TERM_BYTE_LIMIT, RAW_RECALL_MATCHED_TERM_LIMIT,
-    RECALL_FUSION_SHADOW_SCHEMA_REVISION, RECALL_NATIVE_SCORE_REVISION_V1,
-    RECALL_RELEVANCE_MAX_MILLIS, RECALL_SCOPE_BOOST_MAX_MILLIS, RECALL_SCORING_REVISION_V1,
+    RecallGatedCandidate, RecallProductionPath, RecallRolloutMode, RecallRolloutPolicy,
+    RecallRuntimeDecisionReason, RecallScoringPolicyV1, RecallSelectionOutput,
+    RecallSelectionPolicy, RAW_RECALL_CHANNEL_COUNT_MAX, RAW_RECALL_HIT_LIMIT_MAX,
+    RAW_RECALL_HIT_LIMIT_MIN, RAW_RECALL_IDENTITY_LIMIT_MAX, RAW_RECALL_MATCHED_TERM_BYTE_LIMIT,
+    RAW_RECALL_MATCHED_TERM_LIMIT, RECALL_FUSION_SHADOW_SCHEMA_REVISION,
+    RECALL_NATIVE_SCORE_REVISION_V1, RECALL_RELEVANCE_MAX_MILLIS, RECALL_SCOPE_BOOST_MAX_MILLIS,
+    RECALL_SCORING_REVISION_V1,
 };
 pub use model_reliability::{
     classify_recovery, deterministic_retry_delay_ms, ModelAttemptIdentity, ModelOutputEvidence,
