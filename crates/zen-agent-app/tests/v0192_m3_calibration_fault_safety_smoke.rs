@@ -120,6 +120,7 @@ fn required_cost_is_invariant_and_overflow_fails_closed() {
 async fn calibration_default_does_not_change_recall_frontier_or_final_guard_defaults(
 ) -> anyhow::Result<()> {
     let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_calibration_rollout_policy(CalibrationRolloutPolicy::default())
         .build_app()
         .await?;
     let snapshot = app.runtime_options_for_test();
