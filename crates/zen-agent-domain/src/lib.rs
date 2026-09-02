@@ -8,6 +8,7 @@ mod coder_tools;
 mod compatibility;
 mod context;
 mod context_evidence;
+mod context_evidence_wire;
 mod context_frontier;
 mod context_frontier_runtime;
 mod context_frontier_store;
@@ -172,6 +173,19 @@ pub use context_evidence::{
     CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION, CONTEXT_EVIDENCE_DETAIL_MAX_BYTES,
     CONTEXT_EVIDENCE_IDENTIFIER_MAX_BYTES, CONTEXT_EVIDENCE_REASON_MAX_BYTES,
     CONTEXT_EVIDENCE_ROOT_MAX_BYTES, CONTEXT_EVIDENCE_SECTION_MAX_BYTES,
+};
+pub use context_evidence_wire::{
+    parse_persisted_wire_v2, project_context_evidence_outcome, reconcile_context_evidence,
+    sanitize_and_validate_wire_v2, sanitize_context_evidence_detail,
+    sanitize_context_evidence_identifier, sanitize_context_evidence_reason,
+    try_project_context_evidence, AssemblyEvidenceWire, BudgetEvidenceWire,
+    CalibrationEvidenceWire, ContextControlEvidenceWireV2, ContextDecisionReasonCountWire,
+    ContextEvidenceProjectionError, ContextEvidenceProjectionErrorKind,
+    ContextEvidenceProjectionOutcome, ContextEvidenceReasonCategory, ContextEvidenceSection,
+    EvidenceAuthoritySource, EvidenceContractConflict, EvidenceProjectionDegradedReason,
+    FrontierEvidenceWire, LegacyContextEvidenceFlat, PersistedWireEvidenceV2, RecallEvidenceWire,
+    RecallFusionReasonCountWire, ReductionEvidenceWire, ResolvedContextControlEvidence,
+    SanitizedEvidenceText, WireReason,
 };
 pub use context_frontier::{
     DeterministicFoldSummaryV1, FrontierBaseIdentity, FrontierCandidateDraft,

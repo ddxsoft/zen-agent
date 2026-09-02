@@ -1,0 +1,316 @@
+use zen_agent_domain::{
+    parse_persisted_wire_v2, project_context_evidence_outcome, reconcile_context_evidence,
+    sanitize_and_validate_wire_v2, sanitize_context_evidence_detail, try_project_context_evidence,
+    AssemblyEvidenceWire, BudgetEvidenceWire, CalibrationEvidenceWire, ContextControlEvidenceV2,
+    ContextControlEvidenceWireV2, ContextEvidenceProjectionErrorKind,
+    ContextEvidenceReasonCategory, EvidenceAuthoritySource, EvidenceProjectionDegradedReason,
+    LegacyContextEvidenceFlat, PersistedWireEvidenceV2, ReductionEvidenceWire, WireReason,
+};
+
+#[derive(Debug, serde::Deserialize)]
+struct SafetyCase {
+    input: String,
+    max_bytes: usize,
+    expected_output: String,
+    expected_redacted: bool,
+}
+
+#[test]
+fn sanitizer_optional_wire_and_unknown_reason_contract() {
+    assert_eq!(
+        sanitize_context_evidence_detail("a\0b\n c", 256)
+            .expect("controls sanitize")
+            .value,
+        "a b c"
+    );
+    assert_eq!(
+        sanitize_context_evidence_detail("api_key=sk-m4-fixture-secret", 256)
+            .expect("secret redacts")
+            .value,
+        "redacted"
+    );
+    let output = sanitize_context_evidence_detail("界".repeat(100).as_str(), 256)
+        .expect("multibyte truncates")
+        .value;
+    assert!(output.is_char_boundary(output.len()));
+    assert!(output.len() <= 256);
+    assert_eq!(
+        WireReason::parse(
+            ContextEvidenceReasonCategory::CalibrationRuntime,
+            "future_reason"
+        )
+        .canonical_name(),
+        "unknown"
+    );
+    assert!(
+        serde_json::from_str::<ContextControlEvidenceWireV2>("{\"schema_revision\":2}").is_ok()
+    );
+}
+
+#[test]
+fn complete_safety_corpus_matches_fixed_outputs() {
+    let cases: Vec<SafetyCase> = serde_json::from_str(include_str!(
+        "../../../scripts/fixtures/v0192-m4-context-evidence-safety-corpus.json"
+    ))
+    .expect("valid safety corpus");
+    for case in cases {
+        let actual = sanitize_context_evidence_detail(&case.input, case.max_bytes)
+            .expect("fixture input sanitizes");
+        assert_eq!(actual.value, case.expected_output);
+        assert_eq!(actual.was_redacted, case.expected_redacted);
+        assert!(actual.value.len() <= case.max_bytes);
+        assert!(actual.value.is_char_boundary(actual.value.len()));
+    }
+}
+
+#[test]
+fn persisted_wire_is_independent_bounded_and_sanitized() {
+    assert_eq!(
+        parse_persisted_wire_v2(None),
+        PersistedWireEvidenceV2::Missing
+    );
+    assert_eq!(
+        parse_persisted_wire_v2(Some(&serde_json::json!({
+            "schema_revision": 2,
+            "calibration": {"provider_id": 7}
+        }))),
+        PersistedWireEvidenceV2::Malformed(ContextEvidenceProjectionErrorKind::SerializationFailed)
+    );
+    assert_eq!(
+        parse_persisted_wire_v2(Some(&serde_json::json!({"schema_revision": 1}))),
+        PersistedWireEvidenceV2::Malformed(ContextEvidenceProjectionErrorKind::InvalidRevision)
+    );
+
+    for unsafe_identifier in [
+        "api_key=sk-m4-fixture-secret".to_owned(),
+        "a\0b".to_owned(),
+        "界".repeat(43),
+    ] {
+        let wire = ContextControlEvidenceWireV2 {
+            schema_revision: 2,
+            calibration: Some(CalibrationEvidenceWire {
+                section_schema_revision: Some(1),
+                provider_id: Some(unsafe_identifier),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let error = sanitize_and_validate_wire_v2(wire).expect_err("identifier must fail");
+        assert_eq!(
+            error.kind,
+            ContextEvidenceProjectionErrorKind::InvalidIdentifier
+        );
+        assert!(!error.to_string().contains("sk-m4-fixture-secret"));
+    }
+
+    let oversized_section = ContextControlEvidenceWireV2 {
+        schema_revision: 2,
+        reduction: Some(ReductionEvidenceWire {
+            section_schema_revision: Some(1),
+            applied_stages: vec!["microcompact".to_owned(); 300],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert_eq!(
+        sanitize_and_validate_wire_v2(oversized_section)
+            .expect_err("oversized section fails")
+            .kind,
+        ContextEvidenceProjectionErrorKind::SectionTooLarge
+    );
+
+    let partial_evaluation = ContextControlEvidenceWireV2 {
+        schema_revision: 2,
+        budget: Some(BudgetEvidenceWire {
+            section_schema_revision: Some(1),
+            final_guard_evaluation: Some("evaluated".to_owned()),
+            final_guard_state: Some("safe".to_owned()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert_eq!(
+        sanitize_and_validate_wire_v2(partial_evaluation)
+            .expect_err("partial evaluated guard fails")
+            .kind,
+        ContextEvidenceProjectionErrorKind::InvalidRange
+    );
+}
+
+#[test]
+fn reason_categories_do_not_accept_foreign_or_future_values() {
+    assert_eq!(
+        WireReason::parse(
+            ContextEvidenceReasonCategory::ReductionStage,
+            "microcompact"
+        )
+        .canonical_name(),
+        "microcompact"
+    );
+    assert_eq!(
+        WireReason::parse(
+            ContextEvidenceReasonCategory::ReductionStage,
+            "below_soft_trigger"
+        )
+        .canonical_name(),
+        "unknown"
+    );
+    assert_eq!(
+        WireReason::parse(
+            ContextEvidenceReasonCategory::ReductionStage,
+            "future_stage"
+        )
+        .canonical_name(),
+        "unknown"
+    );
+}
+
+#[test]
+fn reconciliation_prefers_v2_per_section_and_marks_conflicts() {
+    let persisted = PersistedWireEvidenceV2::Valid(ContextControlEvidenceWireV2 {
+        schema_revision: 2,
+        budget: Some(BudgetEvidenceWire {
+            section_schema_revision: Some(1),
+            pressure_state: Some("ok".to_owned()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let legacy = LegacyContextEvidenceFlat {
+        budget: Some(BudgetEvidenceWire {
+            pressure_state: Some("critical".to_owned()),
+            ..Default::default()
+        }),
+        assembly: Some(AssemblyEvidenceWire {
+            request_source: Some("planned".to_owned()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let resolved = reconcile_context_evidence(persisted, legacy);
+    assert_eq!(
+        resolved.source,
+        EvidenceAuthoritySource::MixedSectionFallback
+    );
+    assert_eq!(
+        resolved
+            .evidence
+            .budget
+            .as_ref()
+            .and_then(|budget| budget.pressure_state.as_deref()),
+        Some("ok")
+    );
+    assert!(resolved.evidence.assembly.is_some());
+    assert_eq!(resolved.conflicts.len(), 1);
+    assert_eq!(resolved.conflicts[0].reason, "evidence_contract_conflict");
+    assert_eq!(resolved.conflicts[0].v2_reason, "ok");
+    assert_eq!(resolved.conflicts[0].legacy_reason, "critical");
+}
+
+#[test]
+fn malformed_v2_degrades_to_legacy_without_panicking() {
+    let resolved = reconcile_context_evidence(
+        PersistedWireEvidenceV2::Malformed(ContextEvidenceProjectionErrorKind::SerializationFailed),
+        LegacyContextEvidenceFlat {
+            budget: Some(BudgetEvidenceWire {
+                pressure_state: Some("OK".to_owned()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    assert_eq!(resolved.source, EvidenceAuthoritySource::LegacyFlatFallback);
+    assert_eq!(
+        resolved.degraded_reason,
+        Some(EvidenceProjectionDegradedReason::ProjectionFailed)
+    );
+    assert_eq!(
+        resolved
+            .evidence
+            .budget
+            .and_then(|budget| budget.pressure_state),
+        Some("ok".to_owned())
+    );
+}
+
+fn domain_evidence() -> ContextControlEvidenceV2 {
+    serde_json::from_value(serde_json::json!({
+        "schema_revision": 2,
+        "budget": {
+            "section_schema_revision": 1, "estimator_revision": 1,
+            "provider_window_units": 8000, "output_reserve_units": 1000,
+            "protocol_overhead_units": 256, "hard_input_limit_units": 6278,
+            "raw_estimated_input_units": 640, "effective_estimated_input_units": 640,
+            "pressure_state": "ok", "degraded_reason": null, "final_guard": "not_evaluated"
+        },
+        "assembly": {
+            "section_schema_revision": 1, "request_source": "Planned",
+            "policy_source": "ReleaseDefault", "normalization_reason": null,
+            "candidate_count": 1, "decision_count": 1,
+            "selected_candidate_count": 1, "dropped_candidate_count": 0,
+            "decision_reason_counts": [{"reason":"RequiredCandidate","count":1}],
+            "estimated_input_units": 640, "rendered_input_units": 640,
+            "estimate_drift_units": 0, "requires_reduction": false,
+            "planning_latency_micros": 1
+        },
+        "reduction": {
+            "section_schema_revision": 1, "invocation": "SubmitPrompt", "apply_mode": "NoApply",
+            "effective_units_before": 640, "effective_units_after": 640,
+            "applied_stages": [], "skipped_reasons": ["BelowSoftTrigger"],
+            "degraded_reasons": [], "stage_remeasure_count": 0,
+            "final_estimated_input_units": 640, "final_guard": "not_evaluated"
+        },
+        "frontier": {
+            "section_schema_revision": 1, "configured_mode": "Bounded", "effective_mode": "Bounded",
+            "policy_source": "ReleaseDefault", "resolution_reason": "ReleaseDefaultSelected",
+            "selection": "PreFrontier", "skip_reason": "not_triggered", "terminal_reason": null,
+            "source_sequence_start": null, "source_sequence_end": null, "checkpoint_id": null,
+            "projection_through_sequence_no": null, "cas_count": 0,
+            "cas_outcome": "not_attempted", "final_guard_required": true
+        },
+        "recall": {
+            "section_schema_revision": 1, "score_revision": 1, "configured_mode": "release_default",
+            "production_path": "normalized", "runtime_reason": "release_default",
+            "channel_count": 1, "raw_hit_count": 1, "unique_identity_count": 1,
+            "merged_candidate_count": 0, "scored_count": 1, "post_gate_count": 1,
+            "selected_count": 1, "reason_counts": [{"reason":"selected","count":1}]
+        },
+        "calibration": {
+            "section_schema_revision": 1, "estimator_revision": 1, "policy_revision": 1,
+            "configured_mode": "release_default", "evaluation": "not_evaluated"
+        }
+    }))
+    .expect("valid domain evidence fixture")
+}
+
+#[test]
+fn projection_outcome_is_sanitized_and_fail_closed() {
+    let valid = domain_evidence();
+    let wire = try_project_context_evidence(&valid).expect("valid domain evidence projects");
+    assert_eq!(wire.schema_revision, 2);
+    assert_eq!(
+        wire.calibration.and_then(|section| section.evaluation),
+        Some("not_evaluated".to_owned())
+    );
+
+    let mut invalid = valid;
+    invalid.schema_revision = 1;
+    let error = try_project_context_evidence(&invalid).expect_err("bad revision fails");
+    assert_eq!(
+        error.kind,
+        ContextEvidenceProjectionErrorKind::InvalidRevision
+    );
+    let outcome = project_context_evidence_outcome(&invalid);
+    assert!(outcome.evidence.is_none());
+    assert_eq!(
+        outcome.degraded_reason,
+        Some(EvidenceProjectionDegradedReason::ProjectionFailed)
+    );
+    assert_eq!(
+        outcome
+            .degraded_reason
+            .expect("degraded reason")
+            .canonical_name(),
+        "context_evidence_projection_degraded"
+    );
+}
