@@ -2,7 +2,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use zen_agent_app::RecallRuntimeDecisionReason;
 use zen_agent_domain::{
-    ContextFinalGuardEvaluatedPayload, ContextSignalEmittedPayload, ModelCallStartedPayload,
+    ContextFinalGuardEvaluatedPayload, ContextSignalEmittedPayload, EvidenceAuthoritySource,
+    ModelCallStartedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
 };
 
 #[derive(Debug, Deserialize)]
@@ -111,8 +112,31 @@ fn runtime_events_dual_write_v2_and_legacy_from_one_typed_source() {
     }
 }
 
-#[tokio::test]
-#[ignore = "M4 Task 5 resolves section authority and conflicts"]
-async fn diagnostics_prefers_v2_sections_and_falls_back_per_section() {
-    panic!("M4 diagnostics authority is not implemented");
+#[test]
+fn diagnostics_prefers_v2_sections_and_falls_back_per_section() {
+    let session_id = SessionId(uuid::Uuid::new_v4());
+    let events = legacy_events()
+        .into_iter()
+        .enumerate()
+        .map(|(index, fixture)| RuntimeEventRecord {
+            event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+            session_id: session_id.clone(),
+            sequence_no: index as i64 + 1,
+            event_kind: match fixture.event_kind.as_str() {
+                "ContextSignalEmitted" => RuntimeEventKind::ContextSignalEmitted,
+                "ModelCallStarted" => RuntimeEventKind::ModelCallStarted,
+                "ContextFinalGuardEvaluated" => RuntimeEventKind::ContextFinalGuardEvaluated,
+                other => panic!("unexpected legacy fixture event {other}"),
+            },
+            payload_json: fixture.payload.to_string(),
+            recorded_at: time::OffsetDateTime::UNIX_EPOCH,
+        })
+        .collect::<Vec<_>>();
+    let resolved = zen_agent_app::resolve_context_evidence_for_test(&events)
+        .expect("legacy diagnostics evidence");
+    assert_eq!(resolved.source, EvidenceAuthoritySource::LegacyFlatFallback);
+    assert!(resolved.evidence.budget.is_some());
+    assert!(resolved.evidence.assembly.is_some());
+    assert!(resolved.evidence.recall.is_some());
+    assert!(resolved.evidence.calibration.is_some());
 }

@@ -894,7 +894,7 @@ pub fn reconcile_context_evidence(
             if evidence.$field.is_some() {
                 v2_count += 1;
                 if let Some(legacy_value) = legacy_value {
-                    if evidence.$field.as_ref() != Some(&legacy_value) {
+                    if section_values_conflict(evidence.$field.as_ref(), &legacy_value) {
                         conflicts.push(EvidenceContractConflict {
                             section: $section,
                             schema_revision: evidence.schema_revision,
@@ -930,6 +930,34 @@ pub fn reconcile_context_evidence(
         source,
         conflicts,
         degraded_reason: degraded,
+    }
+}
+
+fn section_values_conflict<T: Serialize>(v2: Option<&T>, legacy: &T) -> bool {
+    let Some(v2) = v2 else {
+        return true;
+    };
+    let Ok(v2) = serde_json::to_value(v2) else {
+        return true;
+    };
+    let Ok(legacy) = serde_json::to_value(legacy) else {
+        return true;
+    };
+    !json_contains_legacy_subset(&v2, &legacy)
+}
+
+fn json_contains_legacy_subset(v2: &serde_json::Value, legacy: &serde_json::Value) -> bool {
+    match legacy {
+        serde_json::Value::Null => true,
+        serde_json::Value::Array(items) if items.is_empty() => true,
+        serde_json::Value::Object(fields) => fields.iter().all(|(key, legacy_value)| {
+            legacy_value.is_null()
+                || matches!(legacy_value, serde_json::Value::Array(items) if items.is_empty())
+                || v2
+                    .get(key)
+                    .is_some_and(|v2_value| json_contains_legacy_subset(v2_value, legacy_value))
+        }),
+        _ => v2 == legacy,
     }
 }
 

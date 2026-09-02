@@ -19,7 +19,8 @@ use crate::memory::diagnostics::{
     MemoryDepositionDiagnosticsSnapshot, MemoryOperatorDiagnosticsProjection,
 };
 use crate::session::snapshot::{
-    build_context_stats_snapshot, BudgetUsageAppSnapshot, SessionDiagnosticsSnapshot,
+    build_context_stats_snapshot, resolve_latest_context_control_evidence, BudgetUsageAppSnapshot,
+    SessionDiagnosticsSnapshot,
 };
 use crate::stewardship::{
     api::AggregatedDiagnosticsRequest, snapshot::AggregatedDiagnosticsSnapshot,
@@ -138,6 +139,7 @@ impl DiagnosticsService {
             latest_context_stats_payload.as_ref(),
             context_guard_state.as_ref(),
         );
+        let context_evidence = resolve_latest_context_control_evidence(&all_runtime_events);
         let provider_tool_diagnostics = self.inspect_session_provider_tool_diagnostics(
             &all_runtime_events,
             runtime_event_diagnostics
@@ -242,6 +244,19 @@ impl DiagnosticsService {
                 .latest_context_calibration_source,
             latest_context_degraded_reason: runtime_event_diagnostics
                 .latest_context_degraded_reason,
+            context_control_evidence_v2: context_evidence
+                .as_ref()
+                .map(|evidence| evidence.evidence.clone()),
+            context_evidence_authority_source: context_evidence
+                .as_ref()
+                .map(|evidence| evidence.source),
+            context_evidence_conflicts: context_evidence
+                .as_ref()
+                .map(|evidence| evidence.conflicts.clone())
+                .unwrap_or_default(),
+            context_evidence_degraded_reason: context_evidence
+                .as_ref()
+                .and_then(|evidence| evidence.degraded_reason),
             context_stats,
             memory_recall_state: runtime_event_diagnostics.memory_recall_state,
             memory_recall_count: runtime_event_diagnostics.memory_recall_count,

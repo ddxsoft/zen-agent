@@ -27,6 +27,13 @@ pub use zen_agent_domain::KnowledgeRetrievalCompletedPayload;
 use zen_agent_domain::WorkspaceId;
 
 #[doc(hidden)]
+pub fn resolve_context_evidence_for_test(
+    events: &[zen_agent_domain::RuntimeEventRecord],
+) -> Option<zen_agent_domain::ResolvedContextControlEvidence> {
+    session::snapshot::resolve_latest_context_control_evidence(events)
+}
+
+#[doc(hidden)]
 pub use app::calibration_rollout::{
     resolve_calibration_runtime, AttemptCalibration, CalibrationBucketStatus,
     CalibrationRuntimeDecision, ResolvedAttemptCalibration,

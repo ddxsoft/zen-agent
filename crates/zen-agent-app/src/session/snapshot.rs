@@ -10,6 +10,396 @@ use zen_agent_domain::{
     LocalEcosystemSnapshot, RuntimeEventRecord, SessionRecord, TaskRecord,
 };
 
+#[derive(Debug, Clone)]
+pub(crate) struct ParsedContextEvidenceEvent {
+    pub legacy: zen_agent_domain::LegacyContextEvidenceFlat,
+    pub persisted_v2: zen_agent_domain::PersistedWireEvidenceV2,
+    pub degraded_reason: Option<zen_agent_domain::EvidenceProjectionDegradedReason>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct LegacyContextSignal {
+    pressure_state: String,
+    current_estimated_input_units: u32,
+    estimator_revision: u16,
+    budget_envelope: Option<zen_agent_domain::ContextBudgetEnvelope>,
+    max_context_units: u32,
+    degraded_reason: Option<String>,
+    context_policy_source: String,
+    memory_recall_candidate_count: Option<u32>,
+    memory_recall_scored_count: Option<u32>,
+    memory_recall_post_min_score_count: Option<u32>,
+    memory_recall_selected_count: Option<u32>,
+    reduction_invocation: String,
+    effective_units_before: Option<u32>,
+    effective_units_after: Option<u32>,
+    reduction_apply_mode: String,
+    reduction_applied_stages: Vec<String>,
+    reduction_skipped_stages: Vec<String>,
+    reduction_degraded_reasons: Vec<String>,
+    reduction_stage_remeasure_count: u32,
+    reduction_final_estimated_input_units: Option<u32>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct LegacyModelCallStarted {
+    provider: String,
+    model: String,
+    context_request_source: String,
+    context_policy_source: String,
+    context_policy_normalization_reason: Option<String>,
+    global_planner_candidate_count: u32,
+    global_planner_decision_count: u32,
+    global_planner_estimated_input_units: Option<u32>,
+    global_planner_rendered_input_units: Option<u32>,
+    global_planner_estimate_drift_units: Option<i64>,
+    global_planner_requires_reduction: bool,
+    global_planner_selected_candidate_count: u32,
+    global_planner_dropped_candidate_count: u32,
+    global_planner_planning_latency_micros: Option<u64>,
+    calibration_configured_mode: Option<String>,
+    calibration_production_path: Option<String>,
+    calibration_reason: Option<String>,
+    calibration_canary_bucket: Option<u16>,
+    calibration_raw_estimated_input_units: Option<u32>,
+    calibration_effective_estimated_input_units: Option<u32>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct LegacyFinalGuard {
+    state: String,
+    reason: String,
+    estimated_input_units: u32,
+    hard_input_limit_units: u32,
+    provider_call_allowed: bool,
+}
+
+pub(crate) fn parse_context_evidence_event(
+    event: &RuntimeEventRecord,
+) -> Option<ParsedContextEvidenceEvent> {
+    use zen_agent_domain::*;
+    let value: serde_json::Value = serde_json::from_str(&event.payload_json).ok()?;
+    let mut legacy = LegacyContextEvidenceFlat::default();
+    match event.event_kind {
+        RuntimeEventKind::ContextSignalEmitted => {
+            let flat: LegacyContextSignal = serde_json::from_str(&event.payload_json).ok()?;
+            let envelope = flat.budget_envelope.as_ref();
+            legacy.budget = Some(BudgetEvidenceWire {
+                section_schema_revision: Some(CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION),
+                estimator_revision: Some(flat.estimator_revision),
+                provider_window_units: Some(
+                    envelope.map_or(flat.max_context_units, |item| item.provider_window_units),
+                ),
+                output_reserve_units: envelope.map(|item| item.output_reserve_units),
+                protocol_overhead_units: envelope.map(|item| item.protocol_overhead_units),
+                hard_input_limit_units: envelope.map(|item| item.hard_input_limit_units),
+                raw_estimated_input_units: Some(flat.current_estimated_input_units),
+                effective_estimated_input_units: Some(flat.current_estimated_input_units),
+                pressure_state: Some(flat.pressure_state),
+                degraded_reason: flat.degraded_reason,
+                final_guard_evaluation: Some("not_evaluated".to_owned()),
+                ..Default::default()
+            });
+            legacy.reduction = Some(ReductionEvidenceWire {
+                section_schema_revision: Some(CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION),
+                invocation: nonempty(flat.reduction_invocation),
+                apply_mode: nonempty(flat.reduction_apply_mode),
+                effective_units_before: flat.effective_units_before,
+                effective_units_after: flat.effective_units_after,
+                applied_stages: flat.reduction_applied_stages,
+                skipped_reasons: flat.reduction_skipped_stages,
+                degraded_reasons: flat.reduction_degraded_reasons,
+                stage_remeasure_count: Some(flat.reduction_stage_remeasure_count),
+                final_estimated_input_units: flat.reduction_final_estimated_input_units,
+                final_guard_evaluation: Some("not_evaluated".to_owned()),
+                ..Default::default()
+            });
+            let raw = flat.memory_recall_candidate_count.unwrap_or(0);
+            let scored = flat.memory_recall_scored_count.unwrap_or(0);
+            legacy.recall = Some(RecallEvidenceWire {
+                section_schema_revision: Some(CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION),
+                production_path: Some(
+                    if flat.memory_recall_candidate_count.is_some() {
+                        "normalized"
+                    } else {
+                        "legacy"
+                    }
+                    .to_owned(),
+                ),
+                raw_hit_count: Some(raw),
+                unique_identity_count: Some(scored),
+                merged_candidate_count: Some(raw.saturating_sub(scored)),
+                scored_count: Some(scored),
+                post_gate_count: flat.memory_recall_post_min_score_count,
+                selected_count: flat.memory_recall_selected_count,
+                ..Default::default()
+            });
+            legacy.assembly = Some(AssemblyEvidenceWire {
+                section_schema_revision: Some(CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION),
+                policy_source: nonempty(flat.context_policy_source),
+                ..Default::default()
+            });
+        }
+        RuntimeEventKind::ModelCallStarted => {
+            let flat: LegacyModelCallStarted = serde_json::from_str(&event.payload_json).ok()?;
+            legacy.assembly = Some(AssemblyEvidenceWire {
+                section_schema_revision: Some(CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION),
+                request_source: nonempty(flat.context_request_source),
+                policy_source: nonempty(flat.context_policy_source),
+                normalization_reason: flat.context_policy_normalization_reason,
+                candidate_count: Some(flat.global_planner_candidate_count),
+                decision_count: Some(if flat.global_planner_decision_count == 0 {
+                    flat.global_planner_candidate_count
+                } else {
+                    flat.global_planner_decision_count
+                }),
+                selected_candidate_count: Some(flat.global_planner_selected_candidate_count),
+                dropped_candidate_count: Some(flat.global_planner_dropped_candidate_count),
+                estimated_input_units: flat.global_planner_estimated_input_units,
+                rendered_input_units: flat.global_planner_rendered_input_units,
+                estimate_drift_units: flat.global_planner_estimate_drift_units,
+                requires_reduction: Some(flat.global_planner_requires_reduction),
+                planning_latency_micros: flat.global_planner_planning_latency_micros,
+                ..Default::default()
+            });
+            if flat.calibration_configured_mode.is_some()
+                || flat.calibration_reason.is_some()
+                || flat.calibration_production_path.is_some()
+            {
+                let state = flat.calibration_production_path.as_deref().map(|path| {
+                    if path == "calibrated" {
+                        "calibrated"
+                    } else {
+                        "cold"
+                    }
+                    .to_owned()
+                });
+                legacy.calibration = Some(CalibrationEvidenceWire {
+                    section_schema_revision: Some(CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION),
+                    evaluation: Some("evaluated".to_owned()),
+                    state,
+                    provider_id: nonempty(flat.provider),
+                    model_id: nonempty(flat.model),
+                    configured_mode: flat.calibration_configured_mode,
+                    production_path: flat.calibration_production_path,
+                    runtime_reason: flat.calibration_reason,
+                    raw_estimated_input_units: flat.calibration_raw_estimated_input_units,
+                    effective_estimated_input_units: flat
+                        .calibration_effective_estimated_input_units,
+                    canary_bucket: flat.calibration_canary_bucket,
+                    ..Default::default()
+                });
+            }
+        }
+        RuntimeEventKind::ContextFinalGuardEvaluated => {
+            let flat: LegacyFinalGuard = serde_json::from_str(&event.payload_json).ok()?;
+            legacy.budget = Some(BudgetEvidenceWire {
+                section_schema_revision: Some(CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION),
+                hard_input_limit_units: Some(flat.hard_input_limit_units),
+                effective_estimated_input_units: Some(flat.estimated_input_units),
+                final_guard_evaluation: Some("evaluated".to_owned()),
+                final_guard_state: nonempty(flat.state.clone()),
+                final_guard_reason: nonempty(flat.reason.clone()),
+                provider_call_allowed: Some(flat.provider_call_allowed),
+                ..Default::default()
+            });
+            legacy.reduction = Some(ReductionEvidenceWire {
+                section_schema_revision: Some(CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION),
+                final_estimated_input_units: Some(flat.estimated_input_units),
+                final_guard_evaluation: Some("evaluated".to_owned()),
+                final_guard_state: nonempty(flat.state),
+                final_guard_reason: nonempty(flat.reason),
+                provider_call_allowed: Some(flat.provider_call_allowed),
+                ..Default::default()
+            });
+        }
+        _ => return None,
+    }
+    let nested = value
+        .get("context_control_evidence_v2")
+        .filter(|item| !item.is_null());
+    let mut persisted_v2 = parse_persisted_wire_v2(nested);
+    if let PersistedWireEvidenceV2::Valid(wire) = &mut persisted_v2 {
+        normalize_unknown_reasons(wire);
+    }
+    let degraded_reason = match value.get("context_evidence_projection_degraded_reason") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(value))
+            if value == EvidenceProjectionDegradedReason::ProjectionFailed.canonical_name() =>
+        {
+            Some(EvidenceProjectionDegradedReason::ProjectionFailed)
+        }
+        Some(_) => {
+            persisted_v2 = PersistedWireEvidenceV2::Malformed(
+                ContextEvidenceProjectionErrorKind::SerializationFailed,
+            );
+            Some(EvidenceProjectionDegradedReason::ProjectionFailed)
+        }
+    };
+    if degraded_reason.is_some() {
+        persisted_v2 = PersistedWireEvidenceV2::Malformed(
+            ContextEvidenceProjectionErrorKind::SerializationFailed,
+        );
+    }
+    Some(ParsedContextEvidenceEvent {
+        legacy,
+        persisted_v2,
+        degraded_reason,
+    })
+}
+
+fn normalize_unknown_reasons(wire: &mut zen_agent_domain::ContextControlEvidenceWireV2) {
+    use zen_agent_domain::{ContextEvidenceReasonCategory as Category, WireReason};
+    let normalize = |value: &mut Option<String>, category| {
+        if let Some(raw) = value {
+            *raw = WireReason::parse(category, raw).canonical_name().to_owned();
+        }
+    };
+    if let Some(section) = &mut wire.budget {
+        normalize(
+            &mut section.degraded_reason,
+            Category::ContextBudgetDegraded,
+        );
+        normalize(&mut section.final_guard_reason, Category::FinalGuard);
+    }
+    if let Some(section) = &mut wire.assembly {
+        normalize(
+            &mut section.normalization_reason,
+            Category::ContextPlanningNormalization,
+        );
+        for count in &mut section.decision_reason_counts {
+            normalize(&mut count.reason, Category::ContextDecision);
+        }
+    }
+    if let Some(section) = &mut wire.reduction {
+        for reason in &mut section.applied_stages {
+            *reason = WireReason::parse(Category::ReductionStage, reason)
+                .canonical_name()
+                .to_owned();
+        }
+        for reason in &mut section.skipped_reasons {
+            *reason = WireReason::parse(Category::ReductionSkip, reason)
+                .canonical_name()
+                .to_owned();
+        }
+        for reason in &mut section.degraded_reasons {
+            *reason = WireReason::parse(Category::ReductionDegraded, reason)
+                .canonical_name()
+                .to_owned();
+        }
+        normalize(&mut section.final_guard_reason, Category::FinalGuard);
+    }
+    if let Some(section) = &mut wire.frontier {
+        normalize(&mut section.resolution_reason, Category::FrontierRuntime);
+        normalize(&mut section.skip_reason, Category::FrontierSkip);
+        normalize(&mut section.terminal_reason, Category::FrontierTerminal);
+    }
+    if let Some(section) = &mut wire.recall {
+        normalize(&mut section.runtime_reason, Category::RecallRuntime);
+        for count in &mut section.reason_counts {
+            normalize(&mut count.reason, Category::RecallDecision);
+        }
+    }
+    if let Some(section) = &mut wire.calibration {
+        normalize(&mut section.runtime_reason, Category::CalibrationRuntime);
+        normalize(&mut section.estimate_reason, Category::CalibrationEstimate);
+        normalize(&mut section.invalid_reason, Category::CalibrationInvalid);
+    }
+}
+
+fn nonempty(value: String) -> Option<String> {
+    (!value.is_empty()).then_some(value)
+}
+
+pub(crate) fn resolve_latest_context_control_evidence(
+    events: &[RuntimeEventRecord],
+) -> Option<zen_agent_domain::ResolvedContextControlEvidence> {
+    use zen_agent_domain::*;
+    let parsed = events
+        .iter()
+        .filter_map(|event| parse_context_evidence_event(event).map(|parsed| (event, parsed)))
+        .collect::<Vec<_>>();
+    if parsed.is_empty() {
+        return None;
+    }
+    let mut legacy = LegacyContextEvidenceFlat::default();
+    for (_, item) in &parsed {
+        merge_legacy(&mut legacy, item.legacy.clone());
+    }
+    let is_attempt = |event: &RuntimeEventRecord| {
+        matches!(
+            event.event_kind,
+            RuntimeEventKind::ModelCallStarted | RuntimeEventKind::ContextFinalGuardEvaluated
+        )
+    };
+    let is_context =
+        |event: &RuntimeEventRecord| event.event_kind == RuntimeEventKind::ContextSignalEmitted;
+    let valid = |item: &&(&RuntimeEventRecord, ParsedContextEvidenceEvent)| {
+        matches!(item.1.persisted_v2, PersistedWireEvidenceV2::Valid(_))
+    };
+    let degraded = |item: &&(&RuntimeEventRecord, ParsedContextEvidenceEvent)| {
+        !matches!(item.1.persisted_v2, PersistedWireEvidenceV2::Missing)
+            || item.1.degraded_reason.is_some()
+    };
+    let selected = parsed
+        .iter()
+        .rev()
+        .filter(|item| is_attempt(item.0))
+        .find(valid)
+        .or_else(|| {
+            parsed
+                .iter()
+                .rev()
+                .filter(|item| is_context(item.0))
+                .find(valid)
+        })
+        .or_else(|| {
+            parsed
+                .iter()
+                .rev()
+                .filter(|item| is_attempt(item.0))
+                .find(degraded)
+        })
+        .or_else(|| {
+            parsed
+                .iter()
+                .rev()
+                .filter(|item| is_context(item.0))
+                .find(degraded)
+        });
+    let persisted = selected
+        .map(|(_, item)| item.persisted_v2.clone())
+        .unwrap_or(PersistedWireEvidenceV2::Missing);
+    let explicit_degraded = selected.and_then(|(_, item)| item.degraded_reason);
+    let mut resolved = reconcile_context_evidence(persisted, legacy);
+    if explicit_degraded.is_some() {
+        resolved.degraded_reason = explicit_degraded;
+    }
+    Some(resolved)
+}
+
+fn merge_legacy(
+    target: &mut zen_agent_domain::LegacyContextEvidenceFlat,
+    incoming: zen_agent_domain::LegacyContextEvidenceFlat,
+) {
+    macro_rules! replace {
+        ($field:ident) => {
+            if incoming.$field.is_some() {
+                target.$field = incoming.$field;
+            }
+        };
+    }
+    replace!(budget);
+    replace!(assembly);
+    replace!(reduction);
+    replace!(frontier);
+    replace!(recall);
+    replace!(calibration);
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRuntimeSnapshot {
     pub session_id: String,
@@ -208,6 +598,11 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_context_pressure_source: Option<String>,
     pub latest_context_calibration_source: Option<String>,
     pub latest_context_degraded_reason: Option<String>,
+    pub context_control_evidence_v2: Option<zen_agent_domain::ContextControlEvidenceWireV2>,
+    pub context_evidence_authority_source: Option<zen_agent_domain::EvidenceAuthoritySource>,
+    pub context_evidence_conflicts: Vec<zen_agent_domain::EvidenceContractConflict>,
+    pub context_evidence_degraded_reason:
+        Option<zen_agent_domain::EvidenceProjectionDegradedReason>,
     pub context_stats: Option<ContextStatsSnapshot>,
     pub memory_recall_state: Option<String>,
     pub memory_recall_count: Option<u32>,

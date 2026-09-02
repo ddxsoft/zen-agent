@@ -795,6 +795,38 @@ impl ModelCompletionReliabilityService {
         payload.context_control_evidence_v2 = context_evidence_projection.evidence.clone();
         payload.context_evidence_projection_degraded_reason =
             context_evidence_projection.degraded_reason;
+        if let Some(assembly) = context_evidence_projection
+            .evidence
+            .as_ref()
+            .and_then(|evidence| evidence.assembly.as_ref())
+        {
+            if let Some(value) = &assembly.request_source {
+                payload.context_request_source = value.clone();
+            }
+            if let Some(value) = &assembly.policy_source {
+                payload.context_policy_source = value.clone();
+            }
+            payload.context_policy_normalization_reason = assembly.normalization_reason.clone();
+            if let Some(value) = assembly.candidate_count {
+                payload.global_planner_candidate_count = value;
+            }
+            if let Some(value) = assembly.decision_count {
+                payload.global_planner_decision_count = value;
+            }
+            payload.global_planner_estimated_input_units = assembly.estimated_input_units;
+            payload.global_planner_rendered_input_units = assembly.rendered_input_units;
+            payload.global_planner_estimate_drift_units = assembly.estimate_drift_units;
+            if let Some(value) = assembly.requires_reduction {
+                payload.global_planner_requires_reduction = value;
+            }
+            if let Some(value) = assembly.selected_candidate_count {
+                payload.global_planner_selected_candidate_count = value;
+            }
+            if let Some(value) = assembly.dropped_candidate_count {
+                payload.global_planner_dropped_candidate_count = value;
+            }
+            payload.global_planner_planning_latency_micros = assembly.planning_latency_micros;
+        }
         runtime
             .append_completion_retry_runtime_event(
                 &session.session_id,
