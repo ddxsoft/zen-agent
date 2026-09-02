@@ -1,0 +1,16 @@
+{
+  "schema_revision": 1,
+  "status": "PASS",
+  "canary_source_sha": "1228f6dc35bde1f6d85c7c010ec77102517112fd",
+  "promotion_source_sha": "4f028cd91a99b5afd41cc5f75b604b94bbe9ae07",
+  "current_source_sha": "4f028cd91a99b5afd41cc5f75b604b94bbe9ae07",
+  "promotion_diff_sha256": "861b87ed3acfb3cd64b28ecd193a8c38aa6896783f903439ec0e5f5acbb824f2",
+  "allowed_paths": [
+    "crates/zen-agent-app/src/app/runtime_builder.rs",
+    "crates/zen-agent-app/tests/v0192_m3_calibration_rollout_smoke.rs",
+    "crates/zen-agent-app/tests/v0192_m3_calibration_characterization_smoke.rs",
+    "docs/plans/v0.19.2/evidence/v0192-m3-calibration-live-canary-summary.json",
+    "docs/plans/v0.19.2/evidence/v0192-m3-calibration-live-canary-events.jsonl"
+  ],
+  "product_source_match": true
+}
