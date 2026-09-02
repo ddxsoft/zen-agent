@@ -1,0 +1,14 @@
+[
+  {"class":"ascii","input":"bounded evidence","max_bytes":256,"expected_output":"bounded evidence","expected_redacted":false},
+  {"class":"multibyte_boundary","input":"界界界界","max_bytes":10,"expected_output":"界界…","expected_redacted":false},
+  {"class":"c0_controls","input":"a\u0000b\nc","max_bytes":256,"expected_output":"a b c","expected_redacted":false},
+  {"class":"c1_controls","input":"a\u0085b","max_bytes":256,"expected_output":"a b","expected_redacted":false},
+  {"class":"whitespace","input":"alpha   beta\t gamma","max_bytes":256,"expected_output":"alpha beta gamma","expected_redacted":false},
+  {"class":"bearer","input":"Bearer eyJhbGciOiJIUzI1NiJ9.secret","max_bytes":256,"expected_output":"redacted","expected_redacted":true},
+  {"class":"api_key","input":"api_key=sk-m4-fixture-secret","max_bytes":256,"expected_output":"redacted","expected_redacted":true},
+  {"class":"private_key","input":"-----BEGIN PRIVATE KEY----- fixture","max_bytes":256,"expected_output":"redacted","expected_redacted":true},
+  {"class":"credential","input":"credential=password-fixture","max_bytes":256,"expected_output":"redacted","expected_redacted":true},
+  {"class":"raw_json","input":"raw payload={\"prompt\":\"fixture\"}","max_bytes":256,"expected_output":"redacted","expected_redacted":true},
+  {"class":"tool_payload","input":"raw tool output: fixture","max_bytes":256,"expected_output":"redacted","expected_redacted":true},
+  {"class":"provider_response","input":"provider response body fixture","max_bytes":256,"expected_output":"redacted","expected_redacted":true}
+]

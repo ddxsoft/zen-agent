@@ -1,0 +1,23 @@
+{
+  "schema_revision": 1,
+  "evidence_schema_revision": 2,
+  "section_schema_revision": 1,
+  "categories": {
+    "context_budget_degraded": ["provider_window_missing_fallback"],
+    "context_decision": ["required_candidate", "explicit_unit_cap", "explicit_byte_cap", "budget_exhausted", "lower_priority", "lower_relevance", "minimum_allocation_unsatisfied", "critical_input_exceeds_budget", "provider_window_missing_fallback"],
+    "context_planning_normalization": ["pipeline_requires_planner", "planner_requires_pipeline"],
+    "reduction_stage": ["tool_projection_reload", "microcompact", "deterministic_autocompact", "transcript_llm_autocompact"],
+    "reduction_skip": ["below_soft_trigger", "disabled_by_policy", "replay_range_covered", "no_eligible_input", "breaker_open"],
+    "reduction_degraded": ["stage_failed_continue", "provisional_request_view", "remeasure_failed"],
+    "final_guard": ["within_hard_limit", "reduction_still_available", "final_hard_limit_exceeded", "envelope_invalid", "pipeline_incomplete_at_provider_boundary"],
+    "frontier_runtime": ["release_default_selected", "explicit_workspace_override", "kill_switch_enabled", "missing_workspace_override", "malformed_workspace_override", "unsupported_workspace_override", "policy_store_read_degraded", "promotion_gate_not_satisfied"],
+    "frontier_skip": ["not_triggered", "replay_already_within_target", "no_foldable_prefix", "legacy_projection_unsafe", "summary_schema_invalid", "summary_budget_exceeded", "projection_budget_exceeded", "secret_like_content", "no_measurable_benefit"],
+    "frontier_terminal": ["invalid_base_identity", "non_contiguous_replay", "protected_floor_before_target", "candidate_not_monotonic", "checkpoint_delta_mismatch", "candidate_rerender_failed", "protected_message_lost"],
+    "recall_channel_degraded": ["io_timeout", "io_failure", "payload_limit_exceeded", "provider_native_prefilter", "unsupported"],
+    "recall_decision": ["selected", "duplicate_merged", "below_relevance_gate", "top_k_exceeded", "retrieval_budget_exceeded", "planner_budget_exceeded", "channel_degraded", "invalid_channel_score", "authoritative_record_missing", "authoritative_store_degraded", "knowledge_identity_conflict", "knowledge_content_alias"],
+    "recall_runtime": ["legacy_configured", "shadow_configured", "canary_selected", "canary_not_selected", "release_default", "kill_switch"],
+    "calibration_estimate": ["missing_state", "policy_revision_mismatch", "under_sample_floor", "active", "arithmetic_overflow"],
+    "calibration_runtime": ["kill_switch", "diagnostics_only", "shadow", "canary_not_selected", "canary_selected", "release_default", "missing_state", "policy_revision_mismatch", "under_sample_floor", "store_read_failed", "invalid_configuration"],
+    "calibration_invalid": ["invocation_mismatch", "provider_mismatch", "model_mismatch", "zero_estimate", "zero_actual_usage", "arithmetic_overflow", "policy_invalid"]
+  }
+}
