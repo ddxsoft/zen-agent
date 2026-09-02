@@ -1,0 +1,9 @@
+{
+  "base_sha": "3bae6576ba52bd174de0a511fe400bc78ba1a63b",
+  "build_command": "cargo build --manifest-path E:\\taiyi-soft\\zen-agent\\target\\v0192-m4-base-consumer\\base\\Cargo.toml -p zen-agent-client -p zen-agent-cli",
+  "build_exit_code": 0,
+  "consumer_command": "cargo test --manifest-path E:\\taiyi-soft\\zen-agent\\target\\v0192-m4-base-consumer\\base\\Cargo.toml -p zen-agent-proto --test v0192_m4_base_consumer",
+  "consumer_exit_code": 0,
+  "status": "PASS",
+  "first_stable_error": ""
+}

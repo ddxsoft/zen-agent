@@ -1,0 +1,198 @@
+[
+  {
+    "event_kind": "ContextSignalEmitted",
+    "payload": {
+      "task_id": "task-legacy",
+      "pressure_state": "OK",
+      "used_context_units": 700,
+      "current_estimated_input_units": 640,
+      "estimator_revision": 1,
+      "max_context_units": 8000,
+      "note": "legacy bounded context evidence",
+      "pressure_source": "planner_estimate",
+      "calibration_source": "cold",
+      "context_policy_source": "release_default",
+      "memory_recall_candidate_count": 5,
+      "memory_recall_scored_count": 4,
+      "memory_recall_post_min_score_count": 3,
+      "memory_recall_selected_count": 2,
+      "reduction_outcome": "no_op",
+      "reduction_stage": "none",
+      "reduction_bytes_freed": 0,
+      "reduction_invocation": "submit_prompt",
+      "reduction_apply_mode": "no_apply",
+      "context_control_evidence_v2": {
+        "schema_revision": 2,
+        "budget": {
+          "section_schema_revision": 1,
+          "estimator_revision": 1,
+          "provider_window_units": 8192,
+          "output_reserve_units": 1024,
+          "protocol_overhead_units": 890,
+          "hard_input_limit_units": 6278,
+          "raw_estimated_input_units": 640,
+          "effective_estimated_input_units": 810,
+          "pressure_state": "ok",
+          "final_guard_evaluation": "not_evaluated"
+        },
+        "assembly": {
+          "section_schema_revision": 1,
+          "request_source": "planned",
+          "policy_source": "release_default",
+          "candidate_count": 5,
+          "decision_count": 5,
+          "selected_candidate_count": 3,
+          "dropped_candidate_count": 2,
+          "decision_reason_counts": [
+            {"reason": "required_candidate", "count": 3},
+            {"reason": "lower_relevance", "count": 2}
+          ],
+          "estimated_input_units": 810,
+          "rendered_input_units": 810,
+          "estimate_drift_units": 0,
+          "requires_reduction": false,
+          "planning_latency_micros": 25
+        },
+        "reduction": {
+          "section_schema_revision": 1,
+          "invocation": "submit_prompt",
+          "apply_mode": "no_apply",
+          "effective_units_before": 810,
+          "effective_units_after": 810,
+          "applied_stages": [],
+          "skipped_reasons": [],
+          "degraded_reasons": [],
+          "stage_remeasure_count": 0,
+          "final_estimated_input_units": 810,
+          "final_guard_evaluation": "not_evaluated"
+        },
+        "frontier": {
+          "section_schema_revision": 1,
+          "configured_mode": "bounded",
+          "effective_mode": "bounded",
+          "policy_source": "release_default",
+          "resolution_reason": "release_default_selected",
+          "selection": "committed",
+          "source_sequence_start": 1,
+          "source_sequence_end": 9,
+          "checkpoint_id": "checkpoint-1",
+          "projection_through_sequence_no": 9,
+          "cas_count": 1,
+          "cas_outcome": "advanced",
+          "final_guard_required": true
+        },
+        "recall": {
+          "section_schema_revision": 1,
+          "score_revision": 1,
+          "configured_mode": "release_default",
+          "production_path": "normalized",
+          "runtime_reason": "release_default",
+          "channel_count": 2,
+          "raw_hit_count": 5,
+          "unique_identity_count": 5,
+          "merged_candidate_count": 5,
+          "scored_count": 4,
+          "post_gate_count": 3,
+          "selected_count": 2,
+          "reason_counts": [{"reason": "selected", "count": 2}]
+        },
+        "calibration": {
+          "section_schema_revision": 1,
+          "evaluation": "not_evaluated",
+          "estimator_revision": 1,
+          "policy_revision": 1,
+          "configured_mode": "release_default",
+          "raw_estimated_input_units": 640,
+          "effective_estimated_input_units": 810
+        }
+      }
+    }
+  },
+  {
+    "event_kind": "ModelCallStarted",
+    "payload": {
+      "task_id": "task-legacy",
+      "provider": "provider-a",
+      "model": "model-a",
+      "context_request_source": "planned",
+      "context_policy_source": "release_default",
+      "global_planner_candidate_count": 5,
+      "global_planner_selected_candidate_count": 3,
+      "global_planner_dropped_candidate_count": 2,
+      "calibration_configured_mode": "release_default",
+      "calibration_production_path": "calibrated",
+      "calibration_reason": "release_default",
+      "calibration_raw_estimated_input_units": 640,
+      "calibration_effective_estimated_input_units": 810,
+      "context_control_evidence_v2": {
+        "schema_revision": 2,
+        "budget": {
+          "section_schema_revision": 1,
+          "estimator_revision": 1,
+          "provider_window_units": 8192,
+          "output_reserve_units": 1024,
+          "protocol_overhead_units": 890,
+          "hard_input_limit_units": 6278,
+          "raw_estimated_input_units": 640,
+          "effective_estimated_input_units": 810,
+          "pressure_state": "ok",
+          "final_guard_evaluation": "evaluated",
+          "final_guard_state": "safe",
+          "final_guard_reason": "within_hard_limit",
+          "provider_call_allowed": true
+        },
+        "calibration": {
+          "section_schema_revision": 1,
+          "evaluation": "evaluated",
+          "state": "calibrated",
+          "provider_id": "provider-a",
+          "model_id": "model-a",
+          "estimator_revision": 1,
+          "policy_revision": 1,
+          "configured_mode": "release_default",
+          "production_path": "calibrated",
+          "runtime_reason": "release_default",
+          "estimate_reason": "active",
+          "raw_estimated_input_units": 640,
+          "effective_estimated_input_units": 810,
+          "effective_ratio_millis": 1266
+        }
+      }
+    }
+  },
+  {
+    "event_kind": "ContextFinalGuardEvaluated",
+    "payload": {
+      "task_id": "task-legacy",
+      "model_call_id": "call-legacy",
+      "attempt_id": "attempt-legacy",
+      "provider": "provider-a",
+      "model": "model-a",
+      "state": "safe",
+      "reason": "within_hard_limit",
+      "estimated_input_units": 810,
+      "hard_input_limit_units": 6278,
+      "remaining_reducible_stage_count": 0,
+      "degraded_stage_count": 0,
+      "provider_call_allowed": true,
+      "context_control_evidence_v2": {
+        "schema_revision": 2,
+        "budget": {
+          "section_schema_revision": 1,
+          "estimator_revision": 1,
+          "provider_window_units": 8192,
+          "output_reserve_units": 1024,
+          "protocol_overhead_units": 890,
+          "hard_input_limit_units": 6278,
+          "raw_estimated_input_units": 640,
+          "effective_estimated_input_units": 810,
+          "pressure_state": "ok",
+          "final_guard_evaluation": "evaluated",
+          "final_guard_state": "safe",
+          "final_guard_reason": "within_hard_limit",
+          "provider_call_allowed": true
+        }
+      }
+    }
+  }
+]
