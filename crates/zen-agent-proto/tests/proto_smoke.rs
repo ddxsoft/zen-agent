@@ -316,6 +316,72 @@ fn proto_exposes_additive_model_reliability_snapshots() {
 }
 
 #[test]
+fn context_evidence_v2_contract_is_additive_and_constructible() {
+    use zen_agent_proto::control as proto;
+
+    let source = include_str!("../proto/zen_agent/control_plane.proto");
+    let reply = source
+        .split_once("message GetSessionDiagnosticsReply {")
+        .and_then(|(_, rest)| rest.split_once("\n}"))
+        .map(|(block, _)| block)
+        .expect("GetSessionDiagnosticsReply block");
+    for declaration in [
+        "optional ContextControlEvidenceV2Snapshot context_control_evidence_v2 = 140;",
+        "string context_evidence_authority_source = 141;",
+        "uint32 context_evidence_conflict_count = 142;",
+        "string context_evidence_degraded_reason = 143;",
+    ] {
+        assert!(
+            reply.contains(declaration),
+            "missing declaration: {declaration}"
+        );
+    }
+    for message in [
+        "message ContextEvidenceReasonCountSnapshot {",
+        "message BudgetEvidenceV2Snapshot {",
+        "message AssemblyEvidenceV2Snapshot {",
+        "message ReductionEvidenceV2Snapshot {",
+        "message FrontierEvidenceV2Snapshot {",
+        "message RecallEvidenceV2Snapshot {",
+        "message CalibrationEvidenceV2Snapshot {",
+        "message ContextControlEvidenceV2Snapshot {",
+    ] {
+        assert!(source.contains(message), "missing message: {message}");
+    }
+
+    let evidence = proto::ContextControlEvidenceV2Snapshot {
+        schema_revision: 2,
+        budget: Some(proto::BudgetEvidenceV2Snapshot {
+            final_guard_evaluation: "not_evaluated".to_owned(),
+            provider_call_allowed: None,
+            ..Default::default()
+        }),
+        assembly: Some(proto::AssemblyEvidenceV2Snapshot::default()),
+        reduction: Some(proto::ReductionEvidenceV2Snapshot::default()),
+        frontier: Some(proto::FrontierEvidenceV2Snapshot::default()),
+        recall: Some(proto::RecallEvidenceV2Snapshot::default()),
+        calibration: Some(proto::CalibrationEvidenceV2Snapshot {
+            evaluation: "not_evaluated".to_owned(),
+            ..Default::default()
+        }),
+    };
+    let diagnostics = proto::GetSessionDiagnosticsReply {
+        context_control_evidence_v2: Some(evidence),
+        context_evidence_authority_source: "v2_section".to_owned(),
+        context_evidence_conflict_count: 0,
+        context_evidence_degraded_reason: String::new(),
+        ..Default::default()
+    };
+    assert_eq!(
+        diagnostics
+            .context_control_evidence_v2
+            .expect("V2 evidence")
+            .schema_revision,
+        2
+    );
+}
+
+#[test]
 fn session_workspace_fields_are_additive_and_default_empty() {
     let start = StartSessionRequest::default();
     assert_eq!(start.working_directory, "");

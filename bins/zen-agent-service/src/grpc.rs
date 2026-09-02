@@ -102,21 +102,22 @@ use zen_agent_proto::control::{
     ApplyMcpRegistryDraftReply, ApplyMcpRegistryDraftRequest, ApplyRuntimeCacheCleanupReply,
     ApplyRuntimeCacheCleanupRequest, ApprovalRequestSnapshot, ApproveChannelBindingReply,
     ApproveChannelBindingRequest, ApproveRemoteRegistryReviewRequest, ApproveScheduleIntentReply,
-    ApproveScheduleIntentRequest, AssistantTerminalSnapshot,
+    ApproveScheduleIntentRequest, AssemblyEvidenceV2Snapshot, AssistantTerminalSnapshot,
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
-    BootstrapManagedRuntimeReply, BootstrapManagedRuntimeRequest, BudgetUsageSnapshot,
-    CanaryPromotionRecordSnapshot, CancelChildTaskReply, CancelChildTaskRequest,
-    CancelFollowUpReply, CancelFollowUpRequest, CancelRecurringTriggerReply,
-    CancelRecurringTriggerRequest, CancelScheduleIntentReply, CancelScheduleIntentRequest,
-    CancelTaskGraphReply, CancelTaskGraphRequest, CancelTaskReply, CancelTaskRequest,
-    CancelTurnOutcome as ProtoCancelTurnOutcome, CancelTurnReply, CancelTurnRequest,
-    ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
+    BootstrapManagedRuntimeReply, BootstrapManagedRuntimeRequest, BudgetEvidenceV2Snapshot,
+    BudgetUsageSnapshot, CalibrationEvidenceV2Snapshot, CanaryPromotionRecordSnapshot,
+    CancelChildTaskReply, CancelChildTaskRequest, CancelFollowUpReply, CancelFollowUpRequest,
+    CancelRecurringTriggerReply, CancelRecurringTriggerRequest, CancelScheduleIntentReply,
+    CancelScheduleIntentRequest, CancelTaskGraphReply, CancelTaskGraphRequest, CancelTaskReply,
+    CancelTaskRequest, CancelTurnOutcome as ProtoCancelTurnOutcome, CancelTurnReply,
+    CancelTurnRequest, ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
     ChannelPromptEvidenceSnapshot, ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply,
     CheckMcpServerRequest, CheckProviderProfileReply, CheckProviderProfileRequest,
     CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CommitMemoryImportanceReply,
     CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
+    ContextControlEvidenceV2Snapshot, ContextEvidenceReasonCountSnapshot,
     CreateDelegatedTaskPlanReply, CreateDelegatedTaskPlanRequest,
     CreateDependencyPreparationProposalReply, CreateDependencyPreparationProposalRequest,
     CreateFollowUpReply, CreateFollowUpRequest, CreateProviderProfileReply,
@@ -139,21 +140,21 @@ use zen_agent_proto::control::{
     ExplainSkillPackageRequest, ExportSkillPackageReply, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, ForwardFeishuCallbackReply,
-    ForwardFeishuCallbackRequest, GetAggregatedDiagnosticsReply, GetAggregatedDiagnosticsRequest,
-    GetAutonomyLevelReply, GetAutonomyLevelRequest, GetCanaryPromotionAssessmentReply,
-    GetCanaryPromotionAssessmentRequest, GetChannelBindingStatusReply,
-    GetChannelBindingStatusRequest, GetChannelDeliveryWorkerStatusReply,
-    GetChannelDeliveryWorkerStatusRequest, GetFollowUpReply, GetFollowUpRequest,
-    GetMcpAuthorizationStatusReply, GetMcpAuthorizationStatusRequest, GetMemoryQualityReply,
-    GetMemoryQualityRequest, GetProfileFactReply, GetProfileFactRequest, GetProviderStatusReply,
-    GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest, GetScheduleIntentReply,
-    GetScheduleIntentRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest,
-    GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
-    GetSessionTranscriptReply, GetSessionTranscriptRequest, GetSkillCandidateReply,
-    GetSkillCandidateRequest, GetStewardshipGoalReply, GetStewardshipGoalRequest,
-    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskGraphReply, GetTaskGraphRequest,
-    GetTaskReply, GetTaskRequest, GetVersionReply, GetVersionRequest,
-    GetWorkspaceReductionMetricsReply, GetWorkspaceReductionMetricsRequest,
+    ForwardFeishuCallbackRequest, FrontierEvidenceV2Snapshot, GetAggregatedDiagnosticsReply,
+    GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
+    GetCanaryPromotionAssessmentReply, GetCanaryPromotionAssessmentRequest,
+    GetChannelBindingStatusReply, GetChannelBindingStatusRequest,
+    GetChannelDeliveryWorkerStatusReply, GetChannelDeliveryWorkerStatusRequest, GetFollowUpReply,
+    GetFollowUpRequest, GetMcpAuthorizationStatusReply, GetMcpAuthorizationStatusRequest,
+    GetMemoryQualityReply, GetMemoryQualityRequest, GetProfileFactReply, GetProfileFactRequest,
+    GetProviderStatusReply, GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest,
+    GetScheduleIntentReply, GetScheduleIntentRequest, GetSessionDiagnosticsReply,
+    GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
+    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
+    GetSkillCandidateReply, GetSkillCandidateRequest, GetStewardshipGoalReply,
+    GetStewardshipGoalRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest,
+    GetTaskGraphReply, GetTaskGraphRequest, GetTaskReply, GetTaskRequest, GetVersionReply,
+    GetVersionRequest, GetWorkspaceReductionMetricsReply, GetWorkspaceReductionMetricsRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
     GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
     ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
@@ -219,8 +220,9 @@ use zen_agent_proto::control::{
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
-    RebindChannelThreadRequest, RecallMemoryOnDemandReply, RecallMemoryOnDemandRequest,
-    RecordCanaryPromotionAssessmentReply, RecordCanaryPromotionAssessmentRequest,
+    RebindChannelThreadRequest, RecallEvidenceV2Snapshot, RecallMemoryOnDemandReply,
+    RecallMemoryOnDemandRequest, RecordCanaryPromotionAssessmentReply,
+    RecordCanaryPromotionAssessmentRequest, ReductionEvidenceV2Snapshot,
     ReductionMetricsRollup as ProtoReductionMetricsRollup, ReductionMetricsRollupKey,
     RefreshRemoteRegistryReply, RefreshRemoteRegistryRequest, RejectChannelBindingReply,
     RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest, RejectScheduleIntentReply,
@@ -6008,6 +6010,20 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             &self.provider_state.reliability.policy,
             reliability_events.as_slice(),
         );
+        let context_control_evidence_v2 = snapshot
+            .context_control_evidence_v2
+            .as_ref()
+            .map(map_context_control_evidence_v2);
+        let context_evidence_authority_source = snapshot
+            .context_evidence_authority_source
+            .map(|source| source.canonical_name().to_owned())
+            .unwrap_or_default();
+        let context_evidence_conflict_count =
+            u32::try_from(snapshot.context_evidence_conflicts.len()).unwrap_or(u32::MAX);
+        let context_evidence_degraded_reason = snapshot
+            .context_evidence_degraded_reason
+            .map(|reason| reason.canonical_name().to_owned())
+            .unwrap_or_default();
 
         Ok(tonic::Response::new(GetSessionDiagnosticsReply {
             session: Some(map_session_snapshot(snapshot.session)),
@@ -6281,6 +6297,10 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .map(map_memory_recall_tool_diagnostics_snapshot),
             model_reliability: Some(model_reliability),
             assistant_terminal,
+            context_control_evidence_v2,
+            context_evidence_authority_source,
+            context_evidence_conflict_count,
+            context_evidence_degraded_reason,
         }))
     }
 
@@ -10186,6 +10206,230 @@ fn map_autonomy_audit_event_snapshot(
         workspace_id: event.workspace_id,
         delegation_scope_id: event.delegation_scope_id,
     }
+}
+
+pub fn map_context_control_evidence_v2(
+    evidence: &zen_agent_domain::ContextControlEvidenceWireV2,
+) -> ContextControlEvidenceV2Snapshot {
+    ContextControlEvidenceV2Snapshot {
+        schema_revision: u32::from(evidence.schema_revision),
+        budget: evidence
+            .budget
+            .as_ref()
+            .map(|section| BudgetEvidenceV2Snapshot {
+                section_schema_revision: u32::from(
+                    section.section_schema_revision.unwrap_or_default(),
+                ),
+                estimator_revision: u32::from(section.estimator_revision.unwrap_or_default()),
+                provider_window_units: section.provider_window_units.unwrap_or_default(),
+                output_reserve_units: section.output_reserve_units.unwrap_or_default(),
+                protocol_overhead_units: section.protocol_overhead_units.unwrap_or_default(),
+                hard_input_limit_units: section.hard_input_limit_units.unwrap_or_default(),
+                raw_estimated_input_units: section.raw_estimated_input_units.unwrap_or_default(),
+                effective_estimated_input_units: section
+                    .effective_estimated_input_units
+                    .unwrap_or_default(),
+                pressure_state: section.pressure_state.clone().unwrap_or_default(),
+                degraded_reason: map_context_reason(
+                    section.degraded_reason.as_deref(),
+                    zen_agent_domain::ContextEvidenceReasonCategory::ContextBudgetDegraded,
+                ),
+                final_guard_evaluation: section.final_guard_evaluation.clone().unwrap_or_default(),
+                final_guard_state: section.final_guard_state.clone().unwrap_or_default(),
+                final_guard_reason: map_context_reason(
+                    section.final_guard_reason.as_deref(),
+                    zen_agent_domain::ContextEvidenceReasonCategory::FinalGuard,
+                ),
+                provider_call_allowed: section.provider_call_allowed,
+            }),
+        assembly: evidence
+            .assembly
+            .as_ref()
+            .map(|section| AssemblyEvidenceV2Snapshot {
+                section_schema_revision: u32::from(
+                    section.section_schema_revision.unwrap_or_default(),
+                ),
+                request_source: section.request_source.clone().unwrap_or_default(),
+                policy_source: section.policy_source.clone().unwrap_or_default(),
+                normalization_reason: map_context_reason(
+                    section.normalization_reason.as_deref(),
+                    zen_agent_domain::ContextEvidenceReasonCategory::ContextPlanningNormalization,
+                ),
+                candidate_count: section.candidate_count.unwrap_or_default(),
+                decision_count: section.decision_count.unwrap_or_default(),
+                selected_candidate_count: section.selected_candidate_count.unwrap_or_default(),
+                dropped_candidate_count: section.dropped_candidate_count.unwrap_or_default(),
+                estimated_input_units: section.estimated_input_units.unwrap_or_default(),
+                rendered_input_units: section.rendered_input_units.unwrap_or_default(),
+                estimate_drift_units: section.estimate_drift_units.unwrap_or_default(),
+                requires_reduction: section.requires_reduction.unwrap_or_default(),
+                planning_latency_micros: section.planning_latency_micros.unwrap_or_default(),
+                decision_reason_counts: section
+                    .decision_reason_counts
+                    .iter()
+                    .map(|value| ContextEvidenceReasonCountSnapshot {
+                        reason: map_context_reason(
+                            value.reason.as_deref(),
+                            zen_agent_domain::ContextEvidenceReasonCategory::ContextDecision,
+                        ),
+                        count: value.count.unwrap_or_default(),
+                    })
+                    .collect(),
+            }),
+        reduction: evidence
+            .reduction
+            .as_ref()
+            .map(|section| ReductionEvidenceV2Snapshot {
+                section_schema_revision: u32::from(
+                    section.section_schema_revision.unwrap_or_default(),
+                ),
+                invocation: section.invocation.clone().unwrap_or_default(),
+                apply_mode: section.apply_mode.clone().unwrap_or_default(),
+                effective_units_before: section.effective_units_before.unwrap_or_default(),
+                effective_units_after: section.effective_units_after.unwrap_or_default(),
+                applied_stages: section.applied_stages.clone(),
+                skipped_reasons: map_context_reason_values(
+                    &section.skipped_reasons,
+                    zen_agent_domain::ContextEvidenceReasonCategory::ReductionSkip,
+                ),
+                degraded_reasons: map_context_reason_values(
+                    &section.degraded_reasons,
+                    zen_agent_domain::ContextEvidenceReasonCategory::ReductionDegraded,
+                ),
+                stage_remeasure_count: section.stage_remeasure_count.unwrap_or_default(),
+                final_estimated_input_units: section
+                    .final_estimated_input_units
+                    .unwrap_or_default(),
+                final_guard_evaluation: section.final_guard_evaluation.clone().unwrap_or_default(),
+                final_guard_state: section.final_guard_state.clone().unwrap_or_default(),
+                final_guard_reason: map_context_reason(
+                    section.final_guard_reason.as_deref(),
+                    zen_agent_domain::ContextEvidenceReasonCategory::FinalGuard,
+                ),
+                provider_call_allowed: section.provider_call_allowed,
+            }),
+        frontier: evidence
+            .frontier
+            .as_ref()
+            .map(|section| FrontierEvidenceV2Snapshot {
+                section_schema_revision: u32::from(
+                    section.section_schema_revision.unwrap_or_default(),
+                ),
+                configured_mode: section.configured_mode.clone().unwrap_or_default(),
+                effective_mode: section.effective_mode.clone().unwrap_or_default(),
+                policy_source: section.policy_source.clone().unwrap_or_default(),
+                resolution_reason: map_context_reason(
+                    section.resolution_reason.as_deref(),
+                    zen_agent_domain::ContextEvidenceReasonCategory::FrontierRuntime,
+                ),
+                selection: section.selection.clone().unwrap_or_default(),
+                skip_reason: map_context_reason(
+                    section.skip_reason.as_deref(),
+                    zen_agent_domain::ContextEvidenceReasonCategory::FrontierSkip,
+                ),
+                terminal_reason: map_context_reason(
+                    section.terminal_reason.as_deref(),
+                    zen_agent_domain::ContextEvidenceReasonCategory::FrontierTerminal,
+                ),
+                source_sequence_start: section.source_sequence_start,
+                source_sequence_end: section.source_sequence_end,
+                checkpoint_id: section.checkpoint_id.clone().unwrap_or_default(),
+                projection_through_sequence_no: section.projection_through_sequence_no,
+                cas_count: u32::from(section.cas_count.unwrap_or_default()),
+                cas_outcome: section.cas_outcome.clone().unwrap_or_default(),
+                final_guard_required: section.final_guard_required.unwrap_or_default(),
+            }),
+        recall: evidence
+            .recall
+            .as_ref()
+            .map(|section| RecallEvidenceV2Snapshot {
+                section_schema_revision: u32::from(
+                    section.section_schema_revision.unwrap_or_default(),
+                ),
+                score_revision: u32::from(section.score_revision.unwrap_or_default()),
+                configured_mode: section.configured_mode.clone().unwrap_or_default(),
+                production_path: section.production_path.clone().unwrap_or_default(),
+                runtime_reason: map_context_reason(
+                    section.runtime_reason.as_deref(),
+                    zen_agent_domain::ContextEvidenceReasonCategory::RecallRuntime,
+                ),
+                channel_count: section.channel_count.unwrap_or_default(),
+                raw_hit_count: section.raw_hit_count.unwrap_or_default(),
+                unique_identity_count: section.unique_identity_count.unwrap_or_default(),
+                merged_candidate_count: section.merged_candidate_count.unwrap_or_default(),
+                scored_count: section.scored_count.unwrap_or_default(),
+                post_gate_count: section.post_gate_count.unwrap_or_default(),
+                selected_count: section.selected_count.unwrap_or_default(),
+                reason_counts: section
+                    .reason_counts
+                    .iter()
+                    .map(|value| ContextEvidenceReasonCountSnapshot {
+                        reason: map_context_reason(
+                            value.reason.as_deref(),
+                            zen_agent_domain::ContextEvidenceReasonCategory::RecallDecision,
+                        ),
+                        count: value.count.unwrap_or_default(),
+                    })
+                    .collect(),
+            }),
+        calibration: evidence
+            .calibration
+            .as_ref()
+            .map(|section| CalibrationEvidenceV2Snapshot {
+                section_schema_revision: u32::from(
+                    section.section_schema_revision.unwrap_or_default(),
+                ),
+                evaluation: section.evaluation.clone().unwrap_or_default(),
+                state: section.state.clone().unwrap_or_default(),
+                provider_id: section.provider_id.clone().unwrap_or_default(),
+                model_id: section.model_id.clone().unwrap_or_default(),
+                estimator_revision: u32::from(section.estimator_revision.unwrap_or_default()),
+                policy_revision: u32::from(section.policy_revision.unwrap_or_default()),
+                configured_mode: section.configured_mode.clone().unwrap_or_default(),
+                production_path: section.production_path.clone().unwrap_or_default(),
+                runtime_reason: map_context_reason(
+                    section.runtime_reason.as_deref(),
+                    zen_agent_domain::ContextEvidenceReasonCategory::CalibrationRuntime,
+                ),
+                estimate_reason: map_context_reason(
+                    section.estimate_reason.as_deref(),
+                    zen_agent_domain::ContextEvidenceReasonCategory::CalibrationEstimate,
+                ),
+                invalid_reason: map_context_reason(
+                    section.invalid_reason.as_deref(),
+                    zen_agent_domain::ContextEvidenceReasonCategory::CalibrationInvalid,
+                ),
+                raw_estimated_input_units: section.raw_estimated_input_units.unwrap_or_default(),
+                effective_estimated_input_units: section
+                    .effective_estimated_input_units
+                    .unwrap_or_default(),
+                effective_ratio_millis: section.effective_ratio_millis,
+                canary_bucket: section.canary_bucket.map(u32::from),
+            }),
+    }
+}
+
+fn map_context_reason(
+    value: Option<&str>,
+    category: zen_agent_domain::ContextEvidenceReasonCategory,
+) -> String {
+    value
+        .map(|value| {
+            zen_agent_domain::WireReason::parse(category, value)
+                .canonical_name()
+                .to_owned()
+        })
+        .unwrap_or_default()
+}
+
+fn map_context_reason_values(
+    values: &[String],
+    category: zen_agent_domain::ContextEvidenceReasonCategory,
+) -> Vec<String> {
+    values
+        .iter()
+        .map(|value| map_context_reason(Some(value), category))
+        .collect()
 }
 
 fn map_budget_usage_snapshot(budget: zen_agent_app::BudgetUsageAppSnapshot) -> BudgetUsageSnapshot {

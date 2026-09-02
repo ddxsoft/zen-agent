@@ -246,6 +246,7 @@ impl DiagnosticsService {
                 .latest_context_degraded_reason,
             context_control_evidence_v2: context_evidence
                 .as_ref()
+                .filter(|evidence| evidence.degraded_reason.is_none())
                 .map(|evidence| evidence.evidence.clone()),
             context_evidence_authority_source: context_evidence
                 .as_ref()
@@ -1191,7 +1192,12 @@ fn latest_context_signal_payload(
         .rev()
         .filter(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted)
         .find_map(|event| {
-            serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok()
+            let mut value = serde_json::from_str::<serde_json::Value>(&event.payload_json).ok()?;
+            if let Some(object) = value.as_object_mut() {
+                object.remove("context_control_evidence_v2");
+                object.remove("context_evidence_projection_degraded_reason");
+            }
+            serde_json::from_value::<ContextSignalEmittedPayload>(value).ok()
         })
 }
 

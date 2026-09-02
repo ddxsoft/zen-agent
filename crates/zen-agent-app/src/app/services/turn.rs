@@ -1160,7 +1160,14 @@ fn latest_model_call_started_payload(
         .iter()
         .rev()
         .find(|event| event.event_kind == RuntimeEventKind::ModelCallStarted)
-        .and_then(|event| serde_json::from_str::<ModelCallStartedPayload>(&event.payload_json).ok())
+        .and_then(|event| serde_json::from_str::<serde_json::Value>(&event.payload_json).ok())
+        .and_then(|mut value| {
+            if let Some(object) = value.as_object_mut() {
+                object.remove("context_control_evidence_v2");
+                object.remove("context_evidence_projection_degraded_reason");
+            }
+            serde_json::from_value::<ModelCallStartedPayload>(value).ok()
+        })
 }
 
 fn latest_provider_error_payload(

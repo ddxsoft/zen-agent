@@ -2677,6 +2677,125 @@ message AssistantTerminalSnapshot {
   bool partial_output_preserved = 3;
 }
 
+message ContextEvidenceReasonCountSnapshot {
+  string reason = 1;
+  uint32 count = 2;
+}
+
+message BudgetEvidenceV2Snapshot {
+  uint32 section_schema_revision = 1;
+  uint32 estimator_revision = 2;
+  uint32 provider_window_units = 3;
+  uint32 output_reserve_units = 4;
+  uint32 protocol_overhead_units = 5;
+  uint32 hard_input_limit_units = 6;
+  uint32 raw_estimated_input_units = 7;
+  uint32 effective_estimated_input_units = 8;
+  string pressure_state = 9;
+  string degraded_reason = 10;
+  string final_guard_evaluation = 11;
+  string final_guard_state = 12;
+  string final_guard_reason = 13;
+  optional bool provider_call_allowed = 14;
+}
+
+message AssemblyEvidenceV2Snapshot {
+  uint32 section_schema_revision = 1;
+  string request_source = 2;
+  string policy_source = 3;
+  string normalization_reason = 4;
+  uint32 candidate_count = 5;
+  uint32 decision_count = 6;
+  uint32 selected_candidate_count = 7;
+  uint32 dropped_candidate_count = 8;
+  uint32 estimated_input_units = 9;
+  uint32 rendered_input_units = 10;
+  sint64 estimate_drift_units = 11;
+  bool requires_reduction = 12;
+  uint64 planning_latency_micros = 13;
+  repeated ContextEvidenceReasonCountSnapshot decision_reason_counts = 14;
+}
+
+message ReductionEvidenceV2Snapshot {
+  uint32 section_schema_revision = 1;
+  string invocation = 2;
+  string apply_mode = 3;
+  uint32 effective_units_before = 4;
+  uint32 effective_units_after = 5;
+  repeated string applied_stages = 6;
+  repeated string skipped_reasons = 7;
+  repeated string degraded_reasons = 8;
+  uint32 stage_remeasure_count = 9;
+  uint32 final_estimated_input_units = 10;
+  string final_guard_evaluation = 11;
+  string final_guard_state = 12;
+  string final_guard_reason = 13;
+  optional bool provider_call_allowed = 14;
+}
+
+message FrontierEvidenceV2Snapshot {
+  uint32 section_schema_revision = 1;
+  string configured_mode = 2;
+  string effective_mode = 3;
+  string policy_source = 4;
+  string resolution_reason = 5;
+  string selection = 6;
+  string skip_reason = 7;
+  string terminal_reason = 8;
+  optional int64 source_sequence_start = 9;
+  optional int64 source_sequence_end = 10;
+  string checkpoint_id = 11;
+  optional int64 projection_through_sequence_no = 12;
+  uint32 cas_count = 13;
+  string cas_outcome = 14;
+  bool final_guard_required = 15;
+}
+
+message RecallEvidenceV2Snapshot {
+  uint32 section_schema_revision = 1;
+  uint32 score_revision = 2;
+  string configured_mode = 3;
+  string production_path = 4;
+  string runtime_reason = 5;
+  uint32 channel_count = 6;
+  uint32 raw_hit_count = 7;
+  uint32 unique_identity_count = 8;
+  uint32 merged_candidate_count = 9;
+  uint32 scored_count = 10;
+  uint32 post_gate_count = 11;
+  uint32 selected_count = 12;
+  repeated ContextEvidenceReasonCountSnapshot reason_counts = 13;
+}
+
+message CalibrationEvidenceV2Snapshot {
+  uint32 section_schema_revision = 1;
+  string evaluation = 2;
+  string state = 3;
+  string provider_id = 4;
+  string model_id = 5;
+  uint32 estimator_revision = 6;
+  uint32 policy_revision = 7;
+  string configured_mode = 8;
+  string production_path = 9;
+  string runtime_reason = 10;
+  string estimate_reason = 11;
+  string invalid_reason = 12;
+  uint32 raw_estimated_input_units = 13;
+  uint32 effective_estimated_input_units = 14;
+  optional uint32 effective_ratio_millis = 15;
+  optional uint32 canary_bucket = 16;
+}
+
+message ContextControlEvidenceV2Snapshot {
+  uint32 schema_revision = 1;
+  optional BudgetEvidenceV2Snapshot budget = 2;
+  optional AssemblyEvidenceV2Snapshot assembly = 3;
+  optional ReductionEvidenceV2Snapshot reduction = 4;
+  optional FrontierEvidenceV2Snapshot frontier = 5;
+  optional RecallEvidenceV2Snapshot recall = 6;
+  optional CalibrationEvidenceV2Snapshot calibration = 7;
+}
+
 message GetSessionDiagnosticsReply {
   optional GetSessionReply session = 1;
   optional TaskSnapshot latest_task = 2;
@@ -2817,6 +2936,10 @@ message GetSessionDiagnosticsReply {
   string reduction_apply_degraded_reason = 137;
   optional ModelReliabilitySnapshot model_reliability = 138;
   optional AssistantTerminalSnapshot assistant_terminal = 139;
+  optional ContextControlEvidenceV2Snapshot context_control_evidence_v2 = 140;
+  string context_evidence_authority_source = 141;
+  uint32 context_evidence_conflict_count = 142;
+  string context_evidence_degraded_reason = 143;
 }
 
 message MemoryRecallCitationSnapshot {
