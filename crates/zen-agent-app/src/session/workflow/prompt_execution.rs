@@ -205,6 +205,8 @@ impl PromptExecutionWorkflow {
             calibration_canary_bucket: None,
             calibration_raw_estimated_input_units: None,
             calibration_effective_estimated_input_units: None,
+            context_control_evidence_v2: None,
+            context_evidence_projection_degraded_reason: None,
         }
     }
 
@@ -484,6 +486,10 @@ impl PromptExecutionWorkflow {
             note.push_str(reason);
         }
 
+        let evidence_projection = trace
+            .context_evidence_source
+            .as_ref()
+            .map(crate::session::context_evidence::build_context_evidence_projection);
         ContextSignalEmittedPayload {
             task_id,
             pressure_state: trace.pressure_state.clone(),
@@ -540,6 +546,11 @@ impl PromptExecutionWorkflow {
             reduction_degraded_reasons: trace.reduction_degraded_reasons.clone(),
             reduction_stage_remeasure_count: trace.reduction_stage_remeasure_count,
             reduction_final_estimated_input_units: trace.reduction_final_estimated_input_units,
+            context_control_evidence_v2: evidence_projection
+                .as_ref()
+                .and_then(|projection| projection.evidence.clone()),
+            context_evidence_projection_degraded_reason: evidence_projection
+                .and_then(|projection| projection.degraded_reason),
         }
     }
 
@@ -675,6 +686,10 @@ impl PromptExecutionWorkflow {
                 .unwrap_or_default(),
             reduction_final_estimated_input_units: latest_context
                 .and_then(|payload| payload.reduction_final_estimated_input_units),
+            context_control_evidence_v2: latest_context
+                .and_then(|payload| payload.context_control_evidence_v2.clone()),
+            context_evidence_projection_degraded_reason: latest_context
+                .and_then(|payload| payload.context_evidence_projection_degraded_reason),
         }
     }
 

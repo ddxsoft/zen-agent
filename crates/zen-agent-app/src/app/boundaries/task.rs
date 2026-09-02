@@ -335,6 +335,7 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
                 &replay.messages,
                 &crate::session::context_planning::estimator::CharFallbackContextUnitEstimator,
             );
+        let context_evidence_base = replay.context_evidence_base;
         let continued = ModelTurnLoopService::execute_model_turn_loop(
             self,
             ModelTurnLoopInput {
@@ -351,6 +352,7 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
                     .max_model_tool_turns
                     .unwrap_or(crate::app::services::model_loop_control::MAX_MODEL_TOOL_TURNS),
                 context_planning_seed,
+                context_evidence_base,
             },
             task_events,
         )

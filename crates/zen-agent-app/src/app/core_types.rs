@@ -318,6 +318,7 @@ pub(crate) struct PreparedModelPromptContext {
     pub skill_index_entry_count: u32,
     pub skill_index_rendered_bytes: u32,
     pub context_planning_seed: ContextPlanningSeed,
+    pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
 }
 
 #[derive(Debug, Clone)]
@@ -330,6 +331,7 @@ pub(crate) struct PreparedModelPromptSubmit {
     pub prompt_mode: PromptExecutionMode,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub context_planning_seed: ContextPlanningSeed,
+    pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
 }
 
 #[derive(Debug, Clone)]
@@ -349,6 +351,7 @@ pub(crate) struct PreparedModelCompletionAttempt {
     pub metadata: ChatModelCapabilityMetadata,
     pub tools: Vec<zen_agent_domain::ToolSpec>,
     pub context_planning_seed: ContextPlanningSeed,
+    pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
 }
 
 #[derive(Debug, Clone)]
@@ -372,6 +375,7 @@ pub(crate) struct PreparedModelCompletionContinuation {
     pub tool_name_projection: zen_agent_domain::ToolNameProjectionSnapshot,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub context_planning_seed: ContextPlanningSeed,
+    pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
 }
 
 #[derive(Debug, Clone)]

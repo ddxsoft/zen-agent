@@ -32,6 +32,7 @@ pub(crate) struct ApprovedToolModelLoopReplay {
     pub executing_task: TaskRecord,
     pub messages: Vec<ModelMessage>,
     pub approval_source: zen_agent_domain::ApprovalSource,
+    pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
 }
 
 pub(crate) struct ApprovedToolMemoryContext {
@@ -289,6 +290,11 @@ impl ApprovedToolContinuationService {
             recovery_note,
         )?;
         trace.profile_context_state = profile_context.context_state.to_ascii_uppercase();
+        let context_evidence_source =
+            crate::session::context_evidence::source_from_prompt_trace(&trace);
+        let context_evidence_base =
+            crate::session::context_evidence::build_context_evidence(&context_evidence_source).ok();
+        trace.context_evidence_source = Some(context_evidence_source);
         runtime
             .emit_approved_tool_context_signal(&session, &executing_task, next_sequence_no, &trace)
             .await?;
@@ -297,6 +303,7 @@ impl ApprovedToolContinuationService {
             executing_task,
             messages,
             approval_source,
+            context_evidence_base,
         })
     }
 }

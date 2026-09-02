@@ -151,6 +151,11 @@ pub struct ContextFinalGuardEvaluatedPayload {
     pub remaining_reducible_stage_count: u32,
     pub degraded_stage_count: u32,
     pub provider_call_allowed: bool,
+    #[serde(default)]
+    pub context_control_evidence_v2: Option<crate::ContextControlEvidenceWireV2>,
+    #[serde(default)]
+    pub context_evidence_projection_degraded_reason:
+        Option<crate::EvidenceProjectionDegradedReason>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -318,6 +323,11 @@ pub struct ModelCallStartedPayload {
     pub calibration_raw_estimated_input_units: Option<u32>,
     #[serde(default)]
     pub calibration_effective_estimated_input_units: Option<u32>,
+    #[serde(default)]
+    pub context_control_evidence_v2: Option<crate::ContextControlEvidenceWireV2>,
+    #[serde(default)]
+    pub context_evidence_projection_degraded_reason:
+        Option<crate::EvidenceProjectionDegradedReason>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -576,6 +586,11 @@ pub struct ContextSignalEmittedPayload {
     pub reduction_stage_remeasure_count: u32,
     #[serde(default)]
     pub reduction_final_estimated_input_units: Option<u32>,
+    #[serde(default)]
+    pub context_control_evidence_v2: Option<crate::ContextControlEvidenceWireV2>,
+    #[serde(default)]
+    pub context_evidence_projection_degraded_reason:
+        Option<crate::EvidenceProjectionDegradedReason>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

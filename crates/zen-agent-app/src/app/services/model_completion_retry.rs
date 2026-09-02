@@ -5,12 +5,12 @@ use zen_agent_domain::{
     classify_recovery, deterministic_retry_delay_ms, AssistantTurnFailedPayload,
     AssistantTurnInterruptedPayload, ChatCompletionOutcome, ChatCompletionRequest,
     ChatCompletionResult, CompactionCheckpointId, CompactionCheckpointRecord, CompressionLayer,
-    ContextFinalGuardEvaluatedPayload, EffectiveToolNamePolicy, FinalGuardReason, FinalGuardState,
-    ModelAttemptIdentity, ModelFallbackSelectedPayload, ModelMessage, ModelOutputEvidence,
-    ModelReliabilityPolicy, ModelRetryScheduledPayload, NormalizedProviderError,
-    ProviderClientRebuiltPayload, ReactiveRetryAttemptRecordedPayload, RecoveryDisposition,
-    RuntimeEventKind, SessionId, SessionRecord, TaskEventRecord, TaskId, TaskRecord,
-    TaskStateChangedPayload, ToolNameProjectionSnapshot, ToolSpec,
+    ContextEvidenceProjectionOutcome, ContextFinalGuardEvaluatedPayload, EffectiveToolNamePolicy,
+    FinalGuardReason, FinalGuardState, ModelAttemptIdentity, ModelFallbackSelectedPayload,
+    ModelMessage, ModelOutputEvidence, ModelReliabilityPolicy, ModelRetryScheduledPayload,
+    NormalizedProviderError, ProviderClientRebuiltPayload, ReactiveRetryAttemptRecordedPayload,
+    RecoveryDisposition, RuntimeEventKind, SessionId, SessionRecord, TaskEventRecord, TaskId,
+    TaskRecord, TaskStateChangedPayload, ToolNameProjectionSnapshot, ToolSpec,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ExecutionCancellationSafety, ModelAttemptContext,
@@ -23,6 +23,7 @@ use crate::app::services::model_assistant_completion::AssistantTerminalOutcome;
 use crate::app::services::model_chat_request::ModelChatAttemptFailure;
 use crate::session::{
     cancellation::{TurnExecutionContext, TurnPhase, TurnTerminalOutcome},
+    context_evidence::project_for_provider_attempt,
     context_planning::{
         candidate::{refresh_seed_for_messages, ContextPlanningSeed},
         estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
@@ -68,6 +69,7 @@ pub(crate) struct ModelCompletionRetryInput {
     pub metadata: ChatModelCapabilityMetadata,
     pub tools: Vec<ToolSpec>,
     pub context_planning_seed: ContextPlanningSeed,
+    pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
 }
 
 #[derive(Debug, Clone)]
@@ -92,6 +94,7 @@ struct AttemptPreparedRequest {
     hard_input_limit_units: u32,
     remaining_reducible_stage_count: u32,
     degraded_stage_count: u32,
+    context_evidence_projection: ContextEvidenceProjectionOutcome,
 }
 
 fn accepts_result(active: &ModelAttemptIdentity, returned: &ModelAttemptIdentity) -> bool {
@@ -271,25 +274,34 @@ impl ModelCompletionReliabilityService {
             )
             .await
             {
-                Ok(prepared) => AttemptPreparedRequest {
-                    request: prepared.request,
-                    request_tools: prepared.canonical_tools,
-                    tool_name_projection: prepared.tool_name_projection,
-                    shadow_trace: prepared.shadow_trace,
-                    estimate: prepared.estimate.total_input_units,
-                    raw_estimate: prepared.raw_estimate.total_input_units,
-                    calibration_effective_estimate: prepared
-                        .calibration_effective_estimate
-                        .total_input_units,
-                    calibration: resolved_calibration,
-                    guard_state: prepared.guard_decision.state,
-                    guard_reason: prepared.guard_decision.reason,
-                    hard_input_limit_units: prepared.guard_decision.hard_input_limit_units,
-                    remaining_reducible_stage_count: prepared
-                        .guard_decision
-                        .remaining_reducible_stage_count,
-                    degraded_stage_count: prepared.guard_decision.degraded_stage_count,
-                },
+                Ok(prepared) => {
+                    let context_evidence_projection = project_for_provider_attempt(
+                        input.context_evidence_base.as_ref(),
+                        &route,
+                        &prepared,
+                        &resolved_calibration,
+                    );
+                    AttemptPreparedRequest {
+                        request: prepared.request,
+                        request_tools: prepared.canonical_tools,
+                        tool_name_projection: prepared.tool_name_projection,
+                        shadow_trace: prepared.shadow_trace,
+                        estimate: prepared.estimate.total_input_units,
+                        raw_estimate: prepared.raw_estimate.total_input_units,
+                        calibration_effective_estimate: prepared
+                            .calibration_effective_estimate
+                            .total_input_units,
+                        calibration: resolved_calibration,
+                        guard_state: prepared.guard_decision.state,
+                        guard_reason: prepared.guard_decision.reason,
+                        hard_input_limit_units: prepared.guard_decision.hard_input_limit_units,
+                        remaining_reducible_stage_count: prepared
+                            .guard_decision
+                            .remaining_reducible_stage_count,
+                        degraded_stage_count: prepared.guard_decision.degraded_stage_count,
+                        context_evidence_projection,
+                    }
+                }
                 Err(error) => {
                     let preparation_error = error.downcast_ref::<ProviderAttemptPreparationError>();
                     let reason = preparation_error
@@ -324,6 +336,8 @@ impl ModelCompletionReliabilityService {
                                     remaining_reducible_stage_count: 0,
                                     degraded_stage_count: 0,
                                     provider_call_allowed: false,
+                                    context_control_evidence_v2: None,
+                                    context_evidence_projection_degraded_reason: None,
                                 })?,
                             )
                             .await?;
@@ -352,6 +366,7 @@ impl ModelCompletionReliabilityService {
                 &prepared.calibration.decision,
                 prepared.raw_estimate,
                 prepared.calibration_effective_estimate,
+                &prepared.context_evidence_projection,
             )
             .await?;
             let request_tools = prepared.request_tools;
@@ -381,6 +396,13 @@ impl ModelCompletionReliabilityService {
                         remaining_reducible_stage_count,
                         degraded_stage_count,
                         provider_call_allowed,
+                        context_control_evidence_v2: prepared
+                            .context_evidence_projection
+                            .evidence
+                            .clone(),
+                        context_evidence_projection_degraded_reason: prepared
+                            .context_evidence_projection
+                            .degraded_reason,
                     })?,
                 )
                 .await?;
@@ -702,6 +724,7 @@ impl ModelCompletionReliabilityService {
         calibration: &CalibrationRuntimeDecision,
         raw_estimated_input_units: u32,
         effective_estimated_input_units: u32,
+        context_evidence_projection: &ContextEvidenceProjectionOutcome,
     ) -> Result<()>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
@@ -769,6 +792,9 @@ impl ModelCompletionReliabilityService {
         payload.calibration_canary_bucket = calibration.canary_bucket;
         payload.calibration_raw_estimated_input_units = Some(raw_estimated_input_units);
         payload.calibration_effective_estimated_input_units = Some(effective_estimated_input_units);
+        payload.context_control_evidence_v2 = context_evidence_projection.evidence.clone();
+        payload.context_evidence_projection_degraded_reason =
+            context_evidence_projection.degraded_reason;
         runtime
             .append_completion_retry_runtime_event(
                 &session.session_id,

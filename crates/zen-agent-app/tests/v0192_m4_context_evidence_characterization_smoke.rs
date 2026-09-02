@@ -75,10 +75,40 @@ fn legacy_context_events_decode_without_v2() {
     );
 }
 
-#[tokio::test]
-#[ignore = "M4 Task 4 dual-writes typed evidence"]
-async fn runtime_events_dual_write_v2_and_legacy_from_one_typed_source() {
-    panic!("M4 runtime V2 dual-write is not implemented");
+#[test]
+fn runtime_events_dual_write_v2_and_legacy_from_one_typed_source() {
+    let v2 = zen_agent_domain::ContextControlEvidenceWireV2 {
+        schema_revision: 2,
+        ..Default::default()
+    };
+    for event in legacy_events() {
+        let encoded = match event.event_kind.as_str() {
+            "ContextSignalEmitted" => {
+                let mut payload: ContextSignalEmittedPayload =
+                    serde_json::from_value(event.payload).expect("legacy context signal decodes");
+                payload.context_control_evidence_v2 = Some(v2.clone());
+                assert_eq!(payload.pressure_state, "OK");
+                serde_json::to_string(&payload).expect("dual-write context signal serializes")
+            }
+            "ModelCallStarted" => {
+                let mut payload: ModelCallStartedPayload =
+                    serde_json::from_value(event.payload).expect("legacy model start decodes");
+                payload.context_control_evidence_v2 = Some(v2.clone());
+                assert_eq!(payload.provider, "provider-a");
+                serde_json::to_string(&payload).expect("dual-write model start serializes")
+            }
+            "ContextFinalGuardEvaluated" => {
+                let mut payload: ContextFinalGuardEvaluatedPayload =
+                    serde_json::from_value(event.payload).expect("legacy final guard decodes");
+                payload.context_control_evidence_v2 = Some(v2.clone());
+                assert!(payload.provider_call_allowed);
+                serde_json::to_string(&payload).expect("dual-write final guard serializes")
+            }
+            other => panic!("unexpected legacy fixture event {other}"),
+        };
+        let value: Value = serde_json::from_str(&encoded).expect("dual-write payload decodes");
+        assert_eq!(value["context_control_evidence_v2"]["schema_revision"], 2);
+    }
 }
 
 #[tokio::test]

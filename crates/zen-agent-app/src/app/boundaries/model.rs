@@ -1260,11 +1260,16 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             .map_or(0, |section| section.rendered_bytes as u32);
         let crate::session::context_service::PromptContextSnapshot {
             messages,
-            prompt_trace,
+            mut prompt_trace,
             knowledge,
             context_planning_seed,
             ..
         } = prompt_context_snapshot;
+        let context_evidence_source =
+            crate::session::context_evidence::source_from_prompt_trace(&prompt_trace);
+        let context_evidence_base =
+            crate::session::context_evidence::build_context_evidence(&context_evidence_source).ok();
+        prompt_trace.context_evidence_source = Some(context_evidence_source);
         Ok(PreparedModelPromptContext {
             inline: input,
             messages,
@@ -1274,6 +1279,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             skill_index_entry_count,
             skill_index_rendered_bytes,
             context_planning_seed,
+            context_evidence_base,
         })
     }
 
@@ -1544,6 +1550,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 metadata: input.metadata,
                 tools: input.tools,
                 context_planning_seed: input.context_planning_seed,
+                context_evidence_base: input.context_evidence_base,
             },
             &mut task_events,
             &mut next_sequence_no,
@@ -1584,6 +1591,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                     .max_model_tool_turns
                     .unwrap_or(MAX_MODEL_TOOL_TURNS),
                 context_planning_seed: input.context_planning_seed,
+                context_evidence_base: input.context_evidence_base,
             },
             &mut task_events,
         )

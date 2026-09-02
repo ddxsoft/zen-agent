@@ -53,6 +53,7 @@ pub(crate) struct ModelTurnLoopInput {
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub max_model_tool_turns: usize,
     pub context_planning_seed: ContextPlanningSeed,
+    pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
 }
 
 #[allow(dead_code)]
@@ -101,6 +102,7 @@ impl ModelTurnLoopService {
             approval_source,
             max_model_tool_turns,
             mut context_planning_seed,
+            context_evidence_base,
         } = input;
         let mut unknown_or_invisible_reject_count = 0u32;
         let mut reduction_request_tools = Vec::new();
@@ -148,6 +150,7 @@ impl ModelTurnLoopService {
                             metadata,
                             tools,
                             &context_planning_seed,
+                            &context_evidence_base,
                         )
                         .await?;
                         (
@@ -167,6 +170,7 @@ impl ModelTurnLoopService {
                             &mut next_sequence_no,
                             prompt_mode,
                             &context_planning_seed,
+                            &context_evidence_base,
                         )
                         .await?;
                         (
@@ -187,6 +191,7 @@ impl ModelTurnLoopService {
                     &mut next_sequence_no,
                     prompt_mode,
                     &context_planning_seed,
+                    &context_evidence_base,
                 )
                 .await?;
                 (
@@ -274,6 +279,7 @@ impl ModelTurnLoopService {
         next_sequence_no: &mut i64,
         prompt_mode: PromptExecutionMode,
         context_planning_seed: &ContextPlanningSeed,
+        context_evidence_base: &Option<zen_agent_domain::ContextControlEvidenceV2>,
     ) -> Result<AcceptedModelAttempt>
     where
         R: ModelTurnLoopRuntimePort + ?Sized,
@@ -300,6 +306,7 @@ impl ModelTurnLoopService {
             outcome.metadata,
             outcome.tools,
             context_planning_seed,
+            context_evidence_base,
         )
         .await
     }
@@ -315,6 +322,7 @@ impl ModelTurnLoopService {
         metadata: ChatModelCapabilityMetadata,
         tools: Vec<ToolSpec>,
         context_planning_seed: &ContextPlanningSeed,
+        context_evidence_base: &Option<zen_agent_domain::ContextControlEvidenceV2>,
     ) -> Result<AcceptedModelAttempt>
     where
         R: ModelTurnLoopRuntimePort + ?Sized,
@@ -329,6 +337,7 @@ impl ModelTurnLoopService {
                 metadata,
                 tools,
                 context_planning_seed: context_planning_seed.clone(),
+                context_evidence_base: context_evidence_base.clone(),
             },
             task_events,
             next_sequence_no,
