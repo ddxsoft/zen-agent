@@ -2,6 +2,7 @@ use std::{collections::BTreeSet, error::Error, fmt};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
 
 use crate::SourceSequenceRange;
 
@@ -192,6 +193,118 @@ canonical_enum!(SemanticFoldFallbackReason {
     CandidateInvalid => "candidate_invalid",
     NoMeasurableBenefit => "no_measurable_benefit"
 });
+canonical_enum!(SemanticFoldBreakerState {
+    Closed => "closed", Open => "open", HalfOpen => "half_open",
+    OperatorDisabled => "operator_disabled"
+});
+canonical_enum!(SemanticFoldBreakerReason {
+    Timeout => "timeout", ProviderFailure => "provider_failure", UnsafeOutput => "unsafe_output",
+    OutputOversize => "output_oversize", UnexpectedToolCall => "unexpected_tool_call",
+    ConsecutiveFailures => "consecutive_failures", OperatorDisabled => "operator_disabled"
+});
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SemanticFoldBreakerRecord {
+    pub workspace_id: String,
+    pub route_id: String,
+    pub provider_id: String,
+    pub model_id: String,
+    pub data_processing_policy_id: String,
+    pub data_processing_policy_revision: u16,
+    pub state: SemanticFoldBreakerState,
+    pub reason: Option<SemanticFoldBreakerReason>,
+    pub consecutive_failures: u32,
+    pub opened_at: Option<OffsetDateTime>,
+    pub half_open_probe_started_at: Option<OffsetDateTime>,
+    pub updated_at: OffsetDateTime,
+}
+
+impl SemanticFoldBreakerRecord {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        workspace_id: impl Into<String>,
+        route_id: impl Into<String>,
+        provider_id: impl Into<String>,
+        model_id: impl Into<String>,
+        data_processing_policy_id: impl Into<String>,
+        data_processing_policy_revision: u16,
+        enabled: bool,
+        now: OffsetDateTime,
+    ) -> Self {
+        Self {
+            workspace_id: workspace_id.into(),
+            route_id: route_id.into(),
+            provider_id: provider_id.into(),
+            model_id: model_id.into(),
+            data_processing_policy_id: data_processing_policy_id.into(),
+            data_processing_policy_revision,
+            state: if enabled {
+                SemanticFoldBreakerState::Closed
+            } else {
+                SemanticFoldBreakerState::OperatorDisabled
+            },
+            reason: None,
+            consecutive_failures: 0,
+            opened_at: None,
+            half_open_probe_started_at: None,
+            updated_at: now,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), SemanticFoldContractError> {
+        if self.workspace_id.trim().is_empty()
+            || self.route_id.trim().is_empty()
+            || self.provider_id.trim().is_empty()
+            || self.model_id.trim().is_empty()
+            || self.data_processing_policy_id.trim().is_empty()
+            || self.data_processing_policy_revision == 0
+        {
+            return Err(SemanticFoldContractError::InvalidBreaker);
+        }
+        let valid = match self.state {
+            SemanticFoldBreakerState::Closed => {
+                self.reason.is_none()
+                    && self.opened_at.is_none()
+                    && self.half_open_probe_started_at.is_none()
+            }
+            SemanticFoldBreakerState::Open => {
+                self.reason.is_some()
+                    && self.consecutive_failures > 0
+                    && self.opened_at.is_some()
+                    && self.half_open_probe_started_at.is_none()
+                    && self.opened_at.is_none_or(|at| at <= self.updated_at)
+            }
+            SemanticFoldBreakerState::HalfOpen => {
+                self.reason.is_some()
+                    && self.consecutive_failures > 0
+                    && self
+                        .opened_at
+                        .zip(self.half_open_probe_started_at)
+                        .is_some_and(|(opened, probe)| opened <= probe && probe <= self.updated_at)
+            }
+            SemanticFoldBreakerState::OperatorDisabled => {
+                self.reason.is_none()
+                    && self.consecutive_failures == 0
+                    && self.opened_at.is_none()
+                    && self.half_open_probe_started_at.is_none()
+            }
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(SemanticFoldContractError::InvalidBreaker)
+        }
+    }
+
+    pub fn same_identity(&self, other: &Self) -> bool {
+        self.workspace_id == other.workspace_id
+            && self.route_id == other.route_id
+            && self.provider_id == other.provider_id
+            && self.model_id == other.model_id
+            && self.data_processing_policy_id == other.data_processing_policy_id
+            && self.data_processing_policy_revision == other.data_processing_policy_revision
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SemanticFoldPolicy {
@@ -400,6 +513,7 @@ pub enum SemanticFoldContractError {
     InvalidInput,
     InvalidOutput,
     InvalidEvidence,
+    InvalidBreaker,
     ArithmeticOverflow,
 }
 
@@ -409,6 +523,7 @@ impl fmt::Display for SemanticFoldContractError {
             Self::InvalidInput => "invalid_semantic_input",
             Self::InvalidOutput => "invalid_semantic_output",
             Self::InvalidEvidence => "invalid_semantic_evidence",
+            Self::InvalidBreaker => "invalid_semantic_breaker",
             Self::ArithmeticOverflow => "semantic_arithmetic_overflow",
         })
     }

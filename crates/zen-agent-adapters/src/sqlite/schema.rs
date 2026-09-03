@@ -3121,6 +3121,35 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS semantic_fold_breakers (
+            workspace_id TEXT NOT NULL,
+            route_id TEXT NOT NULL,
+            provider_id TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            data_processing_policy_id TEXT NOT NULL,
+            data_processing_policy_revision INTEGER NOT NULL,
+            state TEXT NOT NULL,
+            reason TEXT,
+            consecutive_failures INTEGER NOT NULL,
+            opened_at TEXT,
+            half_open_probe_started_at TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (
+                workspace_id,
+                route_id,
+                provider_id,
+                model_id,
+                data_processing_policy_id,
+                data_processing_policy_revision
+            )
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS frontier_store_breakers (
             session_id TEXT PRIMARY KEY NOT NULL,
             state TEXT NOT NULL,

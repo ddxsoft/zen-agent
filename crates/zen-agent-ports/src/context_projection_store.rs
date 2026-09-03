@@ -4,8 +4,9 @@ use time::OffsetDateTime;
 use zen_agent_domain::{
     CompactionCheckpointId, CompactionCheckpointRecord, FrontierStoreBreakerRecord,
     FrontierStoreFailureEvidence, LlmCompactionAttemptRecord, LlmCompactionBreakerRecord,
-    ProjectionRepairEvidenceId, ProjectionRepairEvidenceRecord, SessionContextProjectionId,
-    SessionContextProjectionRecord, SessionId, ToolOutputContextProjectionRecord,
+    ProjectionRepairEvidenceId, ProjectionRepairEvidenceRecord, SemanticFoldBreakerRecord,
+    SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
+    ToolOutputContextProjectionRecord,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,5 +259,26 @@ pub trait ContextProjectionStorePort: Send + Sync {
         _session_id: &SessionId,
     ) -> Result<Option<LlmCompactionAttemptRecord>> {
         Ok(None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn get_semantic_fold_breaker(
+        &self,
+        _workspace_id: &str,
+        _route_id: &str,
+        _provider_id: &str,
+        _model_id: &str,
+        _data_processing_policy_id: &str,
+        _data_processing_policy_revision: u16,
+    ) -> Result<Option<SemanticFoldBreakerRecord>> {
+        anyhow::bail!("semantic fold breaker unsupported")
+    }
+
+    async fn upsert_semantic_fold_breaker(
+        &self,
+        record: SemanticFoldBreakerRecord,
+    ) -> Result<SemanticFoldBreakerRecord> {
+        record.validate()?;
+        anyhow::bail!("semantic fold breaker unsupported")
     }
 }

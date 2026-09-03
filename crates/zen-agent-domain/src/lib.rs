@@ -386,6 +386,7 @@ pub use scheduler::{
 pub use semantic_fold::{
     resolve_semantic_fold_runtime, SanitizedFactSeed, SanitizedReferenceSeed, SemanticCostState,
     SemanticDataClass, SemanticFactClassification, SemanticFoldAttemptState,
+    SemanticFoldBreakerReason, SemanticFoldBreakerRecord, SemanticFoldBreakerState,
     SemanticFoldContractError, SemanticFoldFallbackReason, SemanticFoldPolicy,
     SemanticFoldRuntimeDecision, SemanticFoldRuntimeInput, SemanticFoldRuntimeMode,
     SemanticOutboundEvidence, SemanticPolicyDecision, SemanticRenderInput, SemanticRenderOutput,

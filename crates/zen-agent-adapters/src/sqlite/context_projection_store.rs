@@ -7,7 +7,8 @@ use zen_agent_domain::{
     CompressionLayer, FrontierStoreBreakerRecord, FrontierStoreFailureEvidence,
     LlmCompactionAttemptId, LlmCompactionAttemptRecord, LlmCompactionAttemptState,
     LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
-    LlmCompactionMode, LlmCompactionValidationFailure, SessionContextProjectionId,
+    LlmCompactionMode, LlmCompactionValidationFailure, SemanticFoldBreakerReason,
+    SemanticFoldBreakerRecord, SemanticFoldBreakerState, SessionContextProjectionId,
     SessionContextProjectionRecord, SessionId, ToolOutputContextProjectionId,
     ToolOutputContextProjectionRecord,
 };
@@ -452,6 +453,100 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
         .await?;
         row.map(map_llm_compaction_attempt_row).transpose()
     }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn get_semantic_fold_breaker(
+        &self,
+        workspace_id: &str,
+        route_id: &str,
+        provider_id: &str,
+        model_id: &str,
+        data_processing_policy_id: &str,
+        data_processing_policy_revision: u16,
+    ) -> Result<Option<SemanticFoldBreakerRecord>> {
+        if [
+            workspace_id,
+            route_id,
+            provider_id,
+            model_id,
+            data_processing_policy_id,
+        ]
+        .iter()
+        .any(|value| value.trim().is_empty())
+            || data_processing_policy_revision == 0
+        {
+            anyhow::bail!("semantic fold breaker identity is invalid");
+        }
+        let row = sqlx::query(
+            r#"
+            SELECT workspace_id, route_id, provider_id, model_id,
+                   data_processing_policy_id, data_processing_policy_revision,
+                   state, reason, consecutive_failures, opened_at,
+                   half_open_probe_started_at, updated_at
+            FROM semantic_fold_breakers
+            WHERE workspace_id = ?1 AND route_id = ?2 AND provider_id = ?3
+              AND model_id = ?4 AND data_processing_policy_id = ?5
+              AND data_processing_policy_revision = ?6
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(route_id)
+        .bind(provider_id)
+        .bind(model_id)
+        .bind(data_processing_policy_id)
+        .bind(i64::from(data_processing_policy_revision))
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_semantic_fold_breaker_row).transpose()
+    }
+
+    async fn upsert_semantic_fold_breaker(
+        &self,
+        breaker: SemanticFoldBreakerRecord,
+    ) -> Result<SemanticFoldBreakerRecord> {
+        breaker.validate()?;
+        sqlx::query(
+            r#"
+            INSERT INTO semantic_fold_breakers (
+                workspace_id, route_id, provider_id, model_id,
+                data_processing_policy_id, data_processing_policy_revision,
+                state, reason, consecutive_failures, opened_at,
+                half_open_probe_started_at, updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            ON CONFLICT (
+                workspace_id, route_id, provider_id, model_id,
+                data_processing_policy_id, data_processing_policy_revision
+            ) DO UPDATE SET
+                state = excluded.state,
+                reason = excluded.reason,
+                consecutive_failures = excluded.consecutive_failures,
+                opened_at = excluded.opened_at,
+                half_open_probe_started_at = excluded.half_open_probe_started_at,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(&breaker.workspace_id)
+        .bind(&breaker.route_id)
+        .bind(&breaker.provider_id)
+        .bind(&breaker.model_id)
+        .bind(&breaker.data_processing_policy_id)
+        .bind(i64::from(breaker.data_processing_policy_revision))
+        .bind(breaker.state.as_str())
+        .bind(breaker.reason.map(|reason| reason.as_str().to_owned()))
+        .bind(i64::from(breaker.consecutive_failures))
+        .bind(breaker.opened_at.map(format_timestamp).transpose()?)
+        .bind(
+            breaker
+                .half_open_probe_started_at
+                .map(format_timestamp)
+                .transpose()?,
+        )
+        .bind(format_timestamp(breaker.updated_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(breaker)
+    }
 }
 
 fn map_projection_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionContextProjectionRecord> {
@@ -706,4 +801,40 @@ fn parse_llm_compaction_validation_failure(value: &str) -> Result<LlmCompactionV
             "unknown llm compaction validation failure: {other}"
         )),
     }
+}
+
+fn map_semantic_fold_breaker_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<SemanticFoldBreakerRecord> {
+    let record = SemanticFoldBreakerRecord {
+        workspace_id: row.get("workspace_id"),
+        route_id: row.get("route_id"),
+        provider_id: row.get("provider_id"),
+        model_id: row.get("model_id"),
+        data_processing_policy_id: row.get("data_processing_policy_id"),
+        data_processing_policy_revision: u16::try_from(
+            row.get::<i64, _>("data_processing_policy_revision"),
+        )?,
+        state: SemanticFoldBreakerState::parse_canonical(row.get::<&str, _>("state"))
+            .ok_or_else(|| anyhow::anyhow!("unknown semantic fold breaker state"))?,
+        reason: row
+            .get::<Option<&str>, _>("reason")
+            .map(|value| {
+                SemanticFoldBreakerReason::parse_canonical(value)
+                    .ok_or_else(|| anyhow::anyhow!("unknown semantic fold breaker reason"))
+            })
+            .transpose()?,
+        consecutive_failures: u32::try_from(row.get::<i64, _>("consecutive_failures"))?,
+        opened_at: row
+            .get::<Option<&str>, _>("opened_at")
+            .map(parse_timestamp)
+            .transpose()?,
+        half_open_probe_started_at: row
+            .get::<Option<&str>, _>("half_open_probe_started_at")
+            .map(parse_timestamp)
+            .transpose()?,
+        updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+    };
+    record.validate()?;
+    Ok(record)
 }

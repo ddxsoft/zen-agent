@@ -1,7 +1,12 @@
+mod breaker;
 mod extract;
 mod preflight;
 mod render;
 
+pub use breaker::{
+    apply_semantic_breaker_observation, plan_semantic_breaker_attempt, SemanticBreakerAttemptPlan,
+    SemanticBreakerObservation,
+};
 pub use extract::{classify_semantic_seed, extract_semantic_render_input};
 pub use preflight::{
     prepare_semantic_request, validate_semantic_dispatch_binding, PreparedSemanticRequest,
