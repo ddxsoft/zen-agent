@@ -37,6 +37,7 @@ mod readiness;
 mod runtime_event;
 mod sandbox;
 mod scheduler;
+mod semantic_fold;
 mod session;
 mod session_skill;
 mod skill_candidate;
@@ -381,6 +382,14 @@ pub use scheduler::{
     SchedulerFailureClass, SchedulerMutationOutcome, SchedulerOperationResultCode,
     SchedulerOperatorAction, SchedulerRecoveryReasonCode, SchedulerRetryDisposition,
     SchedulerWorkKind, SchedulerWorkRef,
+};
+pub use semantic_fold::{
+    resolve_semantic_fold_runtime, SanitizedFactSeed, SanitizedReferenceSeed, SemanticCostState,
+    SemanticDataClass, SemanticFactClassification, SemanticFoldAttemptState,
+    SemanticFoldContractError, SemanticFoldFallbackReason, SemanticFoldPolicy,
+    SemanticFoldRuntimeDecision, SemanticFoldRuntimeInput, SemanticFoldRuntimeMode,
+    SemanticOutboundEvidence, SemanticPolicyDecision, SemanticRenderInput, SemanticRenderOutput,
+    SemanticRouteAllowlistEntry, SemanticRouteIdentity, SEMANTIC_RENDER_SCHEMA_REVISION,
 };
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};
 pub use skill_candidate::{
