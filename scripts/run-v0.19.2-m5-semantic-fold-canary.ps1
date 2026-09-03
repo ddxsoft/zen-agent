@@ -236,6 +236,12 @@ try {
   $runConfig.bind_address = "127.0.0.1:$port"
   $runConfig.database_url = $null
   if ($runConfig.PSObject.Properties.Name -contains 'background_scheduler') { $runConfig.background_scheduler = $null }
+  $runConfig.chat_model.capabilities.tool_calls = $false
+  $runConfig.chat_model.capabilities.unsupported_feature_reason = 'model_unsupported'
+  foreach ($entry in @($runConfig.chat_model.models)) {
+    $entry.supports_tools = $false
+    $entry.tool_calls_unsupported_reason = 'model_unsupported'
+  }
   Write-Json (Join-Path $runProfile 'service.json') $runConfig
   Write-Json (Join-Path $runProfile 'client.json') ([ordered]@{ service_endpoint="http://127.0.0.1:$port" })
   $stdout = Join-Path $runRoot 'service.stdout.log'; $stderr = Join-Path $runRoot 'service.stderr.log'
@@ -260,7 +266,22 @@ try {
     $asked = (($ask -join [Environment]::NewLine) | ConvertFrom-Json)
     if ($asked.ok -ne $true) { Stop-Canary 'provider_call_rejected' }
     $observed = @(& python $helperPath observe $databasePath $sessionId $ordinal $caseIndex $casesPath 2>&1)
-    if ($LASTEXITCODE -ne 0) { Stop-Canary 'sanitized_observation_failed' }
+    if ($LASTEXITCODE -ne 0) {
+      $safeObservationReason = ($observed -join "`n").Trim()
+      $allowedObservationReasons = @(
+        'm5.semantic_fold.live_canary.case_index_invalid',
+        'm5.semantic_fold.live_canary.critical_cases_missing',
+        'm5.semantic_fold.live_canary.semantic_evidence_count',
+        'm5.semantic_fold.live_canary.non_terminal_attempt',
+        'm5.semantic_fold.live_canary.projection_missing',
+        'm5.semantic_fold.live_canary.digest_missing'
+      )
+      if ($allowedObservationReasons -contains $safeObservationReason) {
+        $safeObservationReason = $safeObservationReason.Substring('m5.semantic_fold.live_canary.'.Length)
+        Stop-Canary ('sanitized_observation_' + $safeObservationReason)
+      }
+      Stop-Canary 'sanitized_observation_failed'
+    }
     $record = (($observed -join [Environment]::NewLine) | ConvertFrom-Json)
     $inputTokens = U64 $record.input_tokens; $outputTokens = U64 $record.output_tokens; $totalTokens = U64 $record.total_tokens
     if (([Numerics.BigInteger]$inputTokens + $outputTokens) -ne $totalTokens) { Stop-Canary 'usage_total_mismatch' }
@@ -273,7 +294,7 @@ try {
       @{Name='cost_currency';Value='USD'}, @{Name='cost_rate_revision';Value=$costRateRevision}
     )) { $record | Add-Member -NotePropertyName $entry.Name -NotePropertyValue $entry.Value -Force }
     $records.Add($record)
-    Write-Output "M5 semantic fold live canary progress terminal=$ordinal/$($policy.canary.required_terminal_attempts)"
+    Write-Output "M5 semantic fold live canary progress terminal=$ordinal/$($policy.canary.required_terminal_attempts) state=$($record.terminal_state) fallback=$($record.fallback_reason)"
   }
   if ($records.Count -ne 32) { Stop-Canary 'terminal_count_mismatch' }
   [IO.File]::WriteAllLines($tempEvents, @($records | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 10 }), [Text.UTF8Encoding]::new($false))
