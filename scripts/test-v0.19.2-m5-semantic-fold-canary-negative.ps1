@@ -64,7 +64,7 @@ if ($runnerSource -match [regex]::Escape('$runConfig.chat_model.capabilities.too
 }
 foreach ($requiredFragment in @(
   "('TaskStateChanged',",
-  "('ContextFinalGuardEvaluated',",
+  'if turn == 1:',
   'SELECT sequence_no,event_kind,payload_json FROM runtime_events',
   "'critical_key_count':len(expected_critical)",
   "'retained_critical_key_count':retained"

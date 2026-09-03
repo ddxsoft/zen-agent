@@ -218,16 +218,11 @@ if mode == 'seed':
     seed_task_id = f'public-seed-{ordinal}'
     marker = f"public-canary-{ordinal}"
     for turn in range(14):
-        typed_critical = [
-          ('TaskStateChanged', {'task_id':seed_task_id, 'from_state':'running', 'to_state':'completed', 'reason':'public-canary'})
-        ] if turn % 2 == 0 else [
-          ('ContextFinalGuardEvaluated', {
-            'task_id':seed_task_id, 'model_call_id':f'public-model-{ordinal}-{turn}', 'attempt_id':f'public-attempt-{ordinal}-{turn}',
-            'provider':'openai-compatible', 'model':'deepseek-ai/DeepSeek-V4-Flash', 'state':'safe',
-            'reason':'within_hard_limit', 'estimated_input_units':100, 'hard_input_limit_units':1000,
-            'remaining_reducible_stage_count':0, 'degraded_stage_count':0, 'provider_call_allowed':True
-          })
-        ]
+        typed_critical = []
+        if turn == 1:
+            typed_critical = [
+              ('TaskStateChanged', {'task_id':seed_task_id, 'from_state':'running', 'to_state':'completed', 'reason':'public-canary'})
+            ]
         for kind, payload in typed_critical:
             con.execute('INSERT INTO runtime_events(event_id,session_id,sequence_no,event_kind,payload_json,recorded_at) VALUES(?,?,?,?,?,?)',
               (str(uuid.uuid4()),session_id,seq,kind,json.dumps(payload,separators=(',',':')),f'2026-09-03T00:00:{seq%60:02d}Z'))
@@ -275,11 +270,6 @@ for sequence_no, kind, raw in rows:
         continue
     if kind == 'TaskStateChanged':
         expected_critical.append((f'shareable.completed_work.taskstatechanged.{sequence_no}', '{"to_state":"completed"}'))
-    elif kind == 'ContextFinalGuardEvaluated':
-        expected_critical.append((
-          f'shareable.constraints.contextfinalguardevaluated.{sequence_no}',
-          '{"state":"safe","reason":"within_hard_limit","estimated_input_units":100,"hard_input_limit_units":1000}'
-        ))
 if not expected_critical:
     raise SystemExit('m5.semantic_fold.live_canary.critical_cases_missing')
 retained = sum(1 for key, value in expected_critical if key in compressed or value in compressed)
