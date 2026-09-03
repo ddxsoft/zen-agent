@@ -401,3 +401,10 @@ git status --short
 ```
 
 Expected: commit succeeds and the worktree is clean. T14 is complete, and `release_default_enabled` remains false.
+
+## Execution Result
+
+- Task 1 completed and was committed as `939ffea4`: policy timeout is `30000 ms`; exactly 32 terminals and P50/P95 `8000/12000 ms` remain unchanged. The changed-core Rust tests, negative canary gate and rollback gate passed.
+- Task 2 completed: release binaries built, exact DeepSeek profile validation passed, and the fresh 0/3 preflight passed at `4604/6262/1750 ms` with complete usage and `197/182/77` microdollar estimated costs.
+- Task 3 stopped fail-closed: ordinals 1 through 5 were `succeeded`; ordinal 6 returned `invalid_usage_timeout` under the 30-second semantic deadline.
+- The entire formal batch is invalid. Task 4 was not started, no evidence was published, no failed ordinal was replaced, and no further Provider request is authorized by this plan.
