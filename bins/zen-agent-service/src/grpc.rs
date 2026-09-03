@@ -74,10 +74,10 @@ use zen_agent_llm_bridge::{
     model::{TaiyiChatModel, TaiyiChatModelMetadata},
 };
 use zen_agent_ports::{
-    ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream, ExternalSourceTrustPolicyQuery,
-    ExternalSourceTrustPolicyStorePort, FeishuOutboundTransportPort, ModelAttemptContext,
-    ModelRouteDescriptor, ProviderCheckStorePort, ProviderProfileStorePort,
-    SwitchActiveModelRequest, SwitchActiveProfileRequest,
+    ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream,
+    ExternalSourceTrustPolicyQuery, ExternalSourceTrustPolicyStorePort,
+    FeishuOutboundTransportPort, ModelAttemptContext, ModelRouteDescriptor, ProviderCheckStorePort,
+    ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
 };
 use zen_agent_proto::control::{
     approval_control_server::{ApprovalControl, ApprovalControlServer},
@@ -384,6 +384,23 @@ impl ChatModelPort for ConfiguredChatModel {
         }
     }
 
+    async fn complete_attempt_with_usage(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> anyhow::Result<ChatCompletionWithUsage> {
+        match self {
+            Self::Stub(model) => model.complete_attempt_with_usage(request, attempt).await,
+            Self::OpenAiCompatible(model) => {
+                model.complete_attempt_with_usage(request, attempt).await
+            }
+            Self::AnthropicCompatible(model) => {
+                model.complete_attempt_with_usage(request, attempt).await
+            }
+            Self::Taiyi(model) => model.complete_attempt_with_usage(request, attempt).await,
+        }
+    }
+
     async fn stream(
         &self,
         request: zen_agent_domain::ChatCompletionRequest,
@@ -436,6 +453,25 @@ impl ChatModelPort for SwitchableChatModel {
                     attempt.request_timeout.as_millis()
                 ))
             })?
+    }
+
+    async fn complete_attempt_with_usage(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+    ) -> anyhow::Result<ChatCompletionWithUsage> {
+        let model = self.model_for_attempt(attempt)?;
+        tokio::time::timeout(
+            attempt.request_timeout,
+            model.complete_attempt_with_usage(request, attempt),
+        )
+        .await
+        .map_err(|_| {
+            NormalizedProviderError::timeout(format!(
+                "model request exceeded {} ms",
+                attempt.request_timeout.as_millis()
+            ))
+        })?
     }
 
     async fn stream_attempt(

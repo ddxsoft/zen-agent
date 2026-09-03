@@ -1,10 +1,80 @@
 use std::time::Duration;
 
-use zen_agent_adapters::StubChatModel;
+use axum::{routing::post, Json, Router};
+use zen_agent_adapters::{OpenAiCompatibleChatModel, StubChatModel};
 use zen_agent_domain::{ChatCompletionOutcome, ChatCompletionRequest, ModelMessage};
 use zen_agent_ports::{ChatModelPort, ModelAttemptContext, ModelRouteDescriptor};
 use zen_agent_service::config::ResolvedChatModelConfig;
 use zen_agent_service::grpc::{ConfiguredChatModel, SwitchableChatModel};
+
+#[tokio::test]
+async fn switchable_configured_model_preserves_attempt_usage() -> anyhow::Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new().route(
+                "/chat/completions",
+                post(|| async {
+                    Json(serde_json::json!({
+                        "choices": [{"message": {"content": "done"}}],
+                        "usage": {
+                            "prompt_tokens": 11,
+                            "completion_tokens": 7,
+                            "total_tokens": 18
+                        }
+                    }))
+                }),
+            ),
+        )
+        .await
+    });
+    let configured = ConfiguredChatModel::OpenAiCompatible(OpenAiCompatibleChatModel::new(
+        format!("http://{address}"),
+        "test-model".to_owned(),
+        "test-key".to_owned(),
+        Duration::from_secs(2),
+    )?);
+    let config = ResolvedChatModelConfig::stub_default();
+    let model = SwitchableChatModel::new(
+        configured,
+        config.provider_status(),
+        config.reliability().clone(),
+    );
+    let route = ModelRouteDescriptor::from_provider_status(
+        "primary",
+        "openai-compatible",
+        "test-model",
+        true,
+        false,
+        Some(8_000),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    let attempt = ModelAttemptContext::for_route("turn", "call", 1, 0, None, &route);
+
+    let completed = model
+        .complete_attempt_with_usage(
+            ChatCompletionRequest {
+                messages: vec![ModelMessage::user("hello")],
+                tools: Vec::new(),
+            },
+            &attempt,
+        )
+        .await?;
+    server.abort();
+
+    assert_eq!(
+        completed.usage,
+        Some(zen_agent_ports::NormalizedProviderUsage {
+            input_tokens: Some(11),
+            output_tokens: Some(7),
+            total_tokens: Some(18),
+        })
+    );
+    Ok(())
+}
 
 #[tokio::test]
 async fn request_scoped_fallback_generation_does_not_mutate_global_provider() -> anyhow::Result<()>

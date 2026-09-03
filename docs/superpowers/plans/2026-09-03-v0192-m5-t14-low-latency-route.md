@@ -111,6 +111,21 @@ Expected: bridge 8/8, renderer 4/4 and evidence 2/2 pass. Commit this fix before
 
 Add a RED assertion to `scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1` requiring the exact public instruction `Do not call tools. Reply exactly OK.` in the runner. Also update its policy-v2 overflow samples to `8001` and `12001` milliseconds. Observe the prompt assertion fail, then change only the runner's public main prompt and rerun the negative gate.
 
+- [ ] **Step 6: Preserve usage through service wrappers with TDD**
+
+Add a local OpenAI-compatible usage response to `bins/zen-agent-service/tests/model_generation_smoke.rs`, pass it through `SwitchableChatModel -> ConfiguredChatModel -> OpenAiCompatibleChatModel`, and assert exact `11/7/18` usage. Observe `None`, then implement usage delegation in both wrappers while preserving `model_for_attempt` and `attempt.request_timeout` behavior.
+
+Run:
+
+```powershell
+cargo test -p zen-agent-service --test model_generation_smoke
+cargo test -p zen-agent-llm-bridge --test taiyi_chat_model_smoke
+cargo test -p zen-agent-app --test v0192_m5_semantic_renderer_smoke
+cargo test -p zen-agent-app --test v0192_m5_semantic_evidence_smoke
+```
+
+Expected: 3/3, 8/8, 4/4 and 2/2 pass. Commit and rebuild release binaries before any further live attempt; all earlier observations contribute zero samples.
+
 ---
 
 ### Task 3: Run the bounded paid preflight
