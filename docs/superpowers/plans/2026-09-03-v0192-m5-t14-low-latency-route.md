@@ -160,6 +160,8 @@ Commit Steps 8–9 and require a clean worktree. The changed production prompt, 
 
 After a diagnostic live batch reports three consecutive `payload_shaped_output` fallbacks followed by breaker-open `digest_missing`, add a RED preflight contract assertion for `summary must be plain text, not a JSON object or array`. Strengthen only the semantic system contract; do not relax `PayloadShapedOutput`. Re-run the semantic preflight and assembler focused tests, commit, rebuild, and restart paid preflight at 0/3 using the formal `runtime_history` input shape. Each preflight summary must contain `[fact:runtime_history]` and must not be enclosed as an object or array.
 
+If the negative-only instruction still yields a payload-shaped preflight response, stop that batch immediately and use one bounded diagnostic with a valid outer JSON/plain-text summary example. On success, add a generic `example.key` shape example to the production contract under a new RED assertion; require the model to replace it with every actual input stable key. Commit and restart again rather than relaxing the assembler.
+
 ---
 
 ### Task 3: Run the bounded paid preflight
