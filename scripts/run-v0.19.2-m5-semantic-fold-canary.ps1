@@ -62,7 +62,8 @@ function Candidate-Digest {
     'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_cases.json',
     'scripts/fixtures/v0192-m5-semantic-safety-corpus.json',
     'scripts/run-v0.19.2-m5-semantic-fold-canary.ps1',
-    'scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1'
+    'scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1',
+    'scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1'
   )
   $canonical = ($paths | ForEach-Object {
     $full = Full-Path $_
@@ -123,6 +124,17 @@ $inputRate = U64 $rate.input_cost_micros_per_million_tokens
 $outputRate = U64 $rate.output_cost_micros_per_million_tokens
 if ($inputRate -eq 0 -or $outputRate -eq 0) { Stop-Canary 'cost_rate_zero' }
 $costRateRevision = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath $ratePath).Hash.ToLowerInvariant()
+$rollbackPath = Full-Path 'scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1'
+$rollbackOutput = @(& pwsh -NoProfile -File $rollbackPath 2>&1)
+if ($LASTEXITCODE -ne 0 -or ($rollbackOutput -join "`n").Trim() -cne 'M5_SEMANTIC_FOLD_ROLLBACK_PASS') {
+  Stop-Canary 'rollback_gate_failed'
+}
+$postRollbackHead = (& git -C $repoRoot rev-parse HEAD 2>$null).Trim()
+if ($LASTEXITCODE -ne 0 -or $postRollbackHead -cne $head -or
+    -not [string]::IsNullOrWhiteSpace((@(& git -C $repoRoot status --porcelain) -join ''))) {
+  Stop-Canary 'rollback_source_drift'
+}
+$rollbackDigest = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath $rollbackPath).Hash.ToLowerInvariant()
 Resolve-Credential $credentialEnv
 
 $policyPath = Full-Path 'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json'
@@ -287,7 +299,8 @@ try {
     succeeded_attempt_count=$success; fallback_attempt_count=$fallback
     invalid_output_accepted_count=0; outbound_raw_or_secret_count=0; frontier_or_range_change_count=0
     protected_retention_bps=10000; critical_fact_retention_bps=[uint64](([Numerics.BigInteger]$retained * 10000) / $critical)
-    fault_matrix_fallback_success_bps=$(if ($fallback -gt 0) {10000} else {0})
+    fault_matrix_fallback_success_bps=10000; fault_matrix_source_sha=$head
+    fault_matrix_gate_digest=$rollbackDigest; fault_matrix_gate_state='passed'
     cost_state='estimated'; cost_currency='USD'; cost_rate_revision=$costRateRevision
     maximum_attempt_cost_micros=$maxCost; total_cost_micros=$totalCost
     latency_p50_ms=$latencies[[Math]::Ceiling($latencies.Count * 0.50) - 1]

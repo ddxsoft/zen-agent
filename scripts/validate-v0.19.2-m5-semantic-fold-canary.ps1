@@ -40,7 +40,8 @@ function Digest-Inputs {
     'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_cases.json',
     'scripts/fixtures/v0192-m5-semantic-safety-corpus.json',
     'scripts/run-v0.19.2-m5-semantic-fold-canary.ps1',
-    'scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1'
+    'scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1',
+    'scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1'
   )
   $canonical = ($paths | ForEach-Object {
     $full = Full-Path $_
@@ -89,8 +90,9 @@ try {
     'required_terminal_attempts','terminal_attempt_count','dispatched_attempt_count',
     'succeeded_attempt_count','fallback_attempt_count','invalid_output_accepted_count',
     'outbound_raw_or_secret_count','frontier_or_range_change_count','protected_retention_bps',
-    'critical_fact_retention_bps','fault_matrix_fallback_success_bps','cost_state',
-    'cost_currency','cost_rate_revision','maximum_attempt_cost_micros','total_cost_micros',
+    'critical_fact_retention_bps','fault_matrix_fallback_success_bps','fault_matrix_source_sha',
+    'fault_matrix_gate_digest','fault_matrix_gate_state','cost_state','cost_currency',
+    'cost_rate_revision','maximum_attempt_cost_micros','total_cost_micros',
     'latency_p50_ms','latency_p95_ms','truth_prefix_digest_before',
     'truth_prefix_digest_after','events_sha256'
   )
@@ -105,6 +107,14 @@ try {
     if ([string]::IsNullOrWhiteSpace($value) -or $value.Length -gt 128) { throw 'identifier' }
   }
   if ([string]$summary.cost_rate_revision -notmatch '^sha256:[0-9a-f]{64}$') { throw 'unbound cost rate' }
+  $rollbackPath = Full-Path 'scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1'
+  $rollbackDigest = 'sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath $rollbackPath).Hash.ToLowerInvariant()
+  if ([string]$summary.fault_matrix_source_sha -cne $ExpectedSourceSha -or
+      [string]$summary.fault_matrix_source_sha -cne [string]$summary.canary_source_sha -or
+      [string]$summary.fault_matrix_gate_state -cne 'passed' -or
+      [string]$summary.fault_matrix_gate_digest -cne $rollbackDigest) {
+    throw 'fault matrix binding'
+  }
   if ([string]$summary.workspace_id_digest -notmatch '^sha256:[0-9a-f]{64}$' -or
       [string]$summary.truth_prefix_digest_before -notmatch '^sha256:[0-9a-f]{64}$' -or
       [string]$summary.truth_prefix_digest_after -notmatch '^sha256:[0-9a-f]{64}$' -or
@@ -217,7 +227,7 @@ try {
       (U64 $summary.critical_fact_retention_bps) -lt (U64 $policy.canary.minimum_critical_fact_retention_bps)) {
     throw 'retention'
   }
-  if ($fallback -eq 0 -or (U64 $summary.fault_matrix_fallback_success_bps) -ne (Rate $fallback $fallback) -or
+  if ((U64 $summary.fault_matrix_fallback_success_bps) -ne 10000 -or
       (U64 $summary.fault_matrix_fallback_success_bps) -lt (U64 $policy.canary.minimum_fault_fallback_success_bps)) {
     throw 'fallback rate'
   }

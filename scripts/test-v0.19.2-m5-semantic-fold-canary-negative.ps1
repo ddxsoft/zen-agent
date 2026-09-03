@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $validator = Join-Path $PSScriptRoot 'validate-v0.19.2-m5-semantic-fold-canary.ps1'
 $runner = Join-Path $PSScriptRoot 'run-v0.19.2-m5-semantic-fold-canary.ps1'
+$rollback = Join-Path $PSScriptRoot 'test-v0.19.2-m5-semantic-fold-rollback.ps1'
 $testRoot = Join-Path $repoRoot ('target/v0192-m5-negative-' + [guid]::NewGuid().ToString('N'))
 $summaryPath = Join-Path $testRoot 'summary.json'
 $eventsPath = Join-Path $testRoot 'events.jsonl'
@@ -24,6 +25,21 @@ foreach ($requiredFragment in @(
     throw "runner does not preserve sanitized blocked evidence: $requiredFragment"
   }
 }
+$rollbackInvocation = '$rollbackOutput = @(& pwsh -NoProfile -File $rollbackPath 2>&1)'
+$rollbackIndex = $runnerSource.IndexOf($rollbackInvocation, [StringComparison]::Ordinal)
+$credentialIndex = $runnerSource.IndexOf('Resolve-Credential $credentialEnv', [StringComparison]::Ordinal)
+if ($rollbackIndex -lt 0 -or $credentialIndex -lt 0 -or $rollbackIndex -gt $credentialIndex) {
+  throw 'runner does not execute rollback before provider credential resolution'
+}
+foreach ($requiredBinding in @(
+  'fault_matrix_source_sha=$head',
+  'fault_matrix_gate_digest=$rollbackDigest',
+  "fault_matrix_gate_state='passed'"
+)) {
+  if ($runnerSource -notmatch [regex]::Escape($requiredBinding)) {
+    throw "runner does not bind rollback evidence: $requiredBinding"
+  }
+}
 
 function Write-Json([string]$Path, $Value) {
   [IO.File]::WriteAllText($Path, (($Value | ConvertTo-Json -Depth 20) + "`n"), [Text.UTF8Encoding]::new($false))
@@ -37,7 +53,8 @@ function Candidate-Digest {
     'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_cases.json',
     'scripts/fixtures/v0192-m5-semantic-safety-corpus.json',
     'scripts/run-v0.19.2-m5-semantic-fold-canary.ps1',
-    'scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1'
+    'scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1',
+    'scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1'
   )
   $canonical = ($paths | ForEach-Object { "$_=$((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $repoRoot $_)).Hash.ToLowerInvariant())" }) -join "`n"
   Hash-Text $canonical
@@ -79,7 +96,9 @@ function New-Summary {
     succeeded_attempt_count=16; fallback_attempt_count=16; invalid_output_accepted_count=0
     outbound_raw_or_secret_count=0; frontier_or_range_change_count=0
     protected_retention_bps=10000; critical_fact_retention_bps=10000
-    fault_matrix_fallback_success_bps=10000; cost_state='estimated'; cost_currency='USD'
+    fault_matrix_fallback_success_bps=10000; fault_matrix_source_sha=$head
+    fault_matrix_gate_digest=('sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath $rollback).Hash.ToLowerInvariant())
+    fault_matrix_gate_state='passed'; cost_state='estimated'; cost_currency='USD'
     cost_rate_revision=('sha256:' + 'd'.PadLeft(64,'d')); maximum_attempt_cost_micros=100; total_cost_micros=3200
     latency_p50_ms=100; latency_p95_ms=100
     truth_prefix_digest_before=('sha256:' + 'c'.PadLeft(64,'c'))
@@ -106,6 +125,13 @@ try {
   $summary = New-Summary; Write-Fixture $events $summary
   $valid = Invoke-Validator
   if ($valid.Code -ne 0 -or $valid.Output -cne 'PASS') { throw "valid fixture blocked: $($valid.Output)" }
+
+  foreach ($event in $events) { $event.terminal_state = 'succeeded'; $event.fallback_reason = '' }
+  $summary.succeeded_attempt_count = 32; $summary.fallback_attempt_count = 0
+  Write-Fixture $events $summary
+  $allSuccess = Invoke-Validator
+  if ($allSuccess.Code -ne 0 -or $allSuccess.Output -cne 'PASS') { throw "all-success fixture blocked: $($allSuccess.Output)" }
+
   $sourceMismatch = Invoke-Validator ('0' * 40)
   if ($sourceMismatch.Code -eq 0 -or $sourceMismatch.Output -cne 'BLOCKED') { throw 'source mismatch passed' }
 
@@ -132,7 +158,10 @@ try {
   Expect-Blocked 'invalid output pseudo boolean' { param($e,$s) $e[0].invalid_output_accepted = 'false' }
   Expect-Blocked 'leakage marker' { param($e,$s) $e[0].fallback_reason = 'authorization: bearer synthetic' }
   Expect-Blocked 'range drift' { param($e,$s) $e[0].candidate_frontier_after = 2 }
-  Expect-Blocked 'fallback below 10000' { param($e,$s) $s.fault_matrix_fallback_success_bps = 9999 }
+  Expect-Blocked 'fault matrix rate below 10000' { param($e,$s) $s.fault_matrix_fallback_success_bps = 9999 }
+  Expect-Blocked 'fault matrix source mismatch' { param($e,$s) $s.fault_matrix_source_sha = '0' * 40 }
+  Expect-Blocked 'fault matrix state mismatch' { param($e,$s) $s.fault_matrix_gate_state = 'failed' }
+  Expect-Blocked 'fault matrix digest mismatch' { param($e,$s) $s.fault_matrix_gate_digest = 'sha256:' + ('0' * 64) }
   Expect-Blocked 'extra field' { param($e,$s) $e[0].extra_field = 'x' }
   Expect-Blocked 'duplicate identity' { param($e,$s) $e[1].invocation_id_digest = $e[0].invocation_id_digest }
   Expect-Blocked 'zero denominator' { param($e,$s) $e[0].critical_key_count = 0; $e[0].retained_critical_key_count = 0 }
