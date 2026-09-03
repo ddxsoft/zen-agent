@@ -145,6 +145,7 @@ fn preflight_builds_two_message_tools_empty_guarded_request() {
     let system = &prepared.request.messages[0].content;
     assert!(system.contains("For every stable_key in the input"));
     assert!(system.contains("exact marker [fact:<stable_key>]"));
+    assert!(system.contains("summary must be plain text, not a JSON object or array"));
 }
 
 #[test]

@@ -156,6 +156,10 @@ pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1
 
 Commit Steps 8–9 and require a clean worktree. The changed production prompt, assembler, validator and candidate-tree inputs invalidate every earlier preflight and formal observation; rebuild release binaries, then restart Task 3 at 0/3 and Task 4 at 0/32.
 
+- [ ] **Step 11: Align the prompt with the existing payload-shape safety gate**
+
+After a diagnostic live batch reports three consecutive `payload_shaped_output` fallbacks followed by breaker-open `digest_missing`, add a RED preflight contract assertion for `summary must be plain text, not a JSON object or array`. Strengthen only the semantic system contract; do not relax `PayloadShapedOutput`. Re-run the semantic preflight and assembler focused tests, commit, rebuild, and restart paid preflight at 0/3 using the formal `runtime_history` input shape. Each preflight summary must contain `[fact:runtime_history]` and must not be enclosed as an object or array.
+
 ---
 
 ### Task 3: Run the bounded paid preflight
