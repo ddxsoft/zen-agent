@@ -20,7 +20,7 @@ use crate::{
     task::workflow::tool_calls::ParsedToolPrompt,
 };
 
-pub(crate) type ProviderCostEstimator =
+pub type ProviderCostEstimator =
     Arc<dyn Fn(ProviderCostEstimateRequest) -> ProviderCostEstimate + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -262,6 +262,11 @@ pub fn estimate_messages_units_for_test(messages: &[zen_agent_domain::ModelMessa
 pub use app::composition::boundaries::model::load_model_loop_events_from_store_for_test;
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
+#[doc(hidden)]
+pub use app::core_types::{
+    ProviderCostEstimate as ProviderCostEstimateForTest,
+    ProviderCostEstimator as ProviderCostEstimatorForTest,
+};
 pub use app::recall_rollout::{
     resolve_recall_runtime_decision, RecallProductionPath, RecallRuntimeDecision,
     RecallRuntimeDecisionReason, RECALL_PROMOTION_CORPUS_DIGEST, RECALL_PROMOTION_POLICY_DIGEST,
@@ -747,8 +752,9 @@ pub use session::workflow::semantic_fold::{
     classify_semantic_seed as classify_semantic_seed_for_test,
     extract_semantic_render_input as extract_semantic_render_input_for_test,
     prepare_semantic_request as prepare_semantic_request_for_test,
+    semantic_attempt_telemetry as semantic_attempt_telemetry_for_test,
     validate_semantic_dispatch_binding as validate_semantic_dispatch_binding_for_test,
-    PreparedSemanticRequest,
+    ChatModelSemanticRenderer, PreparedSemanticRequest, SemanticAttemptTelemetry,
 };
 pub use session::workflow::submit_prompt::ensure_submit_current_user_once as ensure_submit_current_user_once_for_test;
 pub use session::workflow::submit_prompt::run_bounded_frontier as run_submit_bounded_frontier_for_test;

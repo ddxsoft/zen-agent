@@ -48,6 +48,7 @@ mod runtime_event_store;
 mod runtime_resolver;
 mod sandbox_profile;
 mod scheduler_operations;
+mod semantic_renderer;
 mod session_skill_store;
 mod session_store;
 mod skill_candidate_store;
@@ -234,6 +235,9 @@ pub use scheduler_operations::{
     SchedulerQueueMetricsRecord, SchedulerQueueQuery, SchedulerRecoveryPreviewCandidate,
     SchedulerRecoveryPreviewRequest, SCHEDULER_OPERATOR_REASON_MAX_CHARS,
     SCHEDULER_QUEUE_LIMIT_MAX,
+};
+pub use semantic_renderer::{
+    SemanticRenderPortOutcome, SemanticRenderPortResult, SemanticRendererPort,
 };
 pub use session_skill_store::{
     CleanupSessionSkillProposalEvent, CleanupSessionSkillProposalsOutcome,
