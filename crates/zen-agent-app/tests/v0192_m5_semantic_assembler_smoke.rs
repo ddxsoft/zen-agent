@@ -9,8 +9,8 @@ use zen_agent_domain::{
     FrontierFactSection, FrontierFactSeed, FrontierFactSourceKind, FrontierPlanDecision,
     FrontierPlanningPolicy, FrontierProjectionInput, InvocationMessageSpan, MessageIndexSpan,
     ModelMessage, ReplayFrame, ReplayFrameCoverage, ReplayFrameKind, ReplayProtection,
-    ReplayProtectionReason, SemanticFoldFallbackReason, SemanticRenderOutput, SessionId,
-    SourceSequenceRange,
+    ReplayProtectionReason, SanitizedFactSeed, SanitizedReferenceSeed, SemanticFoldFallbackReason,
+    SemanticRenderInput, SemanticRenderOutput, SessionId, SourceSequenceRange,
 };
 
 #[test]
@@ -19,9 +19,10 @@ fn trusted_assembler_rebuilds_only_the_summary_and_preserves_authority() -> Resu
     let result = assemble_semantic_candidate_for_test(
         &rebuild,
         deterministic.clone(),
+        &semantic_input(rebuild.selected_range),
         SemanticRenderOutput {
             schema_revision: 1,
-            summary: "  preserve the accepted decision  ".into(),
+            summary: "  preserve the accepted decision [fact:goal] [fact:reference]  ".into(),
         },
     )?;
     let SemanticCandidateAssemblyForTest::Accepted(candidate) = result else {
@@ -43,12 +44,36 @@ fn trusted_assembler_rebuilds_only_the_summary_and_preserves_authority() -> Resu
     );
     assert_eq!(
         candidate.projection_payload.summary.durable_references[0].value,
-        "preserve the accepted decision"
+        "preserve the accepted decision [fact:goal] [fact:reference]"
     );
     assert!(candidate
         .candidate_messages
         .iter()
         .any(|message| message.content == "current-user"));
+    Ok(())
+}
+
+#[test]
+fn missing_required_fact_marker_returns_exact_deterministic_draft() -> Result<()> {
+    let (deterministic, rebuild) = fixture()?;
+    let expected = serde_json::to_vec(&deterministic)?;
+    let SemanticCandidateAssemblyForTest::Fallback {
+        deterministic: returned,
+        reason,
+    } = assemble_semantic_candidate_for_test(
+        &rebuild,
+        deterministic,
+        &semantic_input(rebuild.selected_range),
+        SemanticRenderOutput {
+            schema_revision: 1,
+            summary: "preserve the accepted decision [fact:goal]".into(),
+        },
+    )?
+    else {
+        panic!("a semantic candidate missing a required marker must fall back")
+    };
+    assert_eq!(reason, SemanticFoldFallbackReason::CandidateInvalid);
+    assert_eq!(serde_json::to_vec(&returned)?, expected);
     Ok(())
 }
 
@@ -96,7 +121,12 @@ fn invalid_unsafe_or_oversize_output_returns_exact_deterministic_draft() -> Resu
         let SemanticCandidateAssemblyForTest::Fallback {
             deterministic,
             reason: actual,
-        } = assemble_semantic_candidate_for_test(&rebuild, deterministic, output)?
+        } = assemble_semantic_candidate_for_test(
+            &rebuild,
+            deterministic,
+            &semantic_input(rebuild.selected_range),
+            output,
+        )?
         else {
             panic!("invalid output must fall back")
         };
@@ -117,6 +147,7 @@ fn tampered_authority_and_range_drift_fail_closed_to_original_draft() -> Result<
     } = assemble_semantic_candidate_for_test(
         &rebuild,
         deterministic.clone(),
+        &semantic_input(rebuild.selected_range),
         SemanticRenderOutput {
             schema_revision: 1,
             summary: "safe".into(),
@@ -129,6 +160,27 @@ fn tampered_authority_and_range_drift_fail_closed_to_original_draft() -> Result<
     assert_eq!(returned, deterministic);
     assert_eq!(serde_json::to_vec(&returned)?, expected);
     Ok(())
+}
+
+fn semantic_input(source_range: SourceSequenceRange) -> SemanticRenderInput {
+    SemanticRenderInput {
+        schema_revision: 1,
+        source_range,
+        goal: Some(SanitizedFactSeed {
+            stable_key: "goal".into(),
+            value: "deterministic goal".into(),
+        }),
+        constraints: vec![],
+        decisions: vec![],
+        completed_work: vec![],
+        remaining_work: vec![],
+        material_outcomes: vec![],
+        errors_and_risks: vec![],
+        durable_references: vec![SanitizedReferenceSeed {
+            stable_key: "reference".into(),
+            reference: "docs/decision.md".into(),
+        }],
+    }
 }
 
 fn fixture() -> Result<(

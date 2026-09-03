@@ -75,7 +75,8 @@ impl SemanticRendererPort for TestRenderer {
                 outcome: match outcome {
                     TestOutcome::Safe => SemanticRenderPortOutcome::Output(SemanticRenderOutput {
                         schema_revision: 1,
-                        summary: "preserve the accepted decision".to_owned(),
+                        summary: "preserve the accepted decision [fact:shareable.goal.primary]"
+                            .to_owned(),
                     }),
                     TestOutcome::Output(summary) => {
                         SemanticRenderPortOutcome::Output(SemanticRenderOutput {

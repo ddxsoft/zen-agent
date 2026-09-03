@@ -12,7 +12,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{ModelAttemptContext, ModelRouteDescriptor};
 
-const SEMANTIC_SYSTEM_CONTRACT: &str = "Return one JSON object with exactly schema_revision and summary. Preserve every critical marker in the form [fact:<stable_key>]. Do not call tools.";
+const SEMANTIC_SYSTEM_CONTRACT: &str = "Return one JSON object with exactly schema_revision and summary. For every stable_key in the input, preserve its fact or reference and include the exact marker [fact:<stable_key>] in summary. Do not call tools.";
 
 #[derive(Debug, Clone)]
 pub struct PreparedSemanticRequest {

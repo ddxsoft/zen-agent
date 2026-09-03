@@ -142,6 +142,9 @@ fn preflight_builds_two_message_tools_empty_guarded_request() {
     assert!(prepared.request.tools.is_empty());
     assert!(prepared.estimated_input_units > 0);
     assert_eq!(prepared.route_identity.route_id, "primary");
+    let system = &prepared.request.messages[0].content;
+    assert!(system.contains("For every stable_key in the input"));
+    assert!(system.contains("exact marker [fact:<stable_key>]"));
 }
 
 #[test]

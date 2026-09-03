@@ -2,7 +2,7 @@ use anyhow::Result;
 use zen_agent_domain::{
     FrontierCandidateDraft, FrontierCheckpointDelta, FrontierDecisionEvidence, FrontierFactSection,
     FrontierFactSeed, FrontierFactSourceKind, FrontierSkipReason, SemanticFoldFallbackReason,
-    SemanticFoldPolicy, SemanticRenderOutput,
+    SemanticFoldPolicy, SemanticRenderInput, SemanticRenderOutput,
 };
 
 use crate::session::{
@@ -26,12 +26,25 @@ pub enum SemanticCandidateAssembly {
 pub fn assemble_semantic_candidate(
     rebuild: &FrontierSemanticRebuildContext,
     deterministic: FrontierCandidateDraft,
+    input: &SemanticRenderInput,
     output: SemanticRenderOutput,
 ) -> Result<SemanticCandidateAssembly> {
     if !authority_is_intact(rebuild, &deterministic) {
         return Ok(fallback(
             deterministic,
             SemanticFoldFallbackReason::RangeDrift,
+        ));
+    }
+    if input.source_range != rebuild.selected_range {
+        return Ok(fallback(
+            deterministic,
+            SemanticFoldFallbackReason::RangeDrift,
+        ));
+    }
+    if input.validate().is_err() {
+        return Ok(fallback(
+            deterministic,
+            SemanticFoldFallbackReason::CandidateInvalid,
         ));
     }
     if output.schema_revision != 1 {
@@ -77,6 +90,12 @@ pub fn assemble_semantic_candidate(
         return Ok(fallback(
             deterministic,
             SemanticFoldFallbackReason::OutputOversize,
+        ));
+    }
+    if !retains_all_markers(input, &summary) {
+        return Ok(fallback(
+            deterministic,
+            SemanticFoldFallbackReason::CandidateInvalid,
         ));
     }
 
@@ -269,6 +288,33 @@ fn fallback(
 
 fn normalize_summary(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn retains_all_markers(input: &SemanticRenderInput, summary: &str) -> bool {
+    let fact_sections = [
+        input.constraints.as_slice(),
+        input.decisions.as_slice(),
+        input.completed_work.as_slice(),
+        input.remaining_work.as_slice(),
+        input.material_outcomes.as_slice(),
+        input.errors_and_risks.as_slice(),
+    ];
+    input
+        .goal
+        .iter()
+        .all(|fact| contains_marker(summary, &fact.stable_key))
+        && fact_sections
+            .into_iter()
+            .flatten()
+            .all(|fact| contains_marker(summary, &fact.stable_key))
+        && input
+            .durable_references
+            .iter()
+            .all(|reference| contains_marker(summary, &reference.stable_key))
+}
+
+fn contains_marker(summary: &str, stable_key: &str) -> bool {
+    summary.contains(&format!("[fact:{stable_key}]"))
 }
 
 fn contains_secret_like(value: &str) -> bool {

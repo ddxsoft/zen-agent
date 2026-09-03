@@ -242,7 +242,12 @@ pub async fn execute_semantic_fold(
     let mut final_observation = observation;
     if let Some(result) = result {
         if let SemanticRenderPortOutcome::Output(output) = result.outcome {
-            match assemble_semantic_candidate(rebuild, deterministic.clone(), output)? {
+            match assemble_semantic_candidate(
+                rebuild,
+                deterministic.clone(),
+                &prepared.input,
+                output,
+            )? {
                 SemanticCandidateAssembly::Accepted(candidate) => {
                     selected = candidate;
                     attempt_state = SemanticFoldAttemptState::Succeeded;

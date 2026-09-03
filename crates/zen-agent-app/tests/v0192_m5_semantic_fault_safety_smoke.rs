@@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
 
 use anyhow::Result;
 use zen_agent_app::{
-    assemble_semantic_candidate_for_test, execute_semantic_fold_for_test, SemanticAttemptRegistry,
+    assemble_semantic_candidate_for_test, execute_semantic_fold_for_test,
+    extract_semantic_render_input_for_test, SemanticAttemptRegistry,
     SemanticCandidateAssemblyForTest,
 };
 use zen_agent_domain::{
@@ -229,7 +230,13 @@ async fn provider_output_and_semantic_store_faults_always_return_exact_fallback(
 #[test]
 fn range_prefix_protected_and_checkpoint_tampering_stays_on_deterministic_truth() -> Result<()> {
     for mutation in 0..5 {
-        let (deterministic, mut rebuild, _) = fixture()?;
+        let (deterministic, mut rebuild, facts) = fixture()?;
+        let input = extract_semantic_render_input_for_test(
+            rebuild.selected_range,
+            &facts,
+            &zen_agent_domain::SemanticFoldPolicy::v0192_canary(),
+        )
+        .expect("fixture facts must produce semantic input");
         match mutation {
             0 => rebuild.selected_range = zen_agent_domain::SourceSequenceRange::new(1, 6)?,
             1 => rebuild.selected_event_count += 1,
@@ -249,6 +256,7 @@ fn range_prefix_protected_and_checkpoint_tampering_stays_on_deterministic_truth(
         let assembled = assemble_semantic_candidate_for_test(
             &rebuild,
             deterministic.clone(),
+            &input,
             SemanticRenderOutput {
                 schema_revision: 1,
                 summary: "safe compact result".to_owned(),
