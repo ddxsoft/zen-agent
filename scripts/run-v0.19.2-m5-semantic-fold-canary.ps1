@@ -66,6 +66,40 @@ function Safe-Cli-Error-Code($Lines) {
   } catch {}
   return 'failed'
 }
+function Safe-Terminal-Reason($Record) {
+  if ([string]$Record.terminal_state -cne 'fell_back') { return 'unknown' }
+  $candidate = [string]$Record.fallback_reason
+  $allowed = @(
+    'disabled',
+    'workspace_not_allowlisted',
+    'route_not_allowlisted',
+    'route_drift',
+    'policy_missing',
+    'policy_mismatch',
+    'classification_denied',
+    'sanitizer_uncertain',
+    'input_oversize',
+    'input_units_exceeded',
+    'final_guard_blocked',
+    'breaker_open',
+    'duplicate_candidate',
+    'breaker_store_read_failed',
+    'breaker_store_write_failed',
+    'timeout',
+    'provider_failure',
+    'invalid_schema',
+    'empty_summary',
+    'output_oversize',
+    'secret_like_output',
+    'payload_shaped_output',
+    'unexpected_tool_call',
+    'range_drift',
+    'candidate_invalid',
+    'no_measurable_benefit'
+  )
+  if ($allowed -ccontains $candidate) { return $candidate }
+  return 'unknown'
+}
 function Candidate-Digest {
   $paths = @(
     'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json',
@@ -293,6 +327,13 @@ try {
       Stop-Canary 'sanitized_observation_failed'
     }
     $record = (($observed -join [Environment]::NewLine) | ConvertFrom-Json)
+    foreach ($field in @('input_tokens', 'output_tokens', 'total_tokens')) {
+      $property = $record.PSObject.Properties[$field]
+      if ($null -eq $property -or $null -eq $property.Value -or [string]$property.Value -notmatch '^(0|[1-9][0-9]*)$') {
+        $safeUsageReason = Safe-Terminal-Reason $record
+        Stop-Canary ('invalid_usage_' + $safeUsageReason)
+      }
+    }
     $inputTokens = U64 $record.input_tokens; $outputTokens = U64 $record.output_tokens; $totalTokens = U64 $record.total_tokens
     if (([Numerics.BigInteger]$inputTokens + $outputTokens) -ne $totalTokens) { Stop-Canary 'usage_total_mismatch' }
     $record.cost_state = 'estimated'

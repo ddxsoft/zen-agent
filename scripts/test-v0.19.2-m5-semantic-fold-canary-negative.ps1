@@ -43,7 +43,9 @@ foreach ($requiredBinding in @(
 foreach ($requiredDiagnostic in @(
   'Safe-Cli-Error-Code $ask',
   'Stop-Canary (''provider_call_'' + $safeProviderReason)',
-  'Stop-Canary (''sanitized_observation_'' + $safeObservationReason)'
+  'Stop-Canary (''sanitized_observation_'' + $safeObservationReason)',
+  'Safe-Terminal-Reason $record',
+  'Stop-Canary (''invalid_usage_'' + $safeUsageReason)'
 )) {
   if ($runnerSource -notmatch [regex]::Escape($requiredDiagnostic)) {
     throw "runner does not preserve safe diagnostics: $requiredDiagnostic"

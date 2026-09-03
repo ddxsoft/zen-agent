@@ -168,6 +168,12 @@ If that generic positive example is not stable for 3/3, stop at the first failur
 
 If the final strict-contract preflight still returns `payload_shaped`, stop on that first call and permanently reject `Qwen/Qwen3-30B-A3B-Instruct-2507` for T14. Do not add JSON Schema to the bridge in this milestone, parse nested payloads, relax the assembler, or retry the route. Record the rejection and recommend exactly one replacement: `deepseek-ai/DeepSeek-V4-Flash` at USD `130000/280000` microdollars per million input/output tokens. Require explicit route confirmation before editing the ignored profile or issuing its paid preflight; after confirmation, restart at 0/3 with the strict production contract.
 
+- [ ] **Step 13: Reject the incomplete-usage DeepSeek batch and preserve a safe terminal reason**
+
+If the confirmed `deepseek-ai/DeepSeek-V4-Flash` route passes 3/3 preflight but any formal terminal observation has missing or non-integer usage, stop immediately and invalidate the whole batch. Do not resume after the last successful ordinal and do not estimate usage. Add a RED runner-source contract requiring `Safe-Terminal-Reason $record` and `Stop-Canary ('invalid_usage_' + $safeUsageReason)`, then whitelist only the canonical `SemanticFoldFallbackReason` values. For any success, unknown state or non-canonical reason, emit only `invalid_usage_unknown`.
+
+Record the observed 21 successful terminals followed by the invalid-usage attempt at ordinal 22 against source `44275de6b8da6f99265a5740e9bcf327b6518f15`; no evidence from that batch is publishable. Permanently reject that exact route for T14 and recommend exactly one replacement: `Qwen/Qwen3-8B` at USD `60000/60000` microdollars per million input/output tokens. Require explicit confirmation before editing the ignored profile or issuing paid calls, then restart at 0/3 with the strict production contract.
+
 ---
 
 ### Task 3: Run the bounded paid preflight
@@ -177,12 +183,12 @@ If the final strict-contract preflight still returns `payload_shaped`, stop on t
 - Modify, ignored: `target/v0.19.2-m5/profile/semantic-fold-cost-rate.json`
 
 **Interfaces:**
-- Consumes: `SILICONFLOW_API_KEY`, `https://api.siliconflow.cn/v1`, the exact model `Qwen/Qwen3-30B-A3B-Instruct-2507`, and USD rates `90000/300000` microdollars per million tokens.
+- Consumes: `SILICONFLOW_API_KEY`, `https://api.siliconflow.cn/v1`, the explicitly confirmed exact replacement model and its documented USD rates.
 - Produces: three non-persisted preflight verdicts; it produces no repository evidence.
 
 - [ ] **Step 1: Verify the exact model remains in the provider catalog**
 
-Issue authenticated `GET /v1/models` without printing the credential. Require exactly one returned ID equal to `Qwen/Qwen3-30B-A3B-Instruct-2507`; otherwise stop with `BLOCKED model_catalog_mismatch`.
+Issue authenticated `GET /v1/models` without printing the credential. Require exactly one returned ID equal to the confirmed replacement model; otherwise stop with `BLOCKED model_catalog_mismatch`.
 
 - [ ] **Step 2: Execute exactly three representative requests**
 
@@ -192,7 +198,7 @@ Expected per ordinal: status success, exact two-field semantic JSON, complete co
 
 - [ ] **Step 3: Configure the ignored qualification profile**
 
-Set both `chat_model.model` and `semantic_fold.route_allowlist[0].model_id` to `Qwen/Qwen3-30B-A3B-Instruct-2507`. Set the rate manifest model to that exact ID, currency to `USD`, and input/output rates to `90000`/`300000`. Read back and assert the three model identities agree and the semantic workspace remains exactly `default`.
+Set both `chat_model.model` and `semantic_fold.route_allowlist[0].model_id` to the confirmed replacement model. Set the rate manifest to the same exact model ID, `USD`, and its approved input/output rates. Read back and assert the three model identities agree and the semantic workspace remains exactly `default`.
 
 ---
 
