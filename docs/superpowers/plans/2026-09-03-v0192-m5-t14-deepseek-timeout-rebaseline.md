@@ -151,7 +151,7 @@ Expected: commit succeeds and the worktree is clean.
 **Files:**
 - Read: `target/v0.19.2-m5/profile/service.json` (ignored)
 - Read: `target/v0.19.2-m5/profile/semantic-fold-cost-rate.json` (ignored)
-- Create then delete: `target/v0.19.2-m5/preflight-deepseek-v3.ps1` (ignored)
+- Create then delete: `target/v0.19.2-m5/preflight-deepseek-v3.mjs` (ignored)
 
 **Interfaces:**
 - Consumes: clean committed policy-v3 HEAD, `SILICONFLOW_API_KEY`, exact DeepSeek profile identity and approved rates.
@@ -192,7 +192,9 @@ Expected: exits 0 with no credential or raw profile output.
 
 - [ ] **Step 3: Create the bounded ignored preflight script**
 
-Create `target/v0.19.2-m5/preflight-deepseek-v3.ps1` with the following complete body:
+2026-09-04 transport amendment: the original PowerShell `HttpClient` cannot acquire a local Schannel credential (`SEC_E_NO_CREDENTIALS`) even though DNS/TCP and OpenSSL certificate verification succeed. Use Node built-in `fetch` (OpenSSL) for this temporary preflight only. Preserve the exact endpoints, request bodies, credential source and every validation/budget below; do not use a TLS verification bypass. The production runner remains the Reqwest/Rustls binary path.
+
+The historical PowerShell body below defines the normative request and validation semantics. Implement the amended temporary `.mjs` with byte-equivalent JSON values and equivalent checked arithmetic; it may emit only the same catalog count, ordinal elapsed/usage/cost fields and terminal PASS label.
 
 ```powershell
 param()
@@ -285,12 +287,12 @@ try {
 - [ ] **Step 4: Execute exactly 0/3 and delete the temporary script**
 
 ```powershell
-pwsh -NoProfile -File target/v0.19.2-m5/preflight-deepseek-v3.ps1
+node target/v0.19.2-m5/preflight-deepseek-v3.mjs
 ```
 
 Expected: exact catalog count is 1, three ordinals report complete consistent usage, each latency is at most `12000 ms`, each cost is at most `5000` microdollars, and the final line is `M5_DEEPSEEK_V3_PREFLIGHT_PASS`.
 
-Delete `target/v0.19.2-m5/preflight-deepseek-v3.ps1` immediately after success or failure. Do not retain its in-memory response data. On any failure, stop the plan and do not execute Task 3.
+Delete `target/v0.19.2-m5/preflight-deepseek-v3.mjs` immediately after success or failure. Do not retain its in-memory response data. On any failure, stop the plan and do not execute Task 3.
 
 ---
 
