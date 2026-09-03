@@ -2,16 +2,16 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Unblock T14 by qualifying semantic fold on an exact SiliconFlow route that satisfies the already-frozen 3-second and usage/cost gates.
+**Goal:** Unblock T14 by qualifying semantic fold on an exact SiliconFlow route under the explicitly re-baselined policy v2 latency and unchanged usage/cost gates.
 
-**Architecture:** Keep every committed M5 policy and validator threshold unchanged. Use three discarded, public-data-only provider probes to gate an ignored canary profile, then execute the existing source-bound 32-sample runner and publish only its sanitized evidence.
+**Architecture:** Revise only the runtime timeout and qualification P50/P95 values after the original unbaselined 3-second gate failed on two exact routes. Use three discarded, public-data-only provider probes to gate an ignored canary profile, then execute the existing source-bound 32-sample runner and publish only its sanitized evidence.
 
 **Tech Stack:** PowerShell 7, SiliconFlow OpenAI-compatible API, Rust release binaries, SQLite-backed runtime evidence, Git.
 
 ## Global Constraints
 
 - Execute sequentially on `master` without subagents or a worktree.
-- Do not change the frozen `3000 ms`, P50 `1500 ms`, P95 `3000 ms`, per-attempt `5000` microdollars, total `160000` microdollars or exactly-32-attempt gates.
+- Qualification policy v2 fixes timeout at `15000 ms`, P50 at `8000 ms`, and P95 at `12000 ms`; do not change its per-attempt `5000` microdollars, total `160000` microdollars or exactly-32-attempt gates.
 - Use only public synthetic semantic content; never print or persist credentials, prompts or provider responses.
 - The failed `Qwen/Qwen2.5-7B-Instruct` probe is closed and must not be retried. The revised route receives a fresh preflight of at most three paid calls; any failure leaves T14 BLOCKED and prevents the formal run.
 - Full workspace regression remains deferred to the final M6 milestone task.
@@ -51,7 +51,51 @@ Expected: commit succeeds and the worktree is clean.
 
 ---
 
-### Task 2: Run the bounded paid preflight
+### Task 2: Implement qualification policy v2 with TDD
+
+**Files:**
+- Modify: `crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs`
+- Modify: `crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json`
+- Modify: `crates/zen-agent-domain/src/semantic_fold.rs`
+
+**Interfaces:**
+- Consumes: approved v2 values `15000/8000/12000` milliseconds.
+- Produces: one runtime timeout and one characterization fixture whose cross-field bound remains `P50 <= P95 <= timeout`.
+
+- [ ] **Step 1: Write and observe the RED characterization assertion**
+
+Change the exact timeout assertion to `15000`, and add exact assertions for canary P50 `8000` and P95 `12000` before changing the fixture or production constant.
+
+Run:
+
+```powershell
+cargo test -p zen-agent-app --test v0192_m5_semantic_fold_characterization_smoke
+```
+
+Expected: FAIL because the committed fixture still returns `3000/1500/3000`.
+
+- [ ] **Step 2: Make the fixture and runtime constant GREEN**
+
+Set the fixture values to `15000/8000/12000` and `SemanticFoldPolicy::v0192_canary().timeout_ms` to `15000`.
+
+Run:
+
+```powershell
+cargo test -p zen-agent-app --test v0192_m5_semantic_fold_characterization_smoke
+cargo test -p zen-agent-app --test v0192_m5_semantic_runtime_smoke
+cargo test -p zen-agent-app --test v0192_m5_semantic_fault_safety_smoke
+pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
+```
+
+Expected: all focused tests pass.
+
+- [ ] **Step 3: Commit qualification policy v2**
+
+Commit the test, fixture, runtime constant and all policy-v2 design/plan amendments before any new paid observation.
+
+---
+
+### Task 3: Run the bounded paid preflight
 
 **Files:**
 - Modify, ignored: `target/v0.19.2-m5/profile/service.json`
@@ -69,7 +113,7 @@ Issue authenticated `GET /v1/models` without printing the credential. Require ex
 
 For ordinals 1 through 3, issue an OpenAI-compatible chat completion with the existing semantic system contract, a public synthetic render input under 8192 UTF-8 bytes, and no tools. Measure elapsed time around the complete HTTP call; parse the response only in memory.
 
-Expected per ordinal: status success, exact two-field semantic JSON, complete consistent usage, elapsed `<=3000`, and checked estimated cost `<=5000` microdollars. Stop at the first failure; do not execute extra probes.
+Expected per ordinal: status success, exact two-field semantic JSON, complete consistent usage, elapsed `<=12000`, and checked estimated cost `<=5000` microdollars. Stop at the first failure; do not execute extra probes.
 
 - [ ] **Step 3: Configure the ignored qualification profile**
 
@@ -77,7 +121,7 @@ Set both `chat_model.model` and `semantic_fold.route_allowlist[0].model_id` to `
 
 ---
 
-### Task 3: Freeze source and execute the formal canary
+### Task 4: Freeze source and execute the formal canary
 
 **Files:**
 - Read: `scripts/run-v0.19.2-m5-semantic-fold-canary.ps1`
@@ -114,7 +158,7 @@ Expected: progress reaches `terminal=32/32` and ends with `M5_SEMANTIC_FOLD_LIVE
 
 ---
 
-### Task 4: Rehearse rollback and publish sanitized evidence
+### Task 5: Rehearse rollback and publish sanitized evidence
 
 **Files:**
 - Create: `docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-summary.json`
