@@ -297,7 +297,13 @@ try {
   }
   Write-Json $tempSummary $summary
   $validation = @(& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'validate-v0.19.2-m5-semantic-fold-canary.ps1') -SourceMode Exact -ExpectedSourceSha $head -SummaryPath $tempSummary -EventsPath $tempEvents 2>&1)
-  if ($LASTEXITCODE -ne 0 -or ($validation -join "`n").Trim() -cne 'PASS') { Stop-Canary 'validation_failed' }
+  if ($LASTEXITCODE -ne 0 -or ($validation -join "`n").Trim() -cne 'PASS') {
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $outputFull)) | Out-Null
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $eventsFull)) | Out-Null
+    Copy-Item -LiteralPath $tempSummary -Destination ($outputFull + '.blocked')
+    Copy-Item -LiteralPath $tempEvents -Destination ($eventsFull + '.blocked')
+    Stop-Canary 'validation_failed'
+  }
   [IO.Directory]::CreateDirectory((Split-Path -Parent $eventsFull)) | Out-Null
   Move-Item -LiteralPath $tempSummary -Destination $outputFull
   Move-Item -LiteralPath $tempEvents -Destination $eventsFull

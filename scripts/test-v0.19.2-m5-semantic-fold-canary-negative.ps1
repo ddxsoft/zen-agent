@@ -14,6 +14,16 @@ $runnerSource = Get-Content -Raw -LiteralPath $runner
 if ($runnerSource -notmatch [regex]::Escape('Do not call tools. Reply exactly OK.')) {
   throw 'runner main prompt does not prohibit tool calls'
 }
+foreach ($requiredFragment in @(
+  '$outputFull + ''.blocked''',
+  '$eventsFull + ''.blocked''',
+  'Copy-Item -LiteralPath $tempSummary',
+  'Copy-Item -LiteralPath $tempEvents'
+)) {
+  if ($runnerSource -notmatch [regex]::Escape($requiredFragment)) {
+    throw "runner does not preserve sanitized blocked evidence: $requiredFragment"
+  }
+}
 
 function Write-Json([string]$Path, $Value) {
   [IO.File]::WriteAllText($Path, (($Value | ConvertTo-Json -Depth 20) + "`n"), [Text.UTF8Encoding]::new($false))

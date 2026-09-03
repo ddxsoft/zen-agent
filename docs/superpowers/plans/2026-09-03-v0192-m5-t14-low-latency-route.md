@@ -126,6 +126,10 @@ cargo test -p zen-agent-app --test v0192_m5_semantic_evidence_smoke
 
 Expected: 3/3, 8/8, 4/4 and 2/2 pass. Commit and rebuild release binaries before any further live attempt; all earlier observations contribute zero samples.
 
+- [ ] **Step 7: Preserve sanitized diagnostics when final validation blocks**
+
+Add a RED runner-source contract to the negative gate requiring `.blocked` summary/events copies. On validator failure, copy only the already-sanitized temp pair to the requested ignored paths with `.blocked` suffixes, then retain the original `validation_failed` exception. Passing evidence behavior is unchanged.
+
 ---
 
 ### Task 3: Run the bounded paid preflight
