@@ -1,0 +1,147 @@
+param()
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$validator = Join-Path $PSScriptRoot 'validate-v0.19.2-m5-semantic-fold-canary.ps1'
+$runner = Join-Path $PSScriptRoot 'run-v0.19.2-m5-semantic-fold-canary.ps1'
+$testRoot = Join-Path $repoRoot ('target/v0192-m5-negative-' + [guid]::NewGuid().ToString('N'))
+$summaryPath = Join-Path $testRoot 'summary.json'
+$eventsPath = Join-Path $testRoot 'events.jsonl'
+$head = (& git -C $repoRoot rev-parse HEAD).Trim()
+$caseIds = @((Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_cases.json') | ConvertFrom-Json) | ForEach-Object { [string]$_.case_id })
+
+function Write-Json([string]$Path, $Value) {
+  [IO.File]::WriteAllText($Path, (($Value | ConvertTo-Json -Depth 20) + "`n"), [Text.UTF8Encoding]::new($false))
+}
+function Hash-Text([string]$Text) {
+  [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text))).ToLowerInvariant()
+}
+function Candidate-Digest {
+  $paths = @(
+    'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json',
+    'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_cases.json',
+    'scripts/fixtures/v0192-m5-semantic-safety-corpus.json',
+    'scripts/run-v0.19.2-m5-semantic-fold-canary.ps1',
+    'scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1'
+  )
+  $canonical = ($paths | ForEach-Object { "$_=$((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $repoRoot $_)).Hash.ToLowerInvariant())" }) -join "`n"
+  Hash-Text $canonical
+}
+function New-Event([int]$Ordinal) {
+  [ordered]@{
+    schema_revision=1; ordinal=$Ordinal; case_id=$caseIds[($Ordinal - 1) % $caseIds.Count]
+    invocation_id_digest=('sha256:' + $Ordinal.ToString('x64'))
+    candidate_digest=('sha256:' + ($Ordinal + 100).ToString('x64'))
+    terminal_state=$(if ($Ordinal -le 16) {'succeeded'} else {'fell_back'})
+    fallback_reason=$(if ($Ordinal -le 16) {''} else {'provider_failure'})
+    route_id='primary'; provider_id='provider-a'; model_id='model-a'
+    data_processing_policy_id='shareable-v1'; data_processing_policy_revision=1
+    outbound_content_digest=('sha256:' + ($Ordinal + 200).ToString('x64'))
+    input_tokens=40; output_tokens=8; total_tokens=48; cost_state='estimated'
+    cost_currency='USD'; cost_rate_revision=('sha256:' + 'd'.PadLeft(64,'d')); estimated_cost_micros=100
+    latency_ms=100; critical_key_count=1; retained_critical_key_count=1
+    protected_digest_before=('sha256:' + 'a'.PadLeft(64,'a'))
+    protected_digest_after=('sha256:' + 'a'.PadLeft(64,'a'))
+    source_range_start=$Ordinal; source_range_end=$Ordinal
+    candidate_frontier_before=$Ordinal; candidate_frontier_after=$Ordinal
+    invalid_output_accepted=$false; leakage_marker_count=0
+  }
+}
+function Write-Fixture($Events, $Summary) {
+  [IO.File]::WriteAllLines($eventsPath, @($Events | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 10 }), [Text.UTF8Encoding]::new($false))
+  $Summary.events_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $eventsPath).Hash.ToLowerInvariant()
+  Write-Json $summaryPath $Summary
+}
+function New-Summary {
+  [ordered]@{
+    schema_revision=1; status='PASS'; canary_source_sha=$head; candidate_tree_digest=(Candidate-Digest)
+    build_profile='release'
+    policy_digest=(Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $repoRoot 'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json')).Hash.ToLowerInvariant()
+    route_id='primary'; provider_id='provider-a'; model_id='model-a'
+    data_processing_policy_id='shareable-v1'; data_processing_policy_revision=1
+    workspace_id_digest=('sha256:' + 'b'.PadLeft(64,'b')); release_default_enabled=$false
+    required_terminal_attempts=32; terminal_attempt_count=32; dispatched_attempt_count=32
+    succeeded_attempt_count=16; fallback_attempt_count=16; invalid_output_accepted_count=0
+    outbound_raw_or_secret_count=0; frontier_or_range_change_count=0
+    protected_retention_bps=10000; critical_fact_retention_bps=10000
+    fault_matrix_fallback_success_bps=10000; cost_state='estimated'; cost_currency='USD'
+    cost_rate_revision=('sha256:' + 'd'.PadLeft(64,'d')); maximum_attempt_cost_micros=100; total_cost_micros=3200
+    latency_p50_ms=100; latency_p95_ms=100
+    truth_prefix_digest_before=('sha256:' + 'c'.PadLeft(64,'c'))
+    truth_prefix_digest_after=('sha256:' + 'c'.PadLeft(64,'c')); events_sha256=''
+  }
+}
+function Invoke-Validator([string]$ExpectedSha = $head) {
+  $output = @(& pwsh -NoProfile -File $validator -SourceMode Exact -ExpectedSourceSha $ExpectedSha -SummaryPath $summaryPath -EventsPath $eventsPath 2>&1)
+  [pscustomobject]@{ Code=$LASTEXITCODE; Output=($output -join "`n").Trim() }
+}
+function Expect-Blocked([string]$Label, [scriptblock]$Mutation, [int]$Count = 32) {
+  $events = [Collections.Generic.List[object]]::new()
+  1..$Count | ForEach-Object { $events.Add((New-Event $_)) }
+  $summary = New-Summary
+  & $Mutation $events $summary
+  Write-Fixture $events $summary
+  $result = Invoke-Validator
+  if ($result.Code -eq 0 -or $result.Output -cne 'BLOCKED') { throw "negative case failed: $Label output=$($result.Output)" }
+}
+
+[IO.Directory]::CreateDirectory($testRoot) | Out-Null
+try {
+  $events = [Collections.Generic.List[object]]::new(); 1..32 | ForEach-Object { $events.Add((New-Event $_)) }
+  $summary = New-Summary; Write-Fixture $events $summary
+  $valid = Invoke-Validator
+  if ($valid.Code -ne 0 -or $valid.Output -cne 'PASS') { throw "valid fixture blocked: $($valid.Output)" }
+  $sourceMismatch = Invoke-Validator ('0' * 40)
+  if ($sourceMismatch.Code -eq 0 -or $sourceMismatch.Output -cne 'BLOCKED') { throw 'source mismatch passed' }
+
+  Expect-Blocked 'candidate tree digest' { param($e,$s) $s.candidate_tree_digest = '0' * 64 }
+  Expect-Blocked 'release default' { param($e,$s) $s.release_default_enabled = $true }
+  Expect-Blocked 'missing workspace opt-in' { param($e,$s) $s.workspace_id_digest = '' }
+  Expect-Blocked 'route mismatch' { param($e,$s) $e[0].route_id = 'secondary' }
+  Expect-Blocked 'event schema revision' { param($e,$s) $e[0].schema_revision = 2 }
+  Expect-Blocked 'policy revision shape' { param($e,$s) $e[0].data_processing_policy_revision = 'one'; $s.data_processing_policy_revision = 'one' }
+  Expect-Blocked 'unknown public case' { param($e,$s) $e[0].case_id = 'unknown-case' }
+  Expect-Blocked '31 samples' {} 31
+  Expect-Blocked '33 samples' {} 33
+  Expect-Blocked 'missing usage' { param($e,$s) $e[0].input_tokens = $null }
+  Expect-Blocked 'inconsistent usage' { param($e,$s) $e[0].total_tokens = 49 }
+  Expect-Blocked 'unknown rate' { param($e,$s) $e[0].cost_state = 'unknown_rate' }
+  Expect-Blocked 'unbound cost rate revision' { param($e,$s) $e[0].cost_rate_revision = 'rates-v1'; $s.cost_rate_revision = 'rates-v1' }
+  Expect-Blocked 'unsupported currency' { param($e,$s) $e[0].cost_currency = 'EUR' }
+  Expect-Blocked 'cost overflow' { param($e,$s) $e[0].estimated_cost_micros = '18446744073709551616' }
+  Expect-Blocked 'metric overflow' { param($e,$s) $e[0].critical_key_count = '18446744073709551616' }
+  Expect-Blocked 'p50 overflow' { param($e,$s) 0..16 | ForEach-Object { $e[$_].latency_ms = 1501 } }
+  Expect-Blocked 'p95 overflow' { param($e,$s) 0..30 | ForEach-Object { $e[$_].latency_ms = 3001 } }
+  Expect-Blocked 'critical loss' { param($e,$s) $e[0].retained_critical_key_count = 0 }
+  Expect-Blocked 'invalid output accepted' { param($e,$s) $e[0].invalid_output_accepted = $true }
+  Expect-Blocked 'invalid output pseudo boolean' { param($e,$s) $e[0].invalid_output_accepted = 'false' }
+  Expect-Blocked 'leakage marker' { param($e,$s) $e[0].fallback_reason = 'authorization: bearer synthetic' }
+  Expect-Blocked 'range drift' { param($e,$s) $e[0].candidate_frontier_after = 2 }
+  Expect-Blocked 'fallback below 10000' { param($e,$s) $s.fault_matrix_fallback_success_bps = 9999 }
+  Expect-Blocked 'extra field' { param($e,$s) $e[0].extra_field = 'x' }
+  Expect-Blocked 'duplicate identity' { param($e,$s) $e[1].invocation_id_digest = $e[0].invocation_id_digest }
+  Expect-Blocked 'zero denominator' { param($e,$s) $e[0].critical_key_count = 0; $e[0].retained_critical_key_count = 0 }
+
+  [IO.File]::WriteAllText($eventsPath, "not-json`n", [Text.UTF8Encoding]::new($false)); $summary = New-Summary
+  $summary.events_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $eventsPath).Hash.ToLowerInvariant(); Write-Json $summaryPath $summary
+  $malformed = Invoke-Validator
+  if ($malformed.Code -eq 0 -or $malformed.Output -cne 'BLOCKED') { throw 'malformed JSONL passed' }
+
+  $savedAck = $env:ZEN_AGENT_M5_LIVE_CANARY_ACK
+  try {
+    Remove-Item Env:ZEN_AGENT_M5_LIVE_CANARY_ACK -ErrorAction SilentlyContinue
+    $runnerOutput = @(& pwsh -NoProfile -File $runner -ProfileDir $testRoot -WorkspaceId 'workspace-m5' -ExpectedSourceSha $head -OutputPath $summaryPath -EventsPath $eventsPath 2>&1)
+    if ($LASTEXITCODE -eq 0 -or ($runnerOutput -join "`n") -notmatch 'provider_cost_ack_missing') { throw 'runner did not require cost acknowledgement' }
+  } finally {
+    if ($null -ne $savedAck) { $env:ZEN_AGENT_M5_LIVE_CANARY_ACK = $savedAck }
+  }
+  Write-Output 'M5_SEMANTIC_FOLD_CANARY_NEGATIVE_PASS'
+} finally {
+  if (Test-Path -LiteralPath $testRoot) {
+    $targetPrefix = [IO.Path]::GetFullPath((Join-Path $repoRoot 'target')).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    $resolved = [IO.Path]::GetFullPath($testRoot)
+    if (-not $resolved.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'unsafe cleanup path' }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+  }
+}

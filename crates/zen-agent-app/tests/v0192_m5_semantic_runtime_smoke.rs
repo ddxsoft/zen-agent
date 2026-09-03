@@ -13,14 +13,15 @@ use zen_agent_app::{
     FrontierPlanInputForTest, RuntimeTestBuilder, SemanticAttemptRegistry,
 };
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, ChatCompletionRequest, ContextBudgetEnvelope,
-    ContextBudgetPolicy, FrontierBaseIdentity, FrontierCandidateDraft, FrontierFactSection,
-    FrontierFactSeed, FrontierFactSourceKind, FrontierPlanDecision, FrontierPlanningPolicy,
-    FrontierProjectionInput, FrontierRuntimeMode, InvocationMessageSpan, MessageIndexSpan,
-    ModelMessage, ReplayFrame, ReplayFrameCoverage, ReplayFrameKind, ReplayProtection,
-    ReplayProtectionReason, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SemanticFoldAttemptState, SemanticFoldFallbackReason, SemanticFoldRuntimeConfig,
-    SemanticRenderOutput, SemanticRouteAllowlistEntry, SemanticRouteIdentity, SourceSequenceRange,
+    resolve_semantic_fold_runtime, AssistantTurnCompletedPayload, CalibrationRolloutPolicy,
+    ChatCompletionRequest, ContextBudgetEnvelope, ContextBudgetPolicy, FrontierBaseIdentity,
+    FrontierCandidateDraft, FrontierFactSection, FrontierFactSeed, FrontierFactSourceKind,
+    FrontierPlanDecision, FrontierPlanningPolicy, FrontierProjectionInput, FrontierRuntimeMode,
+    InvocationMessageSpan, MessageIndexSpan, ModelMessage, RecallRolloutPolicy, ReplayFrame,
+    ReplayFrameCoverage, ReplayFrameKind, ReplayProtection, ReplayProtectionReason, RuntimeEventId,
+    RuntimeEventKind, RuntimeEventRecord, SemanticFoldAttemptState, SemanticFoldFallbackReason,
+    SemanticFoldRuntimeConfig, SemanticFoldRuntimeInput, SemanticRenderOutput,
+    SemanticRouteAllowlistEntry, SemanticRouteIdentity, SourceSequenceRange,
     UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
@@ -259,6 +260,104 @@ async fn one_registry_never_allows_a_second_provider_call() -> Result<()> {
     );
     assert_eq!(second.selected_draft, deterministic);
     Ok(())
+}
+
+#[tokio::test]
+async fn semantic_fold_rollback_keeps_guards_and_other_policies_stable() -> Result<()> {
+    let recall = RecallRolloutPolicy::release_default();
+    let calibration = CalibrationRolloutPolicy::release_default();
+    let frontier = FrontierPlanningPolicy::v0191_default();
+    let unchanged = (recall.clone(), calibration.clone(), frontier.clone());
+    let (deterministic, rebuild, facts) = fixture()?;
+    let store = store().await?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let renderer = RecordingRenderer {
+        calls: calls.clone(),
+        outcome: Outcome::Safe,
+    };
+
+    let enabled = config("workspace-m5", false);
+    let first_decision = runtime_decision(&enabled, "workspace-m5");
+    assert!(first_decision.semantic_final_guard_required);
+    assert!(first_decision.main_final_guard_required);
+    let first = execute_semantic_fold_for_test(
+        &enabled,
+        Some(&renderer),
+        &store,
+        None,
+        "workspace-m5",
+        "rollback-enabled",
+        &rebuild,
+        deterministic.clone(),
+        &facts,
+        &mut SemanticAttemptRegistry::default(),
+    )
+    .await?;
+    assert_eq!(first.semantic_provider_call_count, 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let killed = config("workspace-m5", true);
+    let second_decision = runtime_decision(&killed, "workspace-m5");
+    assert!(second_decision.semantic_final_guard_required);
+    assert!(second_decision.main_final_guard_required);
+    let second = execute_semantic_fold_for_test(
+        &killed,
+        Some(&renderer),
+        &store,
+        None,
+        "workspace-m5",
+        "rollback-killed",
+        &rebuild,
+        deterministic.clone(),
+        &facts,
+        &mut SemanticAttemptRegistry::default(),
+    )
+    .await?;
+    assert_eq!(second.semantic_provider_call_count, 0);
+    assert_eq!(second.selected_draft, deterministic);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let removed = config("another-workspace", false);
+    let third_decision = runtime_decision(&removed, "workspace-m5");
+    assert!(third_decision.semantic_final_guard_required);
+    assert!(third_decision.main_final_guard_required);
+    let third = execute_semantic_fold_for_test(
+        &removed,
+        Some(&renderer),
+        &store,
+        None,
+        "workspace-m5",
+        "rollback-opt-out",
+        &rebuild,
+        deterministic.clone(),
+        &facts,
+        &mut SemanticAttemptRegistry::default(),
+    )
+    .await?;
+    assert_eq!(third.semantic_provider_call_count, 0);
+    assert_eq!(third.selected_draft, deterministic);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!((recall, calibration, frontier), unchanged);
+    Ok(())
+}
+
+fn runtime_decision(
+    config: &SemanticFoldRuntimeConfig,
+    workspace_id: &str,
+) -> zen_agent_domain::SemanticFoldRuntimeDecision {
+    resolve_semantic_fold_runtime(SemanticFoldRuntimeInput {
+        globally_enabled: config.enabled,
+        kill_switch: config.kill_switch,
+        workspace_id,
+        workspace_allowlist: &config.workspace_allowlist,
+        route_id: "primary",
+        provider_id: "provider-a",
+        model_id: "model-a",
+        route_allowlist: &config.route_allowlist,
+        policy_id: Some("shareable-v1"),
+        policy_revision: Some(1),
+        fallback_route_index: None,
+    })
 }
 
 fn config(workspace: &str, kill_switch: bool) -> SemanticFoldRuntimeConfig {
