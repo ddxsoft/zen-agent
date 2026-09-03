@@ -145,9 +145,10 @@ fn preflight_builds_two_message_tools_empty_guarded_request() {
     let system = &prepared.request.messages[0].content;
     assert!(system.contains("For every stable_key in the input"));
     assert!(system.contains("exact marker [fact:<stable_key>]"));
-    assert!(system.contains("summary must be plain text, not a JSON object or array"));
+    assert!(system.contains("summary value MUST be one plain-text JSON string"));
+    assert!(system.contains("Never put { or } inside summary"));
     assert!(system.contains(
-        r#"Valid shape example: {"schema_revision":1,"summary":"[fact:example.key] plain-text fact or reference"}. Replace example.key with every input stable_key."#
+        r#"Correct: {"schema_revision":1,"summary":"[fact:example.key] plain-text fact or reference"}. Wrong: {"schema_revision":1,"summary":{"example.key":"fact"}}."#
     ));
 }
 

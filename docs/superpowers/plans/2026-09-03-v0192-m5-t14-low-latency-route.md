@@ -162,6 +162,8 @@ After a diagnostic live batch reports three consecutive `payload_shaped_output` 
 
 If the negative-only instruction still yields a payload-shaped preflight response, stop that batch immediately and use one bounded diagnostic with a valid outer JSON/plain-text summary example. On success, add a generic `example.key` shape example to the production contract under a new RED assertion; require the model to replace it with every actual input stable key. Commit and restart again rather than relaxing the assembler.
 
+If that generic positive example is not stable for 3/3, stop at the first failure. Test one final bounded strict prompt with Correct/Wrong shapes, a single-string requirement, marker-first ordering, and a ban on `{}` inside summary. Only if that diagnostic passes may the production contract adopt it under RED/GREEN tests and restart 0/3. A subsequent preflight failure rejects this exact route.
+
 ---
 
 ### Task 3: Run the bounded paid preflight
