@@ -174,6 +174,12 @@ If the confirmed `deepseek-ai/DeepSeek-V4-Flash` route passes 3/3 preflight but 
 
 Record the observed 21 successful terminals followed by the invalid-usage attempt at ordinal 22 against source `44275de6b8da6f99265a5740e9bcf327b6518f15`; no evidence from that batch is publishable. Permanently reject that exact route for T14 and recommend exactly one replacement: `Qwen/Qwen3-8B` at USD `60000/60000` microdollars per million input/output tokens. Require explicit confirmation before editing the ignored profile or issuing paid calls, then restart at 0/3 with the strict production contract.
 
+- [x] **Step 14: Execute the explicitly authorized DeepSeek requalification once**
+
+Treat the operator's explicit rerun request as a one-batch override of Step 13, without changing any threshold or inheriting prior samples. On frozen HEAD `9bb6035f690ebe26d543d632d21d649a1028a89a`, rebuild release, pass the negative and rollback gates, and execute a fresh 0/3 preflight followed by a fresh 0/32 formal batch only if preflight passes.
+
+Observed result: preflight passed 3/3 at `4074/2260/1710 ms`, with complete usage and estimated costs `188/76/65` microdollars. The formal batch produced 10 consecutive `succeeded` terminals; ordinal 11 stopped as `invalid_usage_timeout`. Invalidate the whole batch, publish no evidence, issue no replacement request, and keep the exact DeepSeek route rejected for T14.
+
 ---
 
 ### Task 3: Run the bounded paid preflight
