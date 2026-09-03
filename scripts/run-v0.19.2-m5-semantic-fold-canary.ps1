@@ -216,21 +216,22 @@ if mode == 'seed':
     row = con.execute('SELECT COALESCE(MAX(sequence_no),0) FROM runtime_events WHERE session_id=?', (session_id,)).fetchone()
     seq = int(row[0]) + 1
     seed_task_id = f'public-seed-{ordinal}'
-    typed_critical = [
-      ('TaskStateChanged', {'task_id':seed_task_id, 'from_state':'running', 'to_state':'completed', 'reason':'public-canary'}),
-      ('ContextFinalGuardEvaluated', {
-        'task_id':seed_task_id, 'model_call_id':f'public-model-{ordinal}', 'attempt_id':f'public-attempt-{ordinal}',
-        'provider':'openai-compatible', 'model':'deepseek-ai/DeepSeek-V4-Flash', 'state':'safe',
-        'reason':'within_hard_limit', 'estimated_input_units':100, 'hard_input_limit_units':1000,
-        'remaining_reducible_stage_count':0, 'degraded_stage_count':0, 'provider_call_allowed':True
-      })
-    ]
-    for kind, payload in typed_critical:
-        con.execute('INSERT INTO runtime_events(event_id,session_id,sequence_no,event_kind,payload_json,recorded_at) VALUES(?,?,?,?,?,?)',
-          (str(uuid.uuid4()),session_id,seq,kind,json.dumps(payload,separators=(',',':')),f'2026-09-03T00:00:{seq%60:02d}Z'))
-        seq += 1
     marker = f"public-canary-{ordinal}"
     for turn in range(14):
+        typed_critical = [
+          ('TaskStateChanged', {'task_id':seed_task_id, 'from_state':'running', 'to_state':'completed', 'reason':'public-canary'})
+        ] if turn % 2 == 0 else [
+          ('ContextFinalGuardEvaluated', {
+            'task_id':seed_task_id, 'model_call_id':f'public-model-{ordinal}-{turn}', 'attempt_id':f'public-attempt-{ordinal}-{turn}',
+            'provider':'openai-compatible', 'model':'deepseek-ai/DeepSeek-V4-Flash', 'state':'safe',
+            'reason':'within_hard_limit', 'estimated_input_units':100, 'hard_input_limit_units':1000,
+            'remaining_reducible_stage_count':0, 'degraded_stage_count':0, 'provider_call_allowed':True
+          })
+        ]
+        for kind, payload in typed_critical:
+            con.execute('INSERT INTO runtime_events(event_id,session_id,sequence_no,event_kind,payload_json,recorded_at) VALUES(?,?,?,?,?,?)',
+              (str(uuid.uuid4()),session_id,seq,kind,json.dumps(payload,separators=(',',':')),f'2026-09-03T00:00:{seq%60:02d}Z'))
+            seq += 1
         bodies = [
           ('UserPromptSubmitted', {'turn_id':f'public-{ordinal}-{turn}', 'prompt_text':marker + ' ' + ('x'*2000)}),
           ('AssistantTurnCompleted', {'task_id':f'public-task-{ordinal}-{turn}', 'turn_id':f'public-{ordinal}-{turn}', 'assistant_text':'public synthetic acknowledgement ' + marker + ' ' + ('y'*2000)})

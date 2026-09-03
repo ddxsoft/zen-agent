@@ -77,6 +77,11 @@ if ($runnerSource -match [regex]::Escape("critical_markers = ' '.join") -or
     $runnerSource -match [regex]::Escape('for item in critical_cases if str(item[''stable_key'']) in compressed')) {
   throw 'runner retention evidence still scores unprojected fixture text'
 }
+$turnSeedIndex = $runnerSource.IndexOf('for turn in range(14):', [StringComparison]::Ordinal)
+$typedSeedIndex = $runnerSource.IndexOf("('TaskStateChanged',", $turnSeedIndex, [StringComparison]::Ordinal)
+if ($turnSeedIndex -lt 0 -or $typedSeedIndex -lt 0) {
+  throw 'runner typed critical seed is not interleaved with each foldable message pair'
+}
 
 function Write-Json([string]$Path, $Value) {
   [IO.File]::WriteAllText($Path, (($Value | ConvertTo-Json -Depth 20) + "`n"), [Text.UTF8Encoding]::new($false))
