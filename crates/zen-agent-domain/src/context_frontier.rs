@@ -28,6 +28,7 @@ pub enum FrontierFactSourceKind {
     UserMessage,
     AssistantMessage,
     MaterialToolOutcome,
+    RuntimeEventProjection,
     LegacyProjection,
     RawToolPayload,
 }

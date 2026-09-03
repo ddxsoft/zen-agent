@@ -2,8 +2,8 @@ use serde_json::json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    FrontierFactSection, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
-    SourceSequenceRange,
+    FrontierFactSection, FrontierFactSourceKind, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SessionId, SourceSequenceRange,
 };
 
 fn event(
@@ -78,6 +78,10 @@ fn allowlisted_runtime_events_project_to_range_bound_typed_facts() {
         assert_eq!(
             fact.source_range,
             SourceSequenceRange::new(sequence, sequence).unwrap()
+        );
+        assert_eq!(
+            fact.source_kind,
+            FrontierFactSourceKind::RuntimeEventProjection
         );
         assert!(fact.stable_key.starts_with("shareable."));
         for poison in [

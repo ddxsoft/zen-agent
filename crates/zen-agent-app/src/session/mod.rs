@@ -28,6 +28,7 @@ pub mod workflow {
     pub mod replay_projection;
     pub mod replay_window_loader;
     pub mod resume_interrupt;
+    pub mod semantic_fold;
     pub mod skill_attachment;
     pub mod skill_context;
     pub mod submit_prompt;

@@ -95,7 +95,7 @@ fn project_event(
             };
             Ok(Some((
                 section,
-                FrontierFactSourceKind::AssistantMessage,
+                FrontierFactSourceKind::RuntimeEventProjection,
                 canonical_value([("to_state", payload.to_state)])?,
             )))
         }
@@ -118,7 +118,7 @@ fn project_event(
             }
             encode(
                 FrontierFactSection::MaterialToolOutcomes,
-                FrontierFactSourceKind::MaterialToolOutcome,
+                FrontierFactSourceKind::RuntimeEventProjection,
                 &SafeModelOutcome {
                     outcome: &payload.outcome,
                     output_text_len: payload.output_text_len,
@@ -157,7 +157,7 @@ fn project_event(
             }
             encode(
                 FrontierFactSection::MaterialToolOutcomes,
-                FrontierFactSourceKind::MaterialToolOutcome,
+                FrontierFactSourceKind::RuntimeEventProjection,
                 &SafeKnowledge {
                     state: &payload.state,
                     reason_codes: &payload.reason_codes,
@@ -190,7 +190,7 @@ fn project_event(
             }
             encode(
                 FrontierFactSection::ErrorsAndRisks,
-                FrontierFactSourceKind::AssistantMessage,
+                FrontierFactSourceKind::RuntimeEventProjection,
                 &SafeFailure {
                     category: &payload.category,
                     exhausted: payload.exhausted,
@@ -215,7 +215,7 @@ fn project_event(
             }
             encode(
                 FrontierFactSection::ErrorsAndRisks,
-                FrontierFactSourceKind::AssistantMessage,
+                FrontierFactSourceKind::RuntimeEventProjection,
                 &SafeInterruption {
                     category: &payload.category,
                     partial_output_preserved: payload.partial_output_preserved,
@@ -244,7 +244,7 @@ fn project_event(
             }
             encode(
                 FrontierFactSection::Decisions,
-                FrontierFactSourceKind::AssistantMessage,
+                FrontierFactSourceKind::RuntimeEventProjection,
                 &SafeApproval {
                     approval_state: &payload.approval_state,
                     decision: &payload.decision,
@@ -279,7 +279,7 @@ fn project_event(
             }
             encode(
                 FrontierFactSection::Constraints,
-                FrontierFactSourceKind::AssistantMessage,
+                FrontierFactSourceKind::RuntimeEventProjection,
                 &SafeGuard {
                     state: &payload.state,
                     reason: &payload.reason,
