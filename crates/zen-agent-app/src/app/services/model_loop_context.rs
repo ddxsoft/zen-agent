@@ -40,6 +40,10 @@ pub(crate) trait ModelLoopContextRuntimePort: Sync {
 
     fn frontier_projection_store(&self) -> Arc<dyn ContextProjectionStorePort>;
 
+    fn semantic_fold_runtime_dependencies(
+        &self,
+    ) -> crate::app::frontier_rollout::SemanticFoldRuntimeDependencies;
+
     async fn load_legacy_model_loop_events(
         &self,
         session: &SessionRecord,
@@ -257,6 +261,7 @@ impl ModelLoopContextService {
         )
         .await?;
         let protected_suffix_len = active_tool_chain_suffix_len(&applied_reduction.messages);
+        let semantic = runtime.semantic_fold_runtime_dependencies();
         crate::app::frontier_rollout::apply_frontier_rollout_to_messages(
             &mut applied_reduction.messages,
             &mut trace,
@@ -265,6 +270,8 @@ impl ModelLoopContextService {
             protected_suffix_len,
             &runtime.frontier_context_budget_policy(),
             runtime.frontier_projection_store().as_ref(),
+            &semantic,
+            &session.session_id.0.to_string(),
         )
         .await?;
         if let Some(ref guard_state) = applied_reduction.guard_state_update {

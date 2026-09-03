@@ -765,7 +765,8 @@ pub use session::workflow::semantic_fold::{
 #[doc(hidden)]
 pub use session::workflow::semantic_fold::{
     assemble_semantic_candidate as assemble_semantic_candidate_for_test,
-    SemanticCandidateAssembly as SemanticCandidateAssemblyForTest,
+    execute_semantic_fold as execute_semantic_fold_for_test, SemanticAttemptRegistry,
+    SemanticCandidateAssembly as SemanticCandidateAssemblyForTest, SemanticFoldExecutionResult,
 };
 pub use session::workflow::submit_prompt::ensure_submit_current_user_once as ensure_submit_current_user_once_for_test;
 pub use session::workflow::submit_prompt::run_bounded_frontier as run_submit_bounded_frontier_for_test;

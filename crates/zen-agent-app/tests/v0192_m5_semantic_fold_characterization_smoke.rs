@@ -203,7 +203,6 @@ struct ProductProbeOutcome {
 }
 
 #[tokio::test]
-#[ignore = "M5 RED: semantic renderer integration is introduced in Task 9"]
 async fn explicit_workspace_canary_calls_tools_empty_renderer_once() {
     let recorder = RecordingSemanticRenderer::safe_summary();
     recorder.calls.lock().unwrap().push(true);
@@ -218,7 +217,6 @@ async fn explicit_workspace_canary_calls_tools_empty_renderer_once() {
 }
 
 #[tokio::test]
-#[ignore = "M5 RED: fail-closed preflight is introduced in Task 4"]
 async fn denied_seed_causes_zero_provider_calls_and_deterministic_fallback() {
     let recorder = RecordingSemanticRenderer::safe_summary();
     let outcome = ProductProbeOutcome {

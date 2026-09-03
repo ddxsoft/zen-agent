@@ -9,11 +9,13 @@ use zen_agent_domain::{
     FrontierRuntimePolicySource, FrontierRuntimeResolutionInput, FrontierRuntimeResolutionReason,
     FrontierStoreAttemptId, MessageIndexSpan, ReplayFrame, ReplayFrameCoverage, ReplayFrameKind,
     ReplayInvocationLoadContext, ReplayProtection, ResolvedFrontierRuntimePolicy,
-    SessionContextProjectionId, SourceSequenceRange,
+    SemanticFoldAttemptState, SemanticFoldRuntimeConfig, SessionContextProjectionId,
+    SourceSequenceRange,
 };
 use zen_agent_ports::{
-    ContextProjectionStorePort, ExpectedFrontier, FrontierCommitCommand, SessionProjectionRowToken,
-    WorkspaceFrontierRuntimePolicyEnvelope, WorkspaceFrontierRuntimePolicyStorePort,
+    ContextProjectionStorePort, ExpectedFrontier, FrontierCommitCommand, SemanticRendererPort,
+    SessionProjectionRowToken, WorkspaceFrontierRuntimePolicyEnvelope,
+    WorkspaceFrontierRuntimePolicyStorePort,
 };
 
 use super::composition::{RuntimeArchitecture, RuntimeOptions};
@@ -22,15 +24,24 @@ use crate::session::{
     context_service::PromptContextSnapshot,
     workflow::{
         bounded_frontier::{
-            materialize_planned_frontier, run_mode_aware_frontier, select_frontier_messages,
-            FrontierCandidateRegistry, FrontierOwnedPlanInput, ValidatedFrontierCandidate,
+            run_mode_aware_frontier, select_frontier_messages, FrontierCandidateRegistry,
+            FrontierOwnedPlanInput, ValidatedFrontierCandidate,
         },
+        frontier::{materialize_frontier_candidate, plan_frontier_with_rebuild_context},
         frontier_commit::{FrontierCommitAttempt, FrontierConflictRecomputeStep},
         replay::SessionPromptContext,
         replay_projection::{ReplayProjectionDecodeStatus, ReplayProjectionPayload},
+        semantic_fold::{execute_semantic_fold, SemanticAttemptRegistry},
         submit_prompt::PromptAssemblyTrace,
     },
 };
+
+#[derive(Clone)]
+pub(crate) struct SemanticFoldRuntimeDependencies {
+    pub config: SemanticFoldRuntimeConfig,
+    pub renderer: Option<std::sync::Arc<dyn SemanticRendererPort>>,
+    pub provider_cost_estimator: Option<crate::app::core_types::ProviderCostEstimator>,
+}
 
 pub(crate) async fn resolve_frontier_runtime_policy(
     options: &RuntimeOptions,
@@ -111,6 +122,17 @@ impl RuntimeArchitecture {
             1,
             &self.options().context_budget_policy,
             self.context_projection_store(),
+            &SemanticFoldRuntimeDependencies {
+                config: self.options().semantic_fold_runtime_config.clone(),
+                renderer: self.options().semantic_renderer.clone(),
+                provider_cost_estimator: self.options().provider_cost_estimator.clone(),
+            },
+            &snapshot
+                .session_prompt_context
+                .frontier_invocation
+                .as_ref()
+                .map(|invocation| invocation.session_id.0.to_string())
+                .unwrap_or_else(|| "submit-frontier".to_owned()),
         )
         .await
     }
@@ -124,6 +146,8 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
     protected_suffix_len: usize,
     context_policy: &zen_agent_domain::ContextBudgetPolicy,
     store: &dyn ContextProjectionStorePort,
+    semantic: &SemanticFoldRuntimeDependencies,
+    invocation_id: &str,
 ) -> Result<()> {
     let Some(resolved) = session_context.frontier_policy else {
         return Ok(());
@@ -211,11 +235,41 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
         checkpoint_id: CompactionCheckpointId(Uuid::new_v4()),
         observed_at: OffsetDateTime::now_utc(),
     };
-    let Some((draft, materialized)) =
-        materialize_planned_frontier(plan.borrowed(), identity.clone())?
-    else {
+    let planned = plan_frontier_with_rebuild_context(plan.borrowed())?;
+    let zen_agent_domain::FrontierPlanDecision::Candidate(deterministic) = planned.decision else {
         return Ok(());
     };
+    let mut draft = deterministic.clone();
+    if resolved.effective_mode == FrontierRuntimeMode::Bounded {
+        let rebuild = planned
+            .rebuild
+            .as_ref()
+            .ok_or_else(|| anyhow!("semantic rebuild context missing for candidate"))?;
+        let mut registry = SemanticAttemptRegistry::default();
+        let execution = execute_semantic_fold(
+            &semantic.config,
+            semantic.renderer.as_deref(),
+            store,
+            semantic.provider_cost_estimator.as_ref(),
+            workspace_id,
+            invocation_id,
+            rebuild,
+            deterministic,
+            &plan.fact_seeds,
+            &mut registry,
+        )
+        .await?;
+        trace.semantic_fold_attempt_state = execution.attempt_state.as_str().to_owned();
+        trace.semantic_fold_fallback_reason = execution
+            .fallback_reason
+            .map(|reason| reason.as_str().to_owned());
+        trace.semantic_fold_provider_call_count = execution.semantic_provider_call_count;
+        draft = execution.selected_draft;
+    } else {
+        trace.semantic_fold_attempt_state =
+            SemanticFoldAttemptState::NotEvaluated.as_str().to_owned();
+    }
+    let materialized = materialize_frontier_candidate(draft.clone(), identity.clone())?;
     let attempt = FrontierCommitAttempt {
         command: FrontierCommitCommand {
             expected,

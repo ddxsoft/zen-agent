@@ -701,6 +701,16 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         self.handles.context_projections.clone()
     }
 
+    fn semantic_fold_runtime_dependencies(
+        &self,
+    ) -> crate::app::frontier_rollout::SemanticFoldRuntimeDependencies {
+        crate::app::frontier_rollout::SemanticFoldRuntimeDependencies {
+            config: self.options.semantic_fold_runtime_config.clone(),
+            renderer: self.options.semantic_renderer.clone(),
+            provider_cost_estimator: self.options.provider_cost_estimator.clone(),
+        }
+    }
+
     async fn load_legacy_model_loop_events(
         &self,
         session: &SessionRecord,
