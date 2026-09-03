@@ -13,7 +13,7 @@
 - Execute sequentially on `master` without subagents or a worktree.
 - Do not change the frozen `3000 ms`, P50 `1500 ms`, P95 `3000 ms`, per-attempt `5000` microdollars, total `160000` microdollars or exactly-32-attempt gates.
 - Use only public synthetic semantic content; never print or persist credentials, prompts or provider responses.
-- Preflight is exactly three paid calls. Any failure leaves T14 BLOCKED and prevents the formal run.
+- The failed `Qwen/Qwen2.5-7B-Instruct` probe is closed and must not be retried. The revised route receives a fresh preflight of at most three paid calls; any failure leaves T14 BLOCKED and prevents the formal run.
 - Full workspace regression remains deferred to the final M6 milestone task.
 
 ---
@@ -58,12 +58,12 @@ Expected: commit succeeds and the worktree is clean.
 - Modify, ignored: `target/v0.19.2-m5/profile/semantic-fold-cost-rate.json`
 
 **Interfaces:**
-- Consumes: `SILICONFLOW_API_KEY`, `https://api.siliconflow.cn/v1`, the exact model `Qwen/Qwen2.5-7B-Instruct`, and USD rates `50000/50000` microdollars per million tokens.
+- Consumes: `SILICONFLOW_API_KEY`, `https://api.siliconflow.cn/v1`, the exact model `Qwen/Qwen3-30B-A3B-Instruct-2507`, and USD rates `90000/300000` microdollars per million tokens.
 - Produces: three non-persisted preflight verdicts; it produces no repository evidence.
 
 - [ ] **Step 1: Verify the exact model remains in the provider catalog**
 
-Issue authenticated `GET /v1/models` without printing the credential. Require exactly one returned ID equal to `Qwen/Qwen2.5-7B-Instruct`; otherwise stop with `BLOCKED model_catalog_mismatch`.
+Issue authenticated `GET /v1/models` without printing the credential. Require exactly one returned ID equal to `Qwen/Qwen3-30B-A3B-Instruct-2507`; otherwise stop with `BLOCKED model_catalog_mismatch`.
 
 - [ ] **Step 2: Execute exactly three representative requests**
 
@@ -73,7 +73,7 @@ Expected per ordinal: status success, exact two-field semantic JSON, complete co
 
 - [ ] **Step 3: Configure the ignored qualification profile**
 
-Set both `chat_model.model` and `semantic_fold.route_allowlist[0].model_id` to `Qwen/Qwen2.5-7B-Instruct`. Set the rate manifest model to that exact ID, currency to `USD`, and input/output rates to `50000`/`50000`. Read back and assert the three model identities agree and the semantic workspace remains exactly `default`.
+Set both `chat_model.model` and `semantic_fold.route_allowlist[0].model_id` to `Qwen/Qwen3-30B-A3B-Instruct-2507`. Set the rate manifest model to that exact ID, currency to `USD`, and input/output rates to `90000`/`300000`. Read back and assert the three model identities agree and the semantic workspace remains exactly `default`.
 
 ---
 
