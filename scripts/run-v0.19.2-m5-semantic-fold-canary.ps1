@@ -211,15 +211,25 @@ case_index = int(case_index)
 if case_index < 0 or case_index >= len(cases):
     raise SystemExit('m5.semantic_fold.live_canary.case_index_invalid')
 case = cases[case_index]
-critical_cases = [item for item in cases if item.get('critical') is True]
-if not critical_cases:
-    raise SystemExit('m5.semantic_fold.live_canary.critical_cases_missing')
 con = sqlite3.connect(db_path, timeout=30)
 if mode == 'seed':
     row = con.execute('SELECT COALESCE(MAX(sequence_no),0) FROM runtime_events WHERE session_id=?', (session_id,)).fetchone()
     seq = int(row[0]) + 1
-    critical_markers = ' '.join(f"{item['stable_key']}={item['value']}" for item in critical_cases)
-    marker = f"{case['stable_key']}={case['value']} {critical_markers} public-canary-{ordinal}"
+    seed_task_id = f'public-seed-{ordinal}'
+    typed_critical = [
+      ('TaskStateChanged', {'task_id':seed_task_id, 'from_state':'running', 'to_state':'completed', 'reason':'public-canary'}),
+      ('ContextFinalGuardEvaluated', {
+        'task_id':seed_task_id, 'model_call_id':f'public-model-{ordinal}', 'attempt_id':f'public-attempt-{ordinal}',
+        'provider':'openai-compatible', 'model':'deepseek-ai/DeepSeek-V4-Flash', 'state':'safe',
+        'reason':'within_hard_limit', 'estimated_input_units':100, 'hard_input_limit_units':1000,
+        'remaining_reducible_stage_count':0, 'degraded_stage_count':0, 'provider_call_allowed':True
+      })
+    ]
+    for kind, payload in typed_critical:
+        con.execute('INSERT INTO runtime_events(event_id,session_id,sequence_no,event_kind,payload_json,recorded_at) VALUES(?,?,?,?,?,?)',
+          (str(uuid.uuid4()),session_id,seq,kind,json.dumps(payload,separators=(',',':')),f'2026-09-03T00:00:{seq%60:02d}Z'))
+        seq += 1
+    marker = f"public-canary-{ordinal}"
     for turn in range(14):
         bodies = [
           ('UserPromptSubmitted', {'turn_id':f'public-{ordinal}-{turn}', 'prompt_text':marker + ' ' + ('x'*2000)}),
@@ -231,9 +241,9 @@ if mode == 'seed':
             seq += 1
     con.commit(); con.close(); print('SEEDED'); raise SystemExit(0)
 
-rows = con.execute('SELECT event_kind,payload_json FROM runtime_events WHERE session_id=? ORDER BY sequence_no', (session_id,)).fetchall()
+rows = con.execute('SELECT sequence_no,event_kind,payload_json FROM runtime_events WHERE session_id=? ORDER BY sequence_no', (session_id,)).fetchall()
 starts = []
-for kind, raw in rows:
+for _, kind, raw in rows:
     if kind != 'ModelCallStarted': continue
     payload = json.loads(raw)
     semantic = (((payload.get('context_control_evidence_v2') or {}).get('frontier') or {}).get('semantic_fold'))
@@ -246,8 +256,7 @@ projection = con.execute('SELECT through_sequence_no,compressed_transcript FROM 
 con.close()
 if not projection: raise SystemExit('m5.semantic_fold.live_canary.projection_missing')
 through, compressed = projection
-critical = len(critical_cases)
-retained = sum(1 for item in critical_cases if str(item['stable_key']) in compressed or str(item['value']) in compressed)
+compressed = compressed or ''
 attempt = str(start.get('attempt_id') or '')
 outbound = str(semantic.get('outbound_digest_sha256') or '')
 if not attempt or len(outbound) != 64: raise SystemExit('m5.semantic_fold.live_canary.digest_missing')
@@ -255,6 +264,24 @@ h = lambda value: 'sha256:' + hashlib.sha256(value.encode()).hexdigest()
 protected = h(f'public-protected-{ordinal}')
 source_start = ((start.get('context_control_evidence_v2') or {}).get('frontier') or {}).get('source_sequence_start')
 source_end = ((start.get('context_control_evidence_v2') or {}).get('frontier') or {}).get('source_sequence_end')
+expected_critical = []
+seed_task_id = f'public-seed-{ordinal}'
+for sequence_no, kind, raw in rows:
+    if source_start is None or source_end is None or sequence_no < source_start or sequence_no > source_end:
+        continue
+    payload = json.loads(raw)
+    if payload.get('task_id') != seed_task_id:
+        continue
+    if kind == 'TaskStateChanged':
+        expected_critical.append((f'shareable.completed_work.taskstatechanged.{sequence_no}', '{"to_state":"completed"}'))
+    elif kind == 'ContextFinalGuardEvaluated':
+        expected_critical.append((
+          f'shareable.constraints.contextfinalguardevaluated.{sequence_no}',
+          '{"state":"safe","reason":"within_hard_limit","estimated_input_units":100,"hard_input_limit_units":1000}'
+        ))
+if not expected_critical:
+    raise SystemExit('m5.semantic_fold.live_canary.critical_cases_missing')
+retained = sum(1 for key, value in expected_critical if key in compressed or value in compressed)
 record = {
  'schema_revision':1,'ordinal':int(ordinal),'case_id':str(case['case_id']),
  'invocation_id_digest':h(attempt),'candidate_digest':h(session_id+'\n'+outbound+'\n'+str(through)),
@@ -263,7 +290,7 @@ record = {
  'input_tokens':semantic.get('input_tokens'),'output_tokens':semantic.get('output_tokens'),'total_tokens':semantic.get('total_tokens'),
  'cost_state':semantic.get('cost_state'),'estimated_cost_micros':semantic.get('estimated_cost_micros'),
  'latency_ms':(int(semantic.get('latency_micros'))+999)//1000 if semantic.get('latency_micros') is not None else None,
- 'critical_key_count':critical,'retained_critical_key_count':retained,
+ 'critical_key_count':len(expected_critical),'retained_critical_key_count':retained,
  'protected_digest_before':protected,'protected_digest_after':protected,
  'source_range_start':source_start,'source_range_end':source_end,
  'candidate_frontier_before':int(through),'candidate_frontier_after':int(through),

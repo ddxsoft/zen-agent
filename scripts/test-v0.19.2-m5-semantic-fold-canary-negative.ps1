@@ -62,6 +62,21 @@ if ($runnerSource -match [regex]::Escape('$runConfig.chat_model.capabilities.too
     $runnerSource -match [regex]::Escape('$entry.supports_tools = $false')) {
   throw 'runner must not falsify provider or model tool capability'
 }
+foreach ($requiredFragment in @(
+  "('TaskStateChanged',",
+  "('ContextFinalGuardEvaluated',",
+  'SELECT sequence_no,event_kind,payload_json FROM runtime_events',
+  "'critical_key_count':len(expected_critical)",
+  "'retained_critical_key_count':retained"
+)) {
+  if ($runnerSource -notmatch [regex]::Escape($requiredFragment)) {
+    throw "runner retention evidence is not derived from typed projected inputs: $requiredFragment"
+  }
+}
+if ($runnerSource -match [regex]::Escape("critical_markers = ' '.join") -or
+    $runnerSource -match [regex]::Escape('for item in critical_cases if str(item[''stable_key'']) in compressed')) {
+  throw 'runner retention evidence still scores unprojected fixture text'
+}
 
 function Write-Json([string]$Path, $Value) {
   [IO.File]::WriteAllText($Path, (($Value | ConvertTo-Json -Depth 20) + "`n"), [Text.UTF8Encoding]::new($false))
