@@ -6,7 +6,10 @@ use taiyi_llm_config::LlmProfileRouteConfig;
 use taiyi_llm_core::LlmDriver;
 use taiyi_llm_reliable::{LlmRoute, ReliableLlmDriverBuilder};
 use zen_agent_domain::{ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent};
-use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
+use zen_agent_ports::{
+    ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream,
+    ModelAttemptContext, NormalizedProviderUsage,
+};
 
 use crate::config::ZenAgentRuntimeProjection;
 use crate::error::llm_error_to_normalized;
@@ -248,6 +251,37 @@ impl ChatModelPort for TaiyiChatModel {
             .await
             .map_err(|error| anyhow::Error::new(llm_error_to_normalized(error)))?;
         llm_response_to_chat_result(response)
+    }
+
+    async fn complete_attempt_with_usage(
+        &self,
+        request: ChatCompletionRequest,
+        _attempt: &ModelAttemptContext,
+    ) -> anyhow::Result<ChatCompletionWithUsage> {
+        let request = chat_request_to_llm_request(
+            request,
+            RequestProjectionContext {
+                request_id: None,
+                provider_profile: self.metadata.provider_profile.clone(),
+            },
+        )?;
+        let response = self
+            .driver
+            .complete(request)
+            .await
+            .map_err(|error| anyhow::Error::new(llm_error_to_normalized(error)))?;
+        let usage = response
+            .usage
+            .as_ref()
+            .map(|usage| NormalizedProviderUsage {
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                total_tokens: usage.total_tokens,
+            });
+        Ok(ChatCompletionWithUsage {
+            completion: llm_response_to_chat_result(response)?,
+            usage,
+        })
     }
 
     async fn stream(&self, request: ChatCompletionRequest) -> anyhow::Result<ChatModelStream> {

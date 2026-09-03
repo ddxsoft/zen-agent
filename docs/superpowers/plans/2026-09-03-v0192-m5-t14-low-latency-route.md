@@ -93,6 +93,20 @@ Expected: all focused tests pass.
 
 Commit the test, fixture, runtime constant and all policy-v2 design/plan amendments before any new paid observation.
 
+- [ ] **Step 4: Preserve usage on the production Taiyi bridge path with TDD**
+
+Modify `crates/zen-agent-llm-bridge/tests/taiyi_chat_model_smoke.rs` first with a usage-bearing `LlmDriver` and assert `complete_attempt_with_usage` returns exactly `11/7/18`. Observe `None` under the trait default, then override the method in `crates/zen-agent-llm-bridge/src/model.rs` to project `LlmResponse.usage` without estimating absent fields.
+
+Run:
+
+```powershell
+cargo test -p zen-agent-llm-bridge --test taiyi_chat_model_smoke
+cargo test -p zen-agent-app --test v0192_m5_semantic_renderer_smoke
+cargo test -p zen-agent-app --test v0192_m5_semantic_evidence_smoke
+```
+
+Expected: bridge 8/8, renderer 4/4 and evidence 2/2 pass. Commit this fix before rebuilding release binaries; the previous formal attempt is invalid and contributes zero samples.
+
 ---
 
 ### Task 3: Run the bounded paid preflight

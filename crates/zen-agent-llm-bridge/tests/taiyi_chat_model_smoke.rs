@@ -6,8 +6,8 @@ use std::{
 use async_trait::async_trait;
 use taiyi_llm_adapters::StaticDriver;
 use taiyi_llm_core::{
-    LlmDriver, LlmError, LlmFailureKind, LlmFinishReason, LlmRequest, LlmResponse, LlmStreamEvent,
-    LlmUsage,
+    LlmContentBlock, LlmDriver, LlmError, LlmFailureKind, LlmFinishReason, LlmRequest, LlmResponse,
+    LlmStreamEvent, LlmUsage,
 };
 use tokio_stream::{Stream, StreamExt};
 use zen_agent_domain::{
@@ -18,6 +18,39 @@ use zen_agent_llm_bridge::config::{
     provider_status_to_runtime_config, ZenAgentFallbackRouteInput, ZenAgentProviderStatusInput,
 };
 use zen_agent_llm_bridge::model::{TaiyiChatModel, TaiyiChatModelMetadata};
+
+#[tokio::test]
+async fn complete_attempt_with_usage_preserves_driver_usage() {
+    let model = TaiyiChatModel::from_driver(
+        Arc::new(UsageDriver),
+        TaiyiChatModelMetadata::new("static", "static-test"),
+    );
+    let route = zen_agent_ports::ModelRouteDescriptor::from_metadata(
+        zen_agent_ports::ChatModelPort::capability_metadata(&model),
+    );
+    let attempt =
+        zen_agent_ports::ModelAttemptContext::for_route("turn", "call", 1, 1, None, &route);
+
+    let completed = zen_agent_ports::ChatModelPort::complete_attempt_with_usage(
+        &model,
+        ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools: vec![],
+        },
+        &attempt,
+    )
+    .await
+    .expect("usage-bearing completion should succeed");
+
+    assert_eq!(
+        completed.usage,
+        Some(zen_agent_ports::NormalizedProviderUsage {
+            input_tokens: Some(11),
+            output_tokens: Some(7),
+            total_tokens: Some(18),
+        })
+    );
+}
 
 #[tokio::test]
 async fn final_assistant_message_path_returns_chat_result() {
@@ -297,6 +330,34 @@ fn ready_status() -> ZenAgentProviderStatusInput {
 
 struct StreamingDriver {
     events: Mutex<Option<Vec<Result<LlmStreamEvent, LlmError>>>>,
+}
+
+struct UsageDriver;
+
+#[async_trait]
+impl LlmDriver for UsageDriver {
+    async fn complete(&self, _req: LlmRequest) -> Result<LlmResponse, LlmError> {
+        Ok(LlmResponse {
+            message: taiyi_llm_core::LlmAssistantMessage {
+                content: vec![LlmContentBlock::Text("done".to_owned())],
+                tool_calls: Vec::new(),
+            },
+            usage: Some(LlmUsage {
+                input_tokens: Some(11),
+                output_tokens: Some(7),
+                total_tokens: Some(18),
+            }),
+            finish_reason: Some(LlmFinishReason::Stop),
+            raw_provider_response: None,
+        })
+    }
+
+    fn stream(
+        &self,
+        _req: LlmRequest,
+    ) -> Pin<Box<dyn Stream<Item = Result<LlmStreamEvent, LlmError>> + Send + 'static>> {
+        Box::pin(tokio_stream::empty())
+    }
 }
 
 impl StreamingDriver {
