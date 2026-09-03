@@ -487,7 +487,8 @@ pub fn resolve_semantic_fold_runtime(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SemanticOutboundEvidence {
     schema_revision: u16,
     data_classes: Vec<SemanticDataClass>,
@@ -558,6 +559,22 @@ impl SemanticOutboundEvidence {
             return Err(SemanticFoldContractError::InvalidEvidence);
         }
         Ok(())
+    }
+
+    pub const fn policy_decision(&self) -> SemanticPolicyDecision {
+        self.policy_decision
+    }
+
+    pub fn data_classes(&self) -> &[SemanticDataClass] {
+        &self.data_classes
+    }
+
+    pub const fn policy_revision(&self) -> u16 {
+        self.policy_revision
+    }
+
+    pub fn content_digest_sha256(&self) -> &str {
+        &self.content_digest_sha256
     }
 }
 

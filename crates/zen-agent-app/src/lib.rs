@@ -623,6 +623,8 @@ pub use session::api::{
     InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptDispatchMode,
     SubmitPromptInput, SubmitPromptResult,
 };
+#[doc(hidden)]
+pub use session::context_evidence::semantic_fold_evaluation_from_execution_result as semantic_fold_evaluation_from_execution_result_for_test;
 pub use session::context_service::PromptContextSnapshot;
 pub use session::diagnostics::{
     build_latest_compaction_checkpoint_diagnostics as build_latest_compaction_checkpoint_diagnostics_for_test,

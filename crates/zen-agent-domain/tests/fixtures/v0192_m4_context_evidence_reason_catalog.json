@@ -18,6 +18,9 @@
     "recall_runtime": ["legacy_configured", "shadow_configured", "canary_selected", "canary_not_selected", "release_default", "kill_switch"],
     "calibration_estimate": ["missing_state", "policy_revision_mismatch", "under_sample_floor", "active", "arithmetic_overflow"],
     "calibration_runtime": ["kill_switch", "diagnostics_only", "shadow", "canary_not_selected", "canary_selected", "release_default", "missing_state", "policy_revision_mismatch", "under_sample_floor", "store_read_failed", "invalid_configuration"],
-    "calibration_invalid": ["invocation_mismatch", "provider_mismatch", "model_mismatch", "zero_estimate", "zero_actual_usage", "arithmetic_overflow", "policy_invalid"]
+    "calibration_invalid": ["invocation_mismatch", "provider_mismatch", "model_mismatch", "zero_estimate", "zero_actual_usage", "arithmetic_overflow", "policy_invalid"],
+    "semantic_attempt": ["not_evaluated", "preflight_denied", "succeeded", "fell_back"],
+    "semantic_fallback": ["disabled", "workspace_not_allowlisted", "route_not_allowlisted", "route_drift", "policy_missing", "policy_mismatch", "classification_denied", "sanitizer_uncertain", "input_oversize", "input_units_exceeded", "final_guard_blocked", "breaker_open", "duplicate_candidate", "breaker_store_read_failed", "breaker_store_write_failed", "timeout", "provider_failure", "invalid_schema", "empty_summary", "output_oversize", "secret_like_output", "payload_shaped_output", "unexpected_tool_call", "range_drift", "candidate_invalid", "no_measurable_benefit"],
+    "semantic_cost": ["estimated", "missing_usage", "unknown_rate", "unsupported_currency", "overflow"]
   }
 }

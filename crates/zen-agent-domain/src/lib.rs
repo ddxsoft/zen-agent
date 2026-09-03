@@ -170,10 +170,11 @@ pub use context_evidence::{
     AssemblyEvidence, BudgetEvidence, CalibrationAttemptState, CalibrationEvaluation,
     CalibrationEvidence, ContextControlEvidenceV2, ContextDecisionReasonCount,
     EvidencePressureState, FinalGuardEvaluation, FrontierCasOutcome, FrontierEvidence,
-    RecallEvidence, ReductionEvidence, CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION,
-    CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION, CONTEXT_EVIDENCE_DETAIL_MAX_BYTES,
-    CONTEXT_EVIDENCE_IDENTIFIER_MAX_BYTES, CONTEXT_EVIDENCE_REASON_MAX_BYTES,
-    CONTEXT_EVIDENCE_ROOT_MAX_BYTES, CONTEXT_EVIDENCE_SECTION_MAX_BYTES,
+    RecallEvidence, ReductionEvidence, SemanticFoldEvaluation,
+    CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION, CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
+    CONTEXT_EVIDENCE_DETAIL_MAX_BYTES, CONTEXT_EVIDENCE_IDENTIFIER_MAX_BYTES,
+    CONTEXT_EVIDENCE_REASON_MAX_BYTES, CONTEXT_EVIDENCE_ROOT_MAX_BYTES,
+    CONTEXT_EVIDENCE_SECTION_MAX_BYTES,
 };
 pub use context_evidence_wire::{
     parse_persisted_wire_v2, project_context_evidence_outcome, reconcile_context_evidence,
@@ -186,7 +187,7 @@ pub use context_evidence_wire::{
     EvidenceAuthoritySource, EvidenceContractConflict, EvidenceProjectionDegradedReason,
     FrontierEvidenceWire, LegacyContextEvidenceFlat, PersistedWireEvidenceV2, RecallEvidenceWire,
     RecallFusionReasonCountWire, ReductionEvidenceWire, ResolvedContextControlEvidence,
-    SanitizedEvidenceText, WireReason,
+    SanitizedEvidenceText, SemanticFoldEvidenceWire, WireReason,
 };
 pub use context_frontier::{
     DeterministicFoldSummaryV1, FrontierBaseIdentity, FrontierCandidateDraft,

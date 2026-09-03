@@ -4,7 +4,8 @@ use zen_agent_domain::{
     AssemblyEvidenceWire, BudgetEvidenceWire, CalibrationEvidenceWire, ContextControlEvidenceV2,
     ContextControlEvidenceWireV2, ContextEvidenceProjectionErrorKind,
     ContextEvidenceReasonCategory, EvidenceAuthoritySource, EvidenceProjectionDegradedReason,
-    LegacyContextEvidenceFlat, PersistedWireEvidenceV2, ReductionEvidenceWire, WireReason,
+    FrontierEvidenceWire, LegacyContextEvidenceFlat, PersistedWireEvidenceV2,
+    ReductionEvidenceWire, SemanticFoldEvidenceWire, WireReason,
 };
 
 #[derive(Debug, serde::Deserialize)]
@@ -45,6 +46,65 @@ fn sanitizer_optional_wire_and_unknown_reason_contract() {
     assert!(
         serde_json::from_str::<ContextControlEvidenceWireV2>("{\"schema_revision\":2}").is_ok()
     );
+}
+
+#[test]
+fn semantic_wire_is_optional_unknown_safe_and_section_bounded() {
+    let absent: ContextControlEvidenceWireV2 =
+        serde_json::from_str(r#"{"schema_revision":2,"frontier":{"section_schema_revision":1}}"#)
+            .expect("legacy frontier remains readable");
+    assert!(absent.frontier.expect("frontier").semantic_fold.is_none());
+
+    let malformed: ContextControlEvidenceWireV2 = serde_json::from_str(
+        r#"{"schema_revision":2,"frontier":{"section_schema_revision":1,"selection":"committed","semantic_fold":"malformed"}}"#,
+    )
+    .expect("malformed semantic subsection cannot invalidate its frontier");
+    let malformed = sanitize_and_validate_wire_v2(malformed).expect("outer frontier remains valid");
+    let malformed_frontier = malformed.frontier.expect("frontier retained");
+    assert_eq!(malformed_frontier.selection.as_deref(), Some("committed"));
+    assert_eq!(
+        malformed_frontier
+            .semantic_fold
+            .and_then(|semantic| semantic.evaluation),
+        Some("unknown".to_owned())
+    );
+
+    let unknown = ContextControlEvidenceWireV2 {
+        schema_revision: 2,
+        frontier: Some(FrontierEvidenceWire {
+            section_schema_revision: Some(1),
+            selection: Some("committed".to_owned()),
+            semantic_fold: Some(SemanticFoldEvidenceWire {
+                evaluation: Some("future_evaluation".to_owned()),
+                mode: Some("future_mode".to_owned()),
+                attempt_state: Some("future_attempt".to_owned()),
+                fallback_reason: Some("authorization: bearer leak".to_owned()),
+                outbound_digest_sha256: Some("api_key=sk-m4-fixture-secret".to_owned()),
+                outbound_data_classes: vec!["raw tool output: fixture".to_owned()],
+                cost_state: Some("future_cost".to_owned()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let sanitized =
+        sanitize_and_validate_wire_v2(unknown).expect("unknown semantic values degrade");
+    let frontier = sanitized.frontier.expect("frontier retained");
+    assert_eq!(frontier.selection.as_deref(), Some("committed"));
+    let semantic = frontier
+        .semantic_fold
+        .expect("semantic subsection retained");
+    assert_eq!(semantic.evaluation.as_deref(), Some("unknown"));
+    assert_eq!(semantic.mode.as_deref(), Some("unknown"));
+    assert_eq!(semantic.attempt_state.as_deref(), Some("unknown"));
+    assert_eq!(semantic.fallback_reason.as_deref(), Some("unknown"));
+    assert_eq!(semantic.cost_state.as_deref(), Some("unknown"));
+    assert_eq!(semantic.outbound_data_classes, ["unknown"]);
+    assert!(semantic.outbound_digest_sha256.is_none());
+    let encoded = serde_json::to_string(&semantic).expect("serialize sanitized semantic evidence");
+    assert!(!encoded.contains("bearer leak"));
+    assert!(!encoded.contains("sk-m4-fixture-secret"));
 }
 
 #[test]

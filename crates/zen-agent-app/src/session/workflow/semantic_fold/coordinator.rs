@@ -150,7 +150,7 @@ pub async fn execute_semantic_fold(
             return Ok(fallback(
                 SemanticFoldFallbackReason::BreakerStoreReadFailed,
                 SemanticFoldAttemptState::FellBack,
-                Some(prepared.outbound_evidence),
+                None,
                 None,
                 0,
             ));
@@ -162,7 +162,7 @@ pub async fn execute_semantic_fold(
         return Ok(fallback(
             SemanticFoldFallbackReason::BreakerOpen,
             SemanticFoldAttemptState::FellBack,
-            Some(prepared.outbound_evidence),
+            None,
             None,
             0,
         ));
@@ -171,7 +171,7 @@ pub async fn execute_semantic_fold(
         return Ok(fallback(
             SemanticFoldFallbackReason::DuplicateCandidate,
             SemanticFoldAttemptState::FellBack,
-            Some(prepared.outbound_evidence),
+            None,
             None,
             0,
         ));

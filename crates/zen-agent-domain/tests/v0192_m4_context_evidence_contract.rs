@@ -14,8 +14,8 @@ use zen_agent_domain::{
     RecallChannelDegradedReason, RecallDecisionReason, RecallEvidence, RecallFusionReasonCount,
     RecallProductionPath, RecallRolloutMode, RecallRuntimeDecisionReason, ReductionApplyMode,
     ReductionDegradedReason, ReductionEvidence, ReductionInvocationKind, ReductionSkipReason,
-    ReductionStageId, CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION,
-    CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
+    ReductionStageId, SemanticCostState, SemanticFoldAttemptState, SemanticFoldFallbackReason,
+    CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION, CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
 };
 
 #[derive(Debug, Deserialize)]
@@ -142,6 +142,18 @@ fn reason_catalog_matches_pre_m4_enums() {
             "calibration_invalid",
             names(CalibrationInvalidReason::ALL.map(CalibrationInvalidReason::canonical_name)),
         ),
+        (
+            "semantic_attempt",
+            names(SemanticFoldAttemptState::ALL.map(SemanticFoldAttemptState::as_str)),
+        ),
+        (
+            "semantic_fallback",
+            names(SemanticFoldFallbackReason::ALL.map(SemanticFoldFallbackReason::as_str)),
+        ),
+        (
+            "semantic_cost",
+            names(SemanticCostState::ALL.map(SemanticCostState::as_str)),
+        ),
     ])
     .into_iter()
     .map(|(category, values)| (category.to_owned(), values))
@@ -220,6 +232,7 @@ fn complete_evidence() -> ContextControlEvidenceV2 {
             cas_count: 0,
             cas_outcome: FrontierCasOutcome::NotAttempted,
             final_guard_required: true,
+            semantic_fold: zen_agent_domain::SemanticFoldEvaluation::NotEvaluated,
         },
         recall: RecallEvidence {
             section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,

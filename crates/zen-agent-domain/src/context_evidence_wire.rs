@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     CalibrationEvaluation, ContextControlEvidenceV2, ContextEvidenceProjectionErrorKind::*,
-    FinalGuardEvaluation, CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION,
+    FinalGuardEvaluation, SemanticFoldEvaluation, CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION,
     CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION, CONTEXT_EVIDENCE_DETAIL_MAX_BYTES,
     CONTEXT_EVIDENCE_IDENTIFIER_MAX_BYTES, CONTEXT_EVIDENCE_REASON_MAX_BYTES,
     CONTEXT_EVIDENCE_ROOT_MAX_BYTES, CONTEXT_EVIDENCE_SECTION_MAX_BYTES,
@@ -58,14 +58,55 @@ wire_struct!(ReductionEvidenceWire {
     final_guard_evaluation: Option<String>, final_guard_state: Option<String>,
     final_guard_reason: Option<String>, provider_call_allowed: Option<bool>
 });
-wire_struct!(FrontierEvidenceWire {
-    section_schema_revision: Option<u16>, configured_mode: Option<String>,
-    effective_mode: Option<String>, policy_source: Option<String>, resolution_reason: Option<String>,
-    selection: Option<String>, skip_reason: Option<String>, terminal_reason: Option<String>,
-    source_sequence_start: Option<i64>, source_sequence_end: Option<i64>, checkpoint_id: Option<String>,
-    projection_through_sequence_no: Option<i64>, cas_count: Option<u8>, cas_outcome: Option<String>,
-    final_guard_required: Option<bool>
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FrontierEvidenceWire {
+    pub section_schema_revision: Option<u16>,
+    pub configured_mode: Option<String>,
+    pub effective_mode: Option<String>,
+    pub policy_source: Option<String>,
+    pub resolution_reason: Option<String>,
+    pub selection: Option<String>,
+    pub skip_reason: Option<String>,
+    pub terminal_reason: Option<String>,
+    pub source_sequence_start: Option<i64>,
+    pub source_sequence_end: Option<i64>,
+    pub checkpoint_id: Option<String>,
+    pub projection_through_sequence_no: Option<i64>,
+    pub cas_count: Option<u8>,
+    pub cas_outcome: Option<String>,
+    pub final_guard_required: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_semantic_fold_optional"
+    )]
+    pub semantic_fold: Option<SemanticFoldEvidenceWire>,
+}
+wire_struct!(SemanticFoldEvidenceWire {
+    evaluation: Option<String>, mode: Option<String>, attempt_state: Option<String>,
+    fallback_reason: Option<String>, outbound_digest_sha256: Option<String>,
+    outbound_policy_decision: Option<String>, outbound_policy_revision: Option<u16>,
+    outbound_data_classes: Vec<String>,
+    summary_bytes: Option<u32>, summary_units: Option<u32>, input_tokens: Option<u64>,
+    output_tokens: Option<u64>, total_tokens: Option<u64>, estimated_cost_micros: Option<u64>,
+    cost_state: Option<String>, latency_micros: Option<u64>
 });
+
+fn deserialize_semantic_fold_optional<'de, D>(
+    deserializer: D,
+) -> Result<Option<SemanticFoldEvidenceWire>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(raw.map(|value| {
+        serde_json::from_value(value).unwrap_or_else(|_| SemanticFoldEvidenceWire {
+            evaluation: Some("unknown".to_owned()),
+            ..Default::default()
+        })
+    }))
+}
 wire_struct!(RecallFusionReasonCountWire { reason: Option<String>, count: Option<u32> });
 wire_struct!(RecallEvidenceWire {
     section_schema_revision: Option<u16>, score_revision: Option<u16>, configured_mode: Option<String>,
@@ -123,6 +164,9 @@ pub enum ContextEvidenceReasonCategory {
     CalibrationEstimate,
     CalibrationRuntime,
     CalibrationInvalid,
+    SemanticAttempt,
+    SemanticFallback,
+    SemanticCost,
 }
 
 impl ContextEvidenceReasonCategory {
@@ -157,6 +201,9 @@ impl ContextEvidenceReasonCategory {
                 CalibrationRuntimeDecisionReason::parse_canonical(value).is_some()
             }
             Self::CalibrationInvalid => CalibrationInvalidReason::parse_canonical(value).is_some(),
+            Self::SemanticAttempt => SemanticFoldAttemptState::parse_canonical(value).is_some(),
+            Self::SemanticFallback => SemanticFoldFallbackReason::parse_canonical(value).is_some(),
+            Self::SemanticCost => SemanticCostState::parse_canonical(value).is_some(),
         }
     }
 }
@@ -470,6 +517,53 @@ pub fn try_project_context_evidence(
             canary_bucket: *canary_bucket,
         },
     };
+    let semantic_fold = match &value.frontier.semantic_fold {
+        SemanticFoldEvaluation::NotEvaluated => None,
+        SemanticFoldEvaluation::Evaluated {
+            mode,
+            attempt_state,
+            fallback_reason,
+            outbound,
+            summary_bytes,
+            summary_units,
+            input_tokens,
+            output_tokens,
+            total_tokens,
+            estimated_cost_micros,
+            cost_state,
+            latency_micros,
+        } => Some(SemanticFoldEvidenceWire {
+            evaluation: Some("evaluated".to_owned()),
+            mode: Some(mode.as_str().to_owned()),
+            attempt_state: Some(attempt_state.as_str().to_owned()),
+            fallback_reason: fallback_reason.map(|reason| reason.as_str().to_owned()),
+            outbound_digest_sha256: outbound
+                .as_ref()
+                .map(|evidence| evidence.content_digest_sha256().to_owned()),
+            outbound_policy_decision: outbound
+                .as_ref()
+                .map(|evidence| evidence.policy_decision().as_str().to_owned()),
+            outbound_policy_revision: outbound.as_ref().map(|evidence| evidence.policy_revision()),
+            outbound_data_classes: outbound
+                .as_ref()
+                .map(|evidence| {
+                    evidence
+                        .data_classes()
+                        .iter()
+                        .map(|class| class.as_str().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            summary_bytes: *summary_bytes,
+            summary_units: *summary_units,
+            input_tokens: *input_tokens,
+            output_tokens: *output_tokens,
+            total_tokens: *total_tokens,
+            estimated_cost_micros: *estimated_cost_micros,
+            cost_state: Some(cost_state.as_str().to_owned()),
+            latency_micros: *latency_micros,
+        }),
+    };
     let wire = ContextControlEvidenceWireV2 {
         schema_revision: value.schema_revision,
         budget: Some(BudgetEvidenceWire {
@@ -571,6 +665,7 @@ pub fn try_project_context_evidence(
             cas_count: Some(value.frontier.cas_count),
             cas_outcome: Some(value.frontier.cas_outcome.canonical_name().to_owned()),
             final_guard_required: Some(value.frontier.final_guard_required),
+            semantic_fold,
         }),
         recall: Some(RecallEvidenceWire {
             section_schema_revision: Some(value.recall.section_schema_revision),
@@ -700,6 +795,9 @@ pub fn sanitize_and_validate_wire_v2(
                 return Err(InvalidRange.into());
             }
         }
+        if let Some(semantic) = &mut section.semantic_fold {
+            sanitize_semantic_fold_wire(semantic);
+        }
     }
     if let Some(section) = &mut value.recall {
         revision!(section);
@@ -755,6 +853,66 @@ pub fn sanitize_and_validate_wire_v2(
     }
     validate_sizes(&value)?;
     Ok(value)
+}
+
+fn sanitize_semantic_fold_wire(value: &mut SemanticFoldEvidenceWire) {
+    let known = |candidate: &mut Option<String>, values: &[&str]| {
+        if candidate
+            .as_deref()
+            .is_some_and(|value| !values.contains(&value))
+        {
+            *candidate = Some("unknown".to_owned());
+        }
+    };
+    known(&mut value.evaluation, &["evaluated", "not_evaluated"]);
+    known(&mut value.mode, &["disabled", "canary"]);
+    known(
+        &mut value.attempt_state,
+        &[
+            "not_evaluated",
+            "preflight_denied",
+            "succeeded",
+            "fell_back",
+        ],
+    );
+    let fallback_names = crate::SemanticFoldFallbackReason::ALL
+        .into_iter()
+        .map(crate::SemanticFoldFallbackReason::as_str)
+        .collect::<Vec<_>>();
+    known(&mut value.fallback_reason, &fallback_names);
+    known(
+        &mut value.cost_state,
+        &[
+            "estimated",
+            "missing_usage",
+            "unknown_rate",
+            "unsupported_currency",
+            "overflow",
+        ],
+    );
+    known(&mut value.outbound_policy_decision, &["allow", "deny"]);
+    for class in &mut value.outbound_data_classes {
+        if crate::SemanticDataClass::parse_canonical(class).is_none() {
+            *class = "unknown".to_owned();
+        }
+    }
+    if value
+        .outbound_digest_sha256
+        .as_deref()
+        .is_some_and(|digest| {
+            digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+    {
+        value.outbound_digest_sha256 = None;
+    } else if let Some(digest) = &mut value.outbound_digest_sha256 {
+        digest.make_ascii_lowercase();
+    }
+    if value.evaluation.is_none() {
+        *value = SemanticFoldEvidenceWire {
+            evaluation: Some("not_evaluated".to_owned()),
+            ..Default::default()
+        };
+    }
 }
 
 fn sanitize_option(

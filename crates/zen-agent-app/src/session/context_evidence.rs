@@ -4,8 +4,9 @@ use zen_agent_domain::{
     CalibrationEvaluation, CalibrationEvidence, CalibrationProductionPath,
     ContextControlEvidenceV2, ContextDecisionReasonCount, ContextPlanningRuntimeMode,
     EvidencePressureState, FinalGuardEvaluation, FinalGuardState, FrontierCasOutcome,
-    FrontierEvidence, RecallEvidence, ReductionEvidence, CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION,
-    CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
+    FrontierEvidence, RecallEvidence, ReductionEvidence, SemanticCostState,
+    SemanticFoldAttemptState, SemanticFoldEvaluation, SemanticFoldRuntimeMode,
+    CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION, CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
 };
 use zen_agent_ports::ModelRouteDescriptor;
 
@@ -16,6 +17,44 @@ use crate::{
         workflow::submit_prompt::PromptAssemblyTrace,
     },
 };
+
+pub fn semantic_fold_evaluation_from_execution_result(
+    result: &crate::SemanticFoldExecutionResult,
+) -> SemanticFoldEvaluation {
+    if result.attempt_state == SemanticFoldAttemptState::NotEvaluated {
+        return SemanticFoldEvaluation::NotEvaluated;
+    }
+    let telemetry = result.telemetry.as_ref();
+    let usage_known = telemetry.is_some_and(|telemetry| {
+        !matches!(
+            telemetry.cost_state,
+            SemanticCostState::MissingUsage | SemanticCostState::Overflow
+        )
+    });
+    let succeeded = result.attempt_state == SemanticFoldAttemptState::Succeeded;
+    SemanticFoldEvaluation::Evaluated {
+        mode: SemanticFoldRuntimeMode::Canary,
+        attempt_state: result.attempt_state,
+        fallback_reason: result.fallback_reason,
+        outbound: result.outbound.clone(),
+        summary_bytes: succeeded
+            .then(|| u32::try_from(result.selected_draft.evidence.summary_bytes).ok())
+            .flatten(),
+        summary_units: succeeded.then_some(result.selected_draft.evidence.summary_units),
+        input_tokens: usage_known
+            .then(|| telemetry.map(|item| item.input_tokens))
+            .flatten(),
+        output_tokens: usage_known
+            .then(|| telemetry.map(|item| item.output_tokens))
+            .flatten(),
+        total_tokens: usage_known
+            .then(|| telemetry.map(|item| item.total_tokens))
+            .flatten(),
+        estimated_cost_micros: telemetry.and_then(|item| item.estimated_cost_micros),
+        cost_state: telemetry.map_or(SemanticCostState::MissingUsage, |item| item.cost_state),
+        latency_micros: telemetry.map(|item| item.latency_micros),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BudgetEvidenceSource(pub BudgetEvidence);
@@ -241,6 +280,7 @@ pub(crate) fn source_from_prompt_trace(trace: &PromptAssemblyTrace) -> ContextEv
                 FrontierCasOutcome::NotAttempted
             },
             final_guard_required: trace.frontier_final_guard_required,
+            semantic_fold: trace.semantic_fold_evaluation.clone(),
         }),
         recall: RecallEvidenceSource(RecallEvidence {
             section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,

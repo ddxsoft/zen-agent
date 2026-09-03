@@ -88,6 +88,7 @@ fn complete_v2_fixture(evaluated: bool) -> ContextControlEvidenceWireV2 {
             cas_count: Some(1),
             cas_outcome: Some("advanced".into()),
             final_guard_required: Some(true),
+            semantic_fold: None,
             ..Default::default()
         }),
         recall: Some(RecallEvidenceWire {

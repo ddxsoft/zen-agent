@@ -11,7 +11,9 @@ use crate::{
     FrontierRuntimeMode, FrontierRuntimePolicySource, FrontierRuntimeResolutionReason,
     FrontierSkipReason, FrontierTerminalReason, RecallFusionReasonCount, RecallProductionPath,
     RecallRolloutMode, RecallRuntimeDecisionReason, ReductionApplyMode, ReductionDegradedReason,
-    ReductionInvocationKind, ReductionSkipReason, ReductionStageId,
+    ReductionInvocationKind, ReductionSkipReason, ReductionStageId, SemanticCostState,
+    SemanticFoldAttemptState, SemanticFoldFallbackReason, SemanticFoldRuntimeMode,
+    SemanticOutboundEvidence, SemanticPolicyDecision,
 };
 
 pub const CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION: u16 = 2;
@@ -104,6 +106,34 @@ pub struct FrontierEvidence {
     pub cas_count: u8,
     pub cas_outcome: FrontierCasOutcome,
     pub final_guard_required: bool,
+    #[serde(default)]
+    pub semantic_fold: SemanticFoldEvaluation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SemanticFoldEvaluation {
+    NotEvaluated,
+    Evaluated {
+        mode: SemanticFoldRuntimeMode,
+        attempt_state: SemanticFoldAttemptState,
+        fallback_reason: Option<SemanticFoldFallbackReason>,
+        outbound: Option<SemanticOutboundEvidence>,
+        summary_bytes: Option<u32>,
+        summary_units: Option<u32>,
+        input_tokens: Option<u64>,
+        output_tokens: Option<u64>,
+        total_tokens: Option<u64>,
+        estimated_cost_micros: Option<u64>,
+        cost_state: SemanticCostState,
+        latency_micros: Option<u64>,
+    },
+}
+
+impl Default for SemanticFoldEvaluation {
+    fn default() -> Self {
+        Self::NotEvaluated
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -428,6 +458,7 @@ impl ContextControlEvidenceV2 {
                 "advanced frontier CAS requires a committed selection"
             );
         }
+        validate_semantic_fold(&self.frontier.semantic_fold)?;
         Ok(())
     }
 
@@ -497,6 +528,95 @@ impl ContextControlEvidenceV2 {
         }
         Ok(())
     }
+}
+
+fn validate_semantic_fold(value: &SemanticFoldEvaluation) -> Result<()> {
+    let SemanticFoldEvaluation::Evaluated {
+        mode,
+        attempt_state,
+        fallback_reason,
+        outbound,
+        summary_bytes,
+        summary_units,
+        input_tokens,
+        output_tokens,
+        total_tokens,
+        estimated_cost_micros,
+        cost_state,
+        latency_micros,
+    } = value
+    else {
+        return Ok(());
+    };
+    ensure!(
+        *mode == SemanticFoldRuntimeMode::Canary,
+        "semantic evidence requires canary mode"
+    );
+    if let Some(outbound) = outbound {
+        outbound
+            .validate()
+            .map_err(|_| anyhow::anyhow!("invalid semantic outbound evidence"))?;
+        ensure!(
+            outbound.policy_decision() == SemanticPolicyDecision::Allow,
+            "dispatched semantic evidence must be allowed"
+        );
+    }
+    let usage_all = input_tokens.is_some() && output_tokens.is_some() && total_tokens.is_some();
+    let usage_none = input_tokens.is_none() && output_tokens.is_none() && total_tokens.is_none();
+    ensure!(
+        usage_all || usage_none,
+        "semantic usage must be complete or absent"
+    );
+    if let (Some(input), Some(output), Some(total)) = (input_tokens, output_tokens, total_tokens) {
+        ensure!(
+            input.checked_add(*output) == Some(*total),
+            "semantic usage total is inconsistent"
+        );
+    }
+    ensure!(
+        summary_bytes.is_some() == summary_units.is_some(),
+        "semantic summary measures must be complete"
+    );
+    match attempt_state {
+        SemanticFoldAttemptState::NotEvaluated => {
+            anyhow::bail!("evaluated semantic evidence cannot be not_evaluated")
+        }
+        SemanticFoldAttemptState::PreflightDenied => {
+            ensure!(
+                fallback_reason.is_some()
+                    && outbound.is_none()
+                    && usage_none
+                    && latency_micros.is_none(),
+                "semantic preflight denial carries dispatch evidence"
+            );
+        }
+        SemanticFoldAttemptState::Succeeded => {
+            ensure!(
+                fallback_reason.is_none()
+                    && outbound.is_some()
+                    && summary_bytes.is_some()
+                    && latency_micros.is_some(),
+                "semantic success evidence is incomplete"
+            );
+        }
+        SemanticFoldAttemptState::FellBack => {
+            ensure!(
+                fallback_reason.is_some(),
+                "semantic fallback reason is required"
+            );
+        }
+    }
+    match cost_state {
+        SemanticCostState::Estimated => ensure!(
+            estimated_cost_micros.is_some() && usage_all,
+            "estimated semantic cost is incomplete"
+        ),
+        _ => ensure!(
+            estimated_cost_micros.is_none(),
+            "non-estimated semantic cost cannot carry a value"
+        ),
+    }
+    Ok(())
 }
 
 fn validate_identifier(label: &str, value: &str) -> Result<()> {

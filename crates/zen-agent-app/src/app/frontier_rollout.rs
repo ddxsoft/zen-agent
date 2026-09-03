@@ -264,6 +264,10 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
             .fallback_reason
             .map(|reason| reason.as_str().to_owned());
         trace.semantic_fold_provider_call_count = execution.semantic_provider_call_count;
+        trace.semantic_fold_evaluation =
+            crate::session::context_evidence::semantic_fold_evaluation_from_execution_result(
+                &execution,
+            );
         draft = execution.selected_draft;
     } else {
         trace.semantic_fold_attempt_state =
