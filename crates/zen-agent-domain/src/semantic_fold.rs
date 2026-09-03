@@ -333,7 +333,7 @@ impl SemanticFoldPolicy {
             semantic_response_reserve_units: 640,
             projection_max_bytes: 4096,
             projection_max_units: 1024,
-            timeout_ms: 3000,
+            timeout_ms: 15_000,
             breaker_failure_threshold: 3,
             breaker_cooldown_seconds: 60,
             max_attempts_per_invocation_candidate: 1,
