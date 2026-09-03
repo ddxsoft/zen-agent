@@ -56,6 +56,16 @@ function Resolve-Credential([string]$Name) {
   if ([string]::IsNullOrWhiteSpace($value)) { Stop-Canary 'credential_unresolved' }
   [Environment]::SetEnvironmentVariable($Name, $value, 'Process')
 }
+function Safe-Cli-Error-Code($Lines) {
+  try {
+    $parsed = (($Lines -join [Environment]::NewLine) | ConvertFrom-Json)
+    $candidate = [string]$parsed.error.code
+    if ($candidate -match '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$') {
+      return $candidate.ToLowerInvariant().Replace('.', '_').Replace('-', '_')
+    }
+  } catch {}
+  return 'failed'
+}
 function Candidate-Digest {
   $paths = @(
     'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json',
@@ -236,12 +246,6 @@ try {
   $runConfig.bind_address = "127.0.0.1:$port"
   $runConfig.database_url = $null
   if ($runConfig.PSObject.Properties.Name -contains 'background_scheduler') { $runConfig.background_scheduler = $null }
-  $runConfig.chat_model.capabilities.tool_calls = $false
-  $runConfig.chat_model.capabilities.unsupported_feature_reason = 'model_unsupported'
-  foreach ($entry in @($runConfig.chat_model.models)) {
-    $entry.supports_tools = $false
-    $entry.tool_calls_unsupported_reason = 'model_unsupported'
-  }
   Write-Json (Join-Path $runProfile 'service.json') $runConfig
   Write-Json (Join-Path $runProfile 'client.json') ([ordered]@{ service_endpoint="http://127.0.0.1:$port" })
   $stdout = Join-Path $runRoot 'service.stdout.log'; $stderr = Join-Path $runRoot 'service.stderr.log'
@@ -262,9 +266,15 @@ try {
     $prompt = "Continue public semantic-fold canary case $($case.case_id). Do not call tools. Reply exactly OK."
     $ask = @($prompt | & $cliExe --profile-dir $runProfile --output json ask --session-id $sessionId 2>&1)
     $prompt = $null
-    if ($LASTEXITCODE -ne 0) { Stop-Canary 'provider_call_failed' }
+    if ($LASTEXITCODE -ne 0) {
+      $safeProviderReason = Safe-Cli-Error-Code $ask
+      Stop-Canary ('provider_call_' + $safeProviderReason)
+    }
     $asked = (($ask -join [Environment]::NewLine) | ConvertFrom-Json)
-    if ($asked.ok -ne $true) { Stop-Canary 'provider_call_rejected' }
+    if ($asked.ok -ne $true) {
+      $safeProviderReason = Safe-Cli-Error-Code $ask
+      Stop-Canary ('provider_call_' + $safeProviderReason)
+    }
     $observed = @(& python $helperPath observe $databasePath $sessionId $ordinal $caseIndex $casesPath 2>&1)
     if ($LASTEXITCODE -ne 0) {
       $safeObservationReason = ($observed -join "`n").Trim()

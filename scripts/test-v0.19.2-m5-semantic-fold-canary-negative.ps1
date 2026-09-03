@@ -40,20 +40,18 @@ foreach ($requiredBinding in @(
     throw "runner does not bind rollback evidence: $requiredBinding"
   }
 }
-foreach ($requiredIsolation in @(
-  '$runConfig.chat_model.capabilities.tool_calls = $false',
-  '$entry.supports_tools = $false',
-  '$entry.tool_calls_unsupported_reason = ''model_unsupported''',
+foreach ($requiredDiagnostic in @(
+  'Safe-Cli-Error-Code $ask',
+  'Stop-Canary (''provider_call_'' + $safeProviderReason)',
   'Stop-Canary (''sanitized_observation_'' + $safeObservationReason)'
 )) {
-  if ($runnerSource -notmatch [regex]::Escape($requiredIsolation)) {
-    throw "runner does not structurally isolate main tools or preserve safe diagnostics: $requiredIsolation"
+  if ($runnerSource -notmatch [regex]::Escape($requiredDiagnostic)) {
+    throw "runner does not preserve safe diagnostics: $requiredDiagnostic"
   }
 }
-$toolIsolationIndex = $runnerSource.IndexOf('$runConfig.chat_model.capabilities.tool_calls = $false', [StringComparison]::Ordinal)
-$serviceStartIndex = $runnerSource.IndexOf('$process = Start-Process', [StringComparison]::Ordinal)
-if ($toolIsolationIndex -lt 0 -or $serviceStartIndex -lt 0 -or $toolIsolationIndex -gt $serviceStartIndex) {
-  throw 'runner does not disable main tools before starting the isolated service'
+if ($runnerSource -match [regex]::Escape('$runConfig.chat_model.capabilities.tool_calls = $false') -or
+    $runnerSource -match [regex]::Escape('$entry.supports_tools = $false')) {
+  throw 'runner must not falsify provider or model tool capability'
 }
 
 function Write-Json([string]$Path, $Value) {
