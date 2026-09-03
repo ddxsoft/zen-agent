@@ -164,6 +164,10 @@ If the negative-only instruction still yields a payload-shaped preflight respons
 
 If that generic positive example is not stable for 3/3, stop at the first failure. Test one final bounded strict prompt with Correct/Wrong shapes, a single-string requirement, marker-first ordering, and a ban on `{}` inside summary. Only if that diagnostic passes may the production contract adopt it under RED/GREEN tests and restart 0/3. A subsequent preflight failure rejects this exact route.
 
+- [ ] **Step 12: Reject the unstable Qwen route and request one replacement decision**
+
+If the final strict-contract preflight still returns `payload_shaped`, stop on that first call and permanently reject `Qwen/Qwen3-30B-A3B-Instruct-2507` for T14. Do not add JSON Schema to the bridge in this milestone, parse nested payloads, relax the assembler, or retry the route. Record the rejection and recommend exactly one replacement: `deepseek-ai/DeepSeek-V4-Flash` at USD `130000/280000` microdollars per million input/output tokens. Require explicit route confirmation before editing the ignored profile or issuing its paid preflight; after confirmation, restart at 0/3 with the strict production contract.
+
 ---
 
 ### Task 3: Run the bounded paid preflight
