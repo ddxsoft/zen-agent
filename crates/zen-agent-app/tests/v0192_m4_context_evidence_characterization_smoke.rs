@@ -19,8 +19,8 @@ fn legacy_events() -> Vec<LegacyFixtureEvent> {
         .expect("valid M4 legacy event fixture")
 }
 
-fn complete_v2_fixture() -> ContextControlEvidenceWireV2 {
-    ContextControlEvidenceWireV2 {
+fn complete_v2_fixture(evaluated: bool) -> ContextControlEvidenceWireV2 {
+    let value = ContextControlEvidenceWireV2 {
         schema_revision: 2,
         budget: Some(BudgetEvidenceWire {
             section_schema_revision: Some(1),
@@ -28,10 +28,17 @@ fn complete_v2_fixture() -> ContextControlEvidenceWireV2 {
             hard_input_limit_units: Some(6278),
             raw_estimated_input_units: Some(640),
             effective_estimated_input_units: Some(810),
-            final_guard_evaluation: Some("evaluated".into()),
-            final_guard_state: Some("safe".into()),
-            final_guard_reason: Some("within_hard_limit".into()),
-            provider_call_allowed: Some(true),
+            final_guard_evaluation: Some(
+                if evaluated {
+                    "evaluated"
+                } else {
+                    "not_evaluated"
+                }
+                .into(),
+            ),
+            final_guard_state: evaluated.then(|| "safe".into()),
+            final_guard_reason: evaluated.then(|| "within_hard_limit".into()),
+            provider_call_allowed: evaluated.then_some(true),
             ..Default::default()
         }),
         assembly: Some(AssemblyEvidenceWire {
@@ -54,10 +61,17 @@ fn complete_v2_fixture() -> ContextControlEvidenceWireV2 {
             effective_units_before: Some(810),
             effective_units_after: Some(810),
             final_estimated_input_units: Some(810),
-            final_guard_evaluation: Some("evaluated".into()),
-            final_guard_state: Some("safe".into()),
-            final_guard_reason: Some("within_hard_limit".into()),
-            provider_call_allowed: Some(true),
+            final_guard_evaluation: Some(
+                if evaluated {
+                    "evaluated"
+                } else {
+                    "not_evaluated"
+                }
+                .into(),
+            ),
+            final_guard_state: evaluated.then(|| "safe".into()),
+            final_guard_reason: evaluated.then(|| "within_hard_limit".into()),
+            provider_call_allowed: evaluated.then_some(true),
             ..Default::default()
         }),
         frontier: Some(FrontierEvidenceWire {
@@ -93,24 +107,34 @@ fn complete_v2_fixture() -> ContextControlEvidenceWireV2 {
         }),
         calibration: Some(CalibrationEvidenceWire {
             section_schema_revision: Some(1),
-            evaluation: Some("evaluated".into()),
-            state: Some("calibrated".into()),
-            provider_id: Some("provider-a".into()),
-            model_id: Some("model-a".into()),
+            evaluation: Some(
+                if evaluated {
+                    "evaluated"
+                } else {
+                    "not_evaluated"
+                }
+                .into(),
+            ),
+            state: evaluated.then(|| "calibrated".into()),
+            provider_id: evaluated.then(|| "provider-a".into()),
+            model_id: evaluated.then(|| "model-a".into()),
             configured_mode: Some("release_default".into()),
-            production_path: Some("calibrated".into()),
-            runtime_reason: Some("release_default".into()),
+            production_path: evaluated.then(|| "calibrated".into()),
+            runtime_reason: evaluated.then(|| "release_default".into()),
             estimate_reason: Some("active".into()),
-            raw_estimated_input_units: Some(640),
-            effective_estimated_input_units: Some(810),
+            raw_estimated_input_units: evaluated.then_some(640),
+            effective_estimated_input_units: evaluated.then_some(810),
             ..Default::default()
         }),
-    }
+    };
+    zen_agent_domain::sanitize_and_validate_wire_v2(value)
+        .expect("generated compatibility fixture must satisfy product wire validation")
 }
 
 #[test]
 fn current_product_types_generate_the_committed_event_fixture() {
-    let v2 = complete_v2_fixture();
+    let context_v2 = complete_v2_fixture(false);
+    let attempt_v2 = complete_v2_fixture(true);
     let generated = legacy_events()
         .into_iter()
         .map(|event| {
@@ -118,19 +142,19 @@ fn current_product_types_generate_the_committed_event_fixture() {
                 "ContextSignalEmitted" => {
                     let mut p: ContextSignalEmittedPayload =
                         serde_json::from_value(event.payload).unwrap();
-                    p.context_control_evidence_v2 = Some(v2.clone());
+                    p.context_control_evidence_v2 = Some(context_v2.clone());
                     serde_json::to_value(p).unwrap()
                 }
                 "ModelCallStarted" => {
                     let mut p: ModelCallStartedPayload =
                         serde_json::from_value(event.payload).unwrap();
-                    p.context_control_evidence_v2 = Some(v2.clone());
+                    p.context_control_evidence_v2 = Some(attempt_v2.clone());
                     serde_json::to_value(p).unwrap()
                 }
                 "ContextFinalGuardEvaluated" => {
                     let mut p: ContextFinalGuardEvaluatedPayload =
                         serde_json::from_value(event.payload).unwrap();
-                    p.context_control_evidence_v2 = Some(v2.clone());
+                    p.context_control_evidence_v2 = Some(attempt_v2.clone());
                     serde_json::to_value(p).unwrap()
                 }
                 other => panic!("unexpected legacy fixture event {other}"),
