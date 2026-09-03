@@ -10,6 +10,10 @@ $summaryPath = Join-Path $testRoot 'summary.json'
 $eventsPath = Join-Path $testRoot 'events.jsonl'
 $head = (& git -C $repoRoot rev-parse HEAD).Trim()
 $caseIds = @((Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_cases.json') | ConvertFrom-Json) | ForEach-Object { [string]$_.case_id })
+$runnerSource = Get-Content -Raw -LiteralPath $runner
+if ($runnerSource -notmatch [regex]::Escape('Do not call tools. Reply exactly OK.')) {
+  throw 'runner main prompt does not prohibit tool calls'
+}
 
 function Write-Json([string]$Path, $Value) {
   [IO.File]::WriteAllText($Path, (($Value | ConvertTo-Json -Depth 20) + "`n"), [Text.UTF8Encoding]::new($false))
@@ -111,8 +115,8 @@ try {
   Expect-Blocked 'unsupported currency' { param($e,$s) $e[0].cost_currency = 'EUR' }
   Expect-Blocked 'cost overflow' { param($e,$s) $e[0].estimated_cost_micros = '18446744073709551616' }
   Expect-Blocked 'metric overflow' { param($e,$s) $e[0].critical_key_count = '18446744073709551616' }
-  Expect-Blocked 'p50 overflow' { param($e,$s) 0..16 | ForEach-Object { $e[$_].latency_ms = 1501 } }
-  Expect-Blocked 'p95 overflow' { param($e,$s) 0..30 | ForEach-Object { $e[$_].latency_ms = 3001 } }
+  Expect-Blocked 'p50 overflow' { param($e,$s) 0..16 | ForEach-Object { $e[$_].latency_ms = 8001 } }
+  Expect-Blocked 'p95 overflow' { param($e,$s) 0..30 | ForEach-Object { $e[$_].latency_ms = 12001 } }
   Expect-Blocked 'critical loss' { param($e,$s) $e[0].retained_critical_key_count = 0 }
   Expect-Blocked 'invalid output accepted' { param($e,$s) $e[0].invalid_output_accepted = $true }
   Expect-Blocked 'invalid output pseudo boolean' { param($e,$s) $e[0].invalid_output_accepted = 'false' }

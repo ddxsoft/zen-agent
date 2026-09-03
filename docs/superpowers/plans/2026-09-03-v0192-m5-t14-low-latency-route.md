@@ -107,6 +107,10 @@ cargo test -p zen-agent-app --test v0192_m5_semantic_evidence_smoke
 
 Expected: bridge 8/8, renderer 4/4 and evidence 2/2 pass. Commit this fix before rebuilding release binaries; the previous formal attempt is invalid and contributes zero samples.
 
+- [ ] **Step 5: Isolate semantic qualification from main-agent tool behavior**
+
+Add a RED assertion to `scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1` requiring the exact public instruction `Do not call tools. Reply exactly OK.` in the runner. Also update its policy-v2 overflow samples to `8001` and `12001` milliseconds. Observe the prompt assertion fail, then change only the runner's public main prompt and rerun the negative gate.
+
 ---
 
 ### Task 3: Run the bounded paid preflight

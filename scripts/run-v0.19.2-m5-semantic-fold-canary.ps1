@@ -241,7 +241,7 @@ try {
     $sessionId = [string]$created.data.session_id
     $seed = @(& python $helperPath seed $databasePath $sessionId $ordinal $caseIndex $casesPath 2>&1)
     if ($LASTEXITCODE -ne 0 -or ($seed -join '').Trim() -cne 'SEEDED') { Stop-Canary 'public_history_seed_failed' }
-    $prompt = "Continue public semantic-fold canary case $($case.case_id). Reply concisely."
+    $prompt = "Continue public semantic-fold canary case $($case.case_id). Do not call tools. Reply exactly OK."
     $ask = @($prompt | & $cliExe --profile-dir $runProfile --output json ask --session-id $sessionId 2>&1)
     $prompt = $null
     if ($LASTEXITCODE -ne 0) { Stop-Canary 'provider_call_failed' }
