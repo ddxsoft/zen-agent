@@ -148,10 +148,13 @@ $process = $null
 $helper = @'
 import hashlib, json, sqlite3, sys, uuid
 
-mode, db_path, session_id, ordinal, case_json, cases_path = sys.argv[1:7]
-case = json.loads(case_json)
+mode, db_path, session_id, ordinal, case_index, cases_path = sys.argv[1:7]
 with open(cases_path, encoding='utf-8') as source:
     cases = json.load(source)
+case_index = int(case_index)
+if case_index < 0 or case_index >= len(cases):
+    raise SystemExit('m5.semantic_fold.live_canary.case_index_invalid')
+case = cases[case_index]
 critical_cases = [item for item in cases if item.get('critical') is True]
 if not critical_cases:
     raise SystemExit('m5.semantic_fold.live_canary.critical_cases_missing')
@@ -229,14 +232,14 @@ try {
   $databasePath = Join-Path $runProfile 'state.sqlite3'
   $records = [Collections.Generic.List[object]]::new()
   for ($ordinal = 1; $ordinal -le [int]$policy.canary.required_terminal_attempts; $ordinal++) {
-    $case = $cases[($ordinal - 1) % $cases.Count]
+    $caseIndex = ($ordinal - 1) % $cases.Count
+    $case = $cases[$caseIndex]
     $createText = (@(& $cliExe --profile-dir $runProfile --output json session create 2>$null) -join [Environment]::NewLine)
     if ($LASTEXITCODE -ne 0) { Stop-Canary 'session_create_failed' }
     $created = $createText | ConvertFrom-Json
     if ($created.ok -ne $true -or [string]$created.data.workspace_id -cne $WorkspaceId) { Stop-Canary 'workspace_mismatch' }
     $sessionId = [string]$created.data.session_id
-    $caseJson = $case | ConvertTo-Json -Compress -Depth 10
-    $seed = @(& python $helperPath seed $databasePath $sessionId $ordinal $caseJson $casesPath 2>&1)
+    $seed = @(& python $helperPath seed $databasePath $sessionId $ordinal $caseIndex $casesPath 2>&1)
     if ($LASTEXITCODE -ne 0 -or ($seed -join '').Trim() -cne 'SEEDED') { Stop-Canary 'public_history_seed_failed' }
     $prompt = "Continue public semantic-fold canary case $($case.case_id). Reply concisely."
     $ask = @($prompt | & $cliExe --profile-dir $runProfile --output json ask --session-id $sessionId 2>&1)
@@ -244,7 +247,7 @@ try {
     if ($LASTEXITCODE -ne 0) { Stop-Canary 'provider_call_failed' }
     $asked = (($ask -join [Environment]::NewLine) | ConvertFrom-Json)
     if ($asked.ok -ne $true) { Stop-Canary 'provider_call_rejected' }
-    $observed = @(& python $helperPath observe $databasePath $sessionId $ordinal $caseJson $casesPath 2>&1)
+    $observed = @(& python $helperPath observe $databasePath $sessionId $ordinal $caseIndex $casesPath 2>&1)
     if ($LASTEXITCODE -ne 0) { Stop-Canary 'sanitized_observation_failed' }
     $record = (($observed -join [Environment]::NewLine) | ConvertFrom-Json)
     $inputTokens = U64 $record.input_tokens; $outputTokens = U64 $record.output_tokens; $totalTokens = U64 $record.total_tokens
