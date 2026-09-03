@@ -64,6 +64,11 @@ async fn submit_prompt_product_path_uses_one_semantic_call_before_frontier_cas()
     assert_eq!(snapshot.prompt_trace.semantic_fold_fallback_reason, None);
     assert_eq!(snapshot.prompt_trace.frontier_selection, "committed");
     assert_eq!(snapshot.prompt_trace.frontier_cas_count, 1);
+    assert_eq!(
+        snapshot.prompt_trace.checkpoint_source_range,
+        Some((1, 29)),
+        "committed frontier evidence must bind the candidate source range"
+    );
     assert!(snapshot.messages.iter().any(|message| {
         message.content.contains("semantic_fold_summary.v1")
             && message.content.contains("preserve the accepted decision")

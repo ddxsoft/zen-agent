@@ -5,7 +5,7 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ChatCompletionRequest, CompactionCheckpointId, FrontierBaseIdentity, FrontierFactSection,
     FrontierFactSeed, FrontierFactSourceKind, FrontierMaterializationIdentity,
-    FrontierPlanningPolicy, FrontierProjectionInput, FrontierRuntimeMode,
+    FrontierMessageSelection, FrontierPlanningPolicy, FrontierProjectionInput, FrontierRuntimeMode,
     FrontierRuntimePolicySource, FrontierRuntimeResolutionInput, FrontierRuntimeResolutionReason,
     FrontierStoreAttemptId, MessageIndexSpan, ReplayFrame, ReplayFrameCoverage, ReplayFrameKind,
     ReplayInvocationLoadContext, ReplayProtection, ResolvedFrontierRuntimePolicy,
@@ -273,6 +273,7 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
         trace.semantic_fold_attempt_state =
             SemanticFoldAttemptState::NotEvaluated.as_str().to_owned();
     }
+    let candidate_source_range = draft.checkpoint_delta.source_range;
     let materialized = materialize_frontier_candidate(draft.clone(), identity.clone())?;
     let attempt = FrontierCommitAttempt {
         command: FrontierCommitCommand {
@@ -313,6 +314,10 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
         return Ok(());
     };
     let selected = select_frontier_messages(&decision, &candidates, messages, None)?;
+    if selected.selection != FrontierMessageSelection::PreFrontier {
+        trace.checkpoint_source_range =
+            Some((candidate_source_range.start, candidate_source_range.end));
+    }
     *messages = selected.messages;
     trace.frontier_selection = selected.selection.as_str().to_owned();
     trace.frontier_cas_count = match decision {
