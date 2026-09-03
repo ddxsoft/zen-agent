@@ -7,7 +7,11 @@ mod validation;
 
 pub use fold::{fold_frontier_summary, FrontierFoldError, FrontierFoldInput, FrontierFoldOutput};
 pub use materialize::{materialize_frontier_candidate, MaterializedFrontierCandidate};
-pub use planner::{plan_frontier, FrontierPlanInput};
+pub(crate) use planner::{deterministic_draft_digest, replace_selected_prefix};
+pub use planner::{
+    plan_frontier, plan_frontier_with_rebuild_context, FrontierPlanInput,
+    FrontierPlanWithRebuildContext, FrontierSemanticRebuildContext,
+};
 pub use selection::{
     select_frontier_prefix, FrontierPrefixSelection, FrontierSelectionDecision,
     FrontierSelectionInput,

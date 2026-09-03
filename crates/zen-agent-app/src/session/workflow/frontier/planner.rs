@@ -1,9 +1,10 @@
 use anyhow::{anyhow, Result};
+use sha2::{Digest, Sha256};
 use zen_agent_domain::{
     ChatCompletionRequest, ContextBudgetEnvelope, ContextBudgetPolicy, FrontierBaseIdentity,
     FrontierCandidateDraft, FrontierCheckpointDelta, FrontierDecisionEvidence, FrontierFactSeed,
     FrontierPlanDecision, FrontierPlanningPolicy, FrontierProjectionInput, FrontierTerminalReason,
-    ModelMessage, ReplayFrame,
+    MessageIndexSpan, ModelMessage, ReplayFrame, SourceSequenceRange,
 };
 
 use crate::session::context_planning::estimator::{
@@ -35,23 +36,56 @@ pub struct FrontierPlanInput<'a> {
     pub frontier_policy: FrontierPlanningPolicy,
 }
 
+#[derive(Debug, Clone)]
+#[doc(hidden)]
+pub struct FrontierSemanticRebuildContext {
+    pub base: FrontierBaseIdentity,
+    pub projection: FrontierProjectionInput,
+    pub selected_range: SourceSequenceRange,
+    pub selected_message_span: MessageIndexSpan,
+    pub selected_event_count: usize,
+    pub source_messages: Vec<ModelMessage>,
+    pub before_request: ChatCompletionRequest,
+    pub envelope: ContextBudgetEnvelope,
+    pub context_policy: ContextBudgetPolicy,
+    pub frontier_policy: FrontierPlanningPolicy,
+    pub protected_messages: Vec<ModelMessage>,
+    pub required_system_fragments: Vec<String>,
+    pub remaining_replay_units: u32,
+    pub deterministic_draft_digest_sha256: String,
+}
+
+#[derive(Debug, Clone)]
+#[doc(hidden)]
+pub struct FrontierPlanWithRebuildContext {
+    pub decision: FrontierPlanDecision,
+    pub rebuild: Option<FrontierSemanticRebuildContext>,
+}
+
 #[doc(hidden)]
 pub fn plan_frontier(input: FrontierPlanInput<'_>) -> Result<FrontierPlanDecision> {
+    Ok(plan_frontier_with_rebuild_context(input)?.decision)
+}
+
+#[doc(hidden)]
+pub fn plan_frontier_with_rebuild_context(
+    input: FrontierPlanInput<'_>,
+) -> Result<FrontierPlanWithRebuildContext> {
     if input.base.validate().is_err() {
-        return Ok(FrontierPlanDecision::Terminal {
+        return Ok(without_rebuild(FrontierPlanDecision::Terminal {
             reason: FrontierTerminalReason::InvalidBaseIdentity,
             evidence: empty_evidence(None, 0, 0),
-        });
+        }));
     }
     validate_input_alignment(&input)?;
     let persisted_frontier = input.base.persisted_frontier();
     let expected_start = input.base.next_sequence_no()?;
     let estimator = CharFallbackContextUnitEstimator;
     if input.envelope.estimator_revision != estimator.revision() {
-        return Ok(FrontierPlanDecision::Terminal {
+        return Ok(without_rebuild(FrontierPlanDecision::Terminal {
             reason: FrontierTerminalReason::CandidateRerenderFailed,
             evidence: empty_evidence(persisted_frontier, 0, 0),
-        });
+        }));
     }
     let before_units = estimator
         .estimate_request(input.before_request, input.envelope.protocol_overhead_units)
@@ -74,10 +108,10 @@ pub fn plan_frontier(input: FrontierPlanInput<'_>) -> Result<FrontierPlanDecisio
     let selected = match selection {
         FrontierSelectionDecision::Selected(selected) => selected,
         FrontierSelectionDecision::Skipped(reason) => {
-            return Ok(FrontierPlanDecision::Skipped {
+            return Ok(without_rebuild(FrontierPlanDecision::Skipped {
                 reason,
                 evidence: empty_evidence(persisted_frontier, before_units, before_bytes),
-            });
+            }));
         }
         FrontierSelectionDecision::Terminal {
             reason,
@@ -85,7 +119,10 @@ pub fn plan_frontier(input: FrontierPlanInput<'_>) -> Result<FrontierPlanDecisio
         } => {
             let mut evidence = empty_evidence(persisted_frontier, before_units, before_bytes);
             evidence.protected_floor = protected_floor;
-            return Ok(FrontierPlanDecision::Terminal { reason, evidence });
+            return Ok(without_rebuild(FrontierPlanDecision::Terminal {
+                reason,
+                evidence,
+            }));
         }
     };
 
@@ -109,17 +146,17 @@ pub fn plan_frontier(input: FrontierPlanInput<'_>) -> Result<FrontierPlanDecisio
     }) {
         Ok(fold) => fold,
         Err(error) => {
-            return Ok(FrontierPlanDecision::Skipped {
+            return Ok(without_rebuild(FrontierPlanDecision::Skipped {
                 reason: error.reason,
                 evidence: empty_evidence(persisted_frontier, before_units, before_bytes),
-            });
+            }));
         }
     };
     if persisted_frontier.is_some_and(|frontier| selected.selected_range.end <= frontier) {
-        return Ok(FrontierPlanDecision::Terminal {
+        return Ok(without_rebuild(FrontierPlanDecision::Terminal {
             reason: FrontierTerminalReason::CandidateNotMonotonic,
             evidence: empty_evidence(persisted_frontier, before_units, before_bytes),
-        });
+        }));
     }
     let checkpoint_delta = FrontierCheckpointDelta {
         source_range: selected.selected_range,
@@ -129,10 +166,10 @@ pub fn plan_frontier(input: FrontierPlanInput<'_>) -> Result<FrontierPlanDecisio
         .validate_for_candidate(selected.selected_range.end)
         .is_err()
     {
-        return Ok(FrontierPlanDecision::Terminal {
+        return Ok(without_rebuild(FrontierPlanDecision::Terminal {
             reason: FrontierTerminalReason::CheckpointDeltaMismatch,
             evidence: empty_evidence(persisted_frontier, before_units, before_bytes),
-        });
+        }));
     }
     let candidate_messages = replace_selected_prefix(
         input.messages,
@@ -188,21 +225,51 @@ pub fn plan_frontier(input: FrontierPlanInput<'_>) -> Result<FrontierPlanDecisio
         keep_recent_target_units: keep_recent,
     })? {
         FrontierCandidateValidationDecision::Valid(draft) => {
-            Ok(FrontierPlanDecision::Candidate(draft))
+            let digest = deterministic_draft_digest(&draft)?;
+            Ok(FrontierPlanWithRebuildContext {
+                decision: FrontierPlanDecision::Candidate(draft),
+                rebuild: Some(FrontierSemanticRebuildContext {
+                    base: input.base,
+                    projection: input.projection,
+                    selected_range: selected.selected_range,
+                    selected_message_span: selected.selected_message_span,
+                    selected_event_count,
+                    source_messages: input.messages.to_vec(),
+                    before_request: input.before_request.clone(),
+                    envelope: input.envelope.clone(),
+                    context_policy: input.context_policy.clone(),
+                    frontier_policy: input.frontier_policy,
+                    protected_messages,
+                    required_system_fragments,
+                    remaining_replay_units: selected.remaining_replay_units,
+                    deterministic_draft_digest_sha256: digest,
+                }),
+            })
         }
         FrontierCandidateValidationDecision::Skipped(reason, draft) => {
-            Ok(FrontierPlanDecision::Skipped {
+            Ok(without_rebuild(FrontierPlanDecision::Skipped {
                 reason,
                 evidence: draft.evidence,
-            })
+            }))
         }
         FrontierCandidateValidationDecision::Terminal(reason, draft) => {
-            Ok(FrontierPlanDecision::Terminal {
+            Ok(without_rebuild(FrontierPlanDecision::Terminal {
                 reason,
                 evidence: draft.evidence,
-            })
+            }))
         }
     }
+}
+
+fn without_rebuild(decision: FrontierPlanDecision) -> FrontierPlanWithRebuildContext {
+    FrontierPlanWithRebuildContext {
+        decision,
+        rebuild: None,
+    }
+}
+
+pub(crate) fn deterministic_draft_digest(draft: &FrontierCandidateDraft) -> Result<String> {
+    Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(draft)?)))
 }
 
 fn protected_content(
@@ -293,7 +360,7 @@ fn fact_range_is_contiguously_durable(
     false
 }
 
-fn replace_selected_prefix(
+pub(crate) fn replace_selected_prefix(
     messages: &[ModelMessage],
     selected_span: zen_agent_domain::MessageIndexSpan,
     encoded_projection: &str,
