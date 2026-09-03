@@ -120,7 +120,7 @@ Update current-policy summaries to point new evidence to this plan. Preserve his
 
 ```powershell
 rg -n "policy v4|15000|preflight.*12000|maximum_p95_latency_ms" crates/zen-agent-app/tests scripts docs/plans/v0.19.2 docs/superpowers
-rg -n "TBD|TODO|FIXME" docs/superpowers/plans/2026-09-04-v0192-m5-t14-deepseek-p95-rebaseline.md
+rg -n "T[B]D|TO[D]O|FIXM[E]" docs/superpowers/plans/2026-09-04-v0192-m5-t14-deepseek-p95-rebaseline.md
 git diff --check
 git status --short
 ```
@@ -151,7 +151,7 @@ Expected: a clean 40-character source SHA on `master`.
 - Consumes: Task 2's clean source SHA.
 - Produces: release binaries and no-cost proof that exact route/profile/policy inputs are ready.
 
-- [ ] **Step 1: Build and rerun gates**
+- [x] **Step 1: Build and rerun gates**
 
 ```powershell
 cargo build --release -p zen-agent-service -p zen-agent-cli
@@ -161,7 +161,7 @@ git diff --check
 if (-not [string]::IsNullOrWhiteSpace((git status --porcelain) -join '')) { throw 'dirty_tree' }
 ```
 
-- [ ] **Step 2: Validate exact ignored profile without printing it**
+- [x] **Step 2: Validate exact ignored profile without printing it**
 
 ```powershell
 $service = Get-Content -Raw target/v0.19.2-m5/profile/service.json | ConvertFrom-Json
@@ -197,11 +197,11 @@ Expected: exit 0 without printing credentials or raw profile data.
 - Consumes: explicit Provider-cost confirmation, Task 3 gates, clean source SHA.
 - Produces: either a complete validated ignored pair or one fail-closed diagnostic.
 
-- [ ] **Step 1: Obtain explicit Provider-cost confirmation**
+- [x] **Step 1: Obtain explicit Provider-cost confirmation**
 
 Expected: the operator explicitly accepts a new three-request preflight and, only after it passes, a new 32-terminal formal batch.
 
-- [ ] **Step 2: Execute the exact Node/OpenSSL preflight**
+- [x] **Step 2: Execute the exact Node/OpenSSL preflight**
 
 Create the ignored `.mjs` using the complete Appendix A source. It uses the production system contract and `runtime_history` render input, `process.env.SILICONFLOW_API_KEY`, `AbortSignal.timeout(30000)`, exact catalog matching, exactly three sequential POSTs, strict two-field JSON validation, checked ceiling-cost arithmetic, cost `<=5000`, and elapsed `<=12000`. Its only output is exact model count, ordinal elapsed/usage/cost, and `M5_DEEPSEEK_V4_PREFLIGHT_PASS`.
 
@@ -211,7 +211,7 @@ node target/v0.19.2-m5/preflight-deepseek-v4.mjs
 
 Expected: exact model count 1, three passing ordinals, terminal PASS. Delete the temporary script immediately on success or failure. If any ordinal fails, stop without running formal canary.
 
-- [ ] **Step 3: Run a completely new source-bound 0/32**
+- [x] **Step 3: Run a completely new source-bound 0/32**
 
 ```powershell
 $sourceSha = (git rev-parse HEAD).Trim()
@@ -228,7 +228,7 @@ pwsh -NoProfile -File scripts/run-v0.19.2-m5-semantic-fold-canary.ps1 `
 
 Expected: exactly 32 terminal observations and `M5_SEMANTIC_FOLD_LIVE_CANARY_PASS`. Any failure invalidates the full batch; do not rerun automatically.
 
-- [ ] **Step 4: Revalidate exact source and rollback**
+- [x] **Step 4: Revalidate exact source and rollback**
 
 ```powershell
 pwsh -NoProfile -File scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1 -SourceMode Exact -ExpectedSourceSha $sourceSha -SummaryPath "$runRoot/summary.json" -EventsPath "$runRoot/events.jsonl"
@@ -249,14 +249,14 @@ Expected: `PASS` and `M5_SEMANTIC_FOLD_ROLLBACK_PASS`.
 - Consumes: Task 4's exact-source validated ignored pair.
 - Produces: committed, sanitized T14 evidence.
 
-- [ ] **Step 1: Copy only the allowlisted pair**
+- [x] **Step 1: Copy only the allowlisted pair**
 
 ```powershell
 Copy-Item -LiteralPath "$runRoot/summary.json" -Destination docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-summary.json
 Copy-Item -LiteralPath "$runRoot/events.jsonl" -Destination docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-events.jsonl
 ```
 
-- [ ] **Step 2: Validate committed-evidence mode and leakage scan**
+- [x] **Step 2: Validate committed-evidence mode and leakage scan**
 
 ```powershell
 pwsh -NoProfile -File scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1 -SourceMode CommittedEvidence -ExpectedSourceSha $sourceSha -SummaryPath docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-summary.json -EventsPath docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-events.jsonl
@@ -266,7 +266,7 @@ git diff --check
 
 Expected: validator `PASS`; `rg` exits 1 with no match; only two evidence files are untracked.
 
-- [ ] **Step 3: Commit evidence**
+- [x] **Step 3: Commit evidence**
 
 ```powershell
 git add -- docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-summary.json docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-events.jsonl
@@ -286,7 +286,7 @@ git commit -m "test(v0.19.2): qualify deepseek policy v4"
 - Consumes: committed T14 evidence and its source/evidence commit chain.
 - Produces: M5 development-milestone closure without claiming M6 recertification or release readiness.
 
-- [ ] **Step 1: Rerun the exact focused T15 matrix**
+- [x] **Step 1: Rerun the exact focused T15 matrix**
 
 Run the complete matrix below and record fresh exit codes and test counts; inherit no earlier PASS.
 
@@ -337,7 +337,7 @@ pwsh -NoProfile -File scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1 -Sour
 
 Expected: every command passes. Do not run `cargo test --workspace`, changed-package full suites, workspace Clippy or serialized workspace regression.
 
-- [ ] **Step 2: Run package-scoped format and static evidence checks**
+- [x] **Step 2: Run package-scoped format and static evidence checks**
 
 ```powershell
 cargo fmt -p zen-agent-domain --check
@@ -354,7 +354,7 @@ git diff --check
 
 Expected: all pass. Perform inline review for source/evidence SHA consistency, credential leakage, stale policy-v3 active wording, release-default drift and accidental M6 claims.
 
-- [ ] **Step 3: Record the bounded completion state**
+- [x] **Step 3: Record the bounded completion state**
 
 ```text
 v0.19.2 M5 = PASS (M5 development milestone only)
@@ -367,7 +367,7 @@ release_ready = false
 
 List every M6-only command as `NOT_RUN (deferred to M6)`.
 
-- [ ] **Step 4: Commit closure and verify clean handoff**
+- [x] **Step 4: Commit closure and verify clean handoff**
 
 ```powershell
 git add -- docs/plans/v0.19.2/2026-09-04-zen-agent-v0.19.2-m5-implementation-evidence.md docs/plans/v0.19.2/2026-09-03-zen-agent-v0.19.2-m5-optional-semantic-fold-canary-implementation-plan.md docs/quality/test-coverage-matrix.md docs/superpowers/plans/2026-09-04-v0192-m5-t14-deepseek-p95-rebaseline.md
