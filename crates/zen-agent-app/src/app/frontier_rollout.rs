@@ -178,13 +178,19 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
         protection: ReplayProtection::Foldable,
         message_span: Some(MessageIndexSpan::new(1, protected_start)?),
     }];
-    let facts = vec![FrontierFactSeed {
-        section: FrontierFactSection::DurableReferences,
-        stable_key: "runtime_history".to_owned(),
-        value: format!("durable events {}..{}", expected_start, target),
-        source_range: durable_range,
-        source_kind: FrontierFactSourceKind::AssistantMessage,
-    }];
+    let facts = crate::session::workflow::frontier::project_semantic_fact_seeds(
+        &session_context.replay_events,
+        durable_range,
+    )
+    .unwrap_or_else(|_| {
+        vec![FrontierFactSeed {
+            section: FrontierFactSection::DurableReferences,
+            stable_key: "runtime_history".to_owned(),
+            value: format!("durable events {}..{}", expected_start, target),
+            source_range: durable_range,
+            source_kind: FrontierFactSourceKind::AssistantMessage,
+        }]
+    });
     let before_request = ChatCompletionRequest {
         messages: messages.clone(),
         tools: Vec::new(),

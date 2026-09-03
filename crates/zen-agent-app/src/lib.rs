@@ -688,6 +688,8 @@ pub use session::workflow::compression::{
     ReactiveRetryCompactionDecision,
 };
 #[doc(hidden)]
+pub use session::workflow::frontier::project_semantic_fact_seeds as project_semantic_fact_seeds_for_test;
+#[doc(hidden)]
 pub use session::workflow::frontier::{
     fold_frontier_summary as fold_frontier_summary_for_test,
     materialize_frontier_candidate as materialize_frontier_candidate_for_test,
@@ -702,6 +704,7 @@ pub use session::workflow::frontier::{
     FrontierSelectionDecision as FrontierSelectionDecisionForTest,
     FrontierSelectionInput as FrontierSelectionInputForTest,
     MaterializedFrontierCandidate as MaterializedFrontierCandidateForTest,
+    SemanticFactProjectionError,
 };
 pub use session::workflow::llm_compaction_breaker::{
     apply_llm_compaction_attempt as apply_llm_compaction_attempt_for_test,

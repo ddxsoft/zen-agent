@@ -2,6 +2,7 @@ mod fold;
 mod materialize;
 mod planner;
 mod selection;
+mod semantic_facts;
 mod validation;
 
 pub use fold::{fold_frontier_summary, FrontierFoldError, FrontierFoldInput, FrontierFoldOutput};
@@ -11,6 +12,7 @@ pub use selection::{
     select_frontier_prefix, FrontierPrefixSelection, FrontierSelectionDecision,
     FrontierSelectionInput,
 };
+pub use semantic_facts::{project_semantic_fact_seeds, SemanticFactProjectionError};
 #[doc(hidden)]
 pub use validation::{
     validate_frontier_candidate, FrontierCandidateValidationDecision,
