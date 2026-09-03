@@ -1,5 +1,6 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -99,10 +100,85 @@ pub struct ServiceProfileConfig {
     /// Optional breaker tuning for LLM compaction attempts.
     #[serde(default)]
     pub llm_compaction_breaker: Option<LlmCompactionBreakerProfileConfig>,
+    /// Optional semantic frontier fold canary. Omit to keep it disabled.
+    #[serde(default)]
+    pub semantic_fold: Option<SemanticFoldProfileConfig>,
     /// Explicit calibration rollout override. Omit to remain diagnostics-only.
     #[serde(default)]
     pub calibration_rollout: Option<zen_agent_domain::CalibrationRolloutPolicy>,
     pub chat_model: ChatModelProfileConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SemanticFoldProfileConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub kill_switch: bool,
+    #[serde(default)]
+    pub workspace_allowlist: Vec<String>,
+    #[serde(default)]
+    pub routes: Vec<SemanticFoldRouteProfileConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SemanticFoldRouteProfileConfig {
+    pub route_id: String,
+    pub provider: String,
+    pub model: String,
+    pub data_processing_policy_id: String,
+    pub data_processing_policy_revision: u16,
+}
+
+impl SemanticFoldProfileConfig {
+    pub fn validate(&self) -> Result<()> {
+        if !self.enabled {
+            return Ok(());
+        }
+        if self.workspace_allowlist.is_empty() || self.routes.is_empty() {
+            anyhow::bail!("enabled semantic_fold requires workspace and route allowlists");
+        }
+        let mut workspaces = BTreeSet::new();
+        for workspace in &self.workspace_allowlist {
+            validate_exact_semantic_value("workspace", workspace)?;
+            if !workspaces.insert(workspace) {
+                anyhow::bail!("semantic_fold workspace allowlist contains duplicates");
+            }
+        }
+        let mut routes = BTreeSet::new();
+        for route in &self.routes {
+            validate_exact_semantic_value("route_id", &route.route_id)?;
+            validate_exact_semantic_value("provider", &route.provider)?;
+            validate_exact_semantic_value("model", &route.model)?;
+            validate_exact_semantic_value(
+                "data_processing_policy_id",
+                &route.data_processing_policy_id,
+            )?;
+            if route.data_processing_policy_revision != 1 {
+                anyhow::bail!("semantic_fold data processing policy revision must be 1");
+            }
+            if !routes.insert(route) {
+                anyhow::bail!("semantic_fold route allowlist contains duplicates");
+            }
+        }
+        Ok(())
+    }
+}
+
+fn validate_exact_semantic_value(label: &str, value: &str) -> Result<()> {
+    if value.is_empty()
+        || value.trim() != value
+        || value.chars().any(char::is_control)
+        || value.contains('*')
+        || value.contains('?')
+        || value.contains('[')
+        || value.contains(']')
+    {
+        anyhow::bail!("semantic_fold {label} must be an exact non-blank value");
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -364,6 +440,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             max_model_tool_turns: None,
             llm_compaction: None,
             llm_compaction_breaker: None,
+            semantic_fold: None,
             calibration_rollout: None,
             chat_model: ChatModelProfileConfig {
                 provider: DEFAULT_CHAT_MODEL_PROVIDER.to_owned(),

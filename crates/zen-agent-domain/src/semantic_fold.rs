@@ -359,6 +359,59 @@ pub struct SemanticRouteIdentity {
     pub data_processing_policy_revision: u16,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SemanticFoldRuntimeConfig {
+    pub enabled: bool,
+    pub kill_switch: bool,
+    pub workspace_allowlist: Vec<String>,
+    pub route_allowlist: Vec<SemanticRouteAllowlistEntry>,
+}
+
+impl SemanticFoldRuntimeConfig {
+    pub fn validate(&self) -> Result<(), SemanticFoldContractError> {
+        if !self.enabled {
+            return Ok(());
+        }
+        if self.workspace_allowlist.is_empty() || self.route_allowlist.is_empty() {
+            return Err(SemanticFoldContractError::InvalidRuntimeConfig);
+        }
+        let mut workspaces = BTreeSet::new();
+        for workspace in &self.workspace_allowlist {
+            if !is_exact_runtime_value(workspace) || !workspaces.insert(workspace.as_str()) {
+                return Err(SemanticFoldContractError::InvalidRuntimeConfig);
+            }
+        }
+        let mut routes = BTreeSet::new();
+        for route in &self.route_allowlist {
+            if !is_exact_runtime_value(&route.route_id)
+                || !is_exact_runtime_value(&route.provider_id)
+                || !is_exact_runtime_value(&route.model_id)
+                || !is_exact_runtime_value(&route.data_processing_policy_id)
+                || route.data_processing_policy_revision != SEMANTIC_RENDER_SCHEMA_REVISION
+                || !routes.insert((
+                    route.route_id.as_str(),
+                    route.provider_id.as_str(),
+                    route.model_id.as_str(),
+                    route.data_processing_policy_id.as_str(),
+                    route.data_processing_policy_revision,
+                ))
+            {
+                return Err(SemanticFoldContractError::InvalidRuntimeConfig);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_exact_runtime_value(value: &str) -> bool {
+    !value.is_empty()
+        && value.trim() == value
+        && !value.chars().any(char::is_control)
+        && !value
+            .chars()
+            .any(|character| matches!(character, '*' | '?' | '[' | ']'))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SemanticFoldRuntimeInput<'a> {
     pub globally_enabled: bool,
@@ -514,6 +567,7 @@ pub enum SemanticFoldContractError {
     InvalidOutput,
     InvalidEvidence,
     InvalidBreaker,
+    InvalidRuntimeConfig,
     ArithmeticOverflow,
 }
 
@@ -524,6 +578,7 @@ impl fmt::Display for SemanticFoldContractError {
             Self::InvalidOutput => "invalid_semantic_output",
             Self::InvalidEvidence => "invalid_semantic_evidence",
             Self::InvalidBreaker => "invalid_semantic_breaker",
+            Self::InvalidRuntimeConfig => "invalid_semantic_runtime_config",
             Self::ArithmeticOverflow => "semantic_arithmetic_overflow",
         })
     }

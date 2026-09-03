@@ -34,6 +34,17 @@ impl RuntimeOptions {
             session_skill_prompt_inheritance_enabled: self.session_skill_prompt_inheritance_enabled,
             frontier_release_default: self.frontier_release_default,
             frontier_kill_switch: self.frontier_kill_switch,
+            semantic_fold_enabled: self.semantic_fold_runtime_config.enabled,
+            semantic_fold_kill_switch: self.semantic_fold_runtime_config.kill_switch,
+            semantic_fold_allowlisted_workspace_count: self
+                .semantic_fold_runtime_config
+                .workspace_allowlist
+                .len(),
+            semantic_fold_allowlisted_route_count: self
+                .semantic_fold_runtime_config
+                .route_allowlist
+                .len(),
+            semantic_fold_release_default_enabled: false,
             recall_rollout_configured_mode: self.recall_rollout_policy.configured_mode,
             recall_rollout_effective_default: recall_decision.effective_production,
             recall_rollout_kill_switch: self.recall_rollout_policy.kill_switch,

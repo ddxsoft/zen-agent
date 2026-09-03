@@ -17,7 +17,8 @@ pub use local_profile::{
     LlmCompactionProfileConfig, LocalProfileLayout, MemoryArchivistThresholdProfileConfig,
     MemoryDepositionProfileConfig, ModelProfileEntry, ProviderCapabilityProfileConfig,
     SchedulerProfileConfig, SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig,
-    ServiceProfileConfig, StewardshipSchedulerProfileConfig, UnsupportedCapabilityReason,
+    SemanticFoldProfileConfig, SemanticFoldRouteProfileConfig, ServiceProfileConfig,
+    StewardshipSchedulerProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::WorkspaceId;
 

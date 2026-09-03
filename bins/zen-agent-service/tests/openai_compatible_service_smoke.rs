@@ -55,6 +55,7 @@ async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
             llm_compaction_policy: Default::default(),
             llm_compaction_breaker_policy: Default::default(),
             calibration_rollout_policy: None,
+            semantic_fold_runtime_config: Default::default(),
             chat_model: zen_agent_service::config::ResolvedChatModelConfig::stub_default(),
         })
         .await?;
@@ -143,6 +144,7 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
             llm_compaction_policy: Default::default(),
             llm_compaction_breaker_policy: Default::default(),
             calibration_rollout_policy: None,
+            semantic_fold_runtime_config: Default::default(),
             chat_model: zen_agent_service::config::ResolvedChatModelConfig::openai_compatible(
                 provider.base_url(),
                 "gpt-4.1-mini".to_owned(),
@@ -253,6 +255,7 @@ async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
         llm_compaction_policy: Default::default(),
         llm_compaction_breaker_policy: Default::default(),
         calibration_rollout_policy: None,
+        semantic_fold_runtime_config: Default::default(),
         chat_model: zen_agent_service::config::ResolvedChatModelConfig::openai_compatible(
             "http://127.0.0.1:1/v1".to_owned(),
             "gpt-4.1-mini".to_owned(),

@@ -388,9 +388,10 @@ pub use semantic_fold::{
     SemanticDataClass, SemanticFactClassification, SemanticFoldAttemptState,
     SemanticFoldBreakerReason, SemanticFoldBreakerRecord, SemanticFoldBreakerState,
     SemanticFoldContractError, SemanticFoldFallbackReason, SemanticFoldPolicy,
-    SemanticFoldRuntimeDecision, SemanticFoldRuntimeInput, SemanticFoldRuntimeMode,
-    SemanticOutboundEvidence, SemanticPolicyDecision, SemanticRenderInput, SemanticRenderOutput,
-    SemanticRouteAllowlistEntry, SemanticRouteIdentity, SEMANTIC_RENDER_SCHEMA_REVISION,
+    SemanticFoldRuntimeConfig, SemanticFoldRuntimeDecision, SemanticFoldRuntimeInput,
+    SemanticFoldRuntimeMode, SemanticOutboundEvidence, SemanticPolicyDecision, SemanticRenderInput,
+    SemanticRenderOutput, SemanticRouteAllowlistEntry, SemanticRouteIdentity,
+    SEMANTIC_RENDER_SCHEMA_REVISION,
 };
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};
 pub use skill_candidate::{

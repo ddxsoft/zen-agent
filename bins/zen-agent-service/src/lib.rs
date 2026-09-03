@@ -54,6 +54,7 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
         llm_compaction_policy: Default::default(),
         llm_compaction_breaker_policy: Default::default(),
         calibration_rollout_policy: None,
+        semantic_fold_runtime_config: Default::default(),
         chat_model: ResolvedChatModelConfig::stub_default(),
     })
     .await
@@ -129,6 +130,7 @@ where
             llm_compaction_policy: Default::default(),
             llm_compaction_breaker_policy: Default::default(),
             calibration_rollout_policy: None,
+            semantic_fold_runtime_config: Default::default(),
             chat_model: ResolvedChatModelConfig::stub_default(),
         },
         shutdown,
@@ -201,6 +203,7 @@ where
             llm_compaction_policy: Default::default(),
             llm_compaction_breaker_policy: Default::default(),
             calibration_rollout_policy: None,
+            semantic_fold_runtime_config: Default::default(),
             chat_model: ResolvedChatModelConfig::stub_default(),
         },
         shutdown,

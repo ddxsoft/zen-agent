@@ -17,7 +17,7 @@ use zen_agent_core::{
     LlmCompactionBreakerProfileConfig, LlmCompactionProfileConfig, LocalProfileLayout,
     MemoryDepositionProfileConfig, ModelProfileEntry, ProviderCapabilityProfileConfig,
     SchedulerProfileConfig, SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig,
-    UnsupportedCapabilityReason,
+    SemanticFoldProfileConfig, UnsupportedCapabilityReason,
 };
 use zen_agent_domain::{
     summarize_channel_delivery_worker_holder, CalibrationRolloutPolicy, EffectiveToolNamePolicy,
@@ -25,7 +25,8 @@ use zen_agent_domain::{
     KnowledgeReasonCode, LlmCompactionBreakerPolicy, LlmCompactionFallbackPolicy,
     LlmCompactionMode, LlmCompactionPolicy, MemoryArchivistMode, MemoryArchivistPreset,
     MemoryArchivistThresholds, MemoryArchivistTrigger, MemoryDepositionPolicy,
-    ModelReliabilityPolicy, ProviderApiFormat, ToolNamePolicy,
+    ModelReliabilityPolicy, ProviderApiFormat, SemanticFoldRuntimeConfig,
+    SemanticRouteAllowlistEntry, ToolNamePolicy,
 };
 use zen_agent_ports::KnowledgeCheckStorePort;
 
@@ -59,6 +60,7 @@ pub struct ResolvedServiceConfig {
     pub llm_compaction_policy: LlmCompactionPolicy,
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
     pub calibration_rollout_policy: Option<CalibrationRolloutPolicy>,
+    pub semantic_fold_runtime_config: SemanticFoldRuntimeConfig,
     pub chat_model: ResolvedChatModelConfig,
 }
 
@@ -650,6 +652,12 @@ pub fn resolve_service_config(
         None => std::env::current_dir()?,
     };
     let chat_model = resolve_chat_model_config(profile.as_ref().map(|config| &config.chat_model))?;
+    let semantic_fold_runtime_config = resolve_semantic_fold_runtime_config(
+        profile
+            .as_ref()
+            .and_then(|config| config.semantic_fold.as_ref()),
+        &chat_model,
+    )?;
     let scheduler = resolve_scheduler_config(
         profile
             .as_ref()
@@ -805,8 +813,49 @@ pub fn resolve_service_config(
         llm_compaction_policy,
         llm_compaction_breaker_policy,
         calibration_rollout_policy,
+        semantic_fold_runtime_config,
         chat_model,
     })
+}
+
+pub fn resolve_semantic_fold_runtime_config(
+    configured: Option<&SemanticFoldProfileConfig>,
+    chat_model: &ResolvedChatModelConfig,
+) -> Result<SemanticFoldRuntimeConfig> {
+    let Some(configured) = configured else {
+        return Ok(SemanticFoldRuntimeConfig::default());
+    };
+    configured.validate()?;
+    let runtime = SemanticFoldRuntimeConfig {
+        enabled: configured.enabled,
+        kill_switch: configured.kill_switch,
+        workspace_allowlist: configured.workspace_allowlist.clone(),
+        route_allowlist: configured
+            .routes
+            .iter()
+            .map(|route| SemanticRouteAllowlistEntry {
+                route_id: route.route_id.clone(),
+                provider_id: route.provider.clone(),
+                model_id: route.model.clone(),
+                data_processing_policy_id: route.data_processing_policy_id.clone(),
+                data_processing_policy_revision: route.data_processing_policy_revision,
+            })
+            .collect(),
+    };
+    runtime.validate().map_err(|error| anyhow!(error))?;
+    if runtime.enabled {
+        let primary = chat_model.provider_status();
+        if runtime.route_allowlist.iter().any(|route| {
+            route.route_id != "primary"
+                || route.provider_id != primary.provider
+                || route.model_id != primary.active_model
+        }) {
+            return Err(anyhow!(
+                "semantic_fold routes must exactly match the configured primary chat model"
+            ));
+        }
+    }
+    Ok(runtime)
 }
 
 fn fail_closed_bool_env(name: &str, default: bool) -> Result<bool> {

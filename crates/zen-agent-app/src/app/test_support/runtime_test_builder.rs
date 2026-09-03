@@ -7,7 +7,7 @@ use zen_agent_domain::{
     ExternalSourceTrustPolicy, FrontierRuntimeMode, LlmCompactionPolicy, ManagedRuntimeConfig,
     ManagedRuntimeKind, ManagedRuntimeReasonCode, MemoryDepositionPolicy, ModelMessage,
     RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
-    RuntimeSideEffectMode,
+    RuntimeSideEffectMode, SemanticFoldRuntimeConfig,
 };
 use zen_agent_ports::{
     ChannelTransportRegistryPort, ChatModelPort, CredentialPoolPort,
@@ -42,6 +42,7 @@ pub struct RuntimeTestBuilder {
     pub(crate) frontier_release_default: Option<FrontierRuntimeMode>,
     pub(crate) frontier_kill_switch: Option<bool>,
     pub(crate) calibration_rollout_policy: Option<CalibrationRolloutPolicy>,
+    pub(crate) semantic_fold_runtime_config: Option<SemanticFoldRuntimeConfig>,
     pub(crate) frontier_runtime_policy_store:
         Option<Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>>,
     pub(crate) channel_transport_registry: Option<Arc<dyn ChannelTransportRegistryPort>>,
@@ -167,6 +168,11 @@ impl RuntimeTestBuilder {
         self
     }
 
+    pub fn with_semantic_fold_runtime_config(mut self, config: SemanticFoldRuntimeConfig) -> Self {
+        self.semantic_fold_runtime_config = Some(config);
+        self
+    }
+
     pub fn with_frontier_runtime_policy_store(
         mut self,
         store: Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>,
@@ -223,6 +229,7 @@ impl RuntimeTestBuilder {
         let frontier_release_default = self.frontier_release_default;
         let frontier_kill_switch = self.frontier_kill_switch;
         let calibration_rollout_policy = self.calibration_rollout_policy.clone();
+        let semantic_fold_runtime_config = self.semantic_fold_runtime_config.clone();
         let frontier_runtime_policy_store = self.frontier_runtime_policy_store.clone();
         let channel_transport_registry = self.channel_transport_registry.clone();
         let credential_pool = self.credential_pool.clone();
@@ -265,6 +272,9 @@ impl RuntimeTestBuilder {
         }
         if let Some(policy) = calibration_rollout_policy {
             builder = builder.with_calibration_rollout_policy(policy);
+        }
+        if let Some(config) = semantic_fold_runtime_config {
+            builder = builder.with_semantic_fold_runtime_config(config);
         }
         if let Some(store) = frontier_runtime_policy_store {
             builder = builder.with_frontier_runtime_policy_store(store);

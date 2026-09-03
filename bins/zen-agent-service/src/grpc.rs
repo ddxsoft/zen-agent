@@ -826,6 +826,7 @@ impl ControlPlaneGrpc {
             .with_memory_deposition_policy(config.memory_deposition_policy.clone())
             .with_llm_compaction_policy(config.llm_compaction_policy.clone())
             .with_llm_compaction_breaker_policy(config.llm_compaction_breaker_policy.clone())
+            .with_semantic_fold_runtime_config(config.semantic_fold_runtime_config.clone())
             .with_max_model_tool_turns(config.max_model_tool_turns)
             .with_skill_discovery_tools_enabled(config.skill_discovery_tools_enabled)
             .with_skill_proposal_creation_enabled(config.skill_proposal_creation_enabled)

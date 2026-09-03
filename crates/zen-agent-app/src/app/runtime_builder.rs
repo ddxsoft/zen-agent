@@ -15,8 +15,8 @@ use zen_agent_domain::{
     ContextReductionPolicy, FrontierRuntimeMode, KnowledgeBackendDescriptor, KnowledgeBackendId,
     KnowledgeBackendSourceScope, KnowledgeHit, KnowledgePromptRetrievalPolicy, KnowledgeReasonCode,
     KnowledgeStaticValidationError, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
-    MemoryDepositionPolicy, PersonalBudgetLimit, RecallRolloutPolicy, WorkspaceId,
-    MAX_KNOWLEDGE_ALLOWED_BACKENDS,
+    MemoryDepositionPolicy, PersonalBudgetLimit, RecallRolloutPolicy, SemanticFoldRuntimeConfig,
+    WorkspaceId, MAX_KNOWLEDGE_ALLOWED_BACKENDS,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -33,13 +33,13 @@ use zen_agent_ports::{
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
     PolicyEvaluatorPort, ProfileFactStorePort, ReductionMetricsStorePort,
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionSkillConfirmationStorePort,
-    SessionSkillOperationsStorePort, SessionSkillStateStorePort, SessionStorePort,
-    SkillAttachmentProposalStorePort, SkillCandidateStorePort, SkillEffectivenessFeedbackStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort,
-    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort, WorkspaceFrontierRuntimePolicyStorePort,
-    WorkspaceReductionPolicyStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SemanticRendererPort,
+    SessionSkillConfirmationStorePort, SessionSkillOperationsStorePort, SessionSkillStateStorePort,
+    SessionStorePort, SkillAttachmentProposalStorePort, SkillCandidateStorePort,
+    SkillEffectivenessFeedbackStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
+    WorkspaceFrontierRuntimePolicyStorePort, WorkspaceReductionPolicyStorePort,
 };
 
 use crate::{
@@ -234,6 +234,8 @@ pub struct RuntimeDependencyConfig {
     context_reduction_policy: Option<ContextReductionPolicy>,
     frontier_release_default: Option<FrontierRuntimeMode>,
     frontier_kill_switch: Option<bool>,
+    semantic_fold_runtime_config: Option<SemanticFoldRuntimeConfig>,
+    semantic_renderer: Option<Arc<dyn SemanticRendererPort>>,
     recall_rollout_policy: Option<RecallRolloutPolicy>,
     calibration_rollout_policy: Option<CalibrationRolloutPolicy>,
     frontier_runtime_policy_store: Option<Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>>,
@@ -521,6 +523,16 @@ impl RuntimeBuilder {
         self
     }
 
+    pub fn with_semantic_fold_runtime_config(mut self, config: SemanticFoldRuntimeConfig) -> Self {
+        self.config.semantic_fold_runtime_config = Some(config);
+        self
+    }
+
+    pub fn with_semantic_renderer(mut self, renderer: Arc<dyn SemanticRendererPort>) -> Self {
+        self.config.semantic_renderer = Some(renderer);
+        self
+    }
+
     pub fn with_recall_rollout_policy(mut self, policy: RecallRolloutPolicy) -> Self {
         self.config.recall_rollout_policy = Some(policy);
         self
@@ -556,6 +568,7 @@ impl RuntimeBuilder {
     }
 
     pub async fn build(self) -> anyhow::Result<ZenAgentApp> {
+        self.validate_semantic_fold_config()?;
         let config = self.config.clone();
         let runtime_options = self.runtime_options();
         let architecture = match (
@@ -636,6 +649,7 @@ impl RuntimeBuilder {
     where
         M: ChatModelPort + Clone + 'static,
     {
+        self.validate_semantic_fold_config()?;
         let runtime_options = self.clone().runtime_options();
         let database_url = self.config.database_url.ok_or_else(|| {
             anyhow::anyhow!("RuntimeBuilder requires database_url for configured chat model")
@@ -664,6 +678,7 @@ impl RuntimeBuilder {
         M: ChatModelPort + Clone + 'static,
         K: ExtensionCatalogPort + Clone + 'static,
     {
+        self.validate_semantic_fold_config()?;
         let runtime_options = self.clone().runtime_options();
         let database_url = self.config.database_url.clone().ok_or_else(|| {
             anyhow::anyhow!("RuntimeBuilder requires database_url for configured catalog")
@@ -723,6 +738,11 @@ impl RuntimeBuilder {
             context_reduction_policy: self.config.context_reduction_policy.unwrap_or_default(),
             frontier_release_default: self.config.frontier_release_default.unwrap_or_default(),
             frontier_kill_switch: self.config.frontier_kill_switch.unwrap_or(false),
+            semantic_fold_runtime_config: self
+                .config
+                .semantic_fold_runtime_config
+                .unwrap_or_default(),
+            semantic_renderer: self.config.semantic_renderer,
             recall_rollout_policy: self
                 .config
                 .recall_rollout_policy
@@ -753,6 +773,13 @@ impl RuntimeBuilder {
             sqlite_runtime_state_store: self.config.sqlite_runtime_state_store,
             ..RuntimeOptions::default()
         }
+    }
+
+    fn validate_semantic_fold_config(&self) -> anyhow::Result<()> {
+        if let Some(config) = &self.config.semantic_fold_runtime_config {
+            config.validate().map_err(|error| anyhow::anyhow!(error))?;
+        }
+        Ok(())
     }
 }
 
@@ -861,6 +888,13 @@ where
     let workspace_root = std::fs::canonicalize(workspace_root)?;
     if runtime_options.sqlite_runtime_state_store.is_none() {
         runtime_options.sqlite_runtime_state_store = Some(store.clone());
+    }
+    if runtime_options.semantic_fold_runtime_config.enabled
+        && runtime_options.semantic_renderer.is_none()
+    {
+        runtime_options.semantic_renderer = Some(Arc::new(crate::ChatModelSemanticRenderer::new(
+            Arc::new(chat_model.clone()),
+        )));
     }
     store
         .backfill_session_workspace_bindings(&workspace_root)
