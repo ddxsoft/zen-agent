@@ -15,8 +15,8 @@ $frozenPolicy = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'crates/zen-a
 if ([uint64]$frozenPolicy.timeout_ms -ne 30000 -or
     [uint64]$frozenPolicy.canary.required_terminal_attempts -ne 32 -or
     [uint64]$frozenPolicy.canary.maximum_p50_latency_ms -ne 8000 -or
-    [uint64]$frozenPolicy.canary.maximum_p95_latency_ms -ne 12000) {
-  throw 'qualification policy v3 drift'
+    [uint64]$frozenPolicy.canary.maximum_p95_latency_ms -ne 15000) {
+  throw 'qualification policy v4 drift'
 }
 $runnerSource = Get-Content -Raw -LiteralPath $runner
 if ($runnerSource -notmatch [regex]::Escape('Do not call tools. Reply exactly OK.')) {

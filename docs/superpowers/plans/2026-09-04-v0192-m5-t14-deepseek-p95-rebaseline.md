@@ -33,7 +33,7 @@
 - Consumes: existing policy-v3 tuple `30000/8000/12000`.
 - Produces: exact policy-v4 tuple `30000/8000/15000` consumed by the runner validator.
 
-- [ ] **Step 1: Write the failing Rust and PowerShell assertions**
+- [x] **Step 1: Write the failing Rust and PowerShell assertions**
 
 Change only these expectations while leaving the fixture at `12000`:
 
@@ -53,7 +53,7 @@ if ([uint64]$frozenPolicy.timeout_ms -ne 30000 -or
 }
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 ```powershell
 cargo test -p zen-agent-app --test v0192_m5_semantic_fold_characterization_smoke semantic_policy_contract_is_frozen -- --exact
@@ -62,7 +62,7 @@ pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
 
 Expected: Rust reports `left: 12000, right: 15000`; PowerShell stops with `qualification policy v4 drift`.
 
-- [ ] **Step 3: Apply the minimal fixture change**
+- [x] **Step 3: Apply the minimal fixture change**
 
 ```json
 "maximum_p50_latency_ms": 8000,
@@ -71,7 +71,7 @@ Expected: Rust reports `left: 12000, right: 15000`; PowerShell stops with `quali
 
 Do not change any other JSON field.
 
-- [ ] **Step 4: Verify GREEN and changed-core stability**
+- [x] **Step 4: Verify GREEN and changed-core stability**
 
 ```powershell
 cargo test -p zen-agent-app --test v0192_m5_semantic_fold_characterization_smoke
@@ -101,7 +101,7 @@ Expected: every command passes; no test changes any production timeout, P50, sam
 - Consumes: Task 1's green tuple.
 - Produces: one clean commit that is the only valid source for new policy-v4 observations.
 
-- [ ] **Step 1: Add the active policy-v4 decision**
+- [x] **Step 1: Add the active policy-v4 decision**
 
 Record verbatim:
 
@@ -116,7 +116,7 @@ for policy-v4 qualification.
 
 Update current-policy summaries to point new evidence to this plan. Preserve historical policy-v2/v3 values inside their execution records.
 
-- [ ] **Step 2: Self-review and verify the candidate diff**
+- [x] **Step 2: Self-review and verify the candidate diff**
 
 ```powershell
 rg -n "policy v4|15000|preflight.*12000|maximum_p95_latency_ms" crates/zen-agent-app/tests scripts docs/plans/v0.19.2 docs/superpowers
@@ -127,7 +127,7 @@ git status --short
 
 Expected: active policy-v4 statements are consistent; historical results are not rewritten; no placeholders exist.
 
-- [ ] **Step 3: Commit and freeze**
+- [x] **Step 3: Commit and freeze**
 
 ```powershell
 git add -- crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1 docs/plans/v0.19.2/2026-09-03-zen-agent-v0.19.2-m5-t14-route-qualification-design.md docs/plans/v0.19.2/2026-09-03-zen-agent-v0.19.2-m5-optional-semantic-fold-canary-implementation-plan.md docs/superpowers/plans/2026-09-03-v0192-m5-t14-deepseek-timeout-rebaseline.md docs/superpowers/plans/2026-09-03-v0192-m5-t14-low-latency-route.md docs/superpowers/plans/2026-09-04-v0192-m5-t14-deepseek-p95-rebaseline.md

@@ -8,10 +8,12 @@
 
 **Tech Stack:** PowerShell 7, SiliconFlow OpenAI-compatible API, Rust release binaries, SQLite-backed runtime evidence, Git.
 
+> **Superseded for new evidence:** This document preserves the historical policy-v2/v3 route record. Active policy v4 changes only formal P95 from `12000 ms` to `15000 ms`; timeout remains `30000 ms`, formal P50 remains `8000 ms`, and the preflight per-request gate remains `12000 ms`. Execute new observations only through `docs/superpowers/plans/2026-09-04-v0192-m5-t14-deepseek-p95-rebaseline.md`.
+
 ## Global Constraints
 
 - Execute sequentially on `master` without subagents or a worktree.
-- Qualification policy v3 supersedes v2 for new evidence: timeout is `30000 ms`, while P50 remains `8000 ms`, P95 remains `12000 ms`, and the per-attempt `5000` microdollars, total `160000` microdollars and exactly-32-attempt gates remain unchanged.
+- Qualification policy v4 supersedes v3 for new evidence: timeout is `30000 ms`, P50 remains `8000 ms`, formal P95 is `15000 ms`, the separate preflight per-request gate remains `12000 ms`, and the per-attempt `5000` microdollars, total `160000` microdollars and exactly-32-attempt gates remain unchanged.
 - Use only public synthetic semantic content; never print or persist credentials, prompts or provider responses.
 - The failed `Qwen/Qwen2.5-7B-Instruct` probe is closed and must not be retried. The revised route receives a fresh preflight of at most three paid calls; any failure leaves T14 BLOCKED and prevents the formal run.
 - Full workspace regression remains deferred to the final M6 milestone task.

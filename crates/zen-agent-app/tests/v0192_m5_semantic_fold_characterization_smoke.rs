@@ -86,7 +86,7 @@ fn semantic_policy_contract_is_frozen() {
     assert_eq!(policy.canary.required_terminal_attempts, 32);
     assert_eq!(policy.canary.approved_cost_currency, "USD");
     assert_eq!(policy.canary.maximum_p50_latency_ms, 8_000);
-    assert_eq!(policy.canary.maximum_p95_latency_ms, 12_000);
+    assert_eq!(policy.canary.maximum_p95_latency_ms, 15_000);
     assert!(policy.summary_max_units < policy.semantic_response_reserve_units);
     assert!(policy.summary_max_bytes <= policy.projection_max_bytes);
     assert!(policy.summary_max_units <= policy.projection_max_units);

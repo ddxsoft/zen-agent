@@ -8,6 +8,8 @@
 
 **Tech Stack:** Rust, PowerShell 7, SiliconFlow OpenAI-compatible API, SQLite runtime evidence, Git.
 
+> **Superseded for new evidence:** This document preserves the historical policy-v3 execution record. Policy v4 changes only formal P95 from `12000 ms` to `15000 ms`; timeout remains `30000 ms`, formal P50 remains `8000 ms`, and the preflight per-request gate remains `12000 ms`. Execute all new observations only through `docs/superpowers/plans/2026-09-04-v0192-m5-t14-deepseek-p95-rebaseline.md`; no policy-v3 sample is reusable.
+
 ## Global Constraints
 
 - Execute sequentially on `master` without subagents or a worktree, as explicitly required by the operator.
