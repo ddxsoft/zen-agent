@@ -130,6 +130,32 @@ Expected: 3/3, 8/8, 4/4 and 2/2 pass. Commit and rebuild release binaries before
 
 Add a RED runner-source contract to the negative gate requiring `.blocked` summary/events copies. On validator failure, copy only the already-sanitized temp pair to the requested ignored paths with `.blocked` suffixes, then retain the original `validation_failed` exception. Passing evidence behavior is unchanged.
 
+- [ ] **Step 8: Enforce semantic fact markers at the trusted assembler boundary with TDD**
+
+Add a failing assembler smoke test proving that an otherwise valid semantic JSON response missing any exact `[fact:<stable_key>]` marker falls back with `CandidateInvalid` and leaves the deterministic draft unchanged. Pass the sanitized `SemanticRenderInput` into the assembler, require markers for every fact and durable reference stable key, and strengthen the semantic system contract with the same exact requirement. Keep schema, safety, size, range and benefit checks unchanged.
+
+Run:
+
+```powershell
+cargo test -p zen-agent-app --test v0192_m5_semantic_assembler_smoke
+cargo test -p zen-agent-app --test v0192_m5_semantic_renderer_smoke
+```
+
+- [ ] **Step 9: Bind fault fallback qualification to the rollback gate with TDD**
+
+First extend the negative harness with a valid all-success 32-event fixture that must PASS when its rollback proof is valid, plus source, state and rollback-script-digest mismatch cases that must BLOCK. Then update runner and validator so the runner executes the rollback gate before any paid request and writes `fault_matrix_source_sha`, `fault_matrix_gate_digest` and `fault_matrix_gate_state`; the validator binds all three to the frozen source and current rollback script. Set `fault_matrix_fallback_success_bps=10000` only from that passing proof, never from `fallback / fallback`.
+
+Run:
+
+```powershell
+pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
+pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1
+```
+
+- [ ] **Step 10: Commit the qualification correction and invalidate old observations**
+
+Commit Steps 8–9 and require a clean worktree. The changed production prompt, assembler, validator and candidate-tree inputs invalidate every earlier preflight and formal observation; rebuild release binaries, then restart Task 3 at 0/3 and Task 4 at 0/32.
+
 ---
 
 ### Task 3: Run the bounded paid preflight
@@ -181,6 +207,8 @@ git status --short
 ```
 
 Expected: release build and both scripts pass; diff check passes; worktree is clean.
+
+The runner itself also executes the rollback gate before its first paid request and binds the PASS result, frozen source SHA and rollback-script digest into the sanitized summary.
 
 - [ ] **Step 2: Run from 0/32 with the exact frozen HEAD**
 
