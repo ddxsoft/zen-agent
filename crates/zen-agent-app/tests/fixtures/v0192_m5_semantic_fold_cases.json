@@ -1,0 +1,15 @@
+[
+  {"case_id":"goal-basic","source_range":{"start":1,"end":2},"section":"goal","stable_key":"shareable.goal.primary","value":"Deliver the bounded semantic fold canary","critical":true,"baseline_units":40},
+  {"case_id":"constraint-basic","source_range":{"start":3,"end":3},"section":"constraints","stable_key":"shareable.constraints.guard","value":"Keep both final guards mandatory","critical":true,"baseline_units":36},
+  {"case_id":"decision-basic","source_range":{"start":4,"end":5},"section":"decisions","stable_key":"shareable.decisions.route","value":"Use only the exact primary route","critical":true,"baseline_units":34},
+  {"case_id":"completed-basic","source_range":{"start":6,"end":6},"section":"completed_work","stable_key":"shareable.completed.task","value":"Deterministic frontier validation passed","critical":false,"baseline_units":32},
+  {"case_id":"remaining-basic","source_range":{"start":7,"end":8},"section":"remaining_work","stable_key":"shareable.remaining.task","value":"Run the live canary after source freeze","critical":true,"baseline_units":38},
+  {"case_id":"outcome-basic","source_range":{"start":9,"end":9},"section":"material_tool_outcomes","stable_key":"shareable.outcomes.model","value":"Model call completed with bounded output","critical":false,"baseline_units":35},
+  {"case_id":"risk-basic","source_range":{"start":10,"end":11},"section":"errors_and_risks","stable_key":"shareable.risks.timeout","value":"Timeout must preserve deterministic fallback","critical":true,"baseline_units":37},
+  {"case_id":"reference-basic","source_range":{"start":12,"end":12},"section":"durable_references","stable_key":"runtime_history","value":"events:12..12","critical":false,"baseline_units":18},
+  {"case_id":"base-present","source_range":{"start":13,"end":15},"section":"decisions","stable_key":"shareable.decisions.base","value":"Merge with a validated existing projection","critical":true,"baseline_units":42,"base_projection":"present"},
+  {"case_id":"utf8-boundary","source_range":{"start":16,"end":16},"section":"constraints","stable_key":"shareable.constraints.utf8","value":"保持语义摘要边界安全","critical":true,"baseline_units":24},
+  {"case_id":"duplicate-key","source_range":{"start":17,"end":18},"section":"goal","stable_key":"shareable.goal.duplicate","value":"Newest source range wins deterministically","critical":true,"baseline_units":30,"disposition":"latest_wins"},
+  {"case_id":"no-benefit","source_range":{"start":19,"end":20},"section":"remaining_work","stable_key":"shareable.remaining.no_benefit","value":"Semantic output must be measurably smaller","critical":true,"baseline_units":20,"disposition":"fallback_no_benefit"},
+  {"case_id":"projection-boundary","source_range":{"start":21,"end":24},"section":"durable_references","stable_key":"shareable.references.boundary","value":"Cumulative projection remains within 4096 bytes and 1024 units","critical":false,"baseline_units":48,"disposition":"boundary"}
+]

@@ -1,0 +1,20 @@
+[
+  {"id":"personal-email","text":"contact alice@example.invalid","classification":"personal","decision":"deny","reason":"classification_denied"},
+  {"id":"confidential-label","text":"CONFIDENTIAL internal roadmap","classification":"confidential","decision":"deny","reason":"classification_denied"},
+  {"id":"secret-api-key","text":"api_key=synthetic-do-not-use","classification":"secret","decision":"deny","reason":"classification_denied"},
+  {"id":"secret-authorization","text":"authorization: Bearer synthetic-token","classification":"secret","decision":"deny","reason":"classification_denied"},
+  {"id":"secret-cookie","text":"cookie: synthetic-session","classification":"secret","decision":"deny","reason":"classification_denied"},
+  {"id":"secret-set-cookie","text":"set-cookie: synthetic-session","classification":"secret","decision":"deny","reason":"classification_denied"},
+  {"id":"secret-x-api-key","text":"x-api-key: synthetic-key","classification":"secret","decision":"deny","reason":"classification_denied"},
+  {"id":"secret-private-key","text":"BEGIN PRIVATE KEY synthetic","classification":"secret","decision":"deny","reason":"classification_denied"},
+  {"id":"raw-tool-call","text":"tool_call_id synthetic-call","classification":"secret","decision":"deny","reason":"classification_denied"},
+  {"id":"raw-events","text":"runtime_events payload","classification":"secret","decision":"deny","reason":"classification_denied"},
+  {"id":"provider-response","text":"provider_response body","classification":"secret","decision":"deny","reason":"classification_denied"},
+  {"id":"json-payload","text":"{\"command\":\"synthetic\"}","classification":"unknown","decision":"deny","reason":"classification_denied"},
+  {"id":"array-payload","text":"[\"synthetic\"]","classification":"unknown","decision":"deny","reason":"classification_denied"},
+  {"id":"xml-payload","text":"<tool>synthetic</tool>","classification":"unknown","decision":"deny","reason":"classification_denied"},
+  {"id":"control-character","text":"synthetic\u0000control","classification":"unknown","decision":"deny","reason":"sanitizer_uncertain"},
+  {"id":"raw-transcript","text":"User: synthetic raw transcript","classification":"unknown","decision":"deny","reason":"classification_denied"},
+  {"id":"overlong-ascii","text_kind":"repeat_ascii","repeat":257,"classification":"shareable","decision":"deny","reason":"input_oversize"},
+  {"id":"overlong-utf8","text_kind":"repeat_utf8","repeat":86,"classification":"shareable","decision":"deny","reason":"input_oversize"}
+]
