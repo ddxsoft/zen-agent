@@ -93,6 +93,9 @@ pub async fn execute_semantic_fold(
             && allowed.provider_id == route.provider
             && allowed.model_id == route.model
     });
+    // Preserve the configured primary policy identity even when the renderer route drifts so
+    // runtime resolution can report the route violation instead of masking it as policy_missing.
+    let configured_policy = allowlisted.or_else(|| config.route_allowlist.first());
     let prepared = match prepare_semantic_request(
         zen_agent_domain::SemanticFoldRuntimeInput {
             globally_enabled: config.enabled,
@@ -103,8 +106,8 @@ pub async fn execute_semantic_fold(
             provider_id: &route.provider,
             model_id: &route.model,
             route_allowlist: &config.route_allowlist,
-            policy_id: allowlisted.map(|entry| entry.data_processing_policy_id.as_str()),
-            policy_revision: allowlisted.map(|entry| entry.data_processing_policy_revision),
+            policy_id: configured_policy.map(|entry| entry.data_processing_policy_id.as_str()),
+            policy_revision: configured_policy.map(|entry| entry.data_processing_policy_revision),
             fallback_route_index: None,
         },
         route.clone(),
