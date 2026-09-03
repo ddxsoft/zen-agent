@@ -342,12 +342,19 @@ fn context_evidence_v2_contract_is_additive_and_constructible() {
         "message AssemblyEvidenceV2Snapshot {",
         "message ReductionEvidenceV2Snapshot {",
         "message FrontierEvidenceV2Snapshot {",
+        "message SemanticFoldEvidenceV2Snapshot {",
         "message RecallEvidenceV2Snapshot {",
         "message CalibrationEvidenceV2Snapshot {",
         "message ContextControlEvidenceV2Snapshot {",
     ] {
         assert!(source.contains(message), "missing message: {message}");
     }
+    let frontier = source
+        .split_once("message FrontierEvidenceV2Snapshot {")
+        .and_then(|(_, rest)| rest.split_once("\n}"))
+        .map(|(block, _)| block)
+        .expect("FrontierEvidenceV2Snapshot block");
+    assert!(frontier.contains("optional SemanticFoldEvidenceV2Snapshot semantic_fold = 16;"));
 
     let evidence = proto::ContextControlEvidenceV2Snapshot {
         schema_revision: 2,
@@ -358,7 +365,13 @@ fn context_evidence_v2_contract_is_additive_and_constructible() {
         }),
         assembly: Some(proto::AssemblyEvidenceV2Snapshot::default()),
         reduction: Some(proto::ReductionEvidenceV2Snapshot::default()),
-        frontier: Some(proto::FrontierEvidenceV2Snapshot::default()),
+        frontier: Some(proto::FrontierEvidenceV2Snapshot {
+            semantic_fold: Some(proto::SemanticFoldEvidenceV2Snapshot {
+                evaluation: "not_evaluated".to_owned(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
         recall: Some(proto::RecallEvidenceV2Snapshot::default()),
         calibration: Some(proto::CalibrationEvidenceV2Snapshot {
             evaluation: "not_evaluated".to_owned(),
@@ -428,6 +441,25 @@ fn context_evidence_v2_compat_fixture_is_generated_from_current_proto() {
             effective_mode: "bounded".to_owned(),
             resolution_reason: "release_default_selected".to_owned(),
             selection: "committed".to_owned(),
+            semantic_fold: Some(proto::SemanticFoldEvidenceV2Snapshot {
+                evaluation: "evaluated".to_owned(),
+                mode: "canary".to_owned(),
+                attempt_state: "succeeded".to_owned(),
+                outbound_digest_sha256:
+                    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
+                outbound_policy_decision: "allow".to_owned(),
+                outbound_policy_revision: 1,
+                outbound_data_classes: vec!["shareable_fact".to_owned()],
+                summary_bytes: Some(512),
+                summary_units: Some(128),
+                input_tokens: Some(256),
+                output_tokens: Some(64),
+                total_tokens: Some(320),
+                estimated_cost_micros: Some(500),
+                cost_state: "estimated".to_owned(),
+                latency_micros: Some(100_000),
+                ..Default::default()
+            }),
             ..Default::default()
         }),
         recall: Some(proto::RecallEvidenceV2Snapshot {

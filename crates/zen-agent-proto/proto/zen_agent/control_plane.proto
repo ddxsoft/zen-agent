@@ -2749,6 +2749,26 @@ message FrontierEvidenceV2Snapshot {
   uint32 cas_count = 13;
   string cas_outcome = 14;
   bool final_guard_required = 15;
+  optional SemanticFoldEvidenceV2Snapshot semantic_fold = 16;
+}
+
+message SemanticFoldEvidenceV2Snapshot {
+  string evaluation = 1;
+  string mode = 2;
+  string attempt_state = 3;
+  string fallback_reason = 4;
+  string outbound_digest_sha256 = 5;
+  string outbound_policy_decision = 6;
+  uint32 outbound_policy_revision = 7;
+  repeated string outbound_data_classes = 8;
+  optional uint32 summary_bytes = 9;
+  optional uint32 summary_units = 10;
+  optional uint64 input_tokens = 11;
+  optional uint64 output_tokens = 12;
+  optional uint64 total_tokens = 13;
+  optional uint64 estimated_cost_micros = 14;
+  string cost_state = 15;
+  optional uint64 latency_micros = 16;
 }
 
 message RecallEvidenceV2Snapshot {

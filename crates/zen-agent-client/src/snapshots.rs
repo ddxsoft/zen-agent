@@ -698,6 +698,27 @@ pub struct FrontierEvidenceV2ClientSnapshot {
     pub cas_count: u32,
     pub cas_outcome: String,
     pub final_guard_required: bool,
+    pub semantic_fold: Option<SemanticFoldEvidenceV2ClientSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SemanticFoldEvidenceV2ClientSnapshot {
+    pub evaluation: String,
+    pub mode: String,
+    pub attempt_state: String,
+    pub fallback_reason: Option<String>,
+    pub outbound_digest_sha256: Option<String>,
+    pub outbound_policy_decision: Option<String>,
+    pub outbound_policy_revision: u32,
+    pub outbound_data_classes: Vec<String>,
+    pub summary_bytes: Option<u32>,
+    pub summary_units: Option<u32>,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
+    pub estimated_cost_micros: Option<u64>,
+    pub cost_state: String,
+    pub latency_micros: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]

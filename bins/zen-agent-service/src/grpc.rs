@@ -246,12 +246,13 @@ use zen_agent_proto::control::{
     RuntimeEventSnapshot, RuntimeSourcePolicyRuleSnapshot, RuntimeSourcePolicySnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
-    ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
-    SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
-    SetExecutableSourceLifecycleReply, SetExecutableSourceLifecycleRequest,
-    SetMcpServerEnabledReply, SetMcpServerEnabledRequest, SetSkillPackageStateReply,
-    SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnostics,
-    SkillCandidateContentBlock, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot,
+    SemanticFoldEvidenceV2Snapshot, SetAutonomyLevelReply, SetAutonomyLevelRequest,
+    SetChannelEnabledReply, SetChannelEnabledRequest, SetExecutableSourceLifecycleReply,
+    SetExecutableSourceLifecycleRequest, SetMcpServerEnabledReply, SetMcpServerEnabledRequest,
+    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue,
+    SkillAuthoringDiagnostics, SkillCandidateContentBlock,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillCandidateSource as ProtoSkillCandidateSource,
     SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot, SkillPackageInspectSnapshot,
     SkillPackageLinkedFile, SkillPackageSummary, SkillRegistryEntryReply,
@@ -10339,6 +10340,63 @@ pub fn map_context_control_evidence_v2(
                 cas_count: u32::from(section.cas_count.unwrap_or_default()),
                 cas_outcome: section.cas_outcome.clone().unwrap_or_default(),
                 final_guard_required: section.final_guard_required.unwrap_or_default(),
+                semantic_fold: section.semantic_fold.as_ref().map(|semantic| {
+                    SemanticFoldEvidenceV2Snapshot {
+                        evaluation: semantic_enum_label(
+                            semantic.evaluation.as_deref(),
+                            &["evaluated", "not_evaluated"],
+                        ),
+                        mode: semantic_enum_label(
+                            semantic.mode.as_deref(),
+                            &["disabled", "canary"],
+                        ),
+                        attempt_state: map_context_reason(
+                            semantic.attempt_state.as_deref(),
+                            zen_agent_domain::ContextEvidenceReasonCategory::SemanticAttempt,
+                        ),
+                        fallback_reason: map_context_reason(
+                            semantic.fallback_reason.as_deref(),
+                            zen_agent_domain::ContextEvidenceReasonCategory::SemanticFallback,
+                        ),
+                        outbound_digest_sha256: semantic
+                            .outbound_digest_sha256
+                            .as_deref()
+                            .filter(|digest| {
+                                digest.len() == 64
+                                    && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                            })
+                            .map(str::to_ascii_lowercase)
+                            .unwrap_or_default(),
+                        outbound_policy_decision: semantic_enum_label(
+                            semantic.outbound_policy_decision.as_deref(),
+                            &["allow", "deny"],
+                        ),
+                        outbound_policy_revision: u32::from(
+                            semantic.outbound_policy_revision.unwrap_or_default(),
+                        ),
+                        outbound_data_classes: semantic
+                            .outbound_data_classes
+                            .iter()
+                            .map(|value| {
+                                semantic_enum_label(
+                                    Some(value),
+                                    &["shareable_fact", "durable_reference"],
+                                )
+                            })
+                            .collect(),
+                        summary_bytes: semantic.summary_bytes,
+                        summary_units: semantic.summary_units,
+                        input_tokens: semantic.input_tokens,
+                        output_tokens: semantic.output_tokens,
+                        total_tokens: semantic.total_tokens,
+                        estimated_cost_micros: semantic.estimated_cost_micros,
+                        cost_state: map_context_reason(
+                            semantic.cost_state.as_deref(),
+                            zen_agent_domain::ContextEvidenceReasonCategory::SemanticCost,
+                        ),
+                        latency_micros: semantic.latency_micros,
+                    }
+                }),
             }),
         recall: evidence
             .recall
@@ -10408,6 +10466,13 @@ pub fn map_context_control_evidence_v2(
                 canary_bucket: section.canary_bucket.map(u32::from),
             }),
     }
+}
+
+fn semantic_enum_label(value: Option<&str>, allowed: &[&str]) -> String {
+    value
+        .filter(|value| allowed.contains(value))
+        .unwrap_or("unknown")
+        .to_owned()
 }
 
 fn map_context_reason(

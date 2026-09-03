@@ -3,7 +3,8 @@ use zen_agent_cli::client::{
     CalibrationEvidenceV2ClientSnapshot, ContextControlEvidenceV2ClientSnapshot,
     ContextEvidenceReasonCountClientSnapshot, ContextEvidenceReasonSnapshot,
     FrontierEvidenceV2ClientSnapshot, RecallEvidenceV2ClientSnapshot,
-    ReductionEvidenceV2ClientSnapshot, SessionDiagnosticsSnapshot,
+    ReductionEvidenceV2ClientSnapshot, SemanticFoldEvidenceV2ClientSnapshot,
+    SessionDiagnosticsSnapshot,
 };
 
 fn known(value: &str) -> ContextEvidenceReasonSnapshot {
@@ -86,6 +87,26 @@ fn full_evidence() -> ContextControlEvidenceV2ClientSnapshot {
             cas_count: 1,
             cas_outcome: "advanced".to_owned(),
             final_guard_required: true,
+            semantic_fold: Some(SemanticFoldEvidenceV2ClientSnapshot {
+                evaluation: "evaluated".to_owned(),
+                mode: "canary".to_owned(),
+                attempt_state: "succeeded".to_owned(),
+                fallback_reason: None,
+                outbound_digest_sha256: Some(
+                    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
+                ),
+                outbound_policy_decision: Some("allow".to_owned()),
+                outbound_policy_revision: 1,
+                outbound_data_classes: vec!["shareable_fact".to_owned()],
+                summary_bytes: Some(512),
+                summary_units: Some(128),
+                input_tokens: Some(256),
+                output_tokens: Some(64),
+                total_tokens: Some(320),
+                estimated_cost_micros: Some(500),
+                cost_state: "estimated".to_owned(),
+                latency_micros: Some(100_000),
+            }),
         }),
         recall: Some(RecallEvidenceV2ClientSnapshot {
             section_schema_revision: 1,
@@ -142,6 +163,7 @@ fn human_output_appends_exact_v2_block_without_changing_legacy_prefix() {
         "  assembly: source=planned policy=release_default candidates=5 selected=3 dropped=2 reasons=required_candidate:3,lower_relevance:2 reduction=false\n",
         "  reduction: mode=no_apply units=810/810 stages=0 degraded=0 guard=evaluated/safe/within_hard_limit allowed=true\n",
         "  frontier: configured=bounded effective=bounded selection=committed reason=release_default_selected range=1..9 cas=advanced/1\n",
+        "  semantic_fold: evaluation=evaluated mode=canary state=succeeded reason=none policy_revision=1 classes=shareable_fact digest=0123456789ab summary=512/128 usage=256/64/320 cost=estimated/500 latency_us=100000\n",
         "  recall: path=normalized candidates=5 post_gate=3 selected=2 reason=release_default\n",
         "  calibration: evaluation=evaluated state=calibrated route=provider-a/model-a raw=640 effective=810 ratio=1266 reason=release_default\n"
     );
@@ -155,6 +177,15 @@ fn human_output_uses_unknown_and_omits_fake_context_stage_values() {
     let mut snapshot = SessionDiagnosticsSnapshot::empty_for_test();
     let mut evidence = full_evidence();
     evidence.frontier.as_mut().unwrap().resolution_reason = ContextEvidenceReasonSnapshot::Unknown;
+    let semantic = evidence
+        .frontier
+        .as_mut()
+        .unwrap()
+        .semantic_fold
+        .as_mut()
+        .unwrap();
+    semantic.attempt_state = "future_attempt".to_owned();
+    semantic.fallback_reason = Some("future_reason".to_owned());
     evidence.budget.as_mut().unwrap().final_guard_evaluation = "not_evaluated".to_owned();
     evidence.budget.as_mut().unwrap().final_guard_state = None;
     evidence.budget.as_mut().unwrap().final_guard_reason = None;
@@ -168,9 +199,49 @@ fn human_output_uses_unknown_and_omits_fake_context_stage_values() {
 
     let rendered = zen_agent_cli::format_diagnostics(&snapshot);
     assert!(rendered.contains("reason=unknown"));
+    assert!(rendered.contains("state=future_attempt reason=future_reason"));
     assert!(rendered.contains("guard=not_evaluated"));
     assert!(rendered.contains("calibration: evaluation=not_evaluated\n"));
     assert!(!rendered.contains("route=-/-"));
+}
+
+#[test]
+fn semantic_human_and_json_outputs_do_not_emit_unsafe_values() {
+    let marker = "Bearer eyJhbGciOiJIUzI1NiJ9.secret";
+    let corpus: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scripts/fixtures/v0192-m4-context-evidence-safety-corpus.json"
+    )))
+    .unwrap();
+    let corpus_inputs = corpus
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| case["input"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    let mut snapshot = full_snapshot();
+    let semantic = snapshot
+        .context_control_evidence_v2
+        .as_mut()
+        .unwrap()
+        .frontier
+        .as_mut()
+        .unwrap()
+        .semantic_fold
+        .as_mut()
+        .unwrap();
+    semantic.attempt_state = marker.to_owned();
+    semantic.fallback_reason = Some(marker.to_owned());
+    semantic.outbound_digest_sha256 = Some(marker.to_owned());
+    semantic.outbound_data_classes = corpus_inputs.clone();
+    let human = zen_agent_cli::format_diagnostics(&snapshot);
+    assert!(!human.contains(marker));
+    let json = zen_agent_cli::output::session_diagnostics_json_value(snapshot).to_string();
+    assert!(!json.contains(marker));
+    for input in corpus_inputs {
+        assert!(!human.contains(&input), "human output leaked safety input");
+        assert!(!json.contains(&input), "JSON output leaked safety input");
+    }
 }
 
 #[test]

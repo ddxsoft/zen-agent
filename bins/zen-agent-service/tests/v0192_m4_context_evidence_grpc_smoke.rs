@@ -5,7 +5,8 @@ use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     BudgetEvidenceWire, CalibrationEvidenceWire, ContextControlEvidenceWireV2,
-    ReductionEvidenceWire, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
+    FrontierEvidenceWire, ReductionEvidenceWire, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SemanticFoldEvidenceWire, SessionId,
 };
 use zen_agent_ports::RuntimeEventStorePort;
 use zen_agent_proto::control::{
@@ -34,6 +35,30 @@ fn pure_mapper_preserves_evaluation_shape_and_future_reduction_stage() {
             evaluation: Some("not_evaluated".to_owned()),
             ..Default::default()
         }),
+        frontier: Some(FrontierEvidenceWire {
+            section_schema_revision: Some(1),
+            semantic_fold: Some(SemanticFoldEvidenceWire {
+                evaluation: Some("evaluated".to_owned()),
+                mode: Some("canary".to_owned()),
+                attempt_state: Some("succeeded".to_owned()),
+                outbound_digest_sha256: Some(
+                    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
+                ),
+                outbound_policy_decision: Some("allow".to_owned()),
+                outbound_policy_revision: Some(1),
+                outbound_data_classes: vec!["shareable_fact".to_owned()],
+                summary_bytes: Some(512),
+                summary_units: Some(128),
+                input_tokens: Some(256),
+                output_tokens: Some(64),
+                total_tokens: Some(320),
+                estimated_cost_micros: Some(500),
+                cost_state: Some("estimated".to_owned()),
+                latency_micros: Some(100_000),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let mapped = zen_agent_service::grpc::map_context_control_evidence_v2(&wire);
@@ -48,6 +73,56 @@ fn pure_mapper_preserves_evaluation_shape_and_future_reduction_stage() {
         mapped.reduction.expect("reduction").applied_stages,
         vec!["future_reduction_stage"]
     );
+    let semantic = mapped
+        .frontier
+        .expect("frontier")
+        .semantic_fold
+        .expect("semantic fold");
+    assert_eq!(semantic.attempt_state, "succeeded");
+    assert_eq!(semantic.outbound_data_classes, ["shareable_fact"]);
+    assert_eq!(semantic.total_tokens, Some(320));
+}
+
+#[test]
+fn pure_mapper_bounds_unknown_semantic_strings_and_leakage() {
+    let marker = "Bearer eyJhbGciOiJIUzI1NiJ9.secret";
+    let corpus: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../scripts/fixtures/v0192-m4-context-evidence-safety-corpus.json"
+    ))
+    .unwrap();
+    let corpus_inputs = corpus
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| case["input"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    let wire = ContextControlEvidenceWireV2 {
+        schema_revision: 2,
+        frontier: Some(FrontierEvidenceWire {
+            semantic_fold: Some(SemanticFoldEvidenceWire {
+                evaluation: Some(marker.to_owned()),
+                mode: Some(marker.to_owned()),
+                attempt_state: Some(marker.to_owned()),
+                fallback_reason: Some(marker.to_owned()),
+                outbound_digest_sha256: Some(marker.to_owned()),
+                outbound_policy_decision: Some(marker.to_owned()),
+                outbound_data_classes: corpus_inputs.clone(),
+                cost_state: Some(marker.to_owned()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let encoded = format!(
+        "{:?}",
+        zen_agent_service::grpc::map_context_control_evidence_v2(&wire)
+    );
+    assert!(!encoded.contains(marker));
+    for input in corpus_inputs {
+        assert!(!encoded.contains(&input), "leaked safety corpus input");
+    }
+    assert!(encoded.contains("unknown"));
 }
 
 #[tokio::test]

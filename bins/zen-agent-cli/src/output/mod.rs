@@ -820,6 +820,39 @@ fn append_context_evidence_v2(
             evidence_label_or(&section.cas_outcome, "unknown"),
             section.cas_count
         ));
+        if let Some(semantic) = section.semantic_fold.as_ref() {
+            lines.push(format!(
+                "  semantic_fold: evaluation={} mode={} state={} reason={} policy_revision={} classes={} digest={} summary={}/{} usage={}/{}/{} cost={}/{} latency_us={}",
+                semantic_output_label(&semantic.evaluation),
+                semantic_output_label(&semantic.mode),
+                semantic_output_label(&semantic.attempt_state),
+                semantic
+                    .fallback_reason
+                    .as_deref()
+                    .map(semantic_output_label)
+                    .unwrap_or("none"),
+                semantic.outbound_policy_revision,
+                if semantic.outbound_data_classes.is_empty() {
+                    "none".to_owned()
+                } else {
+                    semantic
+                        .outbound_data_classes
+                        .iter()
+                        .map(|value| semantic_output_label(value))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                },
+                semantic_digest_prefix(semantic.outbound_digest_sha256.as_deref()),
+                display_optional_number(semantic.summary_bytes),
+                display_optional_number(semantic.summary_units),
+                display_optional_number(semantic.input_tokens),
+                display_optional_number(semantic.output_tokens),
+                display_optional_number(semantic.total_tokens),
+                semantic_output_label(&semantic.cost_state),
+                display_optional_number(semantic.estimated_cost_micros),
+                display_optional_number(semantic.latency_micros),
+            ));
+        }
     }
     if let Some(section) = evidence.recall.as_ref() {
         lines.push(format!(
@@ -858,6 +891,32 @@ fn append_context_evidence_v2(
             ));
         }
     }
+}
+
+fn semantic_output_label(value: &str) -> &str {
+    if !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        value
+    } else {
+        "unknown"
+    }
+}
+
+fn semantic_digest_prefix(value: Option<&str>) -> String {
+    value
+        .filter(|digest| digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(|digest| digest.chars().take(12).collect())
+        .unwrap_or_else(|| "-".to_owned())
+}
+
+fn display_optional_number<T: std::fmt::Display>(value: Option<T>) -> String {
+    value
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "-".to_owned())
 }
 
 fn evidence_label_or<'a>(value: &'a str, fallback: &'a str) -> &'a str {
@@ -4330,8 +4389,41 @@ fn runtime_events_json(events: Vec<client::RuntimeEventSnapshot>) -> Vec<serde_j
 }
 
 pub fn session_diagnostics_json_value(
-    snapshot: client::SessionDiagnosticsSnapshot,
+    mut snapshot: client::SessionDiagnosticsSnapshot,
 ) -> serde_json::Value {
+    if let Some(semantic) = snapshot
+        .context_control_evidence_v2
+        .as_mut()
+        .and_then(|evidence| evidence.frontier.as_mut())
+        .and_then(|frontier| frontier.semantic_fold.as_mut())
+    {
+        semantic.evaluation = semantic_output_label(&semantic.evaluation).to_owned();
+        semantic.mode = semantic_output_label(&semantic.mode).to_owned();
+        semantic.attempt_state = semantic_output_label(&semantic.attempt_state).to_owned();
+        semantic.fallback_reason = semantic
+            .fallback_reason
+            .as_deref()
+            .map(semantic_output_label)
+            .map(str::to_owned);
+        semantic.outbound_policy_decision = semantic
+            .outbound_policy_decision
+            .as_deref()
+            .map(semantic_output_label)
+            .map(str::to_owned);
+        semantic.outbound_data_classes = semantic
+            .outbound_data_classes
+            .iter()
+            .map(|value| semantic_output_label(value).to_owned())
+            .collect();
+        semantic.cost_state = semantic_output_label(&semantic.cost_state).to_owned();
+        semantic.outbound_digest_sha256 = semantic
+            .outbound_digest_sha256
+            .take()
+            .filter(|digest| {
+                digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+            .map(|digest| digest.to_ascii_lowercase());
+    }
     let context_evidence_v2 = snapshot
         .context_control_evidence_v2
         .as_ref()

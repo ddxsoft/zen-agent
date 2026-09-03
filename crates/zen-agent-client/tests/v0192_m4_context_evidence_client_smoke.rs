@@ -12,8 +12,8 @@ use zen_agent_proto::control::{
     ListCanaryPromotionAssessmentsRequest, ListExternalSourceTrustPoliciesReply,
     ListExternalSourceTrustPoliciesRequest, RecallEvidenceV2Snapshot,
     RecordCanaryPromotionAssessmentReply, RecordCanaryPromotionAssessmentRequest,
-    ReductionEvidenceV2Snapshot, UpsertExternalSourceTrustPolicyReply,
-    UpsertExternalSourceTrustPolicyRequest,
+    ReductionEvidenceV2Snapshot, SemanticFoldEvidenceV2Snapshot,
+    UpsertExternalSourceTrustPolicyReply, UpsertExternalSourceTrustPolicyRequest,
 };
 
 #[test]
@@ -78,6 +78,19 @@ impl DiagnosticsControl for EvidenceDiagnosticsServer {
 
         if session_id != "legacy" {
             let unknown = session_id == "unknown";
+            let unsafe_inputs = (session_id == "unsafe")
+                .then(|| {
+                    serde_json::from_str::<serde_json::Value>(include_str!(
+                        "../../../scripts/fixtures/v0192-m4-context-evidence-safety-corpus.json"
+                    ))
+                    .unwrap()
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|case| case["input"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>()
+                })
+                .unwrap_or_else(|| vec!["shareable_fact".to_owned()]);
             reply.context_control_evidence_v2 = Some(ContextControlEvidenceV2Snapshot {
                 schema_revision: if session_id == "future-root" { 3 } else { 2 },
                 budget: Some(BudgetEvidenceV2Snapshot {
@@ -119,6 +132,40 @@ impl DiagnosticsControl for EvidenceDiagnosticsServer {
                     effective_mode: "bounded".to_owned(),
                     resolution_reason: "release_default_selected".to_owned(),
                     selection: "committed".to_owned(),
+                    semantic_fold: (session_id != "semantic-absent").then(|| {
+                        SemanticFoldEvidenceV2Snapshot {
+                            evaluation: "evaluated".to_owned(),
+                            mode: "canary".to_owned(),
+                            attempt_state: if unknown {
+                                "future_attempt".to_owned()
+                            } else if session_id == "fallback" {
+                                "fell_back".to_owned()
+                            } else {
+                                "succeeded".to_owned()
+                            },
+                            fallback_reason: if unknown {
+                                "future_reason".to_owned()
+                            } else if session_id == "fallback" {
+                                "provider_failure".to_owned()
+                            } else {
+                                String::new()
+                            },
+                            outbound_digest_sha256:
+                                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                                    .to_owned(),
+                            outbound_policy_decision: "allow".to_owned(),
+                            outbound_policy_revision: 1,
+                            outbound_data_classes: unsafe_inputs,
+                            summary_bytes: Some(512),
+                            summary_units: Some(128),
+                            input_tokens: Some(256),
+                            output_tokens: Some(64),
+                            total_tokens: Some(320),
+                            estimated_cost_micros: Some(500),
+                            cost_state: "estimated".to_owned(),
+                            latency_micros: Some(100_000),
+                        }
+                    }),
                     ..Default::default()
                 }),
                 recall: (session_id != "partial").then(|| RecallEvidenceV2Snapshot {
@@ -264,6 +311,15 @@ async fn real_client_maps_full_partial_unknown_future_and_legacy_replies() {
     assert!(full_evidence.assembly.is_some());
     assert!(full_evidence.reduction.is_some());
     assert!(full_evidence.frontier.is_some());
+    let semantic = full_evidence
+        .frontier
+        .as_ref()
+        .unwrap()
+        .semantic_fold
+        .as_ref()
+        .unwrap();
+    assert_eq!(semantic.attempt_state, "succeeded");
+    assert_eq!(semantic.total_tokens, Some(320));
     assert!(full_evidence.recall.is_some());
     assert!(full_evidence.calibration.is_some());
     assert_eq!(
@@ -312,6 +368,68 @@ async fn real_client_maps_full_partial_unknown_future_and_legacy_replies() {
         .applied_stages
         .iter()
         .all(|reason| reason.canonical_name() == "unknown"));
+    let unknown_semantic = evidence
+        .frontier
+        .as_ref()
+        .unwrap()
+        .semantic_fold
+        .as_ref()
+        .unwrap();
+    assert_eq!(unknown_semantic.attempt_state, "future_attempt");
+    assert_eq!(
+        unknown_semantic.fallback_reason.as_deref(),
+        Some("future_reason")
+    );
+
+    let fallback =
+        zen_agent_client::get_session_diagnostics(endpoint.clone(), "fallback".to_owned(), 0, 16)
+            .await
+            .unwrap();
+    let fallback_semantic = fallback
+        .context_control_evidence_v2
+        .unwrap()
+        .frontier
+        .unwrap()
+        .semantic_fold
+        .unwrap();
+    assert_eq!(fallback_semantic.attempt_state, "fell_back");
+    assert_eq!(
+        fallback_semantic.fallback_reason.as_deref(),
+        Some("provider_failure")
+    );
+
+    let absent = zen_agent_client::get_session_diagnostics(
+        endpoint.clone(),
+        "semantic-absent".to_owned(),
+        0,
+        16,
+    )
+    .await
+    .unwrap();
+    assert!(absent
+        .context_control_evidence_v2
+        .unwrap()
+        .frontier
+        .unwrap()
+        .semantic_fold
+        .is_none());
+
+    let unsafe_snapshot =
+        zen_agent_client::get_session_diagnostics(endpoint.clone(), "unsafe".to_owned(), 0, 16)
+            .await
+            .unwrap();
+    let encoded = format!("{unsafe_snapshot:?}");
+    let corpus: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../scripts/fixtures/v0192-m4-context-evidence-safety-corpus.json"
+    ))
+    .unwrap();
+    for case in corpus.as_array().unwrap() {
+        let input = case["input"].as_str().unwrap();
+        assert!(
+            !encoded.contains(input),
+            "client leaked safety corpus input"
+        );
+    }
 
     let future = zen_agent_client::get_session_diagnostics(
         endpoint.clone(),

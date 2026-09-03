@@ -15,9 +15,9 @@ use crate::snapshots::{
     CancelTurnSnapshot, ContextControlEvidenceV2ClientSnapshot,
     ContextEvidenceReasonCountClientSnapshot, ContextEvidenceReasonSnapshot,
     FrontierEvidenceV2ClientSnapshot, RecallEvidenceV2ClientSnapshot,
-    ReductionEvidenceV2ClientSnapshot, SessionDiagnosticsSnapshot, SessionListSnapshot,
-    SessionSnapshot, SessionTranscriptSnapshot, SubmitPromptSnapshot, TranscriptItemSnapshot,
-    ValidatedResourcePath,
+    ReductionEvidenceV2ClientSnapshot, SemanticFoldEvidenceV2ClientSnapshot,
+    SessionDiagnosticsSnapshot, SessionListSnapshot, SessionSnapshot, SessionTranscriptSnapshot,
+    SubmitPromptSnapshot, TranscriptItemSnapshot, ValidatedResourcePath,
 };
 use crate::util::{non_empty, non_zero, non_zero_i64};
 use zen_agent_proto::control::{
@@ -799,6 +799,48 @@ fn map_frontier_evidence_v2(
         cas_count: section.cas_count,
         cas_outcome: section.cas_outcome,
         final_guard_required: section.final_guard_required,
+        semantic_fold: section
+            .semantic_fold
+            .map(|semantic| SemanticFoldEvidenceV2ClientSnapshot {
+                evaluation: semantic_public_label(semantic.evaluation),
+                mode: semantic_public_label(semantic.mode),
+                attempt_state: semantic_public_label(semantic.attempt_state),
+                fallback_reason: non_empty(semantic.fallback_reason).map(semantic_public_label),
+                outbound_digest_sha256: non_empty(semantic.outbound_digest_sha256)
+                    .filter(|digest| {
+                        digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+                    .map(|digest| digest.to_ascii_lowercase()),
+                outbound_policy_decision: non_empty(semantic.outbound_policy_decision)
+                    .map(semantic_public_label),
+                outbound_policy_revision: semantic.outbound_policy_revision,
+                outbound_data_classes: semantic
+                    .outbound_data_classes
+                    .into_iter()
+                    .map(semantic_public_label)
+                    .collect(),
+                summary_bytes: semantic.summary_bytes,
+                summary_units: semantic.summary_units,
+                input_tokens: semantic.input_tokens,
+                output_tokens: semantic.output_tokens,
+                total_tokens: semantic.total_tokens,
+                estimated_cost_micros: semantic.estimated_cost_micros,
+                cost_state: semantic_public_label(semantic.cost_state),
+                latency_micros: semantic.latency_micros,
+            }),
+    }
+}
+
+fn semantic_public_label(value: String) -> String {
+    if !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        value
+    } else {
+        "unknown".to_owned()
     }
 }
 
