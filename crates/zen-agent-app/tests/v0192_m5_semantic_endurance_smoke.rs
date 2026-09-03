@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use zen_agent_app::{execute_semantic_fold_for_test, SemanticAttemptRegistry};
 use zen_agent_domain::{
     ChatCompletionRequest, SemanticFoldAttemptState, SemanticFoldFallbackReason,
-    SemanticRouteIdentity,
+    SemanticFoldPolicy, SemanticRouteIdentity,
 };
 use zen_agent_ports::{
     ModelAttemptContext, ModelRouteDescriptor, NormalizedProviderUsage, SemanticRenderPortOutcome,
@@ -86,7 +86,10 @@ impl SemanticRendererPort for AlternatingFaultRenderer {
         assert!(request.tools.is_empty());
         let ordinal = self.calls.fetch_add(1, Ordering::SeqCst);
         if ordinal % 2 == 1 {
-            tokio::time::sleep(std::time::Duration::from_millis(3_100)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(
+                SemanticFoldPolicy::v0192_canary().timeout_ms + 100,
+            ))
+            .await;
             unreachable!("timeout must cancel the renderer")
         }
         Ok(SemanticRenderPortResult {
@@ -101,7 +104,7 @@ impl SemanticRendererPort for AlternatingFaultRenderer {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn one_hundred_alternating_faults_open_breaker_without_retry_amplification() -> Result<()> {
     let (deterministic, rebuild, facts) = fixture()?;
     let calls = Arc::new(AtomicUsize::new(0));

@@ -102,7 +102,11 @@ impl SemanticRendererPort for RecordingRenderer {
             outcome: match self.outcome {
                 Outcome::Safe => {
                     let input: SemanticRenderInput = serde_json::from_str(
-                        &request.messages.last().expect("semantic user input").content,
+                        &request
+                            .messages
+                            .last()
+                            .expect("semantic user input")
+                            .content,
                     )?;
                     SemanticRenderPortOutcome::Output(SemanticRenderOutput {
                         schema_revision: 1,
