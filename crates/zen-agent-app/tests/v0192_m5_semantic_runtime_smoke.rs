@@ -20,7 +20,7 @@ use zen_agent_domain::{
     InvocationMessageSpan, MessageIndexSpan, ModelMessage, RecallRolloutPolicy, ReplayFrame,
     ReplayFrameCoverage, ReplayFrameKind, ReplayProtection, ReplayProtectionReason, RuntimeEventId,
     RuntimeEventKind, RuntimeEventRecord, SemanticFoldAttemptState, SemanticFoldFallbackReason,
-    SemanticFoldRuntimeConfig, SemanticFoldRuntimeInput, SemanticRenderOutput,
+    SemanticFoldRuntimeConfig, SemanticFoldRuntimeInput, SemanticRenderInput, SemanticRenderOutput,
     SemanticRouteAllowlistEntry, SemanticRouteIdentity, SourceSequenceRange,
     UserPromptSubmittedPayload,
 };
@@ -100,10 +100,15 @@ impl SemanticRendererPort for RecordingRenderer {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(SemanticRenderPortResult {
             outcome: match self.outcome {
-                Outcome::Safe => SemanticRenderPortOutcome::Output(SemanticRenderOutput {
-                    schema_revision: 1,
-                    summary: "preserve the accepted decision".into(),
-                }),
+                Outcome::Safe => {
+                    let input: SemanticRenderInput = serde_json::from_str(
+                        &request.messages.last().expect("semantic user input").content,
+                    )?;
+                    SemanticRenderPortOutcome::Output(SemanticRenderOutput {
+                        schema_revision: 1,
+                        summary: semantic_summary(&input),
+                    })
+                }
                 Outcome::ToolCall => SemanticRenderPortOutcome::UnexpectedToolCall,
             },
             usage: Some(NormalizedProviderUsage {
@@ -114,6 +119,37 @@ impl SemanticRendererPort for RecordingRenderer {
             latency_micros: 100,
         })
     }
+}
+
+fn semantic_summary(input: &SemanticRenderInput) -> String {
+    let mut stable_keys = Vec::new();
+    if let Some(goal) = &input.goal {
+        stable_keys.push(goal.stable_key.as_str());
+    }
+    for facts in [
+        input.constraints.as_slice(),
+        input.decisions.as_slice(),
+        input.completed_work.as_slice(),
+        input.remaining_work.as_slice(),
+        input.material_outcomes.as_slice(),
+        input.errors_and_risks.as_slice(),
+    ] {
+        stable_keys.extend(facts.iter().map(|fact| fact.stable_key.as_str()));
+    }
+    stable_keys.extend(
+        input
+            .durable_references
+            .iter()
+            .map(|reference| reference.stable_key.as_str()),
+    );
+    format!(
+        "{} preserve the accepted decision",
+        stable_keys
+            .into_iter()
+            .map(|key| format!("[fact:{key}]"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    )
 }
 
 #[tokio::test]

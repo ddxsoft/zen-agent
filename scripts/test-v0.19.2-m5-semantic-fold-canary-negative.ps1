@@ -11,6 +11,13 @@ $summaryPath = Join-Path $testRoot 'summary.json'
 $eventsPath = Join-Path $testRoot 'events.jsonl'
 $head = (& git -C $repoRoot rev-parse HEAD).Trim()
 $caseIds = @((Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_cases.json') | ConvertFrom-Json) | ForEach-Object { [string]$_.case_id })
+$frozenPolicy = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json') | ConvertFrom-Json
+if ([uint64]$frozenPolicy.timeout_ms -ne 30000 -or
+    [uint64]$frozenPolicy.canary.required_terminal_attempts -ne 32 -or
+    [uint64]$frozenPolicy.canary.maximum_p50_latency_ms -ne 8000 -or
+    [uint64]$frozenPolicy.canary.maximum_p95_latency_ms -ne 12000) {
+  throw 'qualification policy v3 drift'
+}
 $runnerSource = Get-Content -Raw -LiteralPath $runner
 if ($runnerSource -notmatch [regex]::Escape('Do not call tools. Reply exactly OK.')) {
   throw 'runner main prompt does not prohibit tool calls'

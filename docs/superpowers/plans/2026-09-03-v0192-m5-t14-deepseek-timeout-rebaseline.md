@@ -29,6 +29,7 @@
 - Modify: `scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1`
 - Modify: `crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json`
 - Modify: `crates/zen-agent-domain/src/semantic_fold.rs`
+- Modify: `crates/zen-agent-app/tests/v0192_m5_semantic_runtime_smoke.rs`
 - Modify: `docs/plans/v0.19.2/2026-09-03-zen-agent-v0.19.2-m5-t14-route-qualification-design.md`
 - Modify: `docs/superpowers/plans/2026-09-03-v0192-m5-t14-low-latency-route.md`
 
@@ -131,10 +132,12 @@ git diff --check
 
 Expected: all focused Rust tests pass, both PowerShell gates print their `PASS` marker, and `git diff --check` exits 0.
 
+If the runtime smoke tests expose the pre-existing marker-contract drift from `05246ed0`, use those failing success-path assertions as RED. Update only `RecordingRenderer`: deserialize the final request message as `SemanticRenderInput`, collect every goal/fact/reference `stable_key` in input order, and prefix its synthetic summary with every exact `[fact:<stable_key>]` marker. Do not weaken the production assembler or hard-code a single fixture key. Rerun `v0192_m5_semantic_runtime_smoke` and require all five tests to pass.
+
 - [ ] **Step 7: Commit policy v3 before any paid request**
 
 ```powershell
-git add -- crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1 crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json crates/zen-agent-domain/src/semantic_fold.rs docs/plans/v0.19.2/2026-09-03-zen-agent-v0.19.2-m5-t14-route-qualification-design.md docs/superpowers/plans/2026-09-03-v0192-m5-t14-low-latency-route.md
+git add -- crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1 crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json crates/zen-agent-domain/src/semantic_fold.rs crates/zen-agent-app/tests/v0192_m5_semantic_runtime_smoke.rs docs/plans/v0.19.2/2026-09-03-zen-agent-v0.19.2-m5-t14-route-qualification-design.md docs/superpowers/plans/2026-09-03-v0192-m5-t14-low-latency-route.md docs/superpowers/plans/2026-09-03-v0192-m5-t14-deepseek-timeout-rebaseline.md
 git commit -m "fix(v0.19.2): rebaseline semantic timeout"
 git status --short
 ```

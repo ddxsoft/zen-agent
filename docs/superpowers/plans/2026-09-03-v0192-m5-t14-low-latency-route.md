@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - Execute sequentially on `master` without subagents or a worktree.
-- Qualification policy v2 fixes timeout at `15000 ms`, P50 at `8000 ms`, and P95 at `12000 ms`; do not change its per-attempt `5000` microdollars, total `160000` microdollars or exactly-32-attempt gates.
+- Qualification policy v3 supersedes v2 for new evidence: timeout is `30000 ms`, while P50 remains `8000 ms`, P95 remains `12000 ms`, and the per-attempt `5000` microdollars, total `160000` microdollars and exactly-32-attempt gates remain unchanged.
 - Use only public synthetic semantic content; never print or persist credentials, prompts or provider responses.
 - The failed `Qwen/Qwen2.5-7B-Instruct` probe is closed and must not be retried. The revised route receives a fresh preflight of at most three paid calls; any failure leaves T14 BLOCKED and prevents the formal run.
 - Full workspace regression remains deferred to the final M6 milestone task.
@@ -179,6 +179,10 @@ Record the observed 21 successful terminals followed by the invalid-usage attemp
 Treat the operator's explicit rerun request as a one-batch override of Step 13, without changing any threshold or inheriting prior samples. On frozen HEAD `9bb6035f690ebe26d543d632d21d649a1028a89a`, rebuild release, pass the negative and rollback gates, and execute a fresh 0/3 preflight followed by a fresh 0/32 formal batch only if preflight passes.
 
 Observed result: preflight passed 3/3 at `4074/2260/1710 ms`, with complete usage and estimated costs `188/76/65` microdollars. The formal batch produced 10 consecutive `succeeded` terminals; ordinal 11 stopped as `invalid_usage_timeout`. Invalidate the whole batch, publish no evidence, issue no replacement request, and keep the exact DeepSeek route rejected for T14.
+
+- [x] **Step 15: Approve policy v3 as the sole new-evidence procedure**
+
+The operator superseded the prior route rejection and approved the design in `docs/superpowers/specs/2026-09-03-v0192-m5-t14-deepseek-timeout-rebaseline-design.md`. For every observation after this decision, use only `docs/superpowers/plans/2026-09-03-v0192-m5-t14-deepseek-timeout-rebaseline.md`: semantic timeout `30000 ms`, exactly 32 formal terminals, P50 `8000 ms`, P95 `12000 ms`, and unchanged usage, cost, safety, rollback, source-binding and release-default gates. All policy-v2 observations remain invalid.
 
 ---
 
