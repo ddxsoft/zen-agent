@@ -3,11 +3,11 @@
   "conflict_count": 1,
   "conflicts": [
     {
-      "section": "calibration",
-      "schema_revision": 2,
-      "v2_reason": "release_default",
       "legacy_reason": "diagnostics_only",
-      "reason": "evidence_contract_conflict"
+      "reason": "evidence_contract_conflict",
+      "schema_revision": 2,
+      "section": "calibration",
+      "v2_reason": "release_default"
     }
   ]
 }

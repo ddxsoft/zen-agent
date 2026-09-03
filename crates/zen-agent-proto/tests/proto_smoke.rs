@@ -382,6 +382,122 @@ fn context_evidence_v2_contract_is_additive_and_constructible() {
 }
 
 #[test]
+fn context_evidence_v2_compat_fixture_is_generated_from_current_proto() {
+    use prost::Message;
+    use zen_agent_proto::control as proto;
+
+    let evidence = proto::ContextControlEvidenceV2Snapshot {
+        schema_revision: 2,
+        budget: Some(proto::BudgetEvidenceV2Snapshot {
+            section_schema_revision: 1,
+            hard_input_limit_units: 6278,
+            effective_estimated_input_units: 810,
+            pressure_state: "ok".to_owned(),
+            final_guard_evaluation: "evaluated".to_owned(),
+            final_guard_state: "safe".to_owned(),
+            final_guard_reason: "within_hard_limit".to_owned(),
+            provider_call_allowed: Some(true),
+            ..Default::default()
+        }),
+        assembly: Some(proto::AssemblyEvidenceV2Snapshot {
+            section_schema_revision: 1,
+            request_source: "planned".to_owned(),
+            policy_source: "release_default".to_owned(),
+            candidate_count: 5,
+            decision_count: 5,
+            selected_candidate_count: 3,
+            dropped_candidate_count: 2,
+            ..Default::default()
+        }),
+        reduction: Some(proto::ReductionEvidenceV2Snapshot {
+            section_schema_revision: 1,
+            invocation: "submit_prompt".to_owned(),
+            apply_mode: "no_apply".to_owned(),
+            effective_units_before: 810,
+            effective_units_after: 810,
+            final_estimated_input_units: 810,
+            final_guard_evaluation: "evaluated".to_owned(),
+            final_guard_state: "safe".to_owned(),
+            final_guard_reason: "within_hard_limit".to_owned(),
+            provider_call_allowed: Some(true),
+            ..Default::default()
+        }),
+        frontier: Some(proto::FrontierEvidenceV2Snapshot {
+            section_schema_revision: 1,
+            configured_mode: "bounded".to_owned(),
+            effective_mode: "bounded".to_owned(),
+            resolution_reason: "release_default_selected".to_owned(),
+            selection: "committed".to_owned(),
+            ..Default::default()
+        }),
+        recall: Some(proto::RecallEvidenceV2Snapshot {
+            section_schema_revision: 1,
+            configured_mode: "release_default".to_owned(),
+            production_path: "normalized".to_owned(),
+            runtime_reason: "release_default".to_owned(),
+            ..Default::default()
+        }),
+        calibration: Some(proto::CalibrationEvidenceV2Snapshot {
+            section_schema_revision: 1,
+            evaluation: "evaluated".to_owned(),
+            state: "calibrated".to_owned(),
+            provider_id: "provider-a".to_owned(),
+            model_id: "model-a".to_owned(),
+            configured_mode: "release_default".to_owned(),
+            production_path: "calibrated".to_owned(),
+            runtime_reason: "release_default".to_owned(),
+            raw_estimated_input_units: 640,
+            effective_estimated_input_units: 810,
+            effective_ratio_millis: Some(1266),
+            ..Default::default()
+        }),
+    };
+    let reply = proto::GetSessionDiagnosticsReply {
+        latest_context_pressure_state: "ok".to_owned(),
+        latest_context_used_units: 810,
+        latest_context_max_units: 6278,
+        context_effective_units_before: 810,
+        context_effective_units_after: 810,
+        reduction_apply_mode: "no_apply".to_owned(),
+        context_control_evidence_v2: Some(evidence),
+        context_evidence_authority_source: "v2_section".to_owned(),
+        context_evidence_conflict_count: 0,
+        context_evidence_degraded_reason: String::new(),
+        ..Default::default()
+    };
+    let encoded = encode_base64(&reply.encode_to_vec());
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/fixtures/v0192-m4-new-diagnostics.pb.base64");
+    if std::env::var("ZEN_UPDATE_M4_COMPAT_FIXTURES").as_deref() == Ok("1") {
+        std::fs::write(&path, &encoded).expect("update proto compatibility fixture");
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap().trim(), encoded);
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::new();
+    for chunk in bytes.chunks(3) {
+        let value = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        output.push(ALPHABET[((value >> 18) & 63) as usize] as char);
+        output.push(ALPHABET[((value >> 12) & 63) as usize] as char);
+        output.push(if chunk.len() > 1 {
+            ALPHABET[((value >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        output.push(if chunk.len() > 2 {
+            ALPHABET[(value & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    output
+}
+
+#[test]
 fn session_workspace_fields_are_additive_and_default_empty() {
     let start = StartSessionRequest::default();
     assert_eq!(start.working_directory, "");

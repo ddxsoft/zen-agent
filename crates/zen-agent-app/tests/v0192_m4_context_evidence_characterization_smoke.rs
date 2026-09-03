@@ -1,9 +1,11 @@
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use zen_agent_app::RecallRuntimeDecisionReason;
 use zen_agent_domain::{
-    ContextFinalGuardEvaluatedPayload, ContextSignalEmittedPayload, EvidenceAuthoritySource,
-    ModelCallStartedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
+    AssemblyEvidenceWire, BudgetEvidenceWire, CalibrationEvidenceWire,
+    ContextControlEvidenceWireV2, ContextFinalGuardEvaluatedPayload, ContextSignalEmittedPayload,
+    EvidenceAuthoritySource, FrontierEvidenceWire, ModelCallStartedPayload, RecallEvidenceWire,
+    ReductionEvidenceWire, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
 };
 
 #[derive(Debug, Deserialize)]
@@ -15,6 +17,134 @@ struct LegacyFixtureEvent {
 fn legacy_events() -> Vec<LegacyFixtureEvent> {
     serde_json::from_str(include_str!("fixtures/v0192_m4_legacy_context_events.json"))
         .expect("valid M4 legacy event fixture")
+}
+
+fn complete_v2_fixture() -> ContextControlEvidenceWireV2 {
+    ContextControlEvidenceWireV2 {
+        schema_revision: 2,
+        budget: Some(BudgetEvidenceWire {
+            section_schema_revision: Some(1),
+            pressure_state: Some("ok".into()),
+            hard_input_limit_units: Some(6278),
+            raw_estimated_input_units: Some(640),
+            effective_estimated_input_units: Some(810),
+            final_guard_evaluation: Some("evaluated".into()),
+            final_guard_state: Some("safe".into()),
+            final_guard_reason: Some("within_hard_limit".into()),
+            provider_call_allowed: Some(true),
+            ..Default::default()
+        }),
+        assembly: Some(AssemblyEvidenceWire {
+            section_schema_revision: Some(1),
+            request_source: Some("planned".into()),
+            policy_source: Some("release_default".into()),
+            candidate_count: Some(5),
+            decision_count: Some(5),
+            selected_candidate_count: Some(3),
+            dropped_candidate_count: Some(2),
+            requires_reduction: Some(false),
+            estimated_input_units: Some(810),
+            rendered_input_units: Some(810),
+            ..Default::default()
+        }),
+        reduction: Some(ReductionEvidenceWire {
+            section_schema_revision: Some(1),
+            invocation: Some("submit_prompt".into()),
+            apply_mode: Some("no_apply".into()),
+            effective_units_before: Some(810),
+            effective_units_after: Some(810),
+            final_estimated_input_units: Some(810),
+            final_guard_evaluation: Some("evaluated".into()),
+            final_guard_state: Some("safe".into()),
+            final_guard_reason: Some("within_hard_limit".into()),
+            provider_call_allowed: Some(true),
+            ..Default::default()
+        }),
+        frontier: Some(FrontierEvidenceWire {
+            section_schema_revision: Some(1),
+            configured_mode: Some("bounded".into()),
+            effective_mode: Some("bounded".into()),
+            policy_source: Some("release_default".into()),
+            resolution_reason: Some("release_default_selected".into()),
+            selection: Some("committed".into()),
+            source_sequence_start: Some(1),
+            source_sequence_end: Some(9),
+            checkpoint_id: Some("checkpoint-1".into()),
+            projection_through_sequence_no: Some(9),
+            cas_count: Some(1),
+            cas_outcome: Some("advanced".into()),
+            final_guard_required: Some(true),
+            ..Default::default()
+        }),
+        recall: Some(RecallEvidenceWire {
+            section_schema_revision: Some(1),
+            score_revision: Some(1),
+            configured_mode: Some("release_default".into()),
+            production_path: Some("normalized".into()),
+            runtime_reason: Some("release_default".into()),
+            channel_count: Some(2),
+            raw_hit_count: Some(5),
+            unique_identity_count: Some(5),
+            merged_candidate_count: Some(5),
+            scored_count: Some(4),
+            post_gate_count: Some(3),
+            selected_count: Some(2),
+            ..Default::default()
+        }),
+        calibration: Some(CalibrationEvidenceWire {
+            section_schema_revision: Some(1),
+            evaluation: Some("evaluated".into()),
+            state: Some("calibrated".into()),
+            provider_id: Some("provider-a".into()),
+            model_id: Some("model-a".into()),
+            configured_mode: Some("release_default".into()),
+            production_path: Some("calibrated".into()),
+            runtime_reason: Some("release_default".into()),
+            estimate_reason: Some("active".into()),
+            raw_estimated_input_units: Some(640),
+            effective_estimated_input_units: Some(810),
+            ..Default::default()
+        }),
+    }
+}
+
+#[test]
+fn current_product_types_generate_the_committed_event_fixture() {
+    let v2 = complete_v2_fixture();
+    let generated = legacy_events()
+        .into_iter()
+        .map(|event| {
+            let payload = match event.event_kind.as_str() {
+                "ContextSignalEmitted" => {
+                    let mut p: ContextSignalEmittedPayload =
+                        serde_json::from_value(event.payload).unwrap();
+                    p.context_control_evidence_v2 = Some(v2.clone());
+                    serde_json::to_value(p).unwrap()
+                }
+                "ModelCallStarted" => {
+                    let mut p: ModelCallStartedPayload =
+                        serde_json::from_value(event.payload).unwrap();
+                    p.context_control_evidence_v2 = Some(v2.clone());
+                    serde_json::to_value(p).unwrap()
+                }
+                "ContextFinalGuardEvaluated" => {
+                    let mut p: ContextFinalGuardEvaluatedPayload =
+                        serde_json::from_value(event.payload).unwrap();
+                    p.context_control_evidence_v2 = Some(v2.clone());
+                    serde_json::to_value(p).unwrap()
+                }
+                other => panic!("unexpected legacy fixture event {other}"),
+            };
+            json!({"event_kind": event.event_kind, "payload": payload})
+        })
+        .collect::<Vec<_>>();
+    let contents = serde_json::to_string_pretty(&generated).unwrap() + "\n";
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/fixtures/v0192-m4-new-context-event.json");
+    if std::env::var("ZEN_UPDATE_M4_COMPAT_FIXTURES").as_deref() == Ok("1") {
+        std::fs::write(&path, &contents).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap(), contents);
 }
 
 #[test]

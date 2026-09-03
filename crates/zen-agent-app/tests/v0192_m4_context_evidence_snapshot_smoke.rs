@@ -6,6 +6,19 @@ use zen_agent_domain::{
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
 };
 
+fn assert_or_update_fixture(name: &str, contents: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/fixtures")
+        .join(name);
+    if std::env::var("ZEN_UPDATE_M4_COMPAT_FIXTURES").as_deref() == Ok("1") {
+        std::fs::write(&path, contents).expect("update M4 compatibility fixture");
+    }
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read M4 fixture"),
+        contents
+    );
+}
+
 fn event(sequence_no: i64, event_kind: RuntimeEventKind, payload: Value) -> RuntimeEventRecord {
     RuntimeEventRecord {
         event_id: RuntimeEventId(Uuid::new_v4()),
@@ -110,6 +123,15 @@ fn partial_v2_falls_back_per_section_and_conflicts_are_section_bounded() {
     );
     assert_eq!(conflict.conflicts[0].v2_reason, "release_default");
     assert_eq!(conflict.conflicts[0].legacy_reason, "diagnostics_only");
+
+    let fixture = serde_json::to_string_pretty(&json!({
+        "authority_source": conflict.source,
+        "conflict_count": conflict.conflicts.len(),
+        "conflicts": conflict.conflicts,
+    }))
+    .expect("serialize product conflict fixture")
+        + "\n";
+    assert_or_update_fixture("v0192-m4-new-diagnostics-conflict.json", &fixture);
 }
 
 #[test]
