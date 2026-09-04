@@ -108,6 +108,11 @@ try {
     Assert-V0192M6QualificationInputTextFile -LiteralPath (Join-Path $repoRoot 'Cargo.toml')
     $inventory = Get-Content -Raw -LiteralPath $inventoryPath | ConvertFrom-Json -AsHashtable
     $null = Test-V0192M6QualificationInventory -Inventory $inventory
+    foreach ($path in $inventory.decision_template_paths) {
+        if (-not (Test-Path -LiteralPath (Join-Path $repoRoot $path) -PathType Leaf)) {
+            throw "v0192-m6.qualification.template_missing:$path"
+        }
+    }
     if ((Get-V0192M6M5BoundRevision -Path 'docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-summary.json' -Inventory $inventory) -cne $inventory.m5_evidence_commit_sha) {
         throw 'v0192-m6.qualification.evidence_revision_binding'
     }

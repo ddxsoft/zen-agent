@@ -84,9 +84,15 @@
     "docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-events.jsonl"
   ],
   "decision_template_paths": [
-    "docs/plans/v0.19.2/templates/v0192-m6-operator-guide.md",
-    "docs/plans/v0.19.2/templates/v0192-m6-release-decision.md",
-    "docs/plans/v0.19.2/templates/v0192-m6-qualification-coverage-matrix.md"
+    "docs/plans/v0.19.2/templates/v0192-m6-candidate-manifest.template.json",
+    "docs/plans/v0.19.2/templates/v0192-m6-gate-results.template.json",
+    "docs/plans/v0.19.2/templates/v0192-m6-evidence-index.template.json",
+    "docs/plans/v0.19.2/templates/v0192-m6-release-decision.template.json",
+    "docs/plans/v0.19.2/templates/v0192-m6-known-limitations.template.md",
+    "docs/plans/v0.19.2/templates/v0192-m6-rollback-boundary.template.md",
+    "docs/plans/v0.19.2/templates/v0192-m6-validation-notes.template.md",
+    "docs/plans/v0.19.2/templates/v0192-m6-release-closure.template.md",
+    "docs/plans/v0.19.2/2026-09-04-zen-agent-v0.19.2-m6-qualification-operator-guide.md"
   ],
   "coverage_bindings": {
     "kill_switch_behavior": "g2.10",

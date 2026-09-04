@@ -71,10 +71,9 @@ try {
     $templateDigests = [ordered]@{}
     foreach ($path in $inventory.decision_template_paths) {
         $fullPath = Join-Path $repoRoot $path
-        if (Test-Path -LiteralPath $fullPath -PathType Leaf) {
-            Assert-V0192M6QualificationInputTextFile -LiteralPath $fullPath
-            $templateDigests[$path] = Get-V0192M6Sha256 -LiteralPath $fullPath
-        }
+        if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { Stop-V0192M6Freeze "decision_template_missing:$path" }
+        Assert-V0192M6QualificationInputTextFile -LiteralPath $fullPath
+        $templateDigests[$path] = Get-V0192M6Sha256 -LiteralPath $fullPath
     }
 
     foreach ($path in $inventory.m5_bound_paths) {
