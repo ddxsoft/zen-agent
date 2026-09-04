@@ -100,7 +100,7 @@ try {
         qualification_input_digests = $inputDigests; decision_template_digests = $templateDigests
         m5_source_sha = $inventory.m5_source_sha; m5_evidence_commit_sha = $inventory.m5_evidence_commit_sha
         m5_bound_path_blobs = [ordered]@{ }
-        command_inventory = [ordered]@{ focused = $inventory.focused_commands; state = $inventory.state_commands; package = $inventory.package_commands; static = $inventory.static_commands; serialized = $inventory.serialized_command }
+        command_inventory = [ordered]@{ focused = $inventory.focused_commands; state = $inventory.state_commands; package = $inventory.package_commands; static = $inventory.static_commands; serialized = $inventory.serialized_command; artifacts = $inventory.artifact_commands }
         target_triple = (& rustc -vV | Select-String '^host:' | ForEach-Object { $_.Line.Split(':', 2)[1].Trim() })
         build_profile = 'release'; rustc_version = (& rustc -V); cargo_version = (& cargo -V)
         os_description = [Runtime.InteropServices.RuntimeInformation]::OSDescription; processor_count = [Environment]::ProcessorCount

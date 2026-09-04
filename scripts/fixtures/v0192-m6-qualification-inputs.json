@@ -68,6 +68,9 @@
   ],
   "serialized_command": { "id": "g4.01", "command": "cargo test --workspace -j 1" },
   "artifact_names": ["zen-agent-service", "zen", "zen-agent-channeld", "zen-agent-acp"],
+  "artifact_commands": [
+    { "id": "g5.01", "command": "cargo build --release --bins" }
+  ],
   "excluded_test_helpers": ["mcp_stdio_fixture", "zen-agent-tui-terminal-restore-probe"],
   "qualification_input_paths": [
     "Cargo.toml", "Cargo.lock", "docs/superpowers/specs/2026-09-04-v0192-m6-integrated-qualification-release-closure-design.md",

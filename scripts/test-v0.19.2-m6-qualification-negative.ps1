@@ -61,7 +61,7 @@ if ($Case -eq 'OrderedController') {
         $manifestPath = Join-Path $root 'candidate-manifest.v1.json'
         $manifest = [ordered]@{ status='PASS'; candidate_source_sha=('a' * 40); command_inventory=[ordered]@{
             focused=@([ordered]@{id='g1.01';command="Write-Output 'first-out'; [Console]::Error.WriteLine('first-err')"},[ordered]@{id='g1.02';command='exit 7'})
-            state=@([ordered]@{id='g2.01';command="throw 'must not execute'"}); package=@([ordered]@{id='g3.01';command="throw 'must not execute'"}); static=@(); serialized=[ordered]@{id='g4.01';command="throw 'must not execute'"}
+            state=@([ordered]@{id='g2.01';command="throw 'must not execute'"}); package=@([ordered]@{id='g3.01';command="throw 'must not execute'"}); static=@(); serialized=[ordered]@{id='g4.01';command="throw 'must not execute'"}; artifacts=@([ordered]@{id='g5.01';command="throw 'must not execute'"})
         }}
         Write-V0192M6CanonicalJson -InputObject $manifest -LiteralPath $manifestPath
         $result = @(& pwsh -NoProfile -File $controllerPath -CandidateManifestPath $manifestPath -OutputRoot $root 2>&1)
@@ -74,13 +74,21 @@ if ($Case -eq 'OrderedController') {
         if ((Get-Content -Raw (Join-Path $root 'g1.01.stdout.log')).Trim() -cne 'first-out' -or (Get-Content -Raw (Join-Path $root 'g1.01.stderr.log')).Trim() -cne 'first-err') { throw 'v0192-m6.qualification.controller_log_split' }
         $timeoutRoot = Join-Path $root 'timeout'
         $timeoutManifest = [ordered]@{ status='PASS'; candidate_source_sha=('b' * 40); command_inventory=[ordered]@{
-            focused=@([ordered]@{id='g1.01';command='Start-Sleep -Milliseconds 500';timeout_ms=20}); state=@(); package=@(); static=@(); serialized=$null
+            focused=@([ordered]@{id='g1.01';command='Start-Sleep -Milliseconds 500';timeout_ms=20}); state=@(); package=@(); static=@(); serialized=$null; artifacts=@()
         }}
         $timeoutManifestPath = Join-Path $root 'timeout-manifest.json'
         Write-V0192M6CanonicalJson -InputObject $timeoutManifest -LiteralPath $timeoutManifestPath
         $null = & pwsh -NoProfile -File $controllerPath -CandidateManifestPath $timeoutManifestPath -OutputRoot $timeoutRoot -AllowExplicitRetry 2>&1
         $timeoutRecord = Get-Content -Raw -LiteralPath (Join-Path $timeoutRoot 'gate-results.v1.json') | ConvertFrom-Json -AsHashtable
         if ($timeoutRecord.status -ne 'BLOCKED' -or $timeoutRecord.allow_explicit_retry -ne $true -or $timeoutRecord.results[1].exit_code -ne 124 -or $timeoutRecord.results[1].failure_class -ne 'timeout' -or $timeoutRecord.results[1].attempt_count -ne 1 -or $timeoutRecord.results[1].first_outcome -ne 'BLOCKED') { throw 'v0192-m6.qualification.controller_timeout_contract' }
+        $artifactRoot = Join-Path $root 'artifacts'
+        $artifactManifest = [ordered]@{ status='PASS'; candidate_source_sha=('c' * 40); command_inventory=[ordered]@{
+            focused=@([ordered]@{id='g1.01';command="Write-Output 'focused'"}); state=@(); package=@(); static=@(); serialized=$null; artifacts=@([ordered]@{id='g5.01';command="Write-Output 'artifact-build'"})
+        }}
+        $artifactManifestPath = Join-Path $root 'artifact-manifest.json'
+        Write-V0192M6CanonicalJson -InputObject $artifactManifest -LiteralPath $artifactManifestPath
+        $null = & pwsh -NoProfile -File $controllerPath -CandidateManifestPath $artifactManifestPath -OutputRoot $artifactRoot 2>&1
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $artifactRoot 'g5.01.stdout.log') -PathType Leaf) -or (Get-Content -Raw (Join-Path $artifactRoot 'g5.01.stdout.log')).Trim() -cne 'artifact-build') { throw 'v0192-m6.qualification.controller_artifact_command' }
         Write-Output 'v0.19.2 M6 ordered controller contract status=PASS'; exit 0
     } finally { if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
 }

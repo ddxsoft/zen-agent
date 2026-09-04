@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 
 $script:V0192M6RequiredInventoryFields = @(
     'schema_revision', 'workspace_version', 'packages', 'focused_commands', 'state_commands',
-    'package_commands', 'static_commands', 'serialized_command', 'artifact_names',
+    'package_commands', 'static_commands', 'serialized_command', 'artifact_names', 'artifact_commands',
     'qualification_input_paths', 'decision_template_paths', 'm5_source_sha',
     'm5_evidence_commit_sha', 'm5_bound_paths'
 )
@@ -195,7 +195,7 @@ function Test-V0192M6QualificationInventory {
     foreach ($shaName in @('m5_source_sha', 'm5_evidence_commit_sha')) {
         Assert-V0192M6 ([string]$Inventory[$shaName] -match '^[0-9a-f]{40}$') "sha_malformed:$shaName"
     }
-    $allCommandEntries = @($Inventory.focused_commands) + @($Inventory.state_commands) + @($Inventory.package_commands) + @($Inventory.static_commands) + @($Inventory.serialized_command)
+    $allCommandEntries = @($Inventory.focused_commands) + @($Inventory.state_commands) + @($Inventory.package_commands) + @($Inventory.static_commands) + @($Inventory.serialized_command) + @($Inventory.artifact_commands)
     $ids = @($allCommandEntries | ForEach-Object { [string]$_['id'] })
     Assert-V0192M6 ($ids.Count -eq (@($ids | Select-Object -Unique).Count) ) 'duplicate_gate'
     Assert-V0192M6 (($ids -join "`n") -eq (($ids | Sort-Object -CaseSensitive) -join "`n")) 'unordered_gate'
@@ -214,6 +214,7 @@ function Test-V0192M6QualificationInventory {
     }
     Assert-V0192M6 ((@($Inventory.static_commands | ForEach-Object { [string]$_['command'] }) -join "`n") -eq ('cargo fmt --all -- --check' + "`n" + 'cargo clippy --workspace --all-targets --no-deps -- -D warnings')) 'static_commands'
     Assert-V0192M6 ($Inventory.serialized_command.command -eq 'cargo test --workspace -j 1') 'serialized_command'
+    Assert-V0192M6 ((@($Inventory.artifact_commands | ForEach-Object { [string]$_['command'] }) -join "`n") -eq 'cargo build --release --bins') 'artifact_commands'
     Assert-V0192M6 $Inventory.Contains('coverage_bindings') 'coverage_bindings_missing'
     foreach ($binding in $script:V0192M6CoverageBindings.Keys) {
         Assert-V0192M6 ($Inventory.coverage_bindings[$binding] -eq $script:V0192M6CoverageBindings[$binding]) "coverage_binding:$binding"

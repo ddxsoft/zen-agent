@@ -42,6 +42,7 @@ try {
         'G2' = @($manifest.command_inventory.state | Where-Object { $null -ne $_ })
         'G3' = @($manifest.command_inventory.package | Where-Object { $null -ne $_ }) + @($manifest.command_inventory.static | Where-Object { $null -ne $_ })
         'G4' = @($manifest.command_inventory.serialized | Where-Object { $null -ne $_ })
+        'G5' = @($manifest.command_inventory.artifacts | Where-Object { $null -ne $_ })
     }
     $results = [Collections.Generic.List[object]]::new()
     $now = [datetimeoffset]::UtcNow
@@ -59,9 +60,6 @@ try {
             if ($result.final_outcome -ne 'PASS') { $blocked = $true }
         }
     }
-    $time = [datetimeoffset]::UtcNow
-    $g5 = if ($blocked) { New-V0192M6GateResult -GateId 'g5.01' -Command 'validate accumulated evidence' -StartedAt $time -EndedAt $time -ExitCode 0 -FirstOutcome NOT_RUN -AttemptCount 1 -FinalOutcome NOT_RUN -FailureClass infrastructure_stopped -ArtifactDigest (Get-TextDigest '' '') } else { New-V0192M6GateResult -GateId 'g5.01' -Command 'validate accumulated evidence' -StartedAt $time -EndedAt $time -ExitCode 0 -FirstOutcome PASS -AttemptCount 1 -FinalOutcome PASS -FailureClass none -ArtifactDigest (Get-TextDigest '' '') }
-    $results.Add($g5)
     $output = [ordered]@{ schema_revision='v0.19.2-m6-gate-results-v1'; candidate_source_sha=$manifest.candidate_source_sha; status=$(if ($blocked) {'BLOCKED'} else {'PASS'}); allow_explicit_retry=[bool]$AllowExplicitRetry; results=@($results); created_at=[datetimeoffset]::UtcNow.ToString('o') }
     Write-V0192M6CanonicalJson -InputObject $output -LiteralPath (Join-Path $root 'gate-results.v1.json')
     Write-Output $output.status
