@@ -78,17 +78,10 @@ try {
     }
 
     foreach ($path in $inventory.m5_bound_paths) {
-        $sourceBlob = Get-V0192M6GitBlob -Revision $inventory.m5_source_sha -Path $path
+        $boundRevision = Get-V0192M6M5BoundRevision -Path $path -Inventory $inventory
+        $sourceBlob = Get-V0192M6GitBlob -Revision $boundRevision -Path $path
         $currentBlob = Get-V0192M6CurrentBlob -Path $path
         if ($sourceBlob -cne $currentBlob) { Stop-V0192M6Freeze "m5_bound_path_drift:$path" }
-    }
-    foreach ($path in @(
-        'docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-summary.json',
-        'docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-events.jsonl'
-    )) {
-        $evidenceBlob = Get-V0192M6GitBlob -Revision $inventory.m5_evidence_commit_sha -Path $path
-        $currentBlob = Get-V0192M6CurrentBlob -Path $path
-        if ($evidenceBlob -cne $currentBlob) { Stop-V0192M6Freeze "m5_evidence_blob_drift:$path" }
     }
     $m5Summary = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-summary.json') | ConvertFrom-Json -AsHashtable
     if ($m5Summary.canary_source_sha -cne $inventory.m5_source_sha) { Stop-V0192M6Freeze 'm5_source_sha_mismatch' }

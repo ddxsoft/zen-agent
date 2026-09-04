@@ -50,6 +50,12 @@ try {
     Assert-V0192M6QualificationInputTextFile -LiteralPath (Join-Path $repoRoot 'Cargo.toml')
     $inventory = Get-Content -Raw -LiteralPath $inventoryPath | ConvertFrom-Json -AsHashtable
     $null = Test-V0192M6QualificationInventory -Inventory $inventory
+    if ((Get-V0192M6M5BoundRevision -Path 'docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-summary.json' -Inventory $inventory) -cne $inventory.m5_evidence_commit_sha) {
+        throw 'v0192-m6.qualification.evidence_revision_binding'
+    }
+    if ((Get-V0192M6M5BoundRevision -Path 'crates/zen-agent-domain/src/semantic_fold.rs' -Inventory $inventory) -cne $inventory.m5_source_sha) {
+        throw 'v0192-m6.qualification.source_revision_binding'
+    }
 
     Expect-Rejection 'missing-package' {
         $candidate = Copy-Inventory $inventory

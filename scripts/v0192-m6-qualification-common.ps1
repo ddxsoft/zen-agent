@@ -100,6 +100,22 @@ function Assert-V0192M6QualificationInputTextFile {
     }
 }
 
+function Get-V0192M6M5BoundRevision {
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][Collections.IDictionary]$Inventory
+    )
+
+    if ($Path -in @(
+        'docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-summary.json',
+        'docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-events.jsonl'
+    )) {
+        return [string]$Inventory.m5_evidence_commit_sha
+    }
+    return [string]$Inventory.m5_source_sha
+}
+
 function ConvertTo-V0192M6CanonicalValue {
     param([Parameter(Mandatory)]$Value)
 
