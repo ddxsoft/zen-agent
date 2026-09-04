@@ -11,6 +11,10 @@ if (Test-Path -LiteralPath $caseRoot) {
 }
 New-Item -ItemType Directory -Path $caseRoot -Force | Out-Null
 $gate = Join-Path $repoRoot 'scripts/test-v0.19.2-m4-context-evidence-compat.ps1'
+$gateSource = Get-Content -Raw -LiteralPath $gate
+if ($gateSource -notmatch [regex]::Escape("`$ResultPath = Join-Path `$repoRoot 'target/v0192-m4-base-consumer/m4-base-consumer-result.json'")) {
+  throw 'default M4 compatibility result must remain under target'
+}
 $event = Join-Path $repoRoot 'scripts/fixtures/v0192-m4-new-context-event.json'
 $proto = Join-Path $repoRoot 'scripts/fixtures/v0192-m4-new-diagnostics.pb.base64'
 $conflict = Join-Path $repoRoot 'scripts/fixtures/v0192-m4-new-diagnostics-conflict.json'

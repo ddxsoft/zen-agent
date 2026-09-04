@@ -201,20 +201,26 @@ function Test-V0192M6QualificationInventory {
     Assert-V0192M6 (($ids -join "`n") -eq (($ids | Sort-Object -CaseSensitive) -join "`n")) 'unordered_gate'
     foreach ($entry in $allCommandEntries) {
         Assert-V0192M6 ($entry.Contains('id') -and $entry.Contains('command') -and [string]$entry.command -match '^[^\r\n]+$') 'command_shape'
+        if ([string]$entry.command -match '^cargo (test|build|clippy) ') {
+            Assert-V0192M6 (
+                [string]$entry.command -match '^cargo (test|build|clippy) -j 1 ' -or
+                [string]$entry.command -eq 'cargo test --workspace -j 1'
+            ) 'cargo_single_job'
+        }
     }
     $focusedCommands = @($Inventory.focused_commands | ForEach-Object { [string]$_['command'] })
     foreach ($command in $script:V0192M6FocusedCommands) {
-        Assert-V0192M6 ($command -in $focusedCommands) "focused_command_missing:$command"
+        Assert-V0192M6 ($command.Replace('cargo test ', 'cargo test -j 1 ') -in $focusedCommands) "focused_command_missing:$command"
     }
     $stateCommands = @($Inventory.state_commands | ForEach-Object { [string]$_['command'] })
-    Assert-V0192M6 (($stateCommands -join "`n") -eq ($script:V0192M6StateCommands -join "`n")) 'state_commands'
+    Assert-V0192M6 (($stateCommands -join "`n") -eq (($script:V0192M6StateCommands | ForEach-Object { $_.Replace('cargo test ', 'cargo test -j 1 ') }) -join "`n")) 'state_commands'
     Assert-V0192M6 (@($Inventory.package_commands).Count -eq $script:V0192M6Packages.Count) 'package_command_count'
     foreach ($package in $script:V0192M6Packages) {
-        Assert-V0192M6 (("cargo test -p $package") -in @($Inventory.package_commands | ForEach-Object { [string]$_['command'] })) "package_command_missing:$package"
+        Assert-V0192M6 (("cargo test -j 1 -p $package") -in @($Inventory.package_commands | ForEach-Object { [string]$_['command'] })) "package_command_missing:$package"
     }
-    Assert-V0192M6 ((@($Inventory.static_commands | ForEach-Object { [string]$_['command'] }) -join "`n") -eq ('cargo fmt --all -- --check' + "`n" + 'cargo clippy --workspace --all-targets --no-deps -- -D warnings')) 'static_commands'
+    Assert-V0192M6 ((@($Inventory.static_commands | ForEach-Object { [string]$_['command'] }) -join "`n") -eq ('cargo fmt --all -- --check' + "`n" + 'cargo clippy -j 1 --workspace --all-targets --no-deps -- -D warnings')) 'static_commands'
     Assert-V0192M6 ($Inventory.serialized_command.command -eq 'cargo test --workspace -j 1') 'serialized_command'
-    Assert-V0192M6 ((@($Inventory.artifact_commands | ForEach-Object { [string]$_['command'] }) -join "`n") -eq 'cargo build --release --bins') 'artifact_commands'
+    Assert-V0192M6 ((@($Inventory.artifact_commands | ForEach-Object { [string]$_['command'] }) -join "`n") -eq 'cargo build -j 1 --release --bins') 'artifact_commands'
     Assert-V0192M6 $Inventory.Contains('coverage_bindings') 'coverage_bindings_missing'
     foreach ($binding in $script:V0192M6CoverageBindings.Keys) {
         Assert-V0192M6 ($Inventory.coverage_bindings[$binding] -eq $script:V0192M6CoverageBindings[$binding]) "coverage_binding:$binding"

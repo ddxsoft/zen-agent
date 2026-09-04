@@ -89,6 +89,15 @@ if ($Case -eq 'OrderedController') {
         Write-V0192M6CanonicalJson -InputObject $artifactManifest -LiteralPath $artifactManifestPath
         $null = & pwsh -NoProfile -File $controllerPath -CandidateManifestPath $artifactManifestPath -OutputRoot $artifactRoot 2>&1
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $artifactRoot 'g5.01.stdout.log') -PathType Leaf) -or (Get-Content -Raw (Join-Path $artifactRoot 'g5.01.stdout.log')).Trim() -cne 'artifact-build') { throw 'v0192-m6.qualification.controller_artifact_command' }
+        $threadRoot = Join-Path $root 'test-threads'
+        $threadManifest = [ordered]@{ status='PASS'; candidate_source_sha=('d' * 40); command_inventory=[ordered]@{
+            focused=@([ordered]@{id='g1.01';command="if (`$env:RUST_TEST_THREADS -ne '1') { exit 23 }"}); state=@(); package=@(); static=@(); serialized=$null; artifacts=@()
+        }}
+        $threadManifestPath = Join-Path $root 'test-threads-manifest.json'
+        Write-V0192M6CanonicalJson -InputObject $threadManifest -LiteralPath $threadManifestPath
+        $null = & pwsh -NoProfile -File $controllerPath -CandidateManifestPath $threadManifestPath -OutputRoot $threadRoot 2>&1
+        $threadRecord = Get-Content -Raw -LiteralPath (Join-Path $threadRoot 'gate-results.v1.json') | ConvertFrom-Json -AsHashtable
+        if ($LASTEXITCODE -ne 0 -or $threadRecord.status -ne 'PASS') { throw 'v0192-m6.qualification.controller_test_threads' }
         Write-Output 'v0.19.2 M6 ordered controller contract status=PASS'; exit 0
     } finally { if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
 }
@@ -161,6 +170,11 @@ try {
     Expect-Rejection 'unmapped-coverage' {
         $candidate = Copy-Inventory $inventory
         $candidate.coverage_bindings.orphan_checkpoint = 'g9.99'
+        $null = Test-V0192M6QualificationInventory -Inventory $candidate
+    }
+    Expect-Rejection 'parallel-cargo-command' {
+        $candidate = Copy-Inventory $inventory
+        $candidate.focused_commands[0].command = $candidate.focused_commands[0].command.Replace('cargo test -j 1', 'cargo test')
         $null = Test-V0192M6QualificationInventory -Inventory $candidate
     }
 

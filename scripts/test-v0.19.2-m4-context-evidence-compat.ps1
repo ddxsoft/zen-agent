@@ -14,7 +14,7 @@ Set-Location $repoRoot
 if (-not $EventFixturePath) { $EventFixturePath = Join-Path $repoRoot 'scripts/fixtures/v0192-m4-new-context-event.json' }
 if (-not $ProtoFixturePath) { $ProtoFixturePath = Join-Path $repoRoot 'scripts/fixtures/v0192-m4-new-diagnostics.pb.base64' }
 if (-not $ConflictFixturePath) { $ConflictFixturePath = Join-Path $repoRoot 'scripts/fixtures/v0192-m4-new-diagnostics-conflict.json' }
-if (-not $ResultPath) { $ResultPath = Join-Path $repoRoot 'docs/plans/v0.19.2/evidence/v0192-m4-base-consumer-result.json' }
+if (-not $ResultPath) { $ResultPath = Join-Path $repoRoot 'target/v0192-m4-base-consumer/m4-base-consumer-result.json' }
 $oldManifest = Join-Path $repoRoot 'scripts/fixtures/v0192-m4-old-consumer/Cargo.toml'
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 function Byte-Length([string]$Text) { $utf8.GetByteCount($Text) }
@@ -73,7 +73,7 @@ New-Item -ItemType Directory -Path $baseDir -Force | Out-Null
 if ($SimulateBaseCompilerFailure) {
   @('[package]','name = "m4-base-compiler-probe"','version = "0.0.0"','edition = "2021"','[lib]','path = "missing.rs"','[workspace]') | Set-Content -LiteralPath (Join-Path $baseDir 'Cargo.toml')
   $baseManifest = Join-Path $baseDir 'Cargo.toml'
-  $buildArgs = @('build','--offline','--manifest-path',$baseManifest)
+  $buildArgs = @('build','-j','1','--offline','--manifest-path',$baseManifest)
 } else {
   $archivePath = Join-Path $baseParent 'base.tar'
   & git archive --format=tar --output=$archivePath $baseSha Cargo.toml Cargo.lock crates bins
@@ -81,7 +81,7 @@ if ($SimulateBaseCompilerFailure) {
   & tar -xf $archivePath -C $baseDir
   if ($LASTEXITCODE -ne 0) { throw 'base archive extraction failed' }
   $baseManifest = Join-Path $baseDir 'Cargo.toml'
-  $buildArgs = @('build','--offline','--manifest-path',$baseManifest,'-p','zen-agent-client','-p','zen-agent-cli')
+  $buildArgs = @('build','-j','1','--offline','--manifest-path',$baseManifest,'-p','zen-agent-client','-p','zen-agent-cli')
 }
 $buildCommand = 'cargo ' + ($buildArgs -join ' ')
 $buildOutput = & cargo @buildArgs 2>&1
@@ -99,7 +99,7 @@ fn decode(input: &str) -> Vec<u8> { let mut out=Vec::new(); let(mut b,mut n)=(0u
 #[test] fn old_generated_contract_decodes_current_fixture(){let p=std::env::var("ZEN_M4_NEW_PROTO_FIXTURE").unwrap();let v=GetSessionDiagnosticsReply::decode(decode(&fs::read_to_string(p).unwrap()).as_slice()).unwrap();assert_eq!((v.latest_context_pressure_state.as_str(),v.latest_context_used_units,v.latest_context_max_units,v.context_effective_units_before,v.context_effective_units_after,v.reduction_apply_mode.as_str(),v.reduction_apply_degraded_reason.as_str()),("ok",810,6278,810,810,"no_apply",""));}
 '@ | Set-Content -LiteralPath $testPath
   $env:ZEN_M4_NEW_PROTO_FIXTURE = $ProtoFixturePath
-  $consumerArgs = @('test','--offline','--manifest-path',$baseManifest,'-p','zen-agent-proto','--test','v0192_m4_base_consumer')
+  $consumerArgs = @('test','-j','1','--offline','--manifest-path',$baseManifest,'-p','zen-agent-proto','--test','v0192_m4_base_consumer')
   $consumerCommand = 'cargo ' + ($consumerArgs -join ' ')
   & cargo @consumerArgs
   $consumerExit = $LASTEXITCODE

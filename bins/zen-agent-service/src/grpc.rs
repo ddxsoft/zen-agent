@@ -11916,6 +11916,8 @@ mod model_reliability_projection_tests {
                     calibration_canary_bucket: None,
                     calibration_raw_estimated_input_units: None,
                     calibration_effective_estimated_input_units: None,
+                    context_control_evidence_v2: None,
+                    context_evidence_projection_degraded_reason: None,
                 },
             ),
             event!(
