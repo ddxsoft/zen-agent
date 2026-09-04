@@ -180,6 +180,68 @@ function Expect-Blocked([string]$Label, [scriptblock]$Mutation, [int]$Count = 32
 
 [IO.Directory]::CreateDirectory($testRoot) | Out-Null
 try {
+  $diagnosticHelper = Join-Path $PSScriptRoot 'v0192-m5-semantic-fold-canary-diagnostics.ps1'
+  if (-not (Test-Path -LiteralPath $diagnosticHelper -PathType Leaf)) {
+    throw 'blocked diagnostic helper missing'
+  }
+  . $diagnosticHelper
+  $blockedPath = Join-Path $testRoot 'mid-loop-summary.json.blocked'
+  Write-V0192M5BlockedDiagnostic -Path $blockedPath -SourceSha $head `
+    -FailureReason 'invalid_usage_timeout' -RequiredTerminalAttempts 32 `
+    -CompletedTerminalAttempts 17 -FailedOrdinal 18
+  $blockedRaw = [IO.File]::ReadAllText($blockedPath)
+  $blockedBytes = [IO.File]::ReadAllBytes($blockedPath)
+  $blocked = $blockedRaw | ConvertFrom-Json
+  $blockedFields = @($blocked.PSObject.Properties.Name | Sort-Object) -join '|'
+  $expectedBlockedFields = @(
+    'canary_source_sha','completed_terminal_attempts','failed_ordinal','failure_reason',
+    'partial_events_persisted','required_terminal_attempts','schema_revision','status'
+  ) | Sort-Object
+  if ($blockedFields -cne ($expectedBlockedFields -join '|') -or
+      $blocked.schema_revision -ne 1 -or $blocked.status -cne 'BLOCKED' -or
+      $blocked.canary_source_sha -cne $head -or
+      $blocked.failure_reason -cne 'invalid_usage_timeout' -or
+      $blocked.required_terminal_attempts -ne 32 -or
+      $blocked.completed_terminal_attempts -ne 17 -or
+      $blocked.failed_ordinal -ne 18 -or
+      $blocked.partial_events_persisted -ne $false -or
+      $blockedRaw.Contains("`r") -or
+      ($blockedBytes.Count -ge 3 -and $blockedBytes[0] -eq 0xEF -and $blockedBytes[1] -eq 0xBB -and $blockedBytes[2] -eq 0xBF)) {
+    throw 'blocked diagnostic contract mismatch'
+  }
+  $unsafePath = Join-Path $testRoot 'unsafe-summary.json.blocked'
+  $unsafeRejected = $false
+  try {
+    Write-V0192M5BlockedDiagnostic -Path $unsafePath -SourceSha $head `
+      -FailureReason 'Bearer secret' -RequiredTerminalAttempts 32 `
+      -CompletedTerminalAttempts 17 -FailedOrdinal 18
+  } catch {
+    if ($_.Exception.Message -cne 'blocked_diagnostic.failure_reason') { throw }
+    $unsafeRejected = $true
+  }
+  if (-not $unsafeRejected -or (Test-Path -LiteralPath $unsafePath)) {
+    throw 'unsafe blocked diagnostic reason passed'
+  }
+  $invalidDiagnostics = @(
+    @{ Label='source'; Expected='blocked_diagnostic.source_sha'; Values=@{ SourceSha=('0' * 39); RequiredTerminalAttempts=32; CompletedTerminalAttempts=17; FailedOrdinal=18 } },
+    @{ Label='required'; Expected='blocked_diagnostic.required_count'; Values=@{ SourceSha=$head; RequiredTerminalAttempts=31; CompletedTerminalAttempts=17; FailedOrdinal=18 } },
+    @{ Label='completed'; Expected='blocked_diagnostic.completed_count'; Values=@{ SourceSha=$head; RequiredTerminalAttempts=32; CompletedTerminalAttempts=32; FailedOrdinal=33 } },
+    @{ Label='ordinal'; Expected='blocked_diagnostic.failed_ordinal'; Values=@{ SourceSha=$head; RequiredTerminalAttempts=32; CompletedTerminalAttempts=17; FailedOrdinal=19 } }
+  )
+  foreach ($case in $invalidDiagnostics) {
+    $rejected = $false
+    try {
+      Write-V0192M5BlockedDiagnostic -Path (Join-Path $testRoot "$($case.Label).blocked") `
+        -SourceSha $case.Values.SourceSha -FailureReason 'invalid_usage_timeout' `
+        -RequiredTerminalAttempts $case.Values.RequiredTerminalAttempts `
+        -CompletedTerminalAttempts $case.Values.CompletedTerminalAttempts `
+        -FailedOrdinal $case.Values.FailedOrdinal
+    } catch {
+      if ($_.Exception.Message -cne $case.Expected) { throw }
+      $rejected = $true
+    }
+    if (-not $rejected) { throw "invalid blocked diagnostic passed: $($case.Label)" }
+  }
   $events = [Collections.Generic.List[object]]::new(); 1..32 | ForEach-Object { $events.Add((New-Event $_)) }
   $summary = New-Summary; Write-Fixture $events $summary
   $valid = Invoke-Validator
