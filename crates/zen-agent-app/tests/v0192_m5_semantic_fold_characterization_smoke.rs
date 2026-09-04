@@ -28,9 +28,14 @@ struct Policy {
 #[serde(deny_unknown_fields)]
 struct CanaryPolicy {
     required_terminal_attempts: u32,
+    required_valid_terminal_attempts: u32,
+    maximum_dispatched_attempts: u32,
+    maximum_recoverable_failures: u32,
     approved_cost_currency: String,
     maximum_estimated_cost_micros_per_attempt: u64,
     maximum_estimated_cost_micros_total: u64,
+    maximum_billing_exposure_micros: u64,
+    maximum_valid_evidence_cost_micros: u64,
     maximum_p50_latency_ms: u64,
     maximum_p95_latency_ms: u64,
     minimum_protected_retention_bps: u32,
@@ -84,6 +89,9 @@ fn semantic_policy_contract_is_frozen() {
     assert_eq!(policy.breaker_cooldown_seconds, 60);
     assert_eq!(policy.max_attempts_per_invocation_candidate, 1);
     assert_eq!(policy.canary.required_terminal_attempts, 32);
+    assert_eq!(policy.canary.required_valid_terminal_attempts, 32);
+    assert_eq!(policy.canary.maximum_dispatched_attempts, 48);
+    assert_eq!(policy.canary.maximum_recoverable_failures, 16);
     assert_eq!(policy.canary.approved_cost_currency, "USD");
     assert_eq!(policy.canary.maximum_p50_latency_ms, 8_000);
     assert_eq!(policy.canary.maximum_p95_latency_ms, 18_000);
@@ -95,6 +103,17 @@ fn semantic_policy_contract_is_frozen() {
     assert_eq!(
         policy.canary.maximum_estimated_cost_micros_total,
         u64::from(policy.canary.required_terminal_attempts)
+            * policy.canary.maximum_estimated_cost_micros_per_attempt
+    );
+    assert_eq!(
+        policy.canary.maximum_billing_exposure_micros,
+        u64::from(policy.canary.maximum_dispatched_attempts)
+            * policy.canary.maximum_estimated_cost_micros_per_attempt
+    );
+    assert_eq!(policy.canary.maximum_valid_evidence_cost_micros, 160_000);
+    assert_eq!(
+        policy.canary.maximum_valid_evidence_cost_micros,
+        u64::from(policy.canary.required_valid_terminal_attempts)
             * policy.canary.maximum_estimated_cost_micros_per_attempt
     );
     assert_eq!(policy.canary.minimum_protected_retention_bps, 10_000);
