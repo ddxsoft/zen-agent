@@ -15,7 +15,7 @@ fn every_workspace_package_shares_current_development_identity() {
     let packages = metadata["packages"].as_array().unwrap();
     assert_eq!(packages.len(), 16);
     for package in packages {
-        assert_eq!(package["version"], "0.19.0", "{}", package["name"]);
+        assert_eq!(package["version"], "0.19.2", "{}", package["name"]);
     }
-    assert_eq!(env!("CARGO_PKG_VERSION"), "0.19.0");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "0.19.2");
 }

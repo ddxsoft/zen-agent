@@ -2683,7 +2683,8 @@ async fn v0_8_4_release_validation_covers_recall_quality_and_bounded_linkage_sur
         zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id.clone(), 0, 64)
             .await?;
     assert!(diagnostics.contains("memory recall"));
-    assert!(diagnostics.contains("path=fts"));
+    assert!(diagnostics.contains("path=hybrid_vector_fts"));
+    assert!(diagnostics.contains("memory recall breakdown: version=2"));
     assert!(diagnostics.contains("breakdown"));
     assert!(diagnostics.contains("importance_boost=8"));
     assert!(diagnostics.contains("tool rule projection: state=ok"));
@@ -5869,8 +5870,8 @@ fn v0_19_0_context_planning_development_closure_is_complete_and_honest() {
     ];
 
     assert!(
-        read_workspace_file("Cargo.toml").contains("version = \"0.19.0\""),
-        "workspace development version must be 0.19.0"
+        read_workspace_file("Cargo.toml").contains("version = \"0.19.2\""),
+        "workspace development version must be 0.19.2"
     );
 
     let corpus = PATHS
