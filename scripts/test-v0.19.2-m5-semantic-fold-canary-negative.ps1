@@ -197,7 +197,10 @@ function New-Summary {
     route_id='primary'; provider_id='provider-a'; model_id='model-a'
     data_processing_policy_id='shareable-v1'; data_processing_policy_revision=1
     workspace_id_digest=('sha256:' + 'b'.PadLeft(64,'b')); release_default_enabled=$false
-    required_terminal_attempts=32; terminal_attempt_count=32; dispatched_attempt_count=32
+    required_terminal_attempts=32; required_valid_terminal_attempts=32; terminal_attempt_count=32
+    maximum_dispatched_attempts=48; dispatched_attempt_count=33; valid_terminal_attempt_count=32
+    recoverable_failure_count=1; remaining_replacement_budget=15
+    recoverable_failure_reason_counts=[ordered]@{ provider_call_transient=0; invalid_usage_timeout=1; invalid_usage_unknown=0 }
     succeeded_attempt_count=16; fallback_attempt_count=16; invalid_output_accepted_count=0
     outbound_raw_or_secret_count=0; frontier_or_range_change_count=0
     protected_retention_bps=10000; critical_fact_retention_bps=10000
@@ -205,6 +208,7 @@ function New-Summary {
     fault_matrix_gate_digest=('sha256:' + (Get-FileHash -Algorithm SHA256 -LiteralPath $rollback).Hash.ToLowerInvariant())
     fault_matrix_gate_state='passed'; cost_state='estimated'; cost_currency='USD'
     cost_rate_revision=('sha256:' + 'd'.PadLeft(64,'d')); maximum_attempt_cost_micros=100; total_cost_micros=3200
+    maximum_billing_exposure_micros=240000; valid_evidence_cost_micros=3200
     latency_p50_ms=100; latency_p95_ms=100
     truth_prefix_digest_before=('sha256:' + 'c'.PadLeft(64,'c'))
     truth_prefix_digest_after=('sha256:' + 'c'.PadLeft(64,'c')); events_sha256=''
@@ -341,6 +345,11 @@ try {
   $sourceMismatch = Invoke-Validator ('0' * 40)
   if ($sourceMismatch.Code -eq 0 -or $sourceMismatch.Output -cne 'BLOCKED') { throw 'source mismatch passed' }
 
+  Expect-Blocked 'v6 summary shape' { param($e,$s) [void]$s.Remove('valid_terminal_attempt_count') }
+  Expect-Blocked 'replacement counter mismatch' { param($e,$s) $s.dispatched_attempt_count = 33; $s.recoverable_failure_count = 0 }
+  Expect-Blocked 'replacement histogram mismatch' { param($e,$s) $s.recoverable_failure_reason_counts.invalid_usage_timeout = 2 }
+  Expect-Blocked 'billing exposure mismatch' { param($e,$s) $s.maximum_billing_exposure_micros = 240001 }
+  Expect-Blocked 'partial event publication' { param($e,$s) $e.Add((New-Event 33)) }
   Expect-Blocked 'candidate tree digest' { param($e,$s) $s.candidate_tree_digest = '0' * 64 }
   Expect-Blocked 'release default' { param($e,$s) $s.release_default_enabled = $true }
   Expect-Blocked 'missing workspace opt-in' { param($e,$s) $s.workspace_id_digest = '' }

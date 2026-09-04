@@ -89,12 +89,15 @@ try {
     'schema_revision','status','canary_source_sha','candidate_tree_digest','build_profile',
     'policy_digest','route_id','provider_id','model_id','data_processing_policy_id',
     'data_processing_policy_revision','workspace_id_digest','release_default_enabled',
-    'required_terminal_attempts','terminal_attempt_count','dispatched_attempt_count',
+    'required_terminal_attempts','required_valid_terminal_attempts','terminal_attempt_count',
+    'maximum_dispatched_attempts','dispatched_attempt_count','valid_terminal_attempt_count',
+    'recoverable_failure_count','remaining_replacement_budget','recoverable_failure_reason_counts',
     'succeeded_attempt_count','fallback_attempt_count','invalid_output_accepted_count',
     'outbound_raw_or_secret_count','frontier_or_range_change_count','protected_retention_bps',
     'critical_fact_retention_bps','fault_matrix_fallback_success_bps','fault_matrix_source_sha',
     'fault_matrix_gate_digest','fault_matrix_gate_state','cost_state','cost_currency',
     'cost_rate_revision','maximum_attempt_cost_micros','total_cost_micros',
+    'maximum_billing_exposure_micros','valid_evidence_cost_micros',
     'latency_p50_ms','latency_p95_ms','truth_prefix_digest_before',
     'truth_prefix_digest_after','events_sha256'
   )
@@ -156,9 +159,31 @@ try {
     $records.Add($record)
   }
   $required = U64 $policy.canary.required_terminal_attempts
-  if ($records.Count -ne $required -or (U64 $summary.required_terminal_attempts) -ne $required -or
-      (U64 $summary.terminal_attempt_count) -ne $required -or
-      (U64 $summary.dispatched_attempt_count) -ne $required) { throw 'sample count' }
+  $requiredValid = U64 $policy.canary.required_valid_terminal_attempts
+  $maximumDispatched = U64 $policy.canary.maximum_dispatched_attempts
+  $maximumRecoverable = U64 $policy.canary.maximum_recoverable_failures
+  if ($records.Count -ne $required -or $required -ne $requiredValid -or
+      (U64 $summary.required_terminal_attempts) -ne $required -or
+      (U64 $summary.required_valid_terminal_attempts) -ne $requiredValid -or
+      (U64 $summary.terminal_attempt_count) -ne $requiredValid -or
+      (U64 $summary.valid_terminal_attempt_count) -ne $requiredValid -or
+      (U64 $summary.maximum_dispatched_attempts) -ne $maximumDispatched -or
+      (U64 $summary.dispatched_attempt_count) -gt $maximumDispatched -or
+      (U64 $summary.recoverable_failure_count) -gt $maximumRecoverable -or
+      (U64 $summary.dispatched_attempt_count) -ne
+        ((U64 $summary.valid_terminal_attempt_count) + (U64 $summary.recoverable_failure_count)) -or
+      (U64 $summary.remaining_replacement_budget) -ne
+        ($maximumRecoverable - (U64 $summary.recoverable_failure_count))) { throw 'replacement counters' }
+  $reasonFields = @('provider_call_transient','invalid_usage_timeout','invalid_usage_unknown')
+  if (-not (Exact-Fields $summary.recoverable_failure_reason_counts $reasonFields)) { throw 'replacement reason fields' }
+  [uint64]$reasonTotal = 0
+  foreach ($reasonField in $reasonFields) {
+    $reasonCount = U64 $summary.recoverable_failure_reason_counts.$reasonField
+    $sum = ([Numerics.BigInteger]$reasonTotal) + $reasonCount
+    if ($sum -gt [Numerics.BigInteger][uint64]::MaxValue) { throw 'replacement reason overflow' }
+    $reasonTotal = [uint64]$sum
+  }
+  if ($reasonTotal -ne (U64 $summary.recoverable_failure_count)) { throw 'replacement reason counts' }
 
   $ordinals = [Collections.Generic.HashSet[uint64]]::new()
   $invocations = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -233,9 +258,12 @@ try {
       (U64 $summary.fault_matrix_fallback_success_bps) -lt (U64 $policy.canary.minimum_fault_fallback_success_bps)) {
     throw 'fallback rate'
   }
-  if ($totalCost -gt (U64 $policy.canary.maximum_estimated_cost_micros_total) -or
+  if ($totalCost -gt (U64 $policy.canary.maximum_valid_evidence_cost_micros) -or
       (U64 $summary.total_cost_micros) -ne $totalCost -or
-      (U64 $summary.maximum_attempt_cost_micros) -ne $maxCost) { throw 'cost totals' }
+      (U64 $summary.valid_evidence_cost_micros) -ne $totalCost -or
+      (U64 $summary.maximum_attempt_cost_micros) -ne $maxCost -or
+      (U64 $summary.maximum_billing_exposure_micros) -ne
+        (U64 $policy.canary.maximum_billing_exposure_micros)) { throw 'cost totals' }
   $latencies.Sort()
   $p50 = $latencies[[Math]::Ceiling($latencies.Count * 50 / 100.0) - 1]
   $p95 = $latencies[[Math]::Ceiling($latencies.Count * 95 / 100.0) - 1]
