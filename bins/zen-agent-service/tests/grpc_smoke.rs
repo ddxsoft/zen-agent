@@ -3461,7 +3461,8 @@ async fn grpc_channel_message_trigger_reports_fired_reason() -> Result<()> {
 
 #[tokio::test]
 async fn grpc_task_outcome_trigger_reports_fired_reason() -> Result<()> {
-    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let (endpoint, config, shutdown_tx, server_task) =
+        spawn_test_server_without_background_scheduler_with_config().await?;
     let service = RuntimeTestBuilder::sqlite()
         .with_database_url(&config.database_url)
         .with_workspace_root(config.workspace_root.clone())
@@ -8364,6 +8365,26 @@ async fn spawn_test_server_with_config() -> Result<(
     let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
     seed_default_skill_descriptors(&layout)?;
     spawn_profile_service_with_config(&layout.profile_dir).await
+}
+
+async fn spawn_test_server_without_background_scheduler_with_config() -> Result<(
+    String,
+    zen_agent_service::config::ResolvedServiceConfig,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root = std::env::temp_dir().join(format!("zen-agent-grpc-smoke-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.scheduler.enabled = false;
+    let (endpoint, shutdown_tx, server_task) = spawn_service_with_resolved_config(config.clone()).await?;
+    Ok((endpoint, config, shutdown_tx, server_task))
 }
 
 async fn spawn_test_server_with_channel_delivery_ticker() -> Result<(
