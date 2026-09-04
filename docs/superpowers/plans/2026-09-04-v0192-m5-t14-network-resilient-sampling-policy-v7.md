@@ -42,7 +42,7 @@
 - Consumes: existing `SemanticFoldPolicy::v0192_canary()` for production timeout/one-attempt assertions and the qualification fixture's `canary` member.
 - Produces: fixture-only fields `required_valid_terminal_attempts`, `maximum_dispatched_attempts`, `maximum_recoverable_failures`, `maximum_billing_exposure_micros`, and `maximum_valid_evidence_cost_micros`, all serialized as unsigned integers.
 
-- [ ] **Step 1: Add failing fixture and Rust parity expectations**
+- [x] **Step 1: Add failing fixture and Rust parity expectations**
 
   Add these fields to the characterization fixture mirror and exact assertions:
 
@@ -59,7 +59,7 @@
   );
   ```
 
-- [ ] **Step 2: Run the RED contract**
+- [x] **Step 2: Run the RED contract**
 
   Run:
 
@@ -69,14 +69,14 @@
 
   Expected: compile failure or assertion failure because policy-v7 fields do not exist or do not match.
 
-- [ ] **Step 3: Add the minimal policy and fixture fields**
+- [x] **Step 3: Add the minimal policy and fixture fields**
 
   In the JSON fixture, retain `required_terminal_attempts: 32` only as the
   compatibility alias for the number of valid event records, and add the five
   new fields under `canary` with the same values. Keep `timeout_ms=45000`, P50,
   P95, per-attempt cost and release default unchanged.
 
-- [ ] **Step 4: Run GREEN and compatibility gates**
+- [x] **Step 4: Run GREEN and compatibility gates**
 
   Run:
 
@@ -87,7 +87,7 @@
 
   Expected: both pass; the endurance test continues to prove one attempt per semantic invocation.
 
-- [ ] **Step 5: Commit the frozen policy surface**
+- [x] **Step 5: Commit the frozen policy surface**
 
   ```powershell
   git add -- crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs
@@ -105,7 +105,7 @@
 - Consumes: source SHA, safe final reason, `DispatchedAttemptCount`, `ValidTerminalAttemptCount`, `RecoverableFailureCount`, fixed reason histogram, and policy limits.
 - Produces: `Write-V0192M5BlockedDiagnostic` with schema revision `2`, exact fixed fields and LF/no-BOM bytes.
 
-- [ ] **Step 1: Add RED diagnostic-contract cases to the negative script**
+- [x] **Step 1: Add RED diagnostic-contract cases to the negative script**
 
   Replace the v6 helper call with a v7 fixture that expects exactly:
 
@@ -123,7 +123,7 @@
   empty-or-enumerated safe histogram, no CR, no BOM, and that unsafe text such
   as `Bearer secret` cannot be supplied as a reason or histogram key.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
   ```powershell
   pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -131,7 +131,7 @@
 
   Expected: failure stating that the v7 blocked diagnostic contract is absent.
 
-- [ ] **Step 3: Implement strict schema-revision-2 writer**
+- [x] **Step 3: Implement strict schema-revision-2 writer**
 
   Give the helper this shape:
 
@@ -153,7 +153,7 @@
   `invalid_usage_timeout`, and `invalid_usage_unknown`; runner-specific bounded
   provider codes map to `provider_call_transient` before this boundary.
 
-- [ ] **Step 4: Run GREEN and byte/attribute checks**
+- [x] **Step 4: Run GREEN and byte/attribute checks**
 
   ```powershell
   pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -162,7 +162,7 @@
 
   Expected: negative script prints `M5_SEMANTIC_FOLD_CANARY_NEGATIVE_PASS`; attribute ends in `eol: lf`.
 
-- [ ] **Step 5: Commit the diagnostic boundary**
+- [x] **Step 5: Commit the diagnostic boundary**
 
   ```powershell
   git add -- scripts/v0192-m5-semantic-fold-canary-diagnostics.ps1 scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1 .gitattributes
@@ -179,7 +179,7 @@
 - Consumes: v7 fixture limits and `Write-V0192M5BlockedDiagnostic` from Task 2.
 - Produces: exactly 32 sanitized valid records or one v7 blocked diagnostic; no production code change.
 
-- [ ] **Step 1: Add RED source-contract assertions**
+- [x] **Step 1: Add RED source-contract assertions**
 
   In the negative script, require all of these runner fragments before invoking
   synthetic validator cases:
@@ -196,7 +196,7 @@
 
   Also assert the old `for ($ordinal = 1; $ordinal -le ...required_terminal_attempts` loop and old `records.Count -ne 32` terminal gate are absent.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
   ```powershell
   pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -204,7 +204,7 @@
 
   Expected: failure identifying missing bounded-replacement runner integration.
 
-- [ ] **Step 3: Implement reason classification and sequential collection**
+- [x] **Step 3: Implement reason classification and sequential collection**
 
   Add this bounded classifier before the main loop:
 
@@ -233,7 +233,7 @@
   session creation, typed seed, no-tools prompt, observation and record-level
   checks for every dispatch.
 
-- [ ] **Step 4: Emit v7 PASS summary only from valid records**
+- [x] **Step 4: Emit v7 PASS summary only from valid records**
 
   Build events from `$validRecords`; all existing success/fallback, retention,
   range, per-record cost, P50/P95 and event digest calculations iterate only
@@ -258,7 +258,7 @@
   Keep `terminal_attempt_count=32` as the event count compatibility field, and
   set `total_cost_micros` to `$totalCost`; neither may include failed dispatches.
 
-- [ ] **Step 5: Run no-cost runner boundary gates**
+- [x] **Step 5: Run no-cost runner boundary gates**
 
   ```powershell
   pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -267,7 +267,7 @@
 
   Expected: both pass. The rollback gate still proves semantic calls are disabled offline and does not make Provider calls.
 
-- [ ] **Step 6: Commit runner behavior**
+- [x] **Step 6: Commit runner behavior**
 
   ```powershell
   git add -- scripts/run-v0.19.2-m5-semantic-fold-canary.ps1 scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -284,7 +284,7 @@
 - Consumes: Task 1 policy fixture and Task 3 summary/event fields.
 - Produces: `PASS` only for exact v7 artifacts; otherwise `BLOCKED` with no raw content.
 
-- [ ] **Step 1: Add RED synthetic cases**
+- [x] **Step 1: Add RED synthetic cases**
 
   Extend `New-Summary` to produce the v7 field set and add these cases to
   `Expect-Blocked`:
@@ -301,7 +301,7 @@
   and exactly one `invalid_usage_timeout` histogram count; its computed P50/P95
   and cost must remain those of 32 events.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
   ```powershell
   pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -309,7 +309,7 @@
 
   Expected: the positive replacement fixture is blocked or at least one tampered fixture passes because validator still accepts v6 structure.
 
-- [ ] **Step 3: Implement exact v7 validation**
+- [x] **Step 3: Implement exact v7 validation**
 
   Change `$summaryFields` to include the Task 3 fields and reject any other
   field. Read policy values through `U64`, then enforce:
@@ -331,7 +331,7 @@
   `160000`. Continue requiring exactly 32 event lines; calculate quality and
   latency only from those lines.
 
-- [ ] **Step 4: Run GREEN, byte and clean-checkout synthetic gates**
+- [x] **Step 4: Run GREEN, byte and clean-checkout synthetic gates**
 
   ```powershell
   pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -341,7 +341,7 @@
 
   Expected: negative and rollback scripts print their PASS sentinels; diff check is silent.
 
-- [ ] **Step 5: Commit validator closure**
+- [x] **Step 5: Commit validator closure**
 
   ```powershell
   git add -- scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1 scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -362,14 +362,14 @@
 - Consumes: source commits from Tasks 1–4 and their candidate-digest list.
 - Produces: one clean, no-cost-qualified v7 source SHA and an exact authorization request for 0/3 plus at-most-48 dispatches.
 
-- [ ] **Step 1: Add v7 source-binding expectations to the negative script**
+- [x] **Step 1: Add v7 source-binding expectations to the negative script**
 
   Require candidate digest inclusion and LF attributes for fixture, runner,
   validator, diagnostic helper and rollback script. Require literal v7 tuple
   fragments (`32`, `48`, `16`, `240000`, `160000`) in policy checks and require
   no production/config `release_default_enabled=true` match.
 
-- [ ] **Step 2: Run the focused no-cost matrix**
+- [x] **Step 2: Run the focused no-cost matrix**
 
   ```powershell
   cargo build --release -p zen-agent-service -p zen-agent-cli
@@ -382,7 +382,7 @@
 
   Expected: build and every focused gate pass; this step makes no Provider request.
 
-- [ ] **Step 3: Record policy v7 in all M5 documents**
+- [x] **Step 3: Record policy v7 in all M5 documents**
 
   Add an active-policy-v7 section stating exactly: v6’s 15/16 result remains
   historical and invalid; v7 collects 32 valid records from at most 48 sequential

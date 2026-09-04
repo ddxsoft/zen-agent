@@ -98,7 +98,9 @@ The reason-count object has only the implementation's enumerated recoverable
 codes and non-negative decimal counts. It contains neither dynamic exception
 strings nor request/response text. Its counts must sum exactly to
 `recoverable_failure_count`; `dispatched_attempt_count` must equal valid records
-plus recoverable failures; and all counters must satisfy the `32/48/16` bounds.
+plus recoverable failures. PASS counters must satisfy the `32/48/16` bounds;
+a BLOCKED `retry_budget_exhausted` diagnostic may record the observed 17th
+recoverable failure so the terminating dispatch is not hidden.
 
 If a non-recoverable failure occurs or dispatch 48 finishes with fewer than 32
 valid records, the runner publishes no normal summary or events. It writes only

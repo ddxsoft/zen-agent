@@ -471,7 +471,7 @@ try {
   }
   $blockedDiagnosticPath = $outputFull + '.blocked'
   if (-not (Test-Path -LiteralPath $blockedDiagnosticPath -PathType Leaf)) {
-    if ($currentOrdinal -gt 0 -and $validRecords.Count -lt 32) {
+    if ($currentOrdinal -gt 0) {
       Write-V0192M5BlockedDiagnostic -Path $blockedDiagnosticPath `
         -SourceSha $head -FailureReason $failureReason `
         -RequiredValidTerminalAttempts 32 -MaximumDispatchedAttempts 48 `

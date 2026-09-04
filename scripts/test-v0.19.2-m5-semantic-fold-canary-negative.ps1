@@ -112,7 +112,8 @@ foreach ($requiredReplacementIntegration in @(
 }
 foreach ($obsoleteFailFastFragment in @(
   'for ($ordinal = 1; $ordinal -le [int]$policy.canary.required_terminal_attempts; $ordinal++)',
-  "if (`$records.Count -ne 32) { Stop-Canary 'terminal_count_mismatch' }"
+  "if (`$records.Count -ne 32) { Stop-Canary 'terminal_count_mismatch' }",
+  '$currentOrdinal -gt 0 -and $validRecords.Count -lt 32'
 )) {
   if ($runnerSource -match [regex]::Escape($obsoleteFailFastFragment)) {
     throw "runner retains obsolete fail-fast loop: $obsoleteFailFastFragment"
