@@ -1,0 +1,110 @@
+param(
+    [ValidateSet('InventoryContract', 'CandidateFreeze', 'ProviderContinuity')]
+    [string]$Case = 'InventoryContract'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$inventoryPath = Join-Path $PSScriptRoot 'fixtures/v0192-m6-qualification-inputs.json'
+$commonPath = Join-Path $PSScriptRoot 'v0192-m6-qualification-common.ps1'
+
+if ($Case -ne 'InventoryContract') {
+    throw "v0192-m6.qualification.case_not_implemented:$Case"
+}
+if (-not (Test-Path -LiteralPath $inventoryPath -PathType Leaf)) { throw 'v0192-m6.qualification.inventory_missing' }
+if (-not (Test-Path -LiteralPath $commonPath -PathType Leaf)) { throw 'v0192-m6.qualification.common_helper_missing' }
+
+. $commonPath
+
+$targetRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot ('target/v0.19.2-m6/inventory-negative-' + [guid]::NewGuid().ToString('N'))))
+$targetPrefix = [IO.Path]::GetFullPath((Join-Path $repoRoot 'target/v0.19.2-m6')).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+if (-not $targetRoot.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'v0192-m6.qualification.unsafe_target_root'
+}
+
+function Copy-Inventory([Collections.IDictionary]$Inventory) {
+    return (($Inventory | ConvertTo-Json -Depth 100) | ConvertFrom-Json -AsHashtable)
+}
+function Expect-Rejection([string]$Label, [scriptblock]$Action) {
+    try { & $Action } catch { return }
+    throw "v0192-m6.qualification.negative.unexpected_pass:$Label"
+}
+
+[IO.Directory]::CreateDirectory($targetRoot) | Out-Null
+try {
+    Assert-V0192M6CanonicalTextFile -LiteralPath $inventoryPath
+    $inventory = Get-Content -Raw -LiteralPath $inventoryPath | ConvertFrom-Json -AsHashtable
+    $null = Test-V0192M6QualificationInventory -Inventory $inventory
+
+    Expect-Rejection 'missing-package' {
+        $candidate = Copy-Inventory $inventory
+        $candidate.packages = @($candidate.packages | Select-Object -Skip 1)
+        $null = Test-V0192M6QualificationInventory -Inventory $candidate
+    }
+    Expect-Rejection 'duplicate-gate' {
+        $candidate = Copy-Inventory $inventory
+        $candidate.focused_commands[1].id = $candidate.focused_commands[0].id
+        $null = Test-V0192M6QualificationInventory -Inventory $candidate
+    }
+    Expect-Rejection 'unordered-gate' {
+        $candidate = Copy-Inventory $inventory
+        $candidate.focused_commands[0].id = 'g1.99'
+        $null = Test-V0192M6QualificationInventory -Inventory $candidate
+    }
+    Expect-Rejection 'unrecognized-artifact' {
+        $candidate = Copy-Inventory $inventory
+        $candidate.artifact_names[3] = 'mcp_stdio_fixture'
+        $null = Test-V0192M6QualificationInventory -Inventory $candidate
+    }
+    Expect-Rejection 'path-outside-allowlist' {
+        $candidate = Copy-Inventory $inventory
+        $candidate.qualification_input_paths[0] = 'target/untrusted.json'
+        $null = Test-V0192M6QualificationInventory -Inventory $candidate
+    }
+    Expect-Rejection 'malformed-sha' {
+        $candidate = Copy-Inventory $inventory
+        $candidate.m5_source_sha = 'a' * 39
+        $null = Test-V0192M6QualificationInventory -Inventory $candidate
+    }
+    Expect-Rejection 'unmapped-coverage' {
+        $candidate = Copy-Inventory $inventory
+        $candidate.coverage_bindings.orphan_checkpoint = 'g9.99'
+        $null = Test-V0192M6QualificationInventory -Inventory $candidate
+    }
+
+    $crlfPath = Join-Path $targetRoot 'crlf.json'
+    [IO.File]::WriteAllText($crlfPath, "{`r`n}`r`n", [Text.UTF8Encoding]::new($false))
+    Expect-Rejection 'crlf-evidence' { Assert-V0192M6CanonicalTextFile -LiteralPath $crlfPath }
+    $bomPath = Join-Path $targetRoot 'bom.json'
+    [IO.File]::WriteAllText($bomPath, "{}`n", [Text.UTF8Encoding]::new($true))
+    Expect-Rejection 'utf8-bom' { Assert-V0192M6CanonicalTextFile -LiteralPath $bomPath }
+
+    $canonicalPath = Join-Path $targetRoot 'canonical.json'
+    Write-V0192M6CanonicalJson -InputObject ([ordered]@{ z = 1; a = [ordered]@{ b = $true; a = $false } }) -LiteralPath $canonicalPath
+    Assert-V0192M6CanonicalTextFile -LiteralPath $canonicalPath
+    $canonicalText = Get-Content -Raw -LiteralPath $canonicalPath
+    if ($canonicalText -cne '{"a":{"a":false,"b":true},"z":1}' + "`n") {
+        throw 'v0192-m6.qualification.canonical_json_order'
+    }
+    Expect-Rejection 'malformed-artifact-digest' {
+        New-V0192M6GateResult -GateId 'g1.01' -Command 'cargo test -p zen-agent-app' `
+            -StartedAt ([datetimeoffset]::UtcNow) -EndedAt ([datetimeoffset]::UtcNow) -ExitCode 0 `
+            -FirstOutcome PASS -AttemptCount 1 -FinalOutcome PASS -FailureClass none -ArtifactDigest ('a' * 40)
+    }
+    $result = New-V0192M6GateResult -GateId 'g1.01' -Command 'cargo test -p zen-agent-app' `
+        -StartedAt ([datetimeoffset]'2026-09-04T00:00:00Z') -EndedAt ([datetimeoffset]'2026-09-04T00:00:01Z') -ExitCode 0 `
+        -FirstOutcome PASS -AttemptCount 1 -FinalOutcome PASS -FailureClass none -ArtifactDigest ('a' * 64)
+    if ($result.gate_id -ne 'g1.01' -or $result.artifact_digest -ne ('a' * 64)) {
+        throw 'v0192-m6.qualification.gate_result_shape'
+    }
+    Write-Output 'v0.19.2 M6 qualification inventory contract status=PASS'
+} finally {
+    if (Test-Path -LiteralPath $targetRoot) {
+        if (-not $targetRoot.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'v0192-m6.qualification.cleanup_outside_target'
+        }
+        Remove-Item -LiteralPath $targetRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
