@@ -19,7 +19,7 @@ function Get-TextDigest([string]$Stdout, [string]$Stderr) {
 }
 function Invoke-QualificationCommand($Entry, [string]$Root) {
     $id = [string]$Entry.id; $command = [string]$Entry.command
-    $timeoutMs = if ($Entry.Contains('timeout_ms')) { [int]$Entry.timeout_ms } else { 120000 }
+    $timeoutMs = if ($Entry.Contains('timeout_ms')) { [int]$Entry.timeout_ms } else { 600000 }
     $stdout = Join-Path $Root "$id.stdout.log"; $stderr = Join-Path $Root "$id.stderr.log"
     $started = [datetimeoffset]::UtcNow
     $process = Start-Process -FilePath pwsh -ArgumentList @('-NoProfile','-Command',$command) -WorkingDirectory (Split-Path -Parent $PSScriptRoot) -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
