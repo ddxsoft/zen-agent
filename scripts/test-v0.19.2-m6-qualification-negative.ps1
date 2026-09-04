@@ -9,7 +9,19 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $inventoryPath = Join-Path $PSScriptRoot 'fixtures/v0192-m6-qualification-inputs.json'
 $commonPath = Join-Path $PSScriptRoot 'v0192-m6-qualification-common.ps1'
+$freezePath = Join-Path $PSScriptRoot 'freeze-v0.19.2-m6-candidate.ps1'
 
+if ($Case -in @('CandidateFreeze', 'ProviderContinuity') -and -not (Test-Path -LiteralPath $freezePath -PathType Leaf)) {
+    throw 'v0192-m6.qualification.freeze_helper_missing'
+}
+if ($Case -eq 'CandidateFreeze') {
+    $result = @(& pwsh -NoProfile -File $freezePath -RunId 'm6-negative-freeze' -ExpectedSourceSha ('0' * 40) 2>&1)
+    if ($LASTEXITCODE -eq 0 -or @($result | Where-Object { $_ -eq 'BLOCKED' }).Count -ne 1) {
+        throw "v0192-m6.qualification.freeze_negative_failed:$($result -join ' ')"
+    }
+    Write-Output 'v0.19.2 M6 candidate freeze contract status=PASS'
+    exit 0
+}
 if ($Case -ne 'InventoryContract') {
     throw "v0192-m6.qualification.case_not_implemented:$Case"
 }
