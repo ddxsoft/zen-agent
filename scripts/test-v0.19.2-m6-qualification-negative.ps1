@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('InventoryContract', 'CandidateFreeze', 'ProviderContinuity', 'OrderedController', 'TemplateContract', 'All')]
+    [ValidateSet('InventoryContract', 'CandidateFreeze', 'ProviderContinuity', 'OrderedController', 'TemplateContract', 'GeneratorContract', 'All')]
     [string]$Case = 'InventoryContract'
 )
 
@@ -48,6 +48,11 @@ if ($Case -eq 'TemplateContract') {
     $guide = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'docs/plans/v0.19.2/2026-09-04-zen-agent-v0.19.2-m6-qualification-operator-guide.md')
     if ($guide -notmatch '不得自动重跑或补样') { throw 'v0192-m6.template.guide_retry_boundary' }
     Write-Output 'v0.19.2 M6 template contract status=PASS'; exit 0
+}
+if ($Case -eq 'GeneratorContract') {
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'test-v0.19.2-m6-release-decision-negative.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'v0192-m6.qualification.generator_contract_failed' }
+    exit 0
 }
 if ($Case -eq 'OrderedController') {
     $root = Join-Path $repoRoot ('target/v0.19.2-m6/controller-negative-' + [guid]::NewGuid().ToString('N'))

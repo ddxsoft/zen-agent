@@ -1,0 +1,4 @@
+param([Parameter(Mandatory)][string]$EvidenceCommitSha,[Parameter(Mandatory)][string]$EvidenceRoot,[Parameter(Mandatory)][string]$RepositoryRoot)
+Set-StrictMode -Version Latest;$ErrorActionPreference='Stop'
+function Block([string]$r){Write-Output 'BLOCKED';[Console]::Error.WriteLine("v0192-m6.decision:$r");exit 1}
+try {if($EvidenceCommitSha -notmatch '^[0-9a-f]{40}$'){Block 'evidence_sha'};& git -C $RepositoryRoot cat-file -e "$EvidenceCommitSha^{commit}" 2>$null;if($LASTEXITCODE -ne 0){Block 'evidence_commit_missing'};$g=Get-ChildItem -LiteralPath $EvidenceRoot -Recurse -Filter gate-results.v1.json|Select-Object -First 1;if($null -eq $g){Block 'gates_missing'};$x=Get-Content -Raw $g.FullName|ConvertFrom-Json -AsHashtable;$pass=$x.status -eq 'PASS' -and @($x.results|Where-Object {$_.final_outcome -ne 'PASS'}).Count -eq 0;if(-not $pass){Block 'incomplete_gates'};Write-Output 'PASS'}catch{Block $_.Exception.Message}
