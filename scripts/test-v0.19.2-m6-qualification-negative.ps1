@@ -47,6 +47,15 @@ if ($Case -eq 'OrderedController') {
         if (($record.results.gate_id -join ',') -cne 'g0.01,g1.01,g1.02,g2.01,g3.01,g4.01,g5.01') { throw 'v0192-m6.qualification.controller_order' }
         if ($record.results[2].exit_code -ne 7 -or $record.results[2].first_outcome -ne 'BLOCKED' -or $record.results[3].final_outcome -ne 'NOT_RUN') { throw 'v0192-m6.qualification.controller_failure_retention' }
         if ((Get-Content -Raw (Join-Path $root 'g1.01.stdout.log')).Trim() -cne 'first-out' -or (Get-Content -Raw (Join-Path $root 'g1.01.stderr.log')).Trim() -cne 'first-err') { throw 'v0192-m6.qualification.controller_log_split' }
+        $timeoutRoot = Join-Path $root 'timeout'
+        $timeoutManifest = [ordered]@{ status='PASS'; candidate_source_sha=('b' * 40); command_inventory=[ordered]@{
+            focused=@([ordered]@{id='g1.01';command='Start-Sleep -Milliseconds 500';timeout_ms=20}); state=@(); package=@(); static=@(); serialized=$null
+        }}
+        $timeoutManifestPath = Join-Path $root 'timeout-manifest.json'
+        Write-V0192M6CanonicalJson -InputObject $timeoutManifest -LiteralPath $timeoutManifestPath
+        $null = & pwsh -NoProfile -File $controllerPath -CandidateManifestPath $timeoutManifestPath -OutputRoot $timeoutRoot -AllowExplicitRetry 2>&1
+        $timeoutRecord = Get-Content -Raw -LiteralPath (Join-Path $timeoutRoot 'gate-results.v1.json') | ConvertFrom-Json -AsHashtable
+        if ($timeoutRecord.status -ne 'BLOCKED' -or $timeoutRecord.allow_explicit_retry -ne $true -or $timeoutRecord.results[1].exit_code -ne 124 -or $timeoutRecord.results[1].failure_class -ne 'timeout' -or $timeoutRecord.results[1].attempt_count -ne 1 -or $timeoutRecord.results[1].first_outcome -ne 'BLOCKED') { throw 'v0192-m6.qualification.controller_timeout_contract' }
         Write-Output 'v0.19.2 M6 ordered controller contract status=PASS'; exit 0
     } finally { if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
 }

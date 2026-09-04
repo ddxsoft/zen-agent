@@ -117,7 +117,7 @@ function Get-V0192M6M5BoundRevision {
 }
 
 function ConvertTo-V0192M6CanonicalValue {
-    param([Parameter(Mandatory)]$Value)
+    param([Parameter(Mandatory)][AllowNull()]$Value)
 
     if ($null -eq $Value) { return $null }
     if ($Value -is [Collections.IDictionary]) {
