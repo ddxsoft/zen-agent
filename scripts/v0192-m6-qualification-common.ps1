@@ -90,6 +90,16 @@ function Assert-V0192M6CanonicalTextFile {
     }
 }
 
+function Assert-V0192M6QualificationInputTextFile {
+    param([Parameter(Mandatory)][string]$LiteralPath)
+
+    # Candidate inputs are hashed byte-for-byte.  Unlike committed JSON evidence,
+    # source inputs may legitimately retain their repository line endings.
+    if (-not (Test-Path -LiteralPath $LiteralPath -PathType Leaf)) {
+        throw "v0192-m6.qualification.input.file_missing:$LiteralPath"
+    }
+}
+
 function ConvertTo-V0192M6CanonicalValue {
     param([Parameter(Mandatory)]$Value)
 

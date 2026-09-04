@@ -65,14 +65,14 @@ try {
     foreach ($path in $inventory.qualification_input_paths) {
         $fullPath = Join-Path $repoRoot $path
         if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { Stop-V0192M6Freeze "qualification_input_missing:$path" }
-        Assert-V0192M6CanonicalTextFile -LiteralPath $fullPath
+        Assert-V0192M6QualificationInputTextFile -LiteralPath $fullPath
         $inputDigests[$path] = Get-V0192M6Sha256 -LiteralPath $fullPath
     }
     $templateDigests = [ordered]@{}
     foreach ($path in $inventory.decision_template_paths) {
         $fullPath = Join-Path $repoRoot $path
         if (Test-Path -LiteralPath $fullPath -PathType Leaf) {
-            Assert-V0192M6CanonicalTextFile -LiteralPath $fullPath
+            Assert-V0192M6QualificationInputTextFile -LiteralPath $fullPath
             $templateDigests[$path] = Get-V0192M6Sha256 -LiteralPath $fullPath
         }
     }

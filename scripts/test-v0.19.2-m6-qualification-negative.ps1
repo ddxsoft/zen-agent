@@ -47,6 +47,7 @@ function Expect-Rejection([string]$Label, [scriptblock]$Action) {
 [IO.Directory]::CreateDirectory($targetRoot) | Out-Null
 try {
     Assert-V0192M6CanonicalTextFile -LiteralPath $inventoryPath
+    Assert-V0192M6QualificationInputTextFile -LiteralPath (Join-Path $repoRoot 'Cargo.toml')
     $inventory = Get-Content -Raw -LiteralPath $inventoryPath | ConvertFrom-Json -AsHashtable
     $null = Test-V0192M6QualificationInventory -Inventory $inventory
 
