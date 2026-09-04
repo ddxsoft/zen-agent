@@ -384,11 +384,11 @@ Expected: clean `master`; T14 and T15 are complete; M6 remains the only place fo
 - [x] Reproduce the post-commit `BLOCKED` result from a clean checkout and isolate Git EOL normalization as the byte-digest boundary.
 - [x] Add a failing CRLF acceptance case, then make the runner emit canonical LF and the validator reject CR bytes.
 - [x] Add a failing Git-attribute contract, then freeze all candidate-digest inputs and both evidence paths to `eol=lf`.
-- [ ] Commit/freeze the repair, rerun no-cost gates, and obtain new explicit Provider-cost authorization.
-- [ ] Execute a completely fresh 0/3 and 0/32; replace the invalidated evidence only after exact-source PASS.
+- [x] Commit/freeze repair `7ae02cde...`, pass no-cost/clean-checkout gates, and obtain new explicit Provider-cost authorization.
+- [x] Execute a completely fresh 0/3 and 0/32; the batch completed 32/32 but P95 `15047 ms > 15000 ms`, so it is invalid and no evidence is replaced.
 - [ ] Validate the committed pair from a clean checkout, rerun T15, and record M5 PASS only if every gate succeeds.
 
-The earlier checked Tasks 4–6 record the invalidated working-tree attempt. Task 7 is the active completion path; M5 remains BLOCKED and no earlier sample is reusable.
+The earlier checked Tasks 4–6 record the invalidated working-tree attempt. Task 7 repaired byte reproducibility, but its newly authorized canonical batch failed formal P95 by `47 ms`. M5 remains BLOCKED; no earlier sample is reusable and no automatic rerun is authorized.
 
 ---
 
