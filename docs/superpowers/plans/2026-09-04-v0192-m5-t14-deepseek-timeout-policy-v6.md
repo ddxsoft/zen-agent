@@ -433,7 +433,7 @@ Report the exact 40-character source SHA and request authorization for one new
 - Consumes: Task 4 source SHA plus explicit one-batch Provider authorization.
 - Produces: either a publishable committed evidence pair and bounded M5 closure, or one sanitized blocked diagnostic and `M5=BLOCKED`.
 
-- [ ] **Step 1: Run the unchanged public-only preflight**
+- [x] **Step 1: Run the unchanged public-only preflight**
 
 Write Appendix A below verbatim to
 `target/v0.19.2-m5/preflight-deepseek-v6.mjs`, execute it once, and delete it in
@@ -441,7 +441,7 @@ Write Appendix A below verbatim to
 
 Expected: exactly three passing requests. Any failure stops Task 5.
 
-- [ ] **Step 2: Run exactly one formal batch**
+- [x] **Step 2: Run exactly one formal batch**
 
 ```powershell
 $sourceSha = (git rev-parse HEAD).Trim()
@@ -458,7 +458,7 @@ Expected on PASS: exactly 32 terminals and `M5_SEMANTIC_FOLD_LIVE_CANARY_PASS`.
 Expected on failure: no published evidence, no rerun, and a sanitized
 `summary.json.blocked` for a mid-loop failure.
 
-- [ ] **Step 3: Publish only after exact-source PASS**
+- [x] **Step 3: Withhold publication because exact-source PASS was not reached**
 
 ```powershell
 pwsh -NoProfile -File scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1 -SourceMode Exact -ExpectedSourceSha $sourceSha -SummaryPath "$runRoot/summary.json" -EventsPath "$runRoot/events.jsonl"
@@ -532,7 +532,7 @@ foreach ($package in @('zen-agent-domain','zen-agent-ports','zen-agent-adapters'
 Expected: fresh counts and every focused command PASS. Do not run full package,
 workspace, Clippy or serialized gates.
 
-- [ ] **Step 5: Record only the proven terminal state**
+- [x] **Step 5: Record only the proven terminal state**
 
 On PASS, record:
 
@@ -556,6 +556,12 @@ git status --short
 ```
 
 Expected: documentation matches the observed terminal state and the worktree is clean.
+
+Observed terminal state: frozen `badd714ee494e6fbcab2c26a8d7c6db3672fa41a`
+passed the sole fresh 0/3 preflight (`1557/4745/3180 ms`), then the conditional
+formal batch stopped once at terminal `16` with `invalid_usage_timeout`, after
+15 successful terminals. The runner emitted the eight-field blocked diagnostic
+with no partial events; T14/M5 remain `BLOCKED` and T15 did not run.
 
 ---
 
