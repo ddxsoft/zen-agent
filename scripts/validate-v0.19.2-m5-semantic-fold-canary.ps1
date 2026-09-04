@@ -41,6 +41,7 @@ function Digest-Inputs {
     'scripts/fixtures/v0192-m5-semantic-safety-corpus.json',
     'scripts/run-v0.19.2-m5-semantic-fold-canary.ps1',
     'scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1',
+    'scripts/v0192-m5-semantic-fold-canary-diagnostics.ps1',
     'scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1'
   )
   $canonical = ($paths | ForEach-Object {

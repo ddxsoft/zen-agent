@@ -104,6 +104,9 @@ function Safe-Terminal-Reason($Record) {
   if ($allowed -ccontains $candidate) { return $candidate }
   return 'unknown'
 }
+$diagnosticHelperPath = Join-Path $PSScriptRoot 'v0192-m5-semantic-fold-canary-diagnostics.ps1'
+if (-not (Test-Path -LiteralPath $diagnosticHelperPath -PathType Leaf)) { Stop-Canary 'diagnostic_helper_missing' }
+. $diagnosticHelperPath
 function Candidate-Digest {
   $paths = @(
     'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json',
@@ -111,6 +114,7 @@ function Candidate-Digest {
     'scripts/fixtures/v0192-m5-semantic-safety-corpus.json',
     'scripts/run-v0.19.2-m5-semantic-fold-canary.ps1',
     'scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1',
+    'scripts/v0192-m5-semantic-fold-canary-diagnostics.ps1',
     'scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1'
   )
   $canonical = ($paths | ForEach-Object {
@@ -295,6 +299,8 @@ print(json.dumps(record,sort_keys=True,separators=(',',':')))
 '@
 [IO.File]::WriteAllText($helperPath, $helper, [Text.UTF8Encoding]::new($false))
 
+$records = [Collections.Generic.List[object]]::new()
+$currentOrdinal = [uint32]0
 try {
   $runConfig = $source | ConvertTo-Json -Depth 30 | ConvertFrom-Json
   $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $listener.Start()
@@ -308,8 +314,8 @@ try {
   $process = Start-Process -FilePath $serviceExe -ArgumentList @('serve','--profile-dir',$runProfile) -WorkingDirectory $repoRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
   Wait-For-Service $port
   $databasePath = Join-Path $runProfile 'state.sqlite3'
-  $records = [Collections.Generic.List[object]]::new()
   for ($ordinal = 1; $ordinal -le [int]$policy.canary.required_terminal_attempts; $ordinal++) {
+    $currentOrdinal = [uint32]$ordinal
     $caseIndex = ($ordinal - 1) % $cases.Count
     $case = $cases[$caseIndex]
     $createText = (@(& $cliExe --profile-dir $runProfile --output json session create 2>$null) -join [Environment]::NewLine)
@@ -416,6 +422,23 @@ try {
   Move-Item -LiteralPath $tempSummary -Destination $outputFull
   Move-Item -LiteralPath $tempEvents -Destination $eventsFull
   Write-Output 'M5_SEMANTIC_FOLD_LIVE_CANARY_PASS'
+} catch {
+  $failureReason = 'internal_failure'
+  $failureMessage = [string]$_.Exception.Message
+  if ($failureMessage -cmatch '^m5\.semantic_fold\.live_canary\.([a-z0-9_]{1,128})$') {
+    $failureReason = $Matches[1]
+  }
+  $blockedDiagnosticPath = $outputFull + '.blocked'
+  if (-not (Test-Path -LiteralPath $blockedDiagnosticPath -PathType Leaf)) {
+    if ($currentOrdinal -gt 0 -and $records.Count -lt 32) {
+      Write-V0192M5BlockedDiagnostic -Path $blockedDiagnosticPath `
+        -SourceSha $head -FailureReason $failureReason `
+        -RequiredTerminalAttempts 32 `
+        -CompletedTerminalAttempts $records.Count `
+        -FailedOrdinal $currentOrdinal
+    }
+  }
+  throw
 } finally {
   if ($null -ne $process -and -not $process.HasExited) {
     Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue

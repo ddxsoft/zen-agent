@@ -24,6 +24,7 @@ foreach ($evidencePath in @(
   'scripts/fixtures/v0192-m5-semantic-safety-corpus.json',
   'scripts/run-v0.19.2-m5-semantic-fold-canary.ps1',
   'scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1',
+  'scripts/v0192-m5-semantic-fold-canary-diagnostics.ps1',
   'scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1',
   'docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-summary.json',
   'docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-events.jsonl'
@@ -73,6 +74,19 @@ foreach ($requiredDiagnostic in @(
     throw "runner does not preserve safe diagnostics: $requiredDiagnostic"
   }
 }
+foreach ($requiredDiagnosticIntegration in @(
+  ". `$diagnosticHelperPath",
+  "'internal_failure'",
+  "'^m5\.semantic_fold\.live_canary\.([a-z0-9_]{1,128})$'",
+  'Write-V0192M5BlockedDiagnostic',
+  '-CompletedTerminalAttempts $records.Count',
+  '-FailedOrdinal $currentOrdinal',
+  'if (-not (Test-Path -LiteralPath $blockedDiagnosticPath -PathType Leaf))'
+)) {
+  if ($runnerSource -notmatch [regex]::Escape($requiredDiagnosticIntegration)) {
+    throw "runner blocked diagnostic integration missing: $requiredDiagnosticIntegration"
+  }
+}
 if ($runnerSource -match [regex]::Escape('$runConfig.chat_model.capabilities.tool_calls = $false') -or
     $runnerSource -match [regex]::Escape('$entry.supports_tools = $false')) {
   throw 'runner must not falsify provider or model tool capability'
@@ -112,6 +126,7 @@ function Candidate-Digest {
     'scripts/fixtures/v0192-m5-semantic-safety-corpus.json',
     'scripts/run-v0.19.2-m5-semantic-fold-canary.ps1',
     'scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1',
+    'scripts/v0192-m5-semantic-fold-canary-diagnostics.ps1',
     'scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1'
   )
   $canonical = ($paths | ForEach-Object { "$_=$((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $repoRoot $_)).Hash.ToLowerInvariant())" }) -join "`n"
