@@ -12,11 +12,11 @@ $eventsPath = Join-Path $testRoot 'events.jsonl'
 $head = (& git -C $repoRoot rev-parse HEAD).Trim()
 $caseIds = @((Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_cases.json') | ConvertFrom-Json) | ForEach-Object { [string]$_.case_id })
 $frozenPolicy = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json') | ConvertFrom-Json
-if ([uint64]$frozenPolicy.timeout_ms -ne 30000 -or
+if ([uint64]$frozenPolicy.timeout_ms -ne 45000 -or
     [uint64]$frozenPolicy.canary.required_terminal_attempts -ne 32 -or
     [uint64]$frozenPolicy.canary.maximum_p50_latency_ms -ne 8000 -or
     [uint64]$frozenPolicy.canary.maximum_p95_latency_ms -ne 18000) {
-  throw 'qualification policy v5 drift'
+  throw 'qualification policy v6 drift'
 }
 foreach ($evidencePath in @(
   'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json',

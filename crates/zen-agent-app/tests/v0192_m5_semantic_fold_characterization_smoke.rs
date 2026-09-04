@@ -78,8 +78,8 @@ fn semantic_policy_contract_is_frozen() {
     assert_eq!(policy.semantic_response_reserve_units, 640);
     assert_eq!(policy.projection_max_bytes, 4096);
     assert_eq!(policy.projection_max_units, 1024);
-    assert_eq!(policy.timeout_ms, 30_000);
-    assert_eq!(SemanticFoldPolicy::v0192_canary().timeout_ms, 30_000);
+    assert_eq!(policy.timeout_ms, 45_000);
+    assert_eq!(SemanticFoldPolicy::v0192_canary().timeout_ms, 45_000);
     assert_eq!(policy.breaker_failure_threshold, 3);
     assert_eq!(policy.breaker_cooldown_seconds, 60);
     assert_eq!(policy.max_attempts_per_invocation_candidate, 1);
