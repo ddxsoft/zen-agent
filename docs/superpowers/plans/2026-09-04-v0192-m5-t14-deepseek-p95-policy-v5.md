@@ -44,7 +44,7 @@
 - Consumes: policy-v5 design commit `482e242b`.
 - Produces: exact `30000/8000/18000` contract and a mutation that exceeds the new P95 boundary.
 
-- [ ] **Step 1: Change only the test expectations**
+- [x] **Step 1: Change only the test expectations**
 
 In Rust, replace the P95 assertion with:
 
@@ -67,7 +67,7 @@ if ([uint64]$frozenPolicy.timeout_ms -ne 30000 -or
 Expect-Blocked 'p95 overflow' { param($e,$s) 0..30 | ForEach-Object { $e[$_].latency_ms = 18001 } }
 ```
 
-- [ ] **Step 2: Run both tests and verify RED**
+- [x] **Step 2: Run both tests and verify RED**
 
 ```powershell
 cargo test -p zen-agent-app --test v0192_m5_semantic_fold_characterization_smoke semantic_policy_contract_is_frozen -- --exact
@@ -76,13 +76,13 @@ pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
 
 Expected: Rust reports actual `15000` versus expected `18000`; PowerShell stops with `qualification policy v5 drift`.
 
-- [ ] **Step 3: Make the minimal fixture change**
+- [x] **Step 3: Make the minimal fixture change**
 
 ```json
 "maximum_p95_latency_ms": 18000,
 ```
 
-- [ ] **Step 4: Verify GREEN and unchanged invariants**
+- [x] **Step 4: Verify GREEN and unchanged invariants**
 
 ```powershell
 cargo test -p zen-agent-app --test v0192_m5_semantic_fold_characterization_smoke semantic_policy_contract_is_frozen -- --exact
@@ -106,7 +106,7 @@ Expected: one Rust test passes; scripts print `M5_SEMANTIC_FOLD_CANARY_NEGATIVE_
 - Consumes: Task 1's green policy tuple.
 - Produces: one clean source SHA to which all new Provider observations bind.
 
-- [ ] **Step 1: Add the active decision without rewriting history**
+- [x] **Step 1: Add the active decision without rewriting history**
 
 Record these exact facts in each applicable status document:
 
@@ -118,7 +118,7 @@ policy-v4 batch remains invalid at P95 15047 ms > 15000 ms
 no earlier observation is reusable
 ```
 
-- [ ] **Step 2: Scan the active contract**
+- [x] **Step 2: Scan the active contract**
 
 ```powershell
 rg -n "policy v5|18000|preflight.*12000|maximum_p95_latency_ms|15047" crates/zen-agent-app/tests scripts docs/plans/v0.19.2 docs/superpowers
@@ -128,7 +128,7 @@ git diff --check
 
 Expected: active v5 statements agree; the placeholder scan has no new match; historical v3/v4 observations remain explicitly historical.
 
-- [ ] **Step 3: Commit and freeze the source**
+- [x] **Step 3: Commit and freeze the source**
 
 ```powershell
 git add -- crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1 docs/plans/v0.19.2/2026-09-03-zen-agent-v0.19.2-m5-t14-route-qualification-design.md docs/plans/v0.19.2/2026-09-03-zen-agent-v0.19.2-m5-optional-semantic-fold-canary-implementation-plan.md docs/plans/v0.19.2/2026-09-04-zen-agent-v0.19.2-m5-implementation-evidence.md
@@ -154,7 +154,7 @@ Expected: clean `master` and a 40-character source SHA.
 - Consumes: Task 2 clean source SHA and the one-batch Provider authorization.
 - Produces: either an exact-source validated canonical pair or one fail-closed diagnostic batch.
 
-- [ ] **Step 1: Build and run all no-cost prerequisites**
+- [x] **Step 1: Build and run all no-cost prerequisites**
 
 ```powershell
 cargo build --release -p zen-agent-service -p zen-agent-cli
@@ -166,7 +166,7 @@ if (-not [string]::IsNullOrWhiteSpace((git status --porcelain) -join '')) { thro
 
 Expected: build and both gates pass on the exact clean source.
 
-- [ ] **Step 2: Validate profile and credential without printing either**
+- [x] **Step 2: Validate profile and credential without printing either**
 
 ```powershell
 $service = Get-Content -Raw target/v0.19.2-m5/profile/service.json | ConvertFrom-Json
@@ -189,7 +189,7 @@ if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('SILICONF
 
 Expected: exit 0 without emitting profile or credential contents.
 
-- [ ] **Step 3: Create and execute the exact preflight from Appendix A**
+- [x] **Step 3: Create and execute the exact preflight from Appendix A**
 
 Write Appendix A verbatim to `target/v0.19.2-m5/preflight-deepseek-v5.mjs`, then run:
 
@@ -203,7 +203,7 @@ try {
 
 Expected: exact model count 1, three ordinals each `<=12000 ms`, complete usage/cost, and `M5_DEEPSEEK_V5_PREFLIGHT_PASS`. Stop if any request fails.
 
-- [ ] **Step 4: Run exactly one fresh source-bound 0/32**
+- [x] **Step 4: Run exactly one fresh source-bound 0/32 — fail-closed at terminal 18**
 
 ```powershell
 $sourceSha = (git rev-parse HEAD).Trim()
@@ -219,6 +219,12 @@ pwsh -NoProfile -File scripts/run-v0.19.2-m5-semantic-fold-canary.ps1 `
 ```
 
 Expected: exactly 32 terminal observations and `M5_SEMANTIC_FOLD_LIVE_CANARY_PASS`. On any failure, preserve only ignored diagnostics, document the actual result, and stop without rerun.
+
+Actual: terminals 1-17 were `succeeded`; terminal 18 timed out at the unchanged
+`30000 ms` deadline and had no usage, so the runner stopped with
+`m5.semantic_fold.live_canary.invalid_usage_timeout`. No automatic rerun occurred.
+Because the failure was mid-loop, the runner's current cleanup removed temporary
+state before a `.blocked` pair could be materialized.
 
 - [ ] **Step 5: Revalidate exact source, canonical bytes and rollback**
 
