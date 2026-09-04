@@ -1,3 +1,11 @@
 bins/zen-agent-cli/tests/fixtures/**/*.stdout text eol=lf whitespace=-blank-at-eol
 bins/zen-agent-cli/tests/fixtures/**/*.stderr text eol=lf whitespace=-blank-at-eol
 bins/zen-agent-cli/tests/fixtures/**/*.line.txt text eol=lf
+docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-summary.json text eol=lf
+docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-events.jsonl text eol=lf
+crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json text eol=lf
+crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_cases.json text eol=lf
+scripts/fixtures/v0192-m5-semantic-safety-corpus.json text eol=lf
+scripts/run-v0.19.2-m5-semantic-fold-canary.ps1 text eol=lf
+scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1 text eol=lf
+scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1 text eol=lf

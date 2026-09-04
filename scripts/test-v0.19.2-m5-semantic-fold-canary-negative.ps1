@@ -18,6 +18,21 @@ if ([uint64]$frozenPolicy.timeout_ms -ne 30000 -or
     [uint64]$frozenPolicy.canary.maximum_p95_latency_ms -ne 15000) {
   throw 'qualification policy v4 drift'
 }
+foreach ($evidencePath in @(
+  'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json',
+  'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_cases.json',
+  'scripts/fixtures/v0192-m5-semantic-safety-corpus.json',
+  'scripts/run-v0.19.2-m5-semantic-fold-canary.ps1',
+  'scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1',
+  'scripts/test-v0.19.2-m5-semantic-fold-rollback.ps1',
+  'docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-summary.json',
+  'docs/plans/v0.19.2/evidence/v0192-m5-semantic-fold-canary-events.jsonl'
+)) {
+  $attribute = @(& git -C $repoRoot check-attr eol -- $evidencePath)
+  if ($LASTEXITCODE -ne 0 -or $attribute.Count -ne 1 -or -not $attribute[0].EndsWith(': eol: lf', [StringComparison]::Ordinal)) {
+    throw "evidence path does not freeze LF checkout: $evidencePath"
+  }
+}
 $runnerSource = Get-Content -Raw -LiteralPath $runner
 if ($runnerSource -notmatch [regex]::Escape('Do not call tools. Reply exactly OK.')) {
   throw 'runner main prompt does not prohibit tool calls'
@@ -84,7 +99,8 @@ if ($turnSeedIndex -lt 0 -or $typedSeedIndex -lt 0) {
 }
 
 function Write-Json([string]$Path, $Value) {
-  [IO.File]::WriteAllText($Path, (($Value | ConvertTo-Json -Depth 20) + "`n"), [Text.UTF8Encoding]::new($false))
+  $json = ($Value | ConvertTo-Json -Depth 20).Replace("`r`n", "`n").Replace("`r", "`n")
+  [IO.File]::WriteAllText($Path, ($json + "`n"), [Text.UTF8Encoding]::new($false))
 }
 function Hash-Text([string]$Text) {
   [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text))).ToLowerInvariant()
@@ -122,7 +138,8 @@ function New-Event([int]$Ordinal) {
   }
 }
 function Write-Fixture($Events, $Summary) {
-  [IO.File]::WriteAllLines($eventsPath, @($Events | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 10 }), [Text.UTF8Encoding]::new($false))
+  $lines = @($Events | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 10 })
+  [IO.File]::WriteAllText($eventsPath, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
   $Summary.events_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $eventsPath).Hash.ToLowerInvariant()
   Write-Json $summaryPath $Summary
 }
@@ -173,6 +190,15 @@ try {
   Write-Fixture $events $summary
   $allSuccess = Invoke-Validator
   if ($allSuccess.Code -ne 0 -or $allSuccess.Output -cne 'PASS') { throw "all-success fixture blocked: $($allSuccess.Output)" }
+
+  $crlfEvents = [Collections.Generic.List[object]]::new(); 1..32 | ForEach-Object { $crlfEvents.Add((New-Event $_)) }
+  $crlfSummary = New-Summary
+  $crlfLines = @($crlfEvents | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 10 })
+  [IO.File]::WriteAllText($eventsPath, (($crlfLines -join "`r`n") + "`r`n"), [Text.UTF8Encoding]::new($false))
+  $crlfSummary.events_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $eventsPath).Hash.ToLowerInvariant()
+  Write-Json $summaryPath $crlfSummary
+  $crlf = Invoke-Validator
+  if ($crlf.Code -eq 0 -or $crlf.Output -cne 'BLOCKED') { throw 'non-canonical CRLF evidence passed' }
 
   $sourceMismatch = Invoke-Validator ('0' * 40)
   if ($sourceMismatch.Code -eq 0 -or $sourceMismatch.Output -cne 'BLOCKED') { throw 'source mismatch passed' }

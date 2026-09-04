@@ -82,6 +82,7 @@ try {
 
   $summaryRaw = [IO.File]::ReadAllText($summaryFull)
   $eventsRaw = [IO.File]::ReadAllText($eventsFull)
+  if ($summaryRaw.Contains("`r") -or $eventsRaw.Contains("`r")) { throw 'noncanonical line ending' }
   $summary = $summaryRaw | ConvertFrom-Json
   $summaryFields = @(
     'schema_revision','status','canary_source_sha','candidate_tree_digest','build_profile',

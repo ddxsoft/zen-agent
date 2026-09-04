@@ -379,6 +379,19 @@ Expected: clean `master`; T14 and T15 are complete; M6 remains the only place fo
 
 ---
 
+### Task 7: Repair Clean-checkout Evidence Reproducibility
+
+- [x] Reproduce the post-commit `BLOCKED` result from a clean checkout and isolate Git EOL normalization as the byte-digest boundary.
+- [x] Add a failing CRLF acceptance case, then make the runner emit canonical LF and the validator reject CR bytes.
+- [x] Add a failing Git-attribute contract, then freeze all candidate-digest inputs and both evidence paths to `eol=lf`.
+- [ ] Commit/freeze the repair, rerun no-cost gates, and obtain new explicit Provider-cost authorization.
+- [ ] Execute a completely fresh 0/3 and 0/32; replace the invalidated evidence only after exact-source PASS.
+- [ ] Validate the committed pair from a clean checkout, rerun T15, and record M5 PASS only if every gate succeeds.
+
+The earlier checked Tasks 4–6 record the invalidated working-tree attempt. Task 7 is the active completion path; M5 remains BLOCKED and no earlier sample is reusable.
+
+---
+
 ## Appendix A: Complete Temporary Node/OpenSSL Preflight
 
 Write this exact public-data-only source to `target/v0.19.2-m5/preflight-deepseek-v4.mjs` and delete it immediately after execution:

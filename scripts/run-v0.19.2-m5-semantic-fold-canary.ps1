@@ -18,8 +18,12 @@ function Full-Path([string]$Path) {
 function Hash-Text([string]$Text) {
   [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text))).ToLowerInvariant()
 }
+function Canonical-Lf([string]$Text) {
+  $Text.Replace("`r`n", "`n").Replace("`r", "`n")
+}
 function Write-Json([string]$Path, $Value) {
-  [IO.File]::WriteAllText($Path, (($Value | ConvertTo-Json -Depth 30) + "`n"), [Text.UTF8Encoding]::new($false))
+  $json = Canonical-Lf ($Value | ConvertTo-Json -Depth 30)
+  [IO.File]::WriteAllText($Path, ($json + "`n"), [Text.UTF8Encoding]::new($false))
 }
 function Exact-Fields($Object, [string[]]$Allowed) {
   (@($Object.PSObject.Properties.Name | Sort-Object) -join '|') -ceq (@($Allowed | Sort-Object) -join '|')
@@ -366,7 +370,8 @@ try {
     Write-Output "M5 semantic fold live canary progress terminal=$ordinal/$($policy.canary.required_terminal_attempts) state=$($record.terminal_state) fallback=$($record.fallback_reason)"
   }
   if ($records.Count -ne 32) { Stop-Canary 'terminal_count_mismatch' }
-  [IO.File]::WriteAllLines($tempEvents, @($records | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 10 }), [Text.UTF8Encoding]::new($false))
+  $eventLines = @($records | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 10 })
+  [IO.File]::WriteAllText($tempEvents, (($eventLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
   $success = @($records | Where-Object terminal_state -ceq 'succeeded').Count
   $fallback = @($records | Where-Object terminal_state -ceq 'fell_back').Count
   $totalCost = [uint64]0; $maxCost = [uint64]0; $critical = [uint64]0; $retained = [uint64]0
