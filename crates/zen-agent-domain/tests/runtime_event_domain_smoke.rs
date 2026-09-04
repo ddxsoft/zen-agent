@@ -30,6 +30,8 @@ fn final_guard_event_payload_is_bounded_and_round_trips() -> anyhow::Result<()> 
         remaining_reducible_stage_count: 0,
         degraded_stage_count: 1,
         provider_call_allowed: false,
+        context_control_evidence_v2: None,
+        context_evidence_projection_degraded_reason: None,
     };
     let json = serde_json::to_string(&payload)?;
     assert_eq!(
@@ -307,6 +309,8 @@ fn assert_runtime_event_domain_smoke() {
         calibration_canary_bucket: None,
         calibration_raw_estimated_input_units: None,
         calibration_effective_estimated_input_units: None,
+        context_control_evidence_v2: None,
+        context_evidence_projection_degraded_reason: None,
     };
     let model_completed = ModelCallCompletedPayload {
         task_id: "task-1".to_owned(),
@@ -371,6 +375,8 @@ fn assert_runtime_event_domain_smoke() {
         reduction_degraded_reasons: Vec::new(),
         reduction_stage_remeasure_count: 0,
         reduction_final_estimated_input_units: None,
+        context_control_evidence_v2: None,
+        context_evidence_projection_degraded_reason: None,
     };
     let tool_requested = ToolCallRequestedPayload {
         tool_call_id: "call-1".to_owned(),
@@ -485,6 +491,8 @@ fn model_call_started_payload_carries_provider_metadata_snapshot() -> anyhow::Re
         calibration_canary_bucket: Some(42),
         calibration_raw_estimated_input_units: Some(100),
         calibration_effective_estimated_input_units: Some(125),
+        context_control_evidence_v2: None,
+        context_evidence_projection_degraded_reason: None,
     };
 
     let encoded = serde_json::to_string(&payload)?;
@@ -615,6 +623,8 @@ fn context_pressure_payload_carries_non_placeholder_accounting() {
         reduction_degraded_reasons: Vec::new(),
         reduction_stage_remeasure_count: 0,
         reduction_final_estimated_input_units: None,
+        context_control_evidence_v2: None,
+        context_evidence_projection_degraded_reason: None,
     };
 
     assert_eq!(payload.pressure_state, "WARN");
@@ -679,6 +689,8 @@ fn context_signal_payload_carries_safe_hybrid_recall_diagnostics() -> anyhow::Re
         reduction_degraded_reasons: Vec::new(),
         reduction_stage_remeasure_count: 0,
         reduction_final_estimated_input_units: None,
+        context_control_evidence_v2: None,
+        context_evidence_projection_degraded_reason: None,
     };
 
     let encoded = serde_json::to_string(&payload)?;
