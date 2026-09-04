@@ -46,7 +46,7 @@
 - Consumes: `SemanticFoldPolicy::v0192_canary() -> SemanticFoldPolicy`.
 - Produces: exact runtime/qualification tuple `45000/8000/18000`.
 
-- [ ] **Step 1: Change only test expectations**
+- [x] **Step 1: Change only test expectations**
 
 ```rust
 assert_eq!(policy.timeout_ms, 45_000);
@@ -62,7 +62,7 @@ if ([uint64]$frozenPolicy.timeout_ms -ne 45000 -or
 }
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 ```powershell
 cargo test -p zen-agent-app --test v0192_m5_semantic_fold_characterization_smoke semantic_policy_contract_is_frozen -- --exact
@@ -71,7 +71,7 @@ pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
 
 Expected: Rust reports actual `30000` versus expected `45000`; PowerShell throws `qualification policy v6 drift`.
 
-- [ ] **Step 3: Make only the domain and fixture changes**
+- [x] **Step 3: Make only the domain and fixture changes**
 
 ```rust
 timeout_ms: 45_000,
@@ -81,7 +81,7 @@ timeout_ms: 45_000,
 "timeout_ms": 45000,
 ```
 
-- [ ] **Step 4: Verify GREEN and paused-time behavior**
+- [x] **Step 4: Verify GREEN and paused-time behavior**
 
 ```powershell
 cargo test -p zen-agent-app --test v0192_m5_semantic_fold_characterization_smoke semantic_policy_contract_is_frozen -- --exact
@@ -91,7 +91,7 @@ pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
 
 Expected: both Rust tests and the PowerShell gate pass; the endurance test remains fast because Tokio time is paused and still proves at most one Provider call per candidate.
 
-- [ ] **Step 5: Commit the timeout change**
+- [x] **Step 5: Commit the timeout change**
 
 ```powershell
 git add -- crates/zen-agent-domain/src/semantic_fold.rs crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -110,7 +110,7 @@ git commit -m "test(v0.19.2): extend deepseek semantic timeout"
 - Produces: `Write-V0192M5BlockedDiagnostic` with string parameters `Path`, `SourceSha`, `FailureReason` and uint32 parameters `RequiredTerminalAttempts`, `CompletedTerminalAttempts`, `FailedOrdinal`.
 - Output: UTF-8/no-BOM/LF JSON with exactly eight allowlisted fields and `partial_events_persisted=false`.
 
-- [ ] **Step 1: Add the failing offline helper contract**
+- [x] **Step 1: Add the failing offline helper contract**
 
 Add this before the existing valid-evidence fixture assertions inside the negative script's outer `try`:
 
@@ -179,7 +179,7 @@ foreach ($case in $invalidDiagnostics) {
 }
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 ```powershell
 pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -187,7 +187,7 @@ pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
 
 Expected: FAIL with `blocked diagnostic helper missing`.
 
-- [ ] **Step 3: Add the minimal helper**
+- [x] **Step 3: Add the minimal helper**
 
 ```powershell
 Set-StrictMode -Version Latest
@@ -223,7 +223,7 @@ function Write-V0192M5BlockedDiagnostic {
 }
 ```
 
-- [ ] **Step 4: Verify GREEN**
+- [x] **Step 4: Verify GREEN**
 
 ```powershell
 pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -231,7 +231,7 @@ pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
 
 Expected: `M5_SEMANTIC_FOLD_CANARY_NEGATIVE_PASS`.
 
-- [ ] **Step 5: Commit the isolated writer**
+- [x] **Step 5: Commit the isolated writer**
 
 ```powershell
 git add -- scripts/v0192-m5-semantic-fold-canary-diagnostics.ps1 scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -252,7 +252,7 @@ git commit -m "test(v0.19.2): specify blocked canary diagnostic"
 - Consumes: Task 2's `Write-V0192M5BlockedDiagnostic`.
 - Produces: source-bound, LF-frozen helper plus runner catch behavior that writes once and rethrows.
 
-- [ ] **Step 1: Add failing digest, attribute and integration assertions**
+- [x] **Step 1: Add failing digest, attribute and integration assertions**
 
 Add the helper path to the negative gate's EOL and candidate lists, then require these runner fragments:
 
@@ -276,7 +276,7 @@ foreach ($requiredDiagnosticIntegration in @(
 }
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 ```powershell
 pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -284,7 +284,7 @@ pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
 
 Expected: FAIL because helper EOL binding and runner integration are absent.
 
-- [ ] **Step 3: Bind the helper everywhere**
+- [x] **Step 3: Bind the helper everywhere**
 
 Append to `.gitattributes`:
 
@@ -298,7 +298,7 @@ Add this exact path to the candidate path arrays in runner, validator and negati
 'scripts/v0192-m5-semantic-fold-canary-diagnostics.ps1',
 ```
 
-- [ ] **Step 4: Integrate the helper and catch boundary**
+- [x] **Step 4: Integrate the helper and catch boundary**
 
 Near runner initialization:
 
@@ -343,7 +343,7 @@ Replace the final `} finally {` with:
 } finally {
 ```
 
-- [ ] **Step 5: Verify GREEN, byte binding and rollback**
+- [x] **Step 5: Verify GREEN, byte binding and rollback**
 
 ```powershell
 pwsh -NoProfile -File scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -354,7 +354,7 @@ git diff --check
 
 Expected: negative and rollback PASS; helper reports `eol: lf`; diff check exits 0.
 
-- [ ] **Step 6: Commit the diagnostic boundary**
+- [x] **Step 6: Commit the diagnostic boundary**
 
 ```powershell
 git add -- .gitattributes scripts/v0192-m5-semantic-fold-canary-diagnostics.ps1 scripts/run-v0.19.2-m5-semantic-fold-canary.ps1 scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1 scripts/test-v0.19.2-m5-semantic-fold-canary-negative.ps1
@@ -376,7 +376,7 @@ git commit -m "fix(v0.19.2): preserve sanitized canary failures"
 - Consumes: Tasks 1-3 commits.
 - Produces: one clean source SHA eligible for a separately authorized paid batch.
 
-- [ ] **Step 1: Record exact active boundaries**
+- [x] **Step 1: Record exact active boundaries**
 
 Record all of these facts without rewriting v3-v5 history:
 
