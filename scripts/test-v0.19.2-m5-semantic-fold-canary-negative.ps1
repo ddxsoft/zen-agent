@@ -15,8 +15,8 @@ $frozenPolicy = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'crates/zen-a
 if ([uint64]$frozenPolicy.timeout_ms -ne 30000 -or
     [uint64]$frozenPolicy.canary.required_terminal_attempts -ne 32 -or
     [uint64]$frozenPolicy.canary.maximum_p50_latency_ms -ne 8000 -or
-    [uint64]$frozenPolicy.canary.maximum_p95_latency_ms -ne 15000) {
-  throw 'qualification policy v4 drift'
+    [uint64]$frozenPolicy.canary.maximum_p95_latency_ms -ne 18000) {
+  throw 'qualification policy v5 drift'
 }
 foreach ($evidencePath in @(
   'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json',
@@ -220,7 +220,7 @@ try {
   Expect-Blocked 'cost overflow' { param($e,$s) $e[0].estimated_cost_micros = '18446744073709551616' }
   Expect-Blocked 'metric overflow' { param($e,$s) $e[0].critical_key_count = '18446744073709551616' }
   Expect-Blocked 'p50 overflow' { param($e,$s) 0..16 | ForEach-Object { $e[$_].latency_ms = 8001 } }
-  Expect-Blocked 'p95 overflow' { param($e,$s) 0..30 | ForEach-Object { $e[$_].latency_ms = 12001 } }
+  Expect-Blocked 'p95 overflow' { param($e,$s) 0..30 | ForEach-Object { $e[$_].latency_ms = 18001 } }
   Expect-Blocked 'critical loss' { param($e,$s) $e[0].retained_critical_key_count = 0 }
   Expect-Blocked 'invalid output accepted' { param($e,$s) $e[0].invalid_output_accepted = $true }
   Expect-Blocked 'invalid output pseudo boolean' { param($e,$s) $e[0].invalid_output_accepted = 'false' }

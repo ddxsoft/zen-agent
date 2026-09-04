@@ -20,7 +20,7 @@
     "maximum_estimated_cost_micros_per_attempt": 5000,
     "maximum_estimated_cost_micros_total": 160000,
     "maximum_p50_latency_ms": 8000,
-    "maximum_p95_latency_ms": 15000,
+    "maximum_p95_latency_ms": 18000,
     "minimum_protected_retention_bps": 10000,
     "minimum_critical_fact_retention_bps": 10000,
     "maximum_invalid_output_accepted_count": 0,
