@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('InventoryContract', 'CandidateFreeze', 'ProviderContinuity')]
+    [ValidateSet('InventoryContract', 'CandidateFreeze', 'ProviderContinuity', 'OrderedController')]
     [string]$Case = 'InventoryContract'
 )
 
@@ -10,6 +10,10 @@ $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $inventoryPath = Join-Path $PSScriptRoot 'fixtures/v0192-m6-qualification-inputs.json'
 $commonPath = Join-Path $PSScriptRoot 'v0192-m6-qualification-common.ps1'
 $freezePath = Join-Path $PSScriptRoot 'freeze-v0.19.2-m6-candidate.ps1'
+$controllerPath = Join-Path $PSScriptRoot 'run-v0.19.2-m6-qualification.ps1'
+
+if (-not (Test-Path -LiteralPath $commonPath -PathType Leaf)) { throw 'v0192-m6.qualification.common_helper_missing' }
+. $commonPath
 
 if ($Case -in @('CandidateFreeze', 'ProviderContinuity') -and -not (Test-Path -LiteralPath $freezePath -PathType Leaf)) {
     throw 'v0192-m6.qualification.freeze_helper_missing'
@@ -22,14 +26,34 @@ if ($Case -eq 'CandidateFreeze') {
     Write-Output 'v0.19.2 M6 candidate freeze contract status=PASS'
     exit 0
 }
+if ($Case -eq 'OrderedController' -and -not (Test-Path -LiteralPath $controllerPath -PathType Leaf)) {
+    throw 'v0192-m6.qualification.controller_missing'
+}
+if ($Case -eq 'OrderedController') {
+    $root = Join-Path $repoRoot ('target/v0.19.2-m6/controller-negative-' + [guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($root) | Out-Null
+    try {
+        $manifestPath = Join-Path $root 'candidate-manifest.v1.json'
+        $manifest = [ordered]@{ status='PASS'; candidate_source_sha=('a' * 40); command_inventory=[ordered]@{
+            focused=@([ordered]@{id='g1.01';command="Write-Output 'first-out'; [Console]::Error.WriteLine('first-err')"},[ordered]@{id='g1.02';command='exit 7'})
+            state=@([ordered]@{id='g2.01';command="throw 'must not execute'"}); package=@([ordered]@{id='g3.01';command="throw 'must not execute'"}); static=@(); serialized=[ordered]@{id='g4.01';command="throw 'must not execute'"}
+        }}
+        Write-V0192M6CanonicalJson -InputObject $manifest -LiteralPath $manifestPath
+        $result = @(& pwsh -NoProfile -File $controllerPath -CandidateManifestPath $manifestPath -OutputRoot $root 2>&1)
+        if ($LASTEXITCODE -eq 0 -or @($result | Where-Object { $_ -eq 'BLOCKED' }).Count -ne 1) { throw 'v0192-m6.qualification.controller_terminal_status' }
+        $recordPath = Join-Path $root 'gate-results.v1.json'
+        if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { throw "v0192-m6.qualification.controller_result_missing:$($result -join ' ')" }
+        $record = Get-Content -Raw -LiteralPath $recordPath | ConvertFrom-Json -AsHashtable
+        if (($record.results.gate_id -join ',') -cne 'g0.01,g1.01,g1.02,g2.01,g3.01,g4.01,g5.01') { throw 'v0192-m6.qualification.controller_order' }
+        if ($record.results[2].exit_code -ne 7 -or $record.results[2].first_outcome -ne 'BLOCKED' -or $record.results[3].final_outcome -ne 'NOT_RUN') { throw 'v0192-m6.qualification.controller_failure_retention' }
+        if ((Get-Content -Raw (Join-Path $root 'g1.01.stdout.log')).Trim() -cne 'first-out' -or (Get-Content -Raw (Join-Path $root 'g1.01.stderr.log')).Trim() -cne 'first-err') { throw 'v0192-m6.qualification.controller_log_split' }
+        Write-Output 'v0.19.2 M6 ordered controller contract status=PASS'; exit 0
+    } finally { if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
+}
 if ($Case -ne 'InventoryContract') {
     throw "v0192-m6.qualification.case_not_implemented:$Case"
 }
 if (-not (Test-Path -LiteralPath $inventoryPath -PathType Leaf)) { throw 'v0192-m6.qualification.inventory_missing' }
-if (-not (Test-Path -LiteralPath $commonPath -PathType Leaf)) { throw 'v0192-m6.qualification.common_helper_missing' }
-
-. $commonPath
-
 $targetRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot ('target/v0.19.2-m6/inventory-negative-' + [guid]::NewGuid().ToString('N'))))
 $targetPrefix = [IO.Path]::GetFullPath((Join-Path $repoRoot 'target/v0.19.2-m6')).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
 if (-not $targetRoot.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) {
