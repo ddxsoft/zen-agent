@@ -14,6 +14,11 @@ $caseIds = @((Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'crates/zen-age
 $frozenPolicy = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json') | ConvertFrom-Json
 if ([uint64]$frozenPolicy.timeout_ms -ne 45000 -or
     [uint64]$frozenPolicy.canary.required_terminal_attempts -ne 32 -or
+    [uint64]$frozenPolicy.canary.required_valid_terminal_attempts -ne 32 -or
+    [uint64]$frozenPolicy.canary.maximum_dispatched_attempts -ne 48 -or
+    [uint64]$frozenPolicy.canary.maximum_recoverable_failures -ne 16 -or
+    [uint64]$frozenPolicy.canary.maximum_billing_exposure_micros -ne 240000 -or
+    [uint64]$frozenPolicy.canary.maximum_valid_evidence_cost_micros -ne 160000 -or
     [uint64]$frozenPolicy.canary.maximum_p50_latency_ms -ne 8000 -or
     [uint64]$frozenPolicy.canary.maximum_p95_latency_ms -ne 18000) {
   throw 'qualification policy v6 drift'
@@ -39,13 +44,19 @@ if ($runnerSource -notmatch [regex]::Escape('Do not call tools. Reply exactly OK
   throw 'runner main prompt does not prohibit tool calls'
 }
 foreach ($requiredFragment in @(
-  '$outputFull + ''.blocked''',
+  '$outputFull + ''.blocked'''
+)) {
+  if ($runnerSource -notmatch [regex]::Escape($requiredFragment)) {
+    throw "runner does not preserve sanitized blocked evidence: $requiredFragment"
+  }
+}
+foreach ($forbiddenPartialArtifactFragment in @(
   '$eventsFull + ''.blocked''',
   'Copy-Item -LiteralPath $tempSummary',
   'Copy-Item -LiteralPath $tempEvents'
 )) {
-  if ($runnerSource -notmatch [regex]::Escape($requiredFragment)) {
-    throw "runner does not preserve sanitized blocked evidence: $requiredFragment"
+  if ($runnerSource -match [regex]::Escape($forbiddenPartialArtifactFragment)) {
+    throw "runner persists forbidden partial artifact: $forbiddenPartialArtifactFragment"
   }
 }
 $rollbackInvocation = '$rollbackOutput = @(& pwsh -NoProfile -File $rollbackPath 2>&1)'
@@ -79,12 +90,32 @@ foreach ($requiredDiagnosticIntegration in @(
   "'internal_failure'",
   "'^m5\.semantic_fold\.live_canary\.([a-z0-9_]{1,128})$'",
   'Write-V0192M5BlockedDiagnostic',
-  '-CompletedTerminalAttempts $records.Count',
-  '-FailedOrdinal $currentOrdinal',
+  '-DispatchedAttemptCount $dispatchedAttemptCount',
+  '-ValidTerminalAttemptCount $validRecords.Count',
+  '-RecoverableFailureCount $recoverableFailureCount',
   'if (-not (Test-Path -LiteralPath $blockedDiagnosticPath -PathType Leaf))'
 )) {
   if ($runnerSource -notmatch [regex]::Escape($requiredDiagnosticIntegration)) {
     throw "runner blocked diagnostic integration missing: $requiredDiagnosticIntegration"
+  }
+}
+foreach ($requiredReplacementIntegration in @(
+  '$validRecords = [Collections.Generic.List[object]]::new()',
+  'while ($dispatchedAttemptCount -lt [uint32]$policy.canary.maximum_dispatched_attempts',
+  '$validRecords.Count -lt [int]$policy.canary.required_valid_terminal_attempts',
+  'Resolve-RecoverableFailure',
+  "Stop-Canary 'retry_budget_exhausted'"
+)) {
+  if ($runnerSource -notmatch [regex]::Escape($requiredReplacementIntegration)) {
+    throw "runner resilient replacement integration missing: $requiredReplacementIntegration"
+  }
+}
+foreach ($obsoleteFailFastFragment in @(
+  'for ($ordinal = 1; $ordinal -le [int]$policy.canary.required_terminal_attempts; $ordinal++)',
+  "if (`$records.Count -ne 32) { Stop-Canary 'terminal_count_mismatch' }"
+)) {
+  if ($runnerSource -match [regex]::Escape($obsoleteFailFastFragment)) {
+    throw "runner retains obsolete fail-fast loop: $obsoleteFailFastFragment"
   }
 }
 if ($runnerSource -match [regex]::Escape('$runConfig.chat_model.capabilities.tool_calls = $false') -or
@@ -233,6 +264,20 @@ try {
       $blockedRaw.Contains("`r") -or
       ($blockedBytes.Count -ge 3 -and $blockedBytes[0] -eq 0xEF -and $blockedBytes[1] -eq 0xBB -and $blockedBytes[2] -eq 0xBF)) {
     throw 'blocked diagnostic contract mismatch'
+  }
+  $budgetBlockedPath = Join-Path $testRoot 'budget-summary.json.blocked'
+  Write-V0192M5BlockedDiagnostic -Path $budgetBlockedPath -SourceSha $head `
+    -FailureReason 'retry_budget_exhausted' -RequiredValidTerminalAttempts 32 `
+    -MaximumDispatchedAttempts 48 -DispatchedAttemptCount 17 `
+    -ValidTerminalAttemptCount 0 -RecoverableFailureCount 17 `
+    -RecoverableFailureReasonCounts @{ provider_call_transient=0; invalid_usage_timeout=17; invalid_usage_unknown=0 }
+  $budgetBlocked = (Get-Content -LiteralPath $budgetBlockedPath -Raw | ConvertFrom-Json)
+  if ($budgetBlocked.failure_reason -cne 'retry_budget_exhausted' -or
+      $budgetBlocked.dispatched_attempt_count -ne 17 -or
+      $budgetBlocked.valid_terminal_attempt_count -ne 0 -or
+      $budgetBlocked.recoverable_failure_count -ne 17 -or
+      $budgetBlocked.recoverable_failure_reason_counts.invalid_usage_timeout -ne 17) {
+    throw 'retry budget diagnostic contract mismatch'
   }
   $unsafePath = Join-Path $testRoot 'unsafe-summary.json.blocked'
   $unsafeRejected = $false

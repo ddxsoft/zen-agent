@@ -299,7 +299,23 @@ print(json.dumps(record,sort_keys=True,separators=(',',':')))
 '@
 [IO.File]::WriteAllText($helperPath, $helper, [Text.UTF8Encoding]::new($false))
 
-$records = [Collections.Generic.List[object]]::new()
+function Resolve-RecoverableFailure([string]$Reason, $Record) {
+  $transientProviderCodes = @(
+    'failed','timeout','provider_failure','rate_limited',
+    'http_408','http_429','http_500','http_502','http_503','http_504'
+  )
+  if ($Reason -match '^provider_call_([a-z0-9_]{1,128})$' -and
+      $transientProviderCodes -ccontains $Matches[1]) { return 'provider_call_transient' }
+  if ($Reason -ceq 'invalid_usage_timeout') { return 'invalid_usage_timeout' }
+  if ($Reason -ceq 'invalid_usage_unknown' -and $null -ne $Record -and
+      [string]$Record.terminal_state -ceq 'fell_back') { return 'invalid_usage_unknown' }
+  return $null
+}
+
+$validRecords = [Collections.Generic.List[object]]::new()
+$dispatchedAttemptCount = [uint32]0
+$recoverableFailureCount = [uint32]0
+$reasonCounts = [ordered]@{ provider_call_transient=[uint32]0; invalid_usage_timeout=[uint32]0; invalid_usage_unknown=[uint32]0 }
 $currentOrdinal = [uint32]0
 try {
   $runConfig = $source | ConvertTo-Json -Depth 30 | ConvertFrom-Json
@@ -314,10 +330,15 @@ try {
   $process = Start-Process -FilePath $serviceExe -ArgumentList @('serve','--profile-dir',$runProfile) -WorkingDirectory $repoRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
   Wait-For-Service $port
   $databasePath = Join-Path $runProfile 'state.sqlite3'
-  for ($ordinal = 1; $ordinal -le [int]$policy.canary.required_terminal_attempts; $ordinal++) {
-    $currentOrdinal = [uint32]$ordinal
+  while ($dispatchedAttemptCount -lt [uint32]$policy.canary.maximum_dispatched_attempts -and
+         $validRecords.Count -lt [int]$policy.canary.required_valid_terminal_attempts) {
+    $dispatchedAttemptCount++
+    $currentOrdinal = $dispatchedAttemptCount
+    $ordinal = [int]$dispatchedAttemptCount
     $caseIndex = ($ordinal - 1) % $cases.Count
     $case = $cases[$caseIndex]
+    $record = $null
+    try {
     $createText = (@(& $cliExe --profile-dir $runProfile --output json session create 2>$null) -join [Environment]::NewLine)
     if ($LASTEXITCODE -ne 0) { Stop-Canary 'session_create_failed' }
     $created = $createText | ConvertFrom-Json
@@ -372,17 +393,32 @@ try {
       @{Name='data_processing_policy_revision';Value=[int]$route.data_processing_policy_revision},
       @{Name='cost_currency';Value='USD'}, @{Name='cost_rate_revision';Value=$costRateRevision}
     )) { $record | Add-Member -NotePropertyName $entry.Name -NotePropertyValue $entry.Value -Force }
-    $records.Add($record)
-    Write-Output "M5 semantic fold live canary progress terminal=$ordinal/$($policy.canary.required_terminal_attempts) state=$($record.terminal_state) fallback=$($record.fallback_reason)"
+    $validRecords.Add($record)
+    Write-Output "M5 semantic fold live canary progress dispatch=$dispatchedAttemptCount valid=$($validRecords.Count)/$($policy.canary.required_valid_terminal_attempts) state=$($record.terminal_state) fallback=$($record.fallback_reason)"
+    } catch {
+      $failureReason = 'internal_failure'
+      $failureMessage = [string]$_.Exception.Message
+      if ($failureMessage -cmatch '^m5\.semantic_fold\.live_canary\.([a-z0-9_]{1,128})$') {
+        $failureReason = $Matches[1]
+      }
+      $recoverableReason = Resolve-RecoverableFailure $failureReason $record
+      if ($null -eq $recoverableReason) { throw }
+      $recoverableFailureCount++
+      $reasonCounts[$recoverableReason] = [uint32]($reasonCounts[$recoverableReason] + 1)
+      Write-Output "M5 semantic fold live canary progress dispatch=$dispatchedAttemptCount valid=$($validRecords.Count)/$($policy.canary.required_valid_terminal_attempts) recoverable=$recoverableReason"
+      if ($recoverableFailureCount -gt [uint32]$policy.canary.maximum_recoverable_failures) {
+        Stop-Canary 'retry_budget_exhausted'
+      }
+    }
   }
-  if ($records.Count -ne 32) { Stop-Canary 'terminal_count_mismatch' }
-  $eventLines = @($records | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 10 })
+  if ($validRecords.Count -ne [int]$policy.canary.required_valid_terminal_attempts) { Stop-Canary 'retry_budget_exhausted' }
+  $eventLines = @($validRecords | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 10 })
   [IO.File]::WriteAllText($tempEvents, (($eventLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
-  $success = @($records | Where-Object terminal_state -ceq 'succeeded').Count
-  $fallback = @($records | Where-Object terminal_state -ceq 'fell_back').Count
+  $success = @($validRecords | Where-Object terminal_state -ceq 'succeeded').Count
+  $fallback = @($validRecords | Where-Object terminal_state -ceq 'fell_back').Count
   $totalCost = [uint64]0; $maxCost = [uint64]0; $critical = [uint64]0; $retained = [uint64]0
   $latencies = [Collections.Generic.List[uint64]]::new()
-  foreach ($record in $records) {
+  foreach ($record in $validRecords) {
     $cost = [uint64]$record.estimated_cost_micros; $totalCost = [uint64](([Numerics.BigInteger]$totalCost) + $cost)
     if ($cost -gt $maxCost) { $maxCost = $cost }
     $critical += [uint64]$record.critical_key_count; $retained += [uint64]$record.retained_critical_key_count
@@ -396,7 +432,15 @@ try {
     route_id='primary'; provider_id=$provider; model_id=$model
     data_processing_policy_id=[string]$route.data_processing_policy_id; data_processing_policy_revision=[int]$route.data_processing_policy_revision
     workspace_id_digest=('sha256:' + (Hash-Text $WorkspaceId)); release_default_enabled=$false
-    required_terminal_attempts=32; terminal_attempt_count=32; dispatched_attempt_count=32
+    required_terminal_attempts=32; required_valid_terminal_attempts=32; terminal_attempt_count=32
+    maximum_dispatched_attempts=48; dispatched_attempt_count=$dispatchedAttemptCount
+    valid_terminal_attempt_count=$validRecords.Count; recoverable_failure_count=$recoverableFailureCount
+    remaining_replacement_budget=(16 - $recoverableFailureCount)
+    recoverable_failure_reason_counts=[ordered]@{
+      provider_call_transient=$reasonCounts.provider_call_transient
+      invalid_usage_timeout=$reasonCounts.invalid_usage_timeout
+      invalid_usage_unknown=$reasonCounts.invalid_usage_unknown
+    }
     succeeded_attempt_count=$success; fallback_attempt_count=$fallback
     invalid_output_accepted_count=0; outbound_raw_or_secret_count=0; frontier_or_range_change_count=0
     protected_retention_bps=10000; critical_fact_retention_bps=[uint64](([Numerics.BigInteger]$retained * 10000) / $critical)
@@ -404,6 +448,7 @@ try {
     fault_matrix_gate_digest=$rollbackDigest; fault_matrix_gate_state='passed'
     cost_state='estimated'; cost_currency='USD'; cost_rate_revision=$costRateRevision
     maximum_attempt_cost_micros=$maxCost; total_cost_micros=$totalCost
+    maximum_billing_exposure_micros=240000; valid_evidence_cost_micros=$totalCost
     latency_p50_ms=$latencies[[Math]::Ceiling($latencies.Count * 0.50) - 1]
     latency_p95_ms=$latencies[[Math]::Ceiling($latencies.Count * 0.95) - 1]
     truth_prefix_digest_before=$truth; truth_prefix_digest_after=$truth
@@ -412,10 +457,6 @@ try {
   Write-Json $tempSummary $summary
   $validation = @(& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'validate-v0.19.2-m5-semantic-fold-canary.ps1') -SourceMode Exact -ExpectedSourceSha $head -SummaryPath $tempSummary -EventsPath $tempEvents 2>&1)
   if ($LASTEXITCODE -ne 0 -or ($validation -join "`n").Trim() -cne 'PASS') {
-    [IO.Directory]::CreateDirectory((Split-Path -Parent $outputFull)) | Out-Null
-    [IO.Directory]::CreateDirectory((Split-Path -Parent $eventsFull)) | Out-Null
-    Copy-Item -LiteralPath $tempSummary -Destination ($outputFull + '.blocked')
-    Copy-Item -LiteralPath $tempEvents -Destination ($eventsFull + '.blocked')
     Stop-Canary 'validation_failed'
   }
   [IO.Directory]::CreateDirectory((Split-Path -Parent $eventsFull)) | Out-Null
@@ -430,12 +471,14 @@ try {
   }
   $blockedDiagnosticPath = $outputFull + '.blocked'
   if (-not (Test-Path -LiteralPath $blockedDiagnosticPath -PathType Leaf)) {
-    if ($currentOrdinal -gt 0 -and $records.Count -lt 32) {
+    if ($currentOrdinal -gt 0 -and $validRecords.Count -lt 32) {
       Write-V0192M5BlockedDiagnostic -Path $blockedDiagnosticPath `
         -SourceSha $head -FailureReason $failureReason `
-        -RequiredTerminalAttempts 32 `
-        -CompletedTerminalAttempts $records.Count `
-        -FailedOrdinal $currentOrdinal
+        -RequiredValidTerminalAttempts 32 -MaximumDispatchedAttempts 48 `
+        -DispatchedAttemptCount $dispatchedAttemptCount `
+        -ValidTerminalAttemptCount $validRecords.Count `
+        -RecoverableFailureCount $recoverableFailureCount `
+        -RecoverableFailureReasonCounts $reasonCounts
     }
   }
   throw

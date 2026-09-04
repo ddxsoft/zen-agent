@@ -17,8 +17,10 @@ function Write-V0192M5BlockedDiagnostic {
   if ($FailureReason -cnotmatch '^[a-z0-9_]{1,128}$') { throw 'blocked_diagnostic.failure_reason' }
   if ($RequiredValidTerminalAttempts -ne 32) { throw 'blocked_diagnostic.required_valid_count' }
   if ($MaximumDispatchedAttempts -ne 48) { throw 'blocked_diagnostic.maximum_dispatched_count' }
+  $isBudgetExhaustion = $FailureReason -ceq 'retry_budget_exhausted' -and
+    $RecoverableFailureCount -eq 17
   if ($ValidTerminalAttemptCount -gt $RequiredValidTerminalAttempts -or
-      $RecoverableFailureCount -gt 16 -or
+      ($RecoverableFailureCount -gt 16 -and -not $isBudgetExhaustion) -or
       $DispatchedAttemptCount -gt $MaximumDispatchedAttempts -or
       $DispatchedAttemptCount -ne ($ValidTerminalAttemptCount + $RecoverableFailureCount)) {
     throw 'blocked_diagnostic.counts'
