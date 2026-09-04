@@ -21,7 +21,7 @@
 
 ## File Structure
 
-- `crates/zen-agent-domain/src/semantic_fold.rs` owns the frozen policy values exposed to runtime characterization; it gains no production retry loop.
+- `crates/zen-agent-domain/src/semantic_fold.rs` remains unchanged: it continues to own the production `45000 ms` timeout and one-attempt-per-invocation invariant, but does not own qualification-batch sampling policy.
 - `crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json` is the policy-v7 fixture bound into every qualification digest.
 - `crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs` locks Rust and fixture policy parity.
 - `scripts/v0192-m5-semantic-fold-canary-diagnostics.ps1` owns fixed-field, canonical blocked-diagnostic serialization.
@@ -35,13 +35,12 @@
 ### Task 1: Freeze the policy-v7 tuple with a RED/GREEN contract
 
 **Files:**
-- Modify: `crates/zen-agent-domain/src/semantic_fold.rs`
 - Modify: `crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json`
 - Modify: `crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs`
 
 **Interfaces:**
-- Consumes: existing `SemanticFoldPolicy::v0192_canary()` and its `canary` policy member.
-- Produces: policy and fixture fields `required_valid_terminal_attempts`, `maximum_dispatched_attempts`, `maximum_recoverable_failures`, `maximum_billing_exposure_micros`, and `maximum_valid_evidence_cost_micros`, all serialized as unsigned integers.
+- Consumes: existing `SemanticFoldPolicy::v0192_canary()` for production timeout/one-attempt assertions and the qualification fixture's `canary` member.
+- Produces: fixture-only fields `required_valid_terminal_attempts`, `maximum_dispatched_attempts`, `maximum_recoverable_failures`, `maximum_billing_exposure_micros`, and `maximum_valid_evidence_cost_micros`, all serialized as unsigned integers.
 
 - [ ] **Step 1: Add failing fixture and Rust parity expectations**
 
@@ -72,16 +71,6 @@
 
 - [ ] **Step 3: Add the minimal policy and fixture fields**
 
-  Extend the domain canary policy member with these exact values:
-
-  ```rust
-  required_valid_terminal_attempts: 32,
-  maximum_dispatched_attempts: 48,
-  maximum_recoverable_failures: 16,
-  maximum_billing_exposure_micros: 240_000,
-  maximum_valid_evidence_cost_micros: 160_000,
-  ```
-
   In the JSON fixture, retain `required_terminal_attempts: 32` only as the
   compatibility alias for the number of valid event records, and add the five
   new fields under `canary` with the same values. Keep `timeout_ms=45000`, P50,
@@ -101,7 +90,7 @@
 - [ ] **Step 5: Commit the frozen policy surface**
 
   ```powershell
-  git add -- crates/zen-agent-domain/src/semantic_fold.rs crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs
+  git add -- crates/zen-agent-app/tests/fixtures/v0192_m5_semantic_fold_policy.json crates/zen-agent-app/tests/v0192_m5_semantic_fold_characterization_smoke.rs
   git commit -m "test(v0.19.2): freeze resilient canary policy"
   ```
 
