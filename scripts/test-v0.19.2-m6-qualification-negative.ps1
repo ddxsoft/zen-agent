@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('InventoryContract', 'CandidateFreeze', 'ProviderContinuity', 'OrderedController')]
+    [ValidateSet('InventoryContract', 'CandidateFreeze', 'ProviderContinuity', 'OrderedController', 'All')]
     [string]$Case = 'InventoryContract'
 )
 
@@ -11,6 +11,7 @@ $inventoryPath = Join-Path $PSScriptRoot 'fixtures/v0192-m6-qualification-inputs
 $commonPath = Join-Path $PSScriptRoot 'v0192-m6-qualification-common.ps1'
 $freezePath = Join-Path $PSScriptRoot 'freeze-v0.19.2-m6-candidate.ps1'
 $controllerPath = Join-Path $PSScriptRoot 'run-v0.19.2-m6-qualification.ps1'
+$validatorPath = Join-Path $PSScriptRoot 'validate-v0.19.2-m6-qualification.ps1'
 
 if (-not (Test-Path -LiteralPath $commonPath -PathType Leaf)) { throw 'v0192-m6.qualification.common_helper_missing' }
 . $commonPath
@@ -28,6 +29,14 @@ if ($Case -eq 'CandidateFreeze') {
 }
 if ($Case -eq 'OrderedController' -and -not (Test-Path -LiteralPath $controllerPath -PathType Leaf)) {
     throw 'v0192-m6.qualification.controller_missing'
+}
+if ($Case -in @('ProviderContinuity', 'All') -and -not (Test-Path -LiteralPath $validatorPath -PathType Leaf)) {
+    throw 'v0192-m6.qualification.validator_missing'
+}
+if ($Case -eq 'ProviderContinuity') {
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'test-v0.19.2-m6-provider-continuity-negative.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'v0192-m6.qualification.provider_continuity_failed' }
+    exit 0
 }
 if ($Case -eq 'OrderedController') {
     $root = Join-Path $repoRoot ('target/v0.19.2-m6/controller-negative-' + [guid]::NewGuid().ToString('N'))
