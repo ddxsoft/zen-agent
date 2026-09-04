@@ -390,7 +390,7 @@
   failed dispatches do not enter evidence/statistics; exposure is 240000
   microdollars; T15 remains conditional on a clean publishable v7 pair.
 
-- [ ] **Step 4: Commit and freeze the authorization source**
+- [x] **Step 4: Commit and freeze the authorization source**
 
   ```powershell
   git add -- .gitattributes docs/plans/v0.19.2/2026-09-03-zen-agent-v0.19.2-m5-t14-route-qualification-design.md docs/plans/v0.19.2/2026-09-04-zen-agent-v0.19.2-m5-implementation-evidence.md docs/plans/v0.19.2/2026-09-03-zen-agent-v0.19.2-m5-optional-semantic-fold-canary-implementation-plan.md docs/quality/test-coverage-matrix.md docs/superpowers/plans/2026-09-04-v0192-m5-t14-network-resilient-sampling-policy-v7.md
@@ -401,6 +401,10 @@
   Expected: clean worktree. Report the exact 40-character SHA and request one
   explicit authorization for a fresh 0/3 plus one at-most-48-dispatch batch;
   do not run either before authorization.
+
+  Result: source `7ba6c3d4572a9dd3e632c805b18c653a606833ec` was frozen,
+  all no-cost gates passed, and the user explicitly authorized exactly one
+  fresh 0/3 plus one conditional at-most-48-dispatch batch.
 
 ### Task 6: Conditional authorized v7 live execution and T15 handoff
 
@@ -414,7 +418,7 @@
 - Consumes: Task 5 frozen SHA and a new explicit Provider-cost authorization.
 - Produces: exactly one v7 batch outcome; then either publishable evidence/T15 or documented BLOCKED state.
 
-- [ ] **Step 1: Run exactly one fresh public-only 0/3 preflight after authorization**
+- [x] **Step 1: Run exactly one fresh public-only 0/3 preflight after authorization**
 
   Create the temporary Node/OpenSSL script from the prior v6 public synthetic
   contract, changing only its PASS sentinel to `M5_DEEPSEEK_V7_PREFLIGHT_PASS`.
@@ -425,7 +429,11 @@
   Expected: exactly three passing requests. Any failure terminates Task 6 with
   no formal batch and no retry of preflight.
 
-- [ ] **Step 2: Run one sequential at-most-48-dispatch batch**
+  Result: PASS at `2001/2393/4149 ms`, with complete usage totals
+  `412/517/690`, estimated costs `82/111/160` microdollars and exact-model
+  count `1`. The temporary script was deleted in `finally`.
+
+- [x] **Step 2: Run one sequential at-most-48-dispatch batch**
 
   ```powershell
   $sourceSha = (git rev-parse HEAD).Trim()
@@ -442,7 +450,11 @@
   counters reconcile. Expected BLOCKED: no normal artifacts and only v7 blocked
   diagnostic. Do not start another batch in either case.
 
-- [ ] **Step 3: Publish only an exact-source v7 PASS pair**
+  Result: the sole formal batch passed after exactly 32 dispatches with 32 valid
+  successes and zero recoverable failures. P50/P95 were `4550/10097 ms` and
+  valid/total cost was `5431/5431` microdollars. No second batch was started.
+
+- [x] **Step 3: Publish only an exact-source v7 PASS pair**
 
   ```powershell
   pwsh -NoProfile -File scripts/validate-v0.19.2-m5-semantic-fold-canary.ps1 -SourceMode Exact -ExpectedSourceSha $sourceSha -SummaryPath "$runRoot/summary.json" -EventsPath "$runRoot/events.jsonl"
@@ -454,7 +466,12 @@
   clean local clone before running the existing exact 36-command T15 focused
   matrix. Do not run full/package/workspace/Clippy/serialized gates.
 
-- [ ] **Step 4: Record the proven terminal state and commit**
+  Result: the canonical pair was committed by
+  `2a43abf1e7701c0d60bfdfdf02aa0b04f21dbaa2`; committed-evidence validation
+  passed in the main checkout and a clean local clone. T15 then passed all 36
+  Cargo targets (`177` tests), four scripts and nine package format checks.
+
+- [x] **Step 4: Record the proven terminal state and commit**
 
   On PASS after T15, record `M5 = PASS (M5 development milestone only)` while
   retaining technical qualification BLOCKED, NOT_RECERTIFIED and
