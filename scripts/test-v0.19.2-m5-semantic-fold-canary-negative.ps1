@@ -202,23 +202,33 @@ try {
   . $diagnosticHelper
   $blockedPath = Join-Path $testRoot 'mid-loop-summary.json.blocked'
   Write-V0192M5BlockedDiagnostic -Path $blockedPath -SourceSha $head `
-    -FailureReason 'invalid_usage_timeout' -RequiredTerminalAttempts 32 `
-    -CompletedTerminalAttempts 17 -FailedOrdinal 18
+    -FailureReason 'invalid_usage_timeout' -RequiredValidTerminalAttempts 32 `
+    -MaximumDispatchedAttempts 48 -DispatchedAttemptCount 18 `
+    -ValidTerminalAttemptCount 17 -RecoverableFailureCount 1 `
+    -RecoverableFailureReasonCounts @{ provider_call_transient=0; invalid_usage_timeout=1; invalid_usage_unknown=0 }
   $blockedRaw = [IO.File]::ReadAllText($blockedPath)
   $blockedBytes = [IO.File]::ReadAllBytes($blockedPath)
   $blocked = $blockedRaw | ConvertFrom-Json
   $blockedFields = @($blocked.PSObject.Properties.Name | Sort-Object) -join '|'
   $expectedBlockedFields = @(
-    'canary_source_sha','completed_terminal_attempts','failed_ordinal','failure_reason',
-    'partial_events_persisted','required_terminal_attempts','schema_revision','status'
+    'canary_source_sha','dispatched_attempt_count','failure_reason',
+    'maximum_dispatched_attempts','partial_events_persisted',
+    'recoverable_failure_count','recoverable_failure_reason_counts',
+    'required_valid_terminal_attempts','schema_revision','status',
+    'valid_terminal_attempt_count'
   ) | Sort-Object
   if ($blockedFields -cne ($expectedBlockedFields -join '|') -or
-      $blocked.schema_revision -ne 1 -or $blocked.status -cne 'BLOCKED' -or
+      $blocked.schema_revision -ne 2 -or $blocked.status -cne 'BLOCKED' -or
       $blocked.canary_source_sha -cne $head -or
       $blocked.failure_reason -cne 'invalid_usage_timeout' -or
-      $blocked.required_terminal_attempts -ne 32 -or
-      $blocked.completed_terminal_attempts -ne 17 -or
-      $blocked.failed_ordinal -ne 18 -or
+      $blocked.required_valid_terminal_attempts -ne 32 -or
+      $blocked.maximum_dispatched_attempts -ne 48 -or
+      $blocked.dispatched_attempt_count -ne 18 -or
+      $blocked.valid_terminal_attempt_count -ne 17 -or
+      $blocked.recoverable_failure_count -ne 1 -or
+      $blocked.recoverable_failure_reason_counts.provider_call_transient -ne 0 -or
+      $blocked.recoverable_failure_reason_counts.invalid_usage_timeout -ne 1 -or
+      $blocked.recoverable_failure_reason_counts.invalid_usage_unknown -ne 0 -or
       $blocked.partial_events_persisted -ne $false -or
       $blockedRaw.Contains("`r") -or
       ($blockedBytes.Count -ge 3 -and $blockedBytes[0] -eq 0xEF -and $blockedBytes[1] -eq 0xBB -and $blockedBytes[2] -eq 0xBF)) {
@@ -228,8 +238,10 @@ try {
   $unsafeRejected = $false
   try {
     Write-V0192M5BlockedDiagnostic -Path $unsafePath -SourceSha $head `
-      -FailureReason 'Bearer secret' -RequiredTerminalAttempts 32 `
-      -CompletedTerminalAttempts 17 -FailedOrdinal 18
+      -FailureReason 'Bearer secret' -RequiredValidTerminalAttempts 32 `
+      -MaximumDispatchedAttempts 48 -DispatchedAttemptCount 18 `
+      -ValidTerminalAttemptCount 17 -RecoverableFailureCount 1 `
+      -RecoverableFailureReasonCounts @{ provider_call_transient=0; invalid_usage_timeout=1; invalid_usage_unknown=0 }
   } catch {
     if ($_.Exception.Message -cne 'blocked_diagnostic.failure_reason') { throw }
     $unsafeRejected = $true
@@ -238,19 +250,23 @@ try {
     throw 'unsafe blocked diagnostic reason passed'
   }
   $invalidDiagnostics = @(
-    @{ Label='source'; Expected='blocked_diagnostic.source_sha'; Values=@{ SourceSha=('0' * 39); RequiredTerminalAttempts=32; CompletedTerminalAttempts=17; FailedOrdinal=18 } },
-    @{ Label='required'; Expected='blocked_diagnostic.required_count'; Values=@{ SourceSha=$head; RequiredTerminalAttempts=31; CompletedTerminalAttempts=17; FailedOrdinal=18 } },
-    @{ Label='completed'; Expected='blocked_diagnostic.completed_count'; Values=@{ SourceSha=$head; RequiredTerminalAttempts=32; CompletedTerminalAttempts=32; FailedOrdinal=33 } },
-    @{ Label='ordinal'; Expected='blocked_diagnostic.failed_ordinal'; Values=@{ SourceSha=$head; RequiredTerminalAttempts=32; CompletedTerminalAttempts=17; FailedOrdinal=19 } }
+    @{ Label='source'; Expected='blocked_diagnostic.source_sha'; Values=@{ SourceSha=('0' * 39); Required=32; Maximum=48; Dispatched=18; Valid=17; Recoverable=1; Counts=@{ provider_call_transient=0; invalid_usage_timeout=1; invalid_usage_unknown=0 } } },
+    @{ Label='required'; Expected='blocked_diagnostic.required_valid_count'; Values=@{ SourceSha=$head; Required=31; Maximum=48; Dispatched=18; Valid=17; Recoverable=1; Counts=@{ provider_call_transient=0; invalid_usage_timeout=1; invalid_usage_unknown=0 } } },
+    @{ Label='maximum'; Expected='blocked_diagnostic.maximum_dispatched_count'; Values=@{ SourceSha=$head; Required=32; Maximum=47; Dispatched=18; Valid=17; Recoverable=1; Counts=@{ provider_call_transient=0; invalid_usage_timeout=1; invalid_usage_unknown=0 } } },
+    @{ Label='counts'; Expected='blocked_diagnostic.counts'; Values=@{ SourceSha=$head; Required=32; Maximum=48; Dispatched=18; Valid=17; Recoverable=0; Counts=@{ provider_call_transient=0; invalid_usage_timeout=1; invalid_usage_unknown=0 } } },
+    @{ Label='histogram'; Expected='blocked_diagnostic.reason_counts'; Values=@{ SourceSha=$head; Required=32; Maximum=48; Dispatched=18; Valid=17; Recoverable=1; Counts=@{ provider_call_transient=0; invalid_usage_timeout=1; unsafe_reason=0 } } }
   )
   foreach ($case in $invalidDiagnostics) {
     $rejected = $false
     try {
       Write-V0192M5BlockedDiagnostic -Path (Join-Path $testRoot "$($case.Label).blocked") `
         -SourceSha $case.Values.SourceSha -FailureReason 'invalid_usage_timeout' `
-        -RequiredTerminalAttempts $case.Values.RequiredTerminalAttempts `
-        -CompletedTerminalAttempts $case.Values.CompletedTerminalAttempts `
-        -FailedOrdinal $case.Values.FailedOrdinal
+        -RequiredValidTerminalAttempts $case.Values.Required `
+        -MaximumDispatchedAttempts $case.Values.Maximum `
+        -DispatchedAttemptCount $case.Values.Dispatched `
+        -ValidTerminalAttemptCount $case.Values.Valid `
+        -RecoverableFailureCount $case.Values.Recoverable `
+        -RecoverableFailureReasonCounts $case.Values.Counts
     } catch {
       if ($_.Exception.Message -cne $case.Expected) { throw }
       $rejected = $true
