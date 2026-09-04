@@ -181,10 +181,20 @@ async fn filesystem_skill_catalog_source_revision_changes_when_skill_file_change
     let package_dir = workspace_dir.join("changed");
     std::fs::create_dir_all(&profile_dir)?;
     std::fs::create_dir_all(&package_dir)?;
-    std::fs::write(package_dir.join("SKILL.md"), "---\nname: skill.changed\ndescription: Changed.\nversion: 1.0.0\ncategory: test\n---\nBody v1\n")?;
+    let skill_path = package_dir.join("SKILL.md");
+    let fixed_mtime = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    std::fs::write(&skill_path, "---\nname: skill.changed\ndescription: Changed.\nversion: 1.0.0\ncategory: test\n---\nBody v1\n")?;
+    std::fs::File::options()
+        .write(true)
+        .open(&skill_path)?
+        .set_times(std::fs::FileTimes::new().set_modified(fixed_mtime))?;
     let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
     let before = catalog.skill_package_catalog_source_revisions().await?;
-    std::fs::write(temp.path().join("skills").join("changed").join("SKILL.md"), "---\nname: skill.changed\ndescription: Changed.\nversion: 1.0.1\ncategory: test\n---\nBody v2\n")?;
+    std::fs::write(&skill_path, "---\nname: skill.changed\ndescription: Changed.\nversion: 1.0.1\ncategory: test\n---\nBody v2\n")?;
+    std::fs::File::options()
+        .write(true)
+        .open(&skill_path)?
+        .set_times(std::fs::FileTimes::new().set_modified(fixed_mtime))?;
     let after = catalog.skill_package_catalog_source_revisions().await?;
     let before_workspace = before
         .iter()

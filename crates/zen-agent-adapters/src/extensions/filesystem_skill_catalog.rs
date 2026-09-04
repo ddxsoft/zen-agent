@@ -38,11 +38,12 @@ fn fingerprint_skill_root(root: &Path) -> Result<String> {
     let mut entries = Vec::new();
     collect_skill_root_entries(root, root, &mut entries)?;
     entries.sort();
-    for (relative, entry_kind, len, modified_nanos) in entries {
+    for (relative, entry_kind, len, modified_nanos, content_digest) in entries {
         hasher.update(relative.as_bytes());
         hasher.update([entry_kind]);
         hasher.update(len.to_le_bytes());
         hasher.update(modified_nanos.to_le_bytes());
+        hasher.update(content_digest.as_bytes());
     }
     Ok(format!("sha256:{:x}", hasher.finalize()))
 }
@@ -50,7 +51,7 @@ fn fingerprint_skill_root(root: &Path) -> Result<String> {
 fn collect_skill_root_entries(
     root: &Path,
     current: &Path,
-    entries: &mut Vec<(String, u8, u64, u128)>,
+    entries: &mut Vec<(String, u8, u64, u128, String)>,
 ) -> Result<()> {
     for entry in std::fs::read_dir(current)? {
         let entry = entry?;
@@ -66,10 +67,26 @@ fn collect_skill_root_entries(
             .unwrap_or_default()
             .as_nanos();
         if metadata.is_dir() {
-            entries.push((relative, 0, 0, modified_nanos));
+            entries.push((relative, 0, 0, modified_nanos, String::new()));
             collect_skill_root_entries(root, &path, entries)?;
         } else if metadata.is_file() {
-            entries.push((relative, 1, metadata.len(), modified_nanos));
+            let mut file = std::fs::File::open(&path)?;
+            let mut content_hasher = Sha256::new();
+            let mut buffer = [0_u8; 8 * 1024];
+            loop {
+                let read = file.read(&mut buffer)?;
+                if read == 0 {
+                    break;
+                }
+                content_hasher.update(&buffer[..read]);
+            }
+            entries.push((
+                relative,
+                1,
+                metadata.len(),
+                modified_nanos,
+                format!("sha256:{:x}", content_hasher.finalize()),
+            ));
         }
     }
     Ok(())
