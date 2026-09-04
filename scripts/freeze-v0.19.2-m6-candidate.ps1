@@ -36,11 +36,11 @@ try {
     $inventory = Get-Content -Raw -LiteralPath $inventoryPath | ConvertFrom-Json -AsHashtable
     $null = Test-V0192M6QualificationInventory -Inventory $inventory
 
-    $defaultOutput = Join-Path $repoRoot "target/v0.19.2-m6/$RunId"
-    $resolvedOutput = [IO.Path]::GetFullPath($(if ([string]::IsNullOrWhiteSpace($OutputRoot)) { $defaultOutput } else { $OutputRoot }))
+    $defaultOutputRoot = Join-Path $repoRoot 'target/v0.19.2-m6'
+    $baseOutput = [IO.Path]::GetFullPath($(if ([string]::IsNullOrWhiteSpace($OutputRoot)) { $defaultOutputRoot } else { $OutputRoot }))
+    $resolvedOutput = [IO.Path]::GetFullPath((Join-Path $baseOutput $RunId))
     $allowedRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot 'target/v0.19.2-m6')).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
     if (-not $resolvedOutput.StartsWith($allowedRoot, [StringComparison]::OrdinalIgnoreCase)) { Stop-V0192M6Freeze 'output_root_outside_target' }
-    if ((Split-Path -Leaf $resolvedOutput) -cne $RunId) { Stop-V0192M6Freeze 'run_id_output_mismatch' }
 
     if ((Invoke-V0192M6Git @('branch', '--show-current')) -cne 'master') { Stop-V0192M6Freeze 'branch_not_master' }
     if (-not [string]::IsNullOrWhiteSpace((Invoke-V0192M6Git @('status', '--short')))) { Stop-V0192M6Freeze 'worktree_not_clean' }
