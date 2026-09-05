@@ -999,16 +999,29 @@ async fn memory_recall_diagnostics_explain_selected_memory_without_raw_content()
     assert!(
         matches!(
             diagnostics.memory_recall_adapter_path.as_deref(),
-            Some("fts") | Some("keyword_fallback")
+            Some("fts") | Some("keyword_fallback") | Some("hybrid_vector_fts")
         ),
         "adapter_path={:?}",
         diagnostics.memory_recall_adapter_path
     );
-    assert!(diagnostics
-        .memory_recall_vector_readiness_state
-        .as_deref()
-        .is_none());
-    assert!(diagnostics.memory_recall_vector_candidate_count.is_none());
+    match diagnostics.memory_recall_adapter_path.as_deref() {
+        Some("hybrid_vector_fts") => {
+            assert_eq!(
+                diagnostics.memory_recall_vector_readiness_state.as_deref(),
+                Some("candidate_ready")
+            );
+            assert!(diagnostics
+                .memory_recall_vector_candidate_count
+                .is_some_and(|count| count >= 1));
+        }
+        _ => {
+            assert!(diagnostics
+                .memory_recall_vector_readiness_state
+                .as_deref()
+                .is_none());
+            assert!(diagnostics.memory_recall_vector_candidate_count.is_none());
+        }
+    }
     let rendered = format!("{diagnostics:?}");
     assert!(!rendered.contains("query_vector"));
     assert!(!rendered.contains("embedding_vector"));
