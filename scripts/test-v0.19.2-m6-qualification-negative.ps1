@@ -185,6 +185,11 @@ try {
         $candidate.focused_commands[0].command = $candidate.focused_commands[0].command.Replace('cargo test -j 1', 'cargo test')
         $null = Test-V0192M6QualificationInventory -Inventory $candidate
     }
+    Expect-Rejection 'missing-long-command-budget' {
+        $candidate = Copy-Inventory $inventory
+        $candidate.package_commands | Where-Object { $_.id -eq 'g3.05' } | ForEach-Object { $_.Remove('timeout_ms') }
+        $null = Test-V0192M6QualificationInventory -Inventory $candidate
+    }
 
     $crlfPath = Join-Path $targetRoot 'crlf.json'
     [IO.File]::WriteAllText($crlfPath, "{`r`n}`r`n", [Text.UTF8Encoding]::new($false))

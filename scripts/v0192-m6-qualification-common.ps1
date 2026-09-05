@@ -14,6 +14,14 @@ $script:V0192M6Packages = @(
     'zen-agent-presentation', 'zen-agent-tui', 'zen-agent-tui-app', 'zen-agent-acp'
 )
 $script:V0192M6ArtifactNames = @('zen-agent-service', 'zen', 'zen-agent-channeld', 'zen-agent-acp')
+$script:V0192M6LongCommandBudgets = [ordered]@{
+    'g3.01' = 1800000
+    'g3.05' = 3600000
+    'g3.15' = 1800000
+    'g3.18' = 1800000
+    'g4.01' = 10800000
+    'g5.01' = 2700000
+}
 $script:V0192M6FocusedCommands = @(
     'cargo test -p zen-agent-app --test v0192_m1_recall_characterization_smoke',
     'cargo test -p zen-agent-app --test v0192_m2_knowledge_identity_smoke',
@@ -213,6 +221,13 @@ function Test-V0192M6QualificationInventory {
                 [string]$entry.command -eq 'cargo test --workspace -j 1'
             ) 'cargo_single_job'
         }
+    }
+    foreach ($id in $script:V0192M6LongCommandBudgets.Keys) {
+        $found = @($allCommandEntries | Where-Object { [string]$_['id'] -eq $id })
+        Assert-V0192M6 (
+            $found.Count -eq 1 -and $found[0].Contains('timeout_ms') -and
+            [int]$found[0].timeout_ms -ge [int]$script:V0192M6LongCommandBudgets[$id]
+        ) "long_command_budget:$id"
     }
     $focusedCommands = @($Inventory.focused_commands | ForEach-Object { [string]$_['command'] })
     foreach ($command in $script:V0192M6FocusedCommands) {

@@ -53,23 +53,23 @@
     { "id": "g2.11", "command": "pwsh -NoProfile -File scripts/test-v0.19.2-m4-context-evidence-compat.ps1" }
   ],
   "package_commands": [
-    { "id": "g3.01", "command": "cargo test -j 1 -p zen-agent-service" }, { "id": "g3.02", "command": "cargo test -j 1 -p zen-agent-adapters" },
+    { "id": "g3.01", "command": "cargo test -j 1 -p zen-agent-service", "timeout_ms": 1800000 }, { "id": "g3.02", "command": "cargo test -j 1 -p zen-agent-adapters" },
     { "id": "g3.03", "command": "cargo test -j 1 -p zen-agent-domain" }, { "id": "g3.04", "command": "cargo test -j 1 -p zen-agent-ports" },
-    { "id": "g3.05", "command": "cargo test -j 1 -p zen-agent-app" }, { "id": "g3.06", "command": "cargo test -j 1 -p zen-agent-channel-composition" },
+    { "id": "g3.05", "command": "cargo test -j 1 -p zen-agent-app", "timeout_ms": 3600000 }, { "id": "g3.06", "command": "cargo test -j 1 -p zen-agent-channel-composition" },
     { "id": "g3.07", "command": "cargo test -j 1 -p zen-agent-core" }, { "id": "g3.08", "command": "cargo test -j 1 -p zen-agent-llm-bridge" },
     { "id": "g3.09", "command": "cargo test -j 1 -p zen-agent-proto" }, { "id": "g3.10", "command": "cargo test -j 1 -p zen-agent-channeld" },
     { "id": "g3.11", "command": "cargo test -j 1 -p zen-agent-client" }, { "id": "g3.12", "command": "cargo test -j 1 -p zen-agent-cli" },
     { "id": "g3.13", "command": "cargo test -j 1 -p zen-agent-presentation" }, { "id": "g3.14", "command": "cargo test -j 1 -p zen-agent-tui" },
-    { "id": "g3.15", "command": "cargo test -j 1 -p zen-agent-tui-app" }, { "id": "g3.16", "command": "cargo test -j 1 -p zen-agent-acp" }
+    { "id": "g3.15", "command": "cargo test -j 1 -p zen-agent-tui-app", "timeout_ms": 1800000 }, { "id": "g3.16", "command": "cargo test -j 1 -p zen-agent-acp" }
   ],
   "static_commands": [
     { "id": "g3.17", "command": "cargo fmt --all -- --check" },
-    { "id": "g3.18", "command": "cargo clippy -j 1 --workspace --all-targets --no-deps -- -D warnings" }
+    { "id": "g3.18", "command": "cargo clippy -j 1 --workspace --all-targets --no-deps -- -D warnings", "timeout_ms": 1800000 }
   ],
-  "serialized_command": { "id": "g4.01", "command": "cargo test --workspace -j 1" },
+  "serialized_command": { "id": "g4.01", "command": "cargo test --workspace -j 1", "timeout_ms": 10800000 },
   "artifact_names": ["zen-agent-service", "zen", "zen-agent-channeld", "zen-agent-acp"],
   "artifact_commands": [
-    { "id": "g5.01", "command": "cargo build -j 1 --release --bins" }
+    { "id": "g5.01", "command": "cargo build -j 1 --release --bins", "timeout_ms": 2700000 }
   ],
   "excluded_test_helpers": ["mcp_stdio_fixture", "zen-agent-tui-terminal-restore-probe"],
   "qualification_input_paths": [
