@@ -22,7 +22,7 @@ function Invoke-QualificationCommand($Entry, [string]$Root) {
     $timeoutMs = if ($Entry.Contains('timeout_ms')) { [int]$Entry.timeout_ms } else { 600000 }
     $stdout = Join-Path $Root "$id.stdout.log"; $stderr = Join-Path $Root "$id.stderr.log"
     $started = [datetimeoffset]::UtcNow
-    $process = Start-Process -FilePath pwsh -ArgumentList @('-NoProfile','-Command',$command) -WorkingDirectory (Split-Path -Parent $PSScriptRoot) -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Environment @{ RUST_TEST_THREADS = '1' } -PassThru
+    $process = Start-Process -FilePath pwsh -ArgumentList @('-NoProfile','-Command',$command) -WorkingDirectory (Split-Path -Parent $PSScriptRoot) -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Environment @{ RUST_TEST_THREADS = '1'; CARGO_INCREMENTAL = '0' } -PassThru
     $timedOut = -not $process.WaitForExit($timeoutMs)
     if ($timedOut) { $process.Kill($true); $process.WaitForExit() }
     $ended = [datetimeoffset]::UtcNow

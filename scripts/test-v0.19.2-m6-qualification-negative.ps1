@@ -91,7 +91,7 @@ if ($Case -eq 'OrderedController') {
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $artifactRoot 'g5.01.stdout.log') -PathType Leaf) -or (Get-Content -Raw (Join-Path $artifactRoot 'g5.01.stdout.log')).Trim() -cne 'artifact-build') { throw 'v0192-m6.qualification.controller_artifact_command' }
         $threadRoot = Join-Path $root 'test-threads'
         $threadManifest = [ordered]@{ status='PASS'; candidate_source_sha=('d' * 40); command_inventory=[ordered]@{
-            focused=@([ordered]@{id='g1.01';command="if (`$env:RUST_TEST_THREADS -ne '1') { exit 23 }"}); state=@(); package=@(); static=@(); serialized=$null; artifacts=@()
+            focused=@([ordered]@{id='g1.01';command="if (`$env:RUST_TEST_THREADS -ne '1' -or `$env:CARGO_INCREMENTAL -ne '0') { exit 23 }"}); state=@(); package=@(); static=@(); serialized=$null; artifacts=@()
         }}
         $threadManifestPath = Join-Path $root 'test-threads-manifest.json'
         Write-V0192M6CanonicalJson -InputObject $threadManifest -LiteralPath $threadManifestPath
