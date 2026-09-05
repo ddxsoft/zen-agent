@@ -182,7 +182,8 @@ async fn filesystem_skill_catalog_source_revision_changes_when_skill_file_change
     std::fs::create_dir_all(&profile_dir)?;
     std::fs::create_dir_all(&package_dir)?;
     let skill_path = package_dir.join("SKILL.md");
-    let fixed_mtime = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let fixed_mtime =
+        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
     std::fs::write(&skill_path, "---\nname: skill.changed\ndescription: Changed.\nversion: 1.0.0\ncategory: test\n---\nBody v1\n")?;
     std::fs::File::options()
         .write(true)

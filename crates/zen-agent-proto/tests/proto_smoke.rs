@@ -2323,12 +2323,11 @@ fn proto_exposes_m2_stewardship_control_contract() {
     assert_eq!(trigger.kind, "TIME");
     assert_eq!(link.kind, "TASK");
     assert_eq!(tick.ready_follow_up_count, 1);
-    assert_eq!(
-        schedule_created
+    assert!(
+        !schedule_created
             .intent
             .expect("intent")
-            .watch_trigger_created,
-        false
+            .watch_trigger_created
     );
     assert_eq!(schedule_listed.intents[0].recurrence_summary, "DAILY 09:00");
 }

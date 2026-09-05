@@ -6,9 +6,9 @@ use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_app::{
-    evaluate_final_hard_limit_for_test, execute_semantic_fold_for_test,
-    merge_recall_fusion_shadow, plan_normalized_memory_recall,
-    semantic_fold_evaluation_from_execution_result_for_test, SemanticAttemptRegistry,
+    evaluate_final_hard_limit_for_test, execute_semantic_fold_for_test, merge_recall_fusion_shadow,
+    plan_normalized_memory_recall, semantic_fold_evaluation_from_execution_result_for_test,
+    SemanticAttemptRegistry,
 };
 use zen_agent_domain::{
     AssemblyEvidence, BudgetEvidence, CalibrationAttemptState, CalibrationEstimateDecisionReason,
@@ -59,7 +59,10 @@ async fn offline_truth_chain_fuses_identity_and_preserves_guarded_evidence() -> 
         &RecallScoringPolicyV1::release_default(),
     )?;
     assert_eq!(outcome.results.len(), 1);
-    assert_eq!(outcome.diagnostics.adapter_path.as_str(), "hybrid_vector_fts");
+    assert_eq!(
+        outcome.diagnostics.adapter_path.as_str(),
+        "hybrid_vector_fts"
+    );
     assert_eq!(
         outcome
             .results
@@ -110,9 +113,7 @@ async fn semantic_failure_is_typed_and_keeps_deterministic_truth() -> Result<()>
     let (deterministic, rebuild, facts) = semantic_support::fixture()?;
     let immutable_truth = serde_json::to_vec(&deterministic)?;
     let mut config = semantic_support::config(false);
-    config.route_allowlist[0]
-        .data_processing_policy_id
-        .clear();
+    config.route_allowlist[0].data_processing_policy_id.clear();
     let result = execute_semantic_fold_for_test(
         &config,
         Some(&PanicRenderer),
@@ -128,7 +129,10 @@ async fn semantic_failure_is_typed_and_keeps_deterministic_truth() -> Result<()>
     .await?;
 
     assert_eq!(result.semantic_provider_call_count, 0);
-    assert_eq!(result.fallback_reason, Some(SemanticFoldFallbackReason::PolicyMissing));
+    assert_eq!(
+        result.fallback_reason,
+        Some(SemanticFoldFallbackReason::PolicyMissing)
+    );
     assert_eq!(serde_json::to_vec(&result.selected_draft)?, immutable_truth);
 
     let semantic = semantic_fold_evaluation_from_execution_result_for_test(&result);

@@ -8383,7 +8383,8 @@ async fn spawn_test_server_without_background_scheduler_with_config() -> Result<
         Some(layout.profile_dir.clone()),
     )?;
     config.scheduler.enabled = false;
-    let (endpoint, shutdown_tx, server_task) = spawn_service_with_resolved_config(config.clone()).await?;
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_service_with_resolved_config(config.clone()).await?;
     Ok((endpoint, config, shutdown_tx, server_task))
 }
 

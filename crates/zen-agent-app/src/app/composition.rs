@@ -127,20 +127,20 @@ use zen_agent_domain::{
     ApprovalSafetyContext, AutonomyActionKind, AutonomyLevel,
     CalibrationObservationDegradedPayload, CalibrationPolicyV1, ChannelDeliverySourceEvidence,
     ChannelPromptEvidenceRecordedPayload, CompressionLayer, ContextBudgetPolicy,
-    ContextBudgetPolicyOverride, ContextGuardState, ContextReductionPolicy,
-    DelegationScopeId, DeliveryAttemptId, ExecutableSourceLifecycleEvidence,
-    ExecutableSourceLifecycleSnapshot, ExternalSourceId, ExternalSourceKind, FeishuChannelConfig,
-    FollowUpTask, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent,
-    LlmCompactionBreakerPolicy, LlmCompactionMode, LlmCompactionPolicy, McpAuthorizationState,
-    McpCatalogSnapshot, McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryDepositionPolicy,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall,
-    PersonalBudgetLimit, ProviderUsageActualEvidence, RuntimeEventId,
-    RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
-    ScheduledAutomationRun, ScheduledAutomationRunKind, ScheduledAutomationRunState,
-    SchedulerGatePolicy, SemanticFoldRuntimeConfig, SessionId, SkillContextBlock, StewardshipGoal,
-    StewardshipGoalId, TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
-    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord, WatchTrigger, WatchTriggerState,
+    ContextBudgetPolicyOverride, ContextGuardState, ContextReductionPolicy, DelegationScopeId,
+    DeliveryAttemptId, ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
+    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FollowUpTask, GoalMemoryLinkKind,
+    HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionMode,
+    LlmCompactionPolicy, McpAuthorizationState, McpCatalogSnapshot, McpServerCheckEvidence,
+    McpServerOperatorSnapshot, MemoryDepositionPolicy, MemoryEvidenceRetrievalScope,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, ModelToolCall, PersonalBudgetLimit,
+    ProviderUsageActualEvidence, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduledAutomationRun,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
+    SemanticFoldRuntimeConfig, SessionId, SkillContextBlock, StewardshipGoal, StewardshipGoalId,
+    TaskEventRecord, TaskId, TaskLifecycleState, ToolCallCompletedPayload, ToolCallRecord,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
+    WatchTrigger, WatchTriggerState,
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
 use zen_agent_ports::{
@@ -171,12 +171,12 @@ use zen_agent_ports::{
 
 #[path = "composition_helpers.rs"]
 mod composition_helpers;
+pub(crate) use composition_helpers::classify_memory_error_category;
 use composition_helpers::{
     build_recovery_note, build_reduction_metric_sample, compression_layer_from_str,
     digest_context_reduction_policy, is_terminal_task_state, latest_provider_usage_record,
     mcp_server_id_from_normalized_tool_name, nonnegative_sequence_no,
 };
-pub(crate) use composition_helpers::classify_memory_error_category;
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)] // retained for skill-feedback wiring / architecture smoke surface

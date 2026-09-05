@@ -20,7 +20,8 @@ fn current_workspace_artifacts_resolve_to_v0192_and_lockfile_agrees() {
         .expect("cargo metadata");
     assert!(output.status.success(), "cargo metadata must succeed");
 
-    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).expect("metadata JSON");
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("metadata JSON");
     let packages = metadata["packages"].as_array().expect("workspace packages");
     assert_eq!(packages.len(), 16, "workspace package cardinality");
 

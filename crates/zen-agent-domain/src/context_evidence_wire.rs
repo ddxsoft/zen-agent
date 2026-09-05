@@ -323,6 +323,7 @@ impl From<ContextEvidenceProjectionErrorKind> for ContextEvidenceProjectionError
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // Frozen M4 wire payload stays inline.
 pub enum PersistedWireEvidenceV2 {
     Missing,
     Valid(ContextControlEvidenceWireV2),

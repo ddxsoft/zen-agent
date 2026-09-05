@@ -110,9 +110,10 @@ pub struct FrontierEvidence {
     pub semantic_fold: SemanticFoldEvaluation,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SemanticFoldEvaluation {
+    #[default]
     NotEvaluated,
     Evaluated {
         mode: SemanticFoldRuntimeMode,
@@ -128,12 +129,6 @@ pub enum SemanticFoldEvaluation {
         cost_state: SemanticCostState,
         latency_micros: Option<u64>,
     },
-}
-
-impl Default for SemanticFoldEvaluation {
-    fn default() -> Self {
-        Self::NotEvaluated
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
