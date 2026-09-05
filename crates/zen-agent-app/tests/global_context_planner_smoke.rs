@@ -135,7 +135,7 @@ fn planner_rejects_invalid_required_and_traces_all_invalid_optional_shapes() {
         false,
         ContextTrimStrategy::TailOrItemTrim,
     );
-    estimate_mismatch.estimated_units = 3;
+    estimate_mismatch.estimated_units = 1;
     invalid.push(estimate_mismatch);
     let mut structured_too_small = candidate(
         "structured-too-small",
