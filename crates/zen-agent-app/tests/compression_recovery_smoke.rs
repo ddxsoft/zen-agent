@@ -2081,7 +2081,10 @@ async fn resumed_prompt_explains_recovery_inputs_after_projection_reuse() -> Res
         .build_memory_aware()
         .await?;
     let captured = reopened
-        .submit_prompt_and_capture_messages(started.session_id, "follow-up".to_owned())
+        .submit_prompt_and_capture_messages(
+            started.session_id,
+            "M3 recovery hardening follow-up".to_owned(),
+        )
         .await?;
 
     let system = system_prompt(&captured);
