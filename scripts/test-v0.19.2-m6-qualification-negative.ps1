@@ -54,6 +54,14 @@ if ($Case -eq 'GeneratorContract') {
     if ($LASTEXITCODE -ne 0) { throw 'v0192-m6.qualification.generator_contract_failed' }
     exit 0
 }
+if ($Case -eq 'All') {
+    foreach ($name in @('InventoryContract', 'CandidateFreeze', 'ProviderContinuity', 'OrderedController', 'TemplateContract', 'GeneratorContract')) {
+        & pwsh -NoProfile -File $PSCommandPath -Case $name
+        if ($LASTEXITCODE -ne 0) { throw "v0192-m6.qualification.all_failed:$name" }
+    }
+    Write-Output 'v0.19.2 M6 qualification negative cases status=PASS'
+    exit 0
+}
 if ($Case -eq 'OrderedController') {
     $root = Join-Path $repoRoot ('target/v0.19.2-m6/controller-negative-' + [guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($root) | Out-Null
