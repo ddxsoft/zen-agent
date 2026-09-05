@@ -200,6 +200,15 @@ try {
     if ($canonicalText -cne '{"a":{"a":false,"b":true},"z":1}' + "`n") {
         throw 'v0192-m6.qualification.canonical_json_order'
     }
+    $stringArrayPath = Join-Path $targetRoot 'string-array.json'
+    Write-V0192M6CanonicalJson -InputObject ([ordered]@{
+        artifact_names = @('zen-agent-service', 'zen')
+        rustc_version = 'rustc 1.91.1 (ed61e7d7e 2025-11-07)'
+    }) -LiteralPath $stringArrayPath
+    $stringArrayText = Get-Content -Raw -LiteralPath $stringArrayPath
+    if ($stringArrayText -cne '{"artifact_names":["zen-agent-service","zen"],"rustc_version":"rustc 1.91.1 (ed61e7d7e 2025-11-07)"}' + "`n") {
+        throw "v0192-m6.qualification.canonical_json_string_array:$stringArrayText"
+    }
     Expect-Rejection 'malformed-artifact-digest' {
         New-V0192M6GateResult -GateId 'g1.01' -Command 'cargo test -p zen-agent-app' `
             -StartedAt ([datetimeoffset]::UtcNow) -EndedAt ([datetimeoffset]::UtcNow) -ExitCode 0 `

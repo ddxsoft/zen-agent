@@ -120,6 +120,8 @@ function ConvertTo-V0192M6CanonicalValue {
     param([Parameter(Mandatory)][AllowNull()]$Value)
 
     if ($null -eq $Value) { return $null }
+    if ($Value -is [string]) { return [string]$Value }
+    if ($Value -is [bool] -or $Value -is [ValueType]) { return $Value }
     if ($Value -is [Collections.IDictionary]) {
         $canonical = [ordered]@{}
         foreach ($key in @($Value.Keys | ForEach-Object { [string]$_ } | Sort-Object -CaseSensitive)) {
@@ -132,8 +134,12 @@ function ConvertTo-V0192M6CanonicalValue {
         foreach ($property in $Value.PSObject.Properties) { $map[$property.Name] = $property.Value }
         return ConvertTo-V0192M6CanonicalValue -Value $map
     }
-    if ($Value -is [Collections.IEnumerable] -and $Value -isnot [string]) {
-        return @($Value | ForEach-Object { ConvertTo-V0192M6CanonicalValue -Value $_ })
+    if ($Value -is [Collections.IEnumerable]) {
+        $items = [Collections.Generic.List[object]]::new()
+        foreach ($item in $Value) {
+            $items.Add((ConvertTo-V0192M6CanonicalValue -Value $item))
+        }
+        return , $items.ToArray()
     }
     return $Value
 }

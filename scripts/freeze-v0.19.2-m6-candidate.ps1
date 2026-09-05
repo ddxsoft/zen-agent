@@ -102,7 +102,7 @@ try {
         m5_bound_path_blobs = [ordered]@{ }
         command_inventory = [ordered]@{ focused = $inventory.focused_commands; state = $inventory.state_commands; package = $inventory.package_commands; static = $inventory.static_commands; serialized = $inventory.serialized_command; artifacts = $inventory.artifact_commands }
         target_triple = (& rustc -vV | Select-String '^host:' | ForEach-Object { $_.Line.Split(':', 2)[1].Trim() })
-        build_profile = 'release'; rustc_version = (& rustc -V); cargo_version = (& cargo -V)
+        build_profile = 'release'; rustc_version = [string](& rustc -V); cargo_version = [string](& cargo -V)
         os_description = [Runtime.InteropServices.RuntimeInformation]::OSDescription; processor_count = [Environment]::ProcessorCount
         created_at = [datetimeoffset]::UtcNow.ToString('o')
     }
