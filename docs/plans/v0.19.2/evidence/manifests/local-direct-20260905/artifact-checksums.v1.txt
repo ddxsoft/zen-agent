@@ -1,0 +1,5 @@
+# v0.19.2-m6 local-direct-20260905 artifact checksums
+zen-agent-service.exe 23e8c133fbbc4b59ca95162379274724a32df5abb1eecce569e388da4e31f51f
+zen.exe 2f35af7ac1d33152d4f695a93200d7b1d1e2e9c1b579458ebb8797a09c732f92
+zen-agent-channeld.exe a460aed68ac19468944e1de49a98e1e07ae079a50dc7d190d664c1e9cd5daad0
+zen-agent-acp.exe 5346dbeb0329badf1e97025cc5ba21dc23da7dd22cea884e19a62243d4f11c0c
