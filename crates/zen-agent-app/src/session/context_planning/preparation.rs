@@ -3,7 +3,8 @@ use std::{error::Error as StdError, fmt, time::Instant};
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ChatCompletionRequest, ContextBudgetEnvelope, ContextPlanningError, ContextPlanningRuntimeMode,
+    ChatCompletionRequest, ContextBudgetEnvelope, ContextPlanningError,
+    ContextPlanningPolicyNormalizationReason, ContextPlanningRuntimeMode, ContextPolicySource,
     EffectiveToolNamePolicy, FinalGuardState, GlobalBudgetPlanInput, ModelMessage,
     PromptAssemblyPlan, ToolNameProjectionSnapshot, ToolSpec,
 };
@@ -67,6 +68,8 @@ pub(crate) struct PreparedProviderAttempt {
     pub canonical_tools: Vec<ToolSpec>,
     pub tool_name_projection: ToolNameProjectionSnapshot,
     pub request_source: ContextPlanningRuntimeMode,
+    pub policy_source: ContextPolicySource,
+    pub normalization_reason: Option<ContextPlanningPolicyNormalizationReason>,
     pub shadow_trace: ContextPlanningShadowTrace,
     pub estimate: ContextUnitEstimate,
     pub raw_estimate: ContextUnitEstimate,
@@ -372,6 +375,8 @@ pub(crate) async fn prepare_provider_attempt(
         canonical_tools: projected.canonical_tools,
         tool_name_projection: projected.projection,
         request_source: input.mode,
+        policy_source: input.seed.policy_source,
+        normalization_reason: input.seed.normalization_reason,
         shadow_trace,
         estimate,
         raw_estimate,

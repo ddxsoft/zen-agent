@@ -378,6 +378,8 @@ pub(crate) fn for_provider_attempt(
         evidence.assembly.estimated_input_units = plan.estimated_input_units;
     }
     evidence.assembly.request_source = planning.request_source;
+    evidence.assembly.policy_source = planning.policy_source;
+    evidence.assembly.normalization_reason = planning.normalization_reason;
     if let Some(remeasurement) = &planning.shadow_trace.remeasurement {
         evidence.assembly.rendered_input_units = remeasurement.rendered_input_units;
         evidence.assembly.estimate_drift_units = remeasurement.drift_units;
