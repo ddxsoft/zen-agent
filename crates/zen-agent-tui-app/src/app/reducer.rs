@@ -85,8 +85,8 @@ fn reduce_bootstrap(state: &mut AppState, watch_mode: WatchMode) -> Reduction {
     state.dirty.header = true;
     state.dirty.sessions = true;
     state.dirty.status_bar = true;
-    let connect = state.issue_effect(EffectKind::Connect);
-    let list = state.issue_effect(EffectKind::ListSessions);
+    let connect = state.issue_root_effect(EffectKind::Connect);
+    let list = state.issue_root_effect(EffectKind::ListSessions);
     Reduction::changed(vec![connect, list])
 }
 
@@ -271,22 +271,6 @@ fn reduce_watch_mode_changed(
     }
 }
 
-fn reduce_stale_completion(state: &mut AppState, completion: EffectCompletion) -> Reduction {
-    match completion.result {
-        EffectResult::Connected if state.connection == ConnectionState::Connecting => {
-            state.connection = ConnectionState::Connected;
-            state.dirty.header = true;
-            state.dirty.status_bar = true;
-            Reduction::changed(Vec::new())
-        }
-        EffectResult::SessionsListed(summaries) => {
-            apply_sessions_listed(state, summaries);
-            Reduction::changed(Vec::new())
-        }
-        _ => Reduction::unchanged(),
-    }
-}
-
 fn apply_sessions_listed(state: &mut AppState, summaries: Vec<SessionSummary>) {
     state.session.summaries = summaries;
     state.session.highlighted_index = selected_summary_index(state)
@@ -298,10 +282,8 @@ fn apply_sessions_listed(state: &mut AppState, summaries: Vec<SessionSummary>) {
 }
 
 fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Reduction {
-    if completion.scope != state.effect_scope()
-        || !state.session.active_effects.contains(&completion.id)
-    {
-        return reduce_stale_completion(state, completion);
+    if !state.completion_is_active(&completion) {
+        return Reduction::unchanged();
     }
 
     let result_is_eligible = match &completion.result {
@@ -436,10 +418,8 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             blocks,
             applied_sequence,
         } => {
-            if projection_is_at_least_as_rich(
-                state.conversation.scrollback.store.blocks(),
-                &blocks,
-            ) {
+            if projection_is_at_least_as_rich(state.conversation.scrollback.store.blocks(), &blocks)
+            {
                 replace_session_projection(
                     state,
                     blocks,
@@ -609,11 +589,17 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             disposition,
             ..
         } => {
+            let refresh_sessions = state
+                .conversation
+                .pending_user
+                .as_ref()
+                .is_some_and(|pending| pending.refresh_sessions_on_success)
+                && blocks
+                    .iter()
+                    .any(|block| matches!(block, ConversationBlock::User(_)));
             clear_interrupt_posture(state);
-            if projection_is_at_least_as_rich(
-                state.conversation.scrollback.store.blocks(),
-                &blocks,
-            ) {
+            if projection_is_at_least_as_rich(state.conversation.scrollback.store.blocks(), &blocks)
+            {
                 replace_session_projection(
                     state,
                     blocks,
@@ -630,6 +616,9 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             state.composer.submission = SubmissionState::Idle;
             state.dirty.composer = true;
             state.dirty.status_bar = true;
+            if refresh_sessions && state.can_issue_effects(1) {
+                effects.push(state.issue_root_effect(EffectKind::ListSessions));
+            }
             if disposition == SubmitDisposition::WaitingApproval {
                 state.notifications.push(AppNotice {
                     code: AppNoticeCode::ApprovalRequiresLegacy,
@@ -997,6 +986,13 @@ fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
         return invalid_action(state);
     }
 
+    let refresh_sessions_on_success = !state
+        .conversation
+        .scrollback
+        .store
+        .blocks()
+        .iter()
+        .any(|block| matches!(block, ConversationBlock::User(_)));
     let text = std::mem::take(&mut state.composer.buffer);
     record_history(&mut state.composer.history, &text);
     state.composer.cursor = 0;
@@ -1013,6 +1009,7 @@ fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
         effect_id: effect.id,
         scope: effect.scope.clone(),
         text,
+        refresh_sessions_on_success,
     });
     state.dirty.composer = true;
     state.dirty.conversation = true;

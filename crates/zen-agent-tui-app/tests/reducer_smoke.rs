@@ -3,7 +3,7 @@ use zen_agent_presentation::{
 };
 use zen_agent_tui_app::app::{
     reduce, Action, AppNoticeCode, AppState, ComposerAction, ConnectionState, ConversationBlock,
-    FocusTarget, NavigationAction, OverlayKind, ProjectedServiceBatch, RecoveryState,
+    FocusTarget, NavigationAction, OverlayKind, ProjectedServiceBatch, RecoveryState, Reduction,
     ServiceAction, SessionAction, SessionSummary, SubmissionState, SubmitDisposition,
     TerminalAction, WatchMode,
 };
@@ -109,6 +109,144 @@ fn conversation_safe_texts(state: &AppState) -> Vec<&str> {
         .iter()
         .map(ConversationBlock::safe_text)
         .collect()
+}
+
+fn submit_first_confirmed_user(state: &mut AppState, text: &str) -> (Effect, Reduction) {
+    state.session.selected_session_id = Some("session-1".to_owned());
+    state.composer.buffer = text.to_owned();
+    state.composer.cursor = text.len();
+    let submit = reduce(
+        state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    )
+    .effects
+    .into_iter()
+    .find(|effect| matches!(effect.kind, EffectKind::SubmitPrompt { .. }))
+    .expect("submit effect");
+    let reconciliation = reduce(
+        state,
+        Action::EffectCompleted(EffectCompletion {
+            id: submit.id,
+            scope: submit.scope.clone(),
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: vec![ConversationBlock::User(user_block("user-1", 1, text))],
+                applied_sequence: 1,
+                disposition: SubmitDisposition::Completed,
+            },
+        }),
+    );
+    (submit, reconciliation)
+}
+
+#[test]
+fn first_confirmed_user_submit_issues_one_root_list_refresh() {
+    let mut state = AppState::default();
+    let (_, reconciliation) = submit_first_confirmed_user(&mut state, "first prompt");
+
+    let refreshes = reconciliation
+        .effects
+        .iter()
+        .filter(|effect| matches!(effect.kind, EffectKind::ListSessions))
+        .collect::<Vec<_>>();
+    assert_eq!(refreshes.len(), 1);
+    assert_eq!(refreshes[0].scope, EffectScope::root());
+}
+
+#[test]
+fn later_confirmed_user_submit_does_not_refresh_title_again() {
+    let mut state = AppState::default();
+    let (_, first) = submit_first_confirmed_user(&mut state, "first prompt");
+    let refresh = first
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::ListSessions))
+        .expect("first submit refreshes sessions");
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: refresh.id,
+            scope: refresh.scope,
+            result: EffectResult::SessionsListed(Vec::new()),
+        }),
+    );
+    state.composer.buffer = "second prompt".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+    let submit = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    )
+    .effects
+    .into_iter()
+    .find(|effect| matches!(effect.kind, EffectKind::SubmitPrompt { .. }))
+    .expect("second submit effect");
+    let reconciliation = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: submit.id,
+            scope: submit.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: vec![
+                    ConversationBlock::User(user_block("user-1", 1, "first prompt")),
+                    ConversationBlock::User(user_block("user-2", 2, "second prompt")),
+                ],
+                applied_sequence: 2,
+                disposition: SubmitDisposition::Completed,
+            },
+        }),
+    );
+
+    assert!(reconciliation
+        .effects
+        .iter()
+        .all(|effect| !matches!(effect.kind, EffectKind::ListSessions)));
+}
+
+#[test]
+fn superseded_root_session_list_cannot_overwrite_newer_summaries() {
+    let mut state = AppState::default();
+    let original = reduce(
+        &mut state,
+        Action::Bootstrap {
+            watch_mode: WatchMode::Stream,
+        },
+    )
+    .effects
+    .into_iter()
+    .find(|effect| matches!(effect.kind, EffectKind::ListSessions))
+    .expect("bootstrap list effect");
+    let (_, reconciliation) = submit_first_confirmed_user(&mut state, "first prompt");
+    let refresh = reconciliation
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::ListSessions))
+        .expect("title refresh effect");
+
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: refresh.id,
+            scope: refresh.scope,
+            result: EffectResult::SessionsListed(vec![SessionSummary {
+                session_id: "new".to_owned(),
+                title: "new".to_owned(),
+            }]),
+        }),
+    );
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: original.id,
+            scope: original.scope,
+            result: EffectResult::SessionsListed(vec![SessionSummary {
+                session_id: "old".to_owned(),
+                title: "old".to_owned(),
+            }]),
+        }),
+    );
+
+    assert_eq!(state.session.summaries[0].session_id, "new");
 }
 
 #[test]
@@ -583,7 +721,11 @@ fn selecting_a_session_keeps_conversation_viewport_so_history_paints() {
                 session_id: "session-1".to_owned(),
                 blocks: vec![
                     ConversationBlock::User(user_block("user-1", 2, "你是谁")),
-                    ConversationBlock::Assistant(assistant_block("assistant-1", 3, "我是 zen-agent")),
+                    ConversationBlock::Assistant(assistant_block(
+                        "assistant-1",
+                        3,
+                        "我是 zen-agent",
+                    )),
                 ],
                 applied_sequence: 3,
                 pending_approval: None,
@@ -591,7 +733,10 @@ fn selecting_a_session_keeps_conversation_viewport_so_history_paints() {
         }),
     );
 
-    assert_eq!(conversation_safe_texts(&state), ["你是谁", "我是 zen-agent"]);
+    assert_eq!(
+        conversation_safe_texts(&state),
+        ["你是谁", "我是 zen-agent"]
+    );
     assert!(state.conversation.scrollback.index.total_height() > before_height);
     let visible = state
         .conversation
@@ -809,10 +954,7 @@ fn submit_reconcile_keeps_live_assistant_when_transcript_omits_it() {
             approval_event: None,
         })),
     );
-    assert_eq!(
-        conversation_safe_texts(&state),
-        ["hello", "你好，我是助手"]
-    );
+    assert_eq!(conversation_safe_texts(&state), ["hello", "你好，我是助手"]);
 
     reduce(
         &mut state,
@@ -828,10 +970,7 @@ fn submit_reconcile_keeps_live_assistant_when_transcript_omits_it() {
         }),
     );
 
-    assert_eq!(
-        conversation_safe_texts(&state),
-        ["hello", "你好，我是助手"]
-    );
+    assert_eq!(conversation_safe_texts(&state), ["hello", "你好，我是助手"]);
     assert!(state.conversation.scrollback.viewport.follow());
     assert_eq!(state.conversation.applied_sequence, 8);
     assert_eq!(state.conversation.pending_user, None);

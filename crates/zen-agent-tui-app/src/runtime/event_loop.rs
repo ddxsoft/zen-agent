@@ -269,9 +269,8 @@ where
         report: &mut CycleReport,
         effects: &mut Vec<Effect>,
     ) {
-        if batch.scope != self.state.effect_scope()
-            || self.active_watch_id != Some(batch.effect_id)
-            || !self.state.session.active_effects.contains(&batch.effect_id)
+        if self.active_watch_id != Some(batch.effect_id)
+            || !self.state.effect_is_active(batch.effect_id, &batch.scope)
             || self.state.session.selected_session_id.as_deref() != Some(batch.session_id.as_str())
         {
             report.stale_service_batches += 1;
@@ -330,8 +329,7 @@ where
         report: &mut CycleReport,
         effects: &mut Vec<Effect>,
     ) {
-        let live = completion.scope == self.state.effect_scope()
-            && self.state.session.active_effects.contains(&completion.id);
+        let live = self.state.completion_is_active(&completion);
         if live {
             let reset_cursor = match &completion.result {
                 EffectResult::SessionLoaded {

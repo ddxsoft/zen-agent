@@ -68,6 +68,8 @@ pub struct SessionState {
     pub generation: u64,
     pub(crate) next_effect_id: u64,
     pub(crate) active_effects: BTreeSet<EffectId>,
+    pub(crate) active_root_effects: BTreeSet<EffectId>,
+    pub(crate) latest_sessions_effect: Option<EffectId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -116,6 +118,7 @@ pub struct PendingUserProjection {
     pub effect_id: EffectId,
     pub scope: EffectScope,
     pub text: String,
+    pub refresh_sessions_on_success: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -558,6 +561,8 @@ impl Default for SessionState {
             generation: 0,
             next_effect_id: 1,
             active_effects: BTreeSet::new(),
+            active_root_effects: BTreeSet::new(),
+            latest_sessions_effect: None,
         }
     }
 }
@@ -607,19 +612,7 @@ impl AppState {
     }
 
     pub(crate) fn issue_effect(&mut self, kind: EffectKind) -> Effect {
-        debug_assert!(self.can_issue_effects(1));
-        let id = EffectId(self.session.next_effect_id);
-        self.session.next_effect_id = self
-            .session
-            .next_effect_id
-            .checked_add(1)
-            .expect("reducer checks effect identity capacity before issuing");
-        self.session.active_effects.insert(id);
-        Effect::new(id, self.effect_scope(), kind)
-    }
-
-    pub(crate) fn retire_effect(&mut self, id: EffectId) -> bool {
-        self.session.active_effects.remove(&id)
+        self.issue_session_effect(kind)
     }
 
     pub fn effect_scope(&self) -> EffectScope {

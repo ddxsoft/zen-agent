@@ -137,6 +137,12 @@ pub enum EffectResult {
     Failed(EffectFailureCode),
 }
 
+impl EffectResult {
+    pub const fn is_sessions_listed(&self) -> bool {
+        matches!(self, Self::SessionsListed(_))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedApproval {
     pub approval_request_id: String,
