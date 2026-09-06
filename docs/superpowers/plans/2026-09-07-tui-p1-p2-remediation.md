@@ -234,9 +234,9 @@ pub enum SessionCreationState {
 }
 ```
 
-`CreateSession` calls `zen_agent_client::start_session(self.endpoint.clone())`. `SessionCreated` selects the returned ID, increments generation, and issues LoadSession. The created-session LoadSession completion issues WatchEvents and, when a pending message exists, SubmitPrompt in the same reduction; executor watch readiness gates the submit.
+`CreateSession` calls `zen_agent_client::start_session(self.endpoint.clone())`. `SessionCreated` selects the returned ID, increments generation, and issues LoadSession. The created-session LoadSession completion issues WatchEvents and, when a pending message exists, SubmitPrompt in the same reduction; executor watch readiness gates the submit. A pre-submit WatchFailed leaves `PendingFirstSubmit` intact while Task 3 recovery runs. Recovery success continues the gated SubmitPrompt; reconnect exhaustion restores the retained message.
 
-Extend confirmation with `Confirmation::AbandonAndCreateSession`. `/new` calls the same lifecycle with `pending: None`. On CreateSessionFailed or created-session LoadSessionFailed, call one `restore_pending_first_submit` helper and leave no creation posture behind.
+Extend confirmation with `Confirmation::AbandonAndCreateSession`. `/new` calls the same lifecycle with `pending: None`. On CreateSessionFailed or created-session LoadSessionFailed, call one `restore_pending_first_submit` helper and leave no creation posture behind. Do not restore on the first WatchFailed.
 
 - [ ] **Step 4: Run lifecycle and effect tests GREEN**
 

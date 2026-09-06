@@ -47,7 +47,7 @@ When the user submits a non-empty composer buffer without a selected session:
 
 The user must not press Enter a second time. The executor may retain its existing submit-waits-for-watch-ready contract.
 
-If creation, initial load, or pre-submit watch establishment fails, restore the exact original text and cursor-valid composer state. A created session remains service-owned and may appear in the next list refresh; the client does not attempt destructive rollback.
+If creation or initial load fails, restore the exact original text and cursor-valid composer state. If pre-submit watch establishment fails, retain the message while the bounded recovery state machine runs; recovery success continues the submit automatically, while reconnect exhaustion restores the exact original text. A created session remains service-owned and may appear in the next list refresh; the client does not attempt destructive rollback.
 
 ### 3.2 Explicit new session
 
@@ -137,6 +137,7 @@ The number of database queries is constant with respect to the number of returne
 
 - `CreateSessionFailed`: restore the retained first message and leave selection unchanged.
 - `LoadSessionFailed` during lazy creation: restore the retained message; retain the created service session.
+- pre-submit `WatchFailed`: retain the message through attempts 1-5; restore it only on `ReconnectExhausted`.
 - `WatchFailed`: enter degraded recovery instead of remaining connected.
 - `ReconnectFailed`: schedule the next bounded attempt or emit `ReconnectExhausted` after attempt 5.
 - `RefreshSessionsFailed`: retain the last good list and active conversation.
@@ -152,7 +153,8 @@ Every behavior change follows RED, GREEN, and focused regression before the next
 
 - submitting without a session issues `CreateSession` rather than `InvalidAction`;
 - creation success selects the new session and ultimately submits the original message;
-- creation, load, and pre-submit watch failure restore the original message;
+- creation and load failure restore the original message;
+- pre-submit watch failure retains the message through recovery and restores it only after attempt 5 fails;
 - `/new` creates an empty selected session;
 - unsafe abandonment requires confirmation.
 
