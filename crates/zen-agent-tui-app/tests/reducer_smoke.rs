@@ -20,6 +20,33 @@ fn state_with_selected_session() -> AppState {
     state
 }
 
+fn state_with_loaded_session() -> AppState {
+    let mut state = AppState::default();
+    let selection = reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    let load = selection
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::LoadSession { .. }))
+        .expect("select emits load");
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: load.id,
+            scope: load.scope,
+            result: EffectResult::SessionLoaded {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 0,
+                pending_approval: None,
+            },
+        }),
+    );
+    state
+}
+
 fn selected_state_at_sequence(sequence: u64) -> (AppState, EffectScope) {
     let mut state = AppState::default();
     reduce(
@@ -47,7 +74,8 @@ fn assistant_block(id: &str, sequence: u64, text: &str) -> MessageBlock {
 }
 
 fn pending_submit_state() -> (AppState, Effect) {
-    let (mut state, _) = selected_state_at_sequence(0);
+    let mut state = state_with_loaded_session();
+    state.conversation.applied_sequence = 0;
     state.composer.buffer = "hello".to_owned();
     state.composer.cursor = 5;
     let reduction = reduce(
@@ -55,6 +83,69 @@ fn pending_submit_state() -> (AppState, Effect) {
         Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
     );
     (state, reduction.effects[0].clone())
+}
+
+fn user_block(id: &str, sequence: u64, text: &str) -> MessageBlock {
+    MessageBlock {
+        meta: BlockMeta {
+            id: BlockId(id.to_owned()),
+            revision: sequence,
+            stream_key: None,
+            sequence_no: Some(sequence),
+            occurred_at: None,
+            sensitivity: Sensitivity::OperatorSafe,
+            collapse: CollapsePosture::NeverCollapse,
+        },
+        text: text.to_owned(),
+    }
+}
+
+fn conversation_safe_texts(state: &AppState) -> Vec<&str> {
+    state
+        .conversation
+        .scrollback
+        .store
+        .blocks()
+        .iter()
+        .map(ConversationBlock::safe_text)
+        .collect()
+}
+
+#[test]
+fn connect_completion_marks_connected_after_bootstrap_then_select() {
+    let mut state = AppState::default();
+    let bootstrap = reduce(
+        &mut state,
+        Action::Bootstrap {
+            watch_mode: WatchMode::Stream,
+        },
+    );
+    let connect = bootstrap
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::Connect))
+        .expect("bootstrap emits connect");
+
+    reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    assert_eq!(state.connection, ConnectionState::Connecting);
+    assert_eq!(
+        state.session.selected_session_id.as_deref(),
+        Some("session-1")
+    );
+
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: connect.id,
+            scope: connect.scope,
+            result: EffectResult::Connected,
+        }),
+    );
+
+    assert_eq!(state.connection, ConnectionState::Connected);
 }
 
 #[test]
@@ -463,6 +554,291 @@ fn focus_cycles_and_overlay_restores_previous_focus() {
 }
 
 #[test]
+fn selecting_a_session_keeps_conversation_viewport_so_history_paints() {
+    let mut state = AppState::default();
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 100,
+            height: 40,
+        }),
+    );
+    let before_height = state.conversation.scrollback.index.total_height();
+    let selection = reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    let load = selection
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::LoadSession { .. }))
+        .expect("select emits load");
+
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: load.id,
+            scope: load.scope,
+            result: EffectResult::SessionLoaded {
+                session_id: "session-1".to_owned(),
+                blocks: vec![
+                    ConversationBlock::User(user_block("user-1", 2, "你是谁")),
+                    ConversationBlock::Assistant(assistant_block("assistant-1", 3, "我是 zen-agent")),
+                ],
+                applied_sequence: 3,
+                pending_approval: None,
+            },
+        }),
+    );
+
+    assert_eq!(conversation_safe_texts(&state), ["你是谁", "我是 zen-agent"]);
+    assert!(state.conversation.scrollback.index.total_height() > before_height);
+    let visible = state
+        .conversation
+        .scrollback
+        .viewport
+        .visible_range(&state.conversation.scrollback.index);
+    assert!(!visible.paint_segments.is_empty());
+}
+
+#[test]
+fn second_submit_reconcile_keeps_history_paintable() {
+    let mut state = AppState::default();
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 100,
+            height: 40,
+        }),
+    );
+    let selection = reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    let load = selection
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::LoadSession { .. }))
+        .expect("select emits load");
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: load.id,
+            scope: load.scope,
+            result: EffectResult::SessionLoaded {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 0,
+                pending_approval: None,
+            },
+        }),
+    );
+
+    state.composer.buffer = "first".to_owned();
+    state.composer.cursor = 5;
+    let first = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    )
+    .effects[0]
+        .clone();
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: first.id,
+            scope: first.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: vec![
+                    ConversationBlock::User(user_block("user-1", 1, "first")),
+                    ConversationBlock::Assistant(assistant_block("assistant-1", 2, "reply-1")),
+                ],
+                applied_sequence: 10,
+                disposition: SubmitDisposition::Completed,
+            },
+        }),
+    );
+
+    state.composer.buffer = "second".to_owned();
+    state.composer.cursor = 6;
+    let second = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    )
+    .effects[0]
+        .clone();
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: second.id,
+            scope: second.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: vec![
+                    ConversationBlock::User(user_block("user-1", 1, "first")),
+                    ConversationBlock::Assistant(assistant_block("assistant-1", 2, "reply-1")),
+                    ConversationBlock::User(user_block("user-2", 11, "second")),
+                    ConversationBlock::Assistant(assistant_block("assistant-2", 12, "reply-2")),
+                ],
+                applied_sequence: 20,
+                disposition: SubmitDisposition::Completed,
+            },
+        }),
+    );
+
+    assert_eq!(
+        conversation_safe_texts(&state),
+        ["first", "reply-1", "second", "reply-2"]
+    );
+    let visible = state
+        .conversation
+        .scrollback
+        .viewport
+        .visible_range(&state.conversation.scrollback.index);
+    assert!(!visible.paint_segments.is_empty());
+}
+
+#[test]
+fn empty_resync_does_not_wipe_existing_conversation() {
+    let mut state = state_with_loaded_session();
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 100,
+            height: 40,
+        }),
+    );
+    state.conversation.scrollback.replace_all(vec![
+        ConversationBlock::User(user_block("user-1", 1, "first")),
+        ConversationBlock::Assistant(assistant_block("assistant-1", 2, "reply-1")),
+    ]);
+    let scope = state.effect_scope();
+    let resync = reduce(
+        &mut state,
+        Action::Service(ServiceAction::SequenceGap {
+            scope,
+            session_id: "session-1".to_owned(),
+            expected: 3,
+            observed: 9,
+        }),
+    )
+    .effects
+    .into_iter()
+    .find(|effect| matches!(effect.kind, EffectKind::ResyncSession { .. }))
+    .expect("gap emits resync");
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: resync.id,
+            scope: resync.scope,
+            result: EffectResult::SessionResynced {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 10,
+            },
+        }),
+    );
+
+    assert_eq!(conversation_safe_texts(&state), ["first", "reply-1"]);
+}
+
+#[test]
+fn zero_size_resize_does_not_clear_conversation_viewport() {
+    let mut state = AppState::default();
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 100,
+            height: 40,
+        }),
+    );
+    let before = state.conversation.scrollback.layout.width;
+    assert!(before > 0);
+
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 100,
+            height: 1,
+        }),
+    );
+
+    assert_eq!(state.conversation.scrollback.layout.width, before);
+}
+
+#[test]
+fn submit_while_selected_session_is_loading_keeps_draft() {
+    let mut state = state_with_selected_session();
+    state.composer.buffer = "hello".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+
+    let reduction = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    );
+
+    assert!(reduction.effects.is_empty());
+    assert_eq!(state.composer.buffer, "hello");
+    assert_eq!(state.composer.submission, SubmissionState::Idle);
+    assert_eq!(state.conversation.pending_user, None);
+    assert_eq!(
+        state.notifications.back().map(|notice| notice.code),
+        Some(AppNoticeCode::InvalidAction)
+    );
+}
+
+#[test]
+fn submit_reconcile_keeps_live_assistant_when_transcript_omits_it() {
+    let (mut state, submit) = pending_submit_state();
+    let scope = submit.scope.clone();
+    reduce(
+        &mut state,
+        Action::Service(ServiceAction::EventsApplied(ProjectedServiceBatch {
+            scope: scope.clone(),
+            session_id: "session-1".to_owned(),
+            through_sequence: 5,
+            conversation: vec![
+                ConversationBlock::User(user_block("user-1", 4, "hello")),
+                ConversationBlock::Assistant(assistant_block("assistant-1", 5, "你好，我是助手")),
+            ],
+            stream_postures: Vec::new(),
+            task: None,
+            tool: None,
+            approval: None,
+            error: None,
+            approval_event: None,
+        })),
+    );
+    assert_eq!(
+        conversation_safe_texts(&state),
+        ["hello", "你好，我是助手"]
+    );
+
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: submit.id,
+            scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: vec![ConversationBlock::User(user_block("user-1", 4, "hello"))],
+                applied_sequence: 8,
+                disposition: SubmitDisposition::Completed,
+            },
+        }),
+    );
+
+    assert_eq!(
+        conversation_safe_texts(&state),
+        ["hello", "你好，我是助手"]
+    );
+    assert!(state.conversation.scrollback.viewport.follow());
+    assert_eq!(state.conversation.applied_sequence, 8);
+    assert_eq!(state.conversation.pending_user, None);
+    assert_eq!(state.composer.submission, SubmissionState::Idle);
+}
+
+#[test]
 fn submit_without_session_is_a_typed_invalid_action_notice() {
     let mut state = AppState::default();
     state.composer.buffer = "hello".to_owned();
@@ -567,7 +943,7 @@ fn selecting_current_session_again_is_an_exact_noop() {
 
 #[test]
 fn submit_moves_buffer_to_pending_projection_and_emits_exact_effect() {
-    let mut state = state_with_selected_session();
+    let mut state = state_with_loaded_session();
     reduce(
         &mut state,
         Action::Composer(ComposerAction::ReplaceBuffer("hello".to_owned())),
@@ -611,7 +987,7 @@ fn submit_moves_buffer_to_pending_projection_and_emits_exact_effect() {
 
 #[test]
 fn matching_submit_reconcile_clears_pending_posture() {
-    let mut state = state_with_selected_session();
+    let mut state = state_with_loaded_session();
     state.composer.buffer = "hello".to_owned();
     state.composer.cursor = 5;
     let submitted = reduce(
@@ -642,7 +1018,7 @@ fn matching_submit_reconcile_clears_pending_posture() {
 
 #[test]
 fn matching_submit_failure_restores_draft_and_emits_typed_notice() {
-    let mut state = state_with_selected_session();
+    let mut state = state_with_loaded_session();
     state.composer.buffer = "retry me".to_owned();
     state.composer.cursor = state.composer.buffer.len();
     let submitted = reduce(
@@ -673,7 +1049,7 @@ fn matching_submit_failure_restores_draft_and_emits_typed_notice() {
 
 #[test]
 fn wrong_identity_submit_completion_cannot_clear_pending_state() {
-    let mut state = state_with_selected_session();
+    let mut state = state_with_loaded_session();
     state.composer.buffer = "hello".to_owned();
     state.composer.cursor = 5;
     let submitted = reduce(
@@ -746,7 +1122,7 @@ fn alt_enter_action_inserts_a_newline_without_submitting() {
 
 #[test]
 fn activate_on_composer_submits_with_configured_preview_skills() {
-    let mut state = state_with_selected_session();
+    let mut state = state_with_loaded_session();
     reduce(
         &mut state,
         Action::Composer(ComposerAction::ConfigureSkills(vec![
@@ -940,6 +1316,29 @@ fn sessions_drawer_allows_its_own_highlight_and_activate_actions() {
         &activated.effects[1].kind,
         EffectKind::LoadSession { session_id } if session_id == "session-2"
     ));
+    assert_eq!(state.overlay, None);
+    assert_eq!(state.focus, FocusTarget::Composer);
+}
+
+#[test]
+fn activating_the_current_session_from_the_sessions_overlay_returns_to_chat() {
+    let mut state = AppState::default();
+    state.session.summaries = vec![SessionSummary {
+        session_id: "session-1".to_owned(),
+        title: "one".to_owned(),
+    }];
+    state.session.highlighted_index = Some(0);
+    state.session.selected_session_id = Some("session-1".to_owned());
+    reduce(
+        &mut state,
+        Action::Navigation(NavigationAction::OpenOverlay(OverlayKind::Sessions)),
+    );
+    assert!(state.overlay.is_some());
+
+    let reduction = reduce(&mut state, Action::Navigation(NavigationAction::Activate));
+    assert_eq!(state.overlay, None);
+    assert_eq!(state.focus, FocusTarget::Composer);
+    assert!(reduction.effects.is_empty());
 }
 
 #[test]

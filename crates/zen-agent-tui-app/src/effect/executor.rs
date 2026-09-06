@@ -29,6 +29,27 @@ use super::{
     LoadedApproval,
 };
 
+pub fn submit_prompt_disposition(
+    lifecycle_state: &str,
+    task_lifecycle_state: &str,
+    approval_request_id: &str,
+) -> Option<SubmitDisposition> {
+    if !approval_request_id.is_empty()
+        || eq_ignore_ascii(lifecycle_state, "WAITING_APPROVAL")
+        || eq_ignore_ascii(task_lifecycle_state, "WAITING_APPROVAL")
+    {
+        return Some(SubmitDisposition::WaitingApproval);
+    }
+    if eq_ignore_ascii(lifecycle_state, "IDLE") || eq_ignore_ascii(lifecycle_state, "COMPLETED") {
+        return Some(SubmitDisposition::Completed);
+    }
+    None
+}
+
+fn eq_ignore_ascii(left: &str, right: &str) -> bool {
+    left.eq_ignore_ascii_case(right)
+}
+
 pub const COMPLETION_CHANNEL_CAPACITY: usize = 128;
 const RECONNECT_DELAY_CAP: Duration = Duration::from_secs(5);
 
@@ -548,16 +569,17 @@ impl EffectHandler for TypedClientEffectHandler {
                 let driver = ChatSessionDriver::new(self.endpoint.clone(), session_id.clone())
                     .with_active_skills(skills);
                 match driver.submit_prompt(text).await {
-                    Ok(submitted)
-                        if matches!(
+                    Ok(submitted) => {
+                        let Some(disposition) = submit_prompt_disposition(
                             submitted.lifecycle_state.as_str(),
-                            "COMPLETED" | "WAITING_APPROVAL"
-                        ) =>
-                    {
-                        let disposition = if submitted.lifecycle_state == "WAITING_APPROVAL" {
-                            SubmitDisposition::WaitingApproval
-                        } else {
-                            SubmitDisposition::Completed
+                            submitted.task_lifecycle_state.as_str(),
+                            submitted.approval_request_id.as_str(),
+                        ) else {
+                            return Some(EffectCompletion {
+                                id,
+                                scope,
+                                result: EffectResult::Failed(EffectFailureCode::SubmitFailed),
+                            });
                         };
                         match fetch_session_transcript(self.endpoint.clone(), session_id.clone())
                             .await
@@ -573,13 +595,6 @@ impl EffectHandler for TypedClientEffectHandler {
                             }
                             Err(error) => Err(error),
                         }
-                    }
-                    Ok(_) => {
-                        return Some(EffectCompletion {
-                            id,
-                            scope,
-                            result: EffectResult::Failed(EffectFailureCode::SubmitFailed),
-                        });
                     }
                     Err(error) => Err(error),
                 }

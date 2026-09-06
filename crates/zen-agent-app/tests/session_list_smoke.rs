@@ -26,7 +26,13 @@ async fn app_session_list_returns_recent_service_owned_items() -> Result<()> {
         Some("SessionStarted")
     );
     assert!(!listed.items[0].last_activity_at.is_empty());
-    assert_eq!(listed.items[0].title_summary, "SessionStarted");
+    assert_eq!(
+        listed.items[0].title_summary,
+        format!(
+            "新会话 · {}",
+            second.session_id.chars().take(8).collect::<String>()
+        )
+    );
     Ok(())
 }
 
@@ -62,7 +68,50 @@ async fn app_session_list_summarizes_dense_runtime_history() -> Result<()> {
         listed.items[0].last_event_type.as_deref(),
         Some("AssistantDelta")
     );
-    assert_eq!(listed.items[0].title_summary, "AssistantDelta");
+    assert_eq!(
+        listed.items[0].title_summary,
+        format!(
+            "新会话 · {}",
+            started.session_id.chars().take(8).collect::<String>()
+        )
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_session_list_title_uses_first_user_prompt() -> Result<()> {
+    let database_url = temp_sqlite_database_url("app-session-list-prompt");
+    let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_database_url(&database_url)
+        .build()
+        .await?;
+    let started = app.session().start_session().await?;
+    let session_id = SessionId(Uuid::parse_str(&started.session_id)?);
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    store
+        .append_event(RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: session_id.clone(),
+            sequence_no: 2,
+            event_kind: RuntimeEventKind::UserPromptSubmitted,
+            payload_json: r#"{"prompt_text":"你好"}"#.to_owned(),
+            recorded_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    store
+        .append_event(RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id,
+            sequence_no: 3,
+            event_kind: RuntimeEventKind::UserPromptSubmitted,
+            payload_json: r#"{"prompt_text":"后来的提问"}"#.to_owned(),
+            recorded_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+
+    let listed = app.session().list_sessions(10, None).await?;
+    let prefix: String = started.session_id.chars().take(8).collect();
+    assert_eq!(listed.items[0].title_summary, format!("你好 · {prefix}"));
     Ok(())
 }
 

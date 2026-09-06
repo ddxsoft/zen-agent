@@ -1,3 +1,4 @@
+use zen_agent_client::RuntimeEventSnapshot;
 use zen_agent_presentation::{
     ApprovalBlock, BlockId, BlockMeta, CollapsePosture, DiagnosticsBlock, ErrorBlock, MessageBlock,
     NoticeBlock, PresentationBlock, PresentationField, ReasoningBlock, Sensitivity, StatusBlock,
@@ -5,7 +6,9 @@ use zen_agent_presentation::{
 };
 use zen_agent_tui_app::app::{ConversationBlock, FoldPolicy, WatchMode};
 use zen_agent_tui_app::effect::{EffectId, EffectScope};
-use zen_agent_tui_app::runtime::{ScopedServiceBatch, SequenceOutcome, SequenceProcessor};
+use zen_agent_tui_app::runtime::{
+    classify_safe_runtime_event, ScopedServiceBatch, SequenceOutcome, SequenceProcessor,
+};
 
 fn meta(id: &str) -> BlockMeta {
     BlockMeta {
@@ -181,4 +184,83 @@ fn tool_task_and_approval_update_context_and_conversation_from_one_typed_batch()
     assert!(batch.tool.is_some());
     assert!(batch.task.is_some());
     assert!(batch.approval.is_some());
+}
+
+fn runtime_event(sequence_no: u64, event_type: &str, payload_json: &str) -> RuntimeEventSnapshot {
+    RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no,
+        event_type: event_type.to_owned(),
+        payload_json: payload_json.to_owned(),
+        recorded_at: format!("2026-08-09T00:00:{sequence_no:02}Z"),
+        requested_after_sequence_no: 0,
+        latest_sequence_no: sequence_no,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    }
+}
+
+fn apply_events(events: Vec<RuntimeEventSnapshot>) -> Vec<ConversationBlock> {
+    let scope = EffectScope {
+        generation: 1,
+        session_id: Some("session-1".to_owned()),
+    };
+    let mut processor = SequenceProcessor::new(scope.clone(), 0);
+    let outcome = processor.push(ScopedServiceBatch {
+        effect_id: EffectId(1),
+        scope,
+        session_id: "session-1".to_owned(),
+        effective_mode: WatchMode::Stream,
+        notice_code: None,
+        events: events.iter().map(classify_safe_runtime_event).collect(),
+    });
+    let SequenceOutcome::Applied(batch) = outcome else {
+        panic!("expected applied batch");
+    };
+    batch.conversation
+}
+
+#[test]
+fn user_prompt_and_assistant_delta_render_as_message_bodies() {
+    let conversation = apply_events(vec![
+        runtime_event(
+            1,
+            "UserPromptSubmitted",
+            r#"{"turn_id":"turn-1","prompt_text":"你好"}"#,
+        ),
+        runtime_event(
+            2,
+            "AssistantDelta",
+            r#"{"stream_id":"turn-1","delta_text":"我是 Zen Agent"}"#,
+        ),
+    ]);
+
+    assert!(conversation.iter().any(|block| matches!(
+        block,
+        ConversationBlock::User(message) if message.text == "你好"
+    )));
+    assert!(conversation.iter().any(|block| matches!(
+        block,
+        ConversationBlock::Assistant(message) if message.text == "我是 Zen Agent"
+    )));
+}
+
+#[test]
+fn unclassified_runtime_events_do_not_fill_conversation_with_omitted() {
+    let conversation = apply_events(vec![
+        runtime_event(1, "ModelCallStarted", "{}"),
+        runtime_event(
+            2,
+            "TaskStateChanged",
+            r#"{"task_id":"t","from_state":"PENDING","to_state":"RUNNING"}"#,
+        ),
+        runtime_event(3, "AssistantTurnCompleted", "{}"),
+    ]);
+
+    assert!(!conversation
+        .iter()
+        .any(|block| matches!(block, ConversationBlock::Unknown(_))));
+    assert!(conversation
+        .iter()
+        .any(|block| matches!(block, ConversationBlock::Notice(_))));
 }

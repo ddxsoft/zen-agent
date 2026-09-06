@@ -4,6 +4,7 @@ pub(crate) mod context_evidence;
 pub(crate) mod context_planning;
 pub mod context_service;
 pub mod diagnostics;
+pub(crate) mod list_title;
 pub mod reduction;
 pub mod service;
 pub(crate) mod session_skill_state;

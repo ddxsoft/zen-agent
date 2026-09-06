@@ -330,30 +330,39 @@ where
         report: &mut CycleReport,
         effects: &mut Vec<Effect>,
     ) {
-        if completion.scope != self.state.effect_scope()
-            || !self.state.session.active_effects.contains(&completion.id)
-        {
-            report.stale_completions += 1;
-            return;
-        }
-
-        let reset_cursor = match &completion.result {
-            EffectResult::SessionLoaded {
-                session_id,
-                applied_sequence,
-                ..
+        let live = completion.scope == self.state.effect_scope()
+            && self.state.session.active_effects.contains(&completion.id);
+        if live {
+            let reset_cursor = match &completion.result {
+                EffectResult::SessionLoaded {
+                    session_id,
+                    applied_sequence,
+                    ..
+                }
+                | EffectResult::SessionResynced {
+                    session_id,
+                    applied_sequence,
+                    ..
+                }
+                | EffectResult::SubmitReconciled {
+                    session_id,
+                    applied_sequence,
+                    ..
+                }
+                | EffectResult::Interrupted {
+                    session_id,
+                    applied_sequence,
+                    ..
+                } if self.state.session.selected_session_id.as_deref()
+                    == Some(session_id.as_str()) =>
+                {
+                    Some(*applied_sequence)
+                }
+                _ => None,
+            };
+            if let Some(cursor) = reset_cursor {
+                self.sequence = SequenceProcessor::new(completion.scope.clone(), cursor);
             }
-            | EffectResult::SessionResynced {
-                session_id,
-                applied_sequence,
-                ..
-            } if self.state.session.selected_session_id.as_deref() == Some(session_id.as_str()) => {
-                Some(*applied_sequence)
-            }
-            _ => None,
-        };
-        if let Some(cursor) = reset_cursor {
-            self.sequence = SequenceProcessor::new(completion.scope.clone(), cursor);
         }
 
         if !self.apply_reducer(Action::EffectCompleted(completion), effects) {

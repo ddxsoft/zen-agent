@@ -1,7 +1,7 @@
 use zen_agent_client::snapshots::{
     RuntimeEventSnapshot, SessionTranscriptSnapshot, TranscriptItemSnapshot,
 };
-use zen_agent_presentation::{ChatEventInput, ChatEventPayload, UNKNOWN_PAYLOAD_OMITTED_MARKER};
+use zen_agent_presentation::{ChatEventInput, ChatEventPayload};
 use zen_agent_tui_app::app::{ConversationBlock, WatchMode};
 use zen_agent_tui_app::effect::{EffectId, EffectScope};
 use zen_agent_tui_app::render::StreamPosture;
@@ -167,15 +167,7 @@ fn unknown_and_malformed_events_project_only_safe_unknown_blocks() {
         ),
     ])));
 
-    assert_eq!(projected.conversation.len(), 2);
-    for block in projected.conversation {
-        match block {
-            ConversationBlock::Unknown(block) => {
-                assert_eq!(block.omission_marker, UNKNOWN_PAYLOAD_OMITTED_MARKER)
-            }
-            other => panic!("expected safe unknown block, got {other:?}"),
-        }
-    }
+    assert!(projected.conversation.is_empty());
 }
 
 #[test]

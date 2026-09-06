@@ -11,7 +11,7 @@ use crate::scrollback::HeightCacheKey;
 use crate::theme::ThemeRole;
 
 use super::{panel, RenderContext};
-use crate::app::AppState;
+use crate::app::{AppState, SessionLoading};
 
 pub(crate) fn render(
     frame: &mut Frame<'_>,
@@ -78,8 +78,12 @@ pub(crate) fn render(
         }
     }
     if lines.is_empty() && capacity > 0 {
+        let empty_copy = match state.session.loading {
+            SessionLoading::LoadingSelected => "Loading selected session",
+            _ => "No conversation yet",
+        };
         lines.push_back(Line::styled(
-            "No conversation yet",
+            empty_copy,
             context
                 .theme
                 .style(ThemeRole::Muted, context.capabilities.color_depth),

@@ -22,6 +22,9 @@ pub struct ChatEventInput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatEventPayload {
+    UserPrompt {
+        text: String,
+    },
     AssistantDelta {
         stream_id: String,
         accumulated_text: String,
@@ -70,6 +73,7 @@ pub enum ChatEventPayload {
 impl ChatEventPayload {
     pub fn event_type(&self) -> &str {
         match self {
+            Self::UserPrompt { .. } => "UserPromptSubmitted",
             Self::AssistantDelta { .. } => "AssistantDelta",
             Self::TurnCompleted => "AssistantTurnCompleted",
             Self::TurnInterrupted => "AssistantTurnInterrupted",
@@ -224,6 +228,7 @@ pub fn project_chat_event(
     session: &mut ProjectionSession,
 ) -> PresentationDocument {
     match &event.payload {
+        ChatEventPayload::UserPrompt { text } => project_user_prompt(event, text, session),
         ChatEventPayload::AssistantDelta {
             stream_id,
             accumulated_text,
@@ -279,6 +284,38 @@ pub fn project_chat_event(
             }
         }
     }
+}
+
+fn project_user_prompt(
+    event: &ChatEventInput,
+    text: &str,
+    session: &mut ProjectionSession,
+) -> PresentationDocument {
+    let (safe, restricted) = redact_operator_text(text);
+    let block_id = block_id_from_parts(&[
+        "chat-user",
+        event.session_id.as_str(),
+        event.sequence_no.to_string().as_str(),
+    ]);
+    let digest = semantic_digest_of_redacted_fields(&[safe.as_str()]);
+    let update = session.observe_snapshot_block(&block_id, &digest);
+    let block = MessageBlock {
+        meta: BlockMeta {
+            id: update.block_id,
+            revision: update.revision,
+            stream_key: None,
+            sequence_no: Some(event.sequence_no),
+            occurred_at: Some(event.recorded_at.clone()),
+            sensitivity: sensitivity(restricted),
+            collapse: CollapsePosture::NeverCollapse,
+        },
+        text: safe,
+    };
+    restricted_document(
+        PresentationBlock::UserMessage(block),
+        "chat_message",
+        restricted,
+    )
 }
 
 fn project_delta(

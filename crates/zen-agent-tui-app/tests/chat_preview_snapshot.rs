@@ -7,8 +7,8 @@ use zen_agent_presentation::{
 };
 use zen_agent_tui_app::app::{
     reduce, Action, AppNotice, AppNoticeCode, AppState, ConnectionState, ConversationBlock,
-    FocusTarget, Overlay, OverlayKind, PendingUserProjection, RecoveryState, SessionSummary,
-    SkillSummary, SubmissionState, TerminalAction, WatchMode,
+    FocusTarget, Overlay, OverlayKind, PendingUserProjection, RecoveryState, SessionLoading,
+    SessionSummary, SkillSummary, SubmissionState, TerminalAction, WatchMode,
 };
 use zen_agent_tui_app::effect::{EffectId, EffectScope};
 use zen_agent_tui_app::input::ActionRegistry;
@@ -256,6 +256,16 @@ fn conversation_formats_safe_variants_pending_and_reconciliation_without_duplica
     let rendered = rendered_text(&reconciled);
     assert_eq!(rendered.matches("reconciled text").count(), 1);
     assert!(!rendered.contains("pending pending text"));
+}
+
+#[test]
+fn conversation_shows_loading_copy_while_the_selected_session_is_loading() {
+    let mut state = AppState::default();
+    state.session.loading = SessionLoading::LoadingSelected;
+    let (terminal, _) = draw_state(&state, 100, 26, BorderSet::Unicode, None);
+    let rendered = rendered_text(&terminal);
+    assert!(rendered.contains("Loading selected session"));
+    assert!(!rendered.contains("No conversation yet"));
 }
 
 #[test]

@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, watch, Semaphore};
 use tokio::time::timeout;
-use zen_agent_tui_app::app::WatchMode;
+use zen_agent_tui_app::app::{SubmitDisposition, WatchMode};
 use zen_agent_tui_app::effect::{
-    effect_failure_code, reconnect_delay, Effect, EffectCompletion, EffectExecutor,
-    EffectFailureCode, EffectHandler, EffectId, EffectKind, EffectResult, EffectRuntime,
-    EffectScope,
+    effect_failure_code, reconnect_delay, submit_prompt_disposition, Effect, EffectCompletion,
+    EffectExecutor, EffectFailureCode, EffectHandler, EffectId, EffectKind, EffectResult,
+    EffectRuntime, EffectScope,
 };
 use zen_agent_tui_app::runtime::{RuntimeIngress, ScopedServiceBatch};
 
@@ -474,4 +474,24 @@ fn service_batch_contract_remains_safe_and_typed() {
         events: Vec::new(),
     };
     assert!(batch.events.is_empty());
+}
+
+#[test]
+fn service_idle_submit_is_a_completed_disposition() {
+    assert_eq!(
+        submit_prompt_disposition("IDLE", "COMPLETED", ""),
+        Some(SubmitDisposition::Completed)
+    );
+    assert_eq!(
+        submit_prompt_disposition("idle", "completed", ""),
+        Some(SubmitDisposition::Completed)
+    );
+}
+
+#[test]
+fn task_waiting_approval_is_a_waiting_disposition() {
+    assert_eq!(
+        submit_prompt_disposition("IDLE", "WAITING_APPROVAL", "approval-1"),
+        Some(SubmitDisposition::WaitingApproval)
+    );
 }

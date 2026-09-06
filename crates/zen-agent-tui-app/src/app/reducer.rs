@@ -271,11 +271,37 @@ fn reduce_watch_mode_changed(
     }
 }
 
+fn reduce_stale_completion(state: &mut AppState, completion: EffectCompletion) -> Reduction {
+    match completion.result {
+        EffectResult::Connected if state.connection == ConnectionState::Connecting => {
+            state.connection = ConnectionState::Connected;
+            state.dirty.header = true;
+            state.dirty.status_bar = true;
+            Reduction::changed(Vec::new())
+        }
+        EffectResult::SessionsListed(summaries) => {
+            apply_sessions_listed(state, summaries);
+            Reduction::changed(Vec::new())
+        }
+        _ => Reduction::unchanged(),
+    }
+}
+
+fn apply_sessions_listed(state: &mut AppState, summaries: Vec<SessionSummary>) {
+    state.session.summaries = summaries;
+    state.session.highlighted_index = selected_summary_index(state)
+        .or_else(|| (!state.session.summaries.is_empty()).then_some(0));
+    if state.session.loading == SessionLoading::Listing {
+        state.session.loading = SessionLoading::Idle;
+    }
+    state.dirty.sessions = true;
+}
+
 fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Reduction {
     if completion.scope != state.effect_scope()
         || !state.session.active_effects.contains(&completion.id)
     {
-        return Reduction::unchanged();
+        return reduce_stale_completion(state, completion);
     }
 
     let result_is_eligible = match &completion.result {
@@ -375,11 +401,7 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             state.dirty.header = true;
         }
         EffectResult::SessionsListed(summaries) => {
-            state.session.summaries = summaries;
-            state.session.highlighted_index = selected_summary_index(state)
-                .or_else(|| (!state.session.summaries.is_empty()).then_some(0));
-            state.session.loading = SessionLoading::Idle;
-            state.dirty.sessions = true;
+            apply_sessions_listed(state, summaries);
         }
         EffectResult::SessionLoaded {
             session_id,
@@ -414,12 +436,22 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             blocks,
             applied_sequence,
         } => {
-            replace_session_projection(
-                state,
-                blocks,
-                applied_sequence,
-                ProjectionReplaceMode::PreserveViewport,
-            );
+            if projection_is_at_least_as_rich(
+                state.conversation.scrollback.store.blocks(),
+                &blocks,
+            ) {
+                replace_session_projection(
+                    state,
+                    blocks,
+                    applied_sequence,
+                    ProjectionReplaceMode::PreserveViewport,
+                );
+            } else {
+                state.conversation.applied_sequence = applied_sequence;
+                state.conversation.scrollback.follow_latest();
+                state.dirty.conversation = true;
+                state.dirty.status_bar = true;
+            }
             state.session.recovery = RecoveryState::Watching;
             effects.push(state.issue_effect(EffectKind::WatchEvents {
                 session_id,
@@ -578,12 +610,22 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             ..
         } => {
             clear_interrupt_posture(state);
-            replace_session_projection(
-                state,
-                blocks,
-                applied_sequence,
-                ProjectionReplaceMode::PreserveViewport,
-            );
+            if projection_is_at_least_as_rich(
+                state.conversation.scrollback.store.blocks(),
+                &blocks,
+            ) {
+                replace_session_projection(
+                    state,
+                    blocks,
+                    applied_sequence,
+                    ProjectionReplaceMode::InitialSessionLoad,
+                );
+            } else {
+                state.conversation.applied_sequence = applied_sequence;
+                state.conversation.scrollback.follow_latest();
+                state.dirty.conversation = true;
+                state.dirty.status_bar = true;
+            }
             state.conversation.pending_user = None;
             state.composer.submission = SubmissionState::Idle;
             state.dirty.composer = true;
@@ -702,6 +744,28 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
 enum ProjectionReplaceMode {
     InitialSessionLoad,
     PreserveViewport,
+}
+
+fn projection_is_at_least_as_rich(
+    current: &[ConversationBlock],
+    incoming: &[ConversationBlock],
+) -> bool {
+    let (current_users, current_assistants) = conversation_message_counts(current);
+    let (incoming_users, incoming_assistants) = conversation_message_counts(incoming);
+    incoming_users >= current_users && incoming_assistants >= current_assistants
+}
+
+fn conversation_message_counts(blocks: &[ConversationBlock]) -> (usize, usize) {
+    let mut users = 0;
+    let mut assistants = 0;
+    for block in blocks {
+        match block {
+            ConversationBlock::User(_) => users += 1,
+            ConversationBlock::Assistant(_) => assistants += 1,
+            _ => {}
+        }
+    }
+    (users, assistants)
 }
 
 fn replace_session_projection(
@@ -923,6 +987,9 @@ fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
     let Some(session_id) = state.session.selected_session_id.clone() else {
         return invalid_action(state);
     };
+    if state.session.loading == SessionLoading::LoadingSelected {
+        return invalid_action(state);
+    }
     if state.composer.submission != SubmissionState::Idle
         || state.composer.buffer.trim().is_empty()
         || !state.can_issue_effects(1)
@@ -961,7 +1028,7 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
             }
             (OverlayKind::Sessions, NavigationAction::MoveNext) => move_session_highlight(state, 1),
             (OverlayKind::Sessions, NavigationAction::Activate) => {
-                activate_highlighted_session(state)
+                activate_session_and_return_to_chat(state)
             }
             (
                 OverlayKind::Command
@@ -1034,7 +1101,7 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
             FocusTarget::Composer => reduce_composer(state, ComposerAction::HistoryNext),
         },
         NavigationAction::Activate => match state.focus {
-            FocusTarget::Sessions => activate_highlighted_session(state),
+            FocusTarget::Sessions => activate_session_and_return_to_chat(state),
             FocusTarget::Composer => reduce_submit(state, state.composer.configured_skills.clone()),
             FocusTarget::Conversation => {
                 let Some(block_id) = state
@@ -1119,7 +1186,15 @@ fn reduce_session_select(state: &mut AppState, session_id: String) -> Reduction 
     state.composer.submission = SubmissionState::Idle;
     state.composer.interrupt_pending = false;
     state.composer.interrupt_effect_id = None;
+    let conversation_width = state.conversation.scrollback.layout.width;
+    let conversation_height = state.conversation.scrollback.viewport.height;
     state.conversation = ConversationState::default();
+    if conversation_width > 0 || conversation_height > 0 {
+        state
+            .conversation
+            .scrollback
+            .resize(conversation_width, conversation_height);
+    }
     state.approval = None;
     state.confirmation = None;
     state.approval_correlation = None;
@@ -2484,6 +2559,21 @@ fn move_session_highlight(state: &mut AppState, direction: i32) -> Reduction {
     Reduction::changed(Vec::new())
 }
 
+fn activate_session_and_return_to_chat(state: &mut AppState) -> Reduction {
+    let selected = activate_highlighted_session(state);
+    if state
+        .overlay
+        .is_some_and(|overlay| overlay.kind == OverlayKind::Sessions)
+    {
+        let closed = close_overlay(state);
+        return Reduction {
+            state_changed: selected.state_changed || closed.state_changed,
+            effects: selected.effects,
+        };
+    }
+    selected
+}
+
 fn activate_highlighted_session(state: &mut AppState) -> Reduction {
     let Some(index) = state.session.highlighted_index else {
         return Reduction::unchanged();
@@ -2530,6 +2620,9 @@ fn reduce_terminal_resize(state: &mut AppState, width: u16, height: u16) -> Redu
         .conversation
         .map(|area| (area.width.saturating_sub(2), area.height.saturating_sub(2)))
         .unwrap_or((0, 0));
+    if inner_width == 0 || inner_height == 0 {
+        return Reduction::unchanged();
+    }
     if !state
         .conversation
         .scrollback

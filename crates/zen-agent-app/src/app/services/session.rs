@@ -8,7 +8,7 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ContextGuardState, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
     SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
-    SessionSkillStateRestoredPayload,
+    SessionSkillStateRestoredPayload, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, ContextGuardStorePort,
@@ -26,6 +26,7 @@ use crate::{
     memory::workflow::retrieval::CapturedMessagesPort,
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput},
+        list_title::format_session_list_title,
         snapshot::{
             build_session_snapshot, build_session_snapshot_from_summary, RuntimeEventDeltaSnapshot,
             SessionListItemSnapshot, SessionListSnapshot, SessionRuntimeSnapshot,
@@ -492,6 +493,8 @@ impl SessionService {
                 .unwrap_or(session.updated_at)
                 .format(&time::format_description::well_known::Rfc3339)?;
             let last_event_type = summary.last_event_kind.clone();
+            let first_prompt =
+                first_user_prompt_text(&*self.deps.runtime_events, &session.session_id).await?;
             items.push(SessionListItemSnapshot {
                 session_id: session.session_id.0.to_string(),
                 lifecycle_state: session.lifecycle_state.as_str().to_owned(),
@@ -499,9 +502,10 @@ impl SessionService {
                 authorization_root: session.authorization_root,
                 working_directory: session.working_directory,
                 runtime_event_count: summary.event_count,
-                title_summary: last_event_type
-                    .clone()
-                    .unwrap_or_else(|| "new session".to_owned()),
+                title_summary: format_session_list_title(
+                    &session.session_id.0.to_string(),
+                    first_prompt.as_deref(),
+                ),
                 last_event_type,
                 last_activity_at,
             });
@@ -688,5 +692,24 @@ impl StewardshipSessionReader for SessionService {
         session_id: &SessionId,
     ) -> Result<Option<SessionRecord>> {
         self.deps.sessions.get_session(session_id).await
+    }
+}
+
+async fn first_user_prompt_text(
+    events: &dyn RuntimeEventStorePort,
+    session_id: &SessionId,
+) -> Result<Option<String>> {
+    let listed = events
+        .list_session_events_by_kinds(
+            session_id,
+            &[RuntimeEventKind::UserPromptSubmitted.as_str()],
+        )
+        .await?;
+    let Some(event) = listed.into_iter().next() else {
+        return Ok(None);
+    };
+    match serde_json::from_str::<UserPromptSubmittedPayload>(&event.payload_json) {
+        Ok(payload) => Ok(Some(payload.prompt_text)),
+        Err(_) => Ok(None),
     }
 }

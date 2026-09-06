@@ -132,7 +132,7 @@ impl SequenceProcessor {
                         .push(StreamPostureUpdate { block_id, posture });
                 }
             }
-            frame.extend(document.blocks);
+            frame.extend_live(document.blocks);
         }
 
         self.applied_sequence = local_cursor;
@@ -210,6 +210,20 @@ pub fn classify_safe_runtime_event(event: &RuntimeEventSnapshot) -> ChatEventInp
                 }
             }
         },
+        "UserPromptSubmitted" => match event.parse_user_prompt_text() {
+            Ok(text) => ChatEventPayload::UserPrompt { text },
+            Err(zen_agent_client::RuntimeEventPayloadError::Malformed) => {
+                ChatEventPayload::Malformed {
+                    event_type: event.event_type.clone(),
+                }
+            }
+            Err(zen_agent_client::RuntimeEventPayloadError::MissingField(field)) => {
+                ChatEventPayload::MissingField {
+                    event_type: event.event_type.clone(),
+                    field,
+                }
+            }
+        },
         "AssistantTurnCompleted" => ChatEventPayload::TurnCompleted,
         "AssistantTurnInterrupted" => ChatEventPayload::TurnInterrupted,
         "AssistantTurnFailed" => ChatEventPayload::TurnFailed {
@@ -244,6 +258,14 @@ struct ProjectionFrame {
 }
 
 impl ProjectionFrame {
+    fn extend_live(&mut self, blocks: impl IntoIterator<Item = PresentationBlock>) {
+        self.extend(
+            blocks
+                .into_iter()
+                .filter(|block| !matches!(block, PresentationBlock::Unknown(_))),
+        );
+    }
+
     fn extend(&mut self, blocks: impl IntoIterator<Item = PresentationBlock>) {
         for block in blocks {
             match block {

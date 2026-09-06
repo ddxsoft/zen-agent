@@ -261,6 +261,17 @@ impl RuntimeEventSnapshot {
         ))
     }
 
+    pub fn parse_user_prompt_text(&self) -> Result<String, RuntimeEventPayloadError> {
+        let value = serde_json::from_str::<serde_json::Value>(&self.payload_json)
+            .map_err(|_| RuntimeEventPayloadError::Malformed)?;
+        value
+            .get("prompt_text")
+            .and_then(|text| text.as_str())
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+            .ok_or(RuntimeEventPayloadError::MissingField("prompt_text"))
+    }
+
     pub fn parse_assistant_delta(
         &self,
     ) -> Result<AssistantDeltaSnapshot, RuntimeEventPayloadError> {

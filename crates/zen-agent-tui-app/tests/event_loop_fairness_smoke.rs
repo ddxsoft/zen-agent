@@ -2,10 +2,14 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use zen_agent_presentation::{ChatEventInput, ChatEventPayload};
+use zen_agent_presentation::{
+    BlockId, BlockMeta, ChatEventInput, ChatEventPayload, CollapsePosture, MessageBlock,
+    Sensitivity,
+};
 use zen_agent_tui_app::app::{
-    reduce, Action, AppState, ComposerAction, ConnectionState, DirtyRegions, FocusTarget,
-    NavigationAction, RecoveryState, SessionAction, TerminalAction, WatchMode,
+    reduce, Action, AppState, ComposerAction, ConnectionState, ConversationBlock, DirtyRegions,
+    FocusTarget, NavigationAction, RecoveryState, SessionAction, SubmitDisposition, TerminalAction,
+    WatchMode,
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectExecutor, EffectFailureCode, EffectId, EffectKind,
@@ -122,6 +126,33 @@ impl RuntimeHarness {
 
     fn draw_count(&self) -> usize {
         self.draws.lock().unwrap().len()
+    }
+}
+
+fn user_prompt(sequence_no: u64, text: &str) -> ChatEventInput {
+    ChatEventInput {
+        session_id: "session-1".to_owned(),
+        sequence_no,
+        event_type: "UserPromptSubmitted".to_owned(),
+        recorded_at: format!("2026-08-08T00:00:{:02}Z", sequence_no % 60),
+        payload: ChatEventPayload::UserPrompt {
+            text: text.to_owned(),
+        },
+    }
+}
+
+fn message_block(id: &str, sequence: u64, text: &str) -> MessageBlock {
+    MessageBlock {
+        meta: BlockMeta {
+            id: BlockId(id.to_owned()),
+            revision: sequence,
+            stream_key: None,
+            sequence_no: Some(sequence),
+            occurred_at: None,
+            sensitivity: Sensitivity::OperatorSafe,
+            collapse: CollapsePosture::NeverCollapse,
+        },
+        text: text.to_owned(),
     }
 }
 
@@ -492,4 +523,158 @@ async fn resync_completion_replaces_cursor_and_rejects_the_old_watch_token() {
     let resumed = harness.driver.run_cycle().await.unwrap();
     assert_eq!(resumed.stale_service_batches, 0);
     assert_eq!(harness.driver.state().conversation.applied_sequence, 11);
+}
+
+#[tokio::test]
+async fn second_turn_after_submit_reconcile_does_not_gap_or_clear_history() {
+    let mut harness = RuntimeHarness::new().await;
+    harness
+        .ingress
+        .send_terminal(TerminalAction::Resized {
+            width: 100,
+            height: 40,
+        })
+        .await
+        .unwrap();
+    harness.driver.run_cycle().await.unwrap();
+
+    harness
+        .ingress
+        .send_service(harness.batch(vec![
+            user_prompt(1, "first"),
+            delta(2),
+        ]))
+        .await
+        .unwrap();
+    harness.driver.run_cycle().await.unwrap();
+    assert!(
+        !harness
+            .driver
+            .state()
+            .conversation
+            .scrollback
+            .store
+            .blocks()
+            .is_empty()
+    );
+
+    harness
+        .driver
+        .dispatch_action(Action::Composer(ComposerAction::ReplaceBuffer(
+            "second".to_owned(),
+        )));
+    harness
+        .driver
+        .dispatch_action(Action::Composer(ComposerAction::Submit {
+            skills: Vec::new(),
+        }));
+    let submit = harness
+        .effects
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|effect| matches!(effect.kind, EffectKind::SubmitPrompt { .. }))
+        .cloned()
+        .expect("submit effect");
+
+    harness
+        .executor
+        .complete(EffectCompletion {
+            id: submit.id,
+            scope: submit.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: vec![
+                    ConversationBlock::User(message_block("user-1", 1, "first")),
+                    ConversationBlock::Assistant(message_block("assistant-1", 2, "reply-1")),
+                ],
+                applied_sequence: 10,
+                disposition: SubmitDisposition::Completed,
+            },
+        })
+        .await
+        .unwrap();
+    harness.driver.run_cycle().await.unwrap();
+
+    harness
+        .ingress
+        .send_service(harness.batch(vec![
+            user_prompt(11, "second"),
+            ChatEventInput {
+                session_id: "session-1".to_owned(),
+                sequence_no: 12,
+                event_type: "AssistantDelta".to_owned(),
+                recorded_at: "2026-08-08T00:00:12Z".to_owned(),
+                payload: ChatEventPayload::AssistantDelta {
+                    stream_id: "turn-2".to_owned(),
+                    accumulated_text: "reply-2".to_owned(),
+                },
+            },
+        ]))
+        .await
+        .unwrap();
+    harness.driver.run_cycle().await.unwrap();
+
+    assert_eq!(
+        harness.driver.state().session.recovery,
+        RecoveryState::Watching
+    );
+    let texts: Vec<_> = harness
+        .driver
+        .state()
+        .conversation
+        .scrollback
+        .store
+        .blocks()
+        .iter()
+        .map(ConversationBlock::safe_text)
+        .collect();
+    assert!(
+        texts.iter().any(|text| *text == "second" || *text == "reply-2"),
+        "second turn should stay visible, got {texts:?}"
+    );
+    assert_eq!(harness.driver.state().conversation.applied_sequence, 12);
+}
+
+#[tokio::test]
+async fn stale_connect_after_select_still_marks_connected() {
+    let mut state = AppState::default();
+    let bootstrap = reduce(
+        &mut state,
+        Action::Bootstrap {
+            watch_mode: WatchMode::Stream,
+        },
+    );
+    let connect = bootstrap
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::Connect))
+        .expect("bootstrap emits connect");
+
+    reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    assert_eq!(state.connection, ConnectionState::Connecting);
+
+    let (executor, completion_rx) = EffectExecutor::new();
+    let (ingress, queues) = RuntimeIngress::new(completion_rx);
+    let dispatcher = RecordingDispatcher::default();
+    let renderer = RecordingRenderer::default();
+    let mut driver = RuntimeDriver::new(state, queues, dispatcher, renderer);
+    let _ = ingress;
+
+    executor
+        .complete(EffectCompletion {
+            id: connect.id,
+            scope: connect.scope,
+            result: EffectResult::Connected,
+        })
+        .await
+        .unwrap();
+    let report = driver.run_cycle().await.unwrap();
+
+    assert_eq!(driver.state().connection, ConnectionState::Connected);
+    assert_eq!(report.stale_completions, 0);
 }
