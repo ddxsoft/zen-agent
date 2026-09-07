@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{bail, Context, Result};
 use zen_agent_domain::{
@@ -229,10 +229,7 @@ pub(crate) fn candidates_from_prompt_sections(
         .collect()
 }
 
-pub(crate) fn candidates_from_messages(
-    messages: &[ModelMessage],
-    estimator: &dyn ContextUnitEstimator,
-) -> Vec<ContextCandidate> {
+fn active_tool_chain_start(messages: &[ModelMessage]) -> usize {
     let mut active_start = messages.len();
     for (index, message) in messages.iter().enumerate().rev() {
         let belongs_to_active_chain = matches!(message.role, ModelMessageRole::Tool)
@@ -243,6 +240,32 @@ pub(crate) fn candidates_from_messages(
         }
         active_start = index;
     }
+    active_start
+}
+
+pub(crate) fn active_tool_schema_names(messages: &[ModelMessage]) -> BTreeSet<String> {
+    let active_start = active_tool_chain_start(messages);
+    let mut names = BTreeSet::new();
+    for message in &messages[active_start..] {
+        if let Some(name) = &message.tool_name {
+            if !name.is_empty() {
+                names.insert(name.clone());
+            }
+        }
+        for call in &message.tool_calls {
+            if !call.tool_name.is_empty() {
+                names.insert(call.tool_name.clone());
+            }
+        }
+    }
+    names
+}
+
+pub(crate) fn candidates_from_messages(
+    messages: &[ModelMessage],
+    estimator: &dyn ContextUnitEstimator,
+) -> Vec<ContextCandidate> {
+    let active_start = active_tool_chain_start(messages);
     let current_user_index = messages[..active_start]
         .iter()
         .rposition(|message| matches!(message.role, ModelMessageRole::User));
@@ -311,6 +334,7 @@ pub(crate) fn candidates_from_messages(
 pub(crate) fn candidates_from_tools(
     tools: &[ToolSpec],
     estimator: &dyn ContextUnitEstimator,
+    active_tool_names: &BTreeSet<String>,
 ) -> Result<Vec<ContextCandidate>> {
     let mut ordered = tools.iter().collect::<Vec<_>>();
     ordered.sort_by(|left, right| left.name.cmp(&right.name));
@@ -319,10 +343,10 @@ pub(crate) fn candidates_from_tools(
             bail!("duplicate provider-visible tool name `{}`", pair[0].name);
         }
     }
-    let required = !ordered.is_empty();
     ordered
         .into_iter()
         .map(|tool| {
+            let required = active_tool_names.contains(&tool.name);
             let content = serde_json::to_string(&vec![tool.clone()])
                 .with_context(|| format!("serialize tool schema `{}`", tool.name))?;
             let request = ChatCompletionRequest {
@@ -490,7 +514,19 @@ pub fn context_candidates_from_messages_for_test(
 
 #[doc(hidden)]
 pub fn context_candidates_from_tools_for_test(tools: &[ToolSpec]) -> Result<Vec<ContextCandidate>> {
-    candidates_from_tools(tools, &super::estimator::CharFallbackContextUnitEstimator)
+    context_candidates_from_tools_with_active_names_for_test(tools, &BTreeSet::new())
+}
+
+#[doc(hidden)]
+pub fn context_candidates_from_tools_with_active_names_for_test(
+    tools: &[ToolSpec],
+    active_tool_names: &BTreeSet<String>,
+) -> Result<Vec<ContextCandidate>> {
+    candidates_from_tools(
+        tools,
+        &super::estimator::CharFallbackContextUnitEstimator,
+        active_tool_names,
+    )
 }
 
 #[doc(hidden)]

@@ -3130,6 +3130,7 @@ skill_catalog_wire_enum!(SkillPreviewBudgetPostureSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkillPreviewContentIdentitySnapshot {
+    pub identity_version: u32,
     pub stable_skill_name: String,
     pub source_kind: String,
     pub source_root_identity: String,

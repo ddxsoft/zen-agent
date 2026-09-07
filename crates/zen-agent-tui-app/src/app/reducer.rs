@@ -682,10 +682,11 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             }
         }
         EffectResult::SubmitReconciled {
+            session_id,
             blocks,
             applied_sequence,
             disposition,
-            ..
+            pending_approval,
         } => {
             let blocks =
                 merge_reconciled_blocks(state.conversation.scrollback.store.blocks(), blocks);
@@ -711,7 +712,25 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             if refresh_sessions && state.can_issue_effects(1) {
                 effects.push(state.issue_root_effect(EffectKind::ListSessions));
             }
-            if disposition == SubmitDisposition::WaitingApproval {
+            if let Some(pending) = pending_approval {
+                let already_showing =
+                    state
+                        .approval_correlation
+                        .as_ref()
+                        .is_some_and(|correlation| {
+                            correlation.request_id == pending.approval_request_id
+                                && correlation.session_id == *session_id
+                        });
+                if !already_showing {
+                    install_pending_approval(
+                        state,
+                        session_id.clone(),
+                        pending.approval_request_id,
+                        pending.block,
+                    );
+                }
+            } else if disposition == SubmitDisposition::WaitingApproval && state.approval.is_none()
+            {
                 state.notifications.push(AppNotice {
                     code: AppNoticeCode::ApprovalRequiresLegacy,
                 });
@@ -2511,9 +2530,14 @@ fn install_pending_approval(
         request_id,
         session_id,
     });
+    let selected = if approval_block_is_informed(&block) {
+        ApprovalChoice::Approve
+    } else {
+        ApprovalChoice::Deny
+    };
     state.approval = Some(ApprovalUiState {
         block,
-        selected: ApprovalChoice::Approve,
+        selected,
         posture: ApprovalPosture::AwaitingDecision,
     });
     state.confirmation = None;
@@ -2556,8 +2580,12 @@ fn reduce_approval(state: &mut AppState, action: ApprovalAction) -> Reduction {
             return Reduction::unchanged();
         };
         state.approval = Some(ApprovalUiState {
-            block,
-            selected: ApprovalChoice::Approve,
+            block: block.clone(),
+            selected: if approval_block_is_informed(&block) {
+                ApprovalChoice::Approve
+            } else {
+                ApprovalChoice::Deny
+            },
             posture: ApprovalPosture::AwaitingDecision,
         });
         state.overlay = Some(Overlay::new(OverlayKind::Approval, state.focus));
@@ -2570,9 +2598,11 @@ fn reduce_approval(state: &mut AppState, action: ApprovalAction) -> Reduction {
     match action {
         ApprovalAction::Open => unreachable!("handled above"),
         ApprovalAction::MovePrevious if ui.posture == ApprovalPosture::AwaitingDecision => {
+            let can_approve = ui.can_approve();
             ui.selected = match ui.selected {
                 ApprovalChoice::Approve => ApprovalChoice::Approve,
-                ApprovalChoice::Deny => ApprovalChoice::Approve,
+                ApprovalChoice::Deny if can_approve => ApprovalChoice::Approve,
+                ApprovalChoice::Deny => ApprovalChoice::Deny,
                 ApprovalChoice::Cancel => ApprovalChoice::Deny,
             };
             state.dirty.overlay = true;
@@ -2588,17 +2618,22 @@ fn reduce_approval(state: &mut AppState, action: ApprovalAction) -> Reduction {
         }
         ApprovalAction::Submit if ui.posture == ApprovalPosture::AwaitingDecision => {
             match ui.selected {
-                ApprovalChoice::Approve => {
+                ApprovalChoice::Approve if ui.can_approve() => {
                     submit_approval_decision(state, ApprovalDecision::Approve)
                 }
+                ApprovalChoice::Approve => Reduction::unchanged(),
                 ApprovalChoice::Deny => submit_approval_decision(state, ApprovalDecision::Deny),
                 ApprovalChoice::Cancel => close_approval_locally(state),
             }
         }
         ApprovalAction::Retry => {
+            let can_approve = ui.can_approve();
             let ApprovalPosture::Failed { decision } = ui.posture else {
                 return Reduction::unchanged();
             };
+            if decision == ApprovalDecision::Approve && !can_approve {
+                return Reduction::unchanged();
+            }
             submit_approval_decision(state, decision)
         }
         ApprovalAction::Cancel => close_approval_locally(state),
@@ -2702,8 +2737,12 @@ fn reduce_confirmation(state: &mut AppState, action: ConfirmationAction) -> Redu
             if state.approval.is_none() {
                 if let Some(block) = state.context.approval.clone() {
                     state.approval = Some(ApprovalUiState {
-                        block,
-                        selected: ApprovalChoice::Approve,
+                        block: block.clone(),
+                        selected: if approval_block_is_informed(&block) {
+                            ApprovalChoice::Approve
+                        } else {
+                            ApprovalChoice::Deny
+                        },
                         posture: ApprovalPosture::AwaitingDecision,
                     });
                 }

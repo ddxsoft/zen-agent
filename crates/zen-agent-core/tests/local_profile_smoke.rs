@@ -98,7 +98,7 @@ fn initialize_profile_materializes_directories_and_default_config_files() -> Res
         Some(zen_agent_core::ProviderCapabilityProfileConfig {
             streaming: true,
             tool_calls: true,
-            max_context_units: Some(8_000),
+            max_context_units: Some(zen_agent_core::DEFAULT_PROFILE_MAX_CONTEXT_UNITS),
             unsupported_feature_reason: None,
         })
     );

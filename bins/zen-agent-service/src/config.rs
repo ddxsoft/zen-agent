@@ -17,7 +17,7 @@ use zen_agent_core::{
     LlmCompactionBreakerProfileConfig, LlmCompactionProfileConfig, LocalProfileLayout,
     MemoryDepositionProfileConfig, ModelProfileEntry, ProviderCapabilityProfileConfig,
     SchedulerProfileConfig, SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig,
-    SemanticFoldProfileConfig, UnsupportedCapabilityReason,
+    SemanticFoldProfileConfig, UnsupportedCapabilityReason, DEFAULT_PROFILE_MAX_CONTEXT_UNITS,
 };
 use zen_agent_domain::{
     summarize_channel_delivery_worker_holder, CalibrationRolloutPolicy, EffectiveToolNamePolicy,
@@ -283,13 +283,13 @@ impl ResolvedChatModelConfig {
             capabilities: ResolvedProviderCapability {
                 streaming: true,
                 tool_calls: true,
-                max_context_units: Some(8_000),
+                max_context_units: Some(DEFAULT_PROFILE_MAX_CONTEXT_UNITS),
                 unsupported_feature_reason: None,
             },
             models: vec![ResolvedModelEntry {
                 model: "stub".to_owned(),
                 display_name: "Stub".to_owned(),
-                max_context_units: Some(8_000),
+                max_context_units: Some(DEFAULT_PROFILE_MAX_CONTEXT_UNITS),
                 supports_tools: true,
                 supports_streaming: true,
                 timeout_secs: None,
@@ -1562,7 +1562,7 @@ fn resolve_stub_chat_model_config(
         .unwrap_or(ResolvedProviderCapability {
             streaming: true,
             tool_calls: true,
-            max_context_units: Some(8_000),
+            max_context_units: Some(DEFAULT_PROFILE_MAX_CONTEXT_UNITS),
             unsupported_feature_reason: None,
         });
     let models = resolve_models_from_profile(profile, "stub", &capabilities, "Stub")?;
@@ -1783,7 +1783,7 @@ fn resolve_openai_compatible_provider_state(
     let fallback_capability = ResolvedProviderCapability {
         streaming: false,
         tool_calls: true,
-        max_context_units: Some(8_000),
+        max_context_units: Some(DEFAULT_PROFILE_MAX_CONTEXT_UNITS),
         unsupported_feature_reason: None,
     };
     let profile_capability = profile
@@ -1803,7 +1803,7 @@ fn resolve_openai_compatible_provider_state(
             .as_ref()
             .and_then(|entry| entry.max_context_units)
             .or(base.max_context_units)
-            .or(Some(8_000)),
+            .or(Some(DEFAULT_PROFILE_MAX_CONTEXT_UNITS)),
         unsupported_feature_reason: base.unsupported_feature_reason,
     };
     if !models.iter().any(|entry| entry.model == active_model) {
@@ -1873,7 +1873,9 @@ fn resolve_models_from_profile(
         models.push(ResolvedModelEntry {
             model: active_model.to_owned(),
             display_name: default_display_name.to_owned(),
-            max_context_units: capabilities.max_context_units.or(Some(8_000)),
+            max_context_units: capabilities
+                .max_context_units
+                .or(Some(DEFAULT_PROFILE_MAX_CONTEXT_UNITS)),
             supports_tools: capabilities.tool_calls,
             supports_streaming: capabilities.streaming,
             timeout_secs: None,

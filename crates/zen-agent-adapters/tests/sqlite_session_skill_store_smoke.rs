@@ -613,6 +613,46 @@ async fn malformed_persisted_identity_fails_closed() -> Result<()> {
 }
 
 #[tokio::test]
+async fn unknown_persisted_identity_version_fails_closed() -> Result<()> {
+    let db_url = temp_sqlite_database_url("session-skill-unknown-version");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = create_session(&store).await?;
+    let now = OffsetDateTime::now_utc();
+    store
+        .compare_and_swap_session_skill_state(CompareAndSwapSessionSkillStateRequest {
+            session_id: session.session_id.clone(),
+            expected_revision: 0,
+            replacement: state(session.session_id.clone(), 1, Vec::new(), now)?,
+        })
+        .await?;
+
+    let mut unknown = identity("future", "sha256:future")?;
+    unknown.identity_version = 3;
+    let digest = unknown.binding_digest();
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    sqlx::query(
+        r#"
+        INSERT INTO session_skill_attachments (
+            session_id, stable_skill_name, content_identity_json, content_identity_digest,
+            proposal_id, attached_by, attached_at
+        ) VALUES (?1, 'future', ?2, ?3, NULL, 'operator_api', ?4)
+        "#,
+    )
+    .bind(session.session_id.0.to_string())
+    .bind(serde_json::to_string(&unknown)?)
+    .bind(digest)
+    .bind(now.format(&time::format_description::well_known::Rfc3339)?)
+    .execute(&pool)
+    .await?;
+
+    assert!(store
+        .get_session_skill_state(&session.session_id)
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_skill_atomic_failure_leaves_proposal_pending_and_state_unchanged() -> Result<()> {
     let db_url = temp_sqlite_database_url("session-skill-atomic-failure");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
@@ -1028,6 +1068,7 @@ fn proposal(
 
 fn identity(name: &str, hash: &str) -> Result<SkillAttachmentContentIdentity> {
     Ok(SkillAttachmentContentIdentity {
+        identity_version: 1,
         stable_skill_name: SessionSkillName::new(name)?,
         source_kind: SessionSkillSourceKind::Workspace,
         source_root_identity: SessionSkillIdentityValue::new("workspace-root")?,

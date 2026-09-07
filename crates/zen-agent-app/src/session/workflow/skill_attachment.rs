@@ -146,14 +146,15 @@ where
         else {
             continue;
         };
-        resolution.attached.push(ResolvedSkillAttachment {
-            skill_name: entry.stable_name,
-            blocks: version.context_blocks,
-            skill_version_id: Some(version.skill_version_id.0.to_string()),
-            source: "lifecycle".to_owned(),
-            version: None,
-            provenance: Some(version.skill_registry_entry_id.0.to_string()),
-        });
+        if skill_names.iter().any(|name| name == &entry.stable_name) {
+            continue;
+        }
+        match crate::extensions::skill_attachment_evaluator::evaluate_lifecycle_skill_attachment(
+            entry, version,
+        ) {
+            SkillAttachmentDecision::Attach(attachment) => resolution.attached.push(attachment),
+            SkillAttachmentDecision::Skip(skipped) => resolution.skipped.push(skipped),
+        }
     }
 
     Ok(resolution)
@@ -209,6 +210,36 @@ mod tests {
             is_attachable: true,
             may_be_runtime_owner: false,
         }
+    }
+
+    #[test]
+    fn required_config_key_fails_closed_without_authoritative_configuration() {
+        let mut package = package("skill.requires-config");
+        package.readiness.required_config_keys = vec!["skill.endpoint".to_owned()];
+        match evaluate_skill_package_attachment(package, &env(), &SkillAttachmentPolicy::default())
+        {
+            SkillAttachmentDecision::Skip(skip) => {
+                assert_eq!(skip.reason_code, "setup_needed");
+                assert_eq!(skip.reason, "setup needed: config=skill.endpoint");
+            }
+            SkillAttachmentDecision::Attach(_) => panic!("unconfigured skill attached"),
+        }
+    }
+
+    #[test]
+    fn required_config_key_attaches_only_when_present_in_environment_snapshot() {
+        let mut package = package("skill.requires-config");
+        package.readiness.required_config_keys = vec!["skill.endpoint".to_owned()];
+        let mut environment = env();
+        environment.configured_config_keys = vec!["skill.endpoint".to_owned()];
+        assert!(matches!(
+            evaluate_skill_package_attachment(
+                package,
+                &environment,
+                &SkillAttachmentPolicy::default()
+            ),
+            SkillAttachmentDecision::Attach(_)
+        ));
     }
 
     #[test]

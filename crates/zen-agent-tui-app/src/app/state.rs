@@ -366,6 +366,19 @@ pub struct ApprovalUiState {
     pub posture: ApprovalPosture,
 }
 
+pub(crate) fn approval_block_is_informed(block: &ApprovalBlock) -> bool {
+    block
+        .fields
+        .iter()
+        .any(|field| matches!(field.key, "action" | "target") && !field.value.trim().is_empty())
+}
+
+impl ApprovalUiState {
+    pub(crate) fn can_approve(&self) -> bool {
+        approval_block_is_informed(&self.block)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalPosture {
     AwaitingDecision,

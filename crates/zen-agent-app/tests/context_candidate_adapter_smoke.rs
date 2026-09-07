@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use zen_agent_domain::{
     ContextBudgetPolicy, ContextSectionBudget, ContextSectionPriority, ContextSourceKind,
     ContextTrimStrategy, ModelMessage, ModelToolCall, ToolInputSchema, ToolSpec,
@@ -6,7 +8,8 @@ use zen_agent_domain::{
 use zen_agent_app::{
     compose_prompt_sections_contract_for_test, compose_prompt_sections_for_test,
     context_candidates_from_messages_for_test, context_candidates_from_sections_for_test,
-    context_candidates_from_tools_for_test, context_source_render_rank_for_test,
+    context_candidates_from_tools_for_test,
+    context_candidates_from_tools_with_active_names_for_test, context_source_render_rank_for_test,
     estimate_messages_units_for_test, estimate_request_units_for_test,
     ContextCandidateSectionTestInput,
 };
@@ -278,7 +281,7 @@ fn messages_classify_replay_current_user_and_active_tool_chain_with_stable_ids()
 }
 
 #[test]
-fn visible_tools_become_required_schema_candidates_and_render_ranks_are_frozen() {
+fn unused_visible_tools_are_droppable_schema_candidates_and_render_ranks_are_frozen() {
     let tools = vec![
         ToolSpec::native("zeta", "z tool", ToolInputSchema::object(vec![])),
         ToolSpec::native("alpha", "a tool", ToolInputSchema::object(vec![])),
@@ -291,9 +294,10 @@ fn visible_tools_become_required_schema_candidates_and_render_ranks_are_frozen()
             .collect::<Vec<_>>(),
         vec!["tool-schema:alpha", "tool-schema:zeta"]
     );
-    for candidate in candidates {
+    for candidate in &candidates {
         assert_eq!(candidate.source, ContextSourceKind::ToolSchema);
-        assert!(candidate.required);
+        assert!(!candidate.required);
+        assert_eq!(candidate.min_units, 0);
         assert_eq!(
             candidate.trim_strategy,
             ContextTrimStrategy::DropUnusedToolsThenReject
@@ -313,6 +317,24 @@ fn visible_tools_become_required_schema_candidates_and_render_ranks_are_frozen()
         );
         assert_eq!(candidate.estimated_units, estimate.tool_schema_units);
     }
+
+    let active = context_candidates_from_tools_with_active_names_for_test(
+        &tools,
+        &BTreeSet::from(["zeta".to_owned()]),
+    )
+    .expect("active tool candidates");
+    let zeta = active
+        .iter()
+        .find(|candidate| candidate.id.as_str() == "tool-schema:zeta")
+        .expect("zeta");
+    let alpha = active
+        .iter()
+        .find(|candidate| candidate.id.as_str() == "tool-schema:alpha")
+        .expect("alpha");
+    assert!(zeta.required);
+    assert_eq!(zeta.min_units, zeta.estimated_units);
+    assert!(!alpha.required);
+    assert_eq!(alpha.min_units, 0);
 
     let ranks = [
         (ContextSourceKind::System, 10),

@@ -110,6 +110,7 @@ pub enum EffectResult {
         blocks: Vec<ConversationBlock>,
         applied_sequence: u64,
         disposition: SubmitDisposition,
+        pending_approval: Option<LoadedApproval>,
     },
     Reconnected {
         session_id: String,

@@ -121,6 +121,7 @@ fn submit_and_reconcile(state: &mut AppState, text: &str) {
                 blocks: Vec::new(),
                 applied_sequence: 0,
                 disposition: zen_agent_tui_app::app::SubmitDisposition::Completed,
+                pending_approval: None,
             },
         }),
     );

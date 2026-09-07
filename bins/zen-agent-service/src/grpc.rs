@@ -8407,6 +8407,7 @@ fn map_skill_preview_snapshot(
     Ok(zen_agent_proto::control::SkillPreviewSnapshot {
         contract_kind: snapshot.contract_kind().to_owned(),
         content_identity: Some(zen_agent_proto::control::SkillPreviewContentIdentity {
+            identity_version: identity.identity_version(),
             stable_skill_name: identity.stable_skill_name().to_owned(),
             source_kind: identity.source_kind().to_owned(),
             source_root_identity: identity.source_root_identity().to_owned(),

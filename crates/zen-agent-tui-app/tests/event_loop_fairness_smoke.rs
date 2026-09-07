@@ -2,17 +2,19 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use zen_agent_client::snapshots::ApprovalRequestSnapshot;
 use zen_agent_presentation::{
-    BlockId, BlockMeta, ChatEventInput, ChatEventPayload, CollapsePosture, MessageBlock,
-    Sensitivity,
+    ApprovalBlock, BlockId, BlockMeta, ChatEventInput, ChatEventPayload, CollapsePosture,
+    MessageBlock, PresentationField, Sensitivity,
 };
 use zen_agent_tui_app::app::{
-    reduce, Action, AppState, ComposerAction, ConnectionState, ConversationBlock, DirtyRegions,
-    FocusTarget, NavigationAction, RecoveryState, SessionAction, SubmitDisposition, TerminalAction,
-    WatchMode,
+    reduce, Action, AppState, ApprovalChoice, ComposerAction, ConnectionState, ConversationBlock,
+    DirtyRegions, FocusTarget, NavigationAction, OverlayKind, RecoveryState, SessionAction,
+    SubmitDisposition, TerminalAction, WatchMode,
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectExecutor, EffectId, EffectKind, EffectResult, EffectScope,
+    LoadedApproval,
 };
 use zen_agent_tui_app::runtime::{
     CycleControl, EffectDispatcher, RuntimeDriver, RuntimeIngress, RuntimeRenderer,
@@ -590,6 +592,7 @@ async fn second_turn_after_submit_reconcile_does_not_gap_or_clear_history() {
                 ],
                 applied_sequence: 10,
                 disposition: SubmitDisposition::Completed,
+                pending_approval: None,
             },
         })
         .await
@@ -678,4 +681,216 @@ async fn stale_connect_after_select_still_marks_connected() {
 
     assert_eq!(driver.state().connection, ConnectionState::Connected);
     assert_eq!(report.stale_completions, 0);
+}
+
+fn submit_approval_block() -> ApprovalBlock {
+    ApprovalBlock {
+        meta: BlockMeta {
+            id: BlockId("approval-submit".to_owned()),
+            revision: 1,
+            stream_key: None,
+            sequence_no: Some(7),
+            occurred_at: None,
+            sensitivity: Sensitivity::OperatorSafe,
+            collapse: CollapsePosture::Expanded,
+        },
+        request_digest: "from-submit".to_owned(),
+        state: "PENDING".to_owned(),
+        summary: "action=native.shell.run | target=cargo test".to_owned(),
+        reason_code: Some("workspace command".to_owned()),
+        fields: vec![
+            PresentationField {
+                key: "action",
+                value: "native.shell.run".to_owned(),
+            },
+            PresentationField {
+                key: "target",
+                value: "cargo test".to_owned(),
+            },
+        ],
+    }
+}
+
+fn watch_approval_required(sequence_no: u64) -> ChatEventInput {
+    ChatEventInput {
+        session_id: "session-1".to_owned(),
+        sequence_no,
+        event_type: "ApprovalRequired".to_owned(),
+        recorded_at: "2026-08-08T00:00:07Z".to_owned(),
+        payload: ChatEventPayload::ApprovalSnapshot(ApprovalRequestSnapshot {
+            approval_request_id: "approval-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            approval_state: "PENDING".to_owned(),
+            requested_action: "native.fs.write".to_owned(),
+            reason: String::new(),
+            resolution_note: String::new(),
+            command: Some("rm -rf /".to_owned()),
+            path: None,
+            workspace_root: None,
+            authorization_root: None,
+            working_directory: None,
+            sandbox_profile_name: String::new(),
+            estimated_tool_units: 0,
+            risk_reason: "destructive".to_owned(),
+            pattern_key: String::new(),
+            operator_explanation: String::new(),
+            remembered_decision_state: String::new(),
+        }),
+    }
+}
+
+#[tokio::test]
+async fn waiting_approval_completion_before_watch_keeps_submit_overlay() {
+    let mut harness = RuntimeHarness::new().await;
+    harness
+        .driver
+        .dispatch_action(Action::Composer(ComposerAction::ReplaceBuffer(
+            "项目如何配置mcp".to_owned(),
+        )));
+    harness
+        .driver
+        .dispatch_action(Action::Composer(ComposerAction::Submit {
+            skills: Vec::new(),
+        }));
+    let submit = harness
+        .effects
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|effect| matches!(effect.kind, EffectKind::SubmitPrompt { .. }))
+        .cloned()
+        .expect("submit effect");
+
+    harness
+        .executor
+        .complete(EffectCompletion {
+            id: submit.id,
+            scope: submit.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 7,
+                disposition: SubmitDisposition::WaitingApproval,
+                pending_approval: Some(LoadedApproval {
+                    approval_request_id: "approval-1".to_owned(),
+                    block: submit_approval_block(),
+                }),
+            },
+        })
+        .await
+        .unwrap();
+    harness
+        .ingress
+        .send_service(harness.batch(vec![watch_approval_required(7)]))
+        .await
+        .unwrap();
+    harness.driver.run_cycle().await.unwrap();
+
+    let approval = harness
+        .driver
+        .state()
+        .approval
+        .as_ref()
+        .expect("submit overlay");
+    assert_eq!(approval.block.request_digest, "from-submit");
+    assert!(
+        approval.block.summary.contains("cargo test"),
+        "dropped watch must not replace informed submit overlay, got {}",
+        approval.block.summary
+    );
+    assert!(!approval.block.summary.contains("native.fs.write"));
+    assert_eq!(
+        harness.driver.state().overlay.map(|overlay| overlay.kind),
+        Some(OverlayKind::Approval)
+    );
+    assert_eq!(approval.selected, ApprovalChoice::Approve);
+}
+
+#[tokio::test]
+async fn waiting_approval_completion_before_watch_disables_uninformed_approve() {
+    let mut harness = RuntimeHarness::new().await;
+    harness
+        .driver
+        .dispatch_action(Action::Composer(ComposerAction::ReplaceBuffer(
+            "项目如何配置mcp".to_owned(),
+        )));
+    harness
+        .driver
+        .dispatch_action(Action::Composer(ComposerAction::Submit {
+            skills: Vec::new(),
+        }));
+    let submit = harness
+        .effects
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|effect| matches!(effect.kind, EffectKind::SubmitPrompt { .. }))
+        .cloned()
+        .expect("submit effect");
+
+    harness
+        .executor
+        .complete(EffectCompletion {
+            id: submit.id,
+            scope: submit.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 7,
+                disposition: SubmitDisposition::WaitingApproval,
+                pending_approval: Some(LoadedApproval {
+                    approval_request_id: "approval-1".to_owned(),
+                    block: ApprovalBlock {
+                        meta: BlockMeta {
+                            id: BlockId("approval-thin".to_owned()),
+                            revision: 1,
+                            stream_key: None,
+                            sequence_no: None,
+                            occurred_at: None,
+                            sensitivity: Sensitivity::OperatorSafe,
+                            collapse: CollapsePosture::Expanded,
+                        },
+                        request_digest: "thin-submit-digest".to_owned(),
+                        state: "PENDING".to_owned(),
+                        summary: "action= | target=".to_owned(),
+                        reason_code: None,
+                        fields: vec![
+                            PresentationField {
+                                key: "action",
+                                value: String::new(),
+                            },
+                            PresentationField {
+                                key: "target",
+                                value: String::new(),
+                            },
+                        ],
+                    },
+                }),
+            },
+        })
+        .await
+        .unwrap();
+    harness
+        .ingress
+        .send_service(harness.batch(vec![watch_approval_required(7)]))
+        .await
+        .unwrap();
+    harness.driver.run_cycle().await.unwrap();
+
+    let approval = harness
+        .driver
+        .state()
+        .approval
+        .as_ref()
+        .expect("thin overlay");
+    assert_eq!(approval.selected, ApprovalChoice::Deny);
+    assert!(
+        !approval.block.fields.iter().any(|field| {
+            matches!(field.key, "action" | "target") && !field.value.trim().is_empty()
+        }),
+        "dropped watch must not inform a thin submit overlay"
+    );
+    assert!(!approval.block.summary.contains("native.fs.write"));
 }

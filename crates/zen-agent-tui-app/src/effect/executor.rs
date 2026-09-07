@@ -5,8 +5,8 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use zen_agent_client::{
-    fetch_session_transcript, interrupt_session, list_sessions, start_session, ChatEventLoopConfig,
-    ChatEventMode, ChatSessionDriver, ZenAgentClient,
+    fetch_session_transcript, get_session_diagnostics, interrupt_session, list_sessions,
+    start_session, ChatEventLoopConfig, ChatEventMode, ChatSessionDriver, ZenAgentClient,
 };
 use zen_agent_presentation::{
     project_approval, project_control_plane_status, project_operator_channels,
@@ -382,6 +382,51 @@ impl TypedClientEffectHandler {
         projector.reset_from_transcript(scope, snapshot)
     }
 
+    fn pending_approval_from_submit(
+        scope: &EffectScope,
+        disposition: SubmitDisposition,
+        submitted: &zen_agent_client::SubmitPromptSnapshot,
+        latest_approval: Option<&zen_agent_client::ApprovalRequestSnapshot>,
+    ) -> Option<LoadedApproval> {
+        if disposition != SubmitDisposition::WaitingApproval
+            || submitted.approval_request_id.trim().is_empty()
+        {
+            return None;
+        }
+        let matching = latest_approval
+            .filter(|approval| approval.approval_request_id == submitted.approval_request_id);
+        if let Some(snapshot) = matching {
+            return Self::project_loaded_approval(scope, Some(snapshot));
+        }
+        let approval_state = if submitted.approval_request_state.trim().is_empty() {
+            "PENDING".to_owned()
+        } else {
+            submitted.approval_request_state.clone()
+        };
+        Self::project_loaded_approval(
+            scope,
+            Some(&zen_agent_client::ApprovalRequestSnapshot {
+                approval_request_id: submitted.approval_request_id.clone(),
+                task_id: submitted.task_id.clone(),
+                approval_state,
+                requested_action: String::new(),
+                reason: String::new(),
+                resolution_note: String::new(),
+                command: None,
+                path: None,
+                workspace_root: None,
+                authorization_root: None,
+                working_directory: None,
+                sandbox_profile_name: String::new(),
+                estimated_tool_units: 0,
+                risk_reason: String::new(),
+                pattern_key: String::new(),
+                operator_explanation: String::new(),
+                remembered_decision_state: String::new(),
+            }),
+        )
+    }
+
     fn project_loaded_approval(
         scope: &EffectScope,
         snapshot: Option<&zen_agent_client::ApprovalRequestSnapshot>,
@@ -590,11 +635,32 @@ impl EffectHandler for TypedClientEffectHandler {
                         {
                             Ok(snapshot) => {
                                 let projected = Self::project_transcript(scope.clone(), &snapshot);
+                                let latest_approval =
+                                    if disposition == SubmitDisposition::WaitingApproval {
+                                        get_session_diagnostics(
+                                            self.endpoint.clone(),
+                                            session_id.clone(),
+                                            0,
+                                            64,
+                                        )
+                                        .await
+                                        .ok()
+                                        .and_then(|diagnostics| diagnostics.latest_approval)
+                                    } else {
+                                        None
+                                    };
+                                let pending_approval = Self::pending_approval_from_submit(
+                                    &scope,
+                                    disposition,
+                                    &submitted,
+                                    latest_approval.as_ref(),
+                                );
                                 Ok(EffectResult::SubmitReconciled {
                                     session_id,
                                     blocks: projected.conversation,
                                     applied_sequence: projected.through_sequence,
                                     disposition,
+                                    pending_approval,
                                 })
                             }
                             Err(error) => Err(error),

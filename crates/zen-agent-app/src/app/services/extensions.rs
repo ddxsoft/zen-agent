@@ -303,6 +303,13 @@ pub(crate) struct CurrentSkillValidation {
     pub disabled: bool,
 }
 
+struct SkillEvaluationSnapshot {
+    catalog: SkillCatalogProjection,
+    packages: zen_agent_ports::SkillPackageEvaluationSnapshot,
+    disabled_names: Vec<String>,
+    tools: Vec<zen_agent_domain::ToolSpec>,
+}
+
 enum EffectiveSkillRequest {
     Confirmed(zen_agent_domain::SkillAttachmentContentIdentity),
     Legacy,
@@ -560,12 +567,24 @@ impl ExtensionService {
         &self,
         request: ListSkillCatalogRequest,
     ) -> Result<SkillCatalogProjection> {
+        self.list_skill_catalog_with_evaluation(request, None).await
+    }
+
+    async fn list_skill_catalog_with_evaluation(
+        &self,
+        request: ListSkillCatalogRequest,
+        evaluation: Option<&zen_agent_ports::SkillPackageEvaluationSnapshot>,
+    ) -> Result<SkillCatalogProjection> {
         let workspace_id = operator_workspace_id();
-        let source_revisions = self
-            .deps
-            .catalog
-            .skill_package_catalog_source_revisions()
-            .await?;
+        let source_revisions = match evaluation {
+            Some(evaluation) => evaluation.source_revisions.clone(),
+            None => {
+                self.deps
+                    .catalog
+                    .skill_package_catalog_source_revisions()
+                    .await?
+            }
+        };
         let package_states = self
             .deps
             .package_state
@@ -642,12 +661,19 @@ impl ExtensionService {
             }
         }
         let started = Instant::now();
-        let packages = self
-            .deps
-            .catalog
-            .list_skill_package_projection_candidates()
-            .await?;
-        let authoring_diagnostics = self.deps.catalog.list_skill_authoring_diagnostics().await?;
+        let (packages, authoring_diagnostics) = match evaluation {
+            Some(evaluation) => (
+                evaluation.candidates.clone(),
+                evaluation.diagnostics.clone(),
+            ),
+            None => (
+                self.deps
+                    .catalog
+                    .list_skill_package_projection_candidates()
+                    .await?,
+                self.deps.catalog.list_skill_authoring_diagnostics().await?,
+            ),
+        };
         let versions = self
             .load_skill_versions_for_entries(&registry_entries)
             .await?;
@@ -967,6 +993,15 @@ impl ExtensionService {
         &self,
         request: &ValidatedPreviewSkillForSessionRequest,
     ) -> Result<CurrentSkillValidation, SkillPreviewServiceError> {
+        self.evaluate_current_skill_for_session_version(request, 2)
+            .await
+    }
+
+    async fn evaluate_current_skill_for_session_version(
+        &self,
+        request: &ValidatedPreviewSkillForSessionRequest,
+        identity_version: u32,
+    ) -> Result<CurrentSkillValidation, SkillPreviewServiceError> {
         let session = self
             .deps
             .sessions
@@ -979,8 +1014,26 @@ impl ExtensionService {
                     "skill.preview.session_not_found",
                 )
             })?;
+        let snapshot = self.load_skill_evaluation_snapshot(&session).await?;
+        self.evaluate_skill_in_snapshot(request, identity_version, &session, &snapshot, true)
+            .await
+    }
+
+    async fn load_skill_evaluation_snapshot(
+        &self,
+        session: &SessionRecord,
+    ) -> Result<SkillEvaluationSnapshot, SkillPreviewServiceError> {
+        let packages = self
+            .deps
+            .catalog
+            .load_skill_evaluation_snapshot()
+            .await
+            .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?;
         let catalog = self
-            .list_skill_catalog(ListSkillCatalogRequest { refresh: false })
+            .list_skill_catalog_with_evaluation(
+                ListSkillCatalogRequest { refresh: false },
+                Some(&packages),
+            )
             .await
             .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?;
         if catalog.scope().to_metadata().workspace_id() != session.workspace_id {
@@ -989,6 +1042,35 @@ impl ExtensionService {
                 "skill.preview.scope_mismatch",
             ));
         }
+        let disabled_names = self
+            .deps
+            .package_state
+            .list_disabled_skill_names(&WorkspaceId(session.workspace_id.clone()))
+            .await
+            .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?;
+        let tools = self
+            .deps
+            .tools
+            .list_tools(ToolSpecQuery::all())
+            .await
+            .map_err(|_| preview_unavailable("skill.preview.readiness_unavailable"))?;
+        Ok(SkillEvaluationSnapshot {
+            catalog,
+            packages,
+            disabled_names,
+            tools,
+        })
+    }
+
+    async fn evaluate_skill_in_snapshot(
+        &self,
+        request: &ValidatedPreviewSkillForSessionRequest,
+        identity_version: u32,
+        session: &SessionRecord,
+        evaluation: &SkillEvaluationSnapshot,
+        include_executable_metadata: bool,
+    ) -> Result<CurrentSkillValidation, SkillPreviewServiceError> {
+        let catalog = &evaluation.catalog;
         let catalog_entry = catalog
             .entries()
             .iter()
@@ -1000,34 +1082,24 @@ impl ExtensionService {
                     "skill.preview.skill_not_found",
                 )
             })?;
-        let package = self
-            .deps
-            .catalog
-            .get_skill_package(request.skill_name().as_str())
-            .await
-            .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?
+        let package = evaluation
+            .packages
+            .packages
+            .iter()
+            .find(|package| package.metadata.name == request.skill_name().as_str())
+            .cloned()
             .ok_or_else(|| {
                 SkillPreviewServiceError::new(
                     SkillPreviewServiceErrorKind::NotFound,
                     "skill.preview.skill_not_found",
                 )
             })?;
-        let workspace_id = WorkspaceId(session.workspace_id.clone());
-        let disabled = self
-            .deps
-            .package_state
-            .get_skill_package_state(&workspace_id, request.skill_name().as_str())
-            .await
-            .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?
-            .is_some_and(|state| state.runtime_state == SkillPackageRuntimeState::Disabled);
-        let tools = self
-            .deps
-            .tools
-            .list_tools(ToolSpecQuery::all())
-            .await
-            .map_err(|_| preview_unavailable("skill.preview.readiness_unavailable"))?;
+        let disabled = evaluation
+            .disabled_names
+            .iter()
+            .any(|name| name == request.skill_name().as_str());
         let (available_tools, available_toolsets) =
-            derive_available_tool_names_and_toolsets(&tools);
+            derive_available_tool_names_and_toolsets(&evaluation.tools);
         let environment = SkillRuntimeEnvironment {
             platform: std::env::consts::OS.to_owned(),
             available_tools,
@@ -1053,18 +1125,29 @@ impl ExtensionService {
             },
         );
         let budget_projection = project_skill_preview_budget(&package);
-        let executable_source = self
-            .deps
-            .catalog
-            .list_local_executable_sources()
-            .await
-            .map_err(|_| preview_unavailable("skill.preview.executable_metadata_unavailable"))?
-            .into_iter()
-            .find(|source| {
-                source.source_kind == zen_agent_domain::ExecutableSourceKind::SkillPackageLocal
-                    && source.source_id == request.skill_name().as_str()
-            });
+        let executable_source = if include_executable_metadata {
+            self.deps
+                .catalog
+                .list_local_executable_sources()
+                .await
+                .map_err(|_| preview_unavailable("skill.preview.executable_metadata_unavailable"))?
+                .into_iter()
+                .find(|source| {
+                    source.source_kind == zen_agent_domain::ExecutableSourceKind::SkillPackageLocal
+                        && source.source_id == request.skill_name().as_str()
+                })
+        } else {
+            None
+        };
         let snapshot = build_skill_preview_snapshot(SkillPreviewBuildInput {
+            identity_version,
+            source_root_identity: evaluation
+                .packages
+                .source_identities
+                .iter()
+                .find(|(kind, _)| kind == &package.source.kind)
+                .map(|(_, identity)| identity.clone())
+                .ok_or_else(|| preview_unavailable("skill.preview.source_unavailable"))?,
             request: request.clone(),
             catalog_scope_fingerprint: catalog.scope().opaque_fingerprint(),
             catalog_generated_at: catalog.generated_at(),
@@ -1088,7 +1171,7 @@ impl ExtensionService {
             )
         })?;
         Ok(CurrentSkillValidation {
-            session,
+            session: session.clone(),
             snapshot,
             package,
             disabled,
@@ -1134,6 +1217,15 @@ impl ExtensionService {
 
         let mut resolution = SkillAttachmentResolution::default();
         let mut seen = BTreeSet::new();
+        let evaluation = if requests.is_empty() {
+            None
+        } else {
+            Some(
+                self.load_skill_evaluation_snapshot(session)
+                    .await
+                    .map_err(anyhow::Error::new)?,
+            )
+        };
         for (skill_name, effective) in requests {
             let source = match effective {
                 EffectiveSkillRequest::Confirmed(_) => "session_confirmed",
@@ -1146,7 +1238,22 @@ impl ExtensionService {
             }
             .validate()
             .map_err(|_| anyhow!("skill.session.invalid_effective_name"))?;
-            let current = match self.evaluate_current_skill_for_session(&validated).await {
+            let identity_version = match &effective {
+                EffectiveSkillRequest::Confirmed(identity) => identity.identity_version,
+                EffectiveSkillRequest::Legacy => 2,
+            };
+            let current = match self
+                .evaluate_skill_in_snapshot(
+                    &validated,
+                    identity_version,
+                    session,
+                    evaluation
+                        .as_ref()
+                        .expect("nonempty requests loaded snapshot"),
+                    false,
+                )
+                .await
+            {
                 Ok(current) => current,
                 Err(error) if error.kind() == SkillPreviewServiceErrorKind::NotFound => {
                     resolution.skipped.push(
@@ -1172,7 +1279,7 @@ impl ExtensionService {
                     .content_identity()
                     .proposal_identity()
                     .map_err(|_| anyhow!("skill.session.identity_unavailable"))?;
-                if current_identity != pinned {
+                if !current_identity.same_binding(&pinned) {
                     resolution.skipped.push(
                         crate::session::workflow::skill_attachment::SkippedSkillAttachment {
                             skill_name: skill_name.clone(),
@@ -1250,16 +1357,12 @@ impl ExtensionService {
             if !seen.insert(entry.stable_name.clone()) {
                 continue;
             }
-            resolution.attached.push(
-                crate::session::workflow::skill_attachment::ResolvedSkillAttachment {
-                    skill_name: entry.stable_name,
-                    blocks: version.context_blocks,
-                    skill_version_id: Some(version.skill_version_id.0.to_string()),
-                    source: "lifecycle".to_owned(),
-                    version: None,
-                    provenance: Some(version.skill_registry_entry_id.0.to_string()),
-                },
-            );
+            match crate::extensions::skill_attachment_evaluator::evaluate_lifecycle_skill_attachment(
+                entry, version,
+            ) {
+                SkillAttachmentDecision::Attach(attachment) => resolution.attached.push(attachment),
+                SkillAttachmentDecision::Skip(skipped) => resolution.skipped.push(skipped),
+            }
         }
         resolution
             .attached
@@ -1382,7 +1485,10 @@ impl ExtensionService {
         .validate()
         .map_err(|_| session_skill_internal())?;
         let current = self
-            .evaluate_current_skill_for_session(&validation_request)
+            .evaluate_current_skill_for_session_version(
+                &validation_request,
+                proposal.skill_identity.identity_version,
+            )
             .await
             .map_err(map_preview_mutation_error)?;
         let current_identity = current
@@ -1399,7 +1505,10 @@ impl ExtensionService {
             current.snapshot.posture(),
             SkillPreviewPosture::Ready | SkillPreviewPosture::Warn
         );
-        if current_identity != proposal.skill_identity || !digest_matches || !attachable {
+        if !current_identity.same_binding(&proposal.skill_identity)
+            || !digest_matches
+            || !attachable
+        {
             let stale = self
                 .deps
                 .session_skill_state

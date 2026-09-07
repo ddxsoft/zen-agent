@@ -183,6 +183,7 @@ fn submit_first_confirmed_user(state: &mut AppState, text: &str) -> (Effect, Red
                 blocks: vec![ConversationBlock::User(user_block("user-1", 1, text))],
                 applied_sequence: 1,
                 disposition: SubmitDisposition::Completed,
+                pending_approval: None,
             },
         }),
     );
@@ -243,6 +244,7 @@ fn later_confirmed_user_submit_does_not_refresh_title_again() {
                 ],
                 applied_sequence: 2,
                 disposition: SubmitDisposition::Completed,
+                pending_approval: None,
             },
         }),
     );
@@ -853,6 +855,7 @@ fn waiting_approval_reconcile_clears_pending_and_uses_safe_notice() {
                 blocks: Vec::new(),
                 applied_sequence: 7,
                 disposition: SubmitDisposition::WaitingApproval,
+                pending_approval: None,
             },
         }),
     );
@@ -1002,6 +1005,7 @@ fn second_submit_reconcile_keeps_history_paintable() {
                 ],
                 applied_sequence: 10,
                 disposition: SubmitDisposition::Completed,
+                pending_approval: None,
             },
         }),
     );
@@ -1029,6 +1033,7 @@ fn second_submit_reconcile_keeps_history_paintable() {
                 ],
                 applied_sequence: 20,
                 disposition: SubmitDisposition::Completed,
+                pending_approval: None,
             },
         }),
     );
@@ -1210,6 +1215,7 @@ fn submit_reconcile_keeps_live_assistant_when_transcript_omits_it() {
                 blocks: vec![ConversationBlock::User(user_block("user-1", 4, "hello"))],
                 applied_sequence: 8,
                 disposition: SubmitDisposition::Completed,
+                pending_approval: None,
             },
         }),
     );
@@ -1609,6 +1615,7 @@ fn matching_submit_reconcile_clears_pending_posture() {
                 blocks: Vec::new(),
                 applied_sequence: 0,
                 disposition: SubmitDisposition::Completed,
+                pending_approval: None,
             },
         }),
     );
@@ -1672,6 +1679,7 @@ fn wrong_identity_submit_completion_cannot_clear_pending_state() {
                 blocks: Vec::new(),
                 applied_sequence: 0,
                 disposition: SubmitDisposition::Completed,
+                pending_approval: None,
             },
         }),
     );
@@ -2070,6 +2078,7 @@ fn interrupt_completion_and_failure_clear_interrupt_pending() {
                 ))],
                 applied_sequence: 2,
                 disposition: SubmitDisposition::Completed,
+                pending_approval: None,
             },
         }),
     );

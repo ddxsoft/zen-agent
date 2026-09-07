@@ -10,6 +10,96 @@ use zen_agent_domain::{
 use zen_agent_ports::{ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort};
 
 #[tokio::test]
+async fn output_capture_drains_both_large_streams_and_preserves_exit_status() -> Result<()> {
+    for exit_code in [0, 7] {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("bin"))?;
+        std::fs::write(root.join("bin/echo.js"), "unused fixture")?;
+        let stdout = vec![b'o'; 256 * 1024];
+        let stderr = vec![b'e'; 256 * 1024];
+        std::fs::write(root.join("stdout.txt"), &stdout)?;
+        std::fs::write(root.join("stderr.txt"), &stderr)?;
+        let runtime_path = root.join(if cfg!(windows) {
+            "output.cmd"
+        } else {
+            "output.sh"
+        });
+        let body = if cfg!(windows) {
+            format!("type stderr.txt 1>&2\r\ntype stdout.txt\r\nexit /b {exit_code}")
+        } else {
+            format!("cat stderr.txt >&2\ncat stdout.txt\nexit {exit_code}")
+        };
+        write_runtime_command(&runtime_path, &body)?;
+        let executor =
+            LocalSkillExecutableToolExecutor::new(vec![runtime_skill_source(&runtime_path)]);
+        let result = executor
+            .execute_tool(ToolExecutionRequest {
+                tool_name: "skill.runtime.echo".to_owned(),
+                input_json: "{}".to_owned(),
+                context: test_context_with_root(root, SandboxProfile::local_process()),
+                backend: Some(ToolBackend::LocalSkillExecutable),
+            })
+            .await?;
+        let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+        assert_eq!(result.is_failed(), exit_code != 0);
+        assert_eq!(output["exit_status"], exit_code);
+        assert_eq!(output["original_bytes"], stdout.len() + stderr.len());
+        assert_eq!(output["returned_bytes"], 8192);
+        assert_eq!(output["stdout"], "o".repeat(8192));
+        assert_eq!(output["stderr"], "");
+        assert_eq!(output["truncated"], true);
+        assert_eq!(
+            output["reason_code"],
+            if exit_code == 0 {
+                "executable_source.output.truncated"
+            } else {
+                "executable_source.execution.failed"
+            }
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn output_capture_timeout_still_bounds_a_continuous_writer() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    std::fs::create_dir_all(root.join("bin"))?;
+    std::fs::write(root.join("bin/echo.js"), "unused fixture")?;
+    let runtime_path = root.join(if cfg!(windows) {
+        "output.cmd"
+    } else {
+        "output.sh"
+    });
+    write_runtime_command(
+        &runtime_path,
+        if cfg!(windows) {
+            ":loop\r\necho output\r\ngoto loop"
+        } else {
+            "while :; do printf output; done"
+        },
+    )?;
+    let mut source = runtime_skill_source(&runtime_path);
+    source.tools[0].timeout_ms = 100;
+    let executor = LocalSkillExecutableToolExecutor::new(vec![source]);
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        executor.execute_tool(ToolExecutionRequest {
+            tool_name: "skill.runtime.echo".to_owned(),
+            input_json: "{}".to_owned(),
+            context: test_context_with_root(root, SandboxProfile::local_process()),
+            backend: Some(ToolBackend::LocalSkillExecutable),
+        }),
+    )
+    .await??;
+    assert!(result.is_failed());
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["failure_chain"], "local executable timed out");
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_declared_skill_tool_executes_through_resolved_interpreter_without_path_leakage(
 ) -> Result<()> {
     let workspace = unique_workspace("skill-runtime-exec")?;

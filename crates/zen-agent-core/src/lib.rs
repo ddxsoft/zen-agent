@@ -19,6 +19,7 @@ pub use local_profile::{
     SchedulerProfileConfig, SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig,
     SemanticFoldProfileConfig, SemanticFoldRouteProfileConfig, ServiceProfileConfig,
     StewardshipSchedulerProfileConfig, UnsupportedCapabilityReason,
+    DEFAULT_PROFILE_MAX_CONTEXT_UNITS,
 };
 use zen_agent_domain::WorkspaceId;
 

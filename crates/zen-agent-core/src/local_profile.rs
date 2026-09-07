@@ -13,6 +13,7 @@ const DEFAULT_SERVICE_ENDPOINT: &str = "http://127.0.0.1:50051";
 const DEFAULT_CHAT_MODEL_PROVIDER: &str = "stub";
 const DEFAULT_CHAT_MODEL_API_KEY_ENV: &str = "OPENAI_API_KEY";
 const DEFAULT_CHAT_MODEL_TIMEOUT_SECS: u64 = 30;
+pub const DEFAULT_PROFILE_MAX_CONTEXT_UNITS: u32 = 128_000;
 const DEFAULT_BACKGROUND_SCHEDULER_ENABLED: bool = true;
 const DEFAULT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS: u64 = 100;
 
@@ -454,13 +455,13 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
                 capabilities: Some(ProviderCapabilityProfileConfig {
                     streaming: true,
                     tool_calls: true,
-                    max_context_units: Some(8_000),
+                    max_context_units: Some(DEFAULT_PROFILE_MAX_CONTEXT_UNITS),
                     unsupported_feature_reason: None,
                 }),
                 models: vec![ModelProfileEntry {
                     model: "stub".to_owned(),
                     display_name: "Stub".to_owned(),
-                    max_context_units: Some(8_000),
+                    max_context_units: Some(DEFAULT_PROFILE_MAX_CONTEXT_UNITS),
                     supports_tools: true,
                     supports_streaming: true,
                     timeout_secs: None,

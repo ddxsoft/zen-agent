@@ -8,7 +8,7 @@ use zen_agent_domain::{
 use crate::session::{
     context_planning::{
         candidate::{
-            candidates_from_tools, refresh_seed_for_messages,
+            active_tool_schema_names, candidates_from_tools, refresh_seed_for_messages,
             seed_from_prompt_sections_and_messages,
         },
         estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
@@ -61,7 +61,11 @@ fn validate_frontier_candidate_with_estimator(
         seed_from_prompt_sections_and_messages(&[], &[], input.context_policy, estimator);
     let mut seed =
         refresh_seed_for_messages(&base_seed, &input.draft.candidate_messages, estimator);
-    let tool_candidates = match candidates_from_tools(&input.before_request.tools, estimator) {
+    let tool_candidates = match candidates_from_tools(
+        &input.before_request.tools,
+        estimator,
+        &active_tool_schema_names(&input.draft.candidate_messages),
+    ) {
         Ok(candidates) => candidates,
         Err(_) => {
             return Ok(FrontierCandidateValidationDecision::Terminal(

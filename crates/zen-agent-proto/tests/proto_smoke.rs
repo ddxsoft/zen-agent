@@ -109,6 +109,7 @@ fn skill_preview_proto_reply_round_trips_structured_projection() {
         snapshot: Some(zen_agent_proto::control::SkillPreviewSnapshot {
             contract_kind: "skill.preview.v1".to_owned(),
             content_identity: Some(zen_agent_proto::control::SkillPreviewContentIdentity {
+                identity_version: 2,
                 stable_skill_name: "skill.pdf".to_owned(),
                 source_kind: "workspace".to_owned(),
                 source_root_identity: "workspace".to_owned(),

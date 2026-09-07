@@ -57,7 +57,7 @@ pub(crate) fn render(
         if matches!(approval.posture, ApprovalPosture::Failed { .. }) {
             rows.push("response failed; retry or cancel".to_owned());
         }
-        rows.push(choice_row(approval.selected));
+        rows.push(choice_row(approval.selected, approval.can_approve()));
         ("Approval required", rows)
     } else {
         return;
@@ -78,20 +78,28 @@ pub(crate) fn render(
     );
 }
 
-fn choice_row(selected: ApprovalChoice) -> String {
-    [
-        (ApprovalChoice::Approve, "Approve"),
-        (ApprovalChoice::Deny, "Deny"),
-        (ApprovalChoice::Cancel, "Cancel"),
-    ]
-    .into_iter()
-    .map(|(choice, label)| {
-        if choice == selected {
-            format!("> {label}")
-        } else {
-            format!("  {label}")
-        }
-    })
-    .collect::<Vec<_>>()
-    .join(" | ")
+fn choice_row(selected: ApprovalChoice, can_approve: bool) -> String {
+    let choices = if can_approve {
+        vec![
+            (ApprovalChoice::Approve, "Approve"),
+            (ApprovalChoice::Deny, "Deny"),
+            (ApprovalChoice::Cancel, "Cancel"),
+        ]
+    } else {
+        vec![
+            (ApprovalChoice::Deny, "Deny"),
+            (ApprovalChoice::Cancel, "Cancel"),
+        ]
+    };
+    choices
+        .into_iter()
+        .map(|(choice, label)| {
+            if choice == selected {
+                format!("> {label}")
+            } else {
+                format!("  {label}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
 }

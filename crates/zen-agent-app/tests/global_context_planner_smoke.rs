@@ -516,3 +516,63 @@ fn planner_optional_render_order_uses_source_rank_not_value_order() {
         .iter()
         .all(|decision| !decision.reason.canonical_name().is_empty()));
 }
+
+#[test]
+fn planner_drops_unused_tool_schemas_that_do_not_fit_remaining_capacity() {
+    let required = candidate(
+        "message:current-user:000000",
+        "abcd",
+        ContextSourceKind::CurrentUser,
+        true,
+        ContextTrimStrategy::RejectIfOversized,
+    );
+    let mut alpha = candidate(
+        "tool-schema:alpha",
+        "abcdefgh",
+        ContextSourceKind::ToolSchema,
+        false,
+        ContextTrimStrategy::DropUnusedToolsThenReject,
+    );
+    alpha.priority = ContextSectionPriority::Critical;
+    let mut zeta = candidate(
+        "tool-schema:zeta",
+        "ijklmnop",
+        ContextSourceKind::ToolSchema,
+        false,
+        ContextTrimStrategy::DropUnusedToolsThenReject,
+    );
+    zeta.priority = ContextSectionPriority::Critical;
+
+    let plan = plan(vec![required, zeta, alpha], 3, 0)
+        .expect("unused tool schemas must drop instead of fail closed");
+    assert_eq!(
+        plan.selected
+            .iter()
+            .map(|item| item.candidate_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["message:current-user:000000", "tool-schema:alpha"]
+    );
+    assert!(plan.decisions.iter().any(|decision| {
+        decision.candidate_id.as_str() == "tool-schema:zeta"
+            && decision.kind == ContextDecisionKind::Dropped
+            && decision.reason == ContextDecisionReason::BudgetExhausted
+    }));
+}
+
+#[test]
+fn planner_rejects_when_in_use_tool_schema_alone_exceeds_capacity() {
+    let in_use = candidate(
+        "tool-schema:in-use",
+        "abcdefghijkl",
+        ContextSourceKind::ToolSchema,
+        true,
+        ContextTrimStrategy::DropUnusedToolsThenReject,
+    );
+    assert_eq!(
+        plan(vec![in_use], 2, 0),
+        Err(ContextPlanningError::CriticalInputExceedsBudget {
+            required_units: 3,
+            candidate_capacity_units: 2,
+        })
+    );
+}

@@ -215,6 +215,7 @@ preview_string_enum!(SkillPreviewNextAction {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillPreviewContentIdentity {
+    identity_version: u32,
     stable_skill_name: String,
     source_kind: String,
     source_root_identity: String,
@@ -226,6 +227,9 @@ pub struct SkillPreviewContentIdentity {
 }
 
 impl SkillPreviewContentIdentity {
+    pub fn identity_version(&self) -> u32 {
+        self.identity_version
+    }
     pub fn stable_skill_name(&self) -> &str {
         &self.stable_skill_name
     }
@@ -255,6 +259,7 @@ impl SkillPreviewContentIdentity {
         &self,
     ) -> Result<SkillAttachmentContentIdentity, SkillPreviewBuildError> {
         Ok(SkillAttachmentContentIdentity {
+            identity_version: self.identity_version,
             stable_skill_name: SessionSkillName::new(self.stable_skill_name.clone())
                 .map_err(|_| unsafe_field("stable_skill_name"))?,
             source_kind: source_kind_from_wire(&self.source_kind)?,
@@ -540,6 +545,8 @@ impl SkillPreviewSnapshot {
 }
 
 pub struct SkillPreviewBuildInput {
+    pub identity_version: u32,
+    pub source_root_identity: String,
     pub request: ValidatedPreviewSkillForSessionRequest,
     pub catalog_scope_fingerprint: String,
     pub catalog_generated_at: OffsetDateTime,
@@ -675,12 +682,33 @@ pub fn build_skill_preview_snapshot(
         MAX_SKILL_PREVIEW_REQUIREMENTS,
     );
 
-    let content_hash = derive_package_content_hash(&input.package);
+    if !matches!(input.identity_version, 1 | 2) {
+        return Err(unsafe_field("identity_version"));
+    }
+    let content_hash = if input.identity_version == 1 {
+        derive_package_content_hash(&input.package)
+    } else {
+        derive_package_content_hash_v2(&input.package)
+    };
     let source_kind = session_source_kind(&input.package.source.kind);
-    let source_root_identity = opaque_digest(&[
-        source_kind.as_str().as_bytes(),
-        input.package.source.root_label.as_bytes(),
-    ]);
+    let source_root_identity = if input.identity_version == 1 {
+        opaque_digest(&[
+            source_kind.as_str().as_bytes(),
+            input.package.source.root_label.as_bytes(),
+        ])
+    } else {
+        validate_digest(&input.source_root_identity, "source_root_identity")?;
+        opaque_digest(&[
+            input.source_root_identity.as_bytes(),
+            input
+                .package
+                .source
+                .relative_package_path
+                .as_deref()
+                .unwrap_or("")
+                .as_bytes(),
+        ])
+    };
     let decision_reason = match &input.attachment_decision {
         SkillAttachmentDecision::Attach(_) => "attachable",
         SkillAttachmentDecision::Skip(skipped) => skipped.reason_code.as_str(),
@@ -688,6 +716,7 @@ pub fn build_skill_preview_snapshot(
     let attachment_decision_digest =
         derive_decision_digest(&content_hash, &input.package, decision_reason);
     let identity = SkillPreviewContentIdentity {
+        identity_version: input.identity_version,
         stable_skill_name: input.request.skill_name().as_str().to_owned(),
         source_kind: source_kind.as_str().to_owned(),
         source_root_identity,
@@ -887,6 +916,74 @@ fn executable_summary(
     }
 }
 
+pub fn derive_package_content_hash_v2(package: &SkillPackageDescriptor) -> String {
+    let mut hasher = Sha256::new();
+    hash_part(&mut hasher, b"zen.skill.content.v2");
+    for (field, value) in [
+        ("name", package.metadata.name.as_str()),
+        ("description", package.metadata.description.as_str()),
+        ("category", package.metadata.category.as_str()),
+        ("version", package.metadata.version.as_str()),
+        ("format", package_format_label(&package.format)),
+    ] {
+        hash_part(&mut hasher, field.as_bytes());
+        hash_part(&mut hasher, value.as_bytes());
+    }
+    hash_part(
+        &mut hasher,
+        &(package.context_blocks.len() as u64).to_be_bytes(),
+    );
+    for block in &package.context_blocks {
+        hash_part(&mut hasher, b"context_title");
+        hash_part(&mut hasher, block.title.as_bytes());
+        hash_part(&mut hasher, b"context_content");
+        hash_part(&mut hasher, block.content.as_bytes());
+    }
+    for (field, values) in [
+        ("tags", &package.metadata.tags),
+        ("platforms", &package.conditions.platforms),
+        ("requires_tools", &package.conditions.requires_tools),
+        ("requires_toolsets", &package.conditions.requires_toolsets),
+        ("fallback_tools", &package.conditions.fallback_for_tools),
+        (
+            "fallback_toolsets",
+            &package.conditions.fallback_for_toolsets,
+        ),
+        (
+            "environment",
+            &package.readiness.required_environment_variables,
+        ),
+        ("configuration", &package.readiness.required_config_keys),
+    ] {
+        hash_string_set(&mut hasher, field, values);
+    }
+    let mut files = package.linked_files.iter().collect::<Vec<_>>();
+    files.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    hash_part(&mut hasher, &(files.len() as u64).to_be_bytes());
+    for file in files {
+        let file_size = file.size_bytes.to_string();
+        for (field, value) in [
+            ("file_path", file.relative_path.as_str()),
+            ("file_kind", linked_file_kind(&file.kind)),
+            ("file_size", file_size.as_str()),
+            ("file_content", file.content_digest.as_str()),
+        ] {
+            hash_part(&mut hasher, field.as_bytes());
+            hash_part(&mut hasher, value.as_bytes());
+        }
+    }
+    format!("sha256:{:x}", hasher.finalize())
+}
+
+fn hash_string_set(hasher: &mut Sha256, field: &str, values: &[String]) {
+    hash_part(hasher, field.as_bytes());
+    let values = values.iter().collect::<std::collections::BTreeSet<_>>();
+    hash_part(hasher, &(values.len() as u64).to_be_bytes());
+    for value in values {
+        hash_part(hasher, value.as_bytes());
+    }
+}
+
 fn derive_package_content_hash(package: &SkillPackageDescriptor) -> String {
     let mut hasher = Sha256::new();
     hash_part(&mut hasher, package.metadata.name.as_bytes());
@@ -993,6 +1090,13 @@ fn source_kind_label(kind: &SkillPackageSourceKind) -> &'static str {
         SkillPackageSourceKind::Workspace => "workspace",
         SkillPackageSourceKind::Profile => "profile",
         SkillPackageSourceKind::Static => "static",
+    }
+}
+fn package_format_label(format: &zen_agent_domain::SkillPackageFormat) -> &'static str {
+    match format {
+        zen_agent_domain::SkillPackageFormat::DirectorySkillPackage => "directory",
+        zen_agent_domain::SkillPackageFormat::LegacyJsonDescriptor => "legacy_json",
+        zen_agent_domain::SkillPackageFormat::StaticCompatibility => "static",
     }
 }
 fn session_source_kind(kind: &SkillPackageSourceKind) -> SessionSkillSourceKind {

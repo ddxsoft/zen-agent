@@ -181,6 +181,70 @@ fn skill_preview_maps_warn_setup_blocked_and_budget_postures() -> Result<()> {
 }
 
 #[test]
+fn preview_binding_ignores_unrelated_catalog_revision() -> Result<()> {
+    let snapshot = preview(
+        &uuid::Uuid::new_v4().to_string(),
+        package(SkillPackageScanVerdict::Allow, true, false, "body"),
+    )?;
+    let first = snapshot.content_identity().proposal_identity()?;
+    let mut second = first.clone();
+    second.catalog_scope_fingerprint =
+        zen_agent_domain::SessionSkillIdentityValue::new(sha256("unrelated edit"))?;
+    assert_eq!(first.binding_digest(), second.binding_digest());
+    Ok(())
+}
+
+#[test]
+fn preview_content_identity_covers_metadata_and_conditions() -> Result<()> {
+    let session = uuid::Uuid::new_v4().to_string();
+    let original = package(SkillPackageScanVerdict::Allow, true, false, "body");
+    let first = preview(&session, original.clone())?;
+    let mut changed = original.clone();
+    changed.metadata.description.push_str(" changed");
+    assert_ne!(
+        first.content_identity().content_hash(),
+        preview(&session, changed)?
+            .content_identity()
+            .content_hash()
+    );
+    let mut changed = original;
+    changed
+        .conditions
+        .fallback_for_tools
+        .push("new-tool".to_owned());
+    assert_ne!(
+        first.content_identity().content_hash(),
+        preview(&session, changed)?
+            .content_identity()
+            .content_hash()
+    );
+    Ok(())
+}
+
+#[test]
+fn preview_v2_separates_package_content_from_scan_observation() -> Result<()> {
+    let session = uuid::Uuid::new_v4().to_string();
+    let allowed = preview(
+        &session,
+        package(SkillPackageScanVerdict::Allow, true, false, "body"),
+    )?;
+    let warned = preview(
+        &session,
+        package(SkillPackageScanVerdict::Warn, true, false, "body"),
+    )?;
+
+    assert_eq!(
+        allowed.content_identity().content_hash(),
+        warned.content_identity().content_hash()
+    );
+    assert_ne!(
+        allowed.content_identity().attachment_decision_digest(),
+        warned.content_identity().attachment_decision_digest()
+    );
+    Ok(())
+}
+
+#[test]
 fn skill_preview_decision_digest_excludes_budget_projection() -> Result<()> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let package = package(SkillPackageScanVerdict::Allow, true, false, "same-content");
@@ -244,6 +308,8 @@ fn preview_with_budget(
         &SkillAttachmentPolicy::default(),
     );
     Ok(build_skill_preview_snapshot(SkillPreviewBuildInput {
+        identity_version: 2,
+        source_root_identity: sha256("source-root"),
         request,
         catalog_scope_fingerprint: sha256("scope"),
         catalog_generated_at: OffsetDateTime::UNIX_EPOCH,

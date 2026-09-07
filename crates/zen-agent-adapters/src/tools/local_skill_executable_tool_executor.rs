@@ -5,6 +5,7 @@ use std::process::Stdio;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde_json::json;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, LocalExecutableToolManifestSnapshot,
     RuntimeResolutionState, SandboxCapability,
@@ -174,20 +175,49 @@ fn local_executable_output_json(
     output.to_string()
 }
 
+struct CapturedOutput {
+    bytes: Vec<u8>,
+    total_bytes: usize,
+}
+
+async fn capture_output(
+    mut stream: impl AsyncRead + Unpin,
+    limit: usize,
+) -> std::io::Result<CapturedOutput> {
+    let mut captured = CapturedOutput {
+        bytes: Vec::new(),
+        total_bytes: 0,
+    };
+    let mut buffer = [0_u8; 8 * 1024];
+    loop {
+        let count = stream.read(&mut buffer).await?;
+        if count == 0 {
+            return Ok(captured);
+        }
+        captured.total_bytes = captured.total_bytes.saturating_add(count);
+        let retained = count.min(limit.saturating_sub(captured.bytes.len()));
+        captured.bytes.extend_from_slice(&buffer[..retained]);
+    }
+}
+
 fn bounded_streams(
     stdout: &[u8],
     stderr: &[u8],
     max_result_bytes: usize,
 ) -> (String, String, bool) {
-    let original_bytes = stdout.len() + stderr.len();
-    let stdout_limit = stdout.len().min(max_result_bytes);
-    let stderr_budget = max_result_bytes.saturating_sub(stdout_limit);
-    let stderr_limit = stderr.len().min(stderr_budget);
-    (
-        String::from_utf8_lossy(&stdout[..stdout_limit]).to_string(),
-        String::from_utf8_lossy(&stderr[..stderr_limit]).to_string(),
-        original_bytes > max_result_bytes,
-    )
+    let decode = |bytes: &[u8], limit: usize| {
+        let mut text = String::from_utf8_lossy(&bytes[..bytes.len().min(limit)]).into_owned();
+        let truncated = bytes.len() > limit || text.len() > limit;
+        let mut end = text.len().min(limit);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        (text, truncated)
+    };
+    let (stdout, stdout_truncated) = decode(stdout, max_result_bytes);
+    let (stderr, stderr_truncated) = decode(stderr, max_result_bytes.saturating_sub(stdout.len()));
+    (stdout, stderr, stdout_truncated || stderr_truncated)
 }
 
 #[async_trait]
@@ -245,8 +275,25 @@ impl ToolExecutorPort for LocalSkillExecutableToolExecutor {
             }
         }
 
-        let child = command.spawn()?;
-        let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
+        let mut child = command.spawn()?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow!("missing skill stdout pipe"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| anyhow!("missing skill stderr pipe"))?;
+        // Drain both pipes concurrently so a full stderr pipe cannot block stdout.
+        // Each stream retains at most the result budget; excess bytes are counted and discarded.
+        let capture = async {
+            tokio::try_join!(
+                child.wait(),
+                capture_output(stdout, max_result_bytes),
+                capture_output(stderr, max_result_bytes),
+            )
+        };
+        let (status, stdout, stderr) = match tokio::time::timeout(timeout, capture).await {
             Ok(output) => output?,
             Err(_) => {
                 let output_json = local_executable_output_json(
@@ -268,10 +315,11 @@ impl ToolExecutorPort for LocalSkillExecutableToolExecutor {
             }
         };
 
-        let original_bytes = output.stdout.len() + output.stderr.len();
+        let original_bytes = stdout.total_bytes.saturating_add(stderr.total_bytes);
         let (stdout, stderr, truncated) =
-            bounded_streams(&output.stdout, &output.stderr, max_result_bytes);
-        let exit_status = output.status.code().unwrap_or(-1);
+            bounded_streams(&stdout.bytes, &stderr.bytes, max_result_bytes);
+        let truncated = truncated || original_bytes > max_result_bytes;
+        let exit_status = status.code().unwrap_or(-1);
         let reason_code = if exit_status == 0 {
             if truncated {
                 ExecutableSourceReasonCode::OutputTruncated
@@ -309,6 +357,40 @@ impl ToolExecutorPort for LocalSkillExecutableToolExecutor {
                 "local executable returned non-zero status",
                 output_json,
             ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bounded_streams, capture_output};
+
+    #[tokio::test]
+    async fn capture_retains_only_budget_and_drains_remaining_bytes() -> std::io::Result<()> {
+        for limit in [0, 17, 8_192] {
+            let input = vec![b'x'; 1024 * 1024];
+            let captured = capture_output(input.as_slice(), limit).await?;
+            assert_eq!(captured.bytes.len(), limit);
+            assert!(captured.bytes.iter().all(|byte| *byte == b'x'));
+            assert_eq!(captured.total_bytes, input.len());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn decoded_output_respects_byte_limit() {
+        for (stdout, stderr, limit) in [
+            (vec![0xff; 16], vec![], 4),
+            (vec![], vec![0xff; 16], 4),
+            ("你好".as_bytes().to_vec(), b"error".to_vec(), 4),
+            (vec![0xff], vec![0xff], 0),
+        ] {
+            let (out, err, truncated) = bounded_streams(&stdout, &stderr, limit);
+            assert!(
+                out.len() + err.len() <= limit,
+                "decoded bytes exceed {limit}"
+            );
+            assert!(truncated);
         }
     }
 }

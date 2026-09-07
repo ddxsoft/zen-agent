@@ -6,9 +6,10 @@ use zen_agent_presentation::{
     ApprovalBlock, BlockId, BlockMeta, CollapsePosture, PresentationField, Sensitivity,
 };
 use zen_agent_tui_app::app::{
-    reduce, Action, AppState, ApprovalAction, ApprovalDecision, ApprovalEventKind,
-    ApprovalEventUpdate, ApprovalPosture, ComposerAction, ConfirmationAction, NavigationAction,
-    OverlayKind, ProjectedServiceBatch, ServiceAction, SessionAction, WatchMode,
+    reduce, Action, AppNoticeCode, AppState, ApprovalAction, ApprovalChoice, ApprovalDecision,
+    ApprovalEventKind, ApprovalEventUpdate, ApprovalPosture, ComposerAction, ConfirmationAction,
+    NavigationAction, OverlayKind, ProjectedServiceBatch, ServiceAction, SessionAction,
+    SubmitDisposition, WatchMode,
 };
 use zen_agent_tui_app::effect::{EffectCompletion, EffectKind, EffectResult, LoadedApproval};
 use zen_agent_tui_app::input::ActionRegistry;
@@ -46,6 +47,30 @@ fn safe_approval() -> ApprovalBlock {
             key: "target",
             value: "cargo test".to_owned(),
         }],
+    }
+}
+
+fn thin_approval() -> ApprovalBlock {
+    ApprovalBlock {
+        meta: meta("approval-thin"),
+        request_digest: "thin-submit-digest".to_owned(),
+        state: "PENDING".to_owned(),
+        summary: "action= | target=".to_owned(),
+        reason_code: None,
+        fields: vec![
+            PresentationField {
+                key: "action",
+                value: String::new(),
+            },
+            PresentationField {
+                key: "target_kind",
+                value: "action".to_owned(),
+            },
+            PresentationField {
+                key: "target",
+                value: String::new(),
+            },
+        ],
     }
 }
 
@@ -334,5 +359,213 @@ fn resolved_event_clears_matching_pending_approval_only() {
     );
     assert!(state.approval.is_none());
     assert!(state.overlay.is_none());
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn waiting_approval_reconcile_installs_live_approval_overlay() {
+    let mut state = selected_state();
+    state.composer.buffer = "项目如何配置mcp".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+    let submit = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    )
+    .effects
+    .into_iter()
+    .next()
+    .expect("submit");
+
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: submit.id,
+            scope: submit.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 7,
+                disposition: SubmitDisposition::WaitingApproval,
+                pending_approval: Some(LoadedApproval {
+                    approval_request_id: REQUEST_ID.to_owned(),
+                    block: safe_approval(),
+                }),
+            },
+        }),
+    );
+
+    assert_eq!(
+        state.overlay.map(|overlay| overlay.kind),
+        Some(OverlayKind::Approval)
+    );
+    assert_eq!(
+        state
+            .approval
+            .as_ref()
+            .map(|approval| approval.block.request_digest.as_str()),
+        Some("safe-digest")
+    );
+    assert_eq!(
+        state.approval.as_ref().map(|approval| approval.posture),
+        Some(ApprovalPosture::AwaitingDecision)
+    );
+    assert_ne!(
+        state.notifications.back().map(|notice| notice.code),
+        Some(AppNoticeCode::ApprovalRequiresLegacy)
+    );
+    let text = rendered_text(&state);
+    assert!(
+        text.contains("Approval required"),
+        "live submit must render the approval layer, got {text}"
+    );
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn uninformed_waiting_approval_defaults_to_deny_and_rejects_approve() {
+    let mut state = selected_state();
+    state.composer.buffer = "项目如何配置mcp".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+    let submit = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    )
+    .effects
+    .into_iter()
+    .next()
+    .expect("submit");
+
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: submit.id,
+            scope: submit.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 7,
+                disposition: SubmitDisposition::WaitingApproval,
+                pending_approval: Some(LoadedApproval {
+                    approval_request_id: REQUEST_ID.to_owned(),
+                    block: thin_approval(),
+                }),
+            },
+        }),
+    );
+
+    assert_eq!(
+        state.approval.as_ref().map(|approval| approval.selected),
+        Some(ApprovalChoice::Deny)
+    );
+    let text = rendered_text(&state);
+    assert!(
+        !text.contains("Approve"),
+        "uninformed overlay must not offer Approve, got {text}"
+    );
+
+    state.approval.as_mut().expect("overlay").selected = ApprovalChoice::Approve;
+    let submitted = reduce(&mut state, Action::Approval(ApprovalAction::Submit));
+    assert!(
+        submitted.effects.is_empty(),
+        "Approve must stay disabled without action/target"
+    );
+    assert_eq!(
+        state.approval.as_ref().map(|approval| approval.posture),
+        Some(ApprovalPosture::AwaitingDecision)
+    );
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn waiting_approval_reconcile_keeps_watch_overlay_for_same_request() {
+    let mut state = selected_state();
+    state.composer.buffer = "项目如何配置mcp".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+    let submit = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    )
+    .effects
+    .into_iter()
+    .next()
+    .expect("submit");
+    apply_required(&mut state);
+    let watch = state.approval.as_ref().expect("watch overlay");
+    let watch_digest = watch.block.request_digest.clone();
+    let watch_summary = watch.block.summary.clone();
+    state.approval.as_mut().expect("watch overlay").selected = ApprovalChoice::Deny;
+
+    let mut thin = safe_approval();
+    thin.request_digest = "thin-submit-digest".to_owned();
+    thin.summary = "action= | target=".to_owned();
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: submit.id,
+            scope: submit.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 7,
+                disposition: SubmitDisposition::WaitingApproval,
+                pending_approval: Some(LoadedApproval {
+                    approval_request_id: REQUEST_ID.to_owned(),
+                    block: thin,
+                }),
+            },
+        }),
+    );
+
+    let approval = state.approval.as_ref().expect("overlay kept");
+    assert_eq!(approval.block.request_digest, watch_digest);
+    assert_eq!(approval.block.summary, watch_summary);
+    assert_ne!(approval.block.request_digest, "thin-submit-digest");
+    assert_eq!(approval.selected, ApprovalChoice::Deny);
+    assert_eq!(
+        state.overlay.map(|overlay| overlay.kind),
+        Some(OverlayKind::Approval)
+    );
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn waiting_approval_reconcile_without_pending_keeps_watch_overlay_and_skips_legacy_notice() {
+    let mut state = selected_state();
+    state.composer.buffer = "项目如何配置mcp".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+    let submit = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    )
+    .effects
+    .into_iter()
+    .next()
+    .expect("submit");
+    apply_required(&mut state);
+
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: submit.id,
+            scope: submit.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 7,
+                disposition: SubmitDisposition::WaitingApproval,
+                pending_approval: None,
+            },
+        }),
+    );
+
+    assert!(state.approval.is_some());
+    assert_eq!(
+        state.overlay.map(|overlay| overlay.kind),
+        Some(OverlayKind::Approval)
+    );
+    assert_ne!(
+        state.notifications.back().map(|notice| notice.code),
+        Some(AppNoticeCode::ApprovalRequiresLegacy)
+    );
     assert!(state.validate().is_ok());
 }

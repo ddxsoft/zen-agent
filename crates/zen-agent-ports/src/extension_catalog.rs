@@ -13,6 +13,15 @@ pub struct SkillPackageCatalogSourceRevision {
     pub source_fingerprint: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct SkillPackageEvaluationSnapshot {
+    pub packages: Vec<SkillPackageDescriptor>,
+    pub candidates: Vec<SkillPackageDescriptor>,
+    pub diagnostics: Vec<SkillAuthoringDiagnostics>,
+    pub source_revisions: Vec<SkillPackageCatalogSourceRevision>,
+    pub source_identities: Vec<(SkillPackageSourceKind, String)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillPackageExportRequest {
     pub package_dir: String,
@@ -29,6 +38,53 @@ pub struct SkillPackageExportDescriptor {
 
 #[async_trait]
 pub trait ExtensionCatalogPort: Send + Sync {
+    async fn load_skill_evaluation_snapshot(&self) -> Result<SkillPackageEvaluationSnapshot> {
+        let candidates = self.list_skill_package_projection_candidates().await?;
+        let mut winners = std::collections::BTreeMap::new();
+        for kind in [
+            SkillPackageSourceKind::Static,
+            SkillPackageSourceKind::Profile,
+            SkillPackageSourceKind::Workspace,
+        ] {
+            for package in candidates
+                .iter()
+                .filter(|package| package.source.kind == kind)
+            {
+                winners.insert(package.metadata.name.clone(), package.clone());
+            }
+        }
+        let packages: Vec<_> = winners.into_values().collect();
+        let mut source_identities = Vec::new();
+        for package in &packages {
+            if !source_identities
+                .iter()
+                .any(|(kind, _)| kind == &package.source.kind)
+            {
+                source_identities.push((
+                    package.source.kind.clone(),
+                    self.skill_source_root_identity(&package.source.kind)
+                        .await?,
+                ));
+            }
+        }
+        Ok(SkillPackageEvaluationSnapshot {
+            packages,
+            candidates,
+            diagnostics: self.list_skill_authoring_diagnostics().await?,
+            source_revisions: self.skill_package_catalog_source_revisions().await?,
+            source_identities,
+        })
+    }
+    /// Opaque stable identity of a configured source root, not its current contents.
+    async fn skill_source_root_identity(&self, source: &SkillPackageSourceKind) -> Result<String> {
+        // Existing in-memory adapters have no filesystem root. Explicit namespaces
+        // remain stable; filesystem adapters override this method.
+        use sha2::{Digest, Sha256};
+        Ok(format!(
+            "sha256:{:x}",
+            Sha256::digest(format!("zen.skill.static-source:{source:?}").as_bytes())
+        ))
+    }
     async fn list_gateways(&self) -> Result<Vec<GatewayDescriptor>>;
 
     async fn get_gateway(&self, gateway_name: &str) -> Result<Option<GatewayDescriptor>>;

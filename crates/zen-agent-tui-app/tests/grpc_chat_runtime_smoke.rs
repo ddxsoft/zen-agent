@@ -11,12 +11,23 @@ use tokio_stream::{wrappers::TcpListenerStream, Stream};
 use tonic::{transport::Server, Request, Response, Status};
 use zen_agent_client::{ChatEventLoopConfig, ChatEventMode};
 use zen_agent_proto::control::{
+    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
     session_control_server::{SessionControl, SessionControlServer},
-    CancelTurnReply, CancelTurnRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
-    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
-    InterruptSessionReply, InterruptSessionRequest, ListSessionsReply, ListSessionsRequest,
+    ApprovalRequestSnapshot, BootstrapManagedRuntimeReply, BootstrapManagedRuntimeRequest,
+    BudgetUsageSnapshot, CancelTurnReply, CancelTurnRequest, GetAggregatedDiagnosticsReply,
+    GetAggregatedDiagnosticsRequest, GetCanaryPromotionAssessmentReply,
+    GetCanaryPromotionAssessmentRequest, GetReadinessReply, GetReadinessRequest,
+    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
+    GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
+    GetSessionTranscriptRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest,
+    GetWorkspaceReductionMetricsReply, GetWorkspaceReductionMetricsRequest, InterruptSessionReply,
+    InterruptSessionRequest, ListCanaryPromotionAssessmentsReply,
+    ListCanaryPromotionAssessmentsRequest, ListExternalSourceTrustPoliciesReply,
+    ListExternalSourceTrustPoliciesRequest, ListSessionsReply, ListSessionsRequest,
+    RecordCanaryPromotionAssessmentReply, RecordCanaryPromotionAssessmentRequest,
     ResumeSessionReply, ResumeSessionRequest, StartSessionReply, StartSessionRequest,
-    SubmitPromptReply, SubmitPromptRequest, TranscriptItem, ValidateSessionResourcePathReply,
+    SubmitPromptReply, SubmitPromptRequest, TranscriptItem, UpsertExternalSourceTrustPolicyReply,
+    UpsertExternalSourceTrustPolicyRequest, ValidateSessionResourcePathReply,
     ValidateSessionResourcePathRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
 };
 use zen_agent_tui_app::app::{
@@ -25,7 +36,7 @@ use zen_agent_tui_app::app::{
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectExecutor, EffectFailureCode, EffectId, EffectKind,
-    EffectResult, EffectRuntime, EffectScope, TypedClientEffectHandler,
+    EffectResult, EffectRuntime, EffectScope, LoadedApproval, TypedClientEffectHandler,
 };
 use zen_agent_tui_app::runtime::{
     CycleControl, RuntimeDriver, RuntimeIngress, RuntimeRenderer, ScopedServiceBatch,
@@ -35,6 +46,7 @@ use zen_agent_tui_app::runtime::{
 enum SubmitReplyMode {
     Completed,
     WaitingApproval,
+    WaitingApprovalEmptyId,
     RpcFailure,
     Pending,
 }
@@ -87,17 +99,27 @@ impl SessionControl for RuntimeCaptureService {
         match self.submit_mode {
             SubmitReplyMode::RpcFailure => return Err(Status::internal("typed submit failure")),
             SubmitReplyMode::Pending => self.release_submit.notified().await,
-            SubmitReplyMode::Completed | SubmitReplyMode::WaitingApproval => {}
+            SubmitReplyMode::Completed
+            | SubmitReplyMode::WaitingApproval
+            | SubmitReplyMode::WaitingApprovalEmptyId => {}
         }
         let lifecycle_state = match self.submit_mode {
-            SubmitReplyMode::WaitingApproval => "WAITING_APPROVAL",
+            SubmitReplyMode::WaitingApproval | SubmitReplyMode::WaitingApprovalEmptyId => {
+                "WAITING_APPROVAL"
+            }
             _ => "COMPLETED",
+        };
+        let (approval_request_id, approval_request_state) = match self.submit_mode {
+            SubmitReplyMode::WaitingApproval => ("approval-1".to_owned(), "PENDING".to_owned()),
+            _ => (String::new(), String::new()),
         };
         Ok(Response::new(SubmitPromptReply {
             session_id: "session-1".to_owned(),
             lifecycle_state: lifecycle_state.to_owned(),
             task_id: "task-1".to_owned(),
             turn_id: "turn-server".to_owned(),
+            approval_request_id,
+            approval_request_state,
             ..Default::default()
         }))
     }
@@ -205,6 +227,118 @@ impl SessionControl for RuntimeCaptureService {
     }
 }
 
+#[tonic::async_trait]
+impl DiagnosticsControl for RuntimeCaptureService {
+    async fn get_session_diagnostics(
+        &self,
+        request: Request<GetSessionDiagnosticsRequest>,
+    ) -> Result<Response<GetSessionDiagnosticsReply>, Status> {
+        self.calls.lock().unwrap().push("diagnostics");
+        let session_id = request.into_inner().session_id;
+        let latest_approval = match self.submit_mode {
+            SubmitReplyMode::WaitingApproval | SubmitReplyMode::WaitingApprovalEmptyId => {
+                Some(ApprovalRequestSnapshot {
+                    approval_request_id: "approval-1".to_owned(),
+                    task_id: "task-1".to_owned(),
+                    approval_state: "PENDING".to_owned(),
+                    requested_action: "native.shell.run".to_owned(),
+                    command: Some("cargo test".to_owned()),
+                    workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+                    authorization_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+                    working_directory: Some("E:/taiyi-soft/zen-agent".to_owned()),
+                    sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
+                    estimated_tool_units: 1,
+                    risk_reason: "workspace command".to_owned(),
+                    ..Default::default()
+                })
+            }
+            _ => None,
+        };
+        Ok(Response::new(GetSessionDiagnosticsReply {
+            session: Some(GetSessionReply {
+                session_id: session_id.clone(),
+                ..Default::default()
+            }),
+            budget_usage: Some(BudgetUsageSnapshot {
+                session_id,
+                ..Default::default()
+            }),
+            latest_approval,
+            ..Default::default()
+        }))
+    }
+
+    async fn get_task_diagnostics(
+        &self,
+        _: Request<GetTaskDiagnosticsRequest>,
+    ) -> Result<Response<GetTaskDiagnosticsReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+
+    async fn get_aggregated_diagnostics(
+        &self,
+        _: Request<GetAggregatedDiagnosticsRequest>,
+    ) -> Result<Response<GetAggregatedDiagnosticsReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+
+    async fn get_workspace_reduction_metrics(
+        &self,
+        _: Request<GetWorkspaceReductionMetricsRequest>,
+    ) -> Result<Response<GetWorkspaceReductionMetricsReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+
+    async fn record_canary_promotion_assessment(
+        &self,
+        _: Request<RecordCanaryPromotionAssessmentRequest>,
+    ) -> Result<Response<RecordCanaryPromotionAssessmentReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+
+    async fn get_canary_promotion_assessment(
+        &self,
+        _: Request<GetCanaryPromotionAssessmentRequest>,
+    ) -> Result<Response<GetCanaryPromotionAssessmentReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+
+    async fn list_canary_promotion_assessments(
+        &self,
+        _: Request<ListCanaryPromotionAssessmentsRequest>,
+    ) -> Result<Response<ListCanaryPromotionAssessmentsReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+
+    async fn get_readiness(
+        &self,
+        _: Request<GetReadinessRequest>,
+    ) -> Result<Response<GetReadinessReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+
+    async fn bootstrap_managed_runtime(
+        &self,
+        _: Request<BootstrapManagedRuntimeRequest>,
+    ) -> Result<Response<BootstrapManagedRuntimeReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+
+    async fn list_external_source_trust_policies(
+        &self,
+        _: Request<ListExternalSourceTrustPoliciesRequest>,
+    ) -> Result<Response<ListExternalSourceTrustPoliciesReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+
+    async fn upsert_external_source_trust_policy(
+        &self,
+        _: Request<UpsertExternalSourceTrustPolicyRequest>,
+    ) -> Result<Response<UpsertExternalSourceTrustPolicyReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+}
+
 struct RuntimeGrpcFixture {
     endpoint: String,
     service: RuntimeCaptureService,
@@ -222,7 +356,8 @@ impl RuntimeGrpcFixture {
         let server_service = service.clone();
         let server = tokio::spawn(async move {
             Server::builder()
-                .add_service(SessionControlServer::new(server_service))
+                .add_service(SessionControlServer::new(server_service.clone()))
+                .add_service(DiagnosticsControlServer::new(server_service))
                 .serve_with_incoming(TcpListenerStream::new(listener))
                 .await
         });
@@ -304,9 +439,16 @@ fn effect(id: u64, scope: EffectScope, kind: EffectKind) -> Effect {
     Effect::new(EffectId(id), scope, kind)
 }
 
-fn submit_disposition(result: EffectResult) -> SubmitDisposition {
+fn submit_reconciled(result: EffectResult) -> (SubmitDisposition, Option<String>) {
     match result {
-        EffectResult::SubmitReconciled { disposition, .. } => disposition,
+        EffectResult::SubmitReconciled {
+            disposition,
+            pending_approval,
+            ..
+        } => (
+            disposition,
+            pending_approval.map(|approval| approval.approval_request_id),
+        ),
         other => panic!("expected reconciled submit, got {other:?}"),
     }
 }
@@ -319,7 +461,9 @@ async fn watcher_is_established_before_empty_turn_submit() -> Result<(), Box<dyn
 
     assert_eq!(fixture.call_order(), ["watch", "submit", "transcript"]);
     assert_eq!(fixture.captured_submit().turn_id, "");
-    assert_eq!(submit_disposition(result), SubmitDisposition::Completed);
+    let (disposition, pending_approval) = submit_reconciled(result);
+    assert_eq!(disposition, SubmitDisposition::Completed);
+    assert_eq!(pending_approval, None);
     Ok(())
 }
 
@@ -330,12 +474,72 @@ async fn waiting_approval_is_quiescent_and_never_sends_approval_response(
         RuntimeGrpcFixture::start(SubmitReplyMode::WaitingApproval, WatchReplyMode::Open).await?;
     let result = fixture.run_watch_then_submit().await?;
 
+    let (disposition, pending_approval) = submit_reconciled(result);
+    assert_eq!(disposition, SubmitDisposition::WaitingApproval);
+    assert_eq!(pending_approval.as_deref(), Some("approval-1"));
     assert_eq!(
-        submit_disposition(result),
-        SubmitDisposition::WaitingApproval
+        fixture.call_order(),
+        ["watch", "submit", "transcript", "diagnostics"]
     );
-    assert_eq!(fixture.call_order(), ["watch", "submit", "transcript"]);
     assert!(!fixture.call_order().contains(&"approval_response"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_approval_submit_projects_latest_approval_command_and_risk(
+) -> Result<(), Box<dyn Error>> {
+    let fixture =
+        RuntimeGrpcFixture::start(SubmitReplyMode::WaitingApproval, WatchReplyMode::Open).await?;
+    let result = fixture.run_watch_then_submit().await?;
+
+    let approval: LoadedApproval = match result {
+        EffectResult::SubmitReconciled {
+            pending_approval: Some(approval),
+            disposition: SubmitDisposition::WaitingApproval,
+            ..
+        } => approval,
+        other => panic!("expected waiting approval overlay, got {other:?}"),
+    };
+    assert_eq!(
+        fixture.call_order(),
+        ["watch", "submit", "transcript", "diagnostics"]
+    );
+    assert_eq!(approval.approval_request_id, "approval-1");
+    assert!(
+        approval.block.summary.contains("native.shell.run"),
+        "live submit must project requested action, got {}",
+        approval.block.summary
+    );
+    assert!(
+        approval.block.summary.contains("cargo test"),
+        "live submit must project command, got {}",
+        approval.block.summary
+    );
+    assert!(
+        approval.block.summary.contains("workspace command"),
+        "live submit must project risk, got {}",
+        approval.block.summary
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_approval_with_empty_request_id_does_not_fabricate_overlay(
+) -> Result<(), Box<dyn Error>> {
+    let fixture = RuntimeGrpcFixture::start(
+        SubmitReplyMode::WaitingApprovalEmptyId,
+        WatchReplyMode::Open,
+    )
+    .await?;
+    let result = fixture.run_watch_then_submit().await?;
+
+    let (disposition, pending_approval) = submit_reconciled(result);
+    assert_eq!(disposition, SubmitDisposition::WaitingApproval);
+    assert_eq!(pending_approval, None);
+    assert_eq!(
+        fixture.call_order(),
+        ["watch", "submit", "transcript", "diagnostics"]
+    );
     Ok(())
 }
 

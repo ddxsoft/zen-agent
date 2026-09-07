@@ -120,9 +120,36 @@ async fn planned_mode_failure_is_typed_and_never_returns_legacy_request() {
         .expect_err("planned preparation must fail closed");
 
     assert_eq!(error.kind, "critical_input_exceeds_budget");
+    assert!(
+        error.message.contains("required_units=")
+            && error.message.contains("candidate_capacity_units="),
+        "{}",
+        error.message
+    );
     let debug = format!("{error:?}");
     assert!(!debug.contains("critical critical"));
     assert!(!debug.contains("messages"));
+}
+
+#[tokio::test]
+async fn planned_mode_drops_unused_tool_schemas_instead_of_failing_budget() {
+    let mut fixture = input(ContextPlanningRuntimeMode::Planned);
+    fixture.route = route(2_048);
+    fixture.messages = vec![ModelMessage::user("search jinan weather")];
+    fixture.tools = (0..20)
+        .map(|index| {
+            ToolSpec::native(
+                format!("bulk.tool.{index:02}"),
+                "schema ".repeat(80),
+                ToolInputSchema::object(vec![("q".to_owned(), "string".to_owned())]),
+            )
+        })
+        .collect();
+    let prepared = zen_agent_app::prepare_provider_attempt_for_test(fixture)
+        .await
+        .expect("unused tool schemas must drop rather than fail closed");
+    assert_eq!(prepared.request_source, ContextPlanningRuntimeMode::Planned);
+    assert!(prepared.request.tools.len() < 20);
 }
 
 #[tokio::test]

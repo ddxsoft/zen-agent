@@ -231,6 +231,8 @@ bounded_string_code!(SessionSkillAttachedBy {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillAttachmentContentIdentity {
+    #[serde(default = "legacy_skill_identity_version")]
+    pub identity_version: u32,
     pub stable_skill_name: SessionSkillName,
     pub source_kind: SessionSkillSourceKind,
     pub source_root_identity: SessionSkillIdentityValue,
@@ -240,9 +242,17 @@ pub struct SkillAttachmentContentIdentity {
     pub catalog_scope_fingerprint: SessionSkillIdentityValue,
 }
 
+fn legacy_skill_identity_version() -> u32 {
+    1
+}
+
 impl SkillAttachmentContentIdentity {
     pub fn binding_digest(&self) -> String {
         let mut hasher = Sha256::new();
+        if self.identity_version != 1 {
+            hasher.update(b"zen.skill.binding.version:");
+            hasher.update(self.identity_version.to_be_bytes());
+        }
         for value in [
             self.stable_skill_name.as_str(),
             self.source_kind.as_str(),
@@ -254,7 +264,11 @@ impl SkillAttachmentContentIdentity {
                 .as_ref()
                 .map_or("", SessionSkillIdentityValue::as_str),
             self.content_hash.as_str(),
-            self.catalog_scope_fingerprint.as_str(),
+            if self.identity_version == 1 {
+                self.catalog_scope_fingerprint.as_str()
+            } else {
+                ""
+            },
         ] {
             hasher.update((value.len() as u64).to_be_bytes());
             hasher.update(value.as_bytes());
@@ -262,7 +276,16 @@ impl SkillAttachmentContentIdentity {
         format!("sha256:{:x}", hasher.finalize())
     }
 
-    fn validate_service_value(&self) -> Result<()> {
+    pub fn same_binding(&self, other: &Self) -> bool {
+        self.identity_version == other.identity_version
+            && matches!(self.identity_version, 1 | 2)
+            && self.binding_digest() == other.binding_digest()
+    }
+
+    pub fn validate_service_value(&self) -> Result<()> {
+        if !matches!(self.identity_version, 1 | 2) {
+            return Err(anyhow!("unsupported skill identity version"));
+        }
         if !self.source_kind.is_known() {
             return Err(anyhow!("session skill source kind must be known"));
         }
@@ -389,7 +412,7 @@ impl SkillAttachmentProposal {
 
     pub fn same_preview_binding(&self, other: &Self) -> bool {
         self.session_id == other.session_id
-            && self.skill_identity == other.skill_identity
+            && self.skill_identity.same_binding(&other.skill_identity)
             && self.attachment_decision_digest == other.attachment_decision_digest
     }
 

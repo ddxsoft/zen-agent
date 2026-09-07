@@ -12,8 +12,8 @@ use zen_agent_ports::ModelRouteDescriptor;
 
 use super::{
     candidate::{
-        candidate_from_system_note, candidates_from_tools, refresh_seed_for_messages,
-        ContextPlanningSeed,
+        active_tool_schema_names, candidate_from_system_note, candidates_from_tools,
+        refresh_seed_for_messages, ContextPlanningSeed,
     },
     envelope::resolve_provider_request_envelope,
     estimator::{
@@ -113,6 +113,14 @@ impl fmt::Display for ProviderAttemptPreparationError {
             Self::FinalGuard { state, reason } => {
                 write!(formatter, "{}:{state}:{reason}", self.kind())
             }
+            Self::Planning(ContextPlanningError::CriticalInputExceedsBudget {
+                required_units,
+                candidate_capacity_units,
+            }) => write!(
+                formatter,
+                "{}:required_units={required_units}:candidate_capacity_units={candidate_capacity_units}",
+                self.kind()
+            ),
             _ => formatter.write_str(self.kind()),
         }
     }
@@ -162,8 +170,12 @@ fn provider_seed(
         ));
     }
     refreshed.candidates.extend(
-        candidates_from_tools(&provider_request.tools, estimator)
-            .map_err(|_| ProviderAttemptPreparationError::Projection)?,
+        candidates_from_tools(
+            &provider_request.tools,
+            estimator,
+            &active_tool_schema_names(&provider_visible_tail),
+        )
+        .map_err(|_| ProviderAttemptPreparationError::Projection)?,
     );
     Ok(refreshed)
 }

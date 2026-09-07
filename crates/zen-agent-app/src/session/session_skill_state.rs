@@ -380,7 +380,10 @@ impl SessionSkillStateService {
         let session_id = input.proposal.session_id.clone();
         if input.proposal.status != SkillAttachmentProposalStatus::Pending
             || input.attachment.proposal_id.as_ref() != Some(&input.proposal.proposal_id)
-            || input.attachment.skill_identity != input.proposal.skill_identity
+            || !input
+                .attachment
+                .skill_identity
+                .same_binding(&input.proposal.skill_identity)
         {
             return Err(SessionSkillStateServiceError::new(
                 SessionSkillStateServiceErrorKind::InvalidArgument,
@@ -512,9 +515,11 @@ impl SessionSkillStateService {
             attachment.skill_identity.stable_skill_name
                 == input.attachment.skill_identity.stable_skill_name
         });
-        if existing
-            .is_some_and(|existing| existing.skill_identity == input.attachment.skill_identity)
-        {
+        if existing.is_some_and(|existing| {
+            existing
+                .skill_identity
+                .same_binding(&input.attachment.skill_identity)
+        }) {
             return Ok(UpsertSessionSkillOutcome::AlreadyAttached(current));
         }
         if existing.is_none() && current.active_attachments.len() >= MAX_ACTIVE_SESSION_SKILLS {
@@ -962,7 +967,9 @@ mod tests {
                 && state.as_ref().is_some_and(|state| {
                     state.active_attachments.iter().any(|attachment| {
                         attachment.proposal_id.as_ref() == Some(&request.proposal_id)
-                            && attachment.skill_identity == request.attachment.skill_identity
+                            && attachment
+                                .skill_identity
+                                .same_binding(&request.attachment.skill_identity)
                     })
                 })
             {
@@ -1012,6 +1019,7 @@ mod tests {
 
     fn identity(name: &str, hash: &str) -> Result<SkillAttachmentContentIdentity> {
         Ok(SkillAttachmentContentIdentity {
+            identity_version: 1,
             stable_skill_name: zen_agent_domain::SessionSkillName::new(name)?,
             source_kind: SessionSkillSourceKind::Workspace,
             source_root_identity: SessionSkillIdentityValue::new("workspace-root")?,

@@ -156,6 +156,7 @@ fn expired_proposal(
 
 fn identity(name: &str, hash: &str) -> Result<SkillAttachmentContentIdentity> {
     Ok(SkillAttachmentContentIdentity {
+        identity_version: 1,
         stable_skill_name: SessionSkillName::new(name)?,
         source_kind: SessionSkillSourceKind::Workspace,
         source_root_identity: SessionSkillIdentityValue::new("workspace-root")?,

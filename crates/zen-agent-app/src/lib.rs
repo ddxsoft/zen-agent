@@ -61,7 +61,8 @@ pub use session::workflow::frontier_store_breaker::{
 #[doc(hidden)]
 pub use crate::session::context_planning::candidate::{
     context_candidates_from_messages_for_test, context_candidates_from_sections_for_test,
-    context_candidates_from_tools_for_test, context_source_render_rank_for_test,
+    context_candidates_from_tools_for_test,
+    context_candidates_from_tools_with_active_names_for_test, context_source_render_rank_for_test,
     ContextCandidateSectionTestInput,
 };
 pub use crate::session::context_planning::estimator::ContextUnitEstimate;
@@ -113,6 +114,7 @@ impl std::fmt::Debug for ProviderAttemptPreparationTestSnapshot {
 #[doc(hidden)]
 pub struct ProviderAttemptPreparationTestError {
     pub kind: String,
+    pub message: String,
 }
 
 impl std::fmt::Debug for ProviderAttemptPreparationTestError {
@@ -213,7 +215,10 @@ pub async fn prepare_provider_attempt_for_test(
             .map(|error| error.kind())
             .unwrap_or("preparation_failed")
             .to_owned();
-        ProviderAttemptPreparationTestError { kind }
+        ProviderAttemptPreparationTestError {
+            kind,
+            message: error.to_string(),
+        }
     })?;
     Ok(ProviderAttemptPreparationTestSnapshot {
         request: result.request,
@@ -368,9 +373,9 @@ pub use extensions::catalog_snapshot::{
 };
 pub use extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;
 pub use extensions::skill_attachment_evaluator::{
-    derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
-    ResolvedSkillAttachment, SkillAttachmentDecision, SkillAttachmentPolicy,
-    SkillRuntimeEnvironmentSnapshot, SkippedSkillAttachment,
+    derive_available_tool_names_and_toolsets, evaluate_lifecycle_skill_attachment,
+    evaluate_skill_package_attachment, ResolvedSkillAttachment, SkillAttachmentDecision,
+    SkillAttachmentPolicy, SkillRuntimeEnvironmentSnapshot, SkippedSkillAttachment,
 };
 pub use extensions::skill_authoring::{
     build_skill_authoring_check_snapshot, build_skill_authoring_dry_run_snapshot,

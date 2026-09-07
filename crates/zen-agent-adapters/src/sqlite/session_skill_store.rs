@@ -266,7 +266,9 @@ impl SessionSkillConfirmationStorePort for SqliteRuntimeStateStore {
             if let Some(state) = current_state.as_ref() {
                 let idempotent = state.active_attachments.iter().any(|attachment| {
                     attachment.proposal_id.as_ref() == Some(&request.proposal_id)
-                        && attachment.skill_identity == request.attachment.skill_identity
+                        && attachment
+                            .skill_identity
+                            .same_binding(&request.attachment.skill_identity)
                 });
                 if idempotent {
                     tx.commit().await?;
@@ -793,6 +795,7 @@ async fn load_proposal_tx(
 fn map_proposal_row(row: sqlx::sqlite::SqliteRow) -> Result<SkillAttachmentProposal> {
     let identity: SkillAttachmentContentIdentity =
         serde_json::from_str(row.get::<&str, _>("content_identity_json"))?;
+    identity.validate_service_value()?;
     let persisted_digest = row.get::<&str, _>("content_identity_digest");
     if identity.binding_digest() != persisted_digest {
         return Err(anyhow!("persisted skill content identity digest mismatch"));
@@ -915,6 +918,7 @@ async fn load_attachments_tx(
 fn map_attachment_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionSkillAttachment> {
     let identity: SkillAttachmentContentIdentity =
         serde_json::from_str(row.get::<&str, _>("content_identity_json"))?;
+    identity.validate_service_value()?;
     if identity.binding_digest() != row.get::<&str, _>("content_identity_digest") {
         return Err(anyhow!("persisted attachment identity digest mismatch"));
     }
@@ -1042,7 +1046,10 @@ fn validate_confirmation_request(request: &ConfirmSessionSkillAttachmentRequest)
         ));
     }
     if request.attachment.proposal_id.as_ref() != Some(&request.proposal_id)
-        || request.attachment.skill_identity != request.accepted_proposal.skill_identity
+        || !request
+            .attachment
+            .skill_identity
+            .same_binding(&request.accepted_proposal.skill_identity)
     {
         return Err(anyhow!("proposal confirmation attachment mismatch"));
     }

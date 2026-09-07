@@ -301,6 +301,7 @@ fn pending_proposal(name: &str, hash: &str) -> Result<SkillAttachmentProposal> {
 
 fn identity(name: &str, hash: &str) -> Result<SkillAttachmentContentIdentity> {
     Ok(SkillAttachmentContentIdentity {
+        identity_version: 1,
         stable_skill_name: SessionSkillName::new(name)?,
         source_kind: SessionSkillSourceKind::Workspace,
         source_root_identity: SessionSkillIdentityValue::new("workspace-root")?,
@@ -309,6 +310,28 @@ fn identity(name: &str, hash: &str) -> Result<SkillAttachmentContentIdentity> {
         content_hash: SessionSkillIdentityValue::new(hash)?,
         catalog_scope_fingerprint: SessionSkillIdentityValue::new("sha256:catalog")?,
     })
+}
+
+#[test]
+fn legacy_identity_json_keeps_digest_and_v2_excludes_observation_revision() -> Result<()> {
+    let legacy = identity("skill.test", "sha256:body")?;
+    let mut json = serde_json::to_value(&legacy)?;
+    json.as_object_mut().unwrap().remove("identity_version");
+    let decoded: SkillAttachmentContentIdentity = serde_json::from_value(json)?;
+    assert_eq!(decoded.identity_version, 1);
+    assert_eq!(decoded.binding_digest(), legacy.binding_digest());
+    let mut changed = decoded.clone();
+    changed.catalog_scope_fingerprint = SessionSkillIdentityValue::new("sha256:changed")?;
+    assert!(!decoded.same_binding(&changed));
+    let mut v2 = decoded.clone();
+    v2.identity_version = 2;
+    changed.identity_version = 2;
+    assert!(v2.same_binding(&changed));
+    assert_ne!(v2.binding_digest(), decoded.binding_digest());
+    changed.identity_version = 3;
+    assert!(changed.validate_service_value().is_err());
+    assert!(!changed.same_binding(&changed));
+    Ok(())
 }
 
 fn budget_projection() -> SkillAttachmentBudgetProjection {

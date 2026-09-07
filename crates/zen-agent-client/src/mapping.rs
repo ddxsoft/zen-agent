@@ -2615,6 +2615,11 @@ pub(crate) fn map_skill_preview_snapshot(
     Ok(SkillPreviewSnapshot {
         contract_kind: snapshot.contract_kind,
         content_identity: SkillPreviewContentIdentitySnapshot {
+            identity_version: if identity.identity_version == 0 {
+                1
+            } else {
+                identity.identity_version
+            },
             stable_skill_name: identity.stable_skill_name,
             source_kind: identity.source_kind,
             source_root_identity: identity.source_root_identity,
@@ -3014,6 +3019,7 @@ mod tests {
         zen_agent_proto::control::SkillPreviewSnapshot {
             contract_kind: "skill.preview.v1".to_owned(),
             content_identity: Some(zen_agent_proto::control::SkillPreviewContentIdentity {
+                identity_version: 2,
                 stable_skill_name: "skill.pdf".to_owned(),
                 source_kind: "workspace".to_owned(),
                 source_root_identity: "workspace".to_owned(),
@@ -3082,6 +3088,7 @@ mod tests {
     #[test]
     fn skill_preview_client_mapping_preserves_unknown_values_and_order() {
         let mapped = map_skill_preview_snapshot(skill_preview_snapshot_fixture()).unwrap();
+        assert_eq!(mapped.content_identity.identity_version, 2);
         assert_eq!(mapped.metadata.tags, ["pdf", "reader"]);
         assert_eq!(mapped.match_reason_codes, ["first", "second"]);
         assert_eq!(
@@ -3100,6 +3107,18 @@ mod tests {
             mapped.next_action,
             SkillPreviewNextActionSnapshot::Unknown("future_action".to_owned())
         );
+    }
+
+    #[test]
+    fn skill_preview_client_mapping_treats_missing_wire_version_as_v1() {
+        let mut fixture = skill_preview_snapshot_fixture();
+        fixture
+            .content_identity
+            .as_mut()
+            .expect("content identity")
+            .identity_version = 0;
+        let mapped = map_skill_preview_snapshot(fixture).unwrap();
+        assert_eq!(mapped.content_identity.identity_version, 1);
     }
 
     #[test]
