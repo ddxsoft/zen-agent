@@ -481,20 +481,40 @@ impl SessionService {
                 status_filter,
             })
             .await?;
+        let session_ids = sessions
+            .iter()
+            .map(|session| session.session_id.clone())
+            .collect::<Vec<_>>();
+        let summaries = self
+            .deps
+            .runtime_events
+            .summarize_sessions(&session_ids)
+            .await?;
+        let first_prompts = self
+            .deps
+            .runtime_events
+            .first_session_events_by_kind(
+                &session_ids,
+                RuntimeEventKind::UserPromptSubmitted.as_str(),
+            )
+            .await?;
         let mut items = Vec::with_capacity(sessions.len());
         for session in sessions {
-            let summary = self
-                .deps
-                .runtime_events
-                .summarize_session_events(&session.session_id)
-                .await?;
+            let summary = summaries
+                .get(&session.session_id)
+                .cloned()
+                .unwrap_or_default();
             let last_activity_at = summary
                 .last_recorded_at
                 .unwrap_or(session.updated_at)
                 .format(&time::format_description::well_known::Rfc3339)?;
             let last_event_type = summary.last_event_kind.clone();
-            let first_prompt =
-                first_user_prompt_text(&*self.deps.runtime_events, &session.session_id).await?;
+            let first_prompt = first_prompts
+                .get(&session.session_id)
+                .and_then(|event| {
+                    serde_json::from_str::<UserPromptSubmittedPayload>(&event.payload_json).ok()
+                })
+                .map(|payload| payload.prompt_text);
             items.push(SessionListItemSnapshot {
                 session_id: session.session_id.0.to_string(),
                 lifecycle_state: session.lifecycle_state.as_str().to_owned(),
@@ -548,6 +568,89 @@ impl SessionService {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use anyhow::Result;
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_adapters::SqliteRuntimeStateStore;
+    use zen_agent_domain::{
+        RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
+        SessionRecord,
+    };
+    use zen_agent_ports::{RuntimeEventStorePort, SessionStorePort};
+
+    use super::{SessionService, SessionServiceDeps};
+    use crate::app::test_support::{FullHistorySpyMode, ProjectionReadSpyRuntimeEventStore};
+
+    #[tokio::test]
+    async fn list_sessions_uses_one_batch_call_per_runtime_projection() -> Result<()> {
+        let mut database_path = std::env::temp_dir();
+        database_path.push(format!(
+            "zen-agent-session-list-batch-{}.sqlite3",
+            Uuid::new_v4()
+        ));
+        let database_url = format!(
+            "sqlite://{}",
+            database_path.to_string_lossy().replace('\\', "/")
+        );
+        let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+        let now = OffsetDateTime::now_utc();
+        for index in 0..2 {
+            let session_id = SessionId(Uuid::new_v4());
+            store
+                .create_session(SessionRecord {
+                    session_id: session_id.clone(),
+                    workspace_id: "default".to_owned(),
+                    authorization_root: std::env::temp_dir(),
+                    working_directory: std::env::temp_dir(),
+                    lifecycle_state: SessionLifecycleState::Idle,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .await?;
+            store
+                .append_event(RuntimeEventRecord {
+                    event_id: RuntimeEventId(Uuid::new_v4()),
+                    session_id,
+                    sequence_no: 1,
+                    event_kind: RuntimeEventKind::UserPromptSubmitted,
+                    payload_json: format!(r#"{{"prompt_text":"prompt-{index}"}}"#),
+                    recorded_at: now,
+                })
+                .await?;
+        }
+
+        let runtime_events =
+            ProjectionReadSpyRuntimeEventStore::new(store.clone(), FullHistorySpyMode::Observing);
+        let service = SessionService {
+            deps: SessionServiceDeps {
+                authorization_root: std::env::temp_dir(),
+                sessions: Arc::new(store.clone()),
+                runtime_events: Arc::new(runtime_events.clone()),
+                context_projections: Arc::new(store.clone()),
+                context_guard: Arc::new(store.clone()),
+                tasks: Arc::new(store.clone()),
+                approvals: Arc::new(store.clone()),
+                background_jobs: Arc::new(store.clone()),
+                session_skill_states: Arc::new(store),
+            },
+        };
+
+        let listed = service.list_sessions(10, None).await?;
+        let reads = runtime_events.snapshot();
+
+        assert_eq!(listed.items.len(), 2);
+        assert_eq!(reads.batch_summary_reads, 1);
+        assert_eq!(reads.first_event_reads, 1);
+        assert_eq!(reads.summary_reads, 0);
+        assert_eq!(reads.events_by_kind_reads, 0);
+        Ok(())
     }
 }
 
@@ -692,24 +795,5 @@ impl StewardshipSessionReader for SessionService {
         session_id: &SessionId,
     ) -> Result<Option<SessionRecord>> {
         self.deps.sessions.get_session(session_id).await
-    }
-}
-
-async fn first_user_prompt_text(
-    events: &dyn RuntimeEventStorePort,
-    session_id: &SessionId,
-) -> Result<Option<String>> {
-    let listed = events
-        .list_session_events_by_kinds(
-            session_id,
-            &[RuntimeEventKind::UserPromptSubmitted.as_str()],
-        )
-        .await?;
-    let Some(event) = listed.into_iter().next() else {
-        return Ok(None);
-    };
-    match serde_json::from_str::<UserPromptSubmittedPayload>(&event.payload_json) {
-        Ok(payload) => Ok(Some(payload.prompt_text)),
-        Err(_) => Ok(None),
     }
 }

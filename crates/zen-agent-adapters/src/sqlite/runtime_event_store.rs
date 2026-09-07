@@ -1,11 +1,13 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sqlx::{QueryBuilder, Row, Sqlite};
 use uuid::Uuid;
 use zen_agent_domain::{RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId};
-use zen_agent_ports::{RuntimeEventReplayMetadata, RuntimeEventStorePort};
+use zen_agent_ports::{
+    RuntimeEventReplayMetadata, RuntimeEventStorePort, SessionRuntimeEventSummary,
+};
 
 use super::session_store::parse_timestamp;
 use super::SqliteRuntimeStateStore;
@@ -110,6 +112,50 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
         })
     }
 
+    async fn summarize_sessions(
+        &self,
+        session_ids: &[SessionId],
+    ) -> Result<HashMap<SessionId, SessionRuntimeEventSummary>> {
+        if session_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "WITH summaries AS (\
+             SELECT session_id, COUNT(*) AS event_count, MAX(sequence_no) AS last_sequence_no \
+             FROM runtime_events WHERE session_id IN (",
+        );
+        {
+            let mut ids = query.separated(", ");
+            for session_id in session_ids {
+                ids.push_bind(session_id.0.to_string());
+            }
+        }
+        query.push(
+            ") GROUP BY session_id) \
+             SELECT s.session_id, s.event_count, s.last_sequence_no, e.event_kind, e.recorded_at \
+             FROM summaries s JOIN runtime_events e \
+             ON e.session_id = s.session_id AND e.sequence_no = s.last_sequence_no \
+             ORDER BY s.session_id ASC",
+        );
+
+        let rows = query.build().fetch_all(&self.pool).await?;
+        let mut summaries = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let session_id = SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?);
+            summaries.insert(
+                session_id,
+                SessionRuntimeEventSummary {
+                    event_count: usize::try_from(row.get::<i64, _>("event_count"))?,
+                    last_sequence_no: Some(row.get("last_sequence_no")),
+                    last_event_kind: Some(row.get::<String, _>("event_kind")),
+                    last_recorded_at: Some(parse_timestamp(row.get::<&str, _>("recorded_at"))?),
+                },
+            );
+        }
+        Ok(summaries)
+    }
+
     async fn list_session_events_after(
         &self,
         session_id: &SessionId,
@@ -178,6 +224,48 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
         }
         let rows = query.fetch_all(&self.pool).await?;
         rows.into_iter().map(map_event_row).collect()
+    }
+
+    async fn first_session_events_by_kind(
+        &self,
+        session_ids: &[SessionId],
+        event_kind: &str,
+    ) -> Result<HashMap<SessionId, RuntimeEventRecord>> {
+        if session_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "WITH first_match AS (SELECT session_id, MIN(sequence_no) AS sequence_no \
+             FROM runtime_events WHERE event_kind = ",
+        );
+        query.push_bind(event_kind);
+        query.push(" AND session_id IN (");
+        {
+            let mut ids = query.separated(", ");
+            for session_id in session_ids {
+                ids.push_bind(session_id.0.to_string());
+            }
+        }
+        query.push(
+            ") GROUP BY session_id) \
+             SELECT e.event_id, e.session_id, e.sequence_no, e.event_kind, e.payload_json, e.recorded_at \
+             FROM runtime_events e JOIN first_match f \
+             ON f.session_id = e.session_id AND f.sequence_no = e.sequence_no \
+             ORDER BY e.session_id ASC",
+        );
+
+        let records = query
+            .build()
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(map_event_row)
+            .collect::<Result<Vec<_>>>()?;
+        Ok(records
+            .into_iter()
+            .map(|event| (event.session_id.clone(), event))
+            .collect())
     }
 
     async fn list_session_event_replay_metadata_page(

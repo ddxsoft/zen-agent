@@ -190,6 +190,15 @@ async fn runtime_state_ports_smoke() -> Result<()> {
         .expect("session snapshot should exist");
     let events = store.list_session_events(&session_id).await?;
     let unseen = store.list_session_events_after(&session_id, 1).await?;
+    let summaries = store
+        .summarize_sessions(std::slice::from_ref(&session_id))
+        .await?;
+    let first_prompts = store
+        .first_session_events_by_kind(
+            std::slice::from_ref(&session_id),
+            RuntimeEventKind::UserPromptSubmitted.as_str(),
+        )
+        .await?;
     let updated = store
         .update_session(SessionRecord {
             session_id: session_id.clone(),
@@ -209,6 +218,8 @@ async fn runtime_state_ports_smoke() -> Result<()> {
     assert_eq!(unseen.len(), 1);
     assert_eq!(unseen[0].sequence_no, 2);
     assert_eq!(unseen[0].event_kind, RuntimeEventKind::UserPromptSubmitted);
+    assert_eq!(summaries[&session_id].event_count, 1);
+    assert!(first_prompts.get(&session_id).is_none());
     Ok(())
 }
 

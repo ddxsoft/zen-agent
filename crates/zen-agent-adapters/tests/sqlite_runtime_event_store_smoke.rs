@@ -10,6 +10,52 @@ use zen_agent_domain::{
 use zen_agent_ports::{RuntimeEventStorePort, SessionStorePort};
 
 #[tokio::test]
+async fn sqlite_runtime_event_store_batches_first_matching_event_per_session() -> Result<()> {
+    let db_url = temp_sqlite_database_url("runtime-events-first-by-kind");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = OffsetDateTime::now_utc();
+    let session_ids = [SessionId(Uuid::new_v4()), SessionId(Uuid::new_v4())];
+
+    for session_id in &session_ids {
+        store
+            .create_session(SessionRecord {
+                session_id: session_id.clone(),
+                workspace_id: "workspace-1".to_owned(),
+                authorization_root: std::env::temp_dir(),
+                working_directory: std::env::temp_dir(),
+                lifecycle_state: SessionLifecycleState::Idle,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        for prompt_index in 0..3 {
+            store
+                .append_event(RuntimeEventRecord {
+                    event_id: RuntimeEventId(Uuid::new_v4()),
+                    session_id: session_id.clone(),
+                    sequence_no: i64::from(prompt_index + 1),
+                    event_kind: RuntimeEventKind::UserPromptSubmitted,
+                    payload_json: format!(r#"{{"prompt_text":"prompt-{prompt_index}"}}"#),
+                    recorded_at: now,
+                })
+                .await?;
+        }
+    }
+
+    let first = store
+        .first_session_events_by_kind(&session_ids, RuntimeEventKind::UserPromptSubmitted.as_str())
+        .await?;
+
+    assert_eq!(first.len(), 2);
+    for session_id in &session_ids {
+        let event = &first[session_id];
+        assert_eq!(event.sequence_no, 1);
+        assert_eq!(event.payload_json, r#"{"prompt_text":"prompt-0"}"#);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn sqlite_runtime_event_store_round_trips_policy_budget_and_sandbox_events() -> Result<()> {
     let db_url = temp_sqlite_database_url("runtime-events");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;

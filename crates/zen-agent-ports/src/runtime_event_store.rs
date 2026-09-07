@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
@@ -12,7 +14,7 @@ pub struct RuntimeEventReplayMetadata {
     pub recorded_at: OffsetDateTime,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionRuntimeEventSummary {
     pub event_count: usize,
     pub last_sequence_no: Option<i64>,
@@ -30,6 +32,20 @@ pub trait RuntimeEventStorePort: Send + Sync {
         &self,
         session_id: &SessionId,
     ) -> Result<SessionRuntimeEventSummary>;
+
+    async fn summarize_sessions(
+        &self,
+        session_ids: &[SessionId],
+    ) -> Result<HashMap<SessionId, SessionRuntimeEventSummary>> {
+        let mut summaries = HashMap::with_capacity(session_ids.len());
+        for session_id in session_ids {
+            summaries.insert(
+                session_id.clone(),
+                self.summarize_session_events(session_id).await?,
+            );
+        }
+        Ok(summaries)
+    }
 
     async fn list_session_events_after(
         &self,
@@ -49,6 +65,25 @@ pub trait RuntimeEventStorePort: Send + Sync {
         session_id: &SessionId,
         event_kinds: &[&str],
     ) -> Result<Vec<RuntimeEventRecord>>;
+
+    async fn first_session_events_by_kind(
+        &self,
+        session_ids: &[SessionId],
+        event_kind: &str,
+    ) -> Result<HashMap<SessionId, RuntimeEventRecord>> {
+        let mut first_events = HashMap::with_capacity(session_ids.len());
+        for session_id in session_ids {
+            if let Some(event) = self
+                .list_session_events_by_kinds(session_id, &[event_kind])
+                .await?
+                .into_iter()
+                .next()
+            {
+                first_events.insert(session_id.clone(), event);
+            }
+        }
+        Ok(first_events)
+    }
 
     async fn list_session_event_replay_metadata_page(
         &self,

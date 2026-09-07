@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -46,6 +47,9 @@ pub struct ReplayReadSpySnapshot {
     pub metadata_page_reads: usize,
     pub materialization_reads: usize,
     pub summary_reads: usize,
+    pub batch_summary_reads: usize,
+    pub first_event_reads: usize,
+    pub events_by_kind_reads: usize,
 }
 
 #[derive(Debug, Default)]
@@ -58,6 +62,9 @@ struct ReplayReadSpyCounters {
     metadata_page_reads: AtomicUsize,
     materialization_reads: AtomicUsize,
     summary_reads: AtomicUsize,
+    batch_summary_reads: AtomicUsize,
+    first_event_reads: AtomicUsize,
+    events_by_kind_reads: AtomicUsize,
 }
 
 #[derive(Debug, Clone)]
@@ -92,6 +99,9 @@ impl ProjectionReadSpyRuntimeEventStore {
             metadata_page_reads: self.counters.metadata_page_reads.load(Ordering::SeqCst),
             materialization_reads: self.counters.materialization_reads.load(Ordering::SeqCst),
             summary_reads: self.counters.summary_reads.load(Ordering::SeqCst),
+            batch_summary_reads: self.counters.batch_summary_reads.load(Ordering::SeqCst),
+            first_event_reads: self.counters.first_event_reads.load(Ordering::SeqCst),
+            events_by_kind_reads: self.counters.events_by_kind_reads.load(Ordering::SeqCst),
         }
     }
 }
@@ -124,6 +134,16 @@ impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
     ) -> Result<zen_agent_ports::SessionRuntimeEventSummary> {
         self.counters.summary_reads.fetch_add(1, Ordering::SeqCst);
         self.inner.summarize_session_events(session_id).await
+    }
+
+    async fn summarize_sessions(
+        &self,
+        session_ids: &[SessionId],
+    ) -> Result<HashMap<SessionId, zen_agent_ports::SessionRuntimeEventSummary>> {
+        self.counters
+            .batch_summary_reads
+            .fetch_add(1, Ordering::SeqCst);
+        self.inner.summarize_sessions(session_ids).await
     }
 
     async fn list_session_events_after(
@@ -163,8 +183,24 @@ impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
         session_id: &SessionId,
         event_kinds: &[&str],
     ) -> Result<Vec<RuntimeEventRecord>> {
+        self.counters
+            .events_by_kind_reads
+            .fetch_add(1, Ordering::SeqCst);
         self.inner
             .list_session_events_by_kinds(session_id, event_kinds)
+            .await
+    }
+
+    async fn first_session_events_by_kind(
+        &self,
+        session_ids: &[SessionId],
+        event_kind: &str,
+    ) -> Result<HashMap<SessionId, RuntimeEventRecord>> {
+        self.counters
+            .first_event_reads
+            .fetch_add(1, Ordering::SeqCst);
+        self.inner
+            .first_session_events_by_kind(session_ids, event_kind)
             .await
     }
 
