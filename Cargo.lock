@@ -5585,6 +5585,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tonic",
+ "unicode-segmentation",
  "unicode-width 0.2.0",
  "uuid",
  "zen-agent-client",

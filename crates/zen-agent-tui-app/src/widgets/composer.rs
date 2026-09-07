@@ -7,6 +7,7 @@ use crate::app::{AppState, FocusTarget, SubmissionState};
 use crate::layout::ChatLayoutMode;
 use crate::theme::ThemeRole;
 
+use super::display_window::display_window;
 use super::{panel, RenderContext};
 
 pub(crate) fn render(
@@ -39,7 +40,19 @@ pub(crate) fn render(
     let before_cursor = &state.composer.buffer[..cursor];
     let cursor_line = before_cursor.bytes().filter(|byte| *byte == b'\n').count();
     let cursor_segment = before_cursor.rsplit('\n').next().unwrap_or_default();
-    let cursor_column = Line::from(cursor_segment).width();
+    let raw_cursor_line = state
+        .composer
+        .buffer
+        .split('\n')
+        .nth(cursor_line)
+        .unwrap_or_default();
+    let (sanitized_cursor_line, sanitized_cursor_byte) =
+        sanitize_line_with_cursor(raw_cursor_line, cursor_segment.len());
+    let cursor_window = display_window(
+        &sanitized_cursor_line,
+        sanitized_cursor_byte,
+        usize::from(inner.width),
+    );
     let visible_height = usize::from(inner.height);
     let (first_line, last_line) = if mode == ChatLayoutMode::Short {
         (cursor_line, cursor_line.saturating_add(1))
@@ -53,7 +66,15 @@ pub(crate) fn render(
         .split('\n')
         .skip(first_line)
         .take(last_line.saturating_sub(first_line))
-        .map(|line| Line::from(sanitize_line(line)))
+        .enumerate()
+        .map(|(visible_index, line)| {
+            let logical_index = first_line.saturating_add(visible_index);
+            if logical_index == cursor_line {
+                Line::from(cursor_window.text.clone())
+            } else {
+                Line::from(sanitize_line(line))
+            }
+        })
         .collect::<Vec<_>>();
     if state.composer.buffer.is_empty() && visible_height > 0 {
         display_lines.clear();
@@ -81,8 +102,8 @@ pub(crate) fn render(
             cursor_line.saturating_sub(first_line)
         };
         let x = inner.x.saturating_add(
-            u16::try_from(cursor_column)
-                .unwrap_or(u16::MAX)
+            cursor_window
+                .cursor_column
                 .min(inner.width.saturating_sub(1)),
         );
         let y = inner.y.saturating_add(
@@ -125,6 +146,28 @@ fn sanitize_line(line: &str) -> String {
             }
         })
         .collect()
+}
+
+fn sanitize_line_with_cursor(line: &str, requested_cursor: usize) -> (String, usize) {
+    let requested_cursor = safe_cursor(line, requested_cursor);
+    let mut sanitized = String::with_capacity(line.len());
+    let mut sanitized_cursor = 0usize;
+
+    for (byte, character) in line.char_indices() {
+        if byte < requested_cursor {
+            sanitized_cursor = sanitized.len();
+        }
+        sanitized.push(if character.is_control() && character != '\t' {
+            '�'
+        } else {
+            character
+        });
+        if byte < requested_cursor {
+            sanitized_cursor = sanitized.len();
+        }
+    }
+
+    (sanitized, sanitized_cursor)
 }
 
 #[cfg(test)]

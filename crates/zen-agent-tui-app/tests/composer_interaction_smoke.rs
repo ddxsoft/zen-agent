@@ -5,6 +5,7 @@ use zen_agent_tui_app::app::{
 use zen_agent_tui_app::effect::{EffectCompletion, EffectResult};
 use zen_agent_tui_app::input::{map_paste, ActionRegistry};
 use zen_agent_tui_app::runtime::RuntimeInput;
+use zen_agent_tui_app::widgets::display_window::display_window;
 
 fn composer(action: ComposerAction) -> Action {
     Action::Composer(action)
@@ -234,4 +235,37 @@ fn non_slash_tab_keeps_existing_focus_next_behavior() {
     reduce(&mut state, Action::Navigation(NavigationAction::FocusNext));
 
     assert_eq!(state.focus, FocusTarget::Sessions);
+}
+
+#[test]
+fn display_window_keeps_an_ascii_cursor_visible_at_line_end() {
+    let window = display_window("0123456789abcdef", 16, 8);
+
+    assert_eq!(window.text, "9abcdef");
+    assert_eq!(window.start_column, 9);
+    assert_eq!(window.cursor_column, 7);
+}
+
+#[test]
+fn display_window_never_splits_wide_or_joined_graphemes() {
+    let cjk = display_window("甲乙丙丁戊己", "甲乙丙丁戊己".len(), 6);
+    assert_eq!(cjk.text, "戊己");
+    assert_eq!(cjk.start_column, 8);
+    assert_eq!(cjk.cursor_column, 4);
+
+    let family = "a👨‍👩‍👧‍👦b";
+    let cursor = "a👨‍👩‍👧‍👦".len();
+    let emoji = display_window(family, cursor, 3);
+    assert_eq!(emoji.text, "👨‍👩‍👧‍👦");
+    assert_eq!(emoji.cursor_column, 2);
+}
+
+#[test]
+fn display_window_moves_a_cursor_inside_a_grapheme_to_its_start() {
+    let line = "x👍🏽y";
+    let inside_modifier = "x👍".len();
+    let window = display_window(line, inside_modifier, 8);
+
+    assert_eq!(window.text, line);
+    assert_eq!(window.cursor_column, 1);
 }

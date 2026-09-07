@@ -2,6 +2,7 @@ mod approval;
 mod composer;
 mod context;
 mod conversation;
+pub mod display_window;
 mod header;
 mod sessions;
 mod status_bar;

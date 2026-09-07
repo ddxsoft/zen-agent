@@ -298,6 +298,28 @@ fn composer_renders_hint_multiline_utf8_cursor_and_submission_labels() {
 }
 
 #[test]
+fn composer_scrolls_a_long_line_to_keep_the_cursor_visible() {
+    let mut state = AppState::default();
+    state.composer.buffer = "0123456789abcdefghijklmnopqrstuv".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+
+    let (mut terminal, layout) = draw_state(&state, 24, 10, BorderSet::Ascii, None);
+    let composer = layout.composer.expect("composer rect");
+    let inner_width = composer.width.saturating_sub(2);
+    let visible_capacity = usize::from(inner_width.saturating_sub(1));
+    let expected_suffix = &state.composer.buffer[state.composer.buffer.len() - visible_capacity..];
+
+    assert!(rendered_text(&terminal).contains(expected_suffix));
+    terminal.backend_mut().assert_cursor_position(Position::new(
+        composer
+            .x
+            .saturating_add(1)
+            .saturating_add(inner_width.saturating_sub(1)),
+        composer.y.saturating_add(1),
+    ));
+}
+
+#[test]
 fn short_composer_uses_current_line_and_overlay_suppresses_cursor_move() {
     let mut state = AppState::default();
     state.composer.buffer = "hidden first line\nvisible current".to_owned();
