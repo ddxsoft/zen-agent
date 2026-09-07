@@ -215,6 +215,24 @@ fn sessions_render_loading_empty_highlight_and_selected_postures() {
 }
 
 #[test]
+fn sessions_window_follows_an_offscreen_highlight() {
+    let mut state = AppState::default();
+    state.session.summaries = (0..50)
+        .map(|index| SessionSummary {
+            session_id: format!("session-{index}"),
+            title: format!("Session {index}"),
+        })
+        .collect();
+    state.session.highlighted_index = Some(40);
+
+    let (terminal, _) = render_state(&state, 140, 16, "configured", BorderSet::Ascii);
+    let rendered = rendered_text(&terminal);
+
+    assert!(rendered.contains(">  Session 40"), "{rendered}");
+    assert!(!rendered.contains("Session 0"), "{rendered}");
+}
+
+#[test]
 fn empty_context_and_status_postures_remain_concise_and_typed() {
     let mut state = AppState::default();
     state.composer.submission = SubmissionState::Pending {

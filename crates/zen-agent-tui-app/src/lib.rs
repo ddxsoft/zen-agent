@@ -19,6 +19,7 @@ pub mod runtime;
 pub mod scrollback;
 pub mod terminal;
 pub mod theme;
+pub mod viewport;
 pub mod views;
 pub mod widgets;
 

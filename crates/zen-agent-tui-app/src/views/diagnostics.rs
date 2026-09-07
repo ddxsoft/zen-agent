@@ -1,5 +1,6 @@
 use crate::app::{AppState, DiagnosticsViewData, LoadState};
 use crate::theme::ThemeRole;
+use crate::viewport::ensure_selected_visible;
 use crate::widgets::{inner_width, panel, truncate_line, RenderContext};
 use ratatui::{layout::Rect, text::Line, widgets::Paragraph, Frame};
 
@@ -10,16 +11,17 @@ pub(super) fn render(
     context: &RenderContext<'_>,
 ) {
     let width = inner_width(area);
+    let capacity = usize::from(area.height.saturating_sub(2));
     let lines = match &state.diagnostics_view.data {
         LoadState::Idle => vec![Line::from("not loaded")],
         LoadState::Loading { .. } => vec![Line::from("loading")],
         LoadState::Failed(_) => vec![Line::from("unavailable: operator_fetch_failed")],
         LoadState::Degraded { last_good, .. } => {
             let mut lines = vec![Line::from("degraded: operator_fetch_failed")];
-            lines.extend(blocks(last_good, state, width));
+            lines.extend(blocks(last_good, state, width, capacity.saturating_sub(1)));
             lines
         }
-        LoadState::Ready(data) => blocks(data, state, width),
+        LoadState::Ready(data) => blocks(data, state, width, capacity),
     };
     frame.render_widget(
         Paragraph::new(lines)
@@ -33,15 +35,26 @@ pub(super) fn render(
     );
 }
 
-fn blocks(data: &DiagnosticsViewData, state: &AppState, width: usize) -> Vec<Line<'static>> {
+fn blocks(
+    data: &DiagnosticsViewData,
+    state: &AppState,
+    width: usize,
+    capacity: usize,
+) -> Vec<Line<'static>> {
     if data.blocks.is_empty() {
         return vec![Line::from("no diagnostics reported by service")];
     }
-    let mut lines = data
-        .blocks
+    let window = ensure_selected_visible(
+        data.blocks.len(),
+        Some(state.diagnostics_view.selected),
+        0,
+        capacity,
+    );
+    let mut lines = data.blocks[window.start..window.end]
         .iter()
         .enumerate()
-        .map(|(index, block)| {
+        .map(|(offset, block)| {
+            let index = window.start + offset;
             let label = block.codes.first().map(String::as_str).unwrap_or("healthy");
             Line::from(truncate_line(
                 &format!(

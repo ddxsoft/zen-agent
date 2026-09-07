@@ -178,6 +178,45 @@ fn tasks_view_renders_redacted_detail_and_terminal_tasks_have_no_cancel_action()
     assert!(!rendered.contains("Cancel task"));
 }
 
+#[test]
+fn tasks_window_follows_an_offscreen_selection() {
+    let mut state = AppState::default();
+    state.route = Route::WorkView(WorkViewKind::Tasks);
+    state.tasks_view.data = LoadState::Ready(
+        (0..50)
+            .map(|index| zen_agent_presentation::TaskStatusBlock {
+                meta: meta(&format!("task-{index}")),
+                task_id: format!("task-{index}"),
+                state: "RUNNING".to_owned(),
+                fields: Vec::new(),
+            })
+            .collect(),
+    );
+    state.tasks_view.selected = 40;
+    let backend = TestBackend::new(60, 12);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| {
+            render_runtime_preview(
+                frame,
+                &state,
+                capabilities(ColorDepth::Ansi16),
+                "api.example.com:443",
+            )
+        })
+        .expect("render tasks");
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+
+    assert!(rendered.contains("> RUNNING | task-40"), "{rendered}");
+    assert!(!rendered.contains("task-0"), "{rendered}");
+}
+
 fn catalog_entry() -> SkillCatalogEntrySnapshot {
     SkillCatalogEntrySnapshot {
         identity: SkillCatalogEntryIdentitySnapshot {

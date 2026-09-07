@@ -2,6 +2,7 @@ use ratatui::{layout::Rect, text::Line, widgets::Paragraph, Frame};
 
 use crate::app::{AppState, LoadState, SkillsViewData};
 use crate::theme::ThemeRole;
+use crate::viewport::ensure_selected_visible;
 use crate::widgets::{inner_width, panel, truncate_line, RenderContext};
 
 pub(super) fn render(
@@ -11,16 +12,22 @@ pub(super) fn render(
     context: &RenderContext<'_>,
 ) {
     let width = inner_width(area);
+    let capacity = usize::from(area.height.saturating_sub(2));
     let lines = match &state.skills_view.data {
         LoadState::Idle => vec![Line::from("not loaded")],
         LoadState::Loading { .. } => vec![Line::from("loading")],
         LoadState::Failed(_) => vec![Line::from("unavailable: operator_fetch_failed")],
         LoadState::Degraded { last_good, .. } => {
             let mut lines = vec![Line::from("degraded: operator_fetch_failed")];
-            lines.extend(skill_lines(last_good, state, width));
+            lines.extend(skill_lines(
+                last_good,
+                state,
+                width,
+                capacity.saturating_sub(1),
+            ));
             lines
         }
-        LoadState::Ready(data) => skill_lines(data, state, width),
+        LoadState::Ready(data) => skill_lines(data, state, width, capacity),
     };
     frame.render_widget(
         Paragraph::new(lines)
@@ -34,7 +41,12 @@ pub(super) fn render(
     );
 }
 
-fn skill_lines(data: &SkillsViewData, state: &AppState, width: usize) -> Vec<Line<'static>> {
+fn skill_lines(
+    data: &SkillsViewData,
+    state: &AppState,
+    width: usize,
+    capacity: usize,
+) -> Vec<Line<'static>> {
     let mut lines = data
         .summary
         .iter()
@@ -49,17 +61,30 @@ fn skill_lines(data: &SkillsViewData, state: &AppState, width: usize) -> Vec<Lin
         lines.push(Line::from("no skills reported by service"));
         return lines;
     }
-    lines.extend(data.rows.iter().enumerate().map(|(index, row)| {
-        let marker = if index == state.skills_view.selected {
-            ">"
-        } else {
-            " "
-        };
-        Line::from(truncate_line(
-            &format!("{marker} {} | {}", row.block.state, row.block.summary),
-            width,
-        ))
-    }));
+    let row_capacity = capacity.saturating_sub(lines.len());
+    let window = ensure_selected_visible(
+        data.rows.len(),
+        Some(state.skills_view.selected),
+        0,
+        row_capacity,
+    );
+    lines.extend(
+        data.rows[window.start..window.end]
+            .iter()
+            .enumerate()
+            .map(|(offset, row)| {
+                let index = window.start + offset;
+                let marker = if index == state.skills_view.selected {
+                    ">"
+                } else {
+                    " "
+                };
+                Line::from(truncate_line(
+                    &format!("{marker} {} | {}", row.block.state, row.block.summary),
+                    width,
+                ))
+            }),
+    );
     if state.skills_view.detail_open {
         if let Some(row) = data.rows.get(state.skills_view.selected) {
             lines.push(Line::from("Skill Detail"));

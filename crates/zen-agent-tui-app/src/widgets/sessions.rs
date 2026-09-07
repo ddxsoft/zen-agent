@@ -5,6 +5,7 @@ use ratatui::Frame;
 
 use crate::app::{AppState, SessionLoading};
 use crate::theme::ThemeRole;
+use crate::viewport::ensure_selected_visible;
 
 use super::{inner_width, panel, truncate_line, RenderContext};
 
@@ -24,13 +25,23 @@ pub(crate) fn render(
     if state.session.summaries.is_empty() && state.session.loading == SessionLoading::Idle {
         lines.push(Line::from("No sessions"));
     } else {
+        let capacity = usize::from(area.height.saturating_sub(2)).saturating_sub(lines.len());
+        let window = ensure_selected_visible(
+            state.session.summaries.len(),
+            state.session.highlighted_index,
+            0,
+            capacity,
+        );
         lines.extend(
             state
                 .session
                 .summaries
+                .get(window.start..window.end)
+                .unwrap_or_default()
                 .iter()
                 .enumerate()
-                .map(|(index, summary)| {
+                .map(|(offset, summary)| {
+                    let index = window.start + offset;
                     let highlighted = if state.session.highlighted_index == Some(index) {
                         '>'
                     } else {

@@ -1,5 +1,6 @@
 use crate::app::{AppState, LoadState, McpViewData};
 use crate::theme::ThemeRole;
+use crate::viewport::ensure_selected_visible;
 use crate::widgets::{inner_width, panel, truncate_line, RenderContext};
 use ratatui::{layout::Rect, text::Line, widgets::Paragraph, Frame};
 pub(super) fn render(
@@ -9,16 +10,17 @@ pub(super) fn render(
     context: &RenderContext<'_>,
 ) {
     let width = inner_width(area);
+    let capacity = usize::from(area.height.saturating_sub(2));
     let lines = match &state.mcp_view.data {
         LoadState::Idle => vec![Line::from("not loaded")],
         LoadState::Loading { .. } => vec![Line::from("loading")],
         LoadState::Failed(_) => vec![Line::from("unavailable: operator_fetch_failed")],
         LoadState::Degraded { last_good, .. } => {
             let mut lines = vec![Line::from("degraded: operator_fetch_failed")];
-            lines.extend(rows(last_good, state, width));
+            lines.extend(rows(last_good, state, width, capacity.saturating_sub(1)));
             lines
         }
-        LoadState::Ready(data) => rows(data, state, width),
+        LoadState::Ready(data) => rows(data, state, width, capacity),
     };
     frame.render_widget(
         Paragraph::new(lines)
@@ -31,15 +33,17 @@ pub(super) fn render(
         area,
     );
 }
-fn rows(data: &McpViewData, state: &AppState, width: usize) -> Vec<Line<'static>> {
+fn rows(data: &McpViewData, state: &AppState, width: usize, capacity: usize) -> Vec<Line<'static>> {
     if data.rows.is_empty() {
         return vec![Line::from("no MCP servers reported by service")];
     }
-    let mut lines = data
-        .rows
+    let window =
+        ensure_selected_visible(data.rows.len(), Some(state.mcp_view.selected), 0, capacity);
+    let mut lines = data.rows[window.start..window.end]
         .iter()
         .enumerate()
-        .map(|(index, row)| {
+        .map(|(offset, row)| {
+            let index = window.start + offset;
             Line::from(truncate_line(
                 &format!(
                     "{} {} | {}",
