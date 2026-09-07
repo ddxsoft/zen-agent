@@ -4,6 +4,7 @@ use crate::app::{LocalSlashCommand, COMPLETION_LIMIT};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandId {
+    NewSession,
     FocusNext,
     FocusPrevious,
     OpenCommand,
@@ -118,6 +119,16 @@ const CONTROL: KeyModifiers = KeyModifiers::CONTROL;
 const ALT: KeyModifiers = KeyModifiers::ALT;
 
 static DESCRIPTORS: &[ActionDescriptor] = &[
+    slash_descriptor(
+        CommandId::NewSession,
+        "Ctrl+N",
+        "New session",
+        &[chord(KeyCode::Char('n'), CONTROL)],
+        true,
+        true,
+        LocalSlashCommand::NewSession,
+        "/new",
+    ),
     descriptor(
         CommandId::FocusNext,
         "Tab",

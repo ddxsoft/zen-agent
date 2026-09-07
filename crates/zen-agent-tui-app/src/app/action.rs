@@ -46,6 +46,7 @@ pub enum NavigationAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LocalSlashCommand {
+    NewSession,
     Help,
     Sessions,
     Context,
@@ -255,6 +256,7 @@ pub enum ChatAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionAction {
+    Create,
     HighlightPrevious,
     HighlightNext,
     ActivateHighlighted,

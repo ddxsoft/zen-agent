@@ -62,6 +62,7 @@ pub struct SessionState {
     pub highlighted_index: Option<usize>,
     pub selected_session_id: Option<String>,
     pub loading: SessionLoading,
+    pub creation: SessionCreationState,
     pub watch_mode: WatchMode,
     pub recovery: RecoveryState,
     pub reconnect_attempt: Option<u32>,
@@ -104,6 +105,25 @@ pub enum SessionLoading {
     Idle,
     Listing,
     LoadingSelected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingFirstSubmit {
+    pub text: String,
+    pub skills: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SessionCreationState {
+    #[default]
+    Idle,
+    Creating {
+        pending: Option<PendingFirstSubmit>,
+    },
+    LoadingCreated {
+        session_id: String,
+        pending: Option<PendingFirstSubmit>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -358,6 +378,7 @@ pub enum ApprovalPosture {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirmation {
     AbandonApprovalAndSwitch { target_session_id: String },
+    AbandonAndCreateSession,
     OperatorMutation(PendingOperatorMutation),
 }
 
@@ -555,6 +576,7 @@ impl Default for SessionState {
             highlighted_index: None,
             selected_session_id: None,
             loading: SessionLoading::Idle,
+            creation: SessionCreationState::Idle,
             watch_mode: WatchMode::Stream,
             recovery: RecoveryState::Watching,
             reconnect_attempt: None,

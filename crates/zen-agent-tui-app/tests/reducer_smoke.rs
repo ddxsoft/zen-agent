@@ -4,8 +4,8 @@ use zen_agent_presentation::{
 use zen_agent_tui_app::app::{
     reduce, Action, AppNoticeCode, AppState, ComposerAction, ConnectionState, ConversationBlock,
     FocusTarget, NavigationAction, OverlayKind, ProjectedServiceBatch, RecoveryState, Reduction,
-    ServiceAction, SessionAction, SessionSummary, SubmissionState, SubmitDisposition,
-    TerminalAction, WatchMode,
+    ServiceAction, SessionAction, SessionCreationState, SessionSummary, SubmissionState,
+    SubmitDisposition, TerminalAction, WatchMode,
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectFailureCode, EffectId, EffectKind, EffectResult, EffectScope,
@@ -978,9 +978,225 @@ fn submit_reconcile_keeps_live_assistant_when_transcript_omits_it() {
 }
 
 #[test]
-fn submit_without_session_is_a_typed_invalid_action_notice() {
+fn submit_without_session_retains_message_while_creating_session() {
     let mut state = AppState::default();
     state.composer.buffer = "hello".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+
+    let reduction = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit {
+            skills: vec!["review".to_owned()],
+        }),
+    );
+
+    assert!(reduction.state_changed);
+    assert_eq!(reduction.effects.len(), 1);
+    assert!(matches!(
+        reduction.effects[0].kind,
+        EffectKind::CreateSession
+    ));
+    assert_eq!(reduction.effects[0].scope, EffectScope::root());
+    assert_eq!(state.composer.buffer, "");
+    assert_eq!(
+        state.session.creation,
+        SessionCreationState::Creating {
+            pending: Some(zen_agent_tui_app::app::PendingFirstSubmit {
+                text: "hello".to_owned(),
+                skills: vec!["review".to_owned()],
+            }),
+        }
+    );
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn create_session_failure_restores_exact_first_message() {
+    let mut state = AppState::default();
+    state.composer.buffer = "  hello\nworld  ".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+
+    let create = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit {
+            skills: vec!["review".to_owned()],
+        }),
+    )
+    .effects
+    .remove(0);
+    let reduction = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: create.id,
+            scope: create.scope,
+            result: EffectResult::Failed(EffectFailureCode::CreateSessionFailed),
+        }),
+    );
+
+    assert!(reduction.state_changed);
+    assert!(reduction.effects.is_empty());
+    assert_eq!(state.composer.buffer, "  hello\nworld  ");
+    assert_eq!(state.composer.cursor, state.composer.buffer.len());
+    assert_eq!(state.session.creation, SessionCreationState::Idle);
+    assert_eq!(
+        state.notifications.back().map(|notice| notice.code),
+        Some(AppNoticeCode::EffectFailed(
+            EffectFailureCode::CreateSessionFailed
+        ))
+    );
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn created_session_load_failure_restores_exact_first_message() {
+    let mut state = AppState::default();
+    state.composer.buffer = "你好\nworld".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+    let create = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    )
+    .effects
+    .remove(0);
+    let created = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: create.id,
+            scope: create.scope,
+            result: EffectResult::SessionCreated {
+                session_id: "session-new".to_owned(),
+            },
+        }),
+    );
+    let load = created
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::LoadSession { .. }))
+        .expect("created session is loaded");
+
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: load.id,
+            scope: load.scope,
+            result: EffectResult::Failed(EffectFailureCode::LoadSessionFailed),
+        }),
+    );
+
+    assert_eq!(state.composer.buffer, "你好\nworld");
+    assert_eq!(state.composer.cursor, state.composer.buffer.len());
+    assert_eq!(state.session.creation, SessionCreationState::Idle);
+    assert_eq!(
+        state.session.loading,
+        zen_agent_tui_app::app::SessionLoading::Idle
+    );
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn created_session_load_starts_watch_before_retained_submit() {
+    let mut state = AppState::default();
+    state.composer.buffer = "hello".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+    let create = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit {
+            skills: vec!["review".to_owned()],
+        }),
+    )
+    .effects
+    .remove(0);
+
+    let created = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: create.id,
+            scope: create.scope,
+            result: EffectResult::SessionCreated {
+                session_id: "session-new".to_owned(),
+            },
+        }),
+    );
+    let load = created
+        .effects
+        .iter()
+        .find(|effect| matches!(effect.kind, EffectKind::LoadSession { .. }))
+        .expect("created session is loaded")
+        .clone();
+    assert_eq!(
+        state.session.creation,
+        SessionCreationState::LoadingCreated {
+            session_id: "session-new".to_owned(),
+            pending: Some(zen_agent_tui_app::app::PendingFirstSubmit {
+                text: "hello".to_owned(),
+                skills: vec!["review".to_owned()],
+            }),
+        }
+    );
+
+    let loaded = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: load.id,
+            scope: load.scope,
+            result: EffectResult::SessionLoaded {
+                session_id: "session-new".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 0,
+                pending_approval: None,
+            },
+        }),
+    );
+
+    assert_eq!(loaded.effects.len(), 2);
+    assert!(matches!(
+        &loaded.effects[0].kind,
+        EffectKind::WatchEvents { session_id, after_sequence: 0 }
+            if session_id == "session-new"
+    ));
+    assert!(matches!(
+        &loaded.effects[1].kind,
+        EffectKind::SubmitPrompt { session_id, text, skills }
+            if session_id == "session-new" && text == "hello" && skills == &["review"]
+    ));
+    assert_eq!(state.session.creation, SessionCreationState::Idle);
+    assert_eq!(state.composer.buffer, "");
+    assert_eq!(
+        state
+            .conversation
+            .pending_user
+            .as_ref()
+            .map(|pending| pending.text.as_str()),
+        Some("hello")
+    );
+    assert!(state.validate().is_ok());
+}
+
+#[test]
+fn composer_is_locked_while_first_submit_creates_a_session() {
+    let mut state = AppState::default();
+    state.composer.buffer = "original".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+    reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    );
+
+    let before = state.clone();
+    let reduction = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::InsertText("overwritten".to_owned())),
+    );
+
+    assert!(!reduction.state_changed);
+    assert!(reduction.effects.is_empty());
+    assert_eq!(state, before);
+}
+
+#[test]
+fn new_slash_creates_an_empty_session() {
+    let mut state = AppState::default();
+    state.composer.buffer = "/new".to_owned();
     state.composer.cursor = state.composer.buffer.len();
 
     let reduction = reduce(
@@ -988,12 +1204,16 @@ fn submit_without_session_is_a_typed_invalid_action_notice() {
         Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
     );
 
-    assert!(reduction.state_changed);
-    assert!(reduction.effects.is_empty());
+    assert_eq!(state.composer.buffer, "");
     assert_eq!(
-        state.notifications.back().map(|notice| notice.code),
-        Some(AppNoticeCode::InvalidAction)
+        state.session.creation,
+        SessionCreationState::Creating { pending: None }
     );
+    assert_eq!(reduction.effects.len(), 1);
+    assert!(matches!(
+        reduction.effects[0].kind,
+        EffectKind::CreateSession
+    ));
 }
 
 #[test]

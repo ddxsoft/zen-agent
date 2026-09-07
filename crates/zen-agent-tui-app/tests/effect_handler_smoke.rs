@@ -391,6 +391,10 @@ fn failure_codes_are_exact_for_every_typed_operation() {
     let cases = [
         (EffectKind::Connect, EffectFailureCode::ConnectFailed),
         (
+            EffectKind::CreateSession,
+            EffectFailureCode::CreateSessionFailed,
+        ),
+        (
             EffectKind::ListSessions,
             EffectFailureCode::ListSessionsFailed,
         ),

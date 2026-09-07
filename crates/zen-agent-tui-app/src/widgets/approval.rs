@@ -26,6 +26,13 @@ pub(crate) fn render(
                     "> Confirm | Cancel".to_owned(),
                 ],
             ),
+            Confirmation::AbandonAndCreateSession => (
+                "Confirm new session",
+                vec![
+                    "Active work in the current session will be abandoned locally.".to_owned(),
+                    "> Confirm | Cancel".to_owned(),
+                ],
+            ),
             Confirmation::OperatorMutation(pending) => (
                 "Confirm operator action",
                 vec![

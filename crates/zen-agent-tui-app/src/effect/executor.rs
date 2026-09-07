@@ -5,8 +5,8 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use zen_agent_client::{
-    fetch_session_transcript, interrupt_session, list_sessions, ChatEventLoopConfig, ChatEventMode,
-    ChatSessionDriver, ZenAgentClient,
+    fetch_session_transcript, interrupt_session, list_sessions, start_session, ChatEventLoopConfig,
+    ChatEventMode, ChatSessionDriver, ZenAgentClient,
 };
 use zen_agent_presentation::{
     project_approval, project_control_plane_status, project_operator_channels,
@@ -339,6 +339,7 @@ where
 pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
     match kind {
         EffectKind::Connect => EffectFailureCode::ConnectFailed,
+        EffectKind::CreateSession => EffectFailureCode::CreateSessionFailed,
         EffectKind::ListSessions => EffectFailureCode::ListSessionsFailed,
         EffectKind::LoadSession { .. } => EffectFailureCode::LoadSessionFailed,
         EffectKind::WatchEvents { .. } => EffectFailureCode::WatchFailed,
@@ -434,6 +435,13 @@ impl EffectHandler for TypedClientEffectHandler {
             EffectKind::Connect => ZenAgentClient::connect(self.endpoint.clone())
                 .await
                 .map(|_| EffectResult::Connected),
+            EffectKind::CreateSession => {
+                start_session(self.endpoint.clone()).await.map(|session| {
+                    EffectResult::SessionCreated {
+                        session_id: session.session_id,
+                    }
+                })
+            }
             EffectKind::Reconnect {
                 session_id,
                 after_sequence,

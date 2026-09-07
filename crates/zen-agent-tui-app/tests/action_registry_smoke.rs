@@ -53,6 +53,17 @@ fn visible_descriptors_are_complete_unique_views_of_one_registry() {
 }
 
 #[test]
+fn new_session_is_exposed_by_the_shared_slash_registry() {
+    let registry = ActionRegistry;
+
+    assert!(registry
+        .slash_candidates("/new")
+        .iter()
+        .any(|(_, slash)| *slash == "/new"));
+    assert!(registry.command_rows().contains(&("Ctrl+N", "New session")));
+}
+
+#[test]
 fn required_chords_resolve_to_the_frozen_commands() {
     let registry = ActionRegistry;
     let cases = [

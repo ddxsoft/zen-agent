@@ -287,6 +287,12 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
     }
 
     let result_is_eligible = match &completion.result {
+        EffectResult::SessionCreated { .. } => {
+            matches!(
+                state.session.creation,
+                SessionCreationState::Creating { .. }
+            )
+        }
         EffectResult::SessionLoaded { session_id, .. }
         | EffectResult::SessionResynced { session_id, .. }
         | EffectResult::Interrupted { session_id, .. } => {
@@ -351,6 +357,12 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             .is_some_and(|pending| {
                 pending.effect_id == completion.id && pending.scope == completion.scope
             }),
+        EffectResult::Failed(EffectFailureCode::CreateSessionFailed) => {
+            matches!(
+                state.session.creation,
+                SessionCreationState::Creating { .. }
+            )
+        }
         EffectResult::Failed(EffectFailureCode::ApprovalFailed) => {
             state.approval.as_ref().is_some_and(|approval| {
                 matches!(
@@ -374,6 +386,11 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
     {
         return Reduction::unchanged();
     }
+    if matches!(&completion.result, EffectResult::SessionCreated { .. })
+        && (!state.can_issue_effects(3) || state.session.generation == u64::MAX)
+    {
+        return Reduction::unchanged();
+    }
 
     state.retire_effect(completion.id);
     let mut effects = Vec::new();
@@ -381,6 +398,27 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
         EffectResult::Connected => {
             state.connection = ConnectionState::Connected;
             state.dirty.header = true;
+        }
+        EffectResult::SessionCreated { session_id } => {
+            let pending = match std::mem::take(&mut state.session.creation) {
+                SessionCreationState::Creating { pending } => pending,
+                other => {
+                    state.session.creation = other;
+                    return Reduction::unchanged();
+                }
+            };
+            let cancelled_scope = prepare_session_switch(state, session_id.clone());
+            state.session.creation = SessionCreationState::LoadingCreated {
+                session_id: session_id.clone(),
+                pending,
+            };
+            if cancelled_scope != EffectScope::root() {
+                effects.push(state.issue_effect(EffectKind::CancelScope { cancelled_scope }));
+            }
+            effects.push(state.issue_effect(EffectKind::LoadSession {
+                session_id: session_id.clone(),
+            }));
+            effects.push(state.issue_root_effect(EffectKind::ListSessions));
         }
         EffectResult::SessionsListed(summaries) => {
             apply_sessions_listed(state, summaries);
@@ -391,6 +429,20 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             applied_sequence,
             pending_approval,
         } => {
+            let pending_first = match &state.session.creation {
+                SessionCreationState::LoadingCreated {
+                    session_id: created_session_id,
+                    ..
+                } if created_session_id == &session_id => {
+                    let SessionCreationState::LoadingCreated { pending, .. } =
+                        std::mem::take(&mut state.session.creation)
+                    else {
+                        unreachable!("creation state matched before take")
+                    };
+                    pending
+                }
+                _ => None,
+            };
             state.session.loading = SessionLoading::Idle;
             replace_session_projection(
                 state,
@@ -409,9 +461,17 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 );
             }
             effects.push(state.issue_effect(EffectKind::WatchEvents {
-                session_id,
+                session_id: session_id.clone(),
                 after_sequence: applied_sequence,
             }));
+            if let Some(pending) = pending_first {
+                effects.push(issue_prompt_submit(
+                    state,
+                    session_id,
+                    pending.text,
+                    pending.skills,
+                ));
+            }
         }
         EffectResult::SessionResynced {
             session_id,
@@ -649,6 +709,35 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             state.dirty.composer = true;
             state.dirty.status_bar = true;
         }
+        EffectResult::Failed(EffectFailureCode::CreateSessionFailed) => {
+            if let SessionCreationState::Creating { pending } =
+                std::mem::take(&mut state.session.creation)
+            {
+                restore_pending_first_submit(state, pending);
+            }
+            state.notifications.push(AppNotice {
+                code: AppNoticeCode::EffectFailed(EffectFailureCode::CreateSessionFailed),
+            });
+            state.dirty.status_bar = true;
+        }
+        EffectResult::Failed(EffectFailureCode::LoadSessionFailed)
+            if matches!(
+                state.session.creation,
+                SessionCreationState::LoadingCreated { .. }
+            ) =>
+        {
+            let SessionCreationState::LoadingCreated { pending, .. } =
+                std::mem::take(&mut state.session.creation)
+            else {
+                unreachable!("guard checked created-session load")
+            };
+            restore_pending_first_submit(state, pending);
+            state.session.loading = SessionLoading::Idle;
+            state.notifications.push(AppNotice {
+                code: AppNoticeCode::EffectFailed(EffectFailureCode::LoadSessionFailed),
+            });
+            state.dirty.status_bar = true;
+        }
         EffectResult::Failed(EffectFailureCode::ApprovalFailed) => {
             let Some(approval) = state.approval.as_mut() else {
                 return Reduction::unchanged();
@@ -773,6 +862,9 @@ fn replace_session_projection(
 }
 
 fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
+    if state.session.creation != SessionCreationState::Idle {
+        return Reduction::unchanged();
+    }
     if matches!(action, ComposerAction::ConfigureSkills(_)) {
         let ComposerAction::ConfigureSkills(skills) = action else {
             unreachable!("configure match checked above");
@@ -962,6 +1054,7 @@ fn reduce_session(state: &mut AppState, action: SessionAction) -> Reduction {
         return Reduction::unchanged();
     }
     match action {
+        SessionAction::Create => reduce_create_session(state),
         SessionAction::HighlightPrevious => move_session_highlight(state, -1),
         SessionAction::HighlightNext => move_session_highlight(state, 1),
         SessionAction::ActivateHighlighted => activate_highlighted_session(state),
@@ -974,7 +1067,23 @@ fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
         return execute_local_slash(state, command);
     }
     let Some(session_id) = state.session.selected_session_id.clone() else {
-        return invalid_action(state);
+        if state.session.creation != SessionCreationState::Idle
+            || state.composer.submission != SubmissionState::Idle
+            || state.composer.buffer.trim().is_empty()
+            || !state.can_issue_effects(1)
+        {
+            return invalid_action(state);
+        }
+        let text = std::mem::take(&mut state.composer.buffer);
+        state.composer.cursor = 0;
+        state.composer.completion = None;
+        let effect = state.issue_root_effect(EffectKind::CreateSession);
+        state.session.creation = SessionCreationState::Creating {
+            pending: Some(PendingFirstSubmit { text, skills }),
+        };
+        state.dirty.composer = true;
+        state.dirty.status_bar = true;
+        return Reduction::changed(vec![effect]);
     };
     if state.session.loading == SessionLoading::LoadingSelected {
         return invalid_action(state);
@@ -986,6 +1095,19 @@ fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
         return invalid_action(state);
     }
 
+    let text = std::mem::take(&mut state.composer.buffer);
+    state.composer.cursor = 0;
+    state.composer.completion = None;
+    let effect = issue_prompt_submit(state, session_id, text, skills);
+    Reduction::changed(vec![effect])
+}
+
+fn issue_prompt_submit(
+    state: &mut AppState,
+    session_id: String,
+    text: String,
+    skills: Vec<String>,
+) -> Effect {
     let refresh_sessions_on_success = !state
         .conversation
         .scrollback
@@ -993,10 +1115,7 @@ fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
         .blocks()
         .iter()
         .any(|block| matches!(block, ConversationBlock::User(_)));
-    let text = std::mem::take(&mut state.composer.buffer);
     record_history(&mut state.composer.history, &text);
-    state.composer.cursor = 0;
-    state.composer.completion = None;
     let effect = state.issue_effect(EffectKind::SubmitPrompt {
         session_id,
         text: text.clone(),
@@ -1014,7 +1133,17 @@ fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
     state.dirty.composer = true;
     state.dirty.conversation = true;
     state.dirty.status_bar = true;
-    Reduction::changed(vec![effect])
+    effect
+}
+
+fn restore_pending_first_submit(state: &mut AppState, pending: Option<PendingFirstSubmit>) {
+    if let Some(pending) = pending {
+        state.composer.buffer = pending.text;
+        state.composer.cursor = state.composer.buffer.len();
+        state.composer.configured_skills = pending.skills;
+        state.composer.completion = None;
+        state.dirty.composer = true;
+    }
 }
 
 fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reduction {
@@ -1160,12 +1289,26 @@ fn reduce_session_select(state: &mut AppState, session_id: String) -> Reduction 
     if !state.can_issue_effects(2) {
         return invalid_action(state);
     }
-
-    let cancelled_scope = state.effect_scope();
-    let Some(next_generation) = state.session.generation.checked_add(1) else {
+    if state.session.generation == u64::MAX {
         return invalid_action(state);
-    };
-    state.session.generation = next_generation;
+    }
+
+    let cancelled_scope = prepare_session_switch(state, session_id.clone());
+    if cancelled_scope == state.effect_scope() {
+        return invalid_action(state);
+    }
+    let cancel = state.issue_effect(EffectKind::CancelScope { cancelled_scope });
+    let load = state.issue_effect(EffectKind::LoadSession { session_id });
+    Reduction::changed(vec![cancel, load])
+}
+
+fn prepare_session_switch(state: &mut AppState, session_id: String) -> EffectScope {
+    let cancelled_scope = state.effect_scope();
+    state.session.generation = state
+        .session
+        .generation
+        .checked_add(1)
+        .expect("callers check effect identity and generation capacity");
     state.session.selected_session_id = Some(session_id.clone());
     if let Some(index) = state
         .session
@@ -1202,10 +1345,31 @@ fn reduce_session_select(state: &mut AppState, session_id: String) -> Reduction 
         state.overlay = None;
     }
     state.dirty = DirtyRegions::ALL;
+    cancelled_scope
+}
 
-    let cancel = state.issue_effect(EffectKind::CancelScope { cancelled_scope });
-    let load = state.issue_effect(EffectKind::LoadSession { session_id });
-    Reduction::changed(vec![cancel, load])
+fn reduce_create_session(state: &mut AppState) -> Reduction {
+    if state.session.creation != SessionCreationState::Idle {
+        return invalid_action(state);
+    }
+    if state.approval_correlation.is_some()
+        || state.composer.submission != SubmissionState::Idle
+        || !matches!(state.operator_mutation, OperatorMutationState::Idle)
+    {
+        state.confirmation = Some(Confirmation::AbandonAndCreateSession);
+        state.overlay = Some(Overlay::new(OverlayKind::Confirmation, state.focus));
+        state.dirty.overlay = true;
+        state.dirty.status_bar = true;
+        return Reduction::changed(Vec::new());
+    }
+    if !state.can_issue_effects(1) {
+        return invalid_action(state);
+    }
+    let effect = state.issue_root_effect(EffectKind::CreateSession);
+    state.session.creation = SessionCreationState::Creating { pending: None };
+    state.dirty.sessions = true;
+    state.dirty.status_bar = true;
+    Reduction::changed(vec![effect])
 }
 
 fn close_overlay(state: &mut AppState) -> Reduction {
@@ -1414,6 +1578,7 @@ fn matching_local_slash(buffer: &str) -> Option<LocalSlashCommand> {
 fn execute_local_slash(state: &mut AppState, command: LocalSlashCommand) -> Reduction {
     clear_composer(state);
     match command {
+        LocalSlashCommand::NewSession => reduce_create_session(state),
         LocalSlashCommand::Help => {
             reduce_navigation(state, NavigationAction::OpenOverlay(OverlayKind::Help))
         }
@@ -2288,6 +2453,7 @@ fn reduce_modal_input(state: &mut AppState, action: &Action) -> Option<Reduction
             Action::Session(SessionAction::Select(target)) => {
                 Some(begin_abandon_confirmation(state, target.clone()))
             }
+            Action::Session(SessionAction::Create) => Some(begin_create_confirmation(state)),
             Action::Terminal(_)
             | Action::Service(_)
             | Action::EffectCompleted(_)
@@ -2469,6 +2635,14 @@ fn begin_abandon_confirmation(state: &mut AppState, target_session_id: String) -
     Reduction::changed(Vec::new())
 }
 
+fn begin_create_confirmation(state: &mut AppState) -> Reduction {
+    state.confirmation = Some(Confirmation::AbandonAndCreateSession);
+    state.overlay = Some(Overlay::new(OverlayKind::Confirmation, state.focus));
+    state.dirty.overlay = true;
+    state.dirty.status_bar = true;
+    Reduction::changed(Vec::new())
+}
+
 fn reduce_confirmation(state: &mut AppState, action: ConfirmationAction) -> Reduction {
     let Some(confirmation) = state.confirmation.take() else {
         return Reduction::unchanged();
@@ -2482,6 +2656,21 @@ fn reduce_confirmation(state: &mut AppState, action: ConfirmationAction) -> Redu
                 Reduction::changed(Vec::new())
             }
             ConfirmationAction::Confirm => submit_operator_mutation(state, pending),
+        };
+    }
+    if confirmation == Confirmation::AbandonAndCreateSession {
+        return match action {
+            ConfirmationAction::Cancel => {
+                if state.approval.is_some() {
+                    state.overlay = Some(Overlay::new(OverlayKind::Approval, state.focus));
+                } else {
+                    state.overlay = None;
+                }
+                state.dirty.overlay = true;
+                state.dirty.status_bar = true;
+                Reduction::changed(Vec::new())
+            }
+            ConfirmationAction::Confirm => abandon_and_create_session(state),
         };
     }
     let Confirmation::AbandonApprovalAndSwitch { target_session_id } = confirmation else {
@@ -2510,6 +2699,41 @@ fn reduce_confirmation(state: &mut AppState, action: ConfirmationAction) -> Redu
             reduce_session_select(state, target_session_id)
         }
     }
+}
+
+fn abandon_and_create_session(state: &mut AppState) -> Reduction {
+    let cancelled_scope = state.effect_scope();
+    let effect_count = if cancelled_scope == EffectScope::root() {
+        1
+    } else {
+        2
+    };
+    if !state.can_issue_effects(effect_count) || state.session.generation == u64::MAX {
+        return invalid_action(state);
+    }
+    state.session.generation += 1;
+    state.session.selected_session_id = None;
+    state.session.active_effects.clear();
+    state.session.loading = SessionLoading::Idle;
+    state.session.recovery = RecoveryState::Watching;
+    state.session.reconnect_attempt = None;
+    state.conversation = ConversationState::default();
+    state.composer.submission = SubmissionState::Idle;
+    clear_interrupt_posture(state);
+    state.approval = None;
+    state.approval_correlation = None;
+    state.context.approval = None;
+    state.operator_mutation = OperatorMutationState::Idle;
+    state.overlay = None;
+    let mut effects = Vec::with_capacity(effect_count as usize);
+    if cancelled_scope != EffectScope::root() {
+        effects.push(state.issue_root_effect(EffectKind::CancelScope { cancelled_scope }));
+    }
+    let create = state.issue_root_effect(EffectKind::CreateSession);
+    state.session.creation = SessionCreationState::Creating { pending: None };
+    effects.push(create);
+    state.dirty = DirtyRegions::ALL;
+    Reduction::changed(effects)
 }
 
 fn insert_bounded(buffer: &mut String, cursor: &mut usize, text: &str) -> bool {

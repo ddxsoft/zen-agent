@@ -26,6 +26,7 @@ impl Effect {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectKind {
     Connect,
+    CreateSession,
     ListSessions,
     LoadSession {
         session_id: String,
@@ -89,6 +90,9 @@ pub struct EffectCompletion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectResult {
     Connected,
+    SessionCreated {
+        session_id: String,
+    },
     SessionsListed(Vec<SessionSummary>),
     SessionLoaded {
         session_id: String,
@@ -152,6 +156,7 @@ pub struct LoadedApproval {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectFailureCode {
     ConnectFailed,
+    CreateSessionFailed,
     ListSessionsFailed,
     LoadSessionFailed,
     SubmitFailed,

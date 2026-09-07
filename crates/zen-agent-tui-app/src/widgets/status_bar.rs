@@ -98,6 +98,7 @@ fn notice_label(code: AppNoticeCode) -> &'static str {
 const fn effect_failure_label(code: EffectFailureCode) -> &'static str {
     match code {
         EffectFailureCode::ConnectFailed => "effect_connect_failed",
+        EffectFailureCode::CreateSessionFailed => "effect_create_session_failed",
         EffectFailureCode::ListSessionsFailed => "effect_list_sessions_failed",
         EffectFailureCode::LoadSessionFailed => "effect_load_session_failed",
         EffectFailureCode::SubmitFailed => "effect_submit_failed",

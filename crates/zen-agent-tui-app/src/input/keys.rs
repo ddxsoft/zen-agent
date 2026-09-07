@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::{
     Action, ChatAction, ComposerAction, NavigationAction, OperatorAction, OverlayKind,
-    TerminalAction, WorkViewKind,
+    SessionAction, TerminalAction, WorkViewKind,
 };
 use crate::runtime::RuntimeInput;
 
@@ -37,6 +37,7 @@ pub fn map_paste(text: String) -> Option<RuntimeInput> {
 fn map_command(command: CommandId) -> RuntimeInput {
     let action = match command {
         CommandId::Quit => return RuntimeInput::Terminal(TerminalAction::QuitRequested),
+        CommandId::NewSession => Action::Session(SessionAction::Create),
         CommandId::FocusNext => Action::Navigation(NavigationAction::FocusNext),
         CommandId::FocusPrevious => Action::Navigation(NavigationAction::FocusPrevious),
         CommandId::OpenCommand => {
