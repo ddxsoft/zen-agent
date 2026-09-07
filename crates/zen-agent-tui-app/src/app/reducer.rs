@@ -492,20 +492,12 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             blocks,
             applied_sequence,
         } => {
-            if projection_is_at_least_as_rich(state.conversation.scrollback.store.blocks(), &blocks)
-            {
-                replace_session_projection(
-                    state,
-                    blocks,
-                    applied_sequence,
-                    ProjectionReplaceMode::PreserveViewport,
-                );
-            } else {
-                state.conversation.applied_sequence = applied_sequence;
-                state.conversation.scrollback.follow_latest();
-                state.dirty.conversation = true;
-                state.dirty.status_bar = true;
-            }
+            replace_session_projection(
+                state,
+                blocks,
+                applied_sequence,
+                ProjectionReplaceMode::PreserveViewport,
+            );
             state.session.recovery = RecoveryState::Watching;
             state.session.watch_mode = WatchMode::Stream;
             state.connection = ConnectionState::Connected;
@@ -695,6 +687,8 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             disposition,
             ..
         } => {
+            let blocks =
+                merge_reconciled_blocks(state.conversation.scrollback.store.blocks(), blocks);
             let refresh_sessions = state
                 .conversation
                 .pending_user
@@ -704,20 +698,12 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                     .iter()
                     .any(|block| matches!(block, ConversationBlock::User(_)));
             clear_interrupt_posture(state);
-            if projection_is_at_least_as_rich(state.conversation.scrollback.store.blocks(), &blocks)
-            {
-                replace_session_projection(
-                    state,
-                    blocks,
-                    applied_sequence,
-                    ProjectionReplaceMode::InitialSessionLoad,
-                );
-            } else {
-                state.conversation.applied_sequence = applied_sequence;
-                state.conversation.scrollback.follow_latest();
-                state.dirty.conversation = true;
-                state.dirty.status_bar = true;
-            }
+            replace_session_projection(
+                state,
+                blocks,
+                applied_sequence,
+                ProjectionReplaceMode::InitialSessionLoad,
+            );
             state.conversation.pending_user = None;
             state.composer.submission = SubmissionState::Idle;
             state.dirty.composer = true;
@@ -868,28 +854,6 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
 enum ProjectionReplaceMode {
     InitialSessionLoad,
     PreserveViewport,
-}
-
-fn projection_is_at_least_as_rich(
-    current: &[ConversationBlock],
-    incoming: &[ConversationBlock],
-) -> bool {
-    let (current_users, current_assistants) = conversation_message_counts(current);
-    let (incoming_users, incoming_assistants) = conversation_message_counts(incoming);
-    incoming_users >= current_users && incoming_assistants >= current_assistants
-}
-
-fn conversation_message_counts(blocks: &[ConversationBlock]) -> (usize, usize) {
-    let mut users = 0;
-    let mut assistants = 0;
-    for block in blocks {
-        match block {
-            ConversationBlock::User(_) => users += 1,
-            ConversationBlock::Assistant(_) => assistants += 1,
-            _ => {}
-        }
-    }
-    (users, assistants)
 }
 
 fn replace_session_projection(

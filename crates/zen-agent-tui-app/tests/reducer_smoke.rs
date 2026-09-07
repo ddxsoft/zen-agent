@@ -1,11 +1,12 @@
 use zen_agent_presentation::{
-    BlockId, BlockMeta, CollapsePosture, MessageBlock, Sensitivity, StreamKey,
+    BlockId, BlockMeta, CollapsePosture, MessageBlock, Sensitivity, StreamKey, ToolResultBlock,
 };
 use zen_agent_tui_app::app::{
-    reduce, Action, AppNoticeCode, AppState, ComposerAction, ConnectionState, ConversationBlock,
-    FocusTarget, NavigationAction, OverlayKind, ProjectedServiceBatch, RecoveryState, Reduction,
-    ServiceAction, SessionAction, SessionCreationState, SessionSummary, SubmissionState,
-    SubmitDisposition, TerminalAction, WatchMode,
+    merge_reconciled_blocks, reduce, Action, AppNoticeCode, AppState, ComposerAction,
+    ConnectionState, ConversationBlock, FocusTarget, NavigationAction, OverlayKind,
+    ProjectedServiceBatch, RecoveryState, Reduction, ServiceAction, SessionAction,
+    SessionCreationState, SessionSummary, SubmissionState, SubmitDisposition, TerminalAction,
+    WatchMode,
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectFailureCode, EffectId, EffectKind, EffectResult, EffectScope,
@@ -129,6 +130,23 @@ fn user_block(id: &str, sequence: u64, text: &str) -> MessageBlock {
             collapse: CollapsePosture::NeverCollapse,
         },
         text: text.to_owned(),
+    }
+}
+
+fn tool_result_block(id: &str, revision: u64, text: &str) -> ToolResultBlock {
+    ToolResultBlock {
+        meta: BlockMeta {
+            id: BlockId(id.to_owned()),
+            revision,
+            stream_key: None,
+            sequence_no: Some(revision),
+            occurred_at: None,
+            sensitivity: Sensitivity::OperatorSafe,
+            collapse: CollapsePosture::Collapsed,
+        },
+        text: text.to_owned(),
+        truncated: false,
+        original_bytes: text.len(),
     }
 }
 
@@ -1028,7 +1046,7 @@ fn second_submit_reconcile_keeps_history_paintable() {
 }
 
 #[test]
-fn empty_resync_does_not_wipe_existing_conversation() {
+fn empty_authoritative_resync_removes_stale_conversation() {
     let mut state = state_with_loaded_session();
     reduce(
         &mut state,
@@ -1068,7 +1086,49 @@ fn empty_resync_does_not_wipe_existing_conversation() {
         }),
     );
 
-    assert_eq!(conversation_safe_texts(&state), ["first", "reply-1"]);
+    assert!(conversation_safe_texts(&state).is_empty());
+    assert_eq!(state.conversation.applied_sequence, 10);
+}
+
+#[test]
+fn reconcile_keeps_newer_live_tool_block_by_identity_and_revision() {
+    let current = vec![
+        ConversationBlock::User(user_block("user-1", 1, "question")),
+        ConversationBlock::ToolResult(tool_result_block("tool-1", 4, "done")),
+    ];
+    let incoming = vec![
+        ConversationBlock::User(user_block("user-1", 1, "question")),
+        ConversationBlock::ToolResult(tool_result_block("tool-1", 3, "running")),
+    ];
+
+    let merged = merge_reconciled_blocks(&current, incoming);
+
+    let tool = merged
+        .iter()
+        .find(|block| block.block_id().0 == "tool-1")
+        .expect("tool block is retained");
+    assert_eq!(tool.revision(), 4);
+    assert_eq!(tool.safe_text(), "done");
+}
+
+#[test]
+fn reconcile_accepts_newer_service_tool_revision_without_reordering() {
+    let current = vec![
+        ConversationBlock::User(user_block("user-1", 1, "question")),
+        ConversationBlock::ToolResult(tool_result_block("tool-1", 3, "running")),
+    ];
+    let incoming = vec![
+        ConversationBlock::ToolResult(tool_result_block("tool-1", 4, "done")),
+        ConversationBlock::Assistant(assistant_block("assistant-1", 5, "complete")),
+    ];
+
+    let merged = merge_reconciled_blocks(&current, incoming);
+
+    assert_eq!(merged[0].block_id().0, "user-1");
+    assert_eq!(merged[1].block_id().0, "tool-1");
+    assert_eq!(merged[1].revision(), 4);
+    assert_eq!(merged[1].safe_text(), "done");
+    assert_eq!(merged[2].block_id().0, "assistant-1");
 }
 
 #[test]
