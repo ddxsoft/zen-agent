@@ -65,7 +65,6 @@ pub struct SessionState {
     pub creation: SessionCreationState,
     pub watch_mode: WatchMode,
     pub recovery: RecoveryState,
-    pub reconnect_attempt: Option<u32>,
     pub generation: u64,
     pub(crate) next_effect_id: u64,
     pub(crate) active_effects: BTreeSet<EffectId>,
@@ -84,7 +83,11 @@ pub enum WatchMode {
 pub enum RecoveryState {
     #[default]
     Watching,
+    Reconnecting {
+        attempt: u32,
+    },
     Resyncing,
+    Exhausted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -499,6 +502,7 @@ pub enum AppNoticeCode {
     SubmitFailed,
     SequenceGap,
     WatchDegraded,
+    ReconnectExhausted,
     ApprovalRequiresLegacy,
     UseCtrlQToQuit,
 }
@@ -579,7 +583,6 @@ impl Default for SessionState {
             creation: SessionCreationState::Idle,
             watch_mode: WatchMode::Stream,
             recovery: RecoveryState::Watching,
-            reconnect_attempt: None,
             generation: 0,
             next_effect_id: 1,
             active_effects: BTreeSet::new(),

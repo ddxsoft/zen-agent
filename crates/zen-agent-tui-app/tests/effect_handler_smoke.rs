@@ -334,12 +334,14 @@ async fn dropping_runtime_aborts_pending_handler_tasks() {
 }
 
 #[tokio::test]
-async fn watch_failure_before_ready_makes_later_submit_fail_without_hanging() {
+async fn watch_failure_before_ready_keeps_submit_waiting_for_replacement_watch() {
     let (handler, mut calls) = FakeHandler::new();
     let selected_scope = scope(4, "session-4");
     handler.result(
         EffectId(20),
-        EffectResult::Failed(EffectFailureCode::WatchFailed),
+        EffectResult::WatchFailed {
+            session_id: "session-4".to_owned(),
+        },
     );
     let (mut runtime, mut completions) = runtime(handler);
 
@@ -370,19 +372,31 @@ async fn watch_failure_before_ready_makes_later_submit_fail_without_hanging() {
     ));
 
     let first = completions.recv().await.unwrap();
-    let second = timeout(Duration::from_secs(1), completions.recv())
-        .await
-        .unwrap()
-        .unwrap();
     assert_eq!(first.id, EffectId(20));
-    assert_eq!(second.id, EffectId(21));
-    assert_eq!(
-        second.result,
-        EffectResult::Failed(EffectFailureCode::SubmitFailed)
-    );
     assert!(timeout(Duration::from_millis(20), calls.recv())
         .await
         .is_err());
+    assert!(timeout(Duration::from_millis(20), completions.recv())
+        .await
+        .is_err());
+
+    runtime.dispatch(effect(
+        22,
+        scope(4, "session-4"),
+        EffectKind::WatchEvents {
+            session_id: "session-4".to_owned(),
+            after_sequence: 0,
+        },
+    ));
+    assert_eq!(calls.recv().await.unwrap().id, EffectId(22));
+    assert_eq!(
+        timeout(Duration::from_secs(1), calls.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        EffectId(21)
+    );
 }
 
 #[test]

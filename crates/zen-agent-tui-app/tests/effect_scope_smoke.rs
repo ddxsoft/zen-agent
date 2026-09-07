@@ -1,7 +1,7 @@
 use tokio::sync::mpsc::error::TrySendError;
 use zen_agent_tui_app::app::{
     reduce, Action, AppNoticeCode, AppState, ApprovalDecision, ServiceAction, SessionAction,
-    SessionLoading, WatchMode,
+    SessionLoading, WatchMode, WorkViewKind,
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectExecutor, EffectFailureCode, EffectId, EffectKind,
@@ -96,6 +96,34 @@ fn app_state_scope_tracks_generation_and_selected_session() {
             session_id: Some("session-4".to_owned()),
         }
     );
+}
+
+#[test]
+fn session_effect_with_root_shaped_scope_is_not_misclassified_as_root_lifecycle() {
+    let mut state = AppState::default();
+    let opened = reduce(
+        &mut state,
+        Action::Operator(zen_agent_tui_app::app::OperatorAction::Open(
+            WorkViewKind::Status,
+        )),
+    );
+    let control = opened.effects[0].clone();
+    assert_eq!(control.scope, EffectScope::root());
+
+    let completed = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: control.id,
+            scope: control.scope,
+            result: EffectResult::StatusSnapshotFetched(Vec::new()),
+        }),
+    );
+
+    assert!(completed.state_changed);
+    assert!(matches!(
+        state.status_view.control_plane,
+        zen_agent_tui_app::app::LoadState::Ready(_)
+    ));
 }
 
 #[test]

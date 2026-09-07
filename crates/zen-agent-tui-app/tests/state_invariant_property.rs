@@ -264,6 +264,7 @@ fn pending_projection_and_submission_identity_must_match() {
         effect_id: EffectId(41),
         scope: state.effect_scope(),
         text: "hello".to_owned(),
+        refresh_sessions_on_success: false,
     });
     state.composer.submission = SubmissionState::Pending {
         effect_id: EffectId(42),

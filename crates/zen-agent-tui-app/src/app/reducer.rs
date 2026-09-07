@@ -223,52 +223,54 @@ fn reduce_watch_mode_changed(
     match mode {
         WatchMode::Poll => {
             if state.session.watch_mode == WatchMode::Poll
-                && state.session.reconnect_attempt.is_some()
+                && matches!(state.session.recovery, RecoveryState::Reconnecting { .. })
             {
                 return Reduction::unchanged();
             }
-            if !state.can_issue_effects(1) {
-                return invalid_action(state);
-            }
-            let Some(attempt) = state.session.reconnect_attempt.unwrap_or(0).checked_add(1) else {
-                return invalid_action(state);
-            };
             let session_id = state
                 .session
                 .selected_session_id
                 .clone()
                 .expect("selected session checked above");
             state.session.watch_mode = WatchMode::Poll;
-            state.session.reconnect_attempt = Some(attempt);
-            state.connection = ConnectionState::Degraded;
             state.notifications.push(AppNotice {
                 code: AppNoticeCode::WatchDegraded,
             });
             state.dirty.header = true;
             state.dirty.status_bar = true;
-            let after_sequence = state.conversation.applied_sequence;
-            let effect = state.issue_effect(EffectKind::Reconnect {
-                session_id,
-                after_sequence,
-                attempt,
-            });
-            Reduction::changed(vec![effect])
+            start_reconnect(state, session_id, 1)
         }
         WatchMode::Stream => {
             if state.session.watch_mode == WatchMode::Stream
-                && state.session.reconnect_attempt.is_none()
+                && state.session.recovery == RecoveryState::Watching
                 && state.connection == ConnectionState::Connected
             {
                 return Reduction::unchanged();
             }
             state.session.watch_mode = WatchMode::Stream;
-            state.session.reconnect_attempt = None;
+            state.session.recovery = RecoveryState::Watching;
             state.connection = ConnectionState::Connected;
             state.dirty.header = true;
             state.dirty.status_bar = true;
             Reduction::changed(Vec::new())
         }
     }
+}
+
+fn start_reconnect(state: &mut AppState, session_id: String, attempt: u32) -> Reduction {
+    if attempt == 0 || attempt > MAX_RECONNECT_ATTEMPTS || !state.can_issue_effects(1) {
+        return invalid_action(state);
+    }
+    state.session.recovery = RecoveryState::Reconnecting { attempt };
+    state.connection = ConnectionState::Reconnecting { attempt };
+    state.dirty.header = true;
+    state.dirty.status_bar = true;
+    let effect = state.issue_effect(EffectKind::Reconnect {
+        session_id,
+        after_sequence: state.conversation.applied_sequence,
+        attempt,
+    });
+    Reduction::changed(vec![effect])
 }
 
 fn apply_sessions_listed(state: &mut AppState, summaries: Vec<SessionSummary>) {
@@ -300,7 +302,17 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
         }
         EffectResult::Reconnected { session_id, .. } => {
             state.session.selected_session_id.as_deref() == Some(session_id.as_str())
-                && state.session.reconnect_attempt.is_some()
+                && matches!(state.session.recovery, RecoveryState::Reconnecting { .. })
+        }
+        EffectResult::WatchFailed { session_id } => {
+            state.session.selected_session_id.as_deref() == Some(session_id.as_str())
+        }
+        EffectResult::ReconnectFailed {
+            session_id,
+            attempt,
+        } => {
+            state.session.selected_session_id.as_deref() == Some(session_id.as_str())
+                && state.session.recovery == (RecoveryState::Reconnecting { attempt: *attempt })
         }
         EffectResult::SubmitReconciled { session_id, .. } => {
             state.session.selected_session_id.as_deref() == Some(session_id.as_str())
@@ -382,6 +394,8 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
         EffectResult::SessionLoaded { .. }
             | EffectResult::SessionResynced { .. }
             | EffectResult::Reconnected { .. }
+            | EffectResult::WatchFailed { .. }
+            | EffectResult::ReconnectFailed { .. }
     ) && !state.can_issue_effects(1)
     {
         return Reduction::unchanged();
@@ -493,6 +507,9 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 state.dirty.status_bar = true;
             }
             state.session.recovery = RecoveryState::Watching;
+            state.session.watch_mode = WatchMode::Stream;
+            state.connection = ConnectionState::Connected;
+            state.dirty.header = true;
             effects.push(state.issue_effect(EffectKind::WatchEvents {
                 session_id,
                 after_sequence: applied_sequence,
@@ -500,16 +517,45 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
         }
         EffectResult::Reconnected {
             session_id,
-            after_sequence,
+            after_sequence: _,
         } => {
-            state.session.reconnect_attempt = None;
+            state.session.recovery = RecoveryState::Resyncing;
             state.connection = ConnectionState::Connected;
             state.dirty.header = true;
             state.dirty.status_bar = true;
-            effects.push(state.issue_effect(EffectKind::WatchEvents {
-                session_id,
-                after_sequence,
-            }));
+            effects.push(state.issue_effect(EffectKind::ResyncSession { session_id }));
+        }
+        EffectResult::WatchFailed { session_id } => {
+            state.notifications.push(AppNotice {
+                code: AppNoticeCode::WatchDegraded,
+            });
+            return start_reconnect(state, session_id, 1);
+        }
+        EffectResult::ReconnectFailed {
+            session_id,
+            attempt,
+        } => {
+            if let Some(next) = next_reconnect_attempt(attempt) {
+                return start_reconnect(state, session_id, next);
+            }
+            state.session.recovery = RecoveryState::Exhausted;
+            state.connection = ConnectionState::Degraded;
+            state.notifications.push(AppNotice {
+                code: AppNoticeCode::ReconnectExhausted,
+            });
+            state.dirty.header = true;
+            state.dirty.status_bar = true;
+            if let Some(pending) = state.conversation.pending_user.take() {
+                state.retire_effect(pending.effect_id);
+                clear_interrupt_posture(state);
+                state.composer.buffer = pending.text;
+                state.composer.cursor = state.composer.buffer.len();
+                state.composer.submission = SubmissionState::Idle;
+                state.dirty.composer = true;
+                state.dirty.conversation = true;
+                let cancelled_scope = state.effect_scope();
+                effects.push(state.issue_effect(EffectKind::CancelScope { cancelled_scope }));
+            }
         }
         EffectResult::Interrupted {
             blocks,
@@ -1055,6 +1101,7 @@ fn reduce_session(state: &mut AppState, action: SessionAction) -> Reduction {
     }
     match action {
         SessionAction::Create => reduce_create_session(state),
+        SessionAction::Reconnect => reduce_manual_reconnect(state),
         SessionAction::HighlightPrevious => move_session_highlight(state, -1),
         SessionAction::HighlightNext => move_session_highlight(state, 1),
         SessionAction::ActivateHighlighted => activate_highlighted_session(state),
@@ -1321,7 +1368,6 @@ fn prepare_session_switch(state: &mut AppState, session_id: String) -> EffectSco
     state.session.loading = SessionLoading::LoadingSelected;
     state.session.watch_mode = WatchMode::Stream;
     state.session.recovery = RecoveryState::Watching;
-    state.session.reconnect_attempt = None;
     state.session.active_effects.clear();
     state.composer.submission = SubmissionState::Idle;
     state.composer.interrupt_pending = false;
@@ -1370,6 +1416,16 @@ fn reduce_create_session(state: &mut AppState) -> Reduction {
     state.dirty.sessions = true;
     state.dirty.status_bar = true;
     Reduction::changed(vec![effect])
+}
+
+fn reduce_manual_reconnect(state: &mut AppState) -> Reduction {
+    if state.session.recovery != RecoveryState::Exhausted {
+        return invalid_action(state);
+    }
+    let Some(session_id) = state.session.selected_session_id.clone() else {
+        return invalid_action(state);
+    };
+    start_reconnect(state, session_id, 1)
 }
 
 fn close_overlay(state: &mut AppState) -> Reduction {
@@ -1579,6 +1635,7 @@ fn execute_local_slash(state: &mut AppState, command: LocalSlashCommand) -> Redu
     clear_composer(state);
     match command {
         LocalSlashCommand::NewSession => reduce_create_session(state),
+        LocalSlashCommand::Reconnect => reduce_manual_reconnect(state),
         LocalSlashCommand::Help => {
             reduce_navigation(state, NavigationAction::OpenOverlay(OverlayKind::Help))
         }
@@ -2716,7 +2773,6 @@ fn abandon_and_create_session(state: &mut AppState) -> Reduction {
     state.session.active_effects.clear();
     state.session.loading = SessionLoading::Idle;
     state.session.recovery = RecoveryState::Watching;
-    state.session.reconnect_attempt = None;
     state.conversation = ConversationState::default();
     state.composer.submission = SubmissionState::Idle;
     clear_interrupt_posture(state);

@@ -174,6 +174,8 @@ const fn watch_label(watch: WatchMode) -> &'static str {
 const fn recovery_label(recovery: RecoveryState) -> &'static str {
     match recovery {
         RecoveryState::Watching => "watching",
+        RecoveryState::Reconnecting { .. } => "reconnecting",
         RecoveryState::Resyncing => "resyncing",
+        RecoveryState::Exhausted => "reconnect exhausted",
     }
 }

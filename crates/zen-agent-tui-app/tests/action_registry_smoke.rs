@@ -64,6 +64,16 @@ fn new_session_is_exposed_by_the_shared_slash_registry() {
 }
 
 #[test]
+fn reconnect_is_exposed_by_the_shared_slash_registry() {
+    let registry = ActionRegistry;
+
+    assert!(registry
+        .slash_candidates("/reconnect")
+        .iter()
+        .any(|(_, slash)| *slash == "/reconnect"));
+}
+
+#[test]
 fn required_chords_resolve_to_the_frozen_commands() {
     let registry = ActionRegistry;
     let cases = [

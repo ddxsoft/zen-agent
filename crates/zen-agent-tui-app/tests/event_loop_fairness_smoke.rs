@@ -12,8 +12,7 @@ use zen_agent_tui_app::app::{
     WatchMode,
 };
 use zen_agent_tui_app::effect::{
-    Effect, EffectCompletion, EffectExecutor, EffectFailureCode, EffectId, EffectKind,
-    EffectResult, EffectScope,
+    Effect, EffectCompletion, EffectExecutor, EffectId, EffectKind, EffectResult, EffectScope,
 };
 use zen_agent_tui_app::runtime::{
     CycleControl, EffectDispatcher, RuntimeDriver, RuntimeIngress, RuntimeRenderer,
@@ -414,7 +413,10 @@ async fn poll_batch_routes_visible_degradation_without_raw_notice_text() {
     let report = harness.driver.run_cycle().await.unwrap();
 
     assert_eq!(report.draws, 1);
-    assert_eq!(harness.driver.state().connection, ConnectionState::Degraded);
+    assert_eq!(
+        harness.driver.state().connection,
+        ConnectionState::Reconnecting { attempt: 1 }
+    );
     assert_eq!(harness.driver.state().session.watch_mode, WatchMode::Poll);
 }
 
@@ -448,7 +450,9 @@ async fn retired_watch_identity_rejects_queued_late_batches() {
         .complete(EffectCompletion {
             id: harness.watch_id,
             scope: harness.scope.clone(),
-            result: EffectResult::Failed(EffectFailureCode::WatchFailed),
+            result: EffectResult::WatchFailed {
+                session_id: "session-1".to_owned(),
+            },
         })
         .await
         .unwrap();
@@ -540,23 +544,18 @@ async fn second_turn_after_submit_reconcile_does_not_gap_or_clear_history() {
 
     harness
         .ingress
-        .send_service(harness.batch(vec![
-            user_prompt(1, "first"),
-            delta(2),
-        ]))
+        .send_service(harness.batch(vec![user_prompt(1, "first"), delta(2)]))
         .await
         .unwrap();
     harness.driver.run_cycle().await.unwrap();
-    assert!(
-        !harness
-            .driver
-            .state()
-            .conversation
-            .scrollback
-            .store
-            .blocks()
-            .is_empty()
-    );
+    assert!(!harness
+        .driver
+        .state()
+        .conversation
+        .scrollback
+        .store
+        .blocks()
+        .is_empty());
 
     harness
         .driver
@@ -631,7 +630,9 @@ async fn second_turn_after_submit_reconcile_does_not_gap_or_clear_history() {
         .map(ConversationBlock::safe_text)
         .collect();
     assert!(
-        texts.iter().any(|text| *text == "second" || *text == "reply-2"),
+        texts
+            .iter()
+            .any(|text| *text == "second" || *text == "reply-2"),
         "second turn should stay visible, got {texts:?}"
     );
     assert_eq!(harness.driver.state().conversation.applied_sequence, 12);

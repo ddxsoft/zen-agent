@@ -115,6 +115,13 @@ pub enum EffectResult {
         session_id: String,
         after_sequence: u64,
     },
+    WatchFailed {
+        session_id: String,
+    },
+    ReconnectFailed {
+        session_id: String,
+        attempt: u32,
+    },
     Interrupted {
         session_id: String,
         blocks: Vec<ConversationBlock>,

@@ -207,6 +207,8 @@ fn slash_candidates_are_bounded_and_come_from_action_registry() {
     assert_eq!(
         completion.candidates,
         vec![
+            LocalSlashCommand::NewSession,
+            LocalSlashCommand::Reconnect,
             LocalSlashCommand::Status,
             LocalSlashCommand::Tasks,
             LocalSlashCommand::Skills,

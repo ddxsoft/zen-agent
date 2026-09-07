@@ -1,20 +1,20 @@
 ╭Chat──────────────────────────────────────────────────────────────────╮
 │Zen Agent | connection: connected | session: Alpha | watch: stream | r│
 ╰──────╭Commands────────────────────────────────────────────────╮──────╯
-╭Conver│Ctrl+K  Open commands                                   │──────╮
-│you Sh│Alt+1  Status                                           │      │
-│assist│Alt+2  Tasks                                            │      │
-│notice│Alt+3  Skills                                           │      │
+╭Conver│Ctrl+N  New session                                     │──────╮
+│you Sh│Ctrl+R  Reconnect                                       │      │
+│assist│Ctrl+K  Open commands                                   │      │
+│notice│Alt+1  Status                                           │      │
+│      │Alt+2  Tasks                                            │      │
+│      │Alt+3  Skills                                           │      │
 │      │Alt+4  MCP                                              │      │
 │      │Alt+5  Channels                                         │      │
 │      │Alt+6  Diagnostics                                      │      │
 │      │Ctrl+E  Open sessions                                   │      │
-│      │Ctrl+\  Open context                                    │      │
-│      │F1  Open help                                           │      │
-╰──────│Ctrl+C  Interrupt or clear                              │──────╯
-╭Compos│Ctrl+Q  Quit                                            │──────╮
-│Type a│                                                        │      │
-│      │                                                        │      │
+╰──────│Ctrl+\  Open context                                    │──────╯
+╭Compos│F1  Open help                                           │──────╮
+│Type a│Ctrl+C  Interrupt or clear                              │      │
+│      │Ctrl+Q  Quit                                            │      │
 │      ╰────────────────────────────────────────────────────────╯      │
 ╰──────────────────────────────────────────────────────────────────────╯
 focus: composer | follow: latest | submission: idle | Tab focus | Ctrl+K

@@ -32,7 +32,7 @@ impl AppState {
     }
 
     pub(crate) fn completion_is_active(&self, completion: &EffectCompletion) -> bool {
-        if completion.scope == EffectScope::root() {
+        if self.session.active_root_effects.contains(&completion.id) {
             let latest_list_matches = if completion.result.is_sessions_listed() {
                 self.session.latest_sessions_effect == Some(completion.id)
             } else {
@@ -47,7 +47,7 @@ impl AppState {
     }
 
     pub(crate) fn effect_is_active(&self, id: EffectId, scope: &EffectScope) -> bool {
-        if scope == &EffectScope::root() {
+        if self.session.active_root_effects.contains(&id) {
             self.session.active_root_effects.contains(&id)
         } else {
             scope == &self.effect_scope() && self.session.active_effects.contains(&id)

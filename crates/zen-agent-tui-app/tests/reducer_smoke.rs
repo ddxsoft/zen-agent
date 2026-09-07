@@ -47,6 +47,38 @@ fn state_with_loaded_session() -> AppState {
     state
 }
 
+fn loaded_state_and_watch_effect() -> (AppState, Effect) {
+    let mut state = AppState::default();
+    let selection = reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    let load = selection
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::LoadSession { .. }))
+        .expect("select emits load");
+    let loaded = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: load.id,
+            scope: load.scope,
+            result: EffectResult::SessionLoaded {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 0,
+                pending_approval: None,
+            },
+        }),
+    );
+    let watch = loaded
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::WatchEvents { .. }))
+        .expect("load emits watch");
+    (state, watch)
+}
+
 fn selected_state_at_sequence(sequence: u64) -> (AppState, EffectScope) {
     let mut state = AppState::default();
     reduce(
@@ -565,7 +597,7 @@ fn resync_snapshot_preserves_upscrolled_viewport_and_terminal_resize_reflows() {
 }
 
 #[test]
-fn poll_degradation_emits_one_reconnect_and_reconnected_restarts_watch() {
+fn poll_degradation_emits_one_reconnect_and_reconnected_starts_resync() {
     let (mut state, scope) = selected_state_at_sequence(11);
     let degraded = reduce(
         &mut state,
@@ -576,8 +608,14 @@ fn poll_degradation_emits_one_reconnect_and_reconnected_restarts_watch() {
     );
 
     assert_eq!(state.session.watch_mode, WatchMode::Poll);
-    assert_eq!(state.session.reconnect_attempt, Some(1));
-    assert_eq!(state.connection, ConnectionState::Degraded);
+    assert_eq!(
+        state.session.recovery,
+        RecoveryState::Reconnecting { attempt: 1 }
+    );
+    assert_eq!(
+        state.connection,
+        ConnectionState::Reconnecting { attempt: 1 }
+    );
     assert_eq!(
         state.notifications.back().map(|notice| notice.code),
         Some(AppNoticeCode::WatchDegraded)
@@ -612,12 +650,160 @@ fn poll_degradation_emits_one_reconnect_and_reconnected_restarts_watch() {
             },
         }),
     );
-    assert_eq!(state.session.reconnect_attempt, None);
+    assert_eq!(state.session.recovery, RecoveryState::Resyncing);
     assert_eq!(state.connection, ConnectionState::Connected);
     assert!(matches!(
         &completed.effects[0].kind,
-        EffectKind::WatchEvents { session_id, after_sequence }
-            if session_id == "session-1" && *after_sequence == 11
+        EffectKind::ResyncSession { session_id } if session_id == "session-1"
+    ));
+}
+
+#[test]
+fn watch_failure_starts_bounded_reconnect_attempt_one() {
+    let (mut state, watch) = loaded_state_and_watch_effect();
+
+    let reduction = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: watch.id,
+            scope: watch.scope,
+            result: EffectResult::WatchFailed {
+                session_id: "session-1".to_owned(),
+            },
+        }),
+    );
+
+    assert_eq!(
+        state.session.recovery,
+        RecoveryState::Reconnecting { attempt: 1 }
+    );
+    assert_eq!(
+        state.connection,
+        ConnectionState::Reconnecting { attempt: 1 }
+    );
+    assert!(matches!(
+        reduction.effects.as_slice(),
+        [Effect {
+            kind: EffectKind::Reconnect { attempt: 1, .. },
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn fifth_reconnect_failure_exhausts_and_restores_pending_message() {
+    let (mut state, watch) = loaded_state_and_watch_effect();
+    state.composer.buffer = "keep me".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+    reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    );
+
+    let mut reduction = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: watch.id,
+            scope: watch.scope,
+            result: EffectResult::WatchFailed {
+                session_id: "session-1".to_owned(),
+            },
+        }),
+    );
+    for attempt in 1..=5 {
+        let reconnect = reduction
+            .effects
+            .into_iter()
+            .find(|effect| matches!(effect.kind, EffectKind::Reconnect { .. }))
+            .expect("attempt below the limit emits reconnect");
+        reduction = reduce(
+            &mut state,
+            Action::EffectCompleted(EffectCompletion {
+                id: reconnect.id,
+                scope: reconnect.scope,
+                result: EffectResult::ReconnectFailed {
+                    session_id: "session-1".to_owned(),
+                    attempt,
+                },
+            }),
+        );
+    }
+
+    assert_eq!(state.session.recovery, RecoveryState::Exhausted);
+    assert_eq!(state.composer.buffer, "keep me");
+    assert_eq!(state.composer.submission, SubmissionState::Idle);
+    assert_eq!(state.conversation.pending_user, None);
+    assert!(!reduction
+        .effects
+        .iter()
+        .any(|effect| matches!(effect.kind, EffectKind::Reconnect { .. })));
+    assert_eq!(
+        state.notifications.back().map(|notice| notice.code),
+        Some(AppNoticeCode::ReconnectExhausted)
+    );
+}
+
+#[test]
+fn reconnected_resyncs_before_restarting_watch() {
+    let (mut state, watch) = loaded_state_and_watch_effect();
+    let reconnect = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: watch.id,
+            scope: watch.scope,
+            result: EffectResult::WatchFailed {
+                session_id: "session-1".to_owned(),
+            },
+        }),
+    )
+    .effects
+    .remove(0);
+
+    let reduction = reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: reconnect.id,
+            scope: reconnect.scope,
+            result: EffectResult::Reconnected {
+                session_id: "session-1".to_owned(),
+                after_sequence: 0,
+            },
+        }),
+    );
+
+    assert_eq!(state.session.recovery, RecoveryState::Resyncing);
+    assert!(matches!(
+        reduction.effects.as_slice(),
+        [Effect {
+            kind: EffectKind::ResyncSession { .. },
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn reconnect_slash_restarts_attempt_one_after_exhaustion() {
+    let mut state = state_with_loaded_session();
+    state.session.recovery = RecoveryState::Exhausted;
+    state.connection = ConnectionState::Degraded;
+    state.composer.buffer = "/reconnect".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+
+    let reduction = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    );
+
+    assert_eq!(
+        state.session.recovery,
+        RecoveryState::Reconnecting { attempt: 1 }
+    );
+    assert!(matches!(
+        reduction.effects.as_slice(),
+        [Effect {
+            kind: EffectKind::Reconnect { attempt: 1, .. },
+            ..
+        }]
     ));
 }
 
@@ -625,8 +811,7 @@ fn poll_degradation_emits_one_reconnect_and_reconnected_restarts_watch() {
 fn session_switch_resets_watch_and_recovery_posture() {
     let mut state = state_with_selected_session();
     state.session.watch_mode = WatchMode::Poll;
-    state.session.recovery = RecoveryState::Resyncing;
-    state.session.reconnect_attempt = Some(3);
+    state.session.recovery = RecoveryState::Reconnecting { attempt: 3 };
 
     reduce(
         &mut state,
@@ -635,7 +820,6 @@ fn session_switch_resets_watch_and_recovery_posture() {
 
     assert_eq!(state.session.watch_mode, WatchMode::Stream);
     assert_eq!(state.session.recovery, RecoveryState::Watching);
-    assert_eq!(state.session.reconnect_attempt, None);
 }
 
 #[test]

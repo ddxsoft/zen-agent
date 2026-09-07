@@ -5,6 +5,7 @@ use crate::app::{LocalSlashCommand, COMPLETION_LIMIT};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandId {
     NewSession,
+    Reconnect,
     FocusNext,
     FocusPrevious,
     OpenCommand,
@@ -128,6 +129,16 @@ static DESCRIPTORS: &[ActionDescriptor] = &[
         true,
         LocalSlashCommand::NewSession,
         "/new",
+    ),
+    slash_descriptor(
+        CommandId::Reconnect,
+        "Ctrl+R",
+        "Reconnect",
+        &[chord(KeyCode::Char('r'), CONTROL)],
+        true,
+        true,
+        LocalSlashCommand::Reconnect,
+        "/reconnect",
     ),
     descriptor(
         CommandId::FocusNext,

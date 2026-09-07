@@ -38,6 +38,7 @@ fn map_command(command: CommandId) -> RuntimeInput {
     let action = match command {
         CommandId::Quit => return RuntimeInput::Terminal(TerminalAction::QuitRequested),
         CommandId::NewSession => Action::Session(SessionAction::Create),
+        CommandId::Reconnect => Action::Session(SessionAction::Reconnect),
         CommandId::FocusNext => Action::Navigation(NavigationAction::FocusNext),
         CommandId::FocusPrevious => Action::Navigation(NavigationAction::FocusPrevious),
         CommandId::OpenCommand => {

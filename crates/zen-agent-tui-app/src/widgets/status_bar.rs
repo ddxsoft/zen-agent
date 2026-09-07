@@ -90,6 +90,7 @@ fn notice_label(code: AppNoticeCode) -> &'static str {
         AppNoticeCode::SubmitFailed => "submit_failed",
         AppNoticeCode::SequenceGap => "sequence_gap",
         AppNoticeCode::WatchDegraded => "watch_degraded",
+        AppNoticeCode::ReconnectExhausted => "reconnect_exhausted",
         AppNoticeCode::ApprovalRequiresLegacy => "approval_requires_legacy",
         AppNoticeCode::UseCtrlQToQuit => "use_ctrl_q_to_quit",
     }

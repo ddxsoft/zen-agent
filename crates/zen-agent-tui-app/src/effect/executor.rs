@@ -297,24 +297,10 @@ where
         let finished: Vec<_> = self
             .tasks
             .iter()
-            .filter_map(|(id, running)| {
-                running.handle.is_finished().then_some((
-                    *id,
-                    running.scope.clone(),
-                    running.is_watch,
-                ))
-            })
+            .filter_map(|(id, running)| running.handle.is_finished().then_some(*id))
             .collect();
-        for (id, scope, is_watch) in finished {
+        for id in finished {
             self.tasks.remove(&id);
-            if is_watch
-                && !self
-                    .tasks
-                    .values()
-                    .any(|running| running.is_watch && running.scope == scope)
-            {
-                self.watch_ready.remove(&scope);
-            }
         }
     }
 }
@@ -448,12 +434,17 @@ impl EffectHandler for TypedClientEffectHandler {
                 attempt,
             } => {
                 tokio::time::sleep(reconnect_delay(attempt)).await;
-                ZenAgentClient::connect(self.endpoint.clone())
-                    .await
-                    .map(|_| EffectResult::Reconnected {
+                let result = match ZenAgentClient::connect(self.endpoint.clone()).await {
+                    Ok(_) => EffectResult::Reconnected {
                         session_id,
                         after_sequence,
-                    })
+                    },
+                    Err(_) => EffectResult::ReconnectFailed {
+                        session_id,
+                        attempt,
+                    },
+                };
+                return Some(EffectCompletion { id, scope, result });
             }
             EffectKind::ListSessions => {
                 list_sessions(self.endpoint.clone(), 100, None)
@@ -522,7 +513,7 @@ impl EffectHandler for TypedClientEffectHandler {
                             return Some(EffectCompletion {
                                 id,
                                 scope,
-                                result: EffectResult::Failed(EffectFailureCode::WatchFailed),
+                                result: EffectResult::WatchFailed { session_id },
                             });
                         }
                         if let Some(sender) = watch_ready {
@@ -535,9 +526,7 @@ impl EffectHandler for TypedClientEffectHandler {
                                     return Some(EffectCompletion {
                                         id,
                                         scope,
-                                        result: EffectResult::Failed(
-                                            EffectFailureCode::WatchFailed,
-                                        ),
+                                        result: EffectResult::WatchFailed { session_id },
                                     });
                                 }
                             };
@@ -566,7 +555,13 @@ impl EffectHandler for TypedClientEffectHandler {
                             }
                         }
                     }
-                    Err(error) => Err(error),
+                    Err(_) => {
+                        return Some(EffectCompletion {
+                            id,
+                            scope,
+                            result: EffectResult::WatchFailed { session_id },
+                        });
+                    }
                 }
             }
             EffectKind::SubmitPrompt {

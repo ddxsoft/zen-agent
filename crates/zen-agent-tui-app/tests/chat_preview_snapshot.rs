@@ -233,6 +233,7 @@ fn conversation_formats_safe_variants_pending_and_reconciliation_without_duplica
         effect_id: EffectId(7),
         scope: EffectScope::root(),
         text: "pending text".to_owned(),
+        refresh_sessions_on_success: false,
     });
     let (pending, _) = draw_state(&state, 100, 30, BorderSet::Unicode, None);
     let rendered = rendered_text(&pending);
@@ -375,6 +376,7 @@ fn wide_snapshot() {
             session_id: Some("session-a".to_owned()),
         },
         text: "Pending local message".to_owned(),
+        refresh_sessions_on_success: false,
     });
     state.composer.submission = SubmissionState::Pending {
         effect_id: EffectId(10),
