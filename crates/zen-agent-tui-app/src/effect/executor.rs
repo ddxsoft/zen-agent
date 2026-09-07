@@ -95,6 +95,7 @@ impl EffectExecutor {
         (Self { completion_tx }, completion_rx)
     }
 
+    #[allow(clippy::result_large_err)] // TrySendError must retain the unsent completion for retry.
     pub fn try_complete(
         &self,
         completion: EffectCompletion,

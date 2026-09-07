@@ -64,6 +64,7 @@ pub async fn list_memory_evidence(
         .collect())
 }
 
+#[allow(clippy::too_many_arguments)] // Public RPC helper mirrors the wire request fields.
 pub async fn recall_memory_on_demand(
     endpoint: String,
     workspace_id: String,

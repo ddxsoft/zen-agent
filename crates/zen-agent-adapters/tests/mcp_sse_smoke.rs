@@ -280,7 +280,7 @@ async fn read_http_request(socket: &mut tokio::net::TcpStream) -> Result<(String
         .unwrap_or(0);
     while request
         .split_once("\r\n\r\n")
-        .map(|(_, body)| body.as_bytes().len() < content_length)
+        .map(|(_, body)| body.len() < content_length)
         .unwrap_or(true)
     {
         let next = socket.read(&mut buffer[read..]).await?;

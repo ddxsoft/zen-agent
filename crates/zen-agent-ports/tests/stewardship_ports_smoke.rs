@@ -249,6 +249,7 @@ async fn stewardship_store_port_covers_goals_followups_triggers_and_memory_links
 }
 #[test]
 fn scheduled_automation_scheduler_contract_is_exported() {
+    #[allow(clippy::too_many_arguments)] // Compile-time contract covers all related port types together.
     fn assert_contract(
         _reservation: Option<RecurringTriggerOccurrenceReservationRequest>,
         _reservation_outcome: Option<RecurringTriggerOccurrenceReservationOutcome>,

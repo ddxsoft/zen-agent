@@ -192,7 +192,7 @@ fn native_git_does_not_expose_mutating_commands() -> Result<()> {
 
 #[tokio::test]
 async fn builtin_tool_output_compactor_summarizes_readonly_git_output() -> Result<()> {
-    let compactor = BuiltinToolOutputCompactor::default();
+    let compactor = BuiltinToolOutputCompactor;
     let result = compactor
         .compact_tool_output(ToolOutputCompactionRequest {
             workspace_id: "default".to_owned(),

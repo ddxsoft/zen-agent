@@ -1017,7 +1017,7 @@ async fn local_skill_executable_tool_marks_truncated_output() -> Result<()> {
 
 #[tokio::test]
 async fn builtin_tool_output_compactor_summarizes_verbose_shell_output() -> Result<()> {
-    let compactor = BuiltinToolOutputCompactor::default();
+    let compactor = BuiltinToolOutputCompactor;
     let result = compactor
         .compact_tool_output(ToolOutputCompactionRequest {
             workspace_id: "default".to_owned(),
@@ -1047,7 +1047,7 @@ async fn builtin_tool_output_compactor_summarizes_verbose_shell_output() -> Resu
 
 #[tokio::test]
 async fn builtin_tool_output_compactor_prunes_skill_discovery_without_raw_prefix() -> Result<()> {
-    let compactor = BuiltinToolOutputCompactor::default();
+    let compactor = BuiltinToolOutputCompactor;
     let result = compactor
         .compact_tool_output(ToolOutputCompactionRequest {
             workspace_id: "default".to_owned(),
@@ -1084,7 +1084,7 @@ async fn builtin_tool_output_compactor_prunes_skill_discovery_without_raw_prefix
 
 #[tokio::test]
 async fn builtin_tool_output_compactor_summarizes_native_fs_edit_outcome() -> Result<()> {
-    let compactor = BuiltinToolOutputCompactor::default();
+    let compactor = BuiltinToolOutputCompactor;
     let result = compactor
         .compact_tool_output(ToolOutputCompactionRequest {
             workspace_id: "default".to_owned(),
@@ -1134,7 +1134,7 @@ async fn builtin_tool_output_compactor_summarizes_native_fs_edit_outcome() -> Re
 
 #[tokio::test]
 async fn builtin_tool_output_compactor_summarizes_native_fs_patch_outcome() -> Result<()> {
-    let compactor = BuiltinToolOutputCompactor::default();
+    let compactor = BuiltinToolOutputCompactor;
     let result = compactor
         .compact_tool_output(ToolOutputCompactionRequest {
             workspace_id: "default".to_owned(),
@@ -1182,7 +1182,7 @@ async fn builtin_tool_output_compactor_summarizes_native_fs_patch_outcome() -> R
 
 #[tokio::test]
 async fn builtin_tool_output_compactor_summarizes_filesystem_grep_output() -> Result<()> {
-    let compactor = BuiltinToolOutputCompactor::default();
+    let compactor = BuiltinToolOutputCompactor;
     let output = serde_json::json!({
         "path": ".",
         "normalized_path": ".",
@@ -1241,7 +1241,7 @@ async fn builtin_tool_output_compactor_summarizes_filesystem_grep_output() -> Re
 
 #[tokio::test]
 async fn builtin_tool_output_compactor_summarizes_filesystem_list_output() -> Result<()> {
-    let compactor = BuiltinToolOutputCompactor::default();
+    let compactor = BuiltinToolOutputCompactor;
     let output = serde_json::json!({
         "path": ".",
         "normalized_path": ".",
@@ -1288,7 +1288,7 @@ async fn builtin_tool_output_compactor_summarizes_filesystem_list_output() -> Re
 
 #[tokio::test]
 async fn builtin_tool_output_compactor_summarizes_filesystem_glob_output() -> Result<()> {
-    let compactor = BuiltinToolOutputCompactor::default();
+    let compactor = BuiltinToolOutputCompactor;
     let output = serde_json::json!({
         "path": ".",
         "normalized_path": ".",

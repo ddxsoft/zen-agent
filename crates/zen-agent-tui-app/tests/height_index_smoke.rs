@@ -128,7 +128,7 @@ fn prefix_index_updates_and_locates_rows_without_linear_scan() {
 #[test]
 fn ten_thousand_segment_lookup_visits_logarithmic_nodes() {
     let mut index = PrefixHeightIndex::default();
-    index.rebuild(std::iter::repeat(1_u32).take(10_000));
+    index.rebuild(std::iter::repeat_n(1_u32, 10_000));
     for row in [0, 1, 4_999, 9_999] {
         let lookup = index.lower_bound(row);
         assert_eq!(lookup.segment_index, row as usize);
@@ -139,7 +139,7 @@ fn ten_thousand_segment_lookup_visits_logarithmic_nodes() {
 #[test]
 fn aggregate_height_exceeds_u16_without_overflow() {
     let mut index = PrefixHeightIndex::default();
-    index.rebuild(std::iter::repeat(7_u32).take(10_000));
+    index.rebuild(std::iter::repeat_n(7_u32, 10_000));
     assert_eq!(index.total_height(), 70_000);
     let lookup = index.lower_bound(69_999);
     assert_eq!(lookup.segment_index, 9_999);

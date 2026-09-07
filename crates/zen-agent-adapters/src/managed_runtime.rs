@@ -415,10 +415,10 @@ impl RuntimeCacheLifecyclePort for LocalRuntimeCacheLifecycle {
     }
 }
 
-fn kind_config<'a>(
+fn kind_config(
     kind: ManagedRuntimeKind,
-    config: &'a ManagedRuntimeConfig,
-) -> &'a ManagedRuntimeKindConfig {
+    config: &ManagedRuntimeConfig,
+) -> &ManagedRuntimeKindConfig {
     match kind {
         ManagedRuntimeKind::Node => &config.node,
         ManagedRuntimeKind::Python => &config.python,
@@ -794,6 +794,7 @@ fn verify_cache_key(
     Ok(entry)
 }
 
+#[allow(clippy::too_many_arguments)] // Mirrors the complete cache evidence record at call sites.
 fn cache_entry(
     kind: ManagedRuntimeKind,
     config: &ManagedRuntimeKindConfig,
@@ -893,7 +894,7 @@ async fn download_to_bytes(source: &str) -> Result<Vec<u8>> {
         );
     }
     if let Some(path) = source.strip_prefix("file://") {
-        return Ok(fs::read(PathBuf::from(path)).context("read runtime archive file")?);
+        return fs::read(PathBuf::from(path)).context("read runtime archive file");
     }
     if source.starts_with("https://") {
         let response = reqwest::get(source).await?.error_for_status()?;
@@ -1011,6 +1012,7 @@ fn evidence(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // Keeps every bootstrap evidence field explicit and auditable.
 fn bootstrap_evidence(
     kind: ManagedRuntimeKind,
     config: &ManagedRuntimeKindConfig,

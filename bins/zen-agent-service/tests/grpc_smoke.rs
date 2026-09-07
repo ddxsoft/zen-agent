@@ -3139,7 +3139,7 @@ async fn grpc_stewardship_control_creates_lists_gets_and_cancels_schedule_intent
         .intent
         .expect("intent");
     assert_eq!(intent.recurrence_summary, "DAILY 09:00");
-    assert_eq!(intent.watch_trigger_created, false);
+    assert!(!intent.watch_trigger_created);
     assert!(!intent.next_due_at.is_empty());
 
     let listed = stewardship

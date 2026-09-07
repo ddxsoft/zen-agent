@@ -397,6 +397,7 @@ const fn descriptor(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // Const registry rows keep every visible command field explicit.
 const fn slash_descriptor(
     id: CommandId,
     key: &'static str,

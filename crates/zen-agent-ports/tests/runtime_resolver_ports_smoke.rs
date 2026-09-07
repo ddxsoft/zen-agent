@@ -89,8 +89,10 @@ impl RuntimeBootstrapPort for StubRuntimeBootstrapper {
 
 #[tokio::test]
 async fn runtime_bootstrap_port_is_explicit_and_side_effecting() -> Result<()> {
-    let mut config = ManagedRuntimeConfig::default();
-    config.auto_download_fallback = true;
+    let mut config = ManagedRuntimeConfig {
+        auto_download_fallback: true,
+        ..Default::default()
+    };
     config.node.download_source = Some("fixture:node".to_owned());
     config.node.checksum = Some("sha256:test".to_owned());
 
@@ -175,8 +177,10 @@ impl RuntimeCacheLifecyclePort for StubRuntimeCacheLifecycle {
 #[tokio::test]
 async fn runtime_cache_lifecycle_port_carries_structured_requests() -> Result<()> {
     let port = StubRuntimeCacheLifecycle;
-    let mut config = ManagedRuntimeConfig::default();
-    config.cache_dir = Some("E:/tmp/runtime-cache".to_owned());
+    let config = ManagedRuntimeConfig {
+        cache_dir: Some("E:/tmp/runtime-cache".to_owned()),
+        ..Default::default()
+    };
 
     let entries = port
         .list_cache_entries(RuntimeCacheLifecycleListRequest {

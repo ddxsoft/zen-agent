@@ -329,7 +329,7 @@ async fn outbound_feishu_success_returns_message_id_summary_and_payload_hash() -
         Some("om:***sent")
     );
     assert!(result.adapter_payload_hash.starts_with("sha256:"));
-    assert_eq!(result.retryable, false);
+    assert!(!result.retryable);
     Ok(())
 }
 
@@ -349,7 +349,7 @@ async fn outbound_feishu_auth_rejected_is_redacted() -> anyhow::Result<()> {
         FeishuChannelReasonCode::DeliveryAuthRejected
     );
     assert!(!serde_json::to_string(&result)?.contains("fixture-app-secret"));
-    assert_eq!(result.retryable, false);
+    assert!(!result.retryable);
     Ok(())
 }
 
@@ -373,7 +373,7 @@ async fn outbound_feishu_permission_missing_is_redacted() -> anyhow::Result<()> 
         result.reason_code,
         FeishuChannelReasonCode::DeliveryPermissionMissing
     );
-    assert_eq!(result.retryable, false);
+    assert!(!result.retryable);
     Ok(())
 }
 

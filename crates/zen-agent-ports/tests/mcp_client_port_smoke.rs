@@ -46,8 +46,8 @@ fn mcp_tool_and_resource_descriptors_carry_catalog_metadata() {
         content_type: Some("text/markdown".to_owned()),
     };
 
-    assert_eq!(tool.input_schema_json.contains("query"), true);
-    assert_eq!(tool.read_only, true);
+    assert!(tool.input_schema_json.contains("query"));
+    assert!(tool.read_only);
     assert_eq!(resource.content_type.as_deref(), Some("text/markdown"));
 }
 

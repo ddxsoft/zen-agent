@@ -73,9 +73,7 @@ pub struct KeyringProtectedSecretBackend;
 impl ProtectedSecretBackend for KeyringProtectedSecretBackend {
     async fn set_secret(&self, account: &str, secret: &str) -> Result<()> {
         let entry = keyring_entry(account)?;
-        entry
-            .set_password(secret)
-            .map_err(|error| setup_needed_error(error))?;
+        entry.set_password(secret).map_err(setup_needed_error)?;
         Ok(())
     }
 
@@ -239,11 +237,6 @@ fn setup_needed_error(error: keyring::Error) -> anyhow::Error {
     anyhow!("credential.setup_needed: protected credential backend unavailable ({error})")
 }
 
-fn redacted_setup_needed_error(error: anyhow::Error) -> anyhow::Error {
-    let rendered = error.to_string();
-    if rendered.contains("credential.setup_needed") {
-        anyhow!("credential.setup_needed: protected credential backend unavailable")
-    } else {
-        anyhow!("credential.setup_needed: protected credential backend unavailable")
-    }
+fn redacted_setup_needed_error(_error: anyhow::Error) -> anyhow::Error {
+    anyhow!("credential.setup_needed: protected credential backend unavailable")
 }

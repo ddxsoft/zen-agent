@@ -166,6 +166,7 @@ pub struct RuntimeEventSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // Public snapshot layout is retained for API compatibility.
 pub enum RuntimeApprovalEventSnapshot {
     Required(ApprovalRequestSnapshot),
     Resolved {

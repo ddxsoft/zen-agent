@@ -299,6 +299,7 @@ pub async fn list_channel_bindings(
     })
 }
 
+#[allow(clippy::too_many_arguments)] // Public RPC helper mirrors the wire request fields.
 pub async fn approve_channel_binding(
     endpoint: String,
     adapter_id: String,

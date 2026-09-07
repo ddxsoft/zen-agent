@@ -117,7 +117,7 @@ async fn two_holders_reserve_one_occurrence() -> Result<()> {
         first.reserve_recurring_trigger_occurrence(request.clone()),
         second.reserve_recurring_trigger_occurrence(request)
     );
-    let outcomes = vec![left?, right?];
+    let outcomes = [left?, right?];
     assert_eq!(
         outcomes
             .iter()

@@ -188,12 +188,11 @@ impl StagingCleanup {
     }
 
     fn cleanup_now(&self) -> std::io::Result<()> {
-        if self.active.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            if self.staging_leaf.starts_with(STAGING_PREFIX)
-                && self.staging.parent() == Some(self.skills_root.as_path())
-            {
-                std::fs::remove_dir_all(&self.staging)?;
-            }
+        if self.active.swap(false, std::sync::atomic::Ordering::SeqCst)
+            && self.staging_leaf.starts_with(STAGING_PREFIX)
+            && self.staging.parent() == Some(self.skills_root.as_path())
+        {
+            std::fs::remove_dir_all(&self.staging)?;
         }
         Ok(())
     }

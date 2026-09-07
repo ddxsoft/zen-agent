@@ -294,7 +294,7 @@ impl FeishuHttpClientPort for ScriptedFeishuHttpClient {
         let outcome = {
             let mut state = self.state.lock().unwrap();
             state.calls.push(request);
-            state.outcomes.pop_front().unwrap_or_else(|| {
+            state.outcomes.pop_front().unwrap_or({
                 ScriptedFeishuHttpOutcome::Immediate(Err(FeishuHttpFailure::Network))
             })
         };

@@ -21,6 +21,7 @@ pub struct ChatEventInput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // Snapshot payload shape is a public compatibility contract.
 pub enum ChatEventPayload {
     UserPrompt {
         text: String,

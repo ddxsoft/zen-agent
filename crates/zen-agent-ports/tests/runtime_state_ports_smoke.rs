@@ -219,7 +219,7 @@ async fn runtime_state_ports_smoke() -> Result<()> {
     assert_eq!(unseen[0].sequence_no, 2);
     assert_eq!(unseen[0].event_kind, RuntimeEventKind::UserPromptSubmitted);
     assert_eq!(summaries[&session_id].event_count, 1);
-    assert!(first_prompts.get(&session_id).is_none());
+    assert!(!first_prompts.contains_key(&session_id));
     Ok(())
 }
 

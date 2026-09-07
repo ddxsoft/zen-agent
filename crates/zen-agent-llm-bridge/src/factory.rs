@@ -127,6 +127,7 @@ impl LlmDriverFactory for ZenAgentTaiyiDriverFactory {
 }
 
 impl ZenAgentTaiyiDriverFactory {
+    #[allow(clippy::result_large_err)] // LlmError is fixed by the upstream driver contract.
     fn resolve_api_key(
         &self,
         route: &LlmRoute,
@@ -147,6 +148,7 @@ impl ZenAgentTaiyiDriverFactory {
     }
 }
 
+#[allow(clippy::result_large_err)] // CredentialStore exposes the upstream LlmError directly.
 fn credential_from_pool(
     pool: &CredentialPool,
     store: &dyn CredentialStore,

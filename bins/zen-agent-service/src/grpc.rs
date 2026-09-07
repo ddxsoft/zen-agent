@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)] // tonic::Status is required by generated gRPC service traits.
+
 use crate::approval_expiry::ApprovalExpirySupervisor;
 use crate::config::{
     ResolvedChatModelConfig, ResolvedModelEntry, ResolvedModelReliabilityConfig,
@@ -1052,10 +1054,12 @@ impl ControlPlaneGrpc {
         request: BootstrapManagedRuntimeRequest,
     ) -> Result<BootstrapManagedRuntimeReply, tonic::Status> {
         let kind = parse_managed_runtime_kind(&request.runtime_kind).map_err(internal_error)?;
-        let mut config = ManagedRuntimeConfig::default();
-        config.prefer_system = false;
-        config.auto_download_fallback = true;
-        config.cache_dir = optional_non_empty(request.cache_dir);
+        let mut config = ManagedRuntimeConfig {
+            prefer_system: false,
+            auto_download_fallback: true,
+            cache_dir: optional_non_empty(request.cache_dir),
+            ..ManagedRuntimeConfig::default()
+        };
 
         match kind {
             ManagedRuntimeKind::Node => {
@@ -1104,9 +1108,11 @@ impl ControlPlaneGrpc {
         &self,
         request: ListManagedRuntimesRequest,
     ) -> Result<ListManagedRuntimesReply, tonic::Status> {
-        let mut config = ManagedRuntimeConfig::default();
-        config.auto_download_fallback = false;
-        config.cache_dir = optional_non_empty(request.cache_dir);
+        let config = ManagedRuntimeConfig {
+            auto_download_fallback: false,
+            cache_dir: optional_non_empty(request.cache_dir),
+            ..ManagedRuntimeConfig::default()
+        };
         let latest_bootstrap = self
             .latest_runtime_bootstrap
             .read()
@@ -1285,9 +1291,11 @@ impl RuntimeControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ListRuntimeCacheEntriesRequest>,
     ) -> Result<tonic::Response<ListRuntimeCacheEntriesReply>, tonic::Status> {
-        let mut config = ManagedRuntimeConfig::default();
-        config.auto_download_fallback = false;
-        config.cache_dir = optional_non_empty(request.into_inner().cache_dir);
+        let config = ManagedRuntimeConfig {
+            auto_download_fallback: false,
+            cache_dir: optional_non_empty(request.into_inner().cache_dir),
+            ..ManagedRuntimeConfig::default()
+        };
         let entries = zen_agent_app::list_managed_runtime_cache_entries(
             &LocalRuntimeCacheLifecycle::new(),
             zen_agent_app::ManagedRuntimeCacheLifecycleInput { config },
@@ -1307,9 +1315,11 @@ impl RuntimeControl for ControlPlaneGrpc {
         request: tonic::Request<InspectRuntimeCacheEntryRequest>,
     ) -> Result<tonic::Response<InspectRuntimeCacheEntryReply>, tonic::Status> {
         let request = request.into_inner();
-        let mut config = ManagedRuntimeConfig::default();
-        config.auto_download_fallback = false;
-        config.cache_dir = optional_non_empty(request.cache_dir);
+        let config = ManagedRuntimeConfig {
+            auto_download_fallback: false,
+            cache_dir: optional_non_empty(request.cache_dir),
+            ..ManagedRuntimeConfig::default()
+        };
         let entry = zen_agent_app::inspect_managed_runtime_cache_entry(
             &LocalRuntimeCacheLifecycle::new(),
             zen_agent_app::ManagedRuntimeCacheEntryInput {
@@ -1329,9 +1339,11 @@ impl RuntimeControl for ControlPlaneGrpc {
         request: tonic::Request<VerifyRuntimeCacheEntryRequest>,
     ) -> Result<tonic::Response<VerifyRuntimeCacheEntryReply>, tonic::Status> {
         let request = request.into_inner();
-        let mut config = ManagedRuntimeConfig::default();
-        config.auto_download_fallback = false;
-        config.cache_dir = optional_non_empty(request.cache_dir);
+        let config = ManagedRuntimeConfig {
+            auto_download_fallback: false,
+            cache_dir: optional_non_empty(request.cache_dir),
+            ..ManagedRuntimeConfig::default()
+        };
         let entry = zen_agent_app::verify_managed_runtime_cache_entry(
             &LocalRuntimeCacheLifecycle::new(),
             zen_agent_app::ManagedRuntimeCacheEntryInput {
@@ -1350,9 +1362,11 @@ impl RuntimeControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<CreateRuntimeCachePruneProposalRequest>,
     ) -> Result<tonic::Response<CreateRuntimeCachePruneProposalReply>, tonic::Status> {
-        let mut config = ManagedRuntimeConfig::default();
-        config.auto_download_fallback = false;
-        config.cache_dir = optional_non_empty(request.into_inner().cache_dir);
+        let config = ManagedRuntimeConfig {
+            auto_download_fallback: false,
+            cache_dir: optional_non_empty(request.into_inner().cache_dir),
+            ..ManagedRuntimeConfig::default()
+        };
         let proposal = zen_agent_app::create_managed_runtime_cache_prune_proposal(
             &LocalRuntimeCacheLifecycle::new(),
             zen_agent_app::ManagedRuntimeCacheLifecycleInput { config },
@@ -1369,9 +1383,11 @@ impl RuntimeControl for ControlPlaneGrpc {
         request: tonic::Request<ApplyRuntimeCacheCleanupRequest>,
     ) -> Result<tonic::Response<ApplyRuntimeCacheCleanupReply>, tonic::Status> {
         let request = request.into_inner();
-        let mut config = ManagedRuntimeConfig::default();
-        config.auto_download_fallback = false;
-        config.cache_dir = optional_non_empty(request.cache_dir);
+        let config = ManagedRuntimeConfig {
+            auto_download_fallback: false,
+            cache_dir: optional_non_empty(request.cache_dir),
+            ..ManagedRuntimeConfig::default()
+        };
         let proposal = request
             .proposal
             .ok_or_else(|| tonic::Status::invalid_argument("runtime cache proposal required"))

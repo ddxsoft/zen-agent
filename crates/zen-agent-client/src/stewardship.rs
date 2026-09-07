@@ -182,6 +182,7 @@ pub async fn explain_follow_up(
     Ok(reply.explanation)
 }
 
+#[allow(clippy::too_many_arguments)] // Public RPC helper mirrors the wire request fields.
 pub async fn create_watch_trigger(
     endpoint: String,
     goal_id: String,

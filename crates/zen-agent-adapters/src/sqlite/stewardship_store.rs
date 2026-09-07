@@ -1791,16 +1791,18 @@ fn schedule_recurrence_columns(
     }
 }
 
-fn optional_watch_recurrence_columns(
-    recurrence: Option<&ScheduleIntentRecurrence>,
-) -> (
+type OptionalWatchRecurrenceColumns = (
     Option<&'static str>,
     Option<i64>,
     Option<i64>,
     Option<i64>,
     Option<i64>,
     Option<String>,
-) {
+);
+
+fn optional_watch_recurrence_columns(
+    recurrence: Option<&ScheduleIntentRecurrence>,
+) -> OptionalWatchRecurrenceColumns {
     match recurrence {
         Some(ScheduleIntentRecurrence::Daily { hour, minute }) => (
             Some("DAILY"),

@@ -3563,7 +3563,6 @@ mod tests {
             decision: "approve".to_owned(),
             note: "ok".to_owned(),
             created_at: "2026-07-08T00:00:00Z".to_owned(),
-            ..Default::default()
         };
         let snapshot = map_remembered_approval_snapshot(decision);
         assert_eq!(snapshot.remembered_approval_id, "remembered-1");

@@ -114,7 +114,7 @@ async fn mcp_stdio_fake_transport_initializes_and_lists_catalog() -> Result<()> 
 
     assert_eq!(status.state, "ready");
     assert_eq!(tools[0].name, "search_docs");
-    assert_eq!(tools[0].read_only, true);
+    assert!(tools[0].read_only);
     assert_eq!(resources[0].uri, "file:///README.md");
     Ok(())
 }

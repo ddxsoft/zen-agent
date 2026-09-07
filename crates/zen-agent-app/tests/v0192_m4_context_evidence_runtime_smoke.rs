@@ -183,7 +183,7 @@ async fn runtime_events_dual_write_one_route_specific_v2_projection_per_attempt(
                 .provider_call_allowed,
             Some(guard.provider_call_allowed)
         );
-        assert!(start.global_planner_shadow_state.len() > 0);
+        assert!(!start.global_planner_shadow_state.is_empty());
         assert!(guard.hard_input_limit_units > 0);
     }
 

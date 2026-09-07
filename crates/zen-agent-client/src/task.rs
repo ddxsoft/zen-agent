@@ -410,10 +410,8 @@ mod tests {
                 propagation_policy: "BUBBLE".to_owned(),
                 operator_reason: String::new(),
                 progress_state: "ACTIVE".to_owned(),
-                ..Default::default()
             }],
             redaction_marker: String::new(),
-            ..Default::default()
         };
         let snapshot = map_task_graph_diagnostics_snapshot(graph);
         assert_eq!(snapshot.root_task_id, "root-1");

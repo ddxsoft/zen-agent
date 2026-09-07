@@ -182,7 +182,7 @@ async fn catalog_snapshot_returns_current_record_for_exact_key() -> Result<()> {
     assert_eq!(current, snapshot);
     assert_eq!(current.tools.len(), 1);
     assert_eq!(current.tools[0].name, "search_docs");
-    assert_eq!(current.tools[0].read_only, true);
+    assert!(current.tools[0].read_only);
     Ok(())
 }
 

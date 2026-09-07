@@ -469,8 +469,6 @@ fn classify_config_error(message: &str) -> &'static str {
         "mcp.config.script_entrypoint_invalid"
     } else if message.contains("command") {
         "mcp.config.command_blocked"
-    } else if message.contains("server_id") {
-        "mcp.config.invalid_shape"
     } else {
         "mcp.config.invalid_shape"
     }

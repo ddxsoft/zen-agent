@@ -301,7 +301,7 @@ async fn registry_fixture_file_refresh_records_catalog_evidence() -> Result<()> 
     )?;
     let source = remote_registry_file_source(index.to_string_lossy().to_string())?;
 
-    let outcome = FileRemoteRegistryCatalog::default()
+    let outcome = FileRemoteRegistryCatalog
         .refresh_registry_catalog(RemoteRegistryRefreshRequest { source })
         .await?;
 
@@ -322,7 +322,7 @@ async fn registry_fixture_file_refresh_rejects_malformed_index() -> Result<()> {
     std::fs::write(&index, "{not-json")?;
     let source = remote_registry_file_source(index.to_string_lossy().to_string())?;
 
-    let outcome = FileRemoteRegistryCatalog::default()
+    let outcome = FileRemoteRegistryCatalog
         .refresh_registry_catalog(RemoteRegistryRefreshRequest { source })
         .await?;
 

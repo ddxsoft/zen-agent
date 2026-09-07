@@ -76,9 +76,11 @@ async fn cache_manifest_hit_returns_managed_cache_without_network() -> Result<()
         }"#,
     )?;
 
-    let mut config = ManagedRuntimeConfig::default();
-    config.prefer_system = false;
-    config.cache_dir = Some(cache_root.path().to_string_lossy().to_string());
+    let config = ManagedRuntimeConfig {
+        prefer_system: false,
+        cache_dir: Some(cache_root.path().to_string_lossy().to_string()),
+        ..ManagedRuntimeConfig::default()
+    };
 
     let evidence = LocalRuntimeResolver::new()
         .resolve_runtime(RuntimeResolveRequest {
@@ -106,9 +108,11 @@ async fn cache_manifest_hit_returns_managed_cache_without_network() -> Result<()
 #[tokio::test]
 async fn unresolved_runtime_reports_download_disabled_by_default() -> Result<()> {
     let cache_root = TempDir::new()?;
-    let mut config = ManagedRuntimeConfig::default();
-    config.prefer_system = false;
-    config.cache_dir = Some(cache_root.path().to_string_lossy().to_string());
+    let config = ManagedRuntimeConfig {
+        prefer_system: false,
+        cache_dir: Some(cache_root.path().to_string_lossy().to_string()),
+        ..ManagedRuntimeConfig::default()
+    };
 
     let original_path = std::env::var_os("PATH");
     std::env::set_var("PATH", cache_root.path());

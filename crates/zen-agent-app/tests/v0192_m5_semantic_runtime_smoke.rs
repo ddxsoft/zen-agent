@@ -312,7 +312,7 @@ async fn semantic_fold_rollback_keeps_guards_and_other_policies_stable() -> Resu
     let recall = RecallRolloutPolicy::release_default();
     let calibration = CalibrationRolloutPolicy::release_default();
     let frontier = FrontierPlanningPolicy::v0191_default();
-    let unchanged = (recall.clone(), calibration.clone(), frontier.clone());
+    let unchanged = (recall.clone(), calibration.clone(), frontier);
     let (deterministic, rebuild, facts) = fixture()?;
     let store = store().await?;
     let calls = Arc::new(AtomicUsize::new(0));

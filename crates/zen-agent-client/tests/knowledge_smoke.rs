@@ -138,9 +138,9 @@ impl KnowledgeControl for FakeKnowledgeControl {
             _ => {}
         }
         let mut second = first.clone();
-        second.citation.as_mut().map(|citation| {
+        if let Some(citation) = second.citation.as_mut() {
             citation.title = "附录".to_owned();
-        });
+        }
         second.backend_rank = 2;
         Ok(Response::new(SearchKnowledgeReply {
             hits: vec![first, second],

@@ -1,19 +1,19 @@
 use anyhow::Result;
-use std::sync::{Mutex, MutexGuard};
 use tempfile::NamedTempFile;
+use tokio::sync::{Mutex, MutexGuard};
 use zen_agent_adapters::{CredentialDefinition, LocalCredentialPool};
 use zen_agent_domain::{CredentialKind, CredentialReference, CredentialScope, CredentialState};
 use zen_agent_ports::{CredentialLookupRequest, CredentialPoolPort, CredentialReadinessQuery};
 
-static ENV_LOCK: Mutex<()> = Mutex::new(());
+static ENV_LOCK: Mutex<()> = Mutex::const_new(());
 
-fn env_lock() -> MutexGuard<'static, ()> {
-    ENV_LOCK.lock().expect("env lock poisoned")
+async fn env_lock() -> MutexGuard<'static, ()> {
+    ENV_LOCK.lock().await
 }
 
 #[tokio::test]
 async fn env_credential_reports_configured_without_secret_value() -> Result<()> {
-    let _guard = env_lock();
+    let _guard = env_lock().await;
     std::env::set_var("ZEN_AGENT_TEST_M2_API_KEY", "sk-m2-secret-value");
     let pool = LocalCredentialPool::new(vec![CredentialDefinition::env(
         CredentialReference::new("provider.openai.default")?,
@@ -44,7 +44,7 @@ async fn env_credential_reports_configured_without_secret_value() -> Result<()> 
 
 #[tokio::test]
 async fn env_credential_reports_missing_env_key_without_reading_secret() -> Result<()> {
-    let _guard = env_lock();
+    let _guard = env_lock().await;
     std::env::remove_var("ZEN_AGENT_TEST_M2_MISSING");
     let pool = LocalCredentialPool::new(vec![CredentialDefinition::env(
         CredentialReference::new("provider.missing.default")?,
@@ -106,7 +106,7 @@ async fn disabled_file_and_test_stub_states_are_redacted_metadata_only() -> Resu
 
 #[tokio::test]
 async fn mcp_env_credential_resolves_only_for_matching_mcp_reference() -> Result<()> {
-    let _guard = env_lock();
+    let _guard = env_lock().await;
     std::env::set_var("ZEN_AGENT_TEST_MCP_SECRET", "sk-live-secret");
     let pool = LocalCredentialPool::new(vec![CredentialDefinition::env(
         CredentialReference::new("credential.mcp.docs")?,
@@ -128,7 +128,7 @@ async fn mcp_env_credential_resolves_only_for_matching_mcp_reference() -> Result
 
 #[tokio::test]
 async fn mcp_secret_resolution_rejects_missing_disabled_and_non_mcp_references() -> Result<()> {
-    let _guard = env_lock();
+    let _guard = env_lock().await;
     std::env::remove_var("ZEN_AGENT_TEST_MCP_MISSING");
     let mut disabled = CredentialDefinition::env(
         CredentialReference::new("credential.mcp.disabled")?,

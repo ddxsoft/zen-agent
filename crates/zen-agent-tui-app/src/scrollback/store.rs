@@ -405,6 +405,8 @@ fn refresh_code_checkpoints(state: &mut RichBlockState) {
 
 fn segment_ranges(text: &str) -> Vec<Range<usize>> {
     if text.is_empty() {
+        #[allow(clippy::single_range_in_vec_init)]
+        // Empty text still needs one addressable segment.
         return vec![0..0];
     }
 

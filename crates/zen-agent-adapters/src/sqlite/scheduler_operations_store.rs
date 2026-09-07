@@ -549,6 +549,7 @@ async fn fetch_operational_in_tx(
         .transpose()
 }
 
+#[allow(clippy::too_many_arguments)] // Audit columns stay explicit at the transactional boundary.
 async fn insert_audit(
     transaction: &mut Transaction<'_, Sqlite>,
     action: SchedulerOperatorAction,

@@ -36,7 +36,7 @@ read_only = true
     assert_eq!(config.server_id, "docs");
     assert_eq!(config.transport, "stdio");
     assert_eq!(config.env_keys, vec!["DOCS_TOKEN".to_owned()]);
-    assert_eq!(config.read_only, true);
+    assert!(config.read_only);
     assert!(!format!("{config:?}").contains("secret"));
     Ok(())
 }
@@ -611,7 +611,7 @@ read_only = true
     let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
 
     assert_eq!(report.configs.len(), 1);
-    assert_eq!(report.configs[0].enabled, false);
+    assert!(!report.configs[0].enabled);
     assert_eq!(report.disabled_count, 1);
     Ok(())
 }
@@ -637,7 +637,7 @@ allowed_tool_names = ["tavily_search"]
     let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert_eq!(report.configs.len(), 1);
-    assert_eq!(report.configs[0].operator_attest_read_only, true);
+    assert!(report.configs[0].operator_attest_read_only);
     Ok(())
 }
 

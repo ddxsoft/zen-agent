@@ -231,11 +231,12 @@ async fn source_policy_offline_mode_blocks_allowlisted_source() -> Result<()> {
 }
 
 fn bootstrap_config(cache_dir: String) -> ManagedRuntimeConfig {
-    let mut config = ManagedRuntimeConfig::default();
-    config.prefer_system = false;
-    config.auto_download_fallback = true;
-    config.cache_dir = Some(cache_dir);
-    config
+    ManagedRuntimeConfig {
+        prefer_system: false,
+        auto_download_fallback: true,
+        cache_dir: Some(cache_dir),
+        ..ManagedRuntimeConfig::default()
+    }
 }
 
 fn disabled_source_policy() -> RuntimeSourcePolicy {

@@ -405,7 +405,7 @@ fn sample_pkce_job(job_id: &str, now: OffsetDateTime) -> Result<McpOAuthPkceAuth
 }
 
 fn hex_digest(ch: char) -> String {
-    std::iter::repeat(ch).take(64).collect()
+    std::iter::repeat_n(ch, 64).collect()
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {

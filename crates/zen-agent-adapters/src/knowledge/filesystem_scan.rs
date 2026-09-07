@@ -531,6 +531,15 @@ fn is_reparse_attribute(attributes: u32) -> bool {
     attributes & 0x400 != 0
 }
 
+#[allow(dead_code)]
+fn _frozen_chunk_bounds() -> (usize, usize, usize) {
+    (
+        MAX_FILESYSTEM_CHUNKS_PER_FILE,
+        MAX_FILESYSTEM_TOTAL_CHUNKS,
+        MAX_FILESYSTEM_EXCERPT_BYTES,
+    )
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     #[test]
@@ -591,13 +600,4 @@ mod reader_tests {
         assert!(report.truncated);
         assert!(!format!("{report:?}").contains("private raw denial"));
     }
-}
-
-#[allow(dead_code)]
-fn _frozen_chunk_bounds() -> (usize, usize, usize) {
-    (
-        MAX_FILESYSTEM_CHUNKS_PER_FILE,
-        MAX_FILESYSTEM_TOTAL_CHUNKS,
-        MAX_FILESYSTEM_EXCERPT_BYTES,
-    )
 }

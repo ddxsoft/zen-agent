@@ -130,6 +130,7 @@ fn sensitive_env_name(name: &str) -> bool {
         || upper.contains("BEARER")
 }
 
+#[allow(clippy::too_many_arguments)] // Serializes the fixed executable evidence envelope.
 fn local_executable_output_json(
     manifest: &LocalExecutableToolManifestSnapshot,
     exit_status: i32,

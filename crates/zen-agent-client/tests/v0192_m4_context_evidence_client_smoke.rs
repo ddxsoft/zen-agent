@@ -78,19 +78,19 @@ impl DiagnosticsControl for EvidenceDiagnosticsServer {
 
         if session_id != "legacy" {
             let unknown = session_id == "unknown";
-            let unsafe_inputs = (session_id == "unsafe")
-                .then(|| {
-                    serde_json::from_str::<serde_json::Value>(include_str!(
-                        "../../../scripts/fixtures/v0192-m4-context-evidence-safety-corpus.json"
-                    ))
-                    .unwrap()
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|case| case["input"].as_str().unwrap().to_owned())
-                    .collect::<Vec<_>>()
-                })
-                .unwrap_or_else(|| vec!["shareable_fact".to_owned()]);
+            let unsafe_inputs = if session_id == "unsafe" {
+                serde_json::from_str::<serde_json::Value>(include_str!(
+                    "../../../scripts/fixtures/v0192-m4-context-evidence-safety-corpus.json"
+                ))
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|case| case["input"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+            } else {
+                vec!["shareable_fact".to_owned()]
+            };
             reply.context_control_evidence_v2 = Some(ContextControlEvidenceV2Snapshot {
                 schema_revision: if session_id == "future-root" { 3 } else { 2 },
                 budget: Some(BudgetEvidenceV2Snapshot {
@@ -191,7 +191,6 @@ impl DiagnosticsControl for EvidenceDiagnosticsServer {
                     },
                     ..Default::default()
                 }),
-                ..Default::default()
             });
             reply.context_evidence_authority_source = "v2_section".to_owned();
         }

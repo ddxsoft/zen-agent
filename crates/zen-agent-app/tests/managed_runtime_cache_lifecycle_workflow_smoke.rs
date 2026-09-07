@@ -112,9 +112,10 @@ async fn cache_lifecycle_workflow_proposal_is_dry_run_until_explicit_apply() -> 
 }
 
 fn cache_config(cache_root: &std::path::Path) -> ManagedRuntimeConfig {
-    let mut config = ManagedRuntimeConfig::default();
-    config.cache_dir = Some(cache_root.to_string_lossy().to_string());
-    config
+    ManagedRuntimeConfig {
+        cache_dir: Some(cache_root.to_string_lossy().to_string()),
+        ..ManagedRuntimeConfig::default()
+    }
 }
 
 fn temp_cache_root(name: &str) -> std::path::PathBuf {

@@ -3,25 +3,6 @@ use std::time::Duration;
 use zen_agent_proto::control::health_control_client::HealthControlClient;
 use zen_agent_proto::control::HealthCheckRequest;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn probe_rpc_status_uses_shared_redaction() {
-        let err = rpc_status_error(tonic::Status::unauthenticated(
-            "approval_token=APPROVAL_TOKEN_M4_SENTINEL",
-        ));
-        match err {
-            ClientError::RpcFailed { message, .. } => {
-                assert!(!message.contains("APPROVAL_TOKEN_M4_SENTINEL"));
-                assert!(message.contains("[REDACTED]"));
-            }
-            other => panic!("expected RpcFailed, got {other:?}"),
-        }
-    }
-}
-
 pub async fn probe_service(endpoint: &str, timeout: Duration) -> Result<(), ClientError> {
     validate_endpoint(endpoint)?;
     let endpoint_owned = endpoint.to_owned();
@@ -59,4 +40,23 @@ pub async fn probe_service(endpoint: &str, timeout: Duration) -> Result<(), Clie
 
 fn rpc_status_error(status: tonic::Status) -> ClientError {
     crate::connect::map_status(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_rpc_status_uses_shared_redaction() {
+        let err = rpc_status_error(tonic::Status::unauthenticated(
+            "approval_token=APPROVAL_TOKEN_M4_SENTINEL",
+        ));
+        match err {
+            ClientError::RpcFailed { message, .. } => {
+                assert!(!message.contains("APPROVAL_TOKEN_M4_SENTINEL"));
+                assert!(message.contains("[REDACTED]"));
+            }
+            other => panic!("expected RpcFailed, got {other:?}"),
+        }
+    }
 }

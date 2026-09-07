@@ -47,16 +47,11 @@ pub struct ChatSubmitPromptCommand {
     pub skill_names: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChatEventMode {
+    #[default]
     Stream,
     Poll,
-}
-
-impl Default for ChatEventMode {
-    fn default() -> Self {
-        Self::Stream
-    }
 }
 
 impl FromStr for ChatEventMode {

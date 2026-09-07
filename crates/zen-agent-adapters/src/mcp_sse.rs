@@ -383,8 +383,6 @@ fn classify_sse_mcp_error(error: &anyhow::Error) -> &'static str {
         "mcp.sse.negotiation_failed"
     } else if message.contains("timeout") {
         "mcp.sse.request_timeout"
-    } else if message.contains("tls") || message.contains("certificate") {
-        "mcp.sse.negotiation_failed"
     } else {
         "mcp.sse.negotiation_failed"
     }

@@ -29,8 +29,7 @@ impl ProviderCheckStorePort for InMemoryProviderCheckStore {
             .unwrap()
             .iter()
             .rev()
-            .filter(|evidence| evidence.profile_name == profile_name)
-            .next()
+            .find(|evidence| evidence.profile_name == profile_name)
             .cloned())
     }
 }

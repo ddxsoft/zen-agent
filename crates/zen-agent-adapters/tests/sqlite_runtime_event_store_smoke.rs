@@ -164,7 +164,7 @@ async fn sqlite_runtime_event_store_round_trips_streaming_event_kinds() -> Resul
         })
         .await?;
 
-    let kinds = vec![
+    let kinds = [
         RuntimeEventKind::ModelCallStarted,
         RuntimeEventKind::AssistantDelta,
         RuntimeEventKind::AssistantThinkingDelta,

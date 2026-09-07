@@ -188,7 +188,7 @@ async fn hook_registry_port_returns_readiness_without_execution() -> Result<()> 
         })
         .await?;
     assert_eq!(eligible.len(), 1);
-    assert_eq!(eligible[0].matched, true);
+    assert!(eligible[0].matched);
     assert!(!serde_json::to_string(&eligible)?.contains("sk-live-secret"));
     Ok(())
 }

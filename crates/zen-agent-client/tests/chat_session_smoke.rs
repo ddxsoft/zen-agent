@@ -22,8 +22,10 @@ async fn watcher_establish_stream_attempts_connection_before_first_batch() {
 #[tokio::test]
 async fn watcher_establish_poll_is_immediate_and_idempotent() {
     let driver = ChatSessionDriver::new("http://127.0.0.1:1", "session-1");
-    let mut config = ChatEventLoopConfig::default();
-    config.event_mode = ChatEventMode::Poll;
+    let config = ChatEventLoopConfig {
+        event_mode: ChatEventMode::Poll,
+        ..ChatEventLoopConfig::default()
+    };
     let mut watcher = driver
         .watch_events(23, config)
         .await

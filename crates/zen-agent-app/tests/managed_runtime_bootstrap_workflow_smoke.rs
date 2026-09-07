@@ -255,8 +255,10 @@ impl RuntimeResolverPort for StubResolver {
 }
 
 fn bootstrap_config() -> ManagedRuntimeConfig {
-    let mut config = ManagedRuntimeConfig::default();
-    config.auto_download_fallback = true;
+    let mut config = ManagedRuntimeConfig {
+        auto_download_fallback: true,
+        ..ManagedRuntimeConfig::default()
+    };
     config.node.download_source = Some("fixture://node/v22.11.0".to_owned());
     config.node.checksum = Some("sha256:test".to_owned());
     config

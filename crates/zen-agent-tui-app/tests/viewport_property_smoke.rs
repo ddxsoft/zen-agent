@@ -6,7 +6,7 @@ use zen_agent_tui_app::scrollback::{
 #[test]
 fn follow_stops_on_upscroll_counts_new_blocks_and_jump_restores_bottom() {
     let mut index = PrefixHeightIndex::default();
-    index.rebuild(std::iter::repeat(1_u32).take(100));
+    index.rebuild(std::iter::repeat_n(1_u32, 100));
     let mut viewport = ViewportState::new(10);
     viewport.jump_to_bottom(&index);
     assert!(viewport.follow());
@@ -26,7 +26,7 @@ fn follow_stops_on_upscroll_counts_new_blocks_and_jump_restores_bottom() {
 #[test]
 fn visible_range_is_bounded_by_viewport_plus_fixed_overscan() {
     let mut index = PrefixHeightIndex::default();
-    index.rebuild(std::iter::repeat(1_u32).take(10_000));
+    index.rebuild(std::iter::repeat_n(1_u32, 10_000));
     let mut viewport = ViewportState::new(20);
     viewport.jump_to_bottom(&index);
     let range = viewport.visible_range(&index);

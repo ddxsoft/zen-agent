@@ -385,8 +385,9 @@ pub enum Confirmation {
     OperatorMutation(PendingOperatorMutation),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum LoadState<T> {
+    #[default]
     Idle,
     Loading {
         effect_id: EffectId,
@@ -397,12 +398,6 @@ pub enum LoadState<T> {
         code: EffectFailureCode,
     },
     Failed(EffectFailureCode),
-}
-
-impl<T> Default for LoadState<T> {
-    fn default() -> Self {
-        Self::Idle
-    }
 }
 
 impl<T> LoadState<T> {

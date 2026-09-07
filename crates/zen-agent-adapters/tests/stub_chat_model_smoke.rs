@@ -6,7 +6,7 @@ use zen_agent_ports::ChatModelPort;
 
 #[tokio::test]
 async fn stub_chat_model_returns_deterministic_assistant_reply() -> Result<()> {
-    let model = zen_agent_adapters::StubChatModel::default();
+    let model = zen_agent_adapters::StubChatModel;
     let reply = model
         .complete(ChatCompletionRequest {
             messages: vec![
@@ -29,7 +29,7 @@ async fn stub_chat_model_returns_deterministic_assistant_reply() -> Result<()> {
 
 #[tokio::test]
 async fn stub_chat_model_can_request_tool_call() -> Result<()> {
-    let model = zen_agent_adapters::StubChatModel::default();
+    let model = zen_agent_adapters::StubChatModel;
     let reply = model
         .complete(ChatCompletionRequest {
             messages: vec![ModelMessage::user("please use a tool to echo hello")],

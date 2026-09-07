@@ -617,7 +617,7 @@ fn enum_label(value: i32, code: &str, known: &[(i32, &str)]) -> String {
     known
         .iter()
         .find_map(|(candidate, label)| (*candidate == value).then_some(*label))
-        .unwrap_or_else(|| "")
+        .unwrap_or("")
         .to_owned()
         .if_empty_unknown(value)
 }

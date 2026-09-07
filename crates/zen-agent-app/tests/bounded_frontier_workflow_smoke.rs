@@ -37,11 +37,11 @@ fn committed_projection_id_selects_exact_registered_candidate() -> Result<()> {
     let mut registry = FrontierCandidateRegistryForTest::default();
     registry.register(
         candidate(1, "initial-candidate", &protected),
-        &[protected.clone()],
+        std::slice::from_ref(&protected),
     )?;
     registry.register(
         candidate(2, "recomputed-candidate", &protected),
-        &[protected.clone()],
+        std::slice::from_ref(&protected),
     )?;
 
     let selected = select_frontier_messages_for_test(

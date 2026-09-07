@@ -1,7 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use std::{
-    path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
     time::Instant,
 };
@@ -437,7 +436,7 @@ fn idle_session() -> SessionRecord {
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {
-    let mut path = PathBuf::from(std::env::temp_dir());
+    let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }

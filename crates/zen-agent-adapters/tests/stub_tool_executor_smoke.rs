@@ -4,7 +4,7 @@ use zen_agent_ports::{ToolExecutionContext, ToolExecutionRequest, ToolExecutorPo
 
 #[tokio::test]
 async fn stub_tool_executor_returns_deterministic_echo_output() -> Result<()> {
-    let executor = StubToolExecutor::default();
+    let executor = StubToolExecutor;
 
     let result = executor
         .execute_tool(ToolExecutionRequest {
