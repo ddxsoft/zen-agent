@@ -56,16 +56,36 @@
     {
       "platform": "windows_native",
       "path": "scripts/probe-v0.20.0-m0-windows-feasibility.ps1",
+      "probe_payload_path": "scripts/probe-v0.20.0-m0-windows-harness.cs",
+      "probe_payload_tokens": [
+        "CreateAppContainerProfile",
+        "UpdateProcThreadAttribute",
+        "CreateProcessW",
+        "PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES",
+        "CREATE_SUSPENDED",
+        "AssignProcessToJobObject",
+        "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE",
+        "JOB_OBJECT_LIMIT_ACTIVE_PROCESS",
+        "JOB_OBJECT_LIMIT_PROCESS_MEMORY"
+      ],
+      "child_payload_path": "scripts/probe-v0.20.0-m0-windows-child.rs",
+      "child_payload_tokens": [
+        "read",
+        "write",
+        "tcp",
+        "udp",
+        "dns",
+        "spawn",
+        "memory",
+        "sleep"
+      ],
       "required_tokens": [
         "CandidateSha",
         "git -C $repo status --porcelain",
         "raw_output_sha256",
         "Windows_NT",
         "DriveFormat",
-        "CreateAppContainerProfile",
-        "UpdateProcThreadAttribute",
-        "CreateProcessW",
-        "wfp_policy_privilege_unavailable",
+        "appcontainer_zero_network_capabilities",
         "BLOCKED"
       ],
       "required_scenarios": [

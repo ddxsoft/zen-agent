@@ -35,6 +35,14 @@ foreach ($runner in @($contract.runners)) {
             Assert-M0Platform ($payloadText.Contains([string]$token)) "payload_token_missing:$($runner.platform):$token"
         }
     }
+    if ($runner.PSObject.Properties.Name -contains 'child_payload_path') {
+        $childPath = Join-Path $repo (([string]$runner.child_payload_path).Replace('/', [IO.Path]::DirectorySeparatorChar))
+        Assert-M0Platform (Test-Path -LiteralPath $childPath -PathType Leaf) "child_payload_missing:$($runner.platform)"
+        $childText = Get-Content -Raw -LiteralPath $childPath
+        foreach ($token in @($runner.child_payload_tokens)) {
+            Assert-M0Platform ($childText.Contains([string]$token)) "child_payload_token_missing:$($runner.platform):$token"
+        }
+    }
 }
 
 Write-Output 'v0.20.0 M0 platform runner source contract status=PASS runners=3'
