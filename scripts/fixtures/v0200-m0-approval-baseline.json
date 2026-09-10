@@ -1,0 +1,44 @@
+{
+  "schema_revision": "v0.20.0-m0-approval-baseline-v1",
+  "ordinary_request_expiry": "none",
+  "acp_request_ttl_seconds": 60,
+  "remember_request_field": "remember_for_profile",
+  "remembered_profile_id": "local",
+  "remembered_scope_shape": "approval_pattern",
+  "policy_owner": "StaticPersonalPolicyEvaluator::for_p4_m4",
+  "workspace_write_decision": "REQUIRE_APPROVAL",
+  "native_shell_decision": "REQUIRE_APPROVAL",
+  "workspace_shell_boundary": "capability_label_only",
+  "post_upgrade_target": "legacy_inactive",
+  "policy_corpus_required_approval_decisions": 4,
+  "source_bindings": [
+    {
+      "path": "crates/zen-agent-domain/src/approval.rs",
+      "anchor": "pub expires_at: Option<OffsetDateTime>"
+    },
+    {
+      "path": "crates/zen-agent-app/src/app/services/task.rs",
+      "anchor": ".then_some(now + time::Duration::seconds(60))"
+    },
+    {
+      "path": "crates/zen-agent-app/src/app/core_types.rs",
+      "anchor": "pub remember_for_profile: bool"
+    },
+    {
+      "path": "crates/zen-agent-app/src/app/composition.rs",
+      "anchor": "local_approval_profile_id: \"local\".to_owned()"
+    },
+    {
+      "path": "crates/zen-agent-domain/src/approval.rs",
+      "anchor": "pub pattern_key: String"
+    },
+    {
+      "path": "crates/zen-agent-adapters/src/policy/static_personal_policy.rs",
+      "anchor": "pub fn for_p4_m4() -> Self"
+    },
+    {
+      "path": "crates/zen-agent-domain/src/sandbox.rs",
+      "anchor": "name: \"WORKSPACE_SHELL\".to_owned()"
+    }
+  ]
+}
