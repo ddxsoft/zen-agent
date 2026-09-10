@@ -1,0 +1,104 @@
+{
+  "schema_revision": "v0.20.0-m0-platform-contract-v1",
+  "runners": [
+    {
+      "platform": "docker",
+      "path": "scripts/probe-v0.20.0-m0-docker-feasibility.ps1",
+      "required_tokens": [
+        "CandidateSha",
+        "git -C $repo status --porcelain",
+        "raw_output_sha256",
+        "ownerToken",
+        "finally",
+        "BLOCKED",
+        "'create','--name'",
+        "docker_single_start_attempt"
+      ],
+      "required_scenarios": [
+        "docker_cli_identity_allowed",
+        "docker_local_daemon_only",
+        "docker_image_prepulled_by_digest",
+        "docker_create_inspect_before_start",
+        "docker_source_read_allowed",
+        "docker_source_write_denied",
+        "docker_tmpfs_write_allowed",
+        "docker_tmpfs_limit_enforced",
+        "docker_ipv4_tcp_denied",
+        "docker_ipv6_tcp_denied",
+        "docker_udp_denied",
+        "docker_dns_denied",
+        "docker_pid_limit_enforced",
+        "docker_memory_limit_enforced",
+        "docker_single_start_attempt",
+        "docker_cleanup_complete"
+      ]
+    },
+    {
+      "platform": "windows_native",
+      "path": "scripts/probe-v0.20.0-m0-windows-feasibility.ps1",
+      "required_tokens": [
+        "CandidateSha",
+        "git -C $repo status --porcelain",
+        "raw_output_sha256",
+        "Windows_NT",
+        "CreateAppContainerProfile",
+        "UpdateProcThreadAttribute",
+        "CreateProcessW",
+        "wfp_policy_privilege_unavailable",
+        "BLOCKED"
+      ],
+      "required_scenarios": [
+        "windows_staging_read_allowed",
+        "windows_staging_write_allowed",
+        "windows_outside_read_denied",
+        "windows_outside_write_denied",
+        "windows_reparse_swap_denied",
+        "windows_ipv4_tcp_denied",
+        "windows_ipv6_tcp_denied",
+        "windows_udp_denied",
+        "windows_dns_denied",
+        "windows_job_child_limit_enforced",
+        "windows_memory_limit_enforced",
+        "windows_suspended_before_evidence",
+        "windows_kill_on_job_close",
+        "windows_cleanup_complete"
+      ]
+    },
+    {
+      "platform": "linux_native",
+      "path": "scripts/probe-v0.20.0-m0-linux-feasibility.sh",
+      "required_tokens": [
+        "set -euo pipefail",
+        "candidate_sha",
+        "git -C \"$repo\" status --porcelain",
+        "raw_output_sha256",
+        "uname -s",
+        "unshare -Ur",
+        "NoNewPrivs",
+        "Seccomp",
+        "cgroup.controllers",
+        "BLOCKED"
+      ],
+      "required_scenarios": [
+        "linux_snapshot_read_allowed",
+        "linux_output_write_allowed",
+        "linux_source_write_denied",
+        "linux_outside_read_denied",
+        "linux_outside_write_denied",
+        "linux_symlink_swap_denied",
+        "linux_mount_escape_denied",
+        "linux_ipv4_tcp_denied",
+        "linux_ipv6_tcp_denied",
+        "linux_udp_denied",
+        "linux_dns_denied",
+        "linux_seccomp_denied_syscall",
+        "linux_cgroup_pid_limit_enforced",
+        "linux_cgroup_memory_limit_enforced",
+        "linux_tmpfs_limit_enforced",
+        "linux_barrier_before_evidence",
+        "linux_kill_process_tree",
+        "linux_cleanup_complete"
+      ]
+    }
+  ]
+}
