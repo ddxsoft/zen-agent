@@ -11,6 +11,7 @@
         "ownerToken",
         "finally",
         "BLOCKED",
+        "not_executed_after_block",
         "'create','--name'",
         "docker_single_start_attempt"
       ],

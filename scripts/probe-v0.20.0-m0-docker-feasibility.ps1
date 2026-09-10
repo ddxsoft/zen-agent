@@ -163,6 +163,11 @@ try {
         if (Test-Path -LiteralPath $tempRoot) { $remaining.Add($tempRoot) }
     }
     $complete = @($scenarios | ForEach-Object { $_.id })
+    foreach ($missingId in @($requiredScenarioIds | Where-Object { $_ -notin $complete })) {
+        $reason = if ($blockedReason) { $blockedReason } else { 'cleanup_not_proven' }
+        Add-Scenario $missingId 'BLOCKED' 1 ([datetimeoffset]::UtcNow) "not_executed_after_block:$reason"
+    }
+    $complete = @($scenarios | ForEach-Object { $_.id })
     $status = if (-not $blockedReason -and $cleanupStatus -eq 'PASS' -and (@($requiredScenarioIds | Where-Object { $_ -notin $complete }).Count -eq 0)) { 'PASS' } else { 'BLOCKED' }
     if ($status -eq 'BLOCKED' -and -not $blockedReason) { $blockedReason = 'required_scenario_missing' }
     Write-Evidence $status $dockerVersion $engineVersion $filesystemMechanism
