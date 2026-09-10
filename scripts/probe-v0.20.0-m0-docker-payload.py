@@ -102,13 +102,33 @@ finally:
             child.wait()
 record("docker_pid_limit_enforced", pid_limit_enforced)
 
+def cgroup_value(path: str, key: str | None = None) -> int:
+    with open(path, "r", encoding="ascii") as handle:
+        content = handle.read().strip()
+    if key is None:
+        return int(content)
+    values = dict(line.split() for line in content.splitlines())
+    return int(values[key])
+
+
+memory_max = cgroup_value("/sys/fs/cgroup/memory.max")
+memory_events_before = cgroup_value("/sys/fs/cgroup/memory.events", "max")
 memory_child = subprocess.run(
-    [sys.executable, "-c", "x=bytearray(192*1024*1024); print(len(x))"],
+    [
+        sys.executable,
+        "-c",
+        "x=bytearray(192*1024*1024); [x.__setitem__(i,1) for i in range(0,len(x),4096)]",
+    ],
     stdin=subprocess.DEVNULL,
     stdout=subprocess.DEVNULL,
     stderr=subprocess.DEVNULL,
     check=False,
 )
-record("docker_memory_limit_enforced", memory_child.returncode != 0)
+memory_events_after = cgroup_value("/sys/fs/cgroup/memory.events", "max")
+record(
+    "docker_memory_limit_enforced",
+    memory_max == 128 * 1024 * 1024
+    and (memory_child.returncode != 0 or memory_events_after > memory_events_before),
+)
 
 print(json.dumps({"schema_revision": "zen_m0_probe_v1", "scenarios": results}, separators=(",", ":")))
