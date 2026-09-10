@@ -50,6 +50,18 @@ function Invoke-Docker([string]$DockerPath, [string[]]$Arguments) {
     return [ordered]@{ ExitCode = $LASTEXITCODE; Text = ($lines -join "`n") }
 }
 
+function Get-BlockedReason([string]$Message) {
+    $singleLine = ($Message -replace '[\r\n]+',' ').Trim()
+    if ($singleLine -match '^(candidate_sha_mismatch:[0-9a-f]{40}|workspace_not_clean|hostile_control_environment:[A-Z_]+|image_not_prepulled|container_id_invalid|container_inspect_failed|prestart_inspection_mismatch|owner_token_mismatch|cap_drop_missing|no_new_privileges_missing|probe_scenario_failed:[a-z0-9_]+)$') {
+        return $Matches[1]
+    }
+    if ($singleLine.StartsWith('non_local_daemon:')) { return 'non_local_daemon' }
+    if ($singleLine.StartsWith('docker_version_failed:')) { return 'docker_version_failed' }
+    if ($singleLine.StartsWith('container_create_failed:')) { return 'container_create_failed' }
+    if ($singleLine.StartsWith('probe_failed:')) { return 'probe_process_failed' }
+    return "probe_infrastructure_error:$(Get-Sha256Text $singleLine)"
+}
+
 function Write-Evidence([string]$Status, [string]$DockerVersion, [string]$EngineVersion, [string]$MechanismFilesystem) {
     $document = [ordered]@{
         schema_revision = 'v0.20.0-m0-feasibility-v1'
@@ -145,7 +157,7 @@ try {
     }
     Add-Scenario 'docker_single_start_attempt' 'PASS' 0 ([datetimeoffset]::UtcNow) $start.Text
 } catch {
-    $blockedReason = ([string]$_.Exception.Message) -replace '[\r\n]+',' '
+    $blockedReason = Get-BlockedReason ([string]$_.Exception.Message)
 } finally {
     if ($containerId) {
         $dockerResolved = @(Get-Command docker -CommandType Application -ErrorAction SilentlyContinue)[0]

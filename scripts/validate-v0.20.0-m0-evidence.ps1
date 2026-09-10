@@ -75,6 +75,7 @@ function Read-Evidence([string]$Path, [string]$ExpectedPlatform, [string]$Expect
         Assert-M0Evidence ($provenance.evidence_sha256 -ceq $digest) "provenance_digest:$ExpectedPlatform"
     } else {
         Assert-M0Evidence (-not [string]::IsNullOrWhiteSpace([string]$doc.blocked_reason)) "blocked_reason:$ExpectedPlatform"
+        Assert-M0Evidence (([string]$doc.blocked_reason).Length -le 512) "blocked_reason_length:$ExpectedPlatform"
     }
     return $doc
 }

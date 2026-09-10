@@ -97,6 +97,13 @@ try {
     Assert-Validator ($schemaResult.ExitCode -eq 1 -and $schemaResult.Output.Contains('unknown_or_missing_fields:linux_native')) 'unknown_field_accepted'
     New-BlockedEvidence 'linux_native' 'Linux' $paths.linux_native
 
+    $unbounded = Get-Content -Raw -LiteralPath $paths.linux_native | ConvertFrom-Json
+    $unbounded.blocked_reason = 'x' * 513
+    [IO.File]::WriteAllText($paths.linux_native, ($unbounded | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    $boundedResult = Invoke-Validator $paths
+    Assert-Validator ($boundedResult.ExitCode -eq 1 -and $boundedResult.Output.Contains('blocked_reason_length:linux_native')) 'unbounded_reason_accepted'
+    New-BlockedEvidence 'linux_native' 'Linux' $paths.linux_native
+
     $falsePass = Get-Content -Raw -LiteralPath $paths.docker_windows | ConvertFrom-Json
     $falsePass.status = 'PASS'
     $falsePass.blocked_reason = ''
@@ -106,7 +113,7 @@ try {
     $provenanceResult = Invoke-Validator $paths
     Assert-Validator ($provenanceResult.ExitCode -eq 1 -and $provenanceResult.Output.Contains('provenance_missing:docker')) 'unproven_pass_accepted'
 
-    Write-Output 'v0.20.0 M0 evidence validator tests status=PASS cases=4'
+    Write-Output 'v0.20.0 M0 evidence validator tests status=PASS cases=5'
 } finally {
     if (Test-Path -LiteralPath $tempRoot) {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force
