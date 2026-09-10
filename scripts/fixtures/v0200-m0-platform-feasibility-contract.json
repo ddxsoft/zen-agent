@@ -4,6 +4,19 @@
     {
       "platform": "docker",
       "path": "scripts/probe-v0.20.0-m0-docker-feasibility.ps1",
+      "probe_payload_path": "scripts/probe-v0.20.0-m0-docker-payload.py",
+      "probe_payload_tokens": [
+        "source_read_allowed",
+        "source_write_denied",
+        "tmpfs_write_allowed",
+        "tmpfs_limit_enforced",
+        "ipv4_tcp_denied",
+        "ipv6_tcp_denied",
+        "udp_denied",
+        "dns_denied",
+        "pid_limit_enforced",
+        "memory_limit_enforced"
+      ],
       "required_tokens": [
         "CandidateSha",
         "git -C $repo status --porcelain",
@@ -12,6 +25,12 @@
         "finally",
         "BLOCKED",
         "not_executed_after_block",
+        "'--context','default'",
+        "'--entrypoint','python3'",
+        "HostConfig.PidsLimit",
+        "HostConfig.Memory",
+        "HostConfig.NanoCpus",
+        "Mounts",
         "'create','--name'",
         "docker_single_start_attempt"
       ],

@@ -27,6 +27,14 @@ foreach ($runner in @($contract.runners)) {
     foreach ($forbidden in @('DEGRADED','SKIP','assume pass','inferred_from_')) {
         Assert-M0Platform (-not $text.Contains($forbidden)) "forbidden_token:$($runner.platform):$forbidden"
     }
+    if ($runner.PSObject.Properties.Name -contains 'probe_payload_path') {
+        $payloadPath = Join-Path $repo (([string]$runner.probe_payload_path).Replace('/', [IO.Path]::DirectorySeparatorChar))
+        Assert-M0Platform (Test-Path -LiteralPath $payloadPath -PathType Leaf) "payload_missing:$($runner.platform)"
+        $payloadText = Get-Content -Raw -LiteralPath $payloadPath
+        foreach ($token in @($runner.probe_payload_tokens)) {
+            Assert-M0Platform ($payloadText.Contains([string]$token)) "payload_token_missing:$($runner.platform):$token"
+        }
+    }
 }
 
 Write-Output 'v0.20.0 M0 platform runner source contract status=PASS runners=3'

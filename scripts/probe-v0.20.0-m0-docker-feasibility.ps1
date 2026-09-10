@@ -46,7 +46,8 @@ function Add-Scenario([string]$Id, [string]$Outcome, [int]$ExitCode, [datetimeof
 }
 
 function Invoke-Docker([string]$DockerPath, [string[]]$Arguments) {
-    $lines = @(& $DockerPath @Arguments 2>&1)
+    $contextArguments = @('--context','default') + $Arguments
+    $lines = @(& $DockerPath @contextArguments 2>&1)
     return [ordered]@{ ExitCode = $LASTEXITCODE; Text = ($lines -join "`n") }
 }
 
@@ -97,6 +98,7 @@ $filesystemMechanism = 'service_owned_snapshot_readonly_bind'
 try {
     [IO.Directory]::CreateDirectory($snapshot) | Out-Null
     [IO.File]::WriteAllText((Join-Path $snapshot 'source-sentinel.txt'), 'm0', [Text.UTF8Encoding]::new($false))
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'probe-v0.20.0-m0-docker-payload.py') -Destination (Join-Path $snapshot 'probe.py')
 
     $actualSha = (git -C $repo rev-parse HEAD).Trim()
     if ($actualSha -cne $CandidateSha) { throw "candidate_sha_mismatch:$actualSha" }
@@ -121,6 +123,7 @@ try {
 
     $image = Invoke-Docker $dockerPath @('image','inspect',$ImageDigest,'--format','{{json .Id}}')
     if ($image.ExitCode -ne 0) { throw 'image_not_prepulled' }
+    $imageId = $image.Text | ConvertFrom-Json
     Add-Scenario 'docker_image_prepulled_by_digest' 'PASS' 0 ([datetimeoffset]::UtcNow) $image.Text
 
     $mountSource = $snapshot
@@ -129,8 +132,8 @@ try {
         '--security-opt','no-new-privileges','--pids-limit','32','--memory','134217728','--cpus','1',
         '--tmpfs','/tmp:rw,noexec,nosuid,size=16777216',
         '--mount',"type=bind,source=$mountSource,target=/workspace,readonly",
-        '--label',"zen-agent.m0.owner=$ownerToken",$ImageDigest,
-        '/usr/local/bin/zen-m0-probe','all','--json'
+        '--label',"zen-agent.m0.owner=$ownerToken",'--entrypoint','python3',$ImageDigest,
+        '-B','/workspace/probe.py'
     )
     $created = Invoke-Docker $dockerPath $createArgs
     if ($created.ExitCode -ne 0) { throw "container_create_failed:$($created.Text)" }
@@ -141,9 +144,16 @@ try {
     if ($inspect.ExitCode -ne 0) { throw 'container_inspect_failed' }
     $inspectJson = ($inspect.Text | ConvertFrom-Json)[0]
     if ($inspectJson.State.Running -or $inspectJson.HostConfig.NetworkMode -ne 'none' -or -not $inspectJson.HostConfig.ReadonlyRootfs) { throw 'prestart_inspection_mismatch' }
+    if ($inspectJson.Image -cne $imageId) { throw 'image_identity_mismatch' }
     if ($inspectJson.Config.Labels.'zen-agent.m0.owner' -ne $ownerToken) { throw 'owner_token_mismatch' }
+    if (@($inspectJson.Config.Entrypoint).Count -ne 1 -or $inspectJson.Config.Entrypoint[0] -ne 'python3') { throw 'entrypoint_mismatch' }
     if (-not (@($inspectJson.HostConfig.CapDrop) -contains 'ALL')) { throw 'cap_drop_missing' }
     if (-not (@($inspectJson.HostConfig.SecurityOpt) -contains 'no-new-privileges')) { throw 'no_new_privileges_missing' }
+    if ($inspectJson.HostConfig.PidsLimit -ne 32) { throw 'pids_limit_mismatch' }
+    if ($inspectJson.HostConfig.Memory -ne 134217728) { throw 'memory_limit_mismatch' }
+    if ($inspectJson.HostConfig.NanoCpus -ne 1000000000) { throw 'cpu_limit_mismatch' }
+    $workspaceMount = @($inspectJson.Mounts | Where-Object { $_.Destination -eq '/workspace' })
+    if ($workspaceMount.Count -ne 1 -or $workspaceMount[0].RW) { throw 'workspace_mount_mismatch' }
     Add-Scenario 'docker_create_inspect_before_start' 'PASS' 0 ([datetimeoffset]::UtcNow) $inspect.Text
 
     $start = Invoke-Docker $dockerPath @('start','--attach',$containerId)
