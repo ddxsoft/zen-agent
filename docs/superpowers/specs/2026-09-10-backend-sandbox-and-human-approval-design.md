@@ -1,13 +1,13 @@
 # Zen Agent Backend Sandbox and Human Approval Design
 
 > Date: 2026-09-10  
-> Status: Approved in conversation; awaiting written-spec review  
+> Status: Approved; amended after written-spec review
 > Scope: backend sandbox execution, sandbox configuration, human approval policy, migration, and verification  
 > Reference implementations inspected: `D:\hermes-agent`, `D:\openhuman`
 
 ## 1. Objective
 
-Replace Zen Agent's capability-label sandbox with an enforceable, fail-closed execution boundary and make human approval policy explicit, configurable, time-bounded, and cryptographically bound to the exact execution plan.
+Replace Zen Agent's capability-label sandbox with an enforceable, fail-closed execution boundary and make human approval policy explicit, configurable, and time-bounded. Each invocation is cryptographically bound to its exact execution plan, while reusable approvals are separately bound to a constrained capability envelope.
 
 The target posture is:
 
@@ -15,7 +15,8 @@ The target posture is:
 - channel, scheduler, untrusted skill/plugin, and MCP stdio execution require Docker;
 - a missing or weaker-than-requested backend never silently falls back to host execution;
 - host execution is a separate, interactive-only elevation path with one-shot approval;
-- approvals authorize an immutable execution plan, not a tool name or a descriptive prompt;
+- one-shot approvals authorize an immutable execution plan, not a tool name or a descriptive prompt;
+- reusable approvals authorize only a separately hashed, policy-derived grant scope whose risk ceiling cannot expand;
 - remembered permission is limited to once, session, or exact-rule-with-TTL scopes;
 - install, destructive, credential, network-expansion, and host-elevation actions are never persistently remembered.
 
@@ -176,7 +177,7 @@ trait SandboxRuntimePort {
 
 `SandboxAttestation` records the backend kind/version, supported controls, image digest where relevant, and an attestation digest. `prepare` rejects any plan whose required controls are not attested. `SandboxLease` is short-lived, non-serializable as authority, scoped to one execution, and destroyed on every terminal path.
 
-### 4.5 Immutable execution plan
+### 4.5 Exact execution identity and reusable grant identity
 
 `SandboxExecutionPlan` includes:
 
@@ -193,7 +194,19 @@ trait SandboxRuntimePort {
 - normalized action digest and risk assessment;
 - approval requirement and legal approval scopes.
 
-`plan_digest` is SHA-256 over deterministic canonical serialization of these fields. Execution revalidates the digest after approval and before lease creation.
+Two independent SHA-256 digests are derived with deterministic canonical serialization and explicit domain-separation prefixes:
+
+- `execution_plan_digest` identifies exactly one invocation. It covers every field above, including normalized arguments or content digest, exact paths, backend attestation, mounts, network policy, environment names, resource limits, action risk, and approval requirement. Any material input or plan change produces a new digest. The service recomputes it after approval and immediately before lease creation; a mismatch makes the request stale.
+- `grant_scope_digest` identifies only the reusable capability envelope that policy is willing to remember. It covers schema and policy revision, scope kind, session and workspace identity where applicable, allowed tool or closed server-defined tool-family identity, risk ceiling, backend class, authorization root, mount modes, network ceiling, environment-name ceiling, and resource ceilings. Expiry and revocation state are checked independently so otherwise identical grants remain discoverable. The digest is an index and integrity check; authorization also compares the canonical structured scope fields.
+
+The reusable envelope deliberately excludes variable action data only where the policy permits variation:
+
+- a `workspace_write` session grant may vary target paths and edit content, but every path must still normalize beneath the same workspace root, pass sensitive-path checks, use an allowed brokered filesystem tool, and remain within the original mount and risk envelope;
+- a `process_execute` session grant may vary command arguments only inside the same verified sandbox with the same workspace/mount/network/environment ceilings. Every invocation is reclassified. A command classified as network, install, destructive, credential access, or host elevation cannot match this grant;
+- an `exact_rule` grant includes the canonical action identity and therefore matches only the same normalized command or operation rule, even though each invocation still receives its own `execution_plan_digest`;
+- a `once` decision is bound only to `execution_plan_digest`, is consumed atomically, and never creates reusable authority.
+
+The service, not the client, constructs both canonical forms. A client-supplied digest is never treated as authority.
 
 ## 5. Configuration
 
@@ -260,7 +273,6 @@ Recommended configuration:
     "allowed_scopes": ["once", "session", "exact_rule"],
     "session_grant_ttl_seconds": 28800,
     "exact_rule_grant_ttl_seconds": 86400,
-    "bind_to_plan_digest": true,
     "require_execution_audit": true,
     "background_without_operator": "deny",
     "risk_rules": {
@@ -276,6 +288,8 @@ Recommended configuration:
   }
 }
 ```
+
+Binding to both `execution_plan_digest` and `grant_scope_digest` is a non-configurable security invariant, so the configuration exposes no switch that can disable either binding.
 
 The literal `<release-digest>` is documentation notation. Generated runtime configuration must contain a real OCI image digest supplied by release packaging; the configuration validator rejects this placeholder and rejects mutable tags outside an explicitly marked development build.
 
@@ -312,9 +326,9 @@ Rules compose toward the most restrictive outcome: `DENY` wins over approval, an
 
 ### 6.2 Approval scopes
 
-- `once`: bound to one request and consumed atomically before execution.
-- `session`: bound to session, workspace, tool, risk classes, and the permitted plan subset; maximum TTL eight hours.
-- `exact_rule`: bound to canonical action identity, workspace identity, backend, mounts, network rules, environment names, tool descriptor, and policy revision; maximum TTL 24 hours.
+- `once`: bound to one `execution_plan_digest` and consumed atomically before execution.
+- `session`: bound by `grant_scope_digest` to session, workspace, allowed tool family, risk ceiling, and the permitted plan subset; maximum TTL eight hours.
+- `exact_rule`: bound by `grant_scope_digest` to canonical action identity, workspace identity, backend, mounts, network rules, environment names, tool descriptor, and policy revision; maximum TTL 24 hours.
 
 Install, destructive, credential, network-expansion, and host-elevation plans allow only `once`. Credential access is denied by default and needs a separately designed credential broker before it can become approvable.
 
@@ -330,7 +344,7 @@ Persist and project:
 - risk class and reason codes;
 - normalized safe action summary and redacted argument shape;
 - backend, mounts, network, resources, and environment-name summary;
-- `plan_digest` and policy revision;
+- `execution_plan_digest`, `grant_scope_digest`, canonical grant-scope fields, and policy revision;
 - legal approval scopes and expiry;
 - state, decision scope, decision actor, note, and timestamps;
 - execution id and final execution outcome.
@@ -341,7 +355,7 @@ Raw secret values, raw credentials, bearer-derived ids, and unrestricted command
 
 ```text
 PENDING
-  ├─ approve + valid digest/TTL/scope ─> APPROVED ─> CONSUMED ─> EXECUTED
+  ├─ approve + valid execution digest/TTL/scope ─> APPROVED ─> CONSUMED ─> EXECUTED
   │                                                    ├─ SUCCEEDED
   │                                                    ├─ FAILED
   │                                                    └─ ABORTED
@@ -359,7 +373,7 @@ The existing `remember_for_profile: bool` field remains temporarily accepted:
 
 - `false` maps to `once`;
 - `true` requests `exact_rule`, but the server downgrades it to `once` when policy forbids reuse;
-- every created reusable grant has a TTL and plan/policy binding;
+- every created reusable grant has a TTL, structured scope, `grant_scope_digest`, and policy binding;
 - new protocol surfaces use an explicit `approval_scope` enum;
 - clients display the effective scope returned by the service rather than assuming the requested scope was granted.
 
@@ -372,16 +386,17 @@ Existing remembered approvals are migrated to `legacy_inactive` audit entries. T
 3. Classify effects and risk.
 4. Resolve the sandbox plan from origin and configuration.
 5. Probe the chosen backend and attach attested capabilities.
-6. Reject capability mismatch or compute the canonical plan digest.
-7. Persist the policy decision and pre-execution audit record.
-8. If approval is required, create the approval envelope and suspend the supervised continuation.
-9. Resolve approval through a correlated request carrying the selected scope.
-10. Re-normalize and re-hash immediately before execution.
-11. Atomically consume a one-shot request or validate an unexpired reusable grant.
-12. Prepare the sandbox lease and record its opaque execution identity.
-13. Execute with bounded input, output, time, memory, CPU, PIDs, disk, mounts, network, and environment.
-14. Terminate the lease and process tree on success, error, cancellation, or timeout.
-15. Persist terminal execution evidence and resume the task with a bounded, redacted tool outcome.
+6. Reject capability mismatch or compute `execution_plan_digest` plus the policy-legal candidate `grant_scope_digest` values.
+7. Look up an unexpired reusable grant by digest, then compare its canonical structured fields and re-run risk classification; a digest alone never authorizes execution.
+8. Persist the policy decision and pre-execution audit record.
+9. If no valid grant covers the action, create an approval envelope showing the exact action and each legal scope, then suspend the supervised continuation.
+10. Resolve approval through a correlated request carrying the selected scope. A reusable decision creates a server-derived structured grant and `grant_scope_digest`; a one-shot decision records only the exact execution binding.
+11. Re-normalize, reclassify, and recompute both digests immediately before execution.
+12. Atomically consume the one-shot request or validate the unexpired reusable grant and its risk ceiling.
+13. Prepare the sandbox lease and record its opaque execution identity.
+14. Execute with bounded input, output, time, memory, CPU, PIDs, disk, mounts, network, and environment.
+15. Terminate the lease and process tree on success, error, cancellation, or timeout.
+16. Persist terminal execution evidence and resume the task with a bounded, redacted tool outcome.
 
 ## 8. Failure and Recovery
 
@@ -390,7 +405,9 @@ Existing remembered approvals are migrated to `legacy_inactive` audit entries. T
 - image not present or digest mismatch: deny with `sandbox.image_unavailable` or `sandbox.image_stale`;
 - invalid mount or symlink escape: deny with `sandbox.filesystem_escape`;
 - requested network outside policy: deny with `sandbox.network_denied`;
-- plan changed after approval: close the request as `STALE` and require a new approval;
+- exact execution plan changed after approval: close the request as `STALE` and require a new approval;
+- reusable grant scope mismatch: do not auto-authorize; retain the old grant until expiry or revocation and evaluate the new action normally;
+- policy, tool descriptor, workspace identity, or backend trust revision changed: invalidate affected reusable grants and require a new approval;
 - approval timeout/disconnect/cancellation: deny and tear down waiter, routing, and lease state;
 - execution timeout: terminate the complete container/process tree and record `ABORTED`;
 - pre-execution audit failure: do not execute;
@@ -402,7 +419,7 @@ Existing remembered approvals are migrated to `legacy_inactive` audit entries. T
 
 ### P0: Contract, Docker, and configurable approval
 
-- introduce domain types, canonical serialization, and digests;
+- introduce domain types, domain-separated canonical serialization, `execution_plan_digest`, and `grant_scope_digest`;
 - extend service profile parsing and validation;
 - add `SandboxRuntimePort` and Docker CLI adapter;
 - route shell, local skill/plugin, and MCP stdio execution through the port;
@@ -431,7 +448,7 @@ Existing remembered approvals are migrated to `legacy_inactive` audit entries. T
 
 ### 10.1 Domain and configuration
 
-- deterministic canonical plan serialization and digest tests;
+- deterministic, domain-separated execution-plan and grant-scope serialization/digest tests;
 - risk-composition and unknown-input fail-closed tests;
 - approval-scope and TTL boundary tests;
 - deny-unknown-field, invalid-range, mutable-image, and weakening-override tests;
@@ -454,6 +471,8 @@ Existing remembered approvals are migrated to `legacy_inactive` audit entries. T
 - approve/deny/expire/stale/orphan state transitions;
 - concurrent decision and single-use consume races;
 - session and exact-rule grant expiry and revocation;
+- session-grant reuse across ordinary workspace edits and no-network sandboxed build/test commands;
+- grant rejection when a varied action crosses its path, tool-family, backend, mount, network, environment, resource, or risk ceiling;
 - high-risk once-only enforcement;
 - plan mutation between preview and execute;
 - restart with pending approval cannot execute an old action;
@@ -483,6 +502,7 @@ The redesign is complete only when all of the following are true:
 8. Cancellation and timeout terminate the full process tree or container.
 9. Pre-execution audit failure prevents execution; terminal-audit failure blocks subsequent external effects until repaired.
 10. Tests demonstrate fail-closed behavior on Windows, Linux, and Docker paths.
+11. With the operator selecting `session`, a representative routine-coding sequence of arbitrary reads, multiple brokered workspace edits, and multiple no-network/non-install/non-destructive sandboxed build or test commands requires at most one workspace-write approval and one process-execute approval for that session; any network, install, destructive, credential, or host-elevation action is excluded from those grants.
 
 ## 12. Explicit Non-Goals
 
