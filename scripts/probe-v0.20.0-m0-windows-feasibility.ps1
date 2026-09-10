@@ -202,9 +202,16 @@ try {
         $positive = [Net.Sockets.UdpClient]::new()
         $null = $positive.Send([byte[]](1),1,'127.0.0.1',$port)
         $positive.Dispose()
+        $remote = [Net.IPEndPoint]::new([Net.IPAddress]::Any,0)
+        $positivePayload = $udpListener.Receive([ref]$remote)
+        if ($positivePayload.Length -ne 1) { throw 'positive_control_failed:windows_udp_denied' }
+        $udpListener.Client.ReceiveTimeout = 750
         $start = [datetimeoffset]::UtcNow
         $result = Invoke-FixedChild @('udp','127.0.0.1',[string]$port)
-        Assert-Scenario 'windows_udp_denied' ($result.ExitCode -ne 0) $result $start
+        $packetReceived = $false
+        try { $null = $udpListener.Receive([ref]$remote); $packetReceived = $true } catch [Net.Sockets.SocketException] {}
+        $observation = [ordered]@{ child = $result; packet_received = $packetReceived }
+        Assert-Scenario 'windows_udp_denied' (-not $packetReceived) $observation $start
     } finally { $udpListener.Dispose() }
 
     if (@([Net.Dns]::GetHostAddresses('example.com')).Count -eq 0) { throw 'positive_control_failed:windows_dns_denied' }
