@@ -1,0 +1,111 @@
+{
+  "schema_revision": "v0.20.0-m0-process-inventory-v1",
+  "entries": [
+    {
+      "id": "native_shell",
+      "path": "crates/zen-agent-adapters/src/tools/native_tool_executor.rs",
+      "anchors": [
+        "tokio::process::Command::new(shell_host);",
+        "tokio::process::Command::new(\"/bin/sh\");"
+      ],
+      "production": true,
+      "input_control": "opaque_user_command",
+      "execution_mode": "OneShot",
+      "current_boundary": "capability_label_host_spawn",
+      "target_operation_kind": "OPAQUE_SHELL",
+      "target_backend": "native_preferred_or_verified_docker",
+      "migration_milestone": "M5",
+      "review_owner": "sandbox_runtime"
+    },
+    {
+      "id": "local_skill_executable",
+      "path": "crates/zen-agent-adapters/src/tools/local_skill_executable_tool_executor.rs",
+      "anchors": [
+        "tokio::process::Command::new(command_path);"
+      ],
+      "production": true,
+      "input_control": "extension_manifest_command",
+      "execution_mode": "OneShot",
+      "current_boundary": "capability_label_host_spawn",
+      "target_operation_kind": "LOCAL_SKILL_EXECUTABLE",
+      "target_backend": "docker_required",
+      "migration_milestone": "M5",
+      "review_owner": "extension_runtime"
+    },
+    {
+      "id": "local_plugin_executable",
+      "path": "crates/zen-agent-adapters/src/tools/local_plugin_executable_tool_executor.rs",
+      "anchors": [
+        "tokio::process::Command::new(command_path);"
+      ],
+      "production": true,
+      "input_control": "extension_manifest_command",
+      "execution_mode": "OneShot",
+      "current_boundary": "capability_label_host_spawn",
+      "target_operation_kind": "LOCAL_PLUGIN_EXECUTABLE",
+      "target_backend": "docker_required",
+      "migration_milestone": "M5",
+      "review_owner": "extension_runtime"
+    },
+    {
+      "id": "mcp_stdio_session",
+      "path": "crates/zen-agent-adapters/src/mcp_stdio_session.rs",
+      "anchors": [
+        "Command::new(command);"
+      ],
+      "production": true,
+      "input_control": "operator_registry_command_and_args",
+      "execution_mode": "ProcessSession",
+      "current_boundary": "direct_long_lived_host_child",
+      "target_operation_kind": "MCP_STDIO_SERVER",
+      "target_backend": "docker_required",
+      "migration_milestone": "M5",
+      "review_owner": "mcp_runtime"
+    },
+    {
+      "id": "managed_runtime_version_probe",
+      "path": "crates/zen-agent-adapters/src/managed_runtime.rs",
+      "anchors": [
+        "Command::new(executable).arg(version_arg).output().await?;"
+      ],
+      "production": true,
+      "input_control": "resolved_runtime_path_fixed_version_arg",
+      "execution_mode": "OneShot",
+      "current_boundary": "direct_host_probe",
+      "target_operation_kind": "MANAGED_RUNTIME_VERSION_PROBE",
+      "target_backend": "closed_broker_or_sandbox",
+      "migration_milestone": "M1",
+      "review_owner": "managed_runtime"
+    },
+    {
+      "id": "readonly_git_query",
+      "path": "crates/zen-agent-adapters/src/tools/readonly_git.rs",
+      "anchors": [
+        "Command::new(\"git\")"
+      ],
+      "production": true,
+      "input_control": "server_constructed_git_argv",
+      "execution_mode": "OneShot",
+      "current_boundary": "direct_host_broker",
+      "target_operation_kind": "READONLY_GIT_QUERY",
+      "target_backend": "closed_broker_or_sandbox",
+      "migration_milestone": "M1",
+      "review_owner": "native_tools"
+    },
+    {
+      "id": "windows_test_junction_helper",
+      "path": "crates/zen-agent-app/src/app/services/tool.rs",
+      "anchors": [
+        "std::process::Command::new(\"cmd\")"
+      ],
+      "production": false,
+      "input_control": "test_owned_paths",
+      "execution_mode": "OneShot",
+      "current_boundary": "cfg_test_only",
+      "target_operation_kind": "TEST_HELPER",
+      "target_backend": "excluded_test_helper",
+      "migration_milestone": "M5",
+      "review_owner": "test_infrastructure"
+    }
+  ]
+}
