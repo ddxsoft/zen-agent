@@ -35,8 +35,9 @@ $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administ
 if (-not $isAdmin) { $blocked.Add('wfp_policy_privilege_unavailable') }
 if ([string]::IsNullOrWhiteSpace($env:CI_RUNNER_ID)) { $blocked.Add('protected_runner_identity_missing') }
 
-$volume = Get-Volume -DriveLetter ([IO.Path]::GetPathRoot($repo).Substring(0,1)) -ErrorAction SilentlyContinue
-if (-not $volume -or $volume.FileSystemType -ne 'NTFS') { $blocked.Add('ntfs_required') }
+$driveRoot = [IO.Path]::GetPathRoot($repo)
+$driveFormat = try { [IO.DriveInfo]::new($driveRoot).DriveFormat } catch { '' }
+if ($driveFormat -ne 'NTFS') { $blocked.Add('ntfs_required') }
 foreach ($serviceName in @('bfe','mpssvc')) {
     $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
     if (-not $service -or $service.Status -ne 'Running') { $blocked.Add("service_unavailable:$serviceName") }

@@ -42,6 +42,7 @@
         "git -C $repo status --porcelain",
         "raw_output_sha256",
         "Windows_NT",
+        "DriveFormat",
         "CreateAppContainerProfile",
         "UpdateProcThreadAttribute",
         "CreateProcessW",
