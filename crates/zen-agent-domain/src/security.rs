@@ -1,0 +1,181 @@
+//! Normative v0.20.0 security vocabulary.
+//!
+//! These types describe enforceable authority contracts. They are intentionally
+//! separate from the legacy descriptive `sandbox` and `approval` modules.
+
+use std::collections::BTreeSet;
+
+use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+
+macro_rules! stable_security_enum {
+    ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
+        #[derive(
+            Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+        )]
+        #[serde(rename_all = "snake_case")]
+        pub enum $name {
+            $($variant),+
+        }
+
+        impl $name {
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $wire),+
+                }
+            }
+        }
+    };
+}
+
+stable_security_enum!(RiskClass {
+    Read => "read",
+    WorkspaceWrite => "workspace_write",
+    ProcessExecute => "process_execute",
+    Network => "network",
+    Install => "install",
+    Destructive => "destructive",
+    CredentialAccess => "credential_access",
+    HostElevation => "host_elevation",
+});
+
+stable_security_enum!(ApprovalMode {
+    Allow => "allow",
+    Approve => "approve",
+    ApproveOnce => "approve_once",
+    Deny => "deny",
+});
+
+stable_security_enum!(ApprovalScope {
+    Once => "once",
+    Session => "session",
+    ExactRule => "exact_rule",
+});
+
+stable_security_enum!(ExecutionOrigin {
+    LocalInteractive => "local_interactive",
+    Acp => "acp",
+    Channel => "channel",
+    Scheduler => "scheduler",
+    LocalExecutable => "local_executable",
+    McpStdio => "mcp_stdio",
+    RemoteHttp => "remote_http",
+    RemoteSse => "remote_sse",
+});
+
+stable_security_enum!(BackendKind {
+    BrokeredInProcess => "brokered_in_process",
+    RemoteEgress => "remote_egress",
+    Docker => "docker",
+    WindowsNative => "windows_native",
+    LinuxNative => "linux_native",
+    HostElevated => "host_elevated",
+});
+
+stable_security_enum!(ExecutionMode {
+    OneShot => "one_shot",
+    ProcessSession => "process_session",
+});
+
+stable_security_enum!(ProcessOperationKind {
+    OpaqueShell => "opaque_shell",
+    LocalSkillExecutable => "local_skill_executable",
+    LocalPluginExecutable => "local_plugin_executable",
+    McpStdioServer => "mcp_stdio_server",
+    ManagedRuntimeVersionProbe => "managed_runtime_version_probe",
+    ReadonlyGitQuery => "readonly_git_query",
+    ConstrainedSnapshotBuild => "constrained_snapshot_build",
+    ConstrainedSnapshotTest => "constrained_snapshot_test",
+});
+
+stable_security_enum!(ElevatedOperationKind {
+    PrepullSandboxImage => "prepull_sandbox_image",
+    InstallSandboxPrerequisite => "install_sandbox_prerequisite",
+    RepairSandboxState => "repair_sandbox_state",
+});
+
+impl ApprovalMode {
+    /// Joins two decisions using the explicit security precedence. Enum order is
+    /// deliberately not consulted.
+    pub const fn restrictive_join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Deny, _) | (_, Self::Deny) => Self::Deny,
+            (Self::ApproveOnce, _) | (_, Self::ApproveOnce) => Self::ApproveOnce,
+            (Self::Approve, _) | (_, Self::Approve) => Self::Approve,
+            (Self::Allow, Self::Allow) => Self::Allow,
+        }
+    }
+
+    pub const fn legal_scopes(self) -> &'static [ApprovalScope] {
+        const NONE: &[ApprovalScope] = &[];
+        const ONCE: &[ApprovalScope] = &[ApprovalScope::Once];
+        const REUSABLE: &[ApprovalScope] = &[
+            ApprovalScope::Once,
+            ApprovalScope::Session,
+            ApprovalScope::ExactRule,
+        ];
+
+        match self {
+            Self::Allow | Self::Deny => NONE,
+            Self::Approve => REUSABLE,
+            Self::ApproveOnce => ONCE,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RiskAssessment {
+    classes: BTreeSet<RiskClass>,
+    reason_codes: Vec<String>,
+}
+
+impl RiskAssessment {
+    pub fn new<C, R, S>(classes: C, reason_codes: R) -> Result<Self>
+    where
+        C: IntoIterator<Item = RiskClass>,
+        R: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let classes = classes.into_iter().collect::<BTreeSet<_>>();
+        if classes.is_empty() {
+            bail!("risk assessment must contain at least one risk class");
+        }
+
+        let mut reason_codes = reason_codes
+            .into_iter()
+            .map(Into::into)
+            .collect::<Vec<String>>();
+        for code in &reason_codes {
+            if code.is_empty()
+                || code.len() > 128
+                || code.trim() != code
+                || code.chars().any(char::is_control)
+            {
+                bail!("risk reason code must be trimmed, control-free, and 1..=128 bytes");
+            }
+        }
+        reason_codes.sort_unstable();
+        reason_codes.dedup();
+
+        Ok(Self {
+            classes,
+            reason_codes,
+        })
+    }
+
+    pub fn classes(&self) -> &BTreeSet<RiskClass> {
+        &self.classes
+    }
+
+    pub fn reason_codes(&self) -> &[String] {
+        &self.reason_codes
+    }
+
+    pub fn resolve(&self, rule: impl Fn(RiskClass) -> ApprovalMode) -> ApprovalMode {
+        self.classes
+            .iter()
+            .copied()
+            .map(rule)
+            .fold(ApprovalMode::Allow, ApprovalMode::restrictive_join)
+    }
+}

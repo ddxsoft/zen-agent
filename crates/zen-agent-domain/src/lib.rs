@@ -37,6 +37,7 @@ mod readiness;
 mod runtime_event;
 mod sandbox;
 mod scheduler;
+mod security;
 mod semantic_fold;
 mod session;
 mod session_skill;
@@ -383,6 +384,10 @@ pub use scheduler::{
     SchedulerFailureClass, SchedulerMutationOutcome, SchedulerOperationResultCode,
     SchedulerOperatorAction, SchedulerRecoveryReasonCode, SchedulerRetryDisposition,
     SchedulerWorkKind, SchedulerWorkRef,
+};
+pub use security::{
+    ApprovalMode, ApprovalScope, BackendKind, ElevatedOperationKind, ExecutionMode,
+    ExecutionOrigin, ProcessOperationKind, RiskAssessment, RiskClass,
 };
 pub use semantic_fold::{
     resolve_semantic_fold_runtime, SanitizedFactSeed, SanitizedReferenceSeed, SemanticCostState,
