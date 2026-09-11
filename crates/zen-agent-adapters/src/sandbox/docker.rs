@@ -11,16 +11,21 @@ use zen_agent_domain::{
 };
 
 pub mod control;
+pub mod snapshot;
 pub use control::{
     build_docker_invocation, parse_docker_canary_identity, parse_docker_image_identity,
     parse_docker_version_identity, reject_hostile_docker_environment, verify_cli_file_identity,
     verify_local_endpoint_identity, DockerCanaryIdentity, DockerControlPlane, DockerImageIdentity,
     DockerOperation, DockerVersionIdentity, ProcessDockerCliTransport,
 };
+pub use snapshot::{
+    inspect_docker_service_root_policy, DockerControlMount, DockerOutputCandidate,
+    DockerOutputLimits, DockerSealedSnapshot, DockerSnapshotRequest, DockerSnapshotStore,
+};
 
 const MAX_INVOCATION_ARGV_BYTES: usize = 64 * 1024;
 const MAX_INVOCATION_STDIN_BYTES: usize = 1024 * 1024;
-const MAX_CONTROL_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_CONTROL_OUTPUT_BYTES: usize = 16 * 1024 * 1024 * 1024;
 const MAX_CONTROL_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, PartialEq, Eq)]

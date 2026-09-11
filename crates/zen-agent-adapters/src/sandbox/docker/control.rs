@@ -8,6 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use tokio::io::AsyncReadExt;
 use zen_agent_core::DockerSandboxProfileConfig;
 use zen_agent_domain::{
     BackendFinding, BackendGeneration, CapabilitySet, SandboxAttestation, SandboxControl,
@@ -48,6 +49,7 @@ pub enum DockerOperation {
     ImageInspect,
     CanaryCreate,
     ContainerInspect(String),
+    CopyOutput(String),
     Remove(String),
 }
 
@@ -78,6 +80,16 @@ pub fn build_docker_invocation(
         "--config".to_owned(),
         control_dir.to_string_lossy().into_owned(),
     ];
+    let max_output_bytes = match &operation {
+        DockerOperation::CopyOutput(_) => usize::try_from(
+            config
+                .output_mb
+                .checked_mul(1024 * 1024)
+                .ok_or(DockerTransportError::InvalidInvocation)?,
+        )
+        .map_err(|_| DockerTransportError::InvalidInvocation)?,
+        _ => 1024 * 1024,
+    };
     match operation {
         DockerOperation::Version => argv.extend([
             "version".to_owned(),
@@ -124,6 +136,10 @@ pub fn build_docker_invocation(
                 id,
             ]);
         }
+        DockerOperation::CopyOutput(id) => {
+            validate_container_id(&id)?;
+            argv.extend(["cp".to_owned(), format!("{id}:/output"), "-".to_owned()]);
+        }
         DockerOperation::Remove(id) => {
             validate_container_id(&id)?;
             argv.extend(["rm".to_owned(), "--force".to_owned(), id]);
@@ -135,7 +151,7 @@ pub fn build_docker_invocation(
         sanitized_platform_environment(),
         Vec::new(),
         Duration::from_secs(config.control.control_timeout_seconds),
-        1024 * 1024,
+        max_output_bytes,
     )
 }
 
@@ -621,11 +637,15 @@ fn query_process_path(
 }
 
 #[cfg(windows)]
-fn windows_handle_security_identity(
+struct WindowsAuthority {
+    owner: String,
+    writers: Vec<(String, u32)>,
+}
+
+#[cfg(windows)]
+fn read_windows_handle_authority(
     handle: windows_sys::Win32::Foundation::HANDLE,
-    allowed: &std::collections::BTreeSet<String>,
-    required_owner: Option<&str>,
-) -> Result<SecurityDigest, SandboxRuntimeError> {
+) -> Result<WindowsAuthority, SandboxRuntimeError> {
     use std::ffi::c_void;
     use windows_sys::Win32::Foundation::{LocalFree, GENERIC_WRITE};
     use windows_sys::Win32::Security::Authorization::{
@@ -666,12 +686,7 @@ fn windows_handle_security_identity(
     }
     let result = (|| {
         let owner_sid = sid_string(owner)?;
-        if !allowed.contains(&owner_sid)
-            || required_owner.is_some_and(|required| required != owner_sid)
-        {
-            return Err(backend_unavailable());
-        }
-        let mut identities = vec![format!("owner:{owner_sid}")];
+        let mut writers = Vec::new();
         let write_mask = GENERIC_WRITE
             | FILE_GENERIC_WRITE
             | FILE_WRITE_DATA
@@ -700,14 +715,14 @@ fn windows_handle_security_identity(
             if allowed_ace.Mask & write_mask != 0 {
                 let sid = std::ptr::addr_of!(allowed_ace.SidStart) as PSID;
                 let sid = sid_string(sid)?;
-                if !allowed.contains(&sid) {
-                    return Err(backend_unavailable());
-                }
-                identities.push(format!("write:{sid}:{:08x}", allowed_ace.Mask));
+                writers.push((sid, allowed_ace.Mask));
             }
         }
-        identities.sort();
-        digest_identity(&identities.join("|"))
+        writers.sort();
+        Ok(WindowsAuthority {
+            owner: owner_sid,
+            writers,
+        })
     })();
     fn sid_string(sid: PSID) -> Result<String, SandboxRuntimeError> {
         let mut value = std::ptr::null_mut();
@@ -730,6 +745,131 @@ fn windows_handle_security_identity(
 
     unsafe { LocalFree(descriptor.cast()) };
     result
+}
+
+#[cfg(windows)]
+fn windows_handle_security_identity(
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    allowed: &std::collections::BTreeSet<String>,
+    required_owner: Option<&str>,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    let authority = read_windows_handle_authority(handle)?;
+    if !allowed.contains(&authority.owner)
+        || required_owner.is_some_and(|required| required != authority.owner)
+        || authority
+            .writers
+            .iter()
+            .any(|(sid, _)| !allowed.contains(sid))
+    {
+        return Err(backend_unavailable());
+    }
+    let mut identities = vec![format!("owner:{}", authority.owner)];
+    identities.extend(
+        authority
+            .writers
+            .iter()
+            .map(|(sid, mask)| format!("write:{sid}:{mask:08x}")),
+    );
+    digest_identity(&identities.join("|"))
+}
+
+#[cfg(windows)]
+pub(crate) fn verify_windows_path_authority(
+    path: &Path,
+    policy: &DockerServiceRootPolicy,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    let handle = open_windows_path_for_security(path)?;
+    let security = windows_handle_security_identity(
+        handle,
+        &policy.allowed_write_principals,
+        Some(&policy.service_identity),
+    );
+    let result = security.and_then(|security| {
+        let identity = windows_handle_file_identity(handle)?;
+        digest_identity(&format!(
+            "{}:{}:{}:{}",
+            path.display(),
+            identity.0,
+            identity.1,
+            security.as_str()
+        ))
+    });
+    unsafe { CloseHandle(handle) };
+    result
+}
+
+#[cfg(windows)]
+pub(crate) fn discover_windows_path_authority(
+    path: &Path,
+) -> Result<(String, std::collections::BTreeSet<String>), SandboxRuntimeError> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    let handle = open_windows_path_for_security(path)?;
+    let result = read_windows_handle_authority(handle).map(|authority| {
+        let mut allowed = authority
+            .writers
+            .into_iter()
+            .map(|(sid, _)| sid)
+            .collect::<std::collections::BTreeSet<_>>();
+        allowed.insert(authority.owner.clone());
+        (authority.owner, allowed)
+    });
+    unsafe { CloseHandle(handle) };
+    result
+}
+
+#[cfg(windows)]
+fn open_windows_path_for_security(
+    path: &Path,
+) -> Result<windows_sys::Win32::Foundation::HANDLE, SandboxRuntimeError> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, READ_CONTROL,
+    };
+    let mut wide = path.as_os_str().encode_wide().collect::<Vec<_>>();
+    wide.push(0);
+    let handle: HANDLE = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            READ_CONTROL,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(backend_unavailable());
+    }
+    Ok(handle)
+}
+
+#[cfg(unix)]
+pub(crate) fn verify_unix_path_authority(
+    path: &Path,
+    policy: &DockerServiceRootPolicy,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
+    let owner = metadata.uid().to_string();
+    if metadata.file_type().is_symlink()
+        || owner != policy.service_identity
+        || !policy.allowed_write_principals.contains(&owner)
+        || metadata.mode() & 0o022 != 0
+    {
+        return Err(backend_unavailable());
+    }
+    digest_identity(&format!(
+        "{}:{}:{}:{}:{}",
+        path.display(),
+        metadata.dev(),
+        metadata.ino(),
+        metadata.uid(),
+        metadata.mode() & 0o7777
+    ))
 }
 
 fn hash_stable_path(path: &Path) -> Result<String, SandboxRuntimeError> {
@@ -824,35 +964,11 @@ fn verify_cli_authority(
     let path = Path::new(&config.control.cli_path);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::MetadataExt;
-        let metadata = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
-        let owner = metadata.uid().to_string();
-        if !metadata.is_file()
-            || metadata.file_type().is_symlink()
-            || owner != policy.service_identity
-            || !policy.allowed_write_principals.contains(&owner)
-            || metadata.mode() & 0o022 != 0
-        {
-            return Err(backend_unavailable());
-        }
-        digest_identity(&format!(
-            "{}:{}:{}:{}:{}",
-            path.display(),
-            metadata.dev(),
-            metadata.ino(),
-            metadata.uid(),
-            metadata.mode() & 0o7777
-        ))
+        verify_unix_path_authority(path, policy)
     }
     #[cfg(windows)]
     {
-        use std::os::windows::io::AsRawHandle;
-        let file = std::fs::File::open(path).map_err(|_| backend_unavailable())?;
-        windows_handle_security_identity(
-            file.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE,
-            &policy.allowed_write_principals,
-            Some(&policy.service_identity),
-        )
+        verify_windows_path_authority(path, policy)
     }
 }
 
@@ -885,13 +1001,18 @@ fn same_file_snapshot(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bo
 #[cfg(windows)]
 fn windows_file_identity(file: &std::fs::File) -> Result<(u32, u64), SandboxRuntimeError> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::HANDLE;
+    windows_handle_file_identity(file.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE)
+}
+
+#[cfg(windows)]
+fn windows_handle_file_identity(
+    handle: windows_sys::Win32::Foundation::HANDLE,
+) -> Result<(u32, u64), SandboxRuntimeError> {
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
     };
     let mut information = BY_HANDLE_FILE_INFORMATION::default();
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information) } == 0
-    {
+    if unsafe { GetFileInformationByHandle(handle, &mut information) } == 0 {
         return Err(backend_unavailable());
     }
     Ok((
@@ -933,17 +1054,59 @@ impl DockerCliTransport for ProcessDockerCliTransport {
                 .await
                 .map_err(|_| DockerTransportError::ProtocolFailure)?;
         }
-        let output = tokio::time::timeout(invocation.timeout(), child.wait_with_output())
-            .await
-            .map_err(|_| DockerTransportError::TimedOut)?
-            .map_err(|_| DockerTransportError::ProtocolFailure)?;
-        if output.stdout.len().saturating_add(output.stderr.len()) > invocation.max_output_bytes() {
+        drop(child.stdin.take());
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or(DockerTransportError::SpawnFailed)?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or(DockerTransportError::SpawnFailed)?;
+        let readers = async {
+            tokio::try_join!(
+                read_bounded_output(stdout, invocation.max_output_bytes()),
+                read_bounded_output(stderr, invocation.max_output_bytes())
+            )
+        };
+        tokio::pin!(readers);
+        let operation = async {
+            tokio::select! {
+                read_result = &mut readers => {
+                    let streams = match read_result {
+                        Ok(streams) => streams,
+                        Err(error) => {
+                            let _ = child.kill().await;
+                            let _ = child.wait().await;
+                            return Err(error);
+                        }
+                    };
+                    let status = child.wait().await.map_err(|_| DockerTransportError::ProtocolFailure)?;
+                    Ok((status, streams))
+                }
+                status = child.wait() => {
+                    let status = status.map_err(|_| DockerTransportError::ProtocolFailure)?;
+                    let streams = readers.await?;
+                    Ok((status, streams))
+                }
+            }
+        };
+        let (status, (stdout, stderr)) =
+            match tokio::time::timeout(invocation.timeout(), operation).await {
+                Ok(result) => result?,
+                Err(_) => {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err(DockerTransportError::TimedOut);
+                }
+            };
+        if stdout.len().saturating_add(stderr.len()) > invocation.max_output_bytes() {
             return Err(DockerTransportError::OutputLimitExceeded);
         }
         Ok(DockerCommandOutput {
-            exit_code: output.status.code().unwrap_or(255),
-            stdout: output.stdout,
-            stderr: output.stderr,
+            exit_code: status.code().unwrap_or(255),
+            stdout,
+            stderr,
         })
     }
 
@@ -964,6 +1127,27 @@ impl DockerCliTransport for ProcessDockerCliTransport {
             .spawn()
             .map_err(|_| DockerTransportError::SpawnFailed)?;
         Ok(Box::new(ProcessDockerAttachedProcess { _child: child }))
+    }
+}
+
+async fn read_bounded_output<R: tokio::io::AsyncRead + Unpin>(
+    mut reader: R,
+    max_bytes: usize,
+) -> Result<Vec<u8>, DockerTransportError> {
+    let mut output = Vec::with_capacity(max_bytes.min(64 * 1024));
+    let mut buffer = [0_u8; 16 * 1024];
+    loop {
+        let read = reader
+            .read(&mut buffer)
+            .await
+            .map_err(|_| DockerTransportError::ProtocolFailure)?;
+        if read == 0 {
+            return Ok(output);
+        }
+        if output.len().saturating_add(read) > max_bytes {
+            return Err(DockerTransportError::OutputLimitExceeded);
+        }
+        output.extend_from_slice(&buffer[..read]);
     }
 }
 

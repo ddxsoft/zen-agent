@@ -76,6 +76,7 @@ fn every_operation_uses_exact_cli_endpoint_empty_config_and_no_shell() {
         DockerOperation::ImageInspect,
         DockerOperation::CanaryCreate,
         DockerOperation::ContainerInspect("container123".to_owned()),
+        DockerOperation::CopyOutput("container123".to_owned()),
         DockerOperation::Remove("container123".to_owned()),
     ] {
         let invocation =
@@ -109,6 +110,9 @@ fn every_operation_uses_exact_cli_endpoint_empty_config_and_no_shell() {
             ] {
                 assert!(invocation.argv().iter().any(|arg| arg == required));
             }
+        }
+        if matches!(operation, DockerOperation::CopyOutput(_)) {
+            assert_eq!(&invocation.argv()[4..], ["cp", "container123:/output", "-"]);
         }
     }
 }

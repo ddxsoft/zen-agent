@@ -1,0 +1,1063 @@
+//! Service-owned Docker input snapshots and output candidates.
+//!
+//! Directory identities are SHA-256 over `zen-agent-docker-snapshot-v1\0` followed by
+//! lexicographically sorted records. A directory record is `d\0<relative-utf8>\0`; a file
+//! record is `f\0<relative-utf8>\0<u64-be-size><raw-sha256>`. A single-file approved resource
+//! retains the ordinary SHA-256 of its bytes. Published trees are immutable-by-contract and are
+//! always revalidated before they are used.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+use zen_agent_domain::{
+    ExecutionIdentity, PreparedResourceBinding, ResourceBinding, SandboxErrorCode,
+    SandboxRuntimeError, SecurityDigest,
+};
+
+use super::{control, DockerServiceRootPolicy};
+
+const SNAPSHOT_DOMAIN: &[u8] = b"zen-agent-docker-snapshot-v1\0";
+const CONTROL_HOSTS: &[u8] = b"127.0.0.1 localhost\n::1 localhost\n";
+const CONTROL_HOSTNAME: &[u8] = b"zen-sandbox\n";
+
+/// Inspects an existing service root so installer/bootstrap code can persist an explicit policy.
+/// Runtime code must load the pinned policy instead of rediscovering it on each start.
+pub fn inspect_docker_service_root_policy(
+    root: &Path,
+) -> Result<DockerServiceRootPolicy, SandboxRuntimeError> {
+    let root = std::fs::canonicalize(root).map_err(|_| backend_unavailable())?;
+    #[cfg(windows)]
+    let (service_identity, allowed_write_principals) =
+        control::discover_windows_path_authority(&root)?;
+    #[cfg(unix)]
+    let (service_identity, allowed_write_principals) = {
+        use std::os::unix::fs::MetadataExt;
+        let identity = std::fs::symlink_metadata(&root)
+            .map_err(|_| backend_unavailable())?
+            .uid()
+            .to_string();
+        (identity.clone(), BTreeSet::from([identity]))
+    };
+    Ok(DockerServiceRootPolicy {
+        root,
+        service_identity,
+        allowed_write_principals,
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct DockerSnapshotRequest {
+    approved: ResourceBinding,
+    max_bytes: u64,
+    max_files: u32,
+}
+
+impl DockerSnapshotRequest {
+    pub fn new(
+        approved: ResourceBinding,
+        max_bytes: u64,
+        max_files: u32,
+    ) -> Result<Self, SandboxRuntimeError> {
+        if max_bytes == 0 || max_files == 0 {
+            return Err(resource_changed());
+        }
+        Ok(Self {
+            approved,
+            max_bytes,
+            max_files,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct DockerOutputLimits {
+    max_bytes: u64,
+    max_files: u32,
+    max_entries: u64,
+}
+
+impl DockerOutputLimits {
+    pub fn new(
+        max_bytes: u64,
+        max_files: u32,
+        max_entries: u64,
+    ) -> Result<Self, SandboxRuntimeError> {
+        if max_bytes == 0
+            || max_files == 0
+            || max_entries == 0
+            || u64::from(max_files) > max_entries
+        {
+            return Err(output_limit());
+        }
+        Ok(Self {
+            max_bytes,
+            max_files,
+            max_entries,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockerControlMount {
+    host_path: PathBuf,
+    container_path: &'static str,
+    read_only: bool,
+    digest: SecurityDigest,
+}
+
+impl DockerControlMount {
+    pub fn host_path(&self) -> &Path {
+        &self.host_path
+    }
+    pub const fn container_path(&self) -> &'static str {
+        self.container_path
+    }
+    pub const fn read_only(&self) -> bool {
+        self.read_only
+    }
+}
+
+pub struct DockerSealedSnapshot {
+    root: PathBuf,
+    digest: SecurityDigest,
+    bindings: Vec<PreparedResourceBinding>,
+    control_mounts: Vec<DockerControlMount>,
+    policy: DockerServiceRootPolicy,
+    authority_manifest: BTreeMap<PathBuf, SecurityDigest>,
+}
+
+impl DockerSealedSnapshot {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub fn digest(&self) -> &SecurityDigest {
+        &self.digest
+    }
+    pub fn bindings(&self) -> &[PreparedResourceBinding] {
+        &self.bindings
+    }
+    pub fn control_mounts(&self) -> &[DockerControlMount] {
+        &self.control_mounts
+    }
+    pub fn revalidate(&self) -> Result<(), SandboxRuntimeError> {
+        let mut current = capture_authority_manifest(&self.root, &self.policy)?;
+        if let Some(control_root) = self
+            .control_mounts
+            .first()
+            .and_then(|mount| mount.host_path.parent())
+        {
+            current.extend(capture_authority_manifest(control_root, &self.policy)?);
+        }
+        if current != self.authority_manifest {
+            return Err(resource_changed());
+        }
+        if digest_tree(&self.root, u64::MAX)?.0 != self.digest {
+            return Err(resource_changed());
+        }
+        for mount in &self.control_mounts {
+            if digest_file(&mount.host_path, u64::MAX)?.0 != mount.digest {
+                return Err(resource_changed());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub struct DockerOutputCandidate {
+    root: PathBuf,
+    digest: SecurityDigest,
+    handle_token: String,
+    policy: DockerServiceRootPolicy,
+    authority_manifest: BTreeMap<PathBuf, SecurityDigest>,
+}
+
+impl DockerOutputCandidate {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub fn digest(&self) -> &SecurityDigest {
+        &self.digest
+    }
+    pub fn handle_token(&self) -> &str {
+        &self.handle_token
+    }
+    pub fn revalidate(&self) -> Result<(), SandboxRuntimeError> {
+        if capture_authority_manifest(&self.root, &self.policy)? != self.authority_manifest {
+            return Err(resource_changed());
+        }
+        if digest_tree(&self.root, u64::MAX)?.0 != self.digest {
+            return Err(resource_changed());
+        }
+        Ok(())
+    }
+}
+
+pub struct DockerSnapshotStore {
+    policy: DockerServiceRootPolicy,
+    max_entries: u64,
+    authority_digest: SecurityDigest,
+}
+
+impl DockerSnapshotStore {
+    pub fn new(
+        mut policy: DockerServiceRootPolicy,
+        max_entries: u64,
+    ) -> Result<Self, SandboxRuntimeError> {
+        if max_entries == 0 || policy.root.as_os_str().is_empty() || !policy.root.is_absolute() {
+            return Err(backend_unavailable());
+        }
+        let metadata =
+            std::fs::symlink_metadata(&policy.root).map_err(|_| backend_unavailable())?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(backend_unavailable());
+        }
+        policy.root = std::fs::canonicalize(&policy.root).map_err(|_| backend_unavailable())?;
+        let authority_digest = verify_path_authority(&policy.root, &policy)?;
+        Ok(Self {
+            policy,
+            max_entries,
+            authority_digest,
+        })
+    }
+
+    pub fn authority_digest(&self) -> &SecurityDigest {
+        &self.authority_digest
+    }
+
+    pub fn seal(
+        &self,
+        execution: &ExecutionIdentity,
+        authorization_root: &Path,
+        requests: &[DockerSnapshotRequest],
+        max_input_bytes: u64,
+    ) -> Result<DockerSealedSnapshot, SandboxRuntimeError> {
+        if requests.is_empty() || max_input_bytes == 0 {
+            return Err(resource_changed());
+        }
+        let authorization_root = canonical_directory(authorization_root)?;
+        let execution_root = self.execution_root(execution)?;
+        create_private_directory(&execution_root)?;
+        verify_tree_authority(&execution_root, &self.policy)?;
+        let staging = execution_root.join(format!("snapshot.staging-{}", Uuid::new_v4()));
+        create_private_directory(&staging)?;
+        let result = self.seal_into(
+            &authorization_root,
+            requests,
+            max_input_bytes,
+            &execution_root,
+            &staging,
+        );
+        if result.is_err() {
+            discard_directory(&staging, &execution_root);
+        }
+        result
+    }
+
+    fn seal_into(
+        &self,
+        authorization_root: &Path,
+        requests: &[DockerSnapshotRequest],
+        max_input_bytes: u64,
+        execution_root: &Path,
+        staging: &Path,
+    ) -> Result<DockerSealedSnapshot, SandboxRuntimeError> {
+        let mut total_bytes = 0_u64;
+        let mut total_entries = 0_u64;
+        let mut destinations = BTreeSet::new();
+        let mut prepared = Vec::with_capacity(requests.len());
+        let mut relative_bindings = Vec::with_capacity(requests.len());
+        for request in requests {
+            let source = Path::new(request.approved.display_path());
+            let relative = approved_relative_path(authorization_root, source)?;
+            let collision = collision_key(&relative)?;
+            if !destinations.insert(collision) {
+                return Err(resource_changed());
+            }
+            let destination = staging.join(&relative);
+            let stats = copy_resource(source, &destination, request.max_bytes, request.max_files)?;
+            total_bytes = total_bytes
+                .checked_add(stats.bytes)
+                .ok_or_else(resource_changed)?;
+            total_entries = total_entries
+                .checked_add(stats.entries)
+                .ok_or_else(resource_changed)?;
+            if total_bytes > max_input_bytes || total_entries > self.max_entries {
+                return Err(resource_changed());
+            }
+            let expected = request
+                .approved
+                .resource_identity()
+                .content_digest()
+                .ok_or_else(resource_changed)?;
+            if &stats.digest != expected {
+                return Err(resource_changed());
+            }
+            relative_bindings.push((request.approved.clone(), relative));
+        }
+        let (tree_digest, _, _) = digest_tree(staging, self.max_entries)?;
+        let snapshot_parent = execution_root.join("snapshot");
+        create_private_directory(&snapshot_parent)?;
+        let published = snapshot_parent.join(tree_digest.as_str().trim_start_matches("sha256:"));
+        if published.exists() {
+            return Err(resource_changed());
+        }
+        std::fs::rename(staging, &published).map_err(|_| backend_unavailable())?;
+        for (approved, relative) in relative_bindings {
+            let path_digest = security_digest(relative.to_string_lossy().as_bytes())?;
+            prepared.push(PreparedResourceBinding::new(
+                approved,
+                format!(
+                    "docker-snapshot:v1:{}:{}:{}",
+                    self.authority_digest.as_str().trim_start_matches("sha256:"),
+                    tree_digest.as_str().trim_start_matches("sha256:"),
+                    path_digest.as_str().trim_start_matches("sha256:")
+                ),
+            )?);
+        }
+        let control_mounts = create_control_files(execution_root, &self.policy)?;
+        verify_tree_authority(execution_root, &self.policy)?;
+        let mut authority_manifest = capture_authority_manifest(&published, &self.policy)?;
+        authority_manifest.extend(capture_authority_manifest(
+            &execution_root.join("control"),
+            &self.policy,
+        )?);
+        Ok(DockerSealedSnapshot {
+            root: published,
+            digest: tree_digest,
+            bindings: prepared,
+            control_mounts,
+            policy: self.policy.clone(),
+            authority_manifest,
+        })
+    }
+
+    pub fn stage_output_tar<R: Read>(
+        &self,
+        execution: &ExecutionIdentity,
+        reader: R,
+        limits: DockerOutputLimits,
+    ) -> Result<DockerOutputCandidate, SandboxRuntimeError> {
+        let execution_root = self.execution_root(execution)?;
+        create_private_directory(&execution_root)?;
+        verify_tree_authority(&execution_root, &self.policy)?;
+        let staging = execution_root.join(format!("output.staging-{}", Uuid::new_v4()));
+        create_private_directory(&staging)?;
+        let result = extract_validated_tar(reader, &staging, limits).and_then(|digest| {
+            let published = execution_root.join("output.staging");
+            if published.exists() {
+                return Err(output_limit());
+            }
+            std::fs::rename(&staging, &published).map_err(|_| backend_unavailable())?;
+            verify_tree_authority(&published, &self.policy)?;
+            let authority_manifest = capture_authority_manifest(&published, &self.policy)?;
+            Ok(DockerOutputCandidate {
+                root: published,
+                handle_token: format!(
+                    "docker-output:v1:{}:{}",
+                    self.authority_digest.as_str().trim_start_matches("sha256:"),
+                    digest.as_str().trim_start_matches("sha256:")
+                ),
+                digest,
+                policy: self.policy.clone(),
+                authority_manifest,
+            })
+        });
+        if result.is_err() {
+            discard_directory(&staging, &execution_root);
+        }
+        result
+    }
+
+    fn execution_root(
+        &self,
+        execution: &ExecutionIdentity,
+    ) -> Result<PathBuf, SandboxRuntimeError> {
+        let sandbox_root = self.policy.root.join("sandbox").join("docker");
+        create_private_directory(&self.policy.root.join("sandbox"))?;
+        create_private_directory(&sandbox_root)?;
+        Ok(sandbox_root.join(execution.to_string()))
+    }
+}
+
+fn verify_path_authority(
+    path: &Path,
+    policy: &DockerServiceRootPolicy,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    #[cfg(windows)]
+    {
+        control::verify_windows_path_authority(path, policy)
+    }
+    #[cfg(unix)]
+    {
+        control::verify_unix_path_authority(path, policy)
+    }
+}
+
+fn verify_tree_authority(
+    root: &Path,
+    policy: &DockerServiceRootPolicy,
+) -> Result<(), SandboxRuntimeError> {
+    verify_path_authority(root, policy)?;
+    if root.is_dir() {
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(&directory).map_err(|_| backend_unavailable())? {
+                let entry = entry.map_err(|_| backend_unavailable())?;
+                let path = entry.path();
+                verify_path_authority(&path, policy)?;
+                let metadata =
+                    std::fs::symlink_metadata(&path).map_err(|_| backend_unavailable())?;
+                if metadata.is_dir() {
+                    pending.push(path);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn capture_authority_manifest(
+    root: &Path,
+    policy: &DockerServiceRootPolicy,
+) -> Result<BTreeMap<PathBuf, SecurityDigest>, SandboxRuntimeError> {
+    let mut manifest = BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let identity = verify_path_authority(&path, policy)?;
+        manifest.insert(path.clone(), identity);
+        let metadata = std::fs::symlink_metadata(&path).map_err(|_| resource_changed())?;
+        if metadata.is_dir() {
+            for child in std::fs::read_dir(&path).map_err(|_| resource_changed())? {
+                pending.push(child.map_err(|_| resource_changed())?.path());
+            }
+        }
+    }
+    Ok(manifest)
+}
+
+struct CopyStats {
+    bytes: u64,
+    entries: u64,
+    digest: SecurityDigest,
+}
+
+fn copy_resource(
+    source: &Path,
+    destination: &Path,
+    max_bytes: u64,
+    max_files: u32,
+) -> Result<CopyStats, SandboxRuntimeError> {
+    let metadata = std::fs::symlink_metadata(source).map_err(|_| resource_changed())?;
+    if is_link_or_reparse(&metadata) {
+        return Err(resource_changed());
+    }
+    if metadata.is_file() {
+        if max_files < 1 {
+            return Err(resource_changed());
+        }
+        if let Some(parent) = destination.parent() {
+            create_private_directory(parent)?;
+        }
+        let (digest, bytes) = copy_regular_file(source, destination, max_bytes)?;
+        return Ok(CopyStats {
+            bytes,
+            entries: 1,
+            digest,
+        });
+    }
+    if !metadata.is_dir() {
+        return Err(resource_changed());
+    }
+    create_private_directory(destination)?;
+    copy_directory(source, destination, max_bytes, max_files)
+}
+
+fn copy_directory(
+    source: &Path,
+    destination: &Path,
+    max_bytes: u64,
+    max_files: u32,
+) -> Result<CopyStats, SandboxRuntimeError> {
+    let mut pending = vec![(source.to_path_buf(), PathBuf::new())];
+    let mut records = Vec::new();
+    let mut bytes = 0_u64;
+    let mut files = 0_u32;
+    let mut entries = 0_u64;
+    let mut collisions = BTreeSet::new();
+    while let Some((directory, relative_directory)) = pending.pop() {
+        let mut children = std::fs::read_dir(&directory)
+            .map_err(|_| resource_changed())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| resource_changed())?;
+        children.sort_by_key(|entry| entry.file_name());
+        for child in children {
+            let name = child.file_name();
+            let relative = relative_directory.join(name);
+            validate_relative_path(&relative)?;
+            if !collisions.insert(collision_key(&relative)?) {
+                return Err(resource_changed());
+            }
+            let child_source = child.path();
+            let metadata =
+                std::fs::symlink_metadata(&child_source).map_err(|_| resource_changed())?;
+            if is_link_or_reparse(&metadata) {
+                return Err(resource_changed());
+            }
+            entries = entries.checked_add(1).ok_or_else(resource_changed)?;
+            if metadata.is_dir() {
+                create_private_directory(&destination.join(&relative))?;
+                records.push(TreeRecord::Directory(relative.clone()));
+                pending.push((child_source, relative));
+            } else if metadata.is_file() {
+                files = files.checked_add(1).ok_or_else(resource_changed)?;
+                if files > max_files {
+                    return Err(resource_changed());
+                }
+                let remaining = max_bytes.checked_sub(bytes).ok_or_else(resource_changed)?;
+                let (digest, copied) =
+                    copy_regular_file(&child_source, &destination.join(&relative), remaining)?;
+                bytes = bytes.checked_add(copied).ok_or_else(resource_changed)?;
+                records.push(TreeRecord::File(relative, copied, digest));
+            } else {
+                return Err(resource_changed());
+            }
+        }
+    }
+    records.sort_by(|left, right| left.path().cmp(right.path()));
+    Ok(CopyStats {
+        bytes,
+        entries,
+        digest: digest_records(&records)?,
+    })
+}
+
+fn copy_regular_file(
+    source: &Path,
+    destination: &Path,
+    max_bytes: u64,
+) -> Result<(SecurityDigest, u64), SandboxRuntimeError> {
+    let before = std::fs::symlink_metadata(source).map_err(|_| resource_changed())?;
+    if !before.is_file() || before.file_type().is_symlink() || before.len() > max_bytes {
+        return Err(resource_changed());
+    }
+    let mut input = File::open(source).map_err(|_| resource_changed())?;
+    reject_hardlinks(&before, &input)?;
+    let opened = input.metadata().map_err(|_| resource_changed())?;
+    let identity_before = opened_file_identity(&input)?;
+    if !same_identity(&before, &opened) {
+        return Err(resource_changed());
+    }
+    if let Some(parent) = destination.parent() {
+        create_private_directory(parent)?;
+    }
+    let mut output = create_private_file(destination)?;
+    let mut hasher = Sha256::new();
+    let mut copied = 0_u64;
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = input.read(&mut buffer).map_err(|_| resource_changed())?;
+        if read == 0 {
+            break;
+        }
+        copied = copied
+            .checked_add(u64::try_from(read).map_err(|_| resource_changed())?)
+            .ok_or_else(resource_changed)?;
+        if copied > max_bytes {
+            return Err(resource_changed());
+        }
+        hasher.update(&buffer[..read]);
+        output
+            .write_all(&buffer[..read])
+            .map_err(|_| backend_unavailable())?;
+    }
+    output.sync_all().map_err(|_| backend_unavailable())?;
+    let opened_after = input.metadata().map_err(|_| resource_changed())?;
+    let path_after = std::fs::symlink_metadata(source).map_err(|_| resource_changed())?;
+    let identity_after = opened_file_identity(&input)?;
+    let path_file = File::open(source).map_err(|_| resource_changed())?;
+    let path_identity = opened_file_identity(&path_file)?;
+    if copied != before.len()
+        || !same_identity(&opened, &opened_after)
+        || !same_identity(&opened_after, &path_after)
+        || identity_before != identity_after
+        || identity_after != path_identity
+    {
+        return Err(resource_changed());
+    }
+    Ok((security_digest_bytes(hasher.finalize().as_slice())?, copied))
+}
+
+enum TreeRecord {
+    Directory(PathBuf),
+    File(PathBuf, u64, SecurityDigest),
+}
+
+impl TreeRecord {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Directory(path) | Self::File(path, ..) => path,
+        }
+    }
+}
+
+fn digest_records(records: &[TreeRecord]) -> Result<SecurityDigest, SandboxRuntimeError> {
+    let mut hasher = Sha256::new();
+    hasher.update(SNAPSHOT_DOMAIN);
+    for record in records {
+        match record {
+            TreeRecord::Directory(path) => {
+                hasher.update(b"d\0");
+                hasher.update(normalized_path_bytes(path)?);
+                hasher.update(b"\0");
+            }
+            TreeRecord::File(path, size, digest) => {
+                hasher.update(b"f\0");
+                hasher.update(normalized_path_bytes(path)?);
+                hasher.update(b"\0");
+                hasher.update(size.to_be_bytes());
+                hasher.update(hex_digest_bytes(digest)?);
+            }
+        }
+    }
+    security_digest_bytes(hasher.finalize().as_slice())
+}
+
+fn digest_tree(
+    root: &Path,
+    max_entries: u64,
+) -> Result<(SecurityDigest, u64, u64), SandboxRuntimeError> {
+    let stats = copy_directory_digest_only(root, max_entries)?;
+    Ok((digest_records(&stats.0)?, stats.1, stats.2))
+}
+
+fn copy_directory_digest_only(
+    root: &Path,
+    max_entries: u64,
+) -> Result<(Vec<TreeRecord>, u64, u64), SandboxRuntimeError> {
+    let mut pending = vec![(root.to_path_buf(), PathBuf::new())];
+    let mut records = Vec::new();
+    let mut bytes = 0_u64;
+    let mut entries = 0_u64;
+    let mut collisions = BTreeSet::new();
+    while let Some((directory, relative_directory)) = pending.pop() {
+        for child in std::fs::read_dir(&directory).map_err(|_| resource_changed())? {
+            let child = child.map_err(|_| resource_changed())?;
+            let relative = relative_directory.join(child.file_name());
+            validate_relative_path(&relative)?;
+            if !collisions.insert(collision_key(&relative)?) {
+                return Err(resource_changed());
+            }
+            let metadata =
+                std::fs::symlink_metadata(child.path()).map_err(|_| resource_changed())?;
+            entries = entries.checked_add(1).ok_or_else(resource_changed)?;
+            if entries > max_entries || is_link_or_reparse(&metadata) {
+                return Err(resource_changed());
+            }
+            if metadata.is_dir() {
+                records.push(TreeRecord::Directory(relative.clone()));
+                pending.push((child.path(), relative));
+            } else if metadata.is_file() {
+                let (digest, size) = digest_file(&child.path(), u64::MAX)?;
+                bytes = bytes.checked_add(size).ok_or_else(resource_changed)?;
+                records.push(TreeRecord::File(relative, size, digest));
+            } else {
+                return Err(resource_changed());
+            }
+        }
+    }
+    records.sort_by(|left, right| left.path().cmp(right.path()));
+    Ok((records, bytes, entries))
+}
+
+fn digest_file(path: &Path, max_bytes: u64) -> Result<(SecurityDigest, u64), SandboxRuntimeError> {
+    let mut file = File::open(path).map_err(|_| resource_changed())?;
+    let metadata = file.metadata().map_err(|_| resource_changed())?;
+    if !metadata.is_file() || metadata.len() > max_bytes {
+        return Err(resource_changed());
+    }
+    let mut hasher = Sha256::new();
+    let mut bytes = 0_u64;
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|_| resource_changed())?;
+        if read == 0 {
+            break;
+        }
+        bytes += read as u64;
+        hasher.update(&buffer[..read]);
+    }
+    Ok((security_digest_bytes(hasher.finalize().as_slice())?, bytes))
+}
+
+fn extract_validated_tar<R: Read>(
+    reader: R,
+    staging: &Path,
+    limits: DockerOutputLimits,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    let mut archive = tar::Archive::new(reader);
+    let mut paths = BTreeSet::new();
+    let mut files = 0_u32;
+    let mut entries = 0_u64;
+    let mut bytes = 0_u64;
+    let mut materialized_directories = BTreeSet::new();
+    for entry in archive.entries().map_err(|_| output_limit())? {
+        let mut entry = entry.map_err(|_| output_limit())?;
+        entries = entries.checked_add(1).ok_or_else(output_limit)?;
+        if entries > limits.max_entries {
+            return Err(output_limit());
+        }
+        let path = entry.path().map_err(|_| output_limit())?.into_owned();
+        validate_relative_path(&path).map_err(|_| output_limit())?;
+        for parent in path
+            .ancestors()
+            .skip(1)
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+        {
+            let key = collision_key(parent).map_err(|_| output_limit())?;
+            if materialized_directories.insert(key.clone()) {
+                entries = entries.checked_add(1).ok_or_else(output_limit)?;
+                if entries > limits.max_entries || paths.contains(&key) {
+                    return Err(output_limit());
+                }
+                create_private_directory(&staging.join(parent))?;
+            }
+        }
+        let path_key = collision_key(&path).map_err(|_| output_limit())?;
+        if !paths.insert(path_key.clone()) || materialized_directories.contains(&path_key) {
+            return Err(output_limit());
+        }
+        let target = staging.join(&path);
+        if entry.header().entry_type().is_dir() {
+            materialized_directories.insert(path_key);
+            create_private_directory(&target)?;
+            continue;
+        }
+        if !entry.header().entry_type().is_file() {
+            return Err(output_limit());
+        }
+        files = files.checked_add(1).ok_or_else(output_limit)?;
+        let size = entry.header().size().map_err(|_| output_limit())?;
+        bytes = bytes.checked_add(size).ok_or_else(output_limit)?;
+        if files > limits.max_files || bytes > limits.max_bytes {
+            return Err(output_limit());
+        }
+        if let Some(parent) = target.parent() {
+            create_private_directory(parent)?;
+        }
+        let mut output = create_private_file(&target)?;
+        let copied = std::io::copy(&mut entry, &mut output).map_err(|_| output_limit())?;
+        if copied != size {
+            return Err(output_limit());
+        }
+        output.sync_all().map_err(|_| backend_unavailable())?;
+    }
+    digest_tree(staging, limits.max_entries).map(|value| value.0)
+}
+
+fn create_control_files(
+    execution_root: &Path,
+    policy: &DockerServiceRootPolicy,
+) -> Result<Vec<DockerControlMount>, SandboxRuntimeError> {
+    let control = execution_root.join("control");
+    if control.exists() {
+        return Err(backend_unavailable());
+    }
+    let staging = execution_root.join(format!("control.staging-{}", Uuid::new_v4()));
+    create_private_directory(&staging)?;
+    let definitions = [
+        ("hosts", "/etc/hosts", CONTROL_HOSTS),
+        ("hostname", "/etc/hostname", CONTROL_HOSTNAME),
+        ("resolv.conf", "/etc/resolv.conf", b"" as &[u8]),
+    ];
+    let result: Result<(), SandboxRuntimeError> = (|| {
+        for (name, _, bytes) in definitions {
+            let path = staging.join(name);
+            let mut file = create_private_file(&path)?;
+            file.write_all(bytes).map_err(|_| backend_unavailable())?;
+            file.sync_all().map_err(|_| backend_unavailable())?;
+            set_read_only(&path)?;
+        }
+        std::fs::rename(&staging, &control).map_err(|_| backend_unavailable())?;
+        Ok(())
+    })();
+    if result.is_err() {
+        discard_directory(&staging, execution_root);
+        return Err(backend_unavailable());
+    }
+    let mut mounts = Vec::new();
+    for (name, target, bytes) in definitions {
+        let path = control.join(name);
+        mounts.push(DockerControlMount {
+            host_path: path,
+            container_path: target,
+            read_only: true,
+            digest: security_digest(bytes)?,
+        });
+        verify_path_authority(
+            mounts.last().expect("mount was appended").host_path(),
+            policy,
+        )?;
+    }
+    Ok(mounts)
+}
+
+fn approved_relative_path(
+    authorization_root: &Path,
+    source: &Path,
+) -> Result<PathBuf, SandboxRuntimeError> {
+    let metadata = std::fs::symlink_metadata(source).map_err(|_| filesystem_escape())?;
+    if is_link_or_reparse(&metadata) {
+        return Err(resource_changed());
+    }
+    let canonical = std::fs::canonicalize(source).map_err(|_| filesystem_escape())?;
+    let relative = canonical
+        .strip_prefix(authorization_root)
+        .map_err(|_| filesystem_escape())?
+        .to_path_buf();
+    if relative.as_os_str().is_empty() {
+        return Err(filesystem_escape());
+    }
+    validate_relative_path(&relative)?;
+    Ok(relative)
+}
+
+fn canonical_directory(path: &Path) -> Result<PathBuf, SandboxRuntimeError> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| filesystem_escape())?;
+    if !metadata.is_dir() || is_link_or_reparse(&metadata) {
+        return Err(filesystem_escape());
+    }
+    std::fs::canonicalize(path).map_err(|_| filesystem_escape())
+}
+
+fn validate_relative_path(path: &Path) -> Result<(), SandboxRuntimeError> {
+    if path.as_os_str().is_empty() || path.is_absolute() {
+        return Err(filesystem_escape());
+    }
+    for component in path.components() {
+        match component {
+            Component::Normal(value) => {
+                let value = value.to_str().ok_or_else(filesystem_escape)?;
+                if value.is_empty()
+                    || value == "."
+                    || value == ".."
+                    || value.contains(':')
+                    || value.chars().any(char::is_control)
+                {
+                    return Err(filesystem_escape());
+                }
+            }
+            _ => return Err(filesystem_escape()),
+        }
+    }
+    Ok(())
+}
+
+fn collision_key(path: &Path) -> Result<String, SandboxRuntimeError> {
+    validate_relative_path(path)?;
+    Ok(path
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().to_lowercase())
+        .collect::<Vec<_>>()
+        .join("/"))
+}
+
+fn normalized_path_bytes(path: &Path) -> Result<Vec<u8>, SandboxRuntimeError> {
+    validate_relative_path(path)?;
+    Ok(path
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+        .into_bytes())
+}
+
+fn create_private_directory(path: &Path) -> Result<(), SandboxRuntimeError> {
+    if path.exists() {
+        let metadata = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
+        if !metadata.is_dir() || is_link_or_reparse(&metadata) {
+            return Err(backend_unavailable());
+        }
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(path)
+            .map_err(|_| backend_unavailable())
+    }
+    #[cfg(windows)]
+    {
+        std::fs::create_dir(path).map_err(|_| backend_unavailable())
+    }
+}
+
+fn is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(unix)]
+    {
+        false
+    }
+}
+
+fn create_private_file(path: &Path) -> Result<File, SandboxRuntimeError> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map_err(|_| backend_unavailable())
+}
+
+fn set_read_only(path: &Path) -> Result<(), SandboxRuntimeError> {
+    let mut permissions = std::fs::metadata(path)
+        .map_err(|_| backend_unavailable())?
+        .permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(path, permissions).map_err(|_| backend_unavailable())
+}
+
+fn same_identity(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    if left.len() != right.len() || left.modified().ok() != right.modified().ok() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        left.dev() == right.dev() && left.ino() == right.ino() && left.mode() == right.mode()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        left.creation_time() == right.creation_time()
+            && left.file_attributes() == right.file_attributes()
+            && left.file_size() == right.file_size()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OpenedFileIdentity(u64, u64);
+
+fn opened_file_identity(file: &File) -> Result<OpenedFileIdentity, SandboxRuntimeError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file.metadata().map_err(|_| resource_changed())?;
+        Ok(OpenedFileIdentity(metadata.dev(), metadata.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+        let mut information = BY_HANDLE_FILE_INFORMATION::default();
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information) }
+            == 0
+        {
+            return Err(resource_changed());
+        }
+        Ok(OpenedFileIdentity(
+            u64::from(information.dwVolumeSerialNumber),
+            (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow),
+        ))
+    }
+}
+
+fn reject_hardlinks(metadata: &std::fs::Metadata, file: &File) -> Result<(), SandboxRuntimeError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
+            return Err(resource_changed());
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+        let _ = metadata;
+        let mut information = BY_HANDLE_FILE_INFORMATION::default();
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information) }
+            == 0
+            || information.nNumberOfLinks != 1
+        {
+            return Err(resource_changed());
+        }
+    }
+    Ok(())
+}
+
+fn discard_directory(path: &Path, expected_parent: &Path) {
+    if path.is_absolute() && path.parent() == Some(expected_parent) {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+fn hex_digest_bytes(digest: &SecurityDigest) -> Result<Vec<u8>, SandboxRuntimeError> {
+    let hex = digest
+        .as_str()
+        .strip_prefix("sha256:")
+        .ok_or_else(resource_changed)?;
+    if hex.len() != 64 {
+        return Err(resource_changed());
+    }
+    let mut bytes = Vec::with_capacity(32);
+    for pair in hex.as_bytes().chunks_exact(2) {
+        let text = std::str::from_utf8(pair).map_err(|_| resource_changed())?;
+        bytes.push(u8::from_str_radix(text, 16).map_err(|_| resource_changed())?);
+    }
+    Ok(bytes)
+}
+
+fn security_digest(value: impl AsRef<[u8]>) -> Result<SecurityDigest, SandboxRuntimeError> {
+    security_digest_bytes(Sha256::digest(value.as_ref()).as_slice())
+}
+
+fn security_digest_bytes(bytes: &[u8]) -> Result<SecurityDigest, SandboxRuntimeError> {
+    SecurityDigest::parse(format!("sha256:{}", hex(bytes))).map_err(|_| resource_changed())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut result = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(&mut result, "{byte:02x}");
+    }
+    result
+}
+
+fn backend_unavailable() -> SandboxRuntimeError {
+    SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable)
+}
+fn filesystem_escape() -> SandboxRuntimeError {
+    SandboxRuntimeError::from_code(SandboxErrorCode::FilesystemEscape)
+}
+fn resource_changed() -> SandboxRuntimeError {
+    SandboxRuntimeError::from_code(SandboxErrorCode::ResourceIdentityChanged)
+}
+fn output_limit() -> SandboxRuntimeError {
+    SandboxRuntimeError::from_code(SandboxErrorCode::OutputLimitExceeded)
+}

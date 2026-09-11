@@ -1,0 +1,214 @@
+use std::io::Cursor;
+
+use sha2::{Digest, Sha256};
+use zen_agent_adapters::{
+    inspect_docker_service_root_policy, DockerOutputLimits, DockerServiceRootPolicy,
+    DockerSnapshotRequest, DockerSnapshotStore,
+};
+use zen_agent_domain::{
+    ExecutionIdentity, PreparedResourceBinding, ResourceBinding, ResourceIdentity, SecurityDigest,
+};
+
+fn digest(bytes: &[u8]) -> SecurityDigest {
+    SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(bytes))).unwrap()
+}
+
+fn policy(root: &std::path::Path) -> DockerServiceRootPolicy {
+    inspect_docker_service_root_policy(root).unwrap()
+}
+
+fn display_path(path: &std::path::Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+#[test]
+fn seals_regular_inputs_and_empty_directories_without_writable_source_mounts() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("tool.txt"), b"abc").unwrap();
+    std::fs::create_dir(source.path().join("empty")).unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(policy(service.path()), 16).unwrap();
+    let approved = ResourceBinding::new(
+        display_path(&source.path().join("tool.txt")),
+        ResourceIdentity::snapshot(digest(b"abc")).unwrap(),
+    )
+    .unwrap();
+    let empty = ResourceBinding::new(
+        display_path(&source.path().join("empty")),
+        ResourceIdentity::snapshot(
+            SecurityDigest::parse(
+                "sha256:0433410ae6e01470ec89535126521633a9d510f5e1709e12a394fcddbd2cabfe",
+            )
+            .unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let execution = ExecutionIdentity::new();
+    let sealed = store
+        .seal(
+            &execution,
+            source.path(),
+            &[
+                DockerSnapshotRequest::new(approved.clone(), 3, 1).unwrap(),
+                DockerSnapshotRequest::new(empty.clone(), 1, 1).unwrap(),
+            ],
+            3,
+        )
+        .unwrap();
+
+    assert_eq!(sealed.bindings().len(), 2);
+    let binding: &PreparedResourceBinding = &sealed.bindings()[0];
+    assert_eq!(binding.approved(), &approved);
+    assert!(binding.handle_token().starts_with("docker-snapshot:v1:"));
+    assert_eq!(
+        std::fs::read(sealed.root().join("tool.txt")).unwrap(),
+        b"abc"
+    );
+    assert!(sealed.root().join("empty").is_dir());
+    assert!(sealed
+        .control_mounts()
+        .iter()
+        .all(|mount| mount.read_only()));
+    assert_eq!(sealed.control_mounts().len(), 3);
+    sealed.revalidate().unwrap();
+    let control = sealed.control_mounts()[0].host_path();
+    let mut permissions = std::fs::metadata(control).unwrap().permissions();
+    permissions.set_readonly(false);
+    std::fs::set_permissions(control, permissions).unwrap();
+    std::fs::write(control, b"changed").unwrap();
+    assert!(sealed.revalidate().is_err());
+}
+
+#[test]
+fn rejects_links_traversal_collisions_and_exact_limit_overflow() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("a.txt"), b"abcd").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(policy(service.path()), 4).unwrap();
+    let execution = ExecutionIdentity::new();
+
+    for path in [outside.path().to_path_buf()] {
+        let approved = ResourceBinding::new(
+            display_path(&path),
+            ResourceIdentity::snapshot(digest(b"missing")).unwrap(),
+        )
+        .unwrap();
+        assert!(store
+            .seal(
+                &execution,
+                source.path(),
+                &[DockerSnapshotRequest::new(approved, 8, 1).unwrap()],
+                8,
+            )
+            .is_err());
+    }
+
+    let approved = ResourceBinding::new(
+        display_path(&source.path().join("a.txt")),
+        ResourceIdentity::snapshot(digest(b"abcd")).unwrap(),
+    )
+    .unwrap();
+    assert!(store
+        .seal(
+            &execution,
+            source.path(),
+            &[DockerSnapshotRequest::new(approved, 3, 1).unwrap()],
+            3,
+        )
+        .is_err());
+
+    let hardlink = source.path().join("hardlink.txt");
+    std::fs::hard_link(source.path().join("a.txt"), &hardlink).unwrap();
+    let approved = ResourceBinding::new(
+        display_path(&hardlink),
+        ResourceIdentity::snapshot(digest(b"abcd")).unwrap(),
+    )
+    .unwrap();
+    assert!(store
+        .seal(
+            &ExecutionIdentity::new(),
+            source.path(),
+            &[DockerSnapshotRequest::new(approved, 4, 1).unwrap()],
+            4,
+        )
+        .is_err());
+}
+
+#[test]
+fn validates_tar_before_publishing_an_opaque_output_candidate() {
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(policy(service.path()), 16).unwrap();
+    let execution = ExecutionIdentity::new();
+    let valid = tar_with_file("result.txt", b"answer");
+    let candidate = store
+        .stage_output_tar(
+            &execution,
+            Cursor::new(valid),
+            DockerOutputLimits::new(6, 1, 2).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        std::fs::read(candidate.root().join("result.txt")).unwrap(),
+        b"answer"
+    );
+    assert!(candidate.handle_token().starts_with("docker-output:v1:"));
+    candidate.revalidate().unwrap();
+    std::fs::write(candidate.root().join("result.txt"), b"answer!").unwrap();
+    assert!(candidate.revalidate().is_err());
+
+    let traversal = tar_with_raw_path("../escape", b"x");
+    assert!(store
+        .stage_output_tar(
+            &ExecutionIdentity::new(),
+            Cursor::new(traversal),
+            DockerOutputLimits::new(16, 2, 4).unwrap(),
+        )
+        .is_err());
+
+    let duplicate = tar_with_files(&[("same", b"a"), ("same", b"b")]);
+    assert!(store
+        .stage_output_tar(
+            &ExecutionIdentity::new(),
+            Cursor::new(duplicate),
+            DockerOutputLimits::new(16, 2, 4).unwrap(),
+        )
+        .is_err());
+}
+
+fn tar_with_file(path: &str, bytes: &[u8]) -> Vec<u8> {
+    tar_with_files(&[(path, bytes)])
+}
+
+fn tar_with_files(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut archive = Vec::new();
+    {
+        let mut builder = tar::Builder::new(&mut archive);
+        for (path, bytes) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bytes.len() as u64);
+            header.set_mode(0o600);
+            header.set_cksum();
+            builder.append_data(&mut header, path, *bytes).unwrap();
+        }
+        builder.finish().unwrap();
+    }
+    archive
+}
+
+fn tar_with_raw_path(path: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut archive = Vec::new();
+    {
+        let mut builder = tar::Builder::new(&mut archive);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o600);
+        header.as_mut_bytes()[..100].fill(0);
+        header.as_mut_bytes()[..path.len()].copy_from_slice(path.as_bytes());
+        header.set_cksum();
+        builder.append(&header, bytes).unwrap();
+        builder.finish().unwrap();
+    }
+    archive
+}
