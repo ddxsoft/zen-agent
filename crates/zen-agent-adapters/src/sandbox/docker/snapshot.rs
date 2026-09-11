@@ -165,6 +165,23 @@ impl DockerSealedSnapshot {
         }
         Ok(())
     }
+
+    pub(crate) fn discard(self) -> Result<(), SandboxRuntimeError> {
+        self.revalidate()?;
+        let snapshot_parent = self.root.parent().ok_or_else(backend_unavailable)?;
+        let execution_root = snapshot_parent.parent().ok_or_else(backend_unavailable)?;
+        let docker_root = execution_root.parent().ok_or_else(backend_unavailable)?;
+        if snapshot_parent.file_name().and_then(|name| name.to_str()) != Some("snapshot")
+            || docker_root.file_name().and_then(|name| name.to_str()) != Some("docker")
+        {
+            return Err(backend_unavailable());
+        }
+        discard_directory(execution_root, docker_root);
+        if execution_root.exists() {
+            return Err(backend_unavailable());
+        }
+        Ok(())
+    }
 }
 
 pub struct DockerOutputCandidate {
@@ -255,6 +272,140 @@ impl DockerSnapshotStore {
             discard_directory(&staging, &execution_root);
         }
         result
+    }
+
+    /// Copies the authorization root exactly once, then binds every approved plan resource to
+    /// its independently verified location inside that immutable snapshot. This supports the
+    /// normal plan shape where the working directory and executable are descendants of the
+    /// authorization root without copying overlapping source trees more than once.
+    pub fn seal_plan_bindings(
+        &self,
+        execution: &ExecutionIdentity,
+        authorization_root: &ResourceBinding,
+        approved_bindings: &[ResourceBinding],
+        max_input_bytes: u64,
+    ) -> Result<DockerSealedSnapshot, SandboxRuntimeError> {
+        if approved_bindings.is_empty() || max_input_bytes == 0 {
+            return Err(resource_changed());
+        }
+        let authorization_path = canonical_directory(Path::new(authorization_root.display_path()))?;
+        let execution_root = self.execution_root(execution)?;
+        create_private_directory(&execution_root)?;
+        verify_tree_authority(&execution_root, &self.policy)?;
+        let staging = execution_root.join(format!("snapshot.staging-{}", Uuid::new_v4()));
+        create_private_directory(&staging)?;
+        let result = self.seal_plan_bindings_into(
+            &authorization_path,
+            authorization_root,
+            approved_bindings,
+            max_input_bytes,
+            &execution_root,
+            &staging,
+        );
+        if result.is_err() {
+            discard_directory(&staging, &execution_root);
+        }
+        result
+    }
+
+    fn seal_plan_bindings_into(
+        &self,
+        authorization_path: &Path,
+        authorization_root: &ResourceBinding,
+        approved_bindings: &[ResourceBinding],
+        max_input_bytes: u64,
+        execution_root: &Path,
+        staging: &Path,
+    ) -> Result<DockerSealedSnapshot, SandboxRuntimeError> {
+        let max_files = u32::try_from(self.max_entries.min(u64::from(u32::MAX)))
+            .map_err(|_| resource_changed())?;
+        let copied = copy_resource(authorization_path, staging, max_input_bytes, max_files)?;
+        if copied.entries > self.max_entries
+            || copied.digest
+                != *authorization_root
+                    .resource_identity()
+                    .content_digest()
+                    .ok_or_else(resource_changed)?
+        {
+            return Err(resource_changed());
+        }
+
+        let mut relative_bindings = Vec::with_capacity(approved_bindings.len());
+        let mut destinations = BTreeSet::new();
+        for approved in approved_bindings {
+            let source = Path::new(approved.display_path());
+            let canonical = std::fs::canonicalize(source).map_err(|_| filesystem_escape())?;
+            let relative = if canonical == authorization_path {
+                PathBuf::new()
+            } else {
+                approved_relative_path(authorization_path, source)?
+            };
+            let destination_key = if relative.as_os_str().is_empty() {
+                "<authorization-root>".to_owned()
+            } else {
+                collision_key(&relative)?
+            };
+            if !destinations.insert(destination_key) {
+                return Err(resource_changed());
+            }
+            let copied_path = if relative.as_os_str().is_empty() {
+                staging.to_path_buf()
+            } else {
+                staging.join(&relative)
+            };
+            let observed = digest_resource(&copied_path, self.max_entries)?;
+            let expected = approved
+                .resource_identity()
+                .content_digest()
+                .ok_or_else(resource_changed)?;
+            if &observed != expected {
+                return Err(resource_changed());
+            }
+            relative_bindings.push((approved.clone(), relative));
+        }
+        if !relative_bindings
+            .iter()
+            .any(|(binding, _)| binding == authorization_root)
+        {
+            return Err(resource_changed());
+        }
+
+        let tree_digest = copied.digest;
+        let snapshot_parent = execution_root.join("snapshot");
+        create_private_directory(&snapshot_parent)?;
+        let published = snapshot_parent.join(tree_digest.as_str().trim_start_matches("sha256:"));
+        if published.exists() {
+            return Err(resource_changed());
+        }
+        std::fs::rename(staging, &published).map_err(|_| backend_unavailable())?;
+        let mut prepared = Vec::with_capacity(relative_bindings.len());
+        for (approved, relative) in relative_bindings {
+            let path_digest = security_digest(relative.to_string_lossy().as_bytes())?;
+            prepared.push(PreparedResourceBinding::new(
+                approved,
+                format!(
+                    "docker-snapshot:v1:{}:{}:{}",
+                    self.authority_digest.as_str().trim_start_matches("sha256:"),
+                    tree_digest.as_str().trim_start_matches("sha256:"),
+                    path_digest.as_str().trim_start_matches("sha256:")
+                ),
+            )?);
+        }
+        let control_mounts = create_control_files(execution_root, &self.policy)?;
+        verify_tree_authority(execution_root, &self.policy)?;
+        let mut authority_manifest = capture_authority_manifest(&published, &self.policy)?;
+        authority_manifest.extend(capture_authority_manifest(
+            &execution_root.join("control"),
+            &self.policy,
+        )?);
+        Ok(DockerSealedSnapshot {
+            root: published,
+            digest: tree_digest,
+            bindings: prepared,
+            control_mounts,
+            policy: self.policy.clone(),
+            authority_manifest,
+        })
     }
 
     fn seal_into(
@@ -691,6 +842,20 @@ fn digest_file(path: &Path, max_bytes: u64) -> Result<(SecurityDigest, u64), San
         hasher.update(&buffer[..read]);
     }
     Ok((security_digest_bytes(hasher.finalize().as_slice())?, bytes))
+}
+
+fn digest_resource(path: &Path, max_entries: u64) -> Result<SecurityDigest, SandboxRuntimeError> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| resource_changed())?;
+    if is_link_or_reparse(&metadata) {
+        return Err(resource_changed());
+    }
+    if metadata.is_file() {
+        return digest_file(path, u64::MAX).map(|value| value.0);
+    }
+    if metadata.is_dir() {
+        return digest_tree(path, max_entries).map(|value| value.0);
+    }
+    Err(resource_changed())
 }
 
 fn extract_validated_tar<R: Read>(

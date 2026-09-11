@@ -7,21 +7,28 @@ use std::time::Duration;
 use async_trait::async_trait;
 use zen_agent_core::DockerSandboxProfileConfig;
 use zen_agent_domain::{
-    BackendGeneration, EnvironmentPolicy, SandboxErrorCode, SandboxRuntimeError, SecurityDigest,
+    BackendGeneration, EnvironmentPolicy, SandboxErrorCode, SandboxExecutionPlan,
+    SandboxPrepareRequest, SandboxRuntimeError, SecurityDigest,
 };
 
 pub mod control;
+pub mod inspect;
+pub mod prepare;
 pub mod snapshot;
+pub mod spec;
 pub use control::{
     build_docker_invocation, parse_docker_canary_identity, parse_docker_image_identity,
     parse_docker_version_identity, reject_hostile_docker_environment, verify_cli_file_identity,
     verify_local_endpoint_identity, DockerCanaryIdentity, DockerControlPlane, DockerImageIdentity,
     DockerOperation, DockerVersionIdentity, ProcessDockerCliTransport,
 };
+pub use inspect::verify_docker_prepared_inspect;
+pub use prepare::{prepare_stopped_docker_container, DockerPrepareControl, DockerPreparedLease};
 pub use snapshot::{
     inspect_docker_service_root_policy, DockerControlMount, DockerOutputCandidate,
     DockerOutputLimits, DockerSealedSnapshot, DockerSnapshotRequest, DockerSnapshotStore,
 };
+pub use spec::{build_docker_create_invocation, DockerPreparedSpecInput, INIT_PATH};
 
 const MAX_INVOCATION_ARGV_BYTES: usize = 64 * 1024;
 const MAX_INVOCATION_STDIN_BYTES: usize = 1024 * 1024;
@@ -267,7 +274,7 @@ pub struct DockerSandboxRuntime<T, E> {
     service_root: DockerServiceRootPolicy,
     generation: BackendGeneration,
     environment_provider_digest: SecurityDigest,
-    _transport: Arc<T>,
+    transport: Arc<T>,
     _environment_provider: Arc<E>,
 }
 
@@ -306,7 +313,7 @@ where
             service_root,
             generation,
             environment_provider_digest,
-            _transport: transport,
+            transport,
             _environment_provider: environment_provider,
         })
     }
@@ -325,6 +332,56 @@ where
 
     pub fn service_root(&self) -> &DockerServiceRootPolicy {
         &self.service_root
+    }
+
+    /// Produces a stopped, fully inspected container plus the exact evidence record that the
+    /// coordinator must persist before activation. No start operation exists on this path.
+    pub async fn prepare_stopped(
+        &self,
+        plan: &SandboxExecutionPlan,
+        request: SandboxPrepareRequest,
+    ) -> Result<DockerPreparedLease, SandboxRuntimeError> {
+        let control = DockerControlPlane::new(
+            self.config.clone(),
+            self.service_root.clone(),
+            self.generation,
+            self.environment_provider_digest.clone(),
+            Arc::clone(&self.transport),
+        );
+        let attestation = control.probe(plan.required_controls()).await?;
+        if attestation.generation() != self.generation {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        attestation.verify_plan(plan)?;
+        let snapshot_store =
+            DockerSnapshotStore::new(self.service_root.clone(), self.config.snapshot_max_entries)?;
+        let approved = plan
+            .approved_resource_bindings()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        let snapshot = snapshot_store.seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )?;
+        let docker_config_root = self.service_root.root.join("docker-control-config");
+        let service_instance = snapshot_store.authority_digest().as_str();
+        prepare_stopped_docker_container(
+            &self.config,
+            &docker_config_root,
+            self.generation,
+            service_instance,
+            plan,
+            &attestation,
+            request,
+            snapshot,
+            &control,
+        )
+        .await
     }
 }
 

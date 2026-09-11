@@ -1,0 +1,267 @@
+use std::path::Path;
+
+use async_trait::async_trait;
+use sha2::{Digest, Sha256};
+use zen_agent_core::DockerSandboxProfileConfig;
+use zen_agent_domain::{
+    BackendGeneration, MountAccess, PreparedEvidenceRecord, PreparedSandboxEvidence,
+    SandboxArtifactIdentity, SandboxAttestation, SandboxErrorCode, SandboxExecutionPlan,
+    SandboxLease, SandboxPrepareRequest, SandboxRuntimeError, SecurityDigest,
+};
+
+use super::{
+    build_docker_create_invocation, verify_docker_prepared_inspect, DockerCommandOutput,
+    DockerInvocation, DockerPreparedSpecInput, DockerSealedSnapshot,
+};
+
+#[async_trait]
+pub trait DockerPrepareControl: Send + Sync {
+    async fn create(
+        &self,
+        invocation: DockerInvocation,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError>;
+
+    async fn inspect(&self, container_id: &str)
+        -> Result<DockerCommandOutput, SandboxRuntimeError>;
+
+    async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError>;
+}
+
+pub struct DockerPreparedLease {
+    lease: SandboxLease,
+    record: PreparedEvidenceRecord,
+    container_id: String,
+    snapshot: DockerSealedSnapshot,
+}
+
+impl DockerPreparedLease {
+    pub fn lease(&self) -> &SandboxLease {
+        &self.lease
+    }
+
+    pub fn record(&self) -> &PreparedEvidenceRecord {
+        &self.record
+    }
+
+    pub fn container_id(&self) -> &str {
+        &self.container_id
+    }
+
+    pub fn snapshot(&self) -> &DockerSealedSnapshot {
+        &self.snapshot
+    }
+
+    pub fn into_parts(
+        self,
+    ) -> (
+        SandboxLease,
+        PreparedEvidenceRecord,
+        String,
+        DockerSealedSnapshot,
+    ) {
+        (self.lease, self.record, self.container_id, self.snapshot)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
+    profile: &DockerSandboxProfileConfig,
+    docker_config_root: &Path,
+    generation: BackendGeneration,
+    service_instance: &str,
+    plan: &SandboxExecutionPlan,
+    attestation: &SandboxAttestation,
+    request: SandboxPrepareRequest,
+    snapshot: DockerSealedSnapshot,
+    control: &C,
+) -> Result<DockerPreparedLease, SandboxRuntimeError> {
+    if generation != attestation.generation() {
+        return Err(stale());
+    }
+    attestation.verify_plan(plan)?;
+    snapshot.revalidate()?;
+    if let Err(error) = validate_workspace_projection(plan) {
+        if snapshot.discard().is_err() {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::TerminationFailed,
+            ));
+        }
+        return Err(error);
+    }
+    let control_root = exact_control_root(&snapshot)?;
+    let input = DockerPreparedSpecInput::new(
+        plan.execution_id().to_string(),
+        request.lease_id().to_string(),
+        raw_digest(request.owner_token().as_str().as_bytes())?,
+        raw_digest(request.nonce().as_str().as_bytes())?,
+        plan.execution_plan_digest().clone(),
+        generation.value(),
+        service_instance,
+        snapshot.root(),
+        control_root,
+        plan.process().allow_children,
+    )?
+    .with_resource_limits(plan.resources().clone())?;
+    let invocation = build_docker_create_invocation(profile, docker_config_root, &input)
+        .map_err(|_| capability_mismatch())?;
+    let created = match control.create(invocation).await {
+        Ok(created) => created,
+        Err(error) => {
+            if snapshot.discard().is_err() {
+                return Err(SandboxRuntimeError::from_code(
+                    SandboxErrorCode::TerminationFailed,
+                ));
+            }
+            return Err(error);
+        }
+    };
+    if created.exit_code != 0 {
+        if snapshot.discard().is_err() {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::TerminationFailed,
+            ));
+        }
+        return Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::ImageUnavailable,
+        ));
+    }
+    let container_id = match parse_container_id(&created.stdout) {
+        Ok(container_id) => container_id,
+        Err(error) => {
+            if snapshot.discard().is_err() {
+                return Err(SandboxRuntimeError::from_code(
+                    SandboxErrorCode::TerminationFailed,
+                ));
+            }
+            return Err(error);
+        }
+    };
+    let prepared = async {
+        let inspected = control.inspect(&container_id).await?;
+        if inspected.exit_code != 0 {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
+        }
+        verify_docker_prepared_inspect(&inspected.stdout, &container_id, profile, &input)?;
+        snapshot.revalidate()?;
+        let evidence = PreparedSandboxEvidence::new(
+            plan,
+            attestation,
+            request,
+            SandboxArtifactIdentity::parse(format!("docker-container:v1:{container_id}"))?,
+            Vec::new(),
+            snapshot.bindings().to_vec(),
+        )?;
+        let record = evidence.persistence_record()?;
+        Ok::<_, SandboxRuntimeError>((evidence, record))
+    }
+    .await;
+    match prepared {
+        Ok((evidence, record)) => Ok(DockerPreparedLease {
+            lease: SandboxLease::prepared(evidence),
+            record,
+            container_id,
+            snapshot,
+        }),
+        Err(error) => {
+            if control.remove(&container_id).await.is_err() || snapshot.discard().is_err() {
+                return Err(SandboxRuntimeError::from_code(
+                    SandboxErrorCode::TerminationFailed,
+                ));
+            }
+            Err(error)
+        }
+    }
+}
+
+fn validate_workspace_projection(plan: &SandboxExecutionPlan) -> Result<(), SandboxRuntimeError> {
+    let authorization_root = std::fs::canonicalize(plan.authorization_root().display_path())
+        .map_err(|_| capability_mismatch())?;
+    let mut exposes_authorization_root = false;
+    for mount in plan.mounts() {
+        if mount.access() != MountAccess::ReadOnly {
+            return Err(capability_mismatch());
+        }
+        let source = std::fs::canonicalize(mount.source().display_path())
+            .map_err(|_| capability_mismatch())?;
+        let relative = source
+            .strip_prefix(&authorization_root)
+            .map_err(|_| capability_mismatch())?;
+        let expected = if relative.as_os_str().is_empty() {
+            exposes_authorization_root = true;
+            "/workspace".to_owned()
+        } else {
+            format!(
+                "/workspace/{}",
+                relative.to_string_lossy().replace('\\', "/")
+            )
+        };
+        if mount.target() != expected {
+            return Err(capability_mismatch());
+        }
+    }
+    if !exposes_authorization_root {
+        return Err(capability_mismatch());
+    }
+    Ok(())
+}
+
+fn exact_control_root(snapshot: &DockerSealedSnapshot) -> Result<&Path, SandboxRuntimeError> {
+    let mounts = snapshot.control_mounts();
+    if mounts.len() != 3
+        || mounts.iter().any(|mount| !mount.read_only())
+        || mounts
+            .iter()
+            .map(|mount| mount.container_path())
+            .collect::<std::collections::BTreeSet<_>>()
+            != std::collections::BTreeSet::from(["/etc/hosts", "/etc/hostname", "/etc/resolv.conf"])
+    {
+        return Err(capability_mismatch());
+    }
+    let root = mounts[0]
+        .host_path()
+        .parent()
+        .ok_or_else(capability_mismatch)?;
+    if mounts
+        .iter()
+        .any(|mount| mount.host_path().parent() != Some(root))
+    {
+        return Err(capability_mismatch());
+    }
+    Ok(root)
+}
+
+fn parse_container_id(bytes: &[u8]) -> Result<String, SandboxRuntimeError> {
+    if bytes.len() > 128 {
+        return Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::BackendUnavailable,
+        ));
+    }
+    let id = std::str::from_utf8(bytes)
+        .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?
+        .trim();
+    if id.len() != 64
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::BackendUnavailable,
+        ));
+    }
+    Ok(id.to_owned())
+}
+
+fn raw_digest(bytes: &[u8]) -> Result<SecurityDigest, SandboxRuntimeError> {
+    SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(bytes)))
+        .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::LeaseStateInvalid))
+}
+
+fn stale() -> SandboxRuntimeError {
+    SandboxRuntimeError::from_code(SandboxErrorCode::ExecutionPlanStale)
+}
+
+fn capability_mismatch() -> SandboxRuntimeError {
+    SandboxRuntimeError::from_code(SandboxErrorCode::CapabilityMismatch)
+}

@@ -17,7 +17,7 @@ use zen_agent_domain::{
 
 use super::{
     DockerAttachedProcess, DockerCliTransport, DockerCommandOutput, DockerInvocation,
-    DockerServiceRootPolicy, DockerTransportError,
+    DockerPrepareControl, DockerServiceRootPolicy, DockerTransportError,
 };
 
 const HOSTILE_ENVIRONMENT: &[&str] = &[
@@ -49,6 +49,7 @@ pub enum DockerOperation {
     ImageInspect,
     CanaryCreate,
     ContainerInspect(String),
+    PreparedContainerInspect(String),
     CopyOutput(String),
     Remove(String),
 }
@@ -136,6 +137,16 @@ pub fn build_docker_invocation(
                 id,
             ]);
         }
+        DockerOperation::PreparedContainerInspect(id) => {
+            validate_container_id(&id)?;
+            argv.extend([
+                "container".to_owned(),
+                "inspect".to_owned(),
+                "--format".to_owned(),
+                PREPARED_INSPECT_FORMAT.to_owned(),
+                id,
+            ]);
+        }
         DockerOperation::CopyOutput(id) => {
             validate_container_id(&id)?;
             argv.extend(["cp".to_owned(), format!("{id}:/output"), "-".to_owned()]);
@@ -164,6 +175,9 @@ const VERSION_FORMAT: &str = concat!(
 const IMAGE_INSPECT_FORMAT: &str = concat!(
     r#"{"Id":{{json .Id}},"RepoDigests":{{json .RepoDigests}},"Os":{{json .Os}},"Architecture":{{json .Architecture}},"Config":{"Healthcheck":{{json .Config.Healthcheck}},"Volumes":{{json .Config.Volumes}}}}"#
 );
+const PREPARED_INSPECT_FORMAT: &str = concat!(
+    r#"{"Id":{{json .Id}},"State":{"Running":{{json .State.Running}}},"Image":{{json .Image}},"Path":{{json .Path}},"Args":{{json .Args}},"Config":{"User":{{json .Config.User}},"Env":{{json .Config.Env}},"Entrypoint":{{json .Config.Entrypoint}},"Healthcheck":{{json .Config.Healthcheck}},"Volumes":{{json .Config.Volumes}},"Labels":{{json .Config.Labels}}},"HostConfig":{"ReadonlyRootfs":{{json .HostConfig.ReadonlyRootfs}},"NetworkMode":{{json .HostConfig.NetworkMode}},"IpcMode":{{json .HostConfig.IpcMode}},"PidsLimit":{{json .HostConfig.PidsLimit}},"Memory":{{json .HostConfig.Memory}},"MemorySwap":{{json .HostConfig.MemorySwap}},"NanoCpus":{{json .HostConfig.NanoCpus}},"CapDrop":{{json .HostConfig.CapDrop}},"SecurityOpt":{{json .HostConfig.SecurityOpt}},"Tmpfs":{{json .HostConfig.Tmpfs}}},"Mounts":{{json .Mounts}}}"#
+);
 
 fn validate_container_id(id: &str) -> Result<(), DockerTransportError> {
     if id.len() < 12 || id.len() > 64 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
@@ -172,7 +186,7 @@ fn validate_container_id(id: &str) -> Result<(), DockerTransportError> {
     Ok(())
 }
 
-fn sanitized_platform_environment() -> BTreeMap<String, String> {
+pub(crate) fn sanitized_platform_environment() -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
     #[cfg(windows)]
     for name in ["SystemRoot", "WINDIR", "TEMP", "TMP"] {
@@ -1209,6 +1223,49 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         }
         Ok(output)
     }
+
+    async fn invoke_prebuilt_raw(
+        &self,
+        invocation: DockerInvocation,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        let control_dir = self.service_root.root.join("docker-control-config");
+        let control_dir_text = control_dir.to_string_lossy().into_owned();
+        let expected_prefix = [
+            "--host",
+            self.config.control.endpoint.as_str(),
+            "--config",
+            control_dir_text.as_str(),
+            "create",
+        ];
+        if invocation.program() != Path::new(&self.config.control.cli_path)
+            || invocation.argv().len() < expected_prefix.len()
+            || !invocation
+                .argv()
+                .iter()
+                .take(expected_prefix.len())
+                .map(String::as_str)
+                .eq(expected_prefix)
+            || invocation.environment() != &sanitized_platform_environment()
+            || !invocation.env_clear()
+        {
+            return Err(backend_unavailable());
+        }
+        let parent = std::env::vars().collect::<BTreeMap<_, _>>();
+        reject_hostile_docker_environment(&parent).map_err(|_| backend_unavailable())?;
+        verify_cli_file_identity(&self.config)?;
+        verify_cli_authority(&self.config, &self.service_root)?;
+        let endpoint_before = verify_local_endpoint_identity(&self.config)?;
+        ensure_empty_control_directory(&control_dir, &self.service_root.root)?;
+        let output = self
+            .transport
+            .output(invocation)
+            .await
+            .map_err(|_| backend_unavailable())?;
+        if verify_local_endpoint_identity(&self.config)? != endpoint_before {
+            return Err(backend_unavailable());
+        }
+        Ok(output)
+    }
     pub async fn probe(
         &self,
         required: &CapabilitySet,
@@ -1322,6 +1379,32 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             findings,
         )
         .map_err(|_| backend_unavailable())
+    }
+}
+
+#[async_trait]
+impl<T: DockerCliTransport> DockerPrepareControl for DockerControlPlane<T> {
+    async fn create(
+        &self,
+        invocation: DockerInvocation,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        self.invoke_prebuilt_raw(invocation).await
+    }
+
+    async fn inspect(
+        &self,
+        container_id: &str,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        self.invoke(DockerOperation::PreparedContainerInspect(
+            container_id.to_owned(),
+        ))
+        .await
+    }
+
+    async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.invoke(DockerOperation::Remove(container_id.to_owned()))
+            .await
+            .map(|_| ())
     }
 }
 

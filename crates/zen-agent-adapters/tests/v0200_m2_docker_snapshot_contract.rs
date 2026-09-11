@@ -81,6 +81,50 @@ fn seals_regular_inputs_and_empty_directories_without_writable_source_mounts() {
 }
 
 #[test]
+fn seals_overlapping_plan_bindings_from_one_authorization_root_snapshot() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::create_dir(source.path().join("src")).unwrap();
+    std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
+    let root_digest = directory_digest(source.path());
+    let src_digest = directory_digest(&source.path().join("src"));
+    let bindings = vec![
+        ResourceBinding::new(
+            display_path(source.path()),
+            ResourceIdentity::snapshot(root_digest).unwrap(),
+        )
+        .unwrap(),
+        ResourceBinding::new(
+            display_path(&source.path().join("src")),
+            ResourceIdentity::snapshot(src_digest).unwrap(),
+        )
+        .unwrap(),
+        ResourceBinding::new(
+            display_path(&source.path().join("src").join("tool")),
+            ResourceIdentity::snapshot(digest(b"abc")).unwrap(),
+        )
+        .unwrap(),
+    ];
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(policy(service.path()), 16).unwrap();
+    let sealed = store
+        .seal_plan_bindings(&ExecutionIdentity::new(), &bindings[0], &bindings, 3)
+        .unwrap();
+
+    assert_eq!(sealed.bindings().len(), bindings.len());
+    assert_eq!(
+        std::fs::read(sealed.root().join("src").join("tool")).unwrap(),
+        b"abc"
+    );
+    for approved in &bindings {
+        assert!(sealed
+            .bindings()
+            .iter()
+            .any(|prepared| prepared.approved() == approved));
+    }
+    sealed.revalidate().unwrap();
+}
+
+#[test]
 fn rejects_links_traversal_collisions_and_exact_limit_overflow() {
     let source = tempfile::tempdir().unwrap();
     std::fs::write(source.path().join("a.txt"), b"abcd").unwrap();
@@ -211,4 +255,50 @@ fn tar_with_raw_path(path: &str, bytes: &[u8]) -> Vec<u8> {
         builder.finish().unwrap();
     }
     archive
+}
+
+fn directory_digest(path: &std::path::Path) -> SecurityDigest {
+    // The snapshot contract defines this digest; duplicate the tiny fixture calculation here
+    // so the public API is exercised with independently supplied approved identities.
+    let mut records = Vec::new();
+    for entry in walkdir_for_test(path, path) {
+        records.push(entry);
+    }
+    records.sort();
+    let mut hasher = Sha256::new();
+    hasher.update(b"zen-agent-docker-snapshot-v1\0");
+    for (kind, relative, bytes) in records {
+        hasher.update([kind]);
+        hasher.update(b"\0");
+        hasher.update(relative.replace('\\', "/").as_bytes());
+        hasher.update(b"\0");
+        if kind == b'f' {
+            hasher.update((bytes.len() as u64).to_be_bytes());
+            hasher.update(Sha256::digest(&bytes));
+        }
+    }
+    SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize())).unwrap()
+}
+
+fn walkdir_for_test(
+    root: &std::path::Path,
+    directory: &std::path::Path,
+) -> Vec<(u8, String, Vec<u8>)> {
+    let mut result = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        let relative = path
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        if path.is_dir() {
+            result.push((b'd', relative, Vec::new()));
+            result.extend(walkdir_for_test(root, &path));
+        } else {
+            result.push((b'f', relative, std::fs::read(path).unwrap()));
+        }
+    }
+    result
 }

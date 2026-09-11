@@ -1,0 +1,1030 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+use sha2::{Digest, Sha256};
+use zen_agent_adapters::{
+    build_docker_create_invocation, inspect_docker_service_root_policy,
+    prepare_stopped_docker_container, verify_docker_prepared_inspect, DockerCommandOutput,
+    DockerInvocation, DockerPrepareControl, DockerPreparedSpecInput, DockerSnapshotStore,
+};
+use zen_agent_core::{
+    DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
+    DockerImageIdentityProfileConfig, DockerInodeLimitProfileConfig, DockerPullPolicyProfile,
+    DockerSandboxProfileConfig, NetworkProfile, WorkspaceMountProfile,
+};
+use zen_agent_domain::{
+    ApprovalMode, ApprovalScope, BackendGeneration, CapabilitySet, EnvironmentPolicy,
+    ExecutionIdentity, ExecutionMode, ExecutionOrigin, LeaseNonce, LeaseOwnerToken, MountAccess,
+    MountRule, NetworkMode, ProcessOperationKind, ProcessPolicy, ReconcileRequest, ResourceBinding,
+    ResourceIdentity, ResourceLimits, RiskAssessment, RiskClass, SandboxAttestation,
+    SandboxControl, SandboxErrorCode, SandboxExecutionPlan, SandboxExecutionPlanInput,
+    SandboxLeaseId, SandboxLeaseState, SandboxPrepareRequest, SandboxRequestIdentity,
+    SandboxRuntimeError, SecurityDigest,
+};
+
+fn digest(fill: char) -> SecurityDigest {
+    SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
+}
+
+fn bytes_digest(bytes: &[u8]) -> SecurityDigest {
+    SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(bytes))).unwrap()
+}
+
+fn profile(cli: &std::path::Path, metadata: &std::path::Path) -> DockerSandboxProfileConfig {
+    DockerSandboxProfileConfig {
+        enabled: true,
+        image: format!("agentos/runner@sha256:{}", "a".repeat(64)),
+        pull_policy: DockerPullPolicyProfile::Never,
+        daemon: DockerDaemonProfile::LocalOnly,
+        workspace_mount: WorkspaceMountProfile::Policy,
+        read_only_rootfs: true,
+        network: NetworkProfile::None,
+        memory_mb: 512,
+        cpu_millis: 1000,
+        pids_limit: 32,
+        tmpfs_mb: 64,
+        writable_layer_mb: 64,
+        scratch_mb: 8,
+        output_mb: 4,
+        timeout_seconds: 120,
+        max_input_bytes: 1_048_576,
+        max_output_bytes: 65_536,
+        cap_drop_all: true,
+        no_new_privileges: true,
+        run_as_non_root: true,
+        control: DockerControlProfileConfig {
+            cli_path: cli.to_string_lossy().into_owned(),
+            allowed_cli_versions: BTreeSet::from(["27.3.1".to_owned()]),
+            cli_sha256: None,
+            endpoint: "unix:///var/run/docker.sock".to_owned(),
+            allowed_endpoint_owners: BTreeSet::from(["0:0:0660".to_owned()]),
+            windows_pipe_servers: Vec::new(),
+            control_timeout_seconds: 15,
+        },
+        image_identity: DockerImageIdentityProfileConfig {
+            platform: "linux/amd64".to_owned(),
+            index_digest: None,
+            manifest_digest: format!("sha256:{}", "a".repeat(64)),
+            config_digest: format!("sha256:{}", "c".repeat(64)),
+            metadata_path: metadata.to_string_lossy().into_owned(),
+            metadata_sha256: "d".repeat(64),
+        },
+        container_identity: DockerContainerIdentityProfileConfig {
+            uid: 65532,
+            gid: 65532,
+        },
+        inode_limits: DockerInodeLimitProfileConfig {
+            tmpfs: 4096,
+            scratch: 2048,
+            output: 1024,
+        },
+        snapshot_max_entries: 10_000,
+    }
+}
+
+fn profile_limits() -> ResourceLimits {
+    ResourceLimits::new(
+        1000,
+        512 * 1024 * 1024,
+        32,
+        64 * 1024 * 1024,
+        64 * 1024 * 1024,
+        8 * 1024 * 1024,
+        4 * 1024 * 1024,
+        120_000,
+        1_048_576,
+        65_536,
+    )
+    .unwrap()
+}
+
+#[test]
+fn create_argv_is_complete_deterministic_and_contains_no_raw_authority() {
+    let root = tempfile::tempdir().unwrap();
+    let snapshot = root.path().join("snapshot").join("abc");
+    let control = root.path().join("control");
+    std::fs::create_dir_all(&snapshot).unwrap();
+    std::fs::create_dir(&control).unwrap();
+    for name in ["hosts", "hostname", "resolv.conf"] {
+        std::fs::write(control.join(name), b"").unwrap();
+    }
+    let input = DockerPreparedSpecInput::new(
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000002",
+        digest('1'),
+        digest('2'),
+        digest('3'),
+        7,
+        "service-a",
+        &snapshot,
+        &control,
+        false,
+    )
+    .unwrap()
+    .with_resource_limits(profile_limits())
+    .unwrap();
+    let invocation = build_docker_create_invocation(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &root.path().join("identity.json"),
+        ),
+        &root.path().join("docker-config"),
+        &input,
+    )
+    .unwrap();
+    let argv = invocation.argv();
+    for required in [
+        "create",
+        "--pull=never",
+        "--interactive",
+        "--network=none",
+        "--read-only",
+        "--no-healthcheck",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--ipc=none",
+        "--user=65532:65532",
+        "--pids-limit=2",
+        "--memory=536870912",
+        "--memory-swap=536870912",
+        "--cpus=1.000",
+        "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=67108864,nr_inodes=4096",
+        "--tmpfs=/scratch:rw,noexec,nosuid,nodev,size=8388608,nr_inodes=2048",
+        "--tmpfs=/output:rw,noexec,nosuid,nodev,size=4194304,nr_inodes=1024",
+        "--entrypoint=/usr/local/bin/zen-agent-sandbox-init",
+    ] {
+        assert_eq!(
+            argv.iter().filter(|arg| arg.as_str() == required).count(),
+            1,
+            "{required}"
+        );
+    }
+    assert_eq!(
+        argv.iter()
+            .filter(|arg| arg.as_str() == "--pull=never")
+            .count(),
+        1
+    );
+    assert!(!argv
+        .iter()
+        .any(|arg| arg == "pull" || arg == "build" || arg == "login"));
+    assert!(!argv.iter().any(|arg| arg.starts_with("--storage-opt")));
+    assert_eq!(
+        &argv[argv.len() - 3..],
+        [
+            &profile(
+                &std::env::current_exe().unwrap(),
+                &root.path().join("identity.json")
+            )
+            .image,
+            "--protocol",
+            "v1"
+        ]
+    );
+}
+
+#[test]
+fn create_argv_uses_narrow_plan_limits_instead_of_profile_ceilings() {
+    let root = tempfile::tempdir().unwrap();
+    let snapshot = root.path().join("snapshot").join("abc");
+    let control = root.path().join("control");
+    std::fs::create_dir_all(&snapshot).unwrap();
+    std::fs::create_dir(&control).unwrap();
+    for name in ["hosts", "hostname", "resolv.conf"] {
+        std::fs::write(control.join(name), b"").unwrap();
+    }
+    let limits = ResourceLimits::new(
+        500,
+        64 * 1024 * 1024,
+        4,
+        2 * 1024 * 1024,
+        2 * 1024 * 1024,
+        1024 * 1024,
+        1024 * 1024,
+        1_000,
+        1024,
+        1024,
+    )
+    .unwrap();
+    let input = DockerPreparedSpecInput::new(
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000002",
+        digest('1'),
+        digest('2'),
+        digest('3'),
+        7,
+        "service-a",
+        &snapshot,
+        &control,
+        true,
+    )
+    .unwrap()
+    .with_resource_limits(limits)
+    .unwrap();
+    let invocation = build_docker_create_invocation(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &root.path().join("identity.json"),
+        ),
+        &root.path().join("docker-config"),
+        &input,
+    )
+    .unwrap();
+    let argv = invocation.argv();
+    for expected in [
+        "--cpus=0.500",
+        "--memory=67108864",
+        "--memory-swap=67108864",
+        "--pids-limit=4",
+        "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=2097152,nr_inodes=4096",
+        "--tmpfs=/scratch:rw,noexec,nosuid,nodev,size=1048576,nr_inodes=2048",
+        "--tmpfs=/output:rw,noexec,nosuid,nodev,size=1048576,nr_inodes=1024",
+    ] {
+        assert!(argv.iter().any(|arg| arg == expected), "{expected}");
+    }
+    assert!(!argv.iter().any(|arg| arg == "--memory=536870912"));
+}
+
+#[test]
+fn stopped_inspect_rejects_every_security_projection_widening() {
+    let root = tempfile::tempdir().unwrap();
+    let snapshot = root.path().join("snapshot").join("abc");
+    let control = root.path().join("control");
+    std::fs::create_dir_all(&snapshot).unwrap();
+    std::fs::create_dir(&control).unwrap();
+    for name in ["hosts", "hostname", "resolv.conf"] {
+        std::fs::write(control.join(name), b"").unwrap();
+    }
+    let input = DockerPreparedSpecInput::new(
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000002",
+        digest('1'),
+        digest('2'),
+        digest('3'),
+        7,
+        "service-a",
+        &snapshot,
+        &control,
+        false,
+    )
+    .unwrap()
+    .with_resource_limits(profile_limits())
+    .unwrap();
+    let profile = profile(
+        &std::env::current_exe().unwrap(),
+        &root.path().join("identity.json"),
+    );
+    let template = include_bytes!("fixtures/v0200-m2-docker-container-inspect-prepared.json");
+    let mut value: serde_json::Value = serde_json::from_slice(template).unwrap();
+    for mount in value["Mounts"].as_array_mut().unwrap() {
+        mount["Source"] = serde_json::json!(match mount["Destination"].as_str().unwrap() {
+            "/workspace" => snapshot.clone(),
+            "/etc/hosts" => control.join("hosts"),
+            "/etc/hostname" => control.join("hostname"),
+            _ => control.join("resolv.conf"),
+        }
+        .to_string_lossy());
+    }
+    let expected_id = "e".repeat(64);
+    verify_docker_prepared_inspect(
+        &serde_json::to_vec(&value).unwrap(),
+        &expected_id,
+        &profile,
+        &input,
+    )
+    .unwrap();
+
+    let mutations: Vec<(&str, Box<dyn Fn(&mut serde_json::Value)>)> = vec![
+        (
+            "running",
+            Box::new(|v| v["State"]["Running"] = serde_json::json!(true)),
+        ),
+        (
+            "rootfs",
+            Box::new(|v| v["HostConfig"]["ReadonlyRootfs"] = serde_json::json!(false)),
+        ),
+        (
+            "image",
+            Box::new(|v| v["Image"] = serde_json::json!(format!("sha256:{}", "9".repeat(64)))),
+        ),
+        (
+            "entrypoint",
+            Box::new(|v| v["Path"] = serde_json::json!("/bin/sh")),
+        ),
+        (
+            "entrypoint config",
+            Box::new(|v| v["Config"]["Entrypoint"] = serde_json::json!(["/bin/sh"])),
+        ),
+        (
+            "cap drop",
+            Box::new(|v| v["HostConfig"]["CapDrop"] = serde_json::json!([])),
+        ),
+        (
+            "security opt",
+            Box::new(|v| v["HostConfig"]["SecurityOpt"] = serde_json::json!([])),
+        ),
+        (
+            "network",
+            Box::new(|v| v["HostConfig"]["NetworkMode"] = serde_json::json!("bridge")),
+        ),
+        (
+            "ipc",
+            Box::new(|v| v["HostConfig"]["IpcMode"] = serde_json::json!("private")),
+        ),
+        (
+            "swap",
+            Box::new(|v| v["HostConfig"]["MemorySwap"] = serde_json::json!(-1)),
+        ),
+        (
+            "user",
+            Box::new(|v| v["Config"]["User"] = serde_json::json!("0:0")),
+        ),
+        (
+            "env",
+            Box::new(|v| v["Config"]["Env"] = serde_json::json!(["SECRET=x"])),
+        ),
+        (
+            "rw mount",
+            Box::new(|v| v["Mounts"][0]["RW"] = serde_json::json!(true)),
+        ),
+        (
+            "snapshot source",
+            Box::new(|v| v["Mounts"][0]["Source"] = serde_json::json!("C:/other")),
+        ),
+        (
+            "missing control",
+            Box::new(|v| {
+                v["Mounts"].as_array_mut().unwrap().remove(1);
+            }),
+        ),
+        (
+            "rw control",
+            Box::new(|v| v["Mounts"][1]["RW"] = serde_json::json!(true)),
+        ),
+        (
+            "swapped control",
+            Box::new(|v| {
+                let source = v["Mounts"][1]["Source"].clone();
+                v["Mounts"][1]["Source"] = v["Mounts"][2]["Source"].clone();
+                v["Mounts"][2]["Source"] = source;
+            }),
+        ),
+        (
+            "dev shm",
+            Box::new(|v| {
+                v["Mounts"].as_array_mut().unwrap().push(serde_json::json!({
+                    "Type":"tmpfs","Source":"","Destination":"/dev/shm","RW":true
+                }));
+            }),
+        ),
+        (
+            "docker socket",
+            Box::new(|v| {
+                v["Mounts"].as_array_mut().unwrap().push(serde_json::json!({
+                    "Type":"bind","Source":"/var/run/docker.sock","Destination":"/var/run/docker.sock","RW":false
+                }));
+            }),
+        ),
+        (
+            "duplicate mount",
+            Box::new(|v| {
+                let duplicate = v["Mounts"][0].clone();
+                v["Mounts"].as_array_mut().unwrap().push(duplicate);
+            }),
+        ),
+        (
+            "image volume",
+            Box::new(|v| v["Config"]["Volumes"] = serde_json::json!({"/data":{}})),
+        ),
+        (
+            "healthcheck",
+            Box::new(|v| v["Config"]["Healthcheck"] = serde_json::json!({"Test":["CMD","x"]})),
+        ),
+        (
+            "label",
+            Box::new(|v| {
+                v["Config"]["Labels"]["io.zen-agent.owner"] =
+                    serde_json::json!(format!("sha256:{}", "9".repeat(64)))
+            }),
+        ),
+        (
+            "memory",
+            Box::new(|v| v["HostConfig"]["Memory"] = serde_json::json!(536870913_i64)),
+        ),
+        (
+            "pids",
+            Box::new(|v| v["HostConfig"]["PidsLimit"] = serde_json::json!(3)),
+        ),
+        (
+            "cpu",
+            Box::new(|v| v["HostConfig"]["NanoCpus"] = serde_json::json!(999999999_i64)),
+        ),
+        (
+            "tmpfs byte limit",
+            Box::new(|v| {
+                v["HostConfig"]["Tmpfs"]["/tmp"] =
+                    serde_json::json!("rw,noexec,nosuid,nodev,nr_inodes=4096")
+            }),
+        ),
+        (
+            "tmpfs inode limit",
+            Box::new(|v| {
+                v["HostConfig"]["Tmpfs"]["/output"] =
+                    serde_json::json!("rw,noexec,nosuid,nodev,size=4194304")
+            }),
+        ),
+    ];
+    for (name, mutate) in mutations {
+        let mut changed = value.clone();
+        mutate(&mut changed);
+        assert_eq!(
+            verify_docker_prepared_inspect(
+                &serde_json::to_vec(&changed).unwrap(),
+                &expected_id,
+                &profile,
+                &input
+            )
+            .unwrap_err()
+            .code(),
+            SandboxErrorCode::CapabilityMismatch,
+            "{name}",
+        );
+    }
+}
+
+struct ScriptedPrepareControl {
+    events: Mutex<Vec<String>>,
+    inspect: Mutex<serde_json::Value>,
+    fail_inspect: bool,
+    fail_create: bool,
+    container_id: String,
+}
+
+impl ScriptedPrepareControl {
+    fn new(snapshot: &std::path::Path, control: &std::path::Path, fail_inspect: bool) -> Self {
+        let mut inspect: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "fixtures/v0200-m2-docker-container-inspect-prepared.json"
+        ))
+        .unwrap();
+        for mount in inspect["Mounts"].as_array_mut().unwrap() {
+            mount["Source"] = serde_json::json!(match mount["Destination"].as_str().unwrap() {
+                "/workspace" => snapshot.to_path_buf(),
+                "/etc/hosts" => control.join("hosts"),
+                "/etc/hostname" => control.join("hostname"),
+                _ => control.join("resolv.conf"),
+            }
+            .to_string_lossy());
+        }
+        inspect["HostConfig"]["PidsLimit"] = serde_json::json!(32);
+        Self {
+            events: Mutex::new(Vec::new()),
+            inspect: Mutex::new(inspect),
+            fail_inspect,
+            fail_create: false,
+            container_id: "e".repeat(64),
+        }
+    }
+
+    fn events(&self) -> Vec<String> {
+        self.events.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl DockerPrepareControl for ScriptedPrepareControl {
+    async fn create(
+        &self,
+        invocation: DockerInvocation,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("create".to_owned());
+        if self.fail_create {
+            return Ok(DockerCommandOutput {
+                exit_code: 1,
+                stdout: Vec::new(),
+                stderr: b"image unavailable".to_vec(),
+            });
+        }
+        let labels = invocation
+            .argv()
+            .iter()
+            .filter_map(|arg| arg.strip_prefix("--label="))
+            .map(|label| label.split_once('=').unwrap())
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect::<BTreeMap<_, _>>();
+        self.inspect.lock().unwrap()["Config"]["Labels"] = serde_json::json!(labels);
+        Ok(DockerCommandOutput {
+            exit_code: 0,
+            stdout: format!("{}\n", self.container_id).into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
+
+    async fn inspect(
+        &self,
+        _container_id: &str,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("inspect".to_owned());
+        if self.fail_inspect {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
+        }
+        Ok(DockerCommandOutput {
+            exit_code: 0,
+            stdout: serde_json::to_vec(&*self.inspect.lock().unwrap()).unwrap(),
+            stderr: Vec::new(),
+        })
+    }
+
+    async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.events.lock().unwrap().push("rm".to_owned());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::create_dir(source.path().join("src")).unwrap();
+    std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(
+        inspect_docker_service_root_policy(service.path()).unwrap(),
+        16,
+    )
+    .unwrap();
+    let attestation = prepared_attestation();
+    let plan = prepared_plan(source.path(), &attestation);
+    let approved = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )
+        .unwrap();
+    let control_root = sealed.control_mounts()[0]
+        .host_path()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
+    let request = prepare_request();
+    let prepared = prepare_stopped_docker_container(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &plan,
+        &attestation,
+        request,
+        sealed,
+        &control,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(control.events(), ["create", "inspect"]);
+    assert_eq!(prepared.lease().state(), SandboxLeaseState::Prepared);
+    let reconcile = ReconcileRequest::from_evidence(prepared.lease().prepared_evidence());
+    let persisted = tempfile::tempdir().unwrap();
+    let bytes_staging = persisted.path().join("prepared-record.json.tmp");
+    let bytes_path = persisted.path().join("prepared-record.json");
+    let digest_staging = persisted.path().join("prepared-record.digest.tmp");
+    let digest_path = persisted.path().join("prepared-record.digest");
+    std::fs::write(&bytes_staging, prepared.record().bytes()).unwrap();
+    std::fs::rename(&bytes_staging, &bytes_path).unwrap();
+    std::fs::write(
+        &digest_staging,
+        prepared.record().persistence_digest().as_str(),
+    )
+    .unwrap();
+    std::fs::rename(&digest_staging, &digest_path).unwrap();
+    let persisted_bytes = std::fs::read(bytes_path).unwrap();
+    let persisted_digest =
+        SecurityDigest::parse(std::fs::read_to_string(digest_path).unwrap()).unwrap();
+    let restored = zen_agent_domain::PreparedSandboxEvidence::from_json_slice(
+        &persisted_bytes,
+        &persisted_digest,
+        &plan,
+        &attestation,
+        &reconcile,
+    )
+    .unwrap();
+    assert_eq!(restored, *prepared.lease().prepared_evidence());
+
+    let wrong_digest = digest('f');
+    assert!(zen_agent_domain::PreparedSandboxEvidence::from_json_slice(
+        &persisted_bytes,
+        &wrong_digest,
+        &plan,
+        &attestation,
+        &reconcile,
+    )
+    .is_err());
+    for field in [
+        "owner_token",
+        "artifact_identity",
+        "backend_generation",
+        "prepared_resources",
+    ] {
+        let mut value: serde_json::Value = serde_json::from_slice(&persisted_bytes).unwrap();
+        match field {
+            "owner_token" => value[field] = serde_json::json!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+            "artifact_identity" => {
+                value[field] = serde_json::json!(format!("docker-container:v1:{}", "a".repeat(64)))
+            }
+            "backend_generation" => value[field] = serde_json::json!(8),
+            _ => value[field][0]["handle_token"] = serde_json::json!("replaced-snapshot-handle"),
+        }
+        assert!(
+            zen_agent_domain::PreparedSandboxEvidence::from_json_slice(
+                &serde_json::to_vec(&value).unwrap(),
+                &persisted_digest,
+                &plan,
+                &attestation,
+                &reconcile,
+            )
+            .is_err(),
+            "{field}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn prepare_failure_after_create_removes_the_container_once() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::create_dir(source.path().join("src")).unwrap();
+    std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(
+        inspect_docker_service_root_policy(service.path()).unwrap(),
+        16,
+    )
+    .unwrap();
+    let attestation = prepared_attestation();
+    let plan = prepared_plan(source.path(), &attestation);
+    let approved = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )
+        .unwrap();
+    let control_root = sealed.control_mounts()[0]
+        .host_path()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let snapshot_root = sealed.root().to_path_buf();
+    let control = ScriptedPrepareControl::new(sealed.root(), &control_root, true);
+    let result = prepare_stopped_docker_container(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &plan,
+        &attestation,
+        prepare_request(),
+        sealed,
+        &control,
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(control.events(), ["create", "inspect", "rm"]);
+    assert!(!snapshot_root.exists());
+}
+
+#[tokio::test]
+async fn prepare_rejects_mounts_that_the_workspace_projection_cannot_represent() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::create_dir(source.path().join("src")).unwrap();
+    std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(
+        inspect_docker_service_root_policy(service.path()).unwrap(),
+        16,
+    )
+    .unwrap();
+    let attestation = prepared_attestation();
+    let plan = prepared_plan_with_mount_target(source.path(), &attestation, "/unexpected");
+    let approved = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )
+        .unwrap();
+    let snapshot_root = sealed.root().to_path_buf();
+    let control_root = sealed.control_mounts()[0]
+        .host_path()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
+    let error = prepare_stopped_docker_container(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &plan,
+        &attestation,
+        prepare_request(),
+        sealed,
+        &control,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(error.code(), SandboxErrorCode::CapabilityMismatch);
+    assert!(control.events().is_empty());
+    assert!(!snapshot_root.exists());
+}
+
+#[tokio::test]
+async fn image_removal_race_does_not_pull_and_discards_the_snapshot() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::create_dir(source.path().join("src")).unwrap();
+    std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(
+        inspect_docker_service_root_policy(service.path()).unwrap(),
+        16,
+    )
+    .unwrap();
+    let attestation = prepared_attestation();
+    let plan = prepared_plan(source.path(), &attestation);
+    let approved = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )
+        .unwrap();
+    let snapshot_root = sealed.root().to_path_buf();
+    let control_root = sealed.control_mounts()[0]
+        .host_path()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let mut control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
+    control.fail_create = true;
+    let error = prepare_stopped_docker_container(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &plan,
+        &attestation,
+        prepare_request(),
+        sealed,
+        &control,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(error.code(), SandboxErrorCode::ImageUnavailable);
+    assert_eq!(control.events(), ["create"]);
+    assert!(!snapshot_root.exists());
+}
+
+#[tokio::test]
+async fn malformed_create_identity_is_not_used_as_a_cleanup_target() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::create_dir(source.path().join("src")).unwrap();
+    std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(
+        inspect_docker_service_root_policy(service.path()).unwrap(),
+        16,
+    )
+    .unwrap();
+    let attestation = prepared_attestation();
+    let plan = prepared_plan(source.path(), &attestation);
+    let approved = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )
+        .unwrap();
+    let snapshot_root = sealed.root().to_path_buf();
+    let control_root = sealed.control_mounts()[0]
+        .host_path()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let mut control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
+    control.container_id = "../../not-a-container".to_owned();
+    let result = prepare_stopped_docker_container(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &plan,
+        &attestation,
+        prepare_request(),
+        sealed,
+        &control,
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(control.events(), ["create"]);
+    assert!(!snapshot_root.exists());
+}
+
+fn prepared_attestation() -> SandboxAttestation {
+    SandboxAttestation::new(
+        zen_agent_domain::BackendKind::Docker,
+        "docker-27.3.1".to_owned(),
+        CapabilitySet::new([
+            SandboxControl::ReadOnlyRoot,
+            SandboxControl::FilesystemPolicy,
+            SandboxControl::NetworkIsolation,
+            SandboxControl::EnvironmentAllowlist,
+            SandboxControl::SuspendedStart,
+            SandboxControl::ProcessTreeContainment,
+            SandboxControl::CpuLimit,
+            SandboxControl::MemoryLimit,
+            SandboxControl::PidsLimit,
+            SandboxControl::DiskLimit,
+            SandboxControl::WritableLayerLimit,
+            SandboxControl::ScratchLimit,
+            SandboxControl::WallClockLimit,
+            SandboxControl::InputLimit,
+            SandboxControl::OutputLimit,
+            SandboxControl::ResourceIdentity,
+            SandboxControl::NoNewPrivileges,
+            SandboxControl::RestrictedIdentity,
+            SandboxControl::RunAsNonRoot,
+        ]),
+        Some(digest('a')),
+        BackendGeneration::new(7).unwrap(),
+        Vec::new(),
+    )
+    .unwrap()
+}
+
+fn prepared_plan(root: &std::path::Path, attestation: &SandboxAttestation) -> SandboxExecutionPlan {
+    prepared_plan_with_mount_target(root, attestation, "/workspace")
+}
+
+fn prepared_plan_with_mount_target(
+    root: &std::path::Path,
+    attestation: &SandboxAttestation,
+    mount_target: &str,
+) -> SandboxExecutionPlan {
+    let root_binding = snapshot_binding(root, directory_digest(root));
+    let source_binding = snapshot_binding(&root.join("src"), directory_digest(&root.join("src")));
+    let executable_binding = snapshot_binding(&root.join("src").join("tool"), bytes_digest(b"abc"));
+    SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+        execution_id: ExecutionIdentity::parse("00000000-0000-4000-8000-000000000001").unwrap(),
+        schema_revision: 1,
+        policy_revision: "policy-v1".to_owned(),
+        workspace_id: "workspace-1".to_owned(),
+        session_id: "session-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        origin: ExecutionOrigin::LocalInteractive,
+        tool_name: "native.shell.run".to_owned(),
+        tool_descriptor_digest: digest('1'),
+        backend: zen_agent_domain::BackendKind::Docker,
+        backend_version: "docker-27.3.1".to_owned(),
+        backend_attestation_digest: attestation.attestation_digest().clone(),
+        authorization_root: root_binding.clone(),
+        working_directory: source_binding,
+        executable: executable_binding,
+        inputs: Vec::new(),
+        request_identity: SandboxRequestIdentity::from_normalized(
+            &["/.zen-bundle/tool"],
+            bytes_digest(&[]),
+            0,
+        )
+        .unwrap(),
+        mounts: vec![MountRule::new(
+            root_binding,
+            mount_target,
+            MountAccess::ReadOnly,
+            None,
+            None,
+        )
+        .unwrap()],
+        network: NetworkMode::None,
+        environment: EnvironmentPolicy::empty(),
+        resources: profile_limits(),
+        process: ProcessPolicy {
+            operation: ProcessOperationKind::OpaqueShell,
+            mode: ExecutionMode::OneShot,
+            allow_children: true,
+            kill_process_tree: true,
+        },
+        process_session_ttl_seconds: None,
+        normalized_action_digest: digest('2'),
+        risk: RiskAssessment::new([RiskClass::ProcessExecute], ["sandbox.process"]).unwrap(),
+        approval_mode: ApprovalMode::ApproveOnce,
+        legal_approval_scopes: [ApprovalScope::Once].into_iter().collect(),
+        required_controls: attestation.supported_controls().clone(),
+    })
+    .unwrap()
+}
+
+fn prepare_request() -> SandboxPrepareRequest {
+    SandboxPrepareRequest::new(
+        SandboxLeaseId::parse("00000000-0000-4000-8000-000000000002").unwrap(),
+        LeaseNonce::parse("0123456789abcdef0123456789abcdef").unwrap(),
+        LeaseOwnerToken::parse("fedcba9876543210fedcba9876543210").unwrap(),
+    )
+}
+
+fn snapshot_binding(path: &std::path::Path, digest: SecurityDigest) -> ResourceBinding {
+    ResourceBinding::new(
+        path.to_string_lossy().replace('\\', "/"),
+        ResourceIdentity::snapshot(digest).unwrap(),
+    )
+    .unwrap()
+}
+
+fn directory_digest(path: &std::path::Path) -> SecurityDigest {
+    let mut records = directory_records(path, path);
+    records.sort();
+    let mut hasher = Sha256::new();
+    hasher.update(b"zen-agent-docker-snapshot-v1\0");
+    for (kind, relative, bytes) in records {
+        hasher.update([kind]);
+        hasher.update(b"\0");
+        hasher.update(relative.replace('\\', "/").as_bytes());
+        hasher.update(b"\0");
+        if kind == b'f' {
+            hasher.update((bytes.len() as u64).to_be_bytes());
+            hasher.update(Sha256::digest(&bytes));
+        }
+    }
+    SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize())).unwrap()
+}
+
+fn directory_records(
+    root: &std::path::Path,
+    directory: &std::path::Path,
+) -> Vec<(u8, String, Vec<u8>)> {
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        let relative = path
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        if path.is_dir() {
+            records.push((b'd', relative, Vec::new()));
+            records.extend(directory_records(root, &path));
+        } else {
+            records.push((b'f', relative, std::fs::read(path).unwrap()));
+        }
+    }
+    records
+}
