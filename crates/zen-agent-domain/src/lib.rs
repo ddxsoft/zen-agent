@@ -400,11 +400,12 @@ pub use sandbox_plan::{
 };
 pub use sandbox_runtime::{
     ActivationBinding, BackendFinding, BackendGeneration, BackendHealth, BoundedStdioExchange,
-    BoundedStdioReply, LeaseNonce, LeaseOwnerToken, PreparedResourceBinding,
-    PreparedSandboxEvidence, ProcessSessionHandle, ProcessSessionId, ReconcileOutcome,
-    ReconcileRequest, SandboxArtifactIdentity, SandboxAttestation, SandboxErrorCode,
-    SandboxExecRequest, SandboxExecResult, SandboxLease, SandboxLeaseId, SandboxLeaseState,
-    SandboxPrepareRequest, SandboxProbeRequest, SandboxRuntimeError, SandboxTermination,
+    BoundedStdioReply, LeaseNonce, LeaseOwnerToken, PreparedEvidenceRecord,
+    PreparedResourceBinding, PreparedSandboxEvidence, ProcessSessionHandle, ProcessSessionId,
+    ReconcileOutcome, ReconcileRequest, SandboxArtifactIdentity, SandboxAttestation,
+    SandboxErrorCode, SandboxExecRequest, SandboxExecResult, SandboxLease, SandboxLeaseId,
+    SandboxLeaseState, SandboxPrepareRequest, SandboxProbeRequest, SandboxRuntimeError,
+    SandboxTermination,
 };
 pub use scheduler::{
     normalize_schedule_timezone, validate_five_field_cron, validate_schedule_timezone,

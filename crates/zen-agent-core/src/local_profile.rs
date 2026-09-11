@@ -1,4 +1,5 @@
 use anyhow::Result;
+use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
@@ -177,6 +178,8 @@ pub enum ApprovalPresetProfile {
 #[serde(deny_unknown_fields)]
 pub struct SandboxProfileConfig {
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_schema_revision: Option<String>,
     pub fallback: SandboxFallbackProfile,
     pub routing: SandboxRoutingProfileConfig,
     pub docker: Option<DockerSandboxProfileConfig>,
@@ -220,6 +223,58 @@ pub struct DockerSandboxProfileConfig {
     pub cap_drop_all: bool,
     pub no_new_privileges: bool,
     pub run_as_non_root: bool,
+    pub control: DockerControlProfileConfig,
+    pub image_identity: DockerImageIdentityProfileConfig,
+    pub container_identity: DockerContainerIdentityProfileConfig,
+    pub inode_limits: DockerInodeLimitProfileConfig,
+    pub snapshot_max_entries: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DockerControlProfileConfig {
+    pub cli_path: String,
+    #[serde(deserialize_with = "deserialize_unique_string_set")]
+    pub allowed_cli_versions: BTreeSet<String>,
+    pub cli_sha256: Option<String>,
+    pub endpoint: String,
+    #[serde(deserialize_with = "deserialize_unique_string_set")]
+    pub allowed_endpoint_owners: BTreeSet<String>,
+    pub windows_pipe_servers: Vec<DockerPipeServerProfileConfig>,
+    pub control_timeout_seconds: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DockerPipeServerProfileConfig {
+    pub executable_path: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DockerImageIdentityProfileConfig {
+    pub platform: String,
+    pub index_digest: Option<String>,
+    pub manifest_digest: String,
+    pub config_digest: String,
+    pub metadata_path: String,
+    pub metadata_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DockerContainerIdentityProfileConfig {
+    pub uid: u32,
+    pub gid: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DockerInodeLimitProfileConfig {
+    pub tmpfs: u64,
+    pub scratch: u64,
+    pub output: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,6 +378,12 @@ impl ServiceProfileConfig {
 }
 
 fn validate_sandbox_profile(profile: &SandboxProfileConfig) -> Result<()> {
+    if !profile.enabled {
+        return Ok(());
+    }
+    if profile.security_schema_revision.as_deref() != Some("v0.20.0-m2") {
+        anyhow::bail!("sandbox docker config requires v0.20.0-m2 fields");
+    }
     for (name, route) in [
         ("channel", profile.routing.channel),
         ("scheduler", profile.routing.scheduler),
@@ -423,7 +484,163 @@ fn validate_docker_profile(profile: &DockerSandboxProfileConfig) -> Result<()> {
         profile.max_input_bytes,
         profile.max_output_bytes,
     )?;
+    validate_docker_control(&profile.control)?;
+    validate_docker_image_identity(&profile.image, &profile.image_identity)?;
+    if profile.container_identity.uid == 0 || profile.container_identity.gid == 0 {
+        anyhow::bail!("Docker container identity must be non-root");
+    }
+    const MAX_INODES: u64 = 10_000_000;
+    for value in [
+        profile.inode_limits.tmpfs,
+        profile.inode_limits.scratch,
+        profile.inode_limits.output,
+    ] {
+        if !(1..=MAX_INODES).contains(&value) {
+            anyhow::bail!("Docker inode limit is zero, unbounded, or outside its hard ceiling");
+        }
+    }
+    if !(1..=100_000).contains(&profile.snapshot_max_entries) {
+        anyhow::bail!("Docker snapshot entry limit must be within 1..=100000");
+    }
     Ok(())
+}
+
+impl DockerSandboxProfileConfig {
+    pub fn validate(&self) -> Result<()> {
+        validate_docker_profile(self)
+    }
+}
+
+fn validate_docker_control(control: &DockerControlProfileConfig) -> Result<()> {
+    if !Path::new(&control.cli_path).is_absolute() || control.cli_path.as_bytes().contains(&0) {
+        anyhow::bail!("Docker CLI path must be absolute and contain no NUL");
+    }
+    if control.allowed_cli_versions.is_empty()
+        || control
+            .allowed_cli_versions
+            .iter()
+            .any(|value| !valid_bounded_printable(value, 128))
+    {
+        anyhow::bail!("Docker CLI version allowlist is invalid");
+    }
+    if control
+        .cli_sha256
+        .as_deref()
+        .is_some_and(|value| !valid_sha256_hex(value))
+    {
+        anyhow::bail!("Docker CLI hash must be 64 lowercase hexadecimal characters");
+    }
+    if control.allowed_endpoint_owners.is_empty()
+        || control
+            .allowed_endpoint_owners
+            .iter()
+            .any(|value| !valid_bounded_printable(value, 256))
+    {
+        anyhow::bail!("Docker endpoint owner allowlist is invalid");
+    }
+    if !(1..=60).contains(&control.control_timeout_seconds) {
+        anyhow::bail!("Docker control timeout must be within 1..=60 seconds");
+    }
+
+    if let Some(path) = control.endpoint.strip_prefix("unix://") {
+        if !path.starts_with('/') || path.contains('\0') || !control.windows_pipe_servers.is_empty()
+        {
+            anyhow::bail!("Docker Unix endpoint is invalid");
+        }
+    } else if let Some(name) = control.endpoint.strip_prefix("npipe:////./pipe/") {
+        if name.is_empty()
+            || name.len() > 128
+            || name.contains(['/', '\\'])
+            || name.chars().any(char::is_control)
+            || control.windows_pipe_servers.is_empty()
+        {
+            anyhow::bail!("Docker named-pipe endpoint is invalid");
+        }
+    } else {
+        anyhow::bail!("Docker endpoint must be a canonical local Unix socket or named pipe");
+    }
+
+    let mut servers = BTreeSet::new();
+    for server in &control.windows_pipe_servers {
+        if !Path::new(&server.executable_path).is_absolute()
+            || server.executable_path.as_bytes().contains(&0)
+            || !valid_sha256_hex(&server.sha256)
+            || !servers.insert((&server.executable_path, &server.sha256))
+        {
+            anyhow::bail!("Docker named-pipe server allowlist is invalid");
+        }
+    }
+    Ok(())
+}
+
+fn validate_docker_image_identity(
+    image: &str,
+    identity: &DockerImageIdentityProfileConfig,
+) -> Result<()> {
+    if !identity.platform.starts_with("linux/")
+        || !valid_bounded_printable(&identity.platform, 64)
+        || identity.platform.len() == "linux/".len()
+        || identity.platform[6..].bytes().any(|byte| {
+            !(byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-'))
+        })
+    {
+        anyhow::bail!("Docker image platform must identify a Linux OCI platform");
+    }
+    if !valid_security_digest(&identity.manifest_digest)
+        || !valid_security_digest(&identity.config_digest)
+        || identity
+            .index_digest
+            .as_deref()
+            .is_some_and(|value| !valid_security_digest(value))
+    {
+        anyhow::bail!("Docker image identity digest is invalid");
+    }
+    let configured_manifest = image
+        .rsplit_once('@')
+        .map(|(_, digest)| digest)
+        .unwrap_or_default();
+    if configured_manifest != identity.manifest_digest {
+        anyhow::bail!("Docker image manifest identity does not match image reference");
+    }
+    if !Path::new(&identity.metadata_path).is_absolute()
+        || identity.metadata_path.as_bytes().contains(&0)
+        || !valid_sha256_hex(&identity.metadata_sha256)
+    {
+        anyhow::bail!("Docker image identity metadata path or hash is invalid");
+    }
+    Ok(())
+}
+
+fn valid_bounded_printable(value: &str, max_bytes: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max_bytes
+        && value.trim() == value
+        && value.chars().all(|character| !character.is_control())
+}
+
+fn valid_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn valid_security_digest(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(valid_sha256_hex)
+}
+
+fn deserialize_unique_string_set<'de, D>(
+    deserializer: D,
+) -> std::result::Result<BTreeSet<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let values = Vec::<String>::deserialize(deserializer)?;
+    let set = values.iter().cloned().collect::<BTreeSet<_>>();
+    if set.len() != values.len() {
+        return Err(D::Error::custom("allowlist contains duplicate values"));
+    }
+    Ok(set)
 }
 
 fn validate_io_bounds(timeout_seconds: u64, input: u64, output: u64) -> Result<()> {

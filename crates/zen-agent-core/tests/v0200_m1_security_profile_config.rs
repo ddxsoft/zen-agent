@@ -2,11 +2,12 @@ use serde_json::{json, Value};
 use zen_agent_core::{ResolvedApprovalEnablement, ResolvedSandboxEnablement, ServiceProfileConfig};
 
 fn valid_value() -> Value {
-    serde_json::from_str(r#"{
+    let mut value: Value = serde_json::from_str(r#"{
       "bind_address":"127.0.0.1:50051",
       "chat_model":{"provider":"stub"},
       "sandbox":{
         "enabled":true,
+        "security_schema_revision":"v0.20.0-m2",
         "fallback":"deny",
         "routing":{
           "local_interactive":"native_preferred",
@@ -38,6 +39,26 @@ fn valid_value() -> Value {
           "cap_drop_all":true,
           "no_new_privileges":true,
           "run_as_non_root":true
+          ,"control":{
+            "cli_path":"ABSOLUTE_DOCKER_PATH",
+            "allowed_cli_versions":["27.3.1"],
+            "cli_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "endpoint":"unix:///var/run/docker.sock",
+            "allowed_endpoint_owners":["service-owner"],
+            "windows_pipe_servers":[],
+            "control_timeout_seconds":15
+          },
+          "image_identity":{
+            "platform":"linux/amd64",
+            "index_digest":null,
+            "manifest_digest":"sha256:a06abdc95f32e60f55605272746d2140a8fb8bc9cfa09d41bf31b5c7ed89c3eb",
+            "config_digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "metadata_path":"ABSOLUTE_IDENTITY_PATH",
+            "metadata_sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          "container_identity":{"uid":65532,"gid":65532},
+          "inode_limits":{"tmpfs":4096,"scratch":4096,"output":1024},
+          "snapshot_max_entries":10000
         }
       },
       "approval":{
@@ -62,7 +83,12 @@ fn valid_value() -> Value {
         }
       }
     }"#)
-    .unwrap()
+    .unwrap();
+    let absolute = std::env::current_exe().unwrap();
+    value["sandbox"]["docker"]["control"]["cli_path"] = json!(absolute.to_string_lossy());
+    value["sandbox"]["docker"]["image_identity"]["metadata_path"] =
+        json!(absolute.to_string_lossy());
+    value
 }
 
 fn parse(value: Value) -> anyhow::Result<ServiceProfileConfig> {
@@ -91,6 +117,10 @@ fn every_new_nested_security_block_denies_unknown_fields() {
         vec!["sandbox"],
         vec!["sandbox", "routing"],
         vec!["sandbox", "docker"],
+        vec!["sandbox", "docker", "control"],
+        vec!["sandbox", "docker", "image_identity"],
+        vec!["sandbox", "docker", "container_identity"],
+        vec!["sandbox", "docker", "inode_limits"],
         vec!["approval"],
         vec!["approval", "risk_rules"],
     ];
@@ -133,6 +163,125 @@ fn every_new_nested_security_block_denies_unknown_fields() {
         value["sandbox"][name] = block;
         assert!(serde_json::from_value::<ServiceProfileConfig>(value).is_err());
     }
+}
+
+#[test]
+fn docker_control_configuration_is_explicit_and_fail_closed() {
+    parse(valid_value()).expect("the complete M2 Docker control profile must be accepted");
+    for (path, replacement) in [
+        ("cli_path", json!("docker")),
+        ("allowed_cli_versions", json!([])),
+        ("allowed_cli_versions", json!(["27.3.1", "27.3.1"])),
+        ("cli_sha256", json!("ABCDEF")),
+        ("endpoint", json!("tcp://127.0.0.1:2375")),
+        ("endpoint", json!("unix://relative.sock")),
+        ("allowed_endpoint_owners", json!([])),
+        ("control_timeout_seconds", json!(0)),
+        ("control_timeout_seconds", json!(61)),
+    ] {
+        let mut value = valid_value();
+        value["sandbox"]["docker"]["control"][path] = replacement;
+        assert!(parse(value).is_err(), "control field {path} was accepted");
+    }
+
+    let mut npipe_without_server = valid_value();
+    npipe_without_server["sandbox"]["docker"]["control"]["endpoint"] =
+        json!("npipe:////./pipe/docker_engine");
+    assert!(parse(npipe_without_server).is_err());
+
+    let mut unix_with_server = valid_value();
+    unix_with_server["sandbox"]["docker"]["control"]["windows_pipe_servers"] = json!([{
+        "executable_path": std::env::current_exe().unwrap().to_string_lossy(),
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }]);
+    assert!(parse(unix_with_server).is_err());
+}
+
+#[test]
+fn docker_control_identity_and_entry_ceilings_are_mandatory() {
+    parse(valid_value()).expect("the complete M2 Docker identity profile must be accepted");
+    for (block, field, replacement) in [
+        ("container_identity", "uid", json!(0)),
+        ("container_identity", "gid", json!(0)),
+        ("inode_limits", "tmpfs", json!(0)),
+        ("inode_limits", "scratch", json!(0)),
+        ("inode_limits", "output", json!(0)),
+        ("inode_limits", "tmpfs", json!(10_000_001_u64)),
+    ] {
+        let mut value = valid_value();
+        value["sandbox"]["docker"][block][field] = replacement;
+        assert!(parse(value).is_err(), "{block}.{field} was accepted");
+    }
+    for entries in [0_u64, 100_001] {
+        let mut value = valid_value();
+        value["sandbox"]["docker"]["snapshot_max_entries"] = json!(entries);
+        assert!(
+            parse(value).is_err(),
+            "snapshot ceiling {entries} was accepted"
+        );
+    }
+}
+
+#[test]
+fn docker_image_identity_must_match_the_immutable_image() {
+    parse(valid_value()).expect("the complete M2 image identity profile must be accepted");
+    for (field, replacement) in [
+        ("platform", json!("windows/amd64")),
+        ("platform", json!("linux/")),
+        (
+            "manifest_digest",
+            json!(format!("sha256:{}", "d".repeat(64))),
+        ),
+        ("manifest_digest", json!("sha256:ABCDEF")),
+        ("config_digest", json!("sha256:short")),
+        ("index_digest", json!("sha256:short")),
+        ("metadata_path", json!("relative/identity.json")),
+        ("metadata_sha256", json!("ABCDEF")),
+    ] {
+        let mut value = valid_value();
+        value["sandbox"]["docker"]["image_identity"][field] = replacement;
+        assert!(
+            parse(value).is_err(),
+            "image identity field {field} was accepted"
+        );
+    }
+}
+
+#[test]
+fn enabled_m1_docker_blocks_require_the_m2_schema_and_fields() {
+    let mut no_revision = valid_value();
+    no_revision["sandbox"]
+        .as_object_mut()
+        .unwrap()
+        .remove("security_schema_revision");
+    let error = parse(no_revision).unwrap_err().to_string();
+    assert!(error.contains("sandbox docker config requires v0.20.0-m2 fields"));
+
+    for field in [
+        "control",
+        "image_identity",
+        "container_identity",
+        "inode_limits",
+        "snapshot_max_entries",
+    ] {
+        let mut value = valid_value();
+        value["sandbox"]["docker"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert!(serde_json::from_value::<ServiceProfileConfig>(value).is_err());
+    }
+
+    let omitted: ServiceProfileConfig = serde_json::from_value(json!({
+        "bind_address":"127.0.0.1:50051",
+        "chat_model":{"provider":"stub"},
+        "sandbox":null
+    }))
+    .unwrap();
+    assert_eq!(
+        omitted.resolved_sandbox_enablement(),
+        ResolvedSandboxEnablement::DenyProcessExecution
+    );
 }
 
 #[test]

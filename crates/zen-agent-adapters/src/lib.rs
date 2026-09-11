@@ -41,6 +41,8 @@ mod mcp_stdio_session;
 #[cfg(feature = "full")]
 mod policy;
 #[cfg(feature = "full")]
+mod sandbox;
+#[cfg(feature = "full")]
 mod tools;
 
 #[cfg(feature = "full")]
@@ -136,6 +138,12 @@ pub use mcp_stdio::{
 #[cfg(feature = "full")]
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
+};
+#[cfg(feature = "full")]
+pub use sandbox::docker::{
+    DockerActivationEnvironmentProvider, DockerAttachedProcess, DockerCliTransport,
+    DockerCommandOutput, DockerInvocation, DockerSandboxRuntime, DockerServiceRootPolicy,
+    DockerTransportError, ResolvedActivationEnvironment,
 };
 #[cfg(feature = "full")]
 pub use sqlite::{SqliteFrontierFaultPoint, SqliteRuntimeStateStore};

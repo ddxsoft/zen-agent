@@ -854,6 +854,30 @@ impl ResourceLimits {
     pub const fn max_output_bytes(&self) -> u64 {
         self.max_output_bytes
     }
+    pub const fn cpu_millis(&self) -> u32 {
+        self.cpu_millis
+    }
+    pub const fn memory_bytes(&self) -> u64 {
+        self.memory_bytes
+    }
+    pub const fn pids(&self) -> u32 {
+        self.pids
+    }
+    pub const fn tmpfs_bytes(&self) -> u64 {
+        self.tmpfs_bytes
+    }
+    pub const fn writable_layer_bytes(&self) -> u64 {
+        self.writable_layer_bytes
+    }
+    pub const fn scratch_bytes(&self) -> u64 {
+        self.scratch_bytes
+    }
+    pub const fn output_root_bytes(&self) -> u64 {
+        self.output_root_bytes
+    }
+    pub const fn wall_clock_ms(&self) -> u64 {
+        self.wall_clock_ms
+    }
 
     pub(crate) fn to_canonical_value(&self) -> CanonicalJsonValue {
         object(vec![
@@ -970,6 +994,12 @@ impl SandboxExecutionPlan {
     }
     pub fn resources(&self) -> &ResourceLimits {
         &self.input.resources
+    }
+    pub const fn network(&self) -> NetworkMode {
+        self.input.network
+    }
+    pub fn environment(&self) -> &EnvironmentPolicy {
+        &self.input.environment
     }
     pub fn process(&self) -> &ProcessPolicy {
         &self.input.process

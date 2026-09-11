@@ -715,6 +715,22 @@ pub struct PreparedSandboxEvidence {
     prepared_resources: Vec<PreparedResourceBinding>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedEvidenceRecord {
+    bytes: Vec<u8>,
+    persistence_digest: SecurityDigest,
+}
+
+impl PreparedEvidenceRecord {
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn persistence_digest(&self) -> &SecurityDigest {
+        &self.persistence_digest
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PreparedSandboxEvidenceWire {
@@ -866,9 +882,21 @@ impl PreparedSandboxEvidence {
         &self.execution_id
     }
     pub fn persistence_digest(&self) -> Result<SecurityDigest, SandboxRuntimeError> {
+        Ok(self.persistence_record()?.persistence_digest)
+    }
+    pub fn persistence_record(&self) -> Result<PreparedEvidenceRecord, SandboxRuntimeError> {
         let bytes = serde_json::to_vec(self)
             .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::LeaseStateInvalid))?;
-        Ok(raw_digest(&bytes))
+        if bytes.len() > MAX_PERSISTED_JSON_BYTES {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::LeaseStateInvalid,
+            ));
+        }
+        let persistence_digest = raw_digest(&bytes);
+        Ok(PreparedEvidenceRecord {
+            bytes,
+            persistence_digest,
+        })
     }
     pub fn execution_plan_digest(&self) -> &SecurityDigest {
         &self.execution_plan_digest
@@ -1475,6 +1503,18 @@ impl ReconcileRequest {
     }
     pub const fn backend(&self) -> BackendKind {
         self.backend
+    }
+    pub const fn backend_generation(&self) -> BackendGeneration {
+        self.backend_generation
+    }
+    pub fn nonce(&self) -> &LeaseNonce {
+        &self.nonce
+    }
+    pub fn owner_token(&self) -> &LeaseOwnerToken {
+        &self.owner_token
+    }
+    pub fn artifact_identity(&self) -> &SandboxArtifactIdentity {
+        &self.artifact_identity
     }
 }
 

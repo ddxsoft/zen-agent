@@ -1,0 +1,348 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use zen_agent_core::DockerSandboxProfileConfig;
+use zen_agent_domain::{
+    BackendGeneration, EnvironmentPolicy, SandboxErrorCode, SandboxRuntimeError, SecurityDigest,
+};
+
+const MAX_INVOCATION_ARGV_BYTES: usize = 64 * 1024;
+const MAX_INVOCATION_STDIN_BYTES: usize = 1024 * 1024;
+const MAX_CONTROL_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_CONTROL_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct DockerInvocation {
+    program: PathBuf,
+    argv: Vec<String>,
+    environment: BTreeMap<String, String>,
+    stdin: Vec<u8>,
+    timeout: Duration,
+    max_output_bytes: usize,
+    env_clear: bool,
+}
+
+impl fmt::Debug for DockerInvocation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DockerInvocation")
+            .field("program", &self.program)
+            .field("argv", &self.argv)
+            .field(
+                "environment_names",
+                &self.environment.keys().collect::<Vec<_>>(),
+            )
+            .field("stdin_bytes", &self.stdin.len())
+            .field("timeout", &self.timeout)
+            .field("max_output_bytes", &self.max_output_bytes)
+            .field("env_clear", &self.env_clear)
+            .finish()
+    }
+}
+
+impl DockerInvocation {
+    pub fn new(
+        program: PathBuf,
+        argv: Vec<String>,
+        environment: BTreeMap<String, String>,
+        stdin: Vec<u8>,
+        timeout: Duration,
+        max_output_bytes: usize,
+    ) -> Result<Self, DockerTransportError> {
+        let argv_bytes = argv.iter().try_fold(0usize, |total, value| {
+            if value.as_bytes().contains(&0) {
+                return Err(DockerTransportError::InvalidInvocation);
+            }
+            total
+                .checked_add(value.len())
+                .ok_or(DockerTransportError::InvalidInvocation)
+        })?;
+        let environment_valid = environment.iter().all(|(name, value)| {
+            !name.is_empty()
+                && name.len() <= 128
+                && !name.as_bytes().contains(&0)
+                && value.len() <= 4096
+                && !value.as_bytes().contains(&0)
+        });
+        if !program.is_absolute()
+            || program.as_os_str().is_empty()
+            || argv.is_empty()
+            || argv.len() > 256
+            || argv_bytes > MAX_INVOCATION_ARGV_BYTES
+            || !environment_valid
+            || stdin.len() > MAX_INVOCATION_STDIN_BYTES
+            || timeout.is_zero()
+            || timeout > MAX_CONTROL_TIMEOUT
+            || !(1..=MAX_CONTROL_OUTPUT_BYTES).contains(&max_output_bytes)
+        {
+            return Err(DockerTransportError::InvalidInvocation);
+        }
+        Ok(Self {
+            program,
+            argv,
+            environment,
+            stdin,
+            timeout,
+            max_output_bytes,
+            env_clear: true,
+        })
+    }
+
+    pub fn program(&self) -> &Path {
+        &self.program
+    }
+    pub fn argv(&self) -> &[String] {
+        &self.argv
+    }
+    pub fn environment(&self) -> &BTreeMap<String, String> {
+        &self.environment
+    }
+    pub fn stdin(&self) -> &[u8] {
+        &self.stdin
+    }
+    pub const fn timeout(&self) -> Duration {
+        self.timeout
+    }
+    pub const fn max_output_bytes(&self) -> usize {
+        self.max_output_bytes
+    }
+    pub const fn env_clear(&self) -> bool {
+        self.env_clear
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockerCommandOutput {
+    pub exit_code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockerTransportError {
+    InvalidInvocation,
+    SpawnFailed,
+    TimedOut,
+    OutputLimitExceeded,
+    ProtocolFailure,
+}
+
+impl fmt::Display for DockerTransportError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::InvalidInvocation => "invalid bounded Docker invocation",
+            Self::SpawnFailed => "Docker process could not be started",
+            Self::TimedOut => "Docker control operation timed out",
+            Self::OutputLimitExceeded => "Docker control output exceeded its limit",
+            Self::ProtocolFailure => "Docker control protocol failed",
+        })
+    }
+}
+
+impl std::error::Error for DockerTransportError {}
+
+pub trait DockerAttachedProcess: Send {}
+
+#[async_trait]
+pub trait DockerCliTransport: Send + Sync {
+    async fn output(
+        &self,
+        invocation: DockerInvocation,
+    ) -> Result<DockerCommandOutput, DockerTransportError>;
+
+    async fn spawn_attached(
+        &self,
+        invocation: DockerInvocation,
+    ) -> Result<Box<dyn DockerAttachedProcess>, DockerTransportError>;
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct RedactedBytes(Vec<u8>);
+
+impl fmt::Debug for RedactedBytes {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("<redacted>")
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ResolvedActivationEnvironment {
+    variables: BTreeMap<String, RedactedBytes>,
+    secrets: BTreeMap<String, RedactedBytes>,
+}
+
+impl fmt::Debug for ResolvedActivationEnvironment {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ResolvedActivationEnvironment")
+            .field("variable_names", &self.variables.keys().collect::<Vec<_>>())
+            .field(
+                "secret_references",
+                &self.secrets.keys().collect::<Vec<_>>(),
+            )
+            .finish()
+    }
+}
+
+impl ResolvedActivationEnvironment {
+    pub fn new(
+        policy: &EnvironmentPolicy,
+        variables: BTreeMap<String, Vec<u8>>,
+        secrets: BTreeMap<String, Vec<u8>>,
+        max_bytes: usize,
+    ) -> Result<Self, SandboxRuntimeError> {
+        if variables.keys().collect::<BTreeSet<_>>()
+            != policy.variable_names().iter().collect::<BTreeSet<_>>()
+            || secrets.keys().collect::<BTreeSet<_>>()
+                != policy.secret_references().iter().collect::<BTreeSet<_>>()
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        let total = variables
+            .iter()
+            .chain(&secrets)
+            .try_fold(0usize, |total, (name, value)| {
+                total.checked_add(name.len())?.checked_add(value.len())
+            })
+            .ok_or_else(|| SandboxRuntimeError::from_code(SandboxErrorCode::LeaseStateInvalid))?;
+        if max_bytes == 0 || max_bytes > MAX_INVOCATION_STDIN_BYTES || total > max_bytes {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::LeaseStateInvalid,
+            ));
+        }
+        Ok(Self {
+            variables: variables
+                .into_iter()
+                .map(|(name, value)| (name, RedactedBytes(value)))
+                .collect(),
+            secrets: secrets
+                .into_iter()
+                .map(|(name, value)| (name, RedactedBytes(value)))
+                .collect(),
+        })
+    }
+}
+
+#[async_trait]
+pub trait DockerActivationEnvironmentProvider: Send + Sync {
+    fn identity_digest(&self) -> &SecurityDigest;
+
+    async fn resolve(
+        &self,
+        policy: &EnvironmentPolicy,
+        expected_identity: &SecurityDigest,
+    ) -> Result<ResolvedActivationEnvironment, SandboxRuntimeError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockerServiceRootPolicy {
+    pub root: PathBuf,
+    pub service_identity: String,
+    pub allowed_write_principals: BTreeSet<String>,
+}
+
+pub struct DockerSandboxRuntime<T, E> {
+    config: DockerSandboxProfileConfig,
+    service_root: DockerServiceRootPolicy,
+    generation: BackendGeneration,
+    environment_provider_digest: SecurityDigest,
+    _transport: Arc<T>,
+    _environment_provider: Arc<E>,
+}
+
+impl<T, E> DockerSandboxRuntime<T, E>
+where
+    T: DockerCliTransport,
+    E: DockerActivationEnvironmentProvider,
+{
+    pub fn new(
+        config: DockerSandboxProfileConfig,
+        mut service_root: DockerServiceRootPolicy,
+        generation: BackendGeneration,
+        transport: Arc<T>,
+        environment_provider: Arc<E>,
+    ) -> Result<Self, SandboxRuntimeError> {
+        config
+            .validate()
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
+        verify_service_root(&mut service_root)?;
+        let metadata_path = Path::new(&config.image_identity.metadata_path);
+        let metadata = std::fs::symlink_metadata(metadata_path)
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
+        let canonical_metadata = std::fs::canonicalize(metadata_path)
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
+        if !metadata.is_file()
+            || metadata.file_type().is_symlink()
+            || !canonical_metadata.starts_with(&service_root.root)
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
+        }
+        let environment_provider_digest = environment_provider.identity_digest().clone();
+        Ok(Self {
+            config,
+            service_root,
+            generation,
+            environment_provider_digest,
+            _transport: transport,
+            _environment_provider: environment_provider,
+        })
+    }
+
+    pub const fn generation(&self) -> BackendGeneration {
+        self.generation
+    }
+
+    pub fn environment_provider_digest(&self) -> &SecurityDigest {
+        &self.environment_provider_digest
+    }
+
+    pub fn config(&self) -> &DockerSandboxProfileConfig {
+        &self.config
+    }
+
+    pub fn service_root(&self) -> &DockerServiceRootPolicy {
+        &self.service_root
+    }
+}
+
+fn verify_service_root(policy: &mut DockerServiceRootPolicy) -> Result<(), SandboxRuntimeError> {
+    let valid_identity = |value: &str| {
+        !value.is_empty()
+            && value.len() <= 256
+            && value.trim() == value
+            && value.chars().all(|character| !character.is_control())
+    };
+    if !policy.root.is_absolute()
+        || !valid_identity(&policy.service_identity)
+        || policy.allowed_write_principals.is_empty()
+        || !policy
+            .allowed_write_principals
+            .iter()
+            .all(|value| valid_identity(value))
+        || !policy
+            .allowed_write_principals
+            .contains(&policy.service_identity)
+    {
+        return Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::BackendUnavailable,
+        ));
+    }
+    let metadata = std::fs::symlink_metadata(&policy.root)
+        .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::BackendUnavailable,
+        ));
+    }
+    policy.root = std::fs::canonicalize(&policy.root)
+        .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
+    Ok(())
+}

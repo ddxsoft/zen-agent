@@ -30,6 +30,7 @@ full = [
   "dep:sqlx",
   "dep:tokio",
   "dep:toml",
+  "dep:zen-agent-core",
 ]
 
 [dependencies]
@@ -51,6 +52,7 @@ tokio = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 zen-agent-domain = { path = "../zen-agent-domain", optional = true }
+zen-agent-core = { path = "../zen-agent-core", optional = true }
 zen-agent-ports = { path = "../zen-agent-ports", optional = true }
 
 [dev-dependencies]

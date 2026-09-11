@@ -645,3 +645,72 @@ fn persisted_runtime_security_values_are_revalidated_on_deserialize() {
     reconcile_json["schema_revision"] = serde_json::json!(2);
     assert!(serde_json::from_value::<ReconcileRequest>(reconcile_json).is_err());
 }
+
+#[test]
+fn persistence_record_owns_one_serialization_and_independent_digest() {
+    let attestation = attestation(controls(), Vec::new());
+    let plan = build_plan(&attestation, ExecutionMode::OneShot);
+    let prepared = evidence(&plan, &attestation);
+    let expected_owner = ReconcileRequest::from_evidence(&prepared);
+
+    let record = prepared.persistence_record().unwrap();
+    assert_eq!(record.bytes(), serde_json::to_vec(&prepared).unwrap());
+    assert_eq!(record.persistence_digest(), &bytes_digest(record.bytes()));
+    assert_eq!(
+        PreparedSandboxEvidence::from_json_slice(
+            record.bytes(),
+            record.persistence_digest(),
+            &plan,
+            &attestation,
+            &expected_owner,
+        )
+        .unwrap(),
+        prepared,
+    );
+
+    let mut substituted = serde_json::to_value(&prepared).unwrap();
+    substituted["artifact_identity"] = serde_json::json!("attacker-artifact");
+    let substituted = serde_json::to_vec(&substituted).unwrap();
+    let attacker_digest = bytes_digest(&substituted);
+    assert!(PreparedSandboxEvidence::from_json_slice(
+        &substituted,
+        &attacker_digest,
+        &plan,
+        &attestation,
+        &expected_owner,
+    )
+    .is_err());
+}
+
+#[test]
+fn docker_adapter_getters_do_not_change_canonical_or_reconcile_wire_bytes() {
+    let attestation = attestation(controls(), Vec::new());
+    let plan = build_plan(&attestation, ExecutionMode::OneShot);
+    let prepared = evidence(&plan, &attestation);
+    let request = ReconcileRequest::from_evidence(&prepared);
+    let plan_before = plan.execution_plan_digest().clone();
+    let reconcile_before = serde_json::to_vec(&request).unwrap();
+
+    let limits = plan.resources();
+    assert_eq!(limits.cpu_millis(), 1000);
+    assert_eq!(limits.memory_bytes(), 512 * 1024 * 1024);
+    assert_eq!(limits.pids(), 32);
+    assert_eq!(limits.tmpfs_bytes(), 64 * 1024 * 1024);
+    assert_eq!(limits.writable_layer_bytes(), 64 * 1024 * 1024);
+    assert_eq!(limits.scratch_bytes(), 512 * 1024 * 1024);
+    assert_eq!(limits.output_root_bytes(), 64 * 1024 * 1024);
+    assert_eq!(limits.wall_clock_ms(), 120_000);
+    assert_eq!(plan.network(), NetworkMode::None);
+    assert!(plan.environment().variable_names().is_empty());
+    assert!(plan.environment().secret_references().is_empty());
+
+    assert_eq!(
+        request.backend_generation(),
+        BackendGeneration::new(1).unwrap()
+    );
+    assert_eq!(request.nonce(), prepared.nonce());
+    assert_eq!(request.owner_token(), prepared.owner_token());
+    assert_eq!(request.artifact_identity(), prepared.artifact_identity());
+    assert_eq!(plan.execution_plan_digest(), &plan_before);
+    assert_eq!(serde_json::to_vec(&request).unwrap(), reconcile_before);
+}
