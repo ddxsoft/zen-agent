@@ -333,6 +333,53 @@ impl ResourceIdentity {
         self.content_digest.as_ref()
     }
 
+    pub(crate) fn validate(&self) -> Result<()> {
+        match &self.platform {
+            PlatformResourceIdentity::Windows {
+                volume_serial,
+                file_id,
+                reparse_tag,
+            } => {
+                Self::windows(
+                    *volume_serial,
+                    file_id.clone(),
+                    *reparse_tag,
+                    self.content_digest.clone(),
+                )?;
+            }
+            PlatformResourceIdentity::Linux {
+                mount_id_decimal,
+                device_major,
+                device_minor,
+                inode_decimal,
+            } => {
+                let mount_id = mount_id_decimal
+                    .parse::<u64>()
+                    .context("invalid Linux mount ID")?;
+                let inode = inode_decimal
+                    .parse::<u64>()
+                    .context("invalid Linux inode")?;
+                if mount_id.to_string() != *mount_id_decimal || inode.to_string() != *inode_decimal
+                {
+                    bail!("Linux decimal identities must be canonical");
+                }
+                Self::linux(
+                    mount_id,
+                    *device_major,
+                    *device_minor,
+                    inode,
+                    self.content_digest.clone(),
+                )?;
+            }
+            PlatformResourceIdentity::Snapshot { content_digest }
+                if self.content_digest.as_ref() == Some(content_digest) => {}
+            PlatformResourceIdentity::Snapshot { .. } => {
+                bail!("snapshot content identity must be bound consistently")
+            }
+        }
+        Ok(())
+    }
+
     fn to_canonical_value(&self) -> CanonicalJsonValue {
         let platform = match &self.platform {
             PlatformResourceIdentity::Windows {
@@ -393,6 +440,7 @@ impl ResourceBinding {
         if !is_absolute_path(&display_path) || !is_normalized_path(&display_path) {
             bail!("display path must be absolute and normalized without dot segments");
         }
+        resource_identity.validate()?;
         Ok(Self {
             display_path,
             resource_identity,
@@ -405,6 +453,10 @@ impl ResourceBinding {
 
     pub fn resource_identity(&self) -> &ResourceIdentity {
         &self.resource_identity
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        Self::new(self.display_path.clone(), self.resource_identity.clone()).map(|_| ())
     }
 
     pub fn to_canonical_value(&self) -> CanonicalJsonValue {

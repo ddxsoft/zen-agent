@@ -1,0 +1,21 @@
+{
+  "schema_revision": "v0.20.0-m1-sandbox-errors-v1",
+  "codes": [
+    "sandbox.approval_expired",
+    "sandbox.audit_unavailable",
+    "sandbox.backend_unavailable",
+    "sandbox.capability_mismatch",
+    "sandbox.execution_plan_stale",
+    "sandbox.filesystem_escape",
+    "sandbox.image_stale",
+    "sandbox.image_unavailable",
+    "sandbox.lease_state_invalid",
+    "sandbox.network_denied",
+    "sandbox.output_limit_exceeded",
+    "sandbox.reconcile_failed",
+    "sandbox.resource_identity_changed",
+    "sandbox.session_expired",
+    "sandbox.start_ambiguous",
+    "sandbox.termination_failed"
+  ]
+}

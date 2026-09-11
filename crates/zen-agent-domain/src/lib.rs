@@ -39,6 +39,7 @@ mod readiness;
 mod runtime_event;
 mod sandbox;
 mod sandbox_plan;
+mod sandbox_runtime;
 mod scheduler;
 mod security;
 mod semantic_fold;
@@ -396,6 +397,14 @@ pub use sandbox_plan::{
     PlatformResourceIdentity, ProcessPolicy, ResourceBinding, ResourceIdentity, ResourceLimits,
     SandboxControl, SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxRequestIdentity,
     MAX_PROCESS_SESSION_TTL_SECONDS,
+};
+pub use sandbox_runtime::{
+    ActivationBinding, BackendFinding, BackendGeneration, BackendHealth, BoundedStdioExchange,
+    BoundedStdioReply, LeaseNonce, LeaseOwnerToken, PreparedResourceBinding,
+    PreparedSandboxEvidence, ProcessSessionHandle, ProcessSessionId, ReconcileOutcome,
+    ReconcileRequest, SandboxArtifactIdentity, SandboxAttestation, SandboxErrorCode,
+    SandboxExecRequest, SandboxExecResult, SandboxLease, SandboxLeaseId, SandboxLeaseState,
+    SandboxPrepareRequest, SandboxProbeRequest, SandboxRuntimeError, SandboxTermination,
 };
 pub use scheduler::{
     normalize_schedule_timezone, validate_five_field_cron, validate_schedule_timezone,
