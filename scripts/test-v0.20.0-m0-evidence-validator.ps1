@@ -51,6 +51,17 @@ function New-BlockedEvidence([string]$Platform, [string]$HostOs, [string]$Path) 
     [IO.File]::WriteAllText($Path, ($doc | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
 }
 
+function Set-PassEvidence([string]$Path) {
+    $doc = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json
+    $doc.status = 'PASS'
+    $doc.blocked_reason = $null
+    foreach ($scenario in $doc.scenarios) {
+        $scenario.outcome = 'PASS'
+        $scenario.exit_code = 0
+    }
+    [IO.File]::WriteAllText($Path, ($doc | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+}
+
 function Invoke-Validator([hashtable]$Paths) {
     $previous = $ErrorActionPreference
     try {
@@ -59,6 +70,53 @@ function Invoke-Validator([hashtable]$Paths) {
             -CandidateSha $candidateSha `
             -DockerWindowsPath $Paths.docker_windows `
             -DockerLinuxPath $Paths.docker_linux `
+            -WindowsNativePath $Paths.windows_native `
+            -LinuxNativePath $Paths.linux_native 2>&1
+        return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($output -join "`n") }
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
+function Invoke-DevelopmentValidator([hashtable]$Paths) {
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $validator `
+            -QualificationLevel Development `
+            -CandidateSha $candidateSha `
+            -DockerWindowsPath $Paths.docker_windows `
+            -WindowsNativePath $Paths.windows_native `
+            -LinuxNativePath $Paths.linux_native 2>&1
+        return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($output -join "`n") }
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
+function Invoke-DefaultWithoutLinuxDocker([hashtable]$Paths) {
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $validator `
+            -CandidateSha $candidateSha `
+            -DockerWindowsPath $Paths.docker_windows `
+            -WindowsNativePath $Paths.windows_native `
+            -LinuxNativePath $Paths.linux_native 2>&1
+        return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($output -join "`n") }
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
+function Invoke-UnknownLevel([hashtable]$Paths) {
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $validator `
+            -QualificationLevel Unsafe `
+            -CandidateSha $candidateSha `
+            -DockerWindowsPath $Paths.docker_windows `
             -WindowsNativePath $Paths.windows_native `
             -LinuxNativePath $Paths.linux_native 2>&1
         return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($output -join "`n") }
@@ -77,6 +135,26 @@ try {
     }
     New-BlockedEvidence 'docker' 'Windows' $paths.docker_windows
     New-BlockedEvidence 'docker' 'Linux' $paths.docker_linux
+    New-BlockedEvidence 'windows_native' 'Windows' $paths.windows_native
+    New-BlockedEvidence 'linux_native' 'Linux' $paths.linux_native
+
+    Set-PassEvidence $paths.docker_windows
+    Set-PassEvidence $paths.windows_native
+    Set-PassEvidence $paths.linux_native
+    $development = Invoke-DevelopmentValidator $paths
+    Assert-Validator ($development.ExitCode -eq 0) 'development_pass_rejected'
+    Assert-Validator ($development.Output.Contains('m0_development_status=DEV_PASS')) 'development_status_missing'
+    Assert-Validator ($development.Output.Contains('m0_qualification_status=BLOCKED')) 'development_claimed_qualification'
+    Assert-Validator ($development.Output.Contains('m1_development_entry_allowed=true')) 'development_entry_not_opened'
+    Assert-Validator (-not $development.Output.Contains('QUALIFIED_PASS')) 'development_emitted_qualified_pass'
+
+    $defaultWithoutLinux = Invoke-DefaultWithoutLinuxDocker $paths
+    Assert-Validator ($defaultWithoutLinux.ExitCode -eq 1 -and $defaultWithoutLinux.Output.Contains('qualification_input_missing:docker_linux')) 'qualification_not_default_or_missing_input_accepted'
+
+    $unknownLevel = Invoke-UnknownLevel $paths
+    Assert-Validator ($unknownLevel.ExitCode -ne 0 -and $unknownLevel.Output.Contains('QualificationLevel')) 'unknown_qualification_level_accepted'
+
+    New-BlockedEvidence 'docker' 'Windows' $paths.docker_windows
     New-BlockedEvidence 'windows_native' 'Windows' $paths.windows_native
     New-BlockedEvidence 'linux_native' 'Linux' $paths.linux_native
 
@@ -113,7 +191,7 @@ try {
     $provenanceResult = Invoke-Validator $paths
     Assert-Validator ($provenanceResult.ExitCode -eq 1 -and $provenanceResult.Output.Contains('provenance_missing:docker')) 'unproven_pass_accepted'
 
-    Write-Output 'v0.20.0 M0 evidence validator tests status=PASS cases=5'
+    Write-Output 'v0.20.0 M0 evidence validator tests status=PASS cases=9'
 } finally {
     if (Test-Path -LiteralPath $tempRoot) {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force
