@@ -141,9 +141,13 @@ pub use policy::{
 };
 #[cfg(feature = "full")]
 pub use sandbox::docker::{
-    DockerActivationEnvironmentProvider, DockerAttachedProcess, DockerCliTransport,
-    DockerCommandOutput, DockerInvocation, DockerSandboxRuntime, DockerServiceRootPolicy,
-    DockerTransportError, ResolvedActivationEnvironment,
+    build_docker_invocation, parse_docker_canary_identity, parse_docker_image_identity,
+    parse_docker_version_identity, reject_hostile_docker_environment, verify_cli_file_identity,
+    verify_local_endpoint_identity, DockerActivationEnvironmentProvider, DockerAttachedProcess,
+    DockerCanaryIdentity, DockerCliTransport, DockerCommandOutput, DockerControlPlane,
+    DockerImageIdentity, DockerInvocation, DockerOperation, DockerSandboxRuntime,
+    DockerServiceRootPolicy, DockerTransportError, DockerVersionIdentity,
+    ProcessDockerCliTransport, ResolvedActivationEnvironment,
 };
 #[cfg(feature = "full")]
 pub use sqlite::{SqliteFrontierFaultPoint, SqliteRuntimeStateStore};

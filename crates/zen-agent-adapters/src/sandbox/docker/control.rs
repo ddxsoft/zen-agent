@@ -1,0 +1,1192 @@
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use zen_agent_core::DockerSandboxProfileConfig;
+use zen_agent_domain::{
+    BackendFinding, BackendGeneration, CapabilitySet, SandboxAttestation, SandboxControl,
+    SandboxErrorCode, SandboxRuntimeError, SecurityDigest,
+};
+
+use super::{
+    DockerAttachedProcess, DockerCliTransport, DockerCommandOutput, DockerInvocation,
+    DockerServiceRootPolicy, DockerTransportError,
+};
+
+const HOSTILE_ENVIRONMENT: &[&str] = &[
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_CONFIG",
+    "DOCKER_CERT_PATH",
+    "DOCKER_TLS_VERIFY",
+    "DOCKER_API_VERSION",
+    "DOCKER_CLI_PLUGIN_EXTRA_DIRS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "DOCKER_AUTH_CONFIG",
+    "DOCKER_CONTENT_TRUST",
+    "DOCKER_CONTENT_TRUST_SERVER",
+    "DOCKER_CUSTOM_HEADERS",
+    "DOCKER_DEFAULT_PLATFORM",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DockerOperation {
+    Version,
+    ImageInspect,
+    CanaryCreate,
+    ContainerInspect(String),
+    Remove(String),
+}
+
+pub fn reject_hostile_docker_environment(
+    parent: &BTreeMap<String, String>,
+) -> Result<(), DockerTransportError> {
+    if HOSTILE_ENVIRONMENT
+        .iter()
+        .any(|name| parent.contains_key(*name))
+    {
+        Err(DockerTransportError::HostileEnvironment)
+    } else {
+        Ok(())
+    }
+}
+
+pub fn build_docker_invocation(
+    config: &DockerSandboxProfileConfig,
+    control_dir: &Path,
+    operation: DockerOperation,
+) -> Result<DockerInvocation, DockerTransportError> {
+    if !control_dir.is_absolute() {
+        return Err(DockerTransportError::InvalidInvocation);
+    }
+    let mut argv = vec![
+        "--host".to_owned(),
+        config.control.endpoint.clone(),
+        "--config".to_owned(),
+        control_dir.to_string_lossy().into_owned(),
+    ];
+    match operation {
+        DockerOperation::Version => argv.extend([
+            "version".to_owned(),
+            "--format".to_owned(),
+            VERSION_FORMAT.to_owned(),
+        ]),
+        DockerOperation::ImageInspect => argv.extend([
+            "image".to_owned(),
+            "inspect".to_owned(),
+            "--format".to_owned(),
+            IMAGE_INSPECT_FORMAT.to_owned(),
+            config.image.clone(),
+        ]),
+        DockerOperation::CanaryCreate => argv.extend([
+            "create".to_owned(),
+            "--pull=never".to_owned(),
+            "--no-healthcheck".to_owned(),
+            "--ipc=none".to_owned(),
+            "--network=none".to_owned(),
+            "--read-only".to_owned(),
+            "--cap-drop=ALL".to_owned(),
+            "--security-opt=no-new-privileges=true".to_owned(),
+            format!("--pids-limit={}", config.pids_limit),
+            format!("--memory={}m", config.memory_mb),
+            format!("--memory-swap={}m", config.memory_mb),
+            format!("--cpus={:.3}", f64::from(config.cpu_millis) / 1000.0),
+            format!(
+                "--user={}:{}",
+                config.container_identity.uid, config.container_identity.gid
+            ),
+            format!(
+                "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
+                config.tmpfs_mb, config.inode_limits.tmpfs
+            ),
+            config.image.clone(),
+        ]),
+        DockerOperation::ContainerInspect(id) => {
+            validate_container_id(&id)?;
+            argv.extend([
+                "container".to_owned(),
+                "inspect".to_owned(),
+                "--format".to_owned(),
+                CANARY_INSPECT_FORMAT.to_owned(),
+                id,
+            ]);
+        }
+        DockerOperation::Remove(id) => {
+            validate_container_id(&id)?;
+            argv.extend(["rm".to_owned(), "--force".to_owned(), id]);
+        }
+    }
+    DockerInvocation::new(
+        PathBuf::from(&config.control.cli_path),
+        argv,
+        sanitized_platform_environment(),
+        Vec::new(),
+        Duration::from_secs(config.control.control_timeout_seconds),
+        1024 * 1024,
+    )
+}
+
+const CANARY_INSPECT_FORMAT: &str = concat!(
+    r#"{"id":{{json .Id}},"read_only_rootfs":{{json .HostConfig.ReadonlyRootfs}},"network_mode":{{json .HostConfig.NetworkMode}},"ipc_mode":{{json .HostConfig.IpcMode}},"pids_limit":{{json .HostConfig.PidsLimit}},"memory":{{json .HostConfig.Memory}},"memory_swap":{{json .HostConfig.MemorySwap}},"nano_cpus":{{json .HostConfig.NanoCpus}},"cap_drop":{{json .HostConfig.CapDrop}},"security_opt":{{json .HostConfig.SecurityOpt}},"user":{{json .Config.User}},"tmpfs":{{json .HostConfig.Tmpfs}},"mounts":{{json .Mounts}}}"#
+);
+const VERSION_FORMAT: &str = concat!(
+    r#"{"Client":{"Version":{{json .Client.Version}}},"Server":{"Version":{{json .Server.Version}},"ApiVersion":{{json .Server.ApiVersion}},"Os":{{json .Server.Os}},"Arch":{{json .Server.Arch}},"Driver":{{json .Server.Driver}}}}"#
+);
+const IMAGE_INSPECT_FORMAT: &str = concat!(
+    r#"{"Id":{{json .Id}},"RepoDigests":{{json .RepoDigests}},"Os":{{json .Os}},"Architecture":{{json .Architecture}},"Config":{"Healthcheck":{{json .Config.Healthcheck}},"Volumes":{{json .Config.Volumes}}}}"#
+);
+
+fn validate_container_id(id: &str) -> Result<(), DockerTransportError> {
+    if id.len() < 12 || id.len() > 64 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return Err(DockerTransportError::InvalidInvocation);
+    }
+    Ok(())
+}
+
+fn sanitized_platform_environment() -> BTreeMap<String, String> {
+    let mut result = BTreeMap::new();
+    #[cfg(windows)]
+    for name in ["SystemRoot", "WINDIR", "TEMP", "TMP"] {
+        if let Some(value) = std::env::var_os(name) {
+            result.insert(name.to_owned(), value.to_string_lossy().into_owned());
+        }
+    }
+    #[cfg(unix)]
+    {
+        result.insert("LANG".to_owned(), "C".to_owned());
+        result.insert("LC_ALL".to_owned(), "C".to_owned());
+        result.insert("TMPDIR".to_owned(), "/tmp".to_owned());
+    }
+    result
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockerVersionIdentity {
+    client_version: String,
+    server_version: String,
+    server_api_version: String,
+    os: String,
+    architecture: String,
+    storage_driver: String,
+}
+
+impl DockerVersionIdentity {
+    pub fn server_api_version(&self) -> &str {
+        &self.server_api_version
+    }
+    pub fn platform(&self) -> String {
+        format!("{}/{}", self.os, self.architecture)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VersionWire {
+    #[serde(rename = "Client")]
+    client: ClientWire,
+    #[serde(rename = "Server")]
+    server: ServerWire,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClientWire {
+    #[serde(rename = "Version")]
+    version: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ServerWire {
+    #[serde(rename = "Version")]
+    version: String,
+    #[serde(rename = "ApiVersion")]
+    api_version: String,
+    #[serde(rename = "Os")]
+    os: String,
+    #[serde(rename = "Arch")]
+    architecture: String,
+    #[serde(rename = "Driver")]
+    driver: String,
+}
+
+pub fn parse_docker_version_identity(
+    bytes: &[u8],
+) -> Result<DockerVersionIdentity, SandboxRuntimeError> {
+    if bytes.is_empty() || bytes.len() > 1024 * 1024 {
+        return Err(backend_unavailable());
+    }
+    let wire: VersionWire = serde_json::from_slice(bytes).map_err(|_| backend_unavailable())?;
+    for value in [
+        &wire.client.version,
+        &wire.server.version,
+        &wire.server.api_version,
+        &wire.server.os,
+        &wire.server.architecture,
+        &wire.server.driver,
+    ] {
+        if value.is_empty() || value.len() > 128 || value.chars().any(char::is_control) {
+            return Err(backend_unavailable());
+        }
+    }
+    if wire.server.os != "linux" {
+        return Err(backend_unavailable());
+    }
+    Ok(DockerVersionIdentity {
+        client_version: wire.client.version,
+        server_version: wire.server.version,
+        server_api_version: wire.server.api_version,
+        os: wire.server.os,
+        architecture: wire.server.architecture,
+        storage_driver: wire.server.driver,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockerImageIdentity {
+    pub image_id: String,
+    pub repository_digest: String,
+    pub platform: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockerCanaryIdentity {
+    pub container_id: String,
+    pub proven_controls: CapabilitySet,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CanaryWire {
+    id: String,
+    read_only_rootfs: bool,
+    network_mode: String,
+    ipc_mode: String,
+    pids_limit: i64,
+    memory: i64,
+    memory_swap: i64,
+    nano_cpus: i64,
+    cap_drop: Option<Vec<String>>,
+    security_opt: Option<Vec<String>>,
+    user: String,
+    tmpfs: BTreeMap<String, String>,
+    mounts: Vec<CanaryMountWire>,
+}
+
+#[derive(Deserialize)]
+struct CanaryMountWire {
+    #[serde(rename = "Destination")]
+    destination: String,
+}
+
+pub fn parse_docker_canary_identity(
+    bytes: &[u8],
+    expected_id: &str,
+    config: &DockerSandboxProfileConfig,
+) -> Result<DockerCanaryIdentity, SandboxRuntimeError> {
+    if bytes.is_empty() || bytes.len() > 1024 * 1024 {
+        return Err(backend_unavailable());
+    }
+    let wire: CanaryWire = serde_json::from_slice(bytes).map_err(|_| backend_unavailable())?;
+    validate_container_id(&wire.id).map_err(|_| backend_unavailable())?;
+    let expected_tmpfs = format!(
+        "rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
+        config.tmpfs_mb, config.inode_limits.tmpfs
+    );
+    let user = format!(
+        "{}:{}",
+        config.container_identity.uid, config.container_identity.gid
+    );
+    let no_shm_mount = wire
+        .mounts
+        .iter()
+        .all(|mount| mount.destination != "/dev/shm");
+    if wire.id != expected_id
+        || !wire.read_only_rootfs
+        || wire.network_mode != "none"
+        || wire.ipc_mode != "none"
+        || wire.pids_limit != i64::from(config.pids_limit)
+        || wire.memory != mib_i64(config.memory_mb)?
+        || wire.memory_swap != mib_i64(config.memory_mb)?
+        || wire.nano_cpus != i64::from(config.cpu_millis) * 1_000_000
+        || wire.cap_drop.as_deref() != Some(&["ALL".to_owned()])
+        || !wire
+            .security_opt
+            .as_deref()
+            .is_some_and(|values| values.iter().any(|value| value == "no-new-privileges"))
+        || wire.user != user
+        || wire.tmpfs.get("/tmp") != Some(&expected_tmpfs)
+        || wire.tmpfs.len() != 1
+        || !no_shm_mount
+    {
+        return Err(backend_unavailable());
+    }
+    Ok(DockerCanaryIdentity {
+        container_id: wire.id,
+        proven_controls: CapabilitySet::new([
+            SandboxControl::ReadOnlyRoot,
+            SandboxControl::NetworkIsolation,
+            SandboxControl::ProcessTreeContainment,
+            SandboxControl::CpuLimit,
+            SandboxControl::MemoryLimit,
+            SandboxControl::PidsLimit,
+            SandboxControl::WritableLayerLimit,
+            SandboxControl::ResourceIdentity,
+            SandboxControl::NoNewPrivileges,
+            SandboxControl::RestrictedIdentity,
+            SandboxControl::RunAsNonRoot,
+        ]),
+    })
+}
+
+fn mib_i64(value: u64) -> Result<i64, SandboxRuntimeError> {
+    value
+        .checked_mul(1024 * 1024)
+        .and_then(|bytes| i64::try_from(bytes).ok())
+        .ok_or_else(backend_unavailable)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageWire {
+    #[serde(rename = "Id")]
+    id: String,
+    #[serde(rename = "RepoDigests")]
+    repo_digests: Vec<String>,
+    #[serde(rename = "Os")]
+    os: String,
+    #[serde(rename = "Architecture")]
+    architecture: String,
+    #[serde(rename = "Config")]
+    config: ImageConfigWire,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageConfigWire {
+    #[serde(rename = "Healthcheck")]
+    healthcheck: Option<serde_json::Value>,
+    #[serde(rename = "Volumes")]
+    volumes: Option<serde_json::Value>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdentityManifestWire {
+    schema_revision: String,
+    image: String,
+    platform: String,
+    index_digest: Option<String>,
+    manifest_digest: String,
+    config_digest: String,
+}
+
+pub fn parse_docker_image_identity(
+    image_bytes: &[u8],
+    manifest_bytes: &[u8],
+    config: &DockerSandboxProfileConfig,
+) -> Result<DockerImageIdentity, SandboxRuntimeError> {
+    if image_bytes.len() > 1024 * 1024 || manifest_bytes.len() > 64 * 1024 {
+        return Err(image_stale());
+    }
+    let image: ImageWire = serde_json::from_slice(image_bytes).map_err(|_| image_stale())?;
+    let manifest_hash = format!("{:x}", Sha256::digest(manifest_bytes));
+    let manifest: IdentityManifestWire =
+        serde_json::from_slice(manifest_bytes).map_err(|_| image_stale())?;
+    let expected_repo = config.image.clone();
+    let expected_platform = config.image_identity.platform.clone();
+    if manifest_hash != config.image_identity.metadata_sha256
+        || manifest.schema_revision != "v0.20.0-image-identity-v1"
+        || manifest.image != expected_repo
+        || manifest.platform != expected_platform
+        || manifest.index_digest != config.image_identity.index_digest
+        || manifest.manifest_digest != config.image_identity.manifest_digest
+        || manifest.config_digest != config.image_identity.config_digest
+        || image.id != config.image_identity.config_digest
+        || !image
+            .repo_digests
+            .iter()
+            .any(|value| value == &expected_repo)
+        || format!("{}/{}", image.os, image.architecture) != expected_platform
+        || image.config.healthcheck.is_some()
+        || image.config.volumes.is_some()
+    {
+        return Err(image_stale());
+    }
+    Ok(DockerImageIdentity {
+        image_id: image.id,
+        repository_digest: expected_repo,
+        platform: expected_platform,
+    })
+}
+
+pub fn verify_cli_file_identity(
+    config: &DockerSandboxProfileConfig,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    let path = Path::new(&config.control.cli_path);
+    let path_metadata_before =
+        std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
+    if !path_metadata_before.is_file() || path_metadata_before.file_type().is_symlink() {
+        return Err(backend_unavailable());
+    }
+    let canonical_before = std::fs::canonicalize(path).map_err(|_| backend_unavailable())?;
+    let mut file = std::fs::File::open(path).map_err(|_| backend_unavailable())?;
+    let handle_metadata_before = file.metadata().map_err(|_| backend_unavailable())?;
+    #[cfg(windows)]
+    let windows_identity_before = windows_file_identity(&file)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|_| backend_unavailable())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let handle_metadata_after = file.metadata().map_err(|_| backend_unavailable())?;
+    #[cfg(windows)]
+    let windows_identity_after = windows_file_identity(&file)?;
+    let path_metadata_after = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
+    #[cfg(windows)]
+    let windows_path_identity =
+        windows_file_identity(&std::fs::File::open(path).map_err(|_| backend_unavailable())?)?;
+    let canonical_after = std::fs::canonicalize(path).map_err(|_| backend_unavailable())?;
+    if canonical_before != canonical_after
+        || !path_metadata_after.is_file()
+        || path_metadata_after.file_type().is_symlink()
+        || !same_file_snapshot(&handle_metadata_before, &handle_metadata_after)
+        || !same_file_snapshot(&handle_metadata_after, &path_metadata_after)
+    {
+        return Err(backend_unavailable());
+    }
+    #[cfg(windows)]
+    if windows_identity_before != windows_identity_after
+        || windows_identity_after != windows_path_identity
+    {
+        return Err(backend_unavailable());
+    }
+    let hash = format!("{:x}", hasher.finalize());
+    if config
+        .control
+        .cli_sha256
+        .as_ref()
+        .is_some_and(|expected| expected != &hash)
+    {
+        return Err(backend_unavailable());
+    }
+    SecurityDigest::parse(format!("sha256:{hash}")).map_err(|_| backend_unavailable())
+}
+
+pub fn verify_local_endpoint_identity(
+    config: &DockerSandboxProfileConfig,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    platform_endpoint_identity(config)
+}
+
+#[cfg(unix)]
+fn platform_endpoint_identity(
+    config: &DockerSandboxProfileConfig,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+    let raw_path = config
+        .control
+        .endpoint
+        .strip_prefix("unix://")
+        .ok_or_else(backend_unavailable)?;
+    let path = Path::new(raw_path);
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
+    if !metadata.file_type().is_socket()
+        || metadata.file_type().is_symlink()
+        || std::fs::canonicalize(path).map_err(|_| backend_unavailable())? != path
+    {
+        return Err(backend_unavailable());
+    }
+    let rule = format!(
+        "{}:{}:{:04o}",
+        metadata.uid(),
+        metadata.gid(),
+        metadata.mode() & 0o7777
+    );
+    if !config.control.allowed_endpoint_owners.contains(&rule) {
+        return Err(backend_unavailable());
+    }
+    digest_identity(&format!(
+        "{}:{}:{}:{}:{}:{}",
+        path.display(),
+        metadata.dev(),
+        metadata.ino(),
+        metadata.uid(),
+        metadata.gid(),
+        metadata.mode() & 0o7777
+    ))
+}
+
+#[cfg(windows)]
+fn platform_endpoint_identity(
+    config: &DockerSandboxProfileConfig,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    let name = config
+        .control
+        .endpoint
+        .strip_prefix("npipe:////./pipe/")
+        .ok_or_else(backend_unavailable)?;
+    if name.is_empty() || name.contains(['/', '\\']) {
+        return Err(backend_unavailable());
+    }
+    let pipe_path = format!(r"\\.\pipe\{name}");
+    let pipe = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&pipe_path)
+        .map_err(|_| backend_unavailable())?;
+    let pipe_handle = pipe.as_raw_handle() as HANDLE;
+    let acl_identity = windows_handle_security_identity(
+        pipe_handle,
+        &config.control.allowed_endpoint_owners,
+        None,
+    )?;
+    let mut server_pid = 0_u32;
+    if unsafe { GetNamedPipeServerProcessId(pipe_handle, &mut server_pid) } == 0 || server_pid == 0
+    {
+        return Err(backend_unavailable());
+    }
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server_pid) };
+    if process.is_null() {
+        return Err(backend_unavailable());
+    }
+    let process_path = query_process_path(process);
+    unsafe {
+        CloseHandle(process);
+    }
+    let process_path = process_path?;
+    let canonical_process =
+        std::fs::canonicalize(&process_path).map_err(|_| backend_unavailable())?;
+    let server = config
+        .control
+        .windows_pipe_servers
+        .iter()
+        .find(|candidate| {
+            std::fs::canonicalize(&candidate.executable_path)
+                .ok()
+                .is_some_and(|allowed| {
+                    allowed
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case(&canonical_process.to_string_lossy())
+                })
+        })
+        .ok_or_else(backend_unavailable)?;
+    let server_hash = hash_stable_path(&canonical_process)?;
+    if server_hash != server.sha256 {
+        return Err(backend_unavailable());
+    }
+    digest_identity(&format!(
+        "{}:{}:{}:{}:{}",
+        pipe_path,
+        server_pid,
+        canonical_process.display(),
+        server_hash,
+        acl_identity.as_str()
+    ))
+}
+
+#[cfg(windows)]
+fn query_process_path(
+    process: windows_sys::Win32::Foundation::HANDLE,
+) -> Result<PathBuf, SandboxRuntimeError> {
+    use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
+    let mut buffer = vec![0_u16; 32_768];
+    let mut length = u32::try_from(buffer.len()).map_err(|_| backend_unavailable())?;
+    if unsafe { QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length) } == 0 {
+        return Err(backend_unavailable());
+    }
+    buffer.truncate(usize::try_from(length).map_err(|_| backend_unavailable())?);
+    Ok(PathBuf::from(
+        String::from_utf16(&buffer).map_err(|_| backend_unavailable())?,
+    ))
+}
+
+#[cfg(windows)]
+fn windows_handle_security_identity(
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    allowed: &std::collections::BTreeSet<String>,
+    required_owner: Option<&str>,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::{LocalFree, GENERIC_WRITE};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        GetAce, ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+        PSID,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_APPEND_DATA, FILE_GENERIC_WRITE, FILE_WRITE_DATA, WRITE_DAC, WRITE_OWNER,
+    };
+    use windows_sys::Win32::System::SystemServices::{
+        ACCESS_ALLOWED_ACE_TYPE, ACCESS_ALLOWED_CALLBACK_ACE_TYPE,
+        ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE, ACCESS_ALLOWED_OBJECT_ACE_TYPE,
+    };
+
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut descriptor: windows_sys::Win32::Security::PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    let status = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != 0 || owner.is_null() || dacl.is_null() || descriptor.is_null() {
+        if !descriptor.is_null() {
+            unsafe { LocalFree(descriptor.cast()) };
+        }
+        return Err(backend_unavailable());
+    }
+    let result = (|| {
+        let owner_sid = sid_string(owner)?;
+        if !allowed.contains(&owner_sid)
+            || required_owner.is_some_and(|required| required != owner_sid)
+        {
+            return Err(backend_unavailable());
+        }
+        let mut identities = vec![format!("owner:{owner_sid}")];
+        let write_mask = GENERIC_WRITE
+            | FILE_GENERIC_WRITE
+            | FILE_WRITE_DATA
+            | FILE_APPEND_DATA
+            | WRITE_DAC
+            | WRITE_OWNER;
+        let ace_count = unsafe { (*dacl).AceCount };
+        for index in 0..u32::from(ace_count) {
+            let mut ace: *mut c_void = std::ptr::null_mut();
+            if unsafe { GetAce(dacl, index, &mut ace) } == 0 || ace.is_null() {
+                return Err(backend_unavailable());
+            }
+            let header = unsafe { &*(ace as *const windows_sys::Win32::Security::ACE_HEADER) };
+            if matches!(
+                u32::from(header.AceType),
+                ACCESS_ALLOWED_CALLBACK_ACE_TYPE
+                    | ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE
+                    | ACCESS_ALLOWED_OBJECT_ACE_TYPE
+            ) {
+                return Err(backend_unavailable());
+            }
+            if u32::from(header.AceType) != ACCESS_ALLOWED_ACE_TYPE {
+                continue;
+            }
+            let allowed_ace = unsafe { &*(ace as *const ACCESS_ALLOWED_ACE) };
+            if allowed_ace.Mask & write_mask != 0 {
+                let sid = std::ptr::addr_of!(allowed_ace.SidStart) as PSID;
+                let sid = sid_string(sid)?;
+                if !allowed.contains(&sid) {
+                    return Err(backend_unavailable());
+                }
+                identities.push(format!("write:{sid}:{:08x}", allowed_ace.Mask));
+            }
+        }
+        identities.sort();
+        digest_identity(&identities.join("|"))
+    })();
+    fn sid_string(sid: PSID) -> Result<String, SandboxRuntimeError> {
+        let mut value = std::ptr::null_mut();
+        if unsafe { ConvertSidToStringSidW(sid, &mut value) } == 0 || value.is_null() {
+            return Err(backend_unavailable());
+        }
+        let mut length = 0_usize;
+        while unsafe { *value.add(length) } != 0 {
+            length += 1;
+            if length > 256 {
+                unsafe { LocalFree(value.cast()) };
+                return Err(backend_unavailable());
+            }
+        }
+        let result = String::from_utf16(unsafe { std::slice::from_raw_parts(value, length) })
+            .map_err(|_| backend_unavailable());
+        unsafe { LocalFree(value.cast()) };
+        result
+    }
+
+    unsafe { LocalFree(descriptor.cast()) };
+    result
+}
+
+fn hash_stable_path(path: &Path) -> Result<String, SandboxRuntimeError> {
+    let before = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
+    if !before.is_file() || before.file_type().is_symlink() {
+        return Err(backend_unavailable());
+    }
+    let mut file = std::fs::File::open(path).map_err(|_| backend_unavailable())?;
+    let handle_before = file.metadata().map_err(|_| backend_unavailable())?;
+    #[cfg(windows)]
+    let windows_identity_before = windows_file_identity(&file)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|_| backend_unavailable())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let handle_after = file.metadata().map_err(|_| backend_unavailable())?;
+    #[cfg(windows)]
+    let windows_identity_after = windows_file_identity(&file)?;
+    let after = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
+    #[cfg(windows)]
+    let windows_path_identity =
+        windows_file_identity(&std::fs::File::open(path).map_err(|_| backend_unavailable())?)?;
+    if !same_file_snapshot(&before, &handle_before)
+        || !same_file_snapshot(&handle_before, &handle_after)
+        || !same_file_snapshot(&handle_after, &after)
+    {
+        return Err(backend_unavailable());
+    }
+    #[cfg(windows)]
+    if windows_identity_before != windows_identity_after
+        || windows_identity_after != windows_path_identity
+    {
+        return Err(backend_unavailable());
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn read_stable_path(path: &Path, max_bytes: usize) -> Result<Vec<u8>, SandboxRuntimeError> {
+    let before = std::fs::symlink_metadata(path).map_err(|_| image_stale())?;
+    if !before.is_file() || before.file_type().is_symlink() || before.len() > max_bytes as u64 {
+        return Err(image_stale());
+    }
+    let mut file = std::fs::File::open(path).map_err(|_| image_stale())?;
+    let handle_before = file.metadata().map_err(|_| image_stale())?;
+    #[cfg(windows)]
+    let windows_identity_before = windows_file_identity(&file).map_err(|_| image_stale())?;
+    let mut bytes = Vec::with_capacity(usize::try_from(before.len()).unwrap_or(max_bytes));
+    file.by_ref()
+        .take(u64::try_from(max_bytes).map_err(|_| image_stale())? + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| image_stale())?;
+    if bytes.len() > max_bytes {
+        return Err(image_stale());
+    }
+    let handle_after = file.metadata().map_err(|_| image_stale())?;
+    let after = std::fs::symlink_metadata(path).map_err(|_| image_stale())?;
+    #[cfg(windows)]
+    let windows_identity_after = windows_file_identity(&file).map_err(|_| image_stale())?;
+    #[cfg(windows)]
+    let windows_path_identity =
+        windows_file_identity(&std::fs::File::open(path).map_err(|_| image_stale())?)
+            .map_err(|_| image_stale())?;
+    if !same_file_snapshot(&before, &handle_before)
+        || !same_file_snapshot(&handle_before, &handle_after)
+        || !same_file_snapshot(&handle_after, &after)
+    {
+        return Err(image_stale());
+    }
+    #[cfg(windows)]
+    if windows_identity_before != windows_identity_after
+        || windows_identity_after != windows_path_identity
+    {
+        return Err(image_stale());
+    }
+    Ok(bytes)
+}
+
+fn digest_identity(value: &str) -> Result<SecurityDigest, SandboxRuntimeError> {
+    SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(value.as_bytes())))
+        .map_err(|_| backend_unavailable())
+}
+
+fn verify_cli_authority(
+    config: &DockerSandboxProfileConfig,
+    policy: &DockerServiceRootPolicy,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    let path = Path::new(&config.control.cli_path);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
+        let owner = metadata.uid().to_string();
+        if !metadata.is_file()
+            || metadata.file_type().is_symlink()
+            || owner != policy.service_identity
+            || !policy.allowed_write_principals.contains(&owner)
+            || metadata.mode() & 0o022 != 0
+        {
+            return Err(backend_unavailable());
+        }
+        digest_identity(&format!(
+            "{}:{}:{}:{}:{}",
+            path.display(),
+            metadata.dev(),
+            metadata.ino(),
+            metadata.uid(),
+            metadata.mode() & 0o7777
+        ))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        let file = std::fs::File::open(path).map_err(|_| backend_unavailable())?;
+        windows_handle_security_identity(
+            file.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE,
+            &policy.allowed_write_principals,
+            Some(&policy.service_identity),
+        )
+    }
+}
+
+fn same_file_snapshot(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    if left.len() != right.len()
+        || left.modified().ok() != right.modified().ok()
+        || left.created().ok() != right.created().ok()
+    {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        left.dev() == right.dev()
+            && left.ino() == right.ino()
+            && left.uid() == right.uid()
+            && left.gid() == right.gid()
+            && left.mode() == right.mode()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        left.file_attributes() == right.file_attributes()
+            && left.creation_time() == right.creation_time()
+            && left.last_write_time() == right.last_write_time()
+            && left.file_size() == right.file_size()
+    }
+}
+
+#[cfg(windows)]
+fn windows_file_identity(file: &std::fs::File) -> Result<(u32, u64), SandboxRuntimeError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information) } == 0
+    {
+        return Err(backend_unavailable());
+    }
+    Ok((
+        information.dwVolumeSerialNumber,
+        (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow),
+    ))
+}
+
+pub struct ProcessDockerCliTransport;
+pub struct ProcessDockerAttachedProcess {
+    _child: tokio::process::Child,
+}
+impl DockerAttachedProcess for ProcessDockerAttachedProcess {}
+
+#[async_trait]
+impl DockerCliTransport for ProcessDockerCliTransport {
+    async fn output(
+        &self,
+        invocation: DockerInvocation,
+    ) -> Result<DockerCommandOutput, DockerTransportError> {
+        let mut command = tokio::process::Command::new(invocation.program());
+        command
+            .env_clear()
+            .envs(invocation.environment())
+            .args(invocation.argv())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = command
+            .spawn()
+            .map_err(|_| DockerTransportError::SpawnFailed)?;
+        if !invocation.stdin().is_empty() {
+            let mut stdin = child
+                .stdin
+                .take()
+                .ok_or(DockerTransportError::SpawnFailed)?;
+            tokio::io::AsyncWriteExt::write_all(&mut stdin, invocation.stdin())
+                .await
+                .map_err(|_| DockerTransportError::ProtocolFailure)?;
+        }
+        let output = tokio::time::timeout(invocation.timeout(), child.wait_with_output())
+            .await
+            .map_err(|_| DockerTransportError::TimedOut)?
+            .map_err(|_| DockerTransportError::ProtocolFailure)?;
+        if output.stdout.len().saturating_add(output.stderr.len()) > invocation.max_output_bytes() {
+            return Err(DockerTransportError::OutputLimitExceeded);
+        }
+        Ok(DockerCommandOutput {
+            exit_code: output.status.code().unwrap_or(255),
+            stdout: output.stdout,
+            stderr: output.stderr,
+        })
+    }
+
+    async fn spawn_attached(
+        &self,
+        invocation: DockerInvocation,
+    ) -> Result<Box<dyn DockerAttachedProcess>, DockerTransportError> {
+        let mut command = tokio::process::Command::new(invocation.program());
+        command
+            .env_clear()
+            .envs(invocation.environment())
+            .args(invocation.argv())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let child = command
+            .spawn()
+            .map_err(|_| DockerTransportError::SpawnFailed)?;
+        Ok(Box::new(ProcessDockerAttachedProcess { _child: child }))
+    }
+}
+
+pub struct DockerControlPlane<T> {
+    config: DockerSandboxProfileConfig,
+    service_root: DockerServiceRootPolicy,
+    generation: BackendGeneration,
+    environment_provider_digest: SecurityDigest,
+    transport: Arc<T>,
+}
+
+impl<T: DockerCliTransport> DockerControlPlane<T> {
+    pub fn new(
+        config: DockerSandboxProfileConfig,
+        service_root: DockerServiceRootPolicy,
+        generation: BackendGeneration,
+        environment_provider_digest: SecurityDigest,
+        transport: Arc<T>,
+    ) -> Self {
+        Self {
+            config,
+            service_root,
+            generation,
+            environment_provider_digest,
+            transport,
+        }
+    }
+    pub async fn invoke(
+        &self,
+        operation: DockerOperation,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        let output = self.invoke_raw(operation).await?;
+        if output.exit_code != 0 {
+            return Err(backend_unavailable());
+        }
+        Ok(output)
+    }
+
+    async fn invoke_raw(
+        &self,
+        operation: DockerOperation,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        let parent = std::env::vars().collect::<BTreeMap<_, _>>();
+        reject_hostile_docker_environment(&parent).map_err(|_| backend_unavailable())?;
+        verify_cli_file_identity(&self.config)?;
+        verify_cli_authority(&self.config, &self.service_root)?;
+        let endpoint_before = verify_local_endpoint_identity(&self.config)?;
+        let control_dir = self.service_root.root.join("docker-control-config");
+        ensure_empty_control_directory(&control_dir, &self.service_root.root)?;
+        let invocation = build_docker_invocation(&self.config, &control_dir, operation)?;
+        let output = self
+            .transport
+            .output(invocation)
+            .await
+            .map_err(|_| backend_unavailable())?;
+        let endpoint_after = verify_local_endpoint_identity(&self.config)?;
+        if endpoint_before != endpoint_after {
+            return Err(backend_unavailable());
+        }
+        Ok(output)
+    }
+    pub async fn probe(
+        &self,
+        required: &CapabilitySet,
+    ) -> Result<SandboxAttestation, SandboxRuntimeError> {
+        let version = self.invoke(DockerOperation::Version).await?;
+        let version = parse_docker_version_identity(&version.stdout)?;
+        if !self
+            .config
+            .control
+            .allowed_cli_versions
+            .contains(&version.client_version)
+            || !self
+                .config
+                .control
+                .allowed_cli_versions
+                .contains(&version.server_version)
+        {
+            return Err(backend_unavailable());
+        }
+        let image = self.invoke_raw(DockerOperation::ImageInspect).await?;
+        if image.exit_code != 0 {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ImageUnavailable,
+            ));
+        }
+        let manifest = read_stable_path(
+            Path::new(&self.config.image_identity.metadata_path),
+            64 * 1024,
+        )?;
+        let image_identity = parse_docker_image_identity(&image.stdout, &manifest, &self.config)?;
+        let create = self.invoke(DockerOperation::CanaryCreate).await?;
+        let container_id = std::str::from_utf8(&create.stdout)
+            .map_err(|_| backend_unavailable())?
+            .trim();
+        validate_container_id(container_id).map_err(|_| backend_unavailable())?;
+        let container_id = container_id.to_owned();
+        let inspected = self
+            .invoke(DockerOperation::ContainerInspect(container_id.clone()))
+            .await;
+        let inspected = match inspected {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = self
+                    .invoke(DockerOperation::Remove(container_id.clone()))
+                    .await;
+                return Err(error);
+            }
+        };
+        let canary = parse_docker_canary_identity(&inspected.stdout, &container_id, &self.config);
+        let removed = self
+            .invoke(DockerOperation::Remove(container_id.clone()))
+            .await;
+        let canary = canary?;
+        removed?;
+        let absent = self
+            .invoke_raw(DockerOperation::ContainerInspect(container_id.clone()))
+            .await?;
+        if absent.exit_code != 1 || !absent.stdout.is_empty() {
+            return Err(backend_unavailable());
+        }
+        self.invoke(DockerOperation::Version).await?;
+        if !canary.proven_controls.is_superset(required) {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::CapabilityMismatch,
+            ));
+        }
+        let cli_digest = verify_cli_file_identity(&self.config)?;
+        let cli_authority = verify_cli_authority(&self.config, &self.service_root)?;
+        let endpoint_digest = verify_local_endpoint_identity(&self.config)?;
+        let manifest_digest = format!("sha256:{:x}", Sha256::digest(&manifest));
+        let findings = vec![
+            finding("docker.cli", cli_digest.as_str())?,
+            finding("docker.cli.authority", cli_authority.as_str())?,
+            finding("docker.endpoint", endpoint_digest.as_str())?,
+            finding(
+                "docker.engine",
+                &format!(
+                    "{}:{}:{}:{}",
+                    version.server_version,
+                    version.server_api_version,
+                    version.platform(),
+                    version.storage_driver
+                ),
+            )?,
+            finding(
+                "docker.environment_provider",
+                self.environment_provider_digest.as_str(),
+            )?,
+            finding("docker.image.config", &image_identity.image_id)?,
+            finding("docker.image.manifest", &image_identity.repository_digest)?,
+            finding("docker.image.platform", &image_identity.platform)?,
+            finding("docker.image.identity_manifest", &manifest_digest)?,
+            finding(
+                "docker.control_config_root",
+                &self
+                    .service_root
+                    .root
+                    .join("docker-control-config")
+                    .to_string_lossy(),
+            )?,
+        ];
+        SandboxAttestation::new(
+            zen_agent_domain::BackendKind::Docker,
+            format!("docker-{}", version.server_version),
+            canary.proven_controls,
+            Some(
+                SecurityDigest::parse(self.config.image_identity.manifest_digest.clone())
+                    .map_err(|_| image_stale())?,
+            ),
+            self.generation,
+            findings,
+        )
+        .map_err(|_| backend_unavailable())
+    }
+}
+
+fn ensure_empty_control_directory(
+    path: &Path,
+    service_root: &Path,
+) -> Result<(), SandboxRuntimeError> {
+    if !path.exists() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(path)
+                .map_err(|_| backend_unavailable())?;
+        }
+        #[cfg(windows)]
+        std::fs::create_dir(path).map_err(|_| backend_unavailable())?;
+    }
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
+    let canonical = std::fs::canonicalize(path).map_err(|_| backend_unavailable())?;
+    if !metadata.is_dir()
+        || metadata.file_type().is_symlink()
+        || canonical.parent() != Some(service_root)
+        || std::fs::read_dir(&canonical)
+            .map_err(|_| backend_unavailable())?
+            .next()
+            .is_some()
+    {
+        return Err(backend_unavailable());
+    }
+    Ok(())
+}
+
+fn finding(code: &str, value: &str) -> Result<BackendFinding, SandboxRuntimeError> {
+    let digest = SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(value.as_bytes())))
+        .map_err(|_| backend_unavailable())?;
+    BackendFinding::new(code, digest).map_err(|_| backend_unavailable())
+}
+
+fn backend_unavailable() -> SandboxRuntimeError {
+    SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable)
+}
+fn image_stale() -> SandboxRuntimeError {
+    SandboxRuntimeError::from_code(SandboxErrorCode::ImageStale)
+}
+
+impl From<DockerTransportError> for SandboxRuntimeError {
+    fn from(_: DockerTransportError) -> Self {
+        backend_unavailable()
+    }
+}

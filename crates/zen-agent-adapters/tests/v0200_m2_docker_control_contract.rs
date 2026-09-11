@@ -1,0 +1,254 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+use zen_agent_adapters::{
+    build_docker_invocation, parse_docker_canary_identity, parse_docker_image_identity,
+    parse_docker_version_identity, verify_cli_file_identity, DockerOperation, DockerTransportError,
+};
+use zen_agent_core::{
+    DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
+    DockerImageIdentityProfileConfig, DockerInodeLimitProfileConfig, DockerPullPolicyProfile,
+    DockerSandboxProfileConfig, NetworkProfile, WorkspaceMountProfile,
+};
+
+fn config(cli: &Path, metadata: &Path) -> DockerSandboxProfileConfig {
+    DockerSandboxProfileConfig {
+        enabled: true,
+        image: format!("agentos/runner@sha256:{}", "a".repeat(64)),
+        pull_policy: DockerPullPolicyProfile::Never,
+        daemon: DockerDaemonProfile::LocalOnly,
+        workspace_mount: WorkspaceMountProfile::Policy,
+        read_only_rootfs: true,
+        network: NetworkProfile::None,
+        memory_mb: 512,
+        cpu_millis: 1000,
+        pids_limit: 32,
+        tmpfs_mb: 64,
+        writable_layer_mb: 64,
+        scratch_mb: 512,
+        output_mb: 64,
+        timeout_seconds: 120,
+        max_input_bytes: 1_048_576,
+        max_output_bytes: 65_536,
+        cap_drop_all: true,
+        no_new_privileges: true,
+        run_as_non_root: true,
+        control: DockerControlProfileConfig {
+            cli_path: cli.to_string_lossy().into_owned(),
+            allowed_cli_versions: BTreeSet::from(["27.3.1".to_owned()]),
+            cli_sha256: None,
+            endpoint: "unix:///var/run/docker.sock".to_owned(),
+            allowed_endpoint_owners: BTreeSet::from(["0:0:0660".to_owned()]),
+            windows_pipe_servers: Vec::new(),
+            control_timeout_seconds: 15,
+        },
+        image_identity: DockerImageIdentityProfileConfig {
+            platform: "linux/amd64".to_owned(),
+            index_digest: None,
+            manifest_digest: format!("sha256:{}", "a".repeat(64)),
+            config_digest: format!("sha256:{}", "c".repeat(64)),
+            metadata_path: metadata.to_string_lossy().into_owned(),
+            metadata_sha256: "d".repeat(64),
+        },
+        container_identity: DockerContainerIdentityProfileConfig {
+            uid: 65532,
+            gid: 65532,
+        },
+        inode_limits: DockerInodeLimitProfileConfig {
+            tmpfs: 4096,
+            scratch: 4096,
+            output: 1024,
+        },
+        snapshot_max_entries: 10_000,
+    }
+}
+
+#[test]
+fn every_operation_uses_exact_cli_endpoint_empty_config_and_no_shell() {
+    let cli = std::env::current_exe().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let profile = config(&cli, &root.path().join("identity.json"));
+    let control_dir = root.path().join("docker-config");
+    std::fs::create_dir(&control_dir).unwrap();
+    for operation in [
+        DockerOperation::Version,
+        DockerOperation::ImageInspect,
+        DockerOperation::CanaryCreate,
+        DockerOperation::ContainerInspect("container123".to_owned()),
+        DockerOperation::Remove("container123".to_owned()),
+    ] {
+        let invocation =
+            build_docker_invocation(&profile, &control_dir, operation.clone()).unwrap();
+        assert_eq!(invocation.program(), cli);
+        assert!(invocation.env_clear());
+        assert_eq!(
+            &invocation.argv()[..2],
+            ["--host", "unix:///var/run/docker.sock"]
+        );
+        assert_eq!(invocation.argv()[2], "--config");
+        assert_eq!(PathBuf::from(&invocation.argv()[3]), control_dir);
+        assert!(!invocation
+            .argv()
+            .iter()
+            .any(|arg| ["pull", "build", "login"].contains(&arg.as_str())));
+        assert!(!invocation
+            .argv()
+            .iter()
+            .any(|arg| arg.contains([';', '|', '&', '`'])));
+        if matches!(operation, DockerOperation::CanaryCreate) {
+            for required in [
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges=true",
+                "--pids-limit=32",
+                "--memory=512m",
+                "--memory-swap=512m",
+                "--cpus=1.000",
+                "--user=65532:65532",
+                "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,nr_inodes=4096",
+            ] {
+                assert!(invocation.argv().iter().any(|arg| arg == required));
+            }
+        }
+    }
+}
+
+#[test]
+fn hostile_parent_environment_is_rejected_before_invocation() {
+    let cli = std::env::current_exe().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let profile = config(&cli, &root.path().join("identity.json"));
+    let control_dir = root.path().join("docker-config");
+    std::fs::create_dir(&control_dir).unwrap();
+    for name in [
+        "DOCKER_HOST",
+        "DOCKER_CONTEXT",
+        "DOCKER_CONFIG",
+        "HTTP_PROXY",
+        "https_proxy",
+    ] {
+        let parent = BTreeMap::from([(name.to_owned(), "hostile".to_owned())]);
+        assert_eq!(
+            zen_agent_adapters::reject_hostile_docker_environment(&parent).unwrap_err(),
+            DockerTransportError::HostileEnvironment
+        );
+    }
+    zen_agent_adapters::reject_hostile_docker_environment(&BTreeMap::new()).unwrap();
+    build_docker_invocation(&profile, &control_dir, DockerOperation::Version).unwrap();
+}
+
+#[test]
+fn strict_version_and_image_identity_projection_rejects_mutations() {
+    let version = include_bytes!("fixtures/v0200-m2-docker-version.json");
+    let parsed = parse_docker_version_identity(version).unwrap();
+    assert_eq!(parsed.server_api_version(), "1.47");
+    assert_eq!(parsed.platform(), "linux/amd64");
+
+    for mutate in [
+        |value: &mut serde_json::Value| value["Server"]["Os"] = serde_json::json!("windows"),
+        |value: &mut serde_json::Value| value["Server"]["ApiVersion"] = serde_json::json!(null),
+        |value: &mut serde_json::Value| value["unexpected"] = serde_json::json!(true),
+    ] {
+        let mut value: serde_json::Value = serde_json::from_slice(version).unwrap();
+        mutate(&mut value);
+        assert!(parse_docker_version_identity(&serde_json::to_vec(&value).unwrap()).is_err());
+    }
+
+    let cli = std::env::current_exe().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut profile = config(&cli, &root.path().join("identity.json"));
+    let image = include_bytes!("fixtures/v0200-m2-docker-image-inspect.json");
+    let identity = include_bytes!("fixtures/v0200-m2-image-identity-manifest.json");
+    profile.image_identity.metadata_sha256 = format!("{:x}", Sha256::digest(identity));
+    parse_docker_image_identity(image, identity, &profile).unwrap();
+    for (target, field, replacement) in [
+        (
+            "image",
+            "Id",
+            serde_json::json!(format!("sha256:{}", "e".repeat(64))),
+        ),
+        ("image", "RepoDigests", serde_json::json!([])),
+        ("image", "Architecture", serde_json::json!("arm64")),
+        (
+            "config",
+            "Healthcheck",
+            serde_json::json!({"Test":["NONE"]}),
+        ),
+        ("config", "Volumes", serde_json::json!({"/data":{}})),
+        (
+            "manifest",
+            "config_digest",
+            serde_json::json!(format!("sha256:{}", "e".repeat(64))),
+        ),
+    ] {
+        let mut image_value: serde_json::Value = serde_json::from_slice(image).unwrap();
+        let mut manifest_value: serde_json::Value = serde_json::from_slice(identity).unwrap();
+        match target {
+            "image" => image_value[field] = replacement,
+            "config" => image_value["Config"][field] = replacement,
+            _ => manifest_value[field] = replacement,
+        }
+        assert!(
+            parse_docker_image_identity(
+                &serde_json::to_vec(&image_value).unwrap(),
+                &serde_json::to_vec(&manifest_value).unwrap(),
+                &profile,
+            )
+            .is_err(),
+            "mutation {target}.{field} was accepted"
+        );
+    }
+
+    profile.image_identity.metadata_sha256 = "d".repeat(64);
+    assert!(parse_docker_image_identity(image, identity, &profile).is_err());
+}
+
+#[test]
+fn cli_hash_is_read_from_a_stable_open_file_handle() {
+    let root = tempfile::tempdir().unwrap();
+    let cli = root.path().join("docker-cli");
+    std::fs::write(&cli, b"trusted-cli-v1").unwrap();
+    let mut profile = config(&cli, &root.path().join("identity.json"));
+    profile.control.cli_sha256 = Some(format!("{:x}", Sha256::digest(b"trusted-cli-v1" as &[u8])));
+
+    verify_cli_file_identity(&profile).unwrap();
+    std::fs::write(&cli, b"tampered-cli").unwrap();
+    assert!(verify_cli_file_identity(&profile).is_err());
+}
+
+#[test]
+fn canary_projection_proves_only_inspected_controls() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = config(
+        &std::env::current_exe().unwrap(),
+        &root.path().join("identity.json"),
+    );
+    let bytes = include_bytes!("fixtures/v0200-m2-docker-canary-inspect.json");
+    let expected_id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let parsed = parse_docker_canary_identity(bytes, expected_id, &profile).unwrap();
+    assert!(parsed
+        .proven_controls
+        .is_superset(&zen_agent_domain::CapabilitySet::new([
+            zen_agent_domain::SandboxControl::ReadOnlyRoot,
+            zen_agent_domain::SandboxControl::NetworkIsolation,
+            zen_agent_domain::SandboxControl::MemoryLimit,
+            zen_agent_domain::SandboxControl::RunAsNonRoot,
+        ])));
+
+    for (field, replacement) in [
+        ("read_only_rootfs", serde_json::json!(false)),
+        ("network_mode", serde_json::json!("bridge")),
+        ("memory_swap", serde_json::json!(-1)),
+        ("user", serde_json::json!("0:0")),
+        ("mounts", serde_json::json!([{"Destination":"/dev/shm"}])),
+    ] {
+        let mut value: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        value[field] = replacement;
+        assert!(parse_docker_canary_identity(
+            &serde_json::to_vec(&value).unwrap(),
+            expected_id,
+            &profile
+        )
+        .is_err());
+    }
+}

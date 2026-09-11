@@ -10,6 +10,14 @@ use zen_agent_domain::{
     BackendGeneration, EnvironmentPolicy, SandboxErrorCode, SandboxRuntimeError, SecurityDigest,
 };
 
+pub mod control;
+pub use control::{
+    build_docker_invocation, parse_docker_canary_identity, parse_docker_image_identity,
+    parse_docker_version_identity, reject_hostile_docker_environment, verify_cli_file_identity,
+    verify_local_endpoint_identity, DockerCanaryIdentity, DockerControlPlane, DockerImageIdentity,
+    DockerOperation, DockerVersionIdentity, ProcessDockerCliTransport,
+};
+
 const MAX_INVOCATION_ARGV_BYTES: usize = 64 * 1024;
 const MAX_INVOCATION_STDIN_BYTES: usize = 1024 * 1024;
 const MAX_CONTROL_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -125,6 +133,7 @@ pub struct DockerCommandOutput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DockerTransportError {
     InvalidInvocation,
+    HostileEnvironment,
     SpawnFailed,
     TimedOut,
     OutputLimitExceeded,
@@ -135,6 +144,7 @@ impl fmt::Display for DockerTransportError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::InvalidInvocation => "invalid bounded Docker invocation",
+            Self::HostileEnvironment => "hostile Docker parent environment",
             Self::SpawnFailed => "Docker process could not be started",
             Self::TimedOut => "Docker control operation timed out",
             Self::OutputLimitExceeded => "Docker control output exceeded its limit",
