@@ -3,6 +3,7 @@ mod autonomy;
 mod background_job;
 mod budget;
 mod calibration;
+mod canonical;
 mod channel;
 mod coder_tools;
 mod compatibility;
@@ -104,6 +105,11 @@ pub use calibration::{
     CalibrationObservation, CalibrationPolicyV1, CalibrationProductionPath, CalibrationRatio,
     CalibrationRolloutMode, CalibrationRolloutPolicy, CalibrationRuntimeDecisionReason,
     CalibrationState,
+};
+pub use canonical::{
+    canonical_bytes, canonical_set, domain_digest, CanonicalInteger, CanonicalJsonValue,
+    SecurityDigest, BACKEND_ATTESTATION_DOMAIN_V1, EXECUTION_PLAN_DOMAIN_V1,
+    EXECUTION_REQUEST_DOMAIN_V1, GRANT_SCOPE_DOMAIN_V1,
 };
 pub use channel::{
     build_delivery_target, build_external_thread_key, evaluate_channel_delivery_governance,

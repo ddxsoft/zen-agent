@@ -1,0 +1,41 @@
+{
+  "schema_revision": "v0.20.0-m1-canonical-v1",
+  "vectors": [
+    {
+      "id": "unicode_object_execution",
+      "domain": "zen-agent/execution-plan/v1",
+      "canonical": "{\"a\":1,\"b\":\"雪\"}",
+      "digest": "sha256:f354a9e40c30fb7728d438444af5631a5f1902b5192b32e426628e09a3dc5012"
+    },
+    {
+      "id": "same_bytes_distinct_grant_domain",
+      "domain": "zen-agent/grant-scope/v1",
+      "canonical": "{\"a\":1,\"b\":\"雪\"}",
+      "digest": "sha256:1265ef52248fc1a6b029db773b56d6cde51d7898cc4384504385403c7df36b07"
+    },
+    {
+      "id": "canonical_set_order",
+      "domain": "zen-agent/execution-plan/v1",
+      "canonical": "[\"a\",\"b\",\"雪\"]",
+      "digest": "sha256:97caba7eb4adc8c829d3199818ac8abf57638c9a394535673da1dc5fa7468830"
+    },
+    {
+      "id": "absent_optional_field",
+      "domain": "zen-agent/execution-plan/v1",
+      "canonical": "{\"enabled\":true}",
+      "digest": "sha256:13aa36098004328a8d89b132ceeac61560884748bc2d8ec1098c60b9c832df08"
+    },
+    {
+      "id": "explicit_default_field",
+      "domain": "zen-agent/execution-plan/v1",
+      "canonical": "{\"enabled\":true,\"limit\":0}",
+      "digest": "sha256:dee1766119da66e42adc8774c29a664643a3c8e78ee7be814463b2abeaf65ed5"
+    },
+    {
+      "id": "ijson_safe_integer_extremes",
+      "domain": "zen-agent/execution-plan/v1",
+      "canonical": "[-9007199254740991,9007199254740991]",
+      "digest": "sha256:d1e4c1e7b03217d7d03e3054909e7d008265f4e41f88cf5554f104175bb97478"
+    }
+  ]
+}
