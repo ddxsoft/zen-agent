@@ -14,9 +14,11 @@ members = [
   "crates/zen-agent-llm-bridge",
   "crates/zen-agent-app",
   "crates/zen-agent-client",
+  "crates/zen-agent-sandbox-protocol",
   "crates/zen-agent-tui-app",
   "crates/zen-agent-presentation",
   "crates/zen-agent-proto",
+  "bins/zen-agent-sandbox-init",
 ]
 
 [workspace.package]
@@ -48,6 +50,7 @@ portable-pty = "0.9.0"
 http = "1"
 hmac = "0.12"
 keyring = "4.1.2"
+libc = "0.2"
 prost = "0.13"
 protoc-bin-vendored = "3"
 pulldown-cmark = { version = "0.13.4", default-features = false }

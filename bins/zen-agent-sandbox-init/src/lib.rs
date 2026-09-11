@@ -1,0 +1,366 @@
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
+
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::process::Command;
+use tokio::time::{Duration, Instant};
+use zen_agent_sandbox_protocol::{read_frame, write_frame, ActivationMode, Frame, ProtocolLimits};
+
+const BUNDLE_MANIFEST_MAX_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkloadBundleManifest {
+    pub schema_revision: String,
+    pub platform: String,
+    pub entry: String,
+    pub entry_sha256: String,
+    pub interpreter: Option<BundleFile>,
+    pub dependencies: Vec<BundleFile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundleFile {
+    pub path: String,
+    pub sha256: String,
+}
+
+#[derive(Debug)]
+pub enum InitError {
+    Protocol,
+    Bundle,
+    Spawn,
+    Io,
+    OutputLimit,
+}
+
+impl WorkloadBundleManifest {
+    pub fn load_and_verify(bundle_root: &Path) -> Result<Self, InitError> {
+        let bytes =
+            std::fs::read(bundle_root.join("manifest.json")).map_err(|_| InitError::Bundle)?;
+        if bytes.len() > BUNDLE_MANIFEST_MAX_BYTES {
+            return Err(InitError::Bundle);
+        }
+        let manifest: Self = serde_json::from_slice(&bytes).map_err(|_| InitError::Bundle)?;
+        if manifest.schema_revision != "v0.20.0-workload-bundle-v1"
+            || manifest.platform != "linux"
+            || manifest.dependencies.len() > 128
+        {
+            return Err(InitError::Bundle);
+        }
+        let mut paths = BTreeSet::new();
+        verify_file(bundle_root, &manifest.entry, &manifest.entry_sha256)?;
+        paths.insert(manifest.entry.clone());
+        if let Some(interpreter) = &manifest.interpreter {
+            verify_file(bundle_root, &interpreter.path, &interpreter.sha256)?;
+            if !paths.insert(interpreter.path.clone()) {
+                return Err(InitError::Bundle);
+            }
+        }
+        for dependency in &manifest.dependencies {
+            verify_file(bundle_root, &dependency.path, &dependency.sha256)?;
+            if !paths.insert(dependency.path.clone()) {
+                return Err(InitError::Bundle);
+            }
+        }
+        Ok(manifest)
+    }
+
+    fn command(&self, bundle_root: &Path, argv: &[String]) -> Result<Command, InitError> {
+        let logical_entry = format!("/.zen-bundle/{}", self.entry.replace('\\', "/"));
+        if argv.first().map(String::as_str) != Some(logical_entry.as_str()) {
+            return Err(InitError::Protocol);
+        }
+        let entry = checked_bundle_path(bundle_root, &self.entry)?;
+        let mut command = if let Some(interpreter) = &self.interpreter {
+            let mut command = Command::new(checked_bundle_path(bundle_root, &interpreter.path)?);
+            command.arg(entry);
+            command
+        } else {
+            Command::new(entry)
+        };
+        command.args(&argv[1..]);
+        Ok(command)
+    }
+}
+
+pub async fn run_bridge<R, W>(
+    mut input: R,
+    mut output: W,
+    bundle_root: &Path,
+    limits: ProtocolLimits,
+) -> Result<(), InitError>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let activation = read_frame(&mut input, limits)
+        .await
+        .map_err(|_| InitError::Protocol)?;
+    let Frame::Activate {
+        mode,
+        argv,
+        working_directory,
+        environment,
+        max_output_bytes,
+        ttl_ms,
+        stdin,
+        ..
+    } = activation
+    else {
+        return Err(InitError::Protocol);
+    };
+    let manifest = WorkloadBundleManifest::load_and_verify(bundle_root)?;
+    let mut command = manifest.command(bundle_root, &argv)?;
+    configure_child_process_tree(&mut command)?;
+    command
+        .env_clear()
+        .envs(environment)
+        .current_dir(&working_directory)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = command.spawn().map_err(|_| InitError::Spawn)?;
+    let pid = child.id().ok_or(InitError::Spawn)?;
+    write_frame(
+        &mut output,
+        &Frame::Ready {
+            pid,
+            executable_identity: manifest.entry_sha256.clone(),
+        },
+        limits,
+    )
+    .await
+    .map_err(|_| InitError::Io)?;
+
+    let mut child_stdin = child.stdin.take().ok_or(InitError::Spawn)?;
+    child_stdin
+        .write_all(&stdin)
+        .await
+        .map_err(|_| InitError::Io)?;
+    match mode {
+        ActivationMode::OneShot => {
+            drop(child_stdin);
+            let captured = child.wait_with_output().await.map_err(|_| InitError::Io)?;
+            let total = captured
+                .stdout
+                .len()
+                .checked_add(captured.stderr.len())
+                .ok_or(InitError::OutputLimit)?;
+            if total > max_output_bytes as usize {
+                return Err(InitError::OutputLimit);
+            }
+            if !captured.stdout.is_empty() {
+                write_frame(
+                    &mut output,
+                    &Frame::Stdout {
+                        exchange_id: None,
+                        payload: captured.stdout,
+                    },
+                    limits,
+                )
+                .await
+                .map_err(|_| InitError::Io)?;
+            }
+            if !captured.stderr.is_empty() {
+                write_frame(
+                    &mut output,
+                    &Frame::Stderr {
+                        exchange_id: None,
+                        payload: captured.stderr,
+                    },
+                    limits,
+                )
+                .await
+                .map_err(|_| InitError::Io)?;
+            }
+            write_frame(
+                &mut output,
+                &Frame::Exit {
+                    code: captured.status.code().unwrap_or(255),
+                },
+                limits,
+            )
+            .await
+            .map_err(|_| InitError::Io)?;
+            reap_adopted_descendants();
+        }
+        ActivationMode::ProcessSession => {
+            // Session framing/correlation is adapter-owned. The init writes each
+            // exchange (including zero length) to the same child and emits an
+            // explicit end marker; stream EOF is never synthesized as input.
+            let mut child_stdout = child.stdout.take().ok_or(InitError::Spawn)?;
+            let mut child_stderr = child.stderr.take().ok_or(InitError::Spawn)?;
+            let deadline =
+                Instant::now() + Duration::from_millis(ttl_ms.ok_or(InitError::Protocol)?);
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let next = tokio::time::timeout(remaining, read_frame(&mut input, limits)).await;
+                match next {
+                    Ok(Ok(Frame::Exchange {
+                        exchange_id,
+                        timeout_ms,
+                        payload,
+                    })) => {
+                        child_stdin
+                            .write_all(&payload)
+                            .await
+                            .map_err(|_| InitError::Io)?;
+                        child_stdin.flush().await.map_err(|_| InitError::Io)?;
+                        let exchange_deadline = Instant::now()
+                            + Duration::from_millis(timeout_ms)
+                                .min(deadline.saturating_duration_since(Instant::now()));
+                        let mut total = 0usize;
+                        let mut truncated = false;
+                        loop {
+                            let remaining =
+                                exchange_deadline.saturating_duration_since(Instant::now());
+                            if remaining.is_zero() || total == max_output_bytes as usize {
+                                truncated = total == max_output_bytes as usize;
+                                break;
+                            }
+                            let max_chunk = (max_output_bytes as usize - total).min(64 * 1024);
+                            let mut stdout = vec![0_u8; max_chunk];
+                            let mut stderr = vec![0_u8; max_chunk];
+                            let read = tokio::time::timeout(remaining, async {
+                                tokio::select! {
+                                    result = child_stdout.read(&mut stdout) => result.map(|count| (true, count)),
+                                    result = child_stderr.read(&mut stderr) => result.map(|count| (false, count)),
+                                }
+                            }).await;
+                            let Ok(Ok((is_stdout, count))) = read else {
+                                break;
+                            };
+                            if count == 0 {
+                                break;
+                            }
+                            total = total.checked_add(count).ok_or(InitError::OutputLimit)?;
+                            let frame = if is_stdout {
+                                Frame::Stdout {
+                                    exchange_id: Some(exchange_id),
+                                    payload: stdout[..count].to_vec(),
+                                }
+                            } else {
+                                Frame::Stderr {
+                                    exchange_id: Some(exchange_id),
+                                    payload: stderr[..count].to_vec(),
+                                }
+                            };
+                            write_frame(&mut output, &frame, limits)
+                                .await
+                                .map_err(|_| InitError::Io)?;
+                        }
+                        write_frame(
+                            &mut output,
+                            &Frame::ReplyEnd {
+                                exchange_id,
+                                truncated,
+                            },
+                            limits,
+                        )
+                        .await
+                        .map_err(|_| InitError::Io)?;
+                    }
+                    Ok(Ok(Frame::Terminate)) | Ok(Err(_)) | Err(_) => {
+                        terminate_process_tree(&mut child, pid).await?;
+                        let _ = child.wait().await;
+                        reap_adopted_descendants();
+                        return Ok(());
+                    }
+                    Ok(Ok(_)) => return Err(InitError::Protocol),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn configure_child_process_tree(command: &mut Command) -> Result<(), InitError> {
+    // The init is PID 1 in the OCI container; subreaper is also enabled so the
+    // same behavior remains testable when launched directly.
+    let result = unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) };
+    if result != 0 {
+        return Err(InitError::Spawn);
+    }
+    command.process_group(0);
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn configure_child_process_tree(_command: &mut Command) -> Result<(), InitError> {
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn terminate_process_tree(
+    child: &mut tokio::process::Child,
+    pid: u32,
+) -> Result<(), InitError> {
+    let result = unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+    if result != 0 {
+        child.kill().await.map_err(|_| InitError::Io)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+async fn terminate_process_tree(
+    child: &mut tokio::process::Child,
+    _pid: u32,
+) -> Result<(), InitError> {
+    child.kill().await.map_err(|_| InitError::Io)
+}
+
+#[cfg(unix)]
+fn reap_adopted_descendants() {
+    loop {
+        let mut status = 0;
+        let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+        if pid <= 0 {
+            break;
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn reap_adopted_descendants() {}
+
+fn verify_file(root: &Path, relative: &str, expected: &str) -> Result<(), InitError> {
+    let path = checked_bundle_path(root, relative)?;
+    let metadata = std::fs::symlink_metadata(&path).map_err(|_| InitError::Bundle)?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(InitError::Bundle);
+    }
+    let bytes = std::fs::read(path).map_err(|_| InitError::Bundle)?;
+    let actual = format!("sha256:{:x}", Sha256::digest(bytes));
+    if actual != expected {
+        return Err(InitError::Bundle);
+    }
+    Ok(())
+}
+
+fn checked_bundle_path(root: &Path, relative: &str) -> Result<PathBuf, InitError> {
+    let relative = Path::new(relative);
+    if relative.is_absolute()
+        || relative.as_os_str().is_empty()
+        || relative.to_string_lossy().contains([':', '\\'])
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(InitError::Bundle);
+    }
+    let root = std::fs::canonicalize(root).map_err(|_| InitError::Bundle)?;
+    let candidate = root.join(relative);
+    let canonical = std::fs::canonicalize(candidate).map_err(|_| InitError::Bundle)?;
+    if !canonical.starts_with(&root) {
+        return Err(InitError::Bundle);
+    }
+    Ok(canonical)
+}

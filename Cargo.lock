@@ -5528,6 +5528,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "zen-agent-sandbox-init"
+version = "0.20.0-dev.1"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "zen-agent-sandbox-protocol",
+]
+
+[[package]]
+name = "zen-agent-sandbox-protocol"
+version = "0.20.0-dev.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
 name = "zen-agent-service"
 version = "0.20.0-dev.1"
 dependencies = [

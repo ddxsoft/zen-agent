@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://taiyi-soft.example/schemas/zen-agent/workload-bundle-v1.json",
+  "title": "Zen Agent Linux OCI workload bundle",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_revision", "platform", "entry", "entry_sha256", "interpreter", "dependencies"],
+  "properties": {
+    "schema_revision": {"const": "v0.20.0-workload-bundle-v1"},
+    "platform": {"const": "linux"},
+    "entry": {"$ref": "#/$defs/relativePath"},
+    "entry_sha256": {"$ref": "#/$defs/digest"},
+    "interpreter": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/file"}]},
+    "dependencies": {"type": "array", "maxItems": 128, "uniqueItems": true, "items": {"$ref": "#/$defs/file"}}
+  },
+  "$defs": {
+    "relativePath": {"type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*$"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {"path": {"$ref": "#/$defs/relativePath"}, "sha256": {"$ref": "#/$defs/digest"}}
+    }
+  }
+}
