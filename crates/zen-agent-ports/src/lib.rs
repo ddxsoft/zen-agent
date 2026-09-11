@@ -47,6 +47,7 @@ mod remote_registry;
 mod runtime_event_store;
 mod runtime_resolver;
 mod sandbox_profile;
+mod sandbox_runtime;
 mod scheduler_operations;
 mod semantic_renderer;
 mod session_skill_store;
@@ -229,6 +230,7 @@ pub use runtime_resolver::{
     RuntimeCachePruneProposalRequest, RuntimeResolveRequest, RuntimeResolverPort,
 };
 pub use sandbox_profile::SandboxProfileCatalogPort;
+pub use sandbox_runtime::SandboxRuntimePort;
 pub use scheduler_operations::{
     validate_scheduler_operator_reason, validate_scheduler_queue_limit, SchedulerMutationRequest,
     SchedulerMutationResult, SchedulerOperationalRecord, SchedulerOperationsStorePort,

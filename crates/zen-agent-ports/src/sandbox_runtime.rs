@@ -1,0 +1,55 @@
+use async_trait::async_trait;
+use zen_agent_domain::{
+    BackendHealth, BoundedStdioExchange, BoundedStdioReply, ProcessSessionHandle, ReconcileOutcome,
+    ReconcileRequest, SandboxAttestation, SandboxExecRequest, SandboxExecResult,
+    SandboxExecutionPlan, SandboxLease, SandboxPrepareRequest, SandboxProbeRequest,
+    SandboxRuntimeError, SandboxTermination,
+};
+
+/// Runtime boundary for enforceable Docker/Windows/Linux sandbox adapters.
+///
+/// M1 intentionally provides no default methods, no noop implementation and no
+/// host-process fallback. An unavailable adapter must return a typed error.
+#[async_trait]
+pub trait SandboxRuntimePort: Send + Sync {
+    async fn probe(
+        &self,
+        request: SandboxProbeRequest,
+    ) -> Result<SandboxAttestation, SandboxRuntimeError>;
+
+    async fn prepare(
+        &self,
+        plan: SandboxExecutionPlan,
+        request: SandboxPrepareRequest,
+    ) -> Result<SandboxLease, SandboxRuntimeError>;
+
+    async fn activate_one_shot(
+        &self,
+        lease: &mut SandboxLease,
+        request: SandboxExecRequest,
+    ) -> Result<SandboxExecResult, SandboxRuntimeError>;
+
+    async fn activate_process_session(
+        &self,
+        lease: &mut SandboxLease,
+        request: SandboxExecRequest,
+    ) -> Result<ProcessSessionHandle, SandboxRuntimeError>;
+
+    async fn exchange(
+        &self,
+        session: &ProcessSessionHandle,
+        request: BoundedStdioExchange,
+    ) -> Result<BoundedStdioReply, SandboxRuntimeError>;
+
+    async fn terminate(
+        &self,
+        lease: &mut SandboxLease,
+    ) -> Result<SandboxTermination, SandboxRuntimeError>;
+
+    async fn reconcile(
+        &self,
+        request: ReconcileRequest,
+    ) -> Result<ReconcileOutcome, SandboxRuntimeError>;
+
+    async fn health(&self) -> BackendHealth;
+}
