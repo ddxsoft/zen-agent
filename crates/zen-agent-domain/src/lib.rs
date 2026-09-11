@@ -1,4 +1,5 @@
 mod approval;
+mod approval_authority;
 mod autonomy;
 mod background_job;
 mod budget;
@@ -89,6 +90,11 @@ pub use approval::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
     ApprovalSource, McpApprovalBinding, McpApprovalBindingDigest, McpApprovalBindingInput,
     McpApprovalConsumeOutcome, RememberedApprovalDecision,
+};
+pub use approval_authority::{
+    ApprovalTtlPolicy, GrantCoverage, GrantCoverageRequest, GrantScope, GrantScopeInput,
+    DEFAULT_APPROVAL_REQUEST_TTL_SECONDS, MAX_EXACT_RULE_GRANT_TTL_SECONDS,
+    MAX_SESSION_GRANT_TTL_SECONDS,
 };
 pub use autonomy::{
     AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventId, AutonomyAuditEventKind,

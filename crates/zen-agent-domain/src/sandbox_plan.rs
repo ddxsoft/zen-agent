@@ -139,7 +139,7 @@ impl CapabilitySet {
         self.controls.iter().copied()
     }
 
-    fn to_canonical_value(&self) -> CanonicalJsonValue {
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJsonValue {
         canonical_set(
             self.controls
                 .iter()
@@ -426,7 +426,7 @@ pub enum MountAccess {
 }
 
 impl MountAccess {
-    const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::ReadOnly => "read_only",
             Self::ReadWrite => "read_write",
@@ -506,7 +506,7 @@ impl MountRule {
             )
     }
 
-    fn to_canonical_value(&self) -> CanonicalJsonValue {
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJsonValue {
         let mut fields = vec![
             ("access", string(self.access.as_str())),
             ("source", self.source.to_canonical_value()),
@@ -529,7 +529,7 @@ pub enum NetworkMode {
 }
 
 impl NetworkMode {
-    const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         "none"
     }
 }
@@ -577,7 +577,7 @@ impl EnvironmentPolicy {
         &self.secret_references
     }
 
-    fn to_canonical_value(&self) -> CanonicalJsonValue {
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJsonValue {
         object(vec![
             (
                 "secret_references",
@@ -682,7 +682,7 @@ impl ResourceLimits {
         self.max_output_bytes
     }
 
-    fn to_canonical_value(&self) -> CanonicalJsonValue {
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJsonValue {
         object(vec![
             ("cpu_millis", integer(self.cpu_millis as u64)),
             ("max_input_bytes", integer(self.max_input_bytes)),
