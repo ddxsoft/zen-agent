@@ -83,7 +83,8 @@ if [[ ${#blocked[@]} -eq 0 && "$cgroup_prepared" == true ]]; then
   set +e
   (
     kill -STOP "$BASHPID"
-    exec unshare --user --map-root-user --mount --net --pid --fork --mount-proc \
+    exec env M0_OWNER_TOKEN="$owner_token" M0_PROBE_CGROUP="$probe_cgroup" \
+      unshare --user --map-root-user --mount --net --pid --fork --mount-proc \
       bash -c 'mount --make-rprivate / && exec python3 "$1"' bash \
       "$repo/scripts/probe-v0.20.0-m0-linux-payload.py"
   ) >"$raw_output" 2>"$raw_error" &

@@ -131,6 +131,7 @@
         "--map-root-user",
         "kill -STOP \"$BASHPID\"",
         "\"$launcher_pid\" > \"$probe_cgroup/cgroup.procs\"",
+        "M0_OWNER_TOKEN=\"$owner_token\" M0_PROBE_CGROUP=\"$probe_cgroup\"",
         "cgroup.kill",
         "mount --make-rprivate",
         "BLOCKED"
