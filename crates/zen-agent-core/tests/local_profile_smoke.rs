@@ -79,6 +79,8 @@ fn initialize_profile_materializes_directories_and_default_config_files() -> Res
     assert_eq!(service_config.bind_address, "127.0.0.1:50051");
     assert_eq!(service_config.database_url, None);
     assert_eq!(service_config.workspace_root, None);
+    assert!(service_config.sandbox.is_none());
+    assert!(service_config.approval.is_none());
     assert!(service_config.background_scheduler.is_none());
     let scheduler = service_config.scheduler.as_ref().expect("scheduler config");
     assert_eq!(scheduler.enabled, Some(true));
@@ -144,6 +146,8 @@ fn service_profile_config_round_trips_llm_compaction_block() -> Result<()> {
         }),
         semantic_fold: None,
         calibration_rollout: None,
+        sandbox: None,
+        approval: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "stub".to_owned(),
             base_url: None,
@@ -207,6 +211,8 @@ fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
         llm_compaction_breaker: None,
         semantic_fold: None,
         calibration_rollout: None,
+        sandbox: None,
+        approval: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
             base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
@@ -244,6 +250,8 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
         llm_compaction_breaker: None,
         semantic_fold: None,
         calibration_rollout: None,
+        sandbox: None,
+        approval: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
             base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
@@ -319,6 +327,8 @@ fn service_profile_round_trips_model_level_capability_reasons() -> Result<()> {
         llm_compaction_breaker: None,
         semantic_fold: None,
         calibration_rollout: None,
+        sandbox: None,
+        approval: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
             base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
@@ -412,6 +422,8 @@ fn service_profile_round_trips_unified_scheduler_block() -> Result<()> {
         llm_compaction_breaker: None,
         semantic_fold: None,
         calibration_rollout: None,
+        sandbox: None,
+        approval: None,
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "stub".to_owned(),
             base_url: None,

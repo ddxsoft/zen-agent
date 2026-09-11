@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use zen_agent_domain::{
+    ApprovalMode, ApprovalScope, ApprovalTtlPolicy, ElevatedOperationKind, ResourceLimits,
+};
 
 const PROFILE_DIR_NAME: &str = ".zen-agent";
 const STATE_DB_NAME: &str = "state.sqlite3";
@@ -107,7 +110,382 @@ pub struct ServiceProfileConfig {
     /// Explicit calibration rollout override. Omit to remain diagnostics-only.
     #[serde(default)]
     pub calibration_rollout: Option<zen_agent_domain::CalibrationRolloutPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<SandboxProfileConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<ApprovalProfileConfig>,
     pub chat_model: ChatModelProfileConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxFallbackProfile {
+    Deny,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxRouteProfile {
+    NativePreferred,
+    DockerRequired,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockerPullPolicyProfile {
+    Never,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockerDaemonProfile {
+    LocalOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceMountProfile {
+    Policy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkProfile {
+    None,
+    Deny,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeoutDecisionProfile {
+    Deny,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundApprovalProfile {
+    Deny,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalPresetProfile {
+    Supervised,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxProfileConfig {
+    pub enabled: bool,
+    pub fallback: SandboxFallbackProfile,
+    pub routing: SandboxRoutingProfileConfig,
+    pub docker: Option<DockerSandboxProfileConfig>,
+    pub windows_native: Option<WindowsNativeSandboxProfileConfig>,
+    pub linux_native: Option<LinuxNativeSandboxProfileConfig>,
+    pub host_elevation: Option<HostElevationProfileConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxRoutingProfileConfig {
+    pub local_interactive: SandboxRouteProfile,
+    pub acp: SandboxRouteProfile,
+    pub channel: SandboxRouteProfile,
+    pub scheduler: SandboxRouteProfile,
+    pub untrusted_extension: SandboxRouteProfile,
+    pub local_executable: SandboxRouteProfile,
+    pub mcp_stdio: SandboxRouteProfile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DockerSandboxProfileConfig {
+    pub enabled: bool,
+    pub image: String,
+    pub pull_policy: DockerPullPolicyProfile,
+    pub daemon: DockerDaemonProfile,
+    pub workspace_mount: WorkspaceMountProfile,
+    pub read_only_rootfs: bool,
+    pub network: NetworkProfile,
+    pub memory_mb: u64,
+    pub cpu_millis: u32,
+    pub pids_limit: u32,
+    pub tmpfs_mb: u64,
+    pub writable_layer_mb: u64,
+    pub scratch_mb: u64,
+    pub output_mb: u64,
+    pub timeout_seconds: u64,
+    pub max_input_bytes: u64,
+    pub max_output_bytes: u64,
+    pub cap_drop_all: bool,
+    pub no_new_privileges: bool,
+    pub run_as_non_root: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowsNativeSandboxProfileConfig {
+    pub enabled: bool,
+    pub restricted_token: bool,
+    pub job_object: bool,
+    pub kill_process_tree: bool,
+    pub network: NetworkProfile,
+    pub timeout_seconds: u64,
+    pub max_input_bytes: u64,
+    pub max_output_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinuxNativeSandboxProfileConfig {
+    pub enabled: bool,
+    pub landlock_required: bool,
+    pub network_namespace: bool,
+    pub resource_limits: bool,
+    pub timeout_seconds: u64,
+    pub max_input_bytes: u64,
+    pub max_output_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostElevationProfileConfig {
+    pub enabled: bool,
+    pub interactive_only: bool,
+    pub approval_scope: ApprovalScope,
+    pub allowed_operations: Vec<ElevatedOperationKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalProfileConfig {
+    pub enabled: bool,
+    pub preset: ApprovalPresetProfile,
+    pub request_ttl_seconds: u64,
+    pub default_decision_on_timeout: TimeoutDecisionProfile,
+    pub allowed_scopes: BTreeSet<ApprovalScope>,
+    pub session_grant_ttl_seconds: u64,
+    pub exact_rule_grant_ttl_seconds: u64,
+    pub require_execution_audit: bool,
+    pub background_without_operator: BackgroundApprovalProfile,
+    pub risk_rules: ApprovalRiskRulesProfileConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalRiskRulesProfileConfig {
+    pub read: ApprovalMode,
+    pub workspace_write: ApprovalMode,
+    pub process_execute: ApprovalMode,
+    pub network: ApprovalMode,
+    pub install: ApprovalMode,
+    pub destructive: ApprovalMode,
+    pub credential_access: ApprovalMode,
+    pub host_elevation: ApprovalMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolvedSandboxEnablement {
+    Enabled,
+    DenyProcessExecution,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolvedApprovalEnablement {
+    Enabled,
+    DenyEffectfulExecution,
+}
+
+impl ServiceProfileConfig {
+    pub fn validate_security(&self) -> Result<()> {
+        if let Some(sandbox) = &self.sandbox {
+            validate_sandbox_profile(sandbox)?;
+        }
+        if let Some(approval) = &self.approval {
+            validate_approval_profile(approval)?;
+        }
+        Ok(())
+    }
+
+    pub fn resolved_sandbox_enablement(&self) -> ResolvedSandboxEnablement {
+        match &self.sandbox {
+            Some(profile) if profile.enabled => ResolvedSandboxEnablement::Enabled,
+            _ => ResolvedSandboxEnablement::DenyProcessExecution,
+        }
+    }
+
+    pub fn resolved_approval_enablement(&self) -> ResolvedApprovalEnablement {
+        match &self.approval {
+            Some(profile) if profile.enabled => ResolvedApprovalEnablement::Enabled,
+            _ => ResolvedApprovalEnablement::DenyEffectfulExecution,
+        }
+    }
+}
+
+fn validate_sandbox_profile(profile: &SandboxProfileConfig) -> Result<()> {
+    for (name, route) in [
+        ("channel", profile.routing.channel),
+        ("scheduler", profile.routing.scheduler),
+        ("untrusted_extension", profile.routing.untrusted_extension),
+        ("local_executable", profile.routing.local_executable),
+        ("mcp_stdio", profile.routing.mcp_stdio),
+    ] {
+        if route != SandboxRouteProfile::DockerRequired {
+            anyhow::bail!("sandbox route {name} must require Docker");
+        }
+    }
+    let docker = profile
+        .docker
+        .as_ref()
+        .filter(|docker| docker.enabled)
+        .ok_or_else(|| anyhow::anyhow!("sandbox routes require an enabled Docker fallback"))?;
+    validate_docker_profile(docker)?;
+
+    if let Some(windows) = &profile.windows_native {
+        if windows.enabled {
+            if !windows.restricted_token
+                || !windows.job_object
+                || !windows.kill_process_tree
+                || windows.network != NetworkProfile::Deny
+            {
+                anyhow::bail!("enabled Windows native sandbox is missing a required control");
+            }
+            validate_io_bounds(
+                windows.timeout_seconds,
+                windows.max_input_bytes,
+                windows.max_output_bytes,
+            )?;
+        }
+    }
+    if let Some(linux) = &profile.linux_native {
+        if linux.enabled {
+            if !linux.landlock_required || !linux.network_namespace || !linux.resource_limits {
+                anyhow::bail!("enabled Linux native sandbox is missing a required control");
+            }
+            validate_io_bounds(
+                linux.timeout_seconds,
+                linux.max_input_bytes,
+                linux.max_output_bytes,
+            )?;
+        }
+    }
+    if let Some(elevation) = &profile.host_elevation {
+        if elevation.enabled {
+            if !elevation.interactive_only
+                || elevation.approval_scope != ApprovalScope::Once
+                || elevation.allowed_operations.is_empty()
+            {
+                anyhow::bail!("host elevation must be interactive, once-only and allowlisted");
+            }
+            let unique = elevation
+                .allowed_operations
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>();
+            if unique.len() != elevation.allowed_operations.len() {
+                anyhow::bail!("host elevation operation allowlist contains duplicates");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_docker_profile(profile: &DockerSandboxProfileConfig) -> Result<()> {
+    if !immutable_image_reference(&profile.image) {
+        anyhow::bail!("Docker image must use an immutable lowercase sha256 digest");
+    }
+    if profile.network != NetworkProfile::None
+        || !profile.read_only_rootfs
+        || !profile.cap_drop_all
+        || !profile.no_new_privileges
+        || !profile.run_as_non_root
+    {
+        anyhow::bail!("Docker profile disables a required sandbox control");
+    }
+    let memory_bytes = checked_mib(profile.memory_mb)?;
+    let tmpfs_bytes = checked_mib(profile.tmpfs_mb)?;
+    let writable_layer_bytes = checked_mib(profile.writable_layer_mb)?;
+    let scratch_bytes = checked_mib(profile.scratch_mb)?;
+    let output_bytes = checked_mib(profile.output_mb)?;
+    let wall_clock_ms = profile
+        .timeout_seconds
+        .checked_mul(1000)
+        .ok_or_else(|| anyhow::anyhow!("Docker timeout overflow"))?;
+    ResourceLimits::new(
+        profile.cpu_millis,
+        memory_bytes,
+        profile.pids_limit,
+        tmpfs_bytes,
+        writable_layer_bytes,
+        scratch_bytes,
+        output_bytes,
+        wall_clock_ms,
+        profile.max_input_bytes,
+        profile.max_output_bytes,
+    )?;
+    Ok(())
+}
+
+fn validate_io_bounds(timeout_seconds: u64, input: u64, output: u64) -> Result<()> {
+    let timeout_ms = timeout_seconds
+        .checked_mul(1000)
+        .ok_or_else(|| anyhow::anyhow!("native timeout overflow"))?;
+    if !(1..=86_400_000).contains(&timeout_ms)
+        || !(1..=1_048_576).contains(&input)
+        || !(1..=16_777_216).contains(&output)
+    {
+        anyhow::bail!("native sandbox I/O or timeout bound is invalid");
+    }
+    Ok(())
+}
+
+fn checked_mib(value: u64) -> Result<u64> {
+    value
+        .checked_mul(1024 * 1024)
+        .ok_or_else(|| anyhow::anyhow!("sandbox MiB value overflow"))
+}
+
+fn immutable_image_reference(value: &str) -> bool {
+    let Some((name, digest)) = value.rsplit_once("@sha256:") else {
+        return false;
+    };
+    !name.is_empty()
+        && name.trim() == name
+        && !name.chars().any(char::is_control)
+        && digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn validate_approval_profile(profile: &ApprovalProfileConfig) -> Result<()> {
+    ApprovalTtlPolicy::new(
+        profile.request_ttl_seconds,
+        profile.session_grant_ttl_seconds,
+        profile.exact_rule_grant_ttl_seconds,
+    )?;
+    if !profile.require_execution_audit {
+        anyhow::bail!("execution audit is mandatory");
+    }
+    if profile.risk_rules.workspace_write == ApprovalMode::Allow
+        || profile.risk_rules.process_execute == ApprovalMode::Allow
+    {
+        anyhow::bail!("workspace write and process execution cannot be auto-allowed");
+    }
+    for (name, mode) in [
+        ("network", profile.risk_rules.network),
+        ("install", profile.risk_rules.install),
+        ("destructive", profile.risk_rules.destructive),
+        ("host_elevation", profile.risk_rules.host_elevation),
+    ] {
+        if !matches!(mode, ApprovalMode::ApproveOnce | ApprovalMode::Deny) {
+            anyhow::bail!("{name} authority must be approve_once or deny");
+        }
+    }
+    if profile.risk_rules.credential_access != ApprovalMode::Deny {
+        anyhow::bail!("credential access must be denied");
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -443,6 +821,8 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             llm_compaction_breaker: None,
             semantic_fold: None,
             calibration_rollout: None,
+            sandbox: None,
+            approval: None,
             chat_model: ChatModelProfileConfig {
                 provider: DEFAULT_CHAT_MODEL_PROVIDER.to_owned(),
                 base_url: None,
@@ -483,7 +863,11 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
 }
 
 pub fn load_service_profile_config(path: &Path) -> Result<Option<ServiceProfileConfig>> {
-    load_optional_json(path)
+    let config: Option<ServiceProfileConfig> = load_optional_json(path)?;
+    if let Some(config) = &config {
+        config.validate_security()?;
+    }
+    Ok(config)
 }
 
 pub fn load_client_profile_config(path: &Path) -> Result<Option<ClientProfileConfig>> {
