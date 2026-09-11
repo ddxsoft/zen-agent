@@ -37,6 +37,7 @@ mod provider_profile;
 mod readiness;
 mod runtime_event;
 mod sandbox;
+mod sandbox_plan;
 mod scheduler;
 mod security;
 mod semantic_fold;
@@ -384,6 +385,12 @@ pub use runtime_event::{
     TurnCancelledPayload, UserPromptSubmittedPayload,
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
+pub use sandbox_plan::{
+    CapabilitySet, EnvironmentPolicy, ExecutionIdentity, MountAccess, MountRule, NetworkMode,
+    PlatformResourceIdentity, ProcessPolicy, ResourceBinding, ResourceIdentity, ResourceLimits,
+    SandboxControl, SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxRequestIdentity,
+    MAX_PROCESS_SESSION_TTL_SECONDS,
+};
 pub use scheduler::{
     normalize_schedule_timezone, validate_five_field_cron, validate_schedule_timezone,
     BackgroundJobExecutionRecord, SchedulerClaim, SchedulerClaimOutcome, SchedulerExecutionState,

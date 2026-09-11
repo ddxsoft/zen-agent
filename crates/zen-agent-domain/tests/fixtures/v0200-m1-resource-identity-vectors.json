@@ -1,0 +1,15 @@
+{
+  "schema_revision": "v0.20.0-m1-resource-identity-v1",
+  "vectors": [
+    {
+      "id": "linux_workspace",
+      "canonical": "{\"display_path\":\"/workspace\",\"resource_identity\":{\"platform\":{\"device_major\":8,\"device_minor\":1,\"inode\":\"100\",\"kind\":\"linux\",\"mount_id\":\"42\"}}}",
+      "digest": "sha256:19544cc65da85dcbef68939d10cdc1e77dd200aabe057f47625af3dab48b10dc"
+    },
+    {
+      "id": "windows_workspace",
+      "canonical": "{\"display_path\":\"/workspace\",\"resource_identity\":{\"platform\":{\"file_id\":\"0123456789abcdef0123456789abcdef\",\"kind\":\"windows\",\"volume_serial\":42}}}",
+      "digest": "sha256:29303b085544725b1af22b49f6d9a5f19e8bc75055bc4c773d998697105a73ca"
+    }
+  ]
+}
