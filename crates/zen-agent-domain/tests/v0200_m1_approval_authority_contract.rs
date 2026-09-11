@@ -21,6 +21,66 @@ fn limits() -> ResourceLimits {
     ResourceLimits::bounded_defaults()
 }
 
+fn lower_limits() -> ResourceLimits {
+    ResourceLimits::new(
+        500,
+        256 * 1024 * 1024,
+        16,
+        32 * 1024 * 1024,
+        32 * 1024 * 1024,
+        256 * 1024 * 1024,
+        32 * 1024 * 1024,
+        60_000,
+        512 * 1024,
+        32_768,
+    )
+    .unwrap()
+}
+
+fn changed_lower_limits(field: &str, delta: i64) -> ResourceLimits {
+    let mut values = [
+        500_i64,
+        256 * 1024 * 1024,
+        16,
+        32 * 1024 * 1024,
+        32 * 1024 * 1024,
+        256 * 1024 * 1024,
+        32 * 1024 * 1024,
+        60_000,
+        512 * 1024,
+        32_768,
+    ];
+    let index = [
+        "cpu_millis",
+        "memory_bytes",
+        "pids",
+        "tmpfs_bytes",
+        "writable_layer_bytes",
+        "scratch_bytes",
+        "output_root_bytes",
+        "wall_clock_ms",
+        "max_input_bytes",
+        "max_output_bytes",
+    ]
+    .iter()
+    .position(|candidate| *candidate == field)
+    .unwrap();
+    values[index] += delta;
+    ResourceLimits::new(
+        values[0] as u32,
+        values[1] as u64,
+        values[2] as u32,
+        values[3] as u64,
+        values[4] as u64,
+        values[5] as u64,
+        values[6] as u64,
+        values[7] as u64,
+        values[8] as u64,
+        values[9] as u64,
+    )
+    .unwrap()
+}
+
 fn readonly_root_mount() -> MountRule {
     MountRule::new(
         snapshot("/workspace", 'a'),
@@ -206,6 +266,234 @@ fn coverage_requires_digest_identity_and_monotone_authority() {
     assert_eq!(
         grant.covers(&widened, now, false),
         GrantCoverage::AuthorityWidening
+    );
+}
+
+#[test]
+fn grant_coverage_rejects_each_identity_mismatch() {
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let policy = ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap();
+    let input = workspace_grant_input(now);
+    let grant = GrantScope::new(input.clone(), now, &policy).unwrap();
+    let grant_digest = grant.grant_scope_digest().clone();
+    let cases: Vec<(&str, Box<dyn Fn(&mut GrantCoverageRequest)>)> = vec![
+        ("schema_revision", Box::new(|v| v.schema_revision = 2)),
+        (
+            "policy_revision",
+            Box::new(|v| v.policy_revision = "policy-v2".to_owned()),
+        ),
+        ("scope", Box::new(|v| v.scope = ApprovalScope::ExactRule)),
+        (
+            "session_id",
+            Box::new(|v| v.session_id = Some("session-2".to_owned())),
+        ),
+        (
+            "workspace_id",
+            Box::new(|v| v.workspace_id = "workspace-2".to_owned()),
+        ),
+        (
+            "tool_family",
+            Box::new(|v| v.allowed_tool_family = "workspace.other".to_owned()),
+        ),
+        (
+            "tool_family_digest",
+            Box::new(|v| v.allowed_tool_family_digest = digest('1')),
+        ),
+        (
+            "process_operation",
+            Box::new(|v| v.process_operation = Some(ProcessOperationKind::ReadonlyGitQuery)),
+        ),
+        (
+            "process_executable",
+            Box::new(|v| v.process_executable = Some(snapshot("/usr/bin/git", '2'))),
+        ),
+        (
+            "process_contract_digest",
+            Box::new(|v| v.process_contract_digest = Some(digest('3'))),
+        ),
+        ("backend", Box::new(|v| v.backend = BackendKind::Docker)),
+        (
+            "backend_trust_revision",
+            Box::new(|v| v.backend_trust_revision = "broker-v2".to_owned()),
+        ),
+        (
+            "authorization_root",
+            Box::new(|v| v.authorization_root = snapshot("/workspace", '4')),
+        ),
+        (
+            "session_action",
+            Box::new(|v| v.normalized_action_digest = Some(digest('5'))),
+        ),
+    ];
+    for (field, mutate) in cases {
+        let mut candidate = coverage_from(&input, grant_digest.clone());
+        mutate(&mut candidate);
+        assert_eq!(
+            grant.covers(&candidate, now, false),
+            GrantCoverage::StructuredScopeMismatch,
+            "identity field {field} was accepted"
+        );
+    }
+}
+
+#[test]
+fn grant_coverage_rejects_each_authority_widening_and_allows_each_narrowing() {
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let policy = ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap();
+    let mut input = workspace_grant_input(now);
+    input.resource_ceiling = lower_limits();
+    let grant = GrantScope::new(input.clone(), now, &policy).unwrap();
+    let grant_digest = grant.grant_scope_digest().clone();
+
+    let mut widening_cases: Vec<(&str, Box<dyn Fn(&mut GrantCoverageRequest)>)> = vec![
+        (
+            "risk_class",
+            Box::new(|v| {
+                v.risk_classes.insert(RiskClass::Network);
+            }),
+        ),
+        (
+            "resolved_decision",
+            Box::new(|v| v.resolved_decision = ApprovalMode::ApproveOnce),
+        ),
+        (
+            "environment_variable",
+            Box::new(|v| v.environment = EnvironmentPolicy::new(["HOME".to_owned()], []).unwrap()),
+        ),
+        (
+            "environment_secret",
+            Box::new(|v| {
+                v.environment = EnvironmentPolicy::new([], ["API_TOKEN".to_owned()]).unwrap()
+            }),
+        ),
+        (
+            "mount_max_bytes",
+            Box::new(|v| {
+                v.requested_mounts = vec![MountRule::new(
+                    snapshot("/workspace", 'a'),
+                    "/workspace",
+                    MountAccess::ReadWrite,
+                    Some(64 * 1024 * 1024 + 1),
+                    Some(10_000),
+                )
+                .unwrap()]
+            }),
+        ),
+        (
+            "mount_max_files",
+            Box::new(|v| {
+                v.requested_mounts = vec![MountRule::new(
+                    snapshot("/workspace", 'a'),
+                    "/workspace",
+                    MountAccess::ReadWrite,
+                    Some(64 * 1024 * 1024),
+                    Some(10_001),
+                )
+                .unwrap()]
+            }),
+        ),
+        (
+            "brokered_writeback",
+            Box::new(|v| v.brokered_writeback = true),
+        ),
+    ];
+    for field in [
+        "cpu_millis",
+        "memory_bytes",
+        "pids",
+        "tmpfs_bytes",
+        "writable_layer_bytes",
+        "scratch_bytes",
+        "output_root_bytes",
+        "wall_clock_ms",
+        "max_input_bytes",
+        "max_output_bytes",
+    ] {
+        widening_cases.push((
+            field,
+            Box::new(move |v| v.resources = changed_lower_limits(field, 1)),
+        ));
+    }
+    for (field, mutate) in widening_cases {
+        let mut candidate = coverage_from(&input, grant_digest.clone());
+        mutate(&mut candidate);
+        assert_eq!(
+            grant.covers(&candidate, now, false),
+            GrantCoverage::AuthorityWidening,
+            "authority field {field} widening was accepted"
+        );
+    }
+
+    let narrowing_cases: Vec<(&str, Box<dyn Fn(&mut GrantCoverageRequest)>)> = vec![
+        (
+            "risk_subset",
+            Box::new(|v| v.risk_classes = BTreeSet::from([RiskClass::Read])),
+        ),
+        (
+            "environment_subset",
+            Box::new(|v| v.environment = EnvironmentPolicy::empty()),
+        ),
+        (
+            "mount_access",
+            Box::new(|v| v.requested_mounts = vec![readonly_root_mount()]),
+        ),
+        (
+            "resource_limits",
+            Box::new(|v| v.resources = changed_lower_limits("cpu_millis", -1)),
+        ),
+    ];
+    for (field, mutate) in narrowing_cases {
+        let mut candidate = coverage_from(&input, grant_digest.clone());
+        mutate(&mut candidate);
+        assert_eq!(
+            grant.covers(&candidate, now, false),
+            GrantCoverage::Covered,
+            "legal {field} narrowing was rejected"
+        );
+    }
+
+    let mut readonly_input = workspace_grant_input(now);
+    readonly_input.mount_ceiling = vec![readonly_root_mount()];
+    let readonly_grant = GrantScope::new(readonly_input.clone(), now, &policy).unwrap();
+    let mut write_request =
+        coverage_from(&readonly_input, readonly_grant.grant_scope_digest().clone());
+    write_request.requested_mounts = vec![MountRule::new(
+        snapshot("/workspace", 'a'),
+        "/workspace",
+        MountAccess::ReadWrite,
+        Some(1024),
+        Some(1),
+    )
+    .unwrap()];
+    assert_eq!(
+        readonly_grant.covers(&write_request, now, false),
+        GrantCoverage::AuthorityWidening,
+        "mount access widening was accepted"
+    );
+}
+
+#[test]
+fn exact_rule_action_digest_is_identity_bound() {
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let policy = ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap();
+    let mut input = workspace_grant_input(now);
+    input.scope = ApprovalScope::ExactRule;
+    input.session_id = None;
+    input.backend = BackendKind::Docker;
+    input.allowed_tool_family = "git.query".to_owned();
+    input.process_operation = Some(ProcessOperationKind::ReadonlyGitQuery);
+    input.process_executable = Some(snapshot("/usr/bin/git", 'c'));
+    input.process_contract_digest = Some(digest('d'));
+    input.allowed_risk_classes = BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]);
+    input.mount_ceiling = vec![readonly_root_mount()];
+    input.normalized_action_digest = Some(digest('e'));
+    input.expires_at = now + Duration::seconds(MAX_EXACT_RULE_GRANT_TTL_SECONDS as i64);
+    let grant = GrantScope::new(input.clone(), now, &policy).unwrap();
+    let mut candidate = coverage_from(&input, grant.grant_scope_digest().clone());
+    candidate.normalized_action_digest = Some(digest('f'));
+    assert_eq!(
+        grant.covers(&candidate, now, false),
+        GrantCoverage::StructuredScopeMismatch
     );
 }
 

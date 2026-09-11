@@ -375,12 +375,9 @@ fn every_top_level_authority_dimension_changes_the_plan_digest() {
         "max_input_bytes",
         "max_output_bytes",
     ] {
-        let field_name = field.to_owned();
-        let mutation_field = field_name.clone();
-        let field_name: &'static str = Box::leak(field_name.into_boxed_str());
         mutations.push((
-            field_name,
-            Box::new(move |v| v.resources = changed_limits(&mutation_field)),
+            field,
+            Box::new(move |v| v.resources = changed_limits(field)),
         ));
     }
 
@@ -391,6 +388,137 @@ fn every_top_level_authority_dimension_changes_the_plan_digest() {
             baseline,
             plan_digest(input),
             "authority field {name} was not bound"
+        );
+    }
+}
+
+#[test]
+fn coupled_authority_dimensions_are_bound_and_invalid_partial_changes_fail_closed() {
+    let baseline = plan_digest(base_input());
+
+    let mut approval = base_input();
+    approval.approval_mode = ApprovalMode::Approve;
+    assert_ne!(
+        baseline,
+        plan_digest(approval),
+        "approval mode was not bound"
+    );
+
+    let mut scope_once = base_input();
+    scope_once.process.operation = ProcessOperationKind::LocalSkillExecutable;
+    scope_once.risk =
+        RiskAssessment::new([RiskClass::ProcessExecute], ["sandbox.local_skill"]).unwrap();
+    scope_once.approval_mode = ApprovalMode::Approve;
+    let scope_once_digest = plan_digest(scope_once);
+    let mut scope_exact = base_input();
+    scope_exact.process.operation = ProcessOperationKind::LocalSkillExecutable;
+    scope_exact.risk =
+        RiskAssessment::new([RiskClass::ProcessExecute], ["sandbox.local_skill"]).unwrap();
+    scope_exact.approval_mode = ApprovalMode::Approve;
+    scope_exact.legal_approval_scopes = [ApprovalScope::ExactRule].into_iter().collect();
+    assert_ne!(
+        scope_once_digest,
+        plan_digest(scope_exact),
+        "legal approval scopes were not bound"
+    );
+
+    let mut read_write = base_input();
+    read_write.mounts[0] = MountRule::new(
+        snapshot_binding("/workspace", digest('e')),
+        "/workspace",
+        MountAccess::ReadWrite,
+        Some(8_192),
+        Some(100),
+    )
+    .unwrap();
+    let read_write_digest = plan_digest(read_write);
+    assert_ne!(baseline, read_write_digest, "mount access was not bound");
+    for (field, max_bytes, max_files) in [
+        ("mount.max_bytes", 8_191, 100),
+        ("mount.max_files", 8_192, 99),
+    ] {
+        let mut changed = base_input();
+        changed.mounts[0] = MountRule::new(
+            snapshot_binding("/workspace", digest('e')),
+            "/workspace",
+            MountAccess::ReadWrite,
+            Some(max_bytes),
+            Some(max_files),
+        )
+        .unwrap();
+        assert_ne!(
+            read_write_digest,
+            plan_digest(changed),
+            "{field} was not bound"
+        );
+    }
+
+    let mut one_shot_mcp = base_input();
+    one_shot_mcp.process.operation = ProcessOperationKind::McpStdioServer;
+    let one_shot_mcp_digest = plan_digest(one_shot_mcp);
+    let mut process_session = base_input();
+    process_session.process.operation = ProcessOperationKind::McpStdioServer;
+    process_session.process.mode = ExecutionMode::ProcessSession;
+    process_session.process_session_ttl_seconds = Some(3_600);
+    let process_session_digest = plan_digest(process_session);
+    assert_ne!(
+        one_shot_mcp_digest, process_session_digest,
+        "process mode was not bound"
+    );
+    let mut changed_ttl = base_input();
+    changed_ttl.process.operation = ProcessOperationKind::McpStdioServer;
+    changed_ttl.process.mode = ExecutionMode::ProcessSession;
+    changed_ttl.process_session_ttl_seconds = Some(3_599);
+    assert_ne!(
+        process_session_digest,
+        plan_digest(changed_ttl),
+        "process session TTL was not bound"
+    );
+
+    let linux_binding = |path: &str, mount_id: u64, inode: u64, fill: char| {
+        ResourceBinding::new(
+            path,
+            ResourceIdentity::linux(mount_id, 8, 1, inode, Some(digest(fill))).unwrap(),
+        )
+        .unwrap()
+    };
+    let mut linux = base_input();
+    linux.backend = BackendKind::LinuxNative;
+    linux.backend_version = "linux-6.6".to_owned();
+    linux.authorization_root = linux_binding("/workspace", 1, 100, 'e');
+    linux.working_directory = linux_binding("/workspace/src", 1, 101, 'f');
+    linux.executable = linux_binding("/usr/bin/bash", 2, 200, '9');
+    linux.mounts[0] = MountRule::new(
+        linux_binding("/workspace", 1, 100, 'e'),
+        "/workspace",
+        MountAccess::ReadOnly,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_ne!(baseline, plan_digest(linux), "backend kind was not bound");
+
+    let invalid_partial_changes: Vec<(&str, Box<dyn Fn(&mut SandboxExecutionPlanInput)>)> = vec![
+        ("schema_revision", Box::new(|v| v.schema_revision = 2)),
+        (
+            "backend_kind",
+            Box::new(|v| v.backend = BackendKind::LinuxNative),
+        ),
+        (
+            "process_mode",
+            Box::new(|v| v.process.mode = ExecutionMode::ProcessSession),
+        ),
+        (
+            "approval_scopes",
+            Box::new(|v| v.legal_approval_scopes.clear()),
+        ),
+    ];
+    for (field, mutate) in invalid_partial_changes {
+        let mut input = base_input();
+        mutate(&mut input);
+        assert!(
+            SandboxExecutionPlan::new(input).is_err(),
+            "invalid partial {field} change was accepted"
         );
     }
 }

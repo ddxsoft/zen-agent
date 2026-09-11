@@ -494,10 +494,24 @@ fn persisted_runtime_security_values_are_revalidated_on_deserialize() {
     let plan = build_plan(&attestation, ExecutionMode::OneShot);
     let prepared = evidence(&plan, &attestation);
     let expected_owner = ReconcileRequest::from_evidence(&prepared);
+    let persistence_digest = prepared.persistence_digest().unwrap();
+    let encoded = serde_json::to_vec(&prepared).unwrap();
+    assert_eq!(
+        PreparedSandboxEvidence::from_json_slice(
+            &encoded,
+            &persistence_digest,
+            &plan,
+            &attestation,
+            &expected_owner,
+        )
+        .unwrap(),
+        prepared,
+    );
     let mut evidence_json = serde_json::to_value(&prepared).unwrap();
     evidence_json["schema_revision"] = serde_json::json!(2);
     assert!(PreparedSandboxEvidence::from_json_slice(
         &serde_json::to_vec(&evidence_json).unwrap(),
+        &persistence_digest,
         &plan,
         &attestation,
         &expected_owner,
@@ -566,6 +580,29 @@ fn persisted_runtime_security_values_are_revalidated_on_deserialize() {
                     serde_json::to_value(ResourceIdentity::snapshot(digest('4')).unwrap()).unwrap();
             }),
         ),
+        (
+            "finding_code",
+            Box::new(|v| v["backend_findings"][0]["code"] = serde_json::json!("lease.substituted")),
+        ),
+        (
+            "finding_digest",
+            Box::new(|v| v["backend_findings"][0]["value_digest"] = serde_json::json!(digest('3'))),
+        ),
+        (
+            "handle_token",
+            Box::new(|v| {
+                v["prepared_resources"][0]["handle_token"] = serde_json::json!("substituted-handle")
+            }),
+        ),
+        (
+            "handle_swap",
+            Box::new(|v| {
+                let first = v["prepared_resources"][0]["handle_token"].clone();
+                let second = v["prepared_resources"][1]["handle_token"].clone();
+                v["prepared_resources"][0]["handle_token"] = second;
+                v["prepared_resources"][1]["handle_token"] = first;
+            }),
+        ),
     ];
     for (name, mutate) in mutations {
         let mut substituted = serde_json::to_value(&prepared).unwrap();
@@ -573,6 +610,7 @@ fn persisted_runtime_security_values_are_revalidated_on_deserialize() {
         assert!(
             PreparedSandboxEvidence::from_json_slice(
                 &serde_json::to_vec(&substituted).unwrap(),
+                &persistence_digest,
                 &plan,
                 &attestation,
                 &expected_owner,
@@ -586,6 +624,7 @@ fn persisted_runtime_security_values_are_revalidated_on_deserialize() {
     unknown["unexpected_authority"] = serde_json::json!(true);
     assert!(PreparedSandboxEvidence::from_json_slice(
         &serde_json::to_vec(&unknown).unwrap(),
+        &persistence_digest,
         &plan,
         &attestation,
         &expected_owner,
@@ -594,6 +633,7 @@ fn persisted_runtime_security_values_are_revalidated_on_deserialize() {
 
     assert!(PreparedSandboxEvidence::from_json_slice(
         &vec![b' '; 65_537],
+        &persistence_digest,
         &plan,
         &attestation,
         &expected_owner,

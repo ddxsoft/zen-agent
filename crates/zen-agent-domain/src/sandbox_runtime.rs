@@ -739,11 +739,17 @@ impl PreparedSandboxEvidence {
     /// `Deserialize` implementation for this authority-bearing type.
     pub fn from_json_slice(
         bytes: &[u8],
+        expected_persistence_digest: &SecurityDigest,
         plan: &SandboxExecutionPlan,
         attestation: &SandboxAttestation,
         expected_owner: &ReconcileRequest,
     ) -> Result<Self, SandboxRuntimeError> {
         if bytes.len() > MAX_PERSISTED_JSON_BYTES {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::LeaseStateInvalid,
+            ));
+        }
+        if raw_digest(bytes) != *expected_persistence_digest {
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::LeaseStateInvalid,
             ));
@@ -858,6 +864,11 @@ impl PreparedSandboxEvidence {
 
     pub fn execution_id(&self) -> &ExecutionIdentity {
         &self.execution_id
+    }
+    pub fn persistence_digest(&self) -> Result<SecurityDigest, SandboxRuntimeError> {
+        let bytes = serde_json::to_vec(self)
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::LeaseStateInvalid))?;
+        Ok(raw_digest(&bytes))
     }
     pub fn execution_plan_digest(&self) -> &SecurityDigest {
         &self.execution_plan_digest
