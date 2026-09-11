@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::marker::PhantomData;
 
+use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
@@ -17,6 +19,51 @@ use crate::{
 const MAX_SAFE_COUNTER: u64 = 9_007_199_254_740_991;
 const MIB: usize = 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 16 * MIB;
+const MAX_PERSISTED_JSON_BYTES: usize = 65_536;
+
+struct BoundedVec<T, const N: usize>(Vec<T>);
+
+impl<'de, T, const N: usize> Deserialize<'de> for BoundedVec<T, N>
+where
+    T: Deserialize<'de>,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct BoundedVecVisitor<T, const N: usize>(PhantomData<T>);
+
+        impl<'de, T, const N: usize> Visitor<'de> for BoundedVecVisitor<T, N>
+        where
+            T: Deserialize<'de>,
+        {
+            type Value = BoundedVec<T, N>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(formatter, "an array with at most {N} items")
+            }
+
+            fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                if sequence.size_hint().is_some_and(|size| size > N) {
+                    return Err(serde::de::Error::custom("bounded array exceeds item limit"));
+                }
+                let mut values = Vec::with_capacity(sequence.size_hint().unwrap_or(0).min(N));
+                while let Some(value) = sequence.next_element()? {
+                    if values.len() == N {
+                        return Err(serde::de::Error::custom("bounded array exceeds item limit"));
+                    }
+                    values.push(value);
+                }
+                Ok(BoundedVec(values))
+            }
+        }
+
+        deserializer.deserialize_seq(BoundedVecVisitor(PhantomData))
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SandboxErrorCode {
@@ -153,6 +200,7 @@ impl std::fmt::Display for SandboxRuntimeError {
 impl std::error::Error for SandboxRuntimeError {}
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SandboxRuntimeErrorWire {
     code: SandboxErrorCode,
     detail: String,
@@ -318,6 +366,7 @@ pub struct BackendFinding {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BackendFindingWire {
     code: String,
     value_digest: SecurityDigest,
@@ -533,6 +582,7 @@ impl SandboxAttestation {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SandboxAttestationWire {
     schema_revision: u16,
     backend: BackendKind,
@@ -540,18 +590,23 @@ struct SandboxAttestationWire {
     supported_controls: CapabilitySet,
     image_digest: Option<SecurityDigest>,
     generation: BackendGeneration,
-    findings: Vec<BackendFinding>,
+    findings: BoundedVec<BackendFinding, 64>,
     attestation_digest: SecurityDigest,
 }
 
-impl<'de> Deserialize<'de> for SandboxAttestation {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let wire = SandboxAttestationWire::deserialize(deserializer)?;
+impl SandboxAttestation {
+    pub fn from_json_slice(bytes: &[u8]) -> Result<Self, SandboxRuntimeError> {
+        if bytes.len() > MAX_PERSISTED_JSON_BYTES {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
+        }
+        let wire = serde_json::from_slice::<SandboxAttestationWire>(bytes)
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
         if wire.schema_revision != 1 {
-            return Err(serde::de::Error::custom("attestation schema must be 1"));
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
         }
         let restored = Self::new(
             wire.backend,
@@ -559,11 +614,12 @@ impl<'de> Deserialize<'de> for SandboxAttestation {
             wire.supported_controls,
             wire.image_digest,
             wire.generation,
-            wire.findings,
-        )
-        .map_err(serde::de::Error::custom)?;
+            wire.findings.0,
+        )?;
         if restored.attestation_digest != wire.attestation_digest {
-            return Err(serde::de::Error::custom("attestation digest mismatch"));
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
         }
         Ok(restored)
     }
@@ -576,6 +632,7 @@ pub struct PreparedResourceBinding {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PreparedResourceBindingWire {
     approved: ResourceBinding,
     handle_token: String,
@@ -618,6 +675,7 @@ impl PreparedResourceBinding {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ActivationBinding {
     execution_mode: ExecutionMode,
     request_digest: SecurityDigest,
@@ -658,6 +716,7 @@ pub struct PreparedSandboxEvidence {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PreparedSandboxEvidenceWire {
     schema_revision: u16,
     lease_id: SandboxLeaseId,
@@ -670,16 +729,28 @@ struct PreparedSandboxEvidenceWire {
     nonce: LeaseNonce,
     owner_token: LeaseOwnerToken,
     artifact_identity: SandboxArtifactIdentity,
-    backend_findings: Vec<BackendFinding>,
-    prepared_resources: Vec<PreparedResourceBinding>,
+    backend_findings: BoundedVec<BackendFinding, 64>,
+    prepared_resources: BoundedVec<PreparedResourceBinding, 64>,
 }
 
-impl<'de> Deserialize<'de> for PreparedSandboxEvidence {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let wire = PreparedSandboxEvidenceWire::deserialize(deserializer)?;
+impl PreparedSandboxEvidence {
+    /// Restores persisted evidence only when it is still bound to an independently
+    /// trusted execution plan and attestation. There is deliberately no ambient
+    /// `Deserialize` implementation for this authority-bearing type.
+    pub fn from_json_slice(
+        bytes: &[u8],
+        plan: &SandboxExecutionPlan,
+        attestation: &SandboxAttestation,
+        expected_owner: &ReconcileRequest,
+    ) -> Result<Self, SandboxRuntimeError> {
+        if bytes.len() > MAX_PERSISTED_JSON_BYTES {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::LeaseStateInvalid,
+            ));
+        }
+        attestation.verify_plan(plan)?;
+        let wire = serde_json::from_slice::<PreparedSandboxEvidenceWire>(bytes)
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::LeaseStateInvalid))?;
         let mut evidence = Self {
             schema_revision: wire.schema_revision,
             lease_id: wire.lease_id,
@@ -692,17 +763,38 @@ impl<'de> Deserialize<'de> for PreparedSandboxEvidence {
             nonce: wire.nonce,
             owner_token: wire.owner_token,
             artifact_identity: wire.artifact_identity,
-            backend_findings: wire.backend_findings,
-            prepared_resources: wire.prepared_resources,
+            backend_findings: wire.backend_findings.0,
+            prepared_resources: wire.prepared_resources.0,
         };
-        evidence
-            .validate_persisted()
-            .map_err(serde::de::Error::custom)?;
+        evidence.validate_persisted()?;
+        let expected_activation = ActivationBinding {
+            execution_mode: plan.process().mode,
+            request_digest: plan.request_identity().request_digest().clone(),
+            max_output_bytes: plan.resources().max_output_bytes(),
+            process_session_ttl_seconds: plan.process_session_ttl_seconds(),
+        };
+        if evidence.execution_id != *plan.execution_id()
+            || evidence.backend != plan.backend()
+            || evidence.activation != expected_activation
+            || evidence.execution_plan_digest != *plan.execution_plan_digest()
+            || evidence.attestation_digest != *attestation.attestation_digest()
+            || evidence.backend_generation != attestation.generation()
+            || evidence.execution_id != expected_owner.execution_id
+            || evidence.lease_id != expected_owner.lease_id
+            || evidence.backend != expected_owner.backend
+            || evidence.backend_generation != expected_owner.backend_generation
+            || evidence.nonce != expected_owner.nonce
+            || evidence.owner_token != expected_owner.owner_token
+            || evidence.artifact_identity != expected_owner.artifact_identity
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        validate_prepared_resources(plan, &mut evidence.prepared_resources)?;
         Ok(evidence)
     }
-}
 
-impl PreparedSandboxEvidence {
     pub fn new(
         plan: &SandboxExecutionPlan,
         attestation: &SandboxAttestation,
@@ -1312,6 +1404,7 @@ pub struct ReconcileRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ReconcileRequestWire {
     schema_revision: u16,
     execution_id: ExecutionIdentity,

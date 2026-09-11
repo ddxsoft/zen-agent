@@ -190,9 +190,103 @@ fn attestation_digest_is_order_independent_and_binds_every_finding() {
         vec![BackendFinding::new("backend.a", digest('c')).unwrap()],
     );
     assert_ne!(first.attestation_digest(), changed.attestation_digest());
+
+    let mutations = vec![
+        (
+            "backend",
+            SandboxAttestation::new(
+                zen_agent_domain::BackendKind::LinuxNative,
+                "docker-27.3.1".to_owned(),
+                controls(),
+                Some(digest('9')),
+                BackendGeneration::new(1).unwrap(),
+                vec![
+                    BackendFinding::new("backend.a", digest('a')).unwrap(),
+                    BackendFinding::new("backend.b", digest('b')).unwrap(),
+                ],
+            )
+            .unwrap(),
+        ),
+        (
+            "backend_version",
+            SandboxAttestation::new(
+                zen_agent_domain::BackendKind::Docker,
+                "docker-27.3.2".to_owned(),
+                controls(),
+                Some(digest('9')),
+                BackendGeneration::new(1).unwrap(),
+                vec![
+                    BackendFinding::new("backend.a", digest('a')).unwrap(),
+                    BackendFinding::new("backend.b", digest('b')).unwrap(),
+                ],
+            )
+            .unwrap(),
+        ),
+        (
+            "supported_controls",
+            SandboxAttestation::new(
+                zen_agent_domain::BackendKind::Docker,
+                "docker-27.3.1".to_owned(),
+                CapabilitySet::new(
+                    controls()
+                        .iter()
+                        .filter(|control| *control != SandboxControl::OutputLimit),
+                ),
+                Some(digest('9')),
+                BackendGeneration::new(1).unwrap(),
+                vec![
+                    BackendFinding::new("backend.a", digest('a')).unwrap(),
+                    BackendFinding::new("backend.b", digest('b')).unwrap(),
+                ],
+            )
+            .unwrap(),
+        ),
+        (
+            "image_digest",
+            SandboxAttestation::new(
+                zen_agent_domain::BackendKind::Docker,
+                "docker-27.3.1".to_owned(),
+                controls(),
+                Some(digest('8')),
+                BackendGeneration::new(1).unwrap(),
+                vec![
+                    BackendFinding::new("backend.a", digest('a')).unwrap(),
+                    BackendFinding::new("backend.b", digest('b')).unwrap(),
+                ],
+            )
+            .unwrap(),
+        ),
+        (
+            "generation",
+            SandboxAttestation::new(
+                zen_agent_domain::BackendKind::Docker,
+                "docker-27.3.1".to_owned(),
+                controls(),
+                Some(digest('9')),
+                BackendGeneration::new(2).unwrap(),
+                vec![
+                    BackendFinding::new("backend.a", digest('a')).unwrap(),
+                    BackendFinding::new("backend.b", digest('b')).unwrap(),
+                ],
+            )
+            .unwrap(),
+        ),
+    ];
+    for (field, mutation) in mutations {
+        assert_ne!(
+            first.attestation_digest(),
+            mutation.attestation_digest(),
+            "attestation field {field} was not bound",
+        );
+    }
     let encoded = serde_json::to_string(&first).unwrap();
-    let restored: SandboxAttestation = serde_json::from_str(&encoded).unwrap();
+    let restored = SandboxAttestation::from_json_slice(encoded.as_bytes()).unwrap();
     assert_eq!(first, restored);
+
+    let mut unknown = serde_json::to_value(&first).unwrap();
+    unknown["unexpected_authority"] = serde_json::json!(true);
+    assert!(SandboxAttestation::from_json_slice(&serde_json::to_vec(&unknown).unwrap()).is_err());
+    assert!(SandboxAttestation::from_json_slice(&vec![b' '; 65_537]).is_err());
 }
 
 #[test]
@@ -399,9 +493,112 @@ fn persisted_runtime_security_values_are_revalidated_on_deserialize() {
     let attestation = attestation(controls(), Vec::new());
     let plan = build_plan(&attestation, ExecutionMode::OneShot);
     let prepared = evidence(&plan, &attestation);
+    let expected_owner = ReconcileRequest::from_evidence(&prepared);
     let mut evidence_json = serde_json::to_value(&prepared).unwrap();
     evidence_json["schema_revision"] = serde_json::json!(2);
-    assert!(serde_json::from_value::<PreparedSandboxEvidence>(evidence_json).is_err());
+    assert!(PreparedSandboxEvidence::from_json_slice(
+        &serde_json::to_vec(&evidence_json).unwrap(),
+        &plan,
+        &attestation,
+        &expected_owner,
+    )
+    .is_err());
+
+    let mutations: Vec<(&str, Box<dyn Fn(&mut serde_json::Value)>)> = vec![
+        (
+            "lease_id",
+            Box::new(|v| v["lease_id"] = serde_json::json!("00000000-0000-4000-8000-000000000102")),
+        ),
+        (
+            "execution_id",
+            Box::new(|v| {
+                v["execution_id"] = serde_json::json!("00000000-0000-4000-8000-000000000103")
+            }),
+        ),
+        (
+            "backend",
+            Box::new(|v| v["backend"] = serde_json::json!("linux_native")),
+        ),
+        (
+            "request_digest",
+            Box::new(|v| v["activation"]["request_digest"] = serde_json::json!(digest('7'))),
+        ),
+        (
+            "execution_mode",
+            Box::new(|v| v["activation"]["execution_mode"] = serde_json::json!("process_session")),
+        ),
+        (
+            "max_output_bytes",
+            Box::new(|v| v["activation"]["max_output_bytes"] = serde_json::json!(32_768)),
+        ),
+        (
+            "session_ttl",
+            Box::new(|v| v["activation"]["process_session_ttl_seconds"] = serde_json::json!(1)),
+        ),
+        (
+            "plan_digest",
+            Box::new(|v| v["execution_plan_digest"] = serde_json::json!(digest('6'))),
+        ),
+        (
+            "attestation_digest",
+            Box::new(|v| v["attestation_digest"] = serde_json::json!(digest('5'))),
+        ),
+        (
+            "backend_generation",
+            Box::new(|v| v["backend_generation"] = serde_json::json!(2)),
+        ),
+        (
+            "nonce",
+            Box::new(|v| v["nonce"] = serde_json::json!("1123456789abcdef0123456789abcdef")),
+        ),
+        (
+            "owner_token",
+            Box::new(|v| v["owner_token"] = serde_json::json!("eedcba9876543210fedcba9876543210")),
+        ),
+        (
+            "artifact_identity",
+            Box::new(|v| v["artifact_identity"] = serde_json::json!("substituted-artifact")),
+        ),
+        (
+            "prepared_resource",
+            Box::new(|v| {
+                v["prepared_resources"][0]["approved"]["resource_identity"] =
+                    serde_json::to_value(ResourceIdentity::snapshot(digest('4')).unwrap()).unwrap();
+            }),
+        ),
+    ];
+    for (name, mutate) in mutations {
+        let mut substituted = serde_json::to_value(&prepared).unwrap();
+        mutate(&mut substituted);
+        assert!(
+            PreparedSandboxEvidence::from_json_slice(
+                &serde_json::to_vec(&substituted).unwrap(),
+                &plan,
+                &attestation,
+                &expected_owner,
+            )
+            .is_err(),
+            "persisted {name} substitution was accepted"
+        );
+    }
+
+    let mut unknown = serde_json::to_value(&prepared).unwrap();
+    unknown["unexpected_authority"] = serde_json::json!(true);
+    assert!(PreparedSandboxEvidence::from_json_slice(
+        &serde_json::to_vec(&unknown).unwrap(),
+        &plan,
+        &attestation,
+        &expected_owner,
+    )
+    .is_err());
+
+    assert!(PreparedSandboxEvidence::from_json_slice(
+        &vec![b' '; 65_537],
+        &plan,
+        &attestation,
+        &expected_owner,
+    )
+    .is_err());
 
     let mut reconcile_json =
         serde_json::to_value(ReconcileRequest::from_evidence(&prepared)).unwrap();

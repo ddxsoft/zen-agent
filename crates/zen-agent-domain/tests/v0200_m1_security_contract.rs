@@ -268,3 +268,17 @@ fn risk_resolution_is_independent_of_class_insertion_order() {
     assert_eq!(forward.resolve(supervised_rule), ApprovalMode::Deny);
     assert_eq!(reverse.resolve(supervised_rule), ApprovalMode::Deny);
 }
+
+#[test]
+fn persisted_risk_assessment_cannot_bypass_constructor_validation() {
+    assert!(serde_json::from_value::<RiskAssessment>(serde_json::json!({
+        "classes": [],
+        "reason_codes": ["sandbox.empty"]
+    }))
+    .is_err());
+    assert!(serde_json::from_value::<RiskAssessment>(serde_json::json!({
+        "classes": ["read"],
+        "reason_codes": [" sandbox.read "]
+    }))
+    .is_err());
+}

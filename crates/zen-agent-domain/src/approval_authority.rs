@@ -121,10 +121,22 @@ pub enum GrantCoverage {
 
 impl GrantScope {
     pub fn new(
-        input: GrantScopeInput,
+        mut input: GrantScopeInput,
         now: OffsetDateTime,
         ttl_policy: &ApprovalTtlPolicy,
     ) -> Result<Self> {
+        input.mount_ceiling.sort_by_key(|mount| {
+            canonical_bytes(&mount.to_canonical_value())
+                .expect("validated mount ceiling canonicalizes")
+        });
+        let unique_targets = input
+            .mount_ceiling
+            .iter()
+            .map(MountRule::target)
+            .collect::<BTreeSet<_>>();
+        if unique_targets.len() != input.mount_ceiling.len() {
+            bail!("grant mount ceiling contains duplicate authority or target");
+        }
         validate_grant(&input, now, ttl_policy)?;
         let grant_scope_digest = domain_digest(
             GRANT_SCOPE_DOMAIN_V1,

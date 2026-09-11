@@ -143,6 +143,22 @@ fn docker_configuration_rejects_mutable_images_weak_controls_and_unbounded_value
             "image",
             json!("agentos/local-test-runner@sha256:<release-digest>"),
         ),
+        (
+            "image",
+            json!(format!("not a valid image @sha256:{}", "a".repeat(64))),
+        ),
+        (
+            "image",
+            json!(format!("agentos//runner@sha256:{}", "a".repeat(64))),
+        ),
+        (
+            "image",
+            json!(format!("agentos/Runner@sha256:{}", "a".repeat(64))),
+        ),
+        (
+            "image",
+            json!(format!("agentos/runner:tag@sha256:{}", "a".repeat(64))),
+        ),
         ("pull_policy", json!("always")),
         ("daemon", json!("remote")),
         ("network", json!("deny")),

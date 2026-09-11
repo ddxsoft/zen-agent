@@ -449,13 +449,99 @@ fn immutable_image_reference(value: &str) -> bool {
     let Some((name, digest)) = value.rsplit_once("@sha256:") else {
         return false;
     };
-    !name.is_empty()
-        && name.trim() == name
-        && !name.chars().any(char::is_control)
+    valid_oci_repository(name)
         && digest.len() == 64
         && digest
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn valid_oci_repository(name: &str) -> bool {
+    if name.is_empty() || name.len() > 255 || name.contains('@') {
+        return false;
+    }
+    let components = name.split('/').collect::<Vec<_>>();
+    if components.iter().any(|component| component.is_empty()) {
+        return false;
+    }
+    let repository_start = if components.len() > 1
+        && (components[0].contains('.')
+            || components[0].contains(':')
+            || components[0] == "localhost")
+    {
+        if !valid_registry_component(components[0]) {
+            return false;
+        }
+        1
+    } else {
+        0
+    };
+    components[repository_start..]
+        .iter()
+        .all(|component| valid_repository_component(component))
+}
+
+fn valid_registry_component(value: &str) -> bool {
+    let (host, port) = match value.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (value, None),
+    };
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.split('.').any(|label| {
+            label.is_empty()
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+    {
+        return false;
+    }
+    port.is_none_or(|port| {
+        !port.is_empty()
+            && port.bytes().all(|byte| byte.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|value| value != 0)
+    })
+}
+
+fn valid_repository_component(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || !is_repository_alphanumeric(bytes[0]) {
+        return false;
+    }
+    let mut index = 1;
+    while index < bytes.len() {
+        if is_repository_alphanumeric(bytes[index]) {
+            index += 1;
+            continue;
+        }
+        match bytes[index] {
+            b'.' => index += 1,
+            b'_' => {
+                index += 1;
+                if index < bytes.len() && bytes[index] == b'_' {
+                    index += 1;
+                }
+            }
+            b'-' => {
+                while index < bytes.len() && bytes[index] == b'-' {
+                    index += 1;
+                }
+            }
+            _ => return false,
+        }
+        if index == bytes.len() || !is_repository_alphanumeric(bytes[index]) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_repository_alphanumeric(byte: u8) -> bool {
+    byte.is_ascii_lowercase() || byte.is_ascii_digit()
 }
 
 fn validate_approval_profile(profile: &ApprovalProfileConfig) -> Result<()> {

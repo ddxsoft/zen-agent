@@ -106,6 +106,51 @@ fn plan_digest(input: SandboxExecutionPlanInput) -> SecurityDigest {
         .clone()
 }
 
+fn changed_limits(field: &str) -> ResourceLimits {
+    let mib = 1024 * 1024;
+    let mut values = [
+        1_000_u64,
+        512 * mib,
+        32,
+        64 * mib,
+        64 * mib,
+        512 * mib,
+        64 * mib,
+        120_000,
+        mib,
+        65_536,
+    ];
+    let index = [
+        "cpu_millis",
+        "memory_bytes",
+        "pids",
+        "tmpfs_bytes",
+        "writable_layer_bytes",
+        "scratch_bytes",
+        "output_root_bytes",
+        "wall_clock_ms",
+        "max_input_bytes",
+        "max_output_bytes",
+    ]
+    .iter()
+    .position(|candidate| *candidate == field)
+    .unwrap();
+    values[index] -= 1;
+    ResourceLimits::new(
+        values[0] as u32,
+        values[1],
+        values[2] as u32,
+        values[3],
+        values[4],
+        values[5],
+        values[6],
+        values[7],
+        values[8],
+        values[9],
+    )
+    .unwrap()
+}
+
 #[test]
 fn valid_plan_is_immutable_and_binds_unique_execution_and_request_identity() {
     let plan = SandboxExecutionPlan::new(base_input()).unwrap();
@@ -133,77 +178,220 @@ fn valid_plan_is_immutable_and_binds_unique_execution_and_request_identity() {
 #[test]
 fn every_top_level_authority_dimension_changes_the_plan_digest() {
     let baseline = plan_digest(base_input());
-    let mutations: Vec<Box<dyn Fn(&mut SandboxExecutionPlanInput)>> = vec![
-        Box::new(|v| v.execution_id = ExecutionIdentity::new()),
-        Box::new(|v| v.policy_revision = "policy-v2".to_owned()),
-        Box::new(|v| v.workspace_id = "workspace-2".to_owned()),
-        Box::new(|v| v.session_id = "session-2".to_owned()),
-        Box::new(|v| v.task_id = "task-2".to_owned()),
-        Box::new(|v| v.origin = ExecutionOrigin::Acp),
-        Box::new(|v| v.tool_name = "native.shell.other".to_owned()),
-        Box::new(|v| v.tool_descriptor_digest = digest('1')),
-        Box::new(|v| v.backend_version = "docker-27.3.2".to_owned()),
-        Box::new(|v| v.backend_attestation_digest = digest('2')),
-        Box::new(|v| v.authorization_root = snapshot_binding("/workspace", digest('3'))),
-        Box::new(|v| v.working_directory = snapshot_binding("/workspace/lib", digest('4'))),
-        Box::new(|v| v.executable = snapshot_binding("/usr/bin/bash", digest('5'))),
-        Box::new(|v| v.inputs = vec![snapshot_binding("/workspace/input", digest('6'))]),
-        Box::new(|v| {
-            v.request_identity = SandboxRequestIdentity::from_normalized(
-                &["/usr/bin/bash", "-lc", "cargo test"],
-                digest('d'),
-                0,
-            )
-            .unwrap()
-        }),
-        Box::new(|v| {
-            v.mounts[0] = MountRule::new(
-                snapshot_binding("/workspace", digest('7')),
-                "/workspace",
-                MountAccess::ReadOnly,
-                None,
-                None,
-            )
-            .unwrap()
-        }),
-        Box::new(|v| v.environment = EnvironmentPolicy::new(["PATH".to_owned()], []).unwrap()),
-        Box::new(|v| {
-            v.resources = ResourceLimits::new(
-                999,
-                512 * 1024 * 1024,
-                32,
-                64 * 1024 * 1024,
-                64 * 1024 * 1024,
-                512 * 1024 * 1024,
-                64 * 1024 * 1024,
-                120_000,
-                1024 * 1024,
-                65_536,
-            )
-            .unwrap()
-        }),
-        Box::new(|v| v.process.allow_children = false),
-        Box::new(|v| v.normalized_action_digest = digest('8')),
-        Box::new(|v| {
-            v.risk = RiskAssessment::new(
-                [RiskClass::ProcessExecute, RiskClass::WorkspaceWrite],
-                ["sandbox.changed_reason"],
-            )
-            .unwrap()
-        }),
-        Box::new(|v| {
-            v.required_controls = CapabilitySet::new(
-                required_docker_controls()
-                    .iter()
-                    .chain([SandboxControl::RestrictedIdentity]),
-            )
-        }),
+    let mut mutations: Vec<(&str, Box<dyn Fn(&mut SandboxExecutionPlanInput)>)> = vec![
+        (
+            "execution_id",
+            Box::new(|v| v.execution_id = ExecutionIdentity::new()),
+        ),
+        (
+            "policy_revision",
+            Box::new(|v| v.policy_revision = "policy-v2".to_owned()),
+        ),
+        (
+            "workspace_id",
+            Box::new(|v| v.workspace_id = "workspace-2".to_owned()),
+        ),
+        (
+            "session_id",
+            Box::new(|v| v.session_id = "session-2".to_owned()),
+        ),
+        ("task_id", Box::new(|v| v.task_id = "task-2".to_owned())),
+        ("origin", Box::new(|v| v.origin = ExecutionOrigin::Acp)),
+        (
+            "tool_name",
+            Box::new(|v| v.tool_name = "native.shell.other".to_owned()),
+        ),
+        (
+            "tool_descriptor_digest",
+            Box::new(|v| v.tool_descriptor_digest = digest('1')),
+        ),
+        (
+            "backend_version",
+            Box::new(|v| v.backend_version = "docker-27.3.2".to_owned()),
+        ),
+        (
+            "backend_attestation_digest",
+            Box::new(|v| v.backend_attestation_digest = digest('2')),
+        ),
+        (
+            "authorization_root",
+            Box::new(|v| v.authorization_root = snapshot_binding("/workspace", digest('3'))),
+        ),
+        (
+            "working_directory",
+            Box::new(|v| v.working_directory = snapshot_binding("/workspace/lib", digest('4'))),
+        ),
+        (
+            "executable",
+            Box::new(|v| v.executable = snapshot_binding("/usr/bin/bash", digest('5'))),
+        ),
+        (
+            "inputs",
+            Box::new(|v| v.inputs = vec![snapshot_binding("/workspace/input", digest('6'))]),
+        ),
+        (
+            "argv_identity",
+            Box::new(|v| {
+                v.request_identity = SandboxRequestIdentity::from_normalized(
+                    &["/usr/bin/bash", "-lc", "cargo test"],
+                    digest('d'),
+                    0,
+                )
+                .unwrap()
+            }),
+        ),
+        (
+            "stdin_digest",
+            Box::new(|v| {
+                v.request_identity = SandboxRequestIdentity::from_normalized(
+                    &["/usr/bin/bash", "-lc", "cargo check"],
+                    digest('7'),
+                    0,
+                )
+                .unwrap()
+            }),
+        ),
+        (
+            "stdin_length",
+            Box::new(|v| {
+                v.request_identity = SandboxRequestIdentity::from_normalized(
+                    &["/usr/bin/bash", "-lc", "cargo check"],
+                    digest('d'),
+                    1,
+                )
+                .unwrap()
+            }),
+        ),
+        (
+            "mount_source",
+            Box::new(|v| {
+                v.mounts[0] = MountRule::new(
+                    snapshot_binding("/workspace", digest('7')),
+                    "/workspace",
+                    MountAccess::ReadOnly,
+                    None,
+                    None,
+                )
+                .unwrap()
+            }),
+        ),
+        (
+            "mount_target",
+            Box::new(|v| {
+                v.mounts[0] = MountRule::new(
+                    snapshot_binding("/workspace", digest('e')),
+                    "/sandbox-workspace",
+                    MountAccess::ReadOnly,
+                    None,
+                    None,
+                )
+                .unwrap()
+            }),
+        ),
+        (
+            "mount_access_and_quotas",
+            Box::new(|v| {
+                v.mounts[0] = MountRule::new(
+                    snapshot_binding("/workspace", digest('e')),
+                    "/workspace",
+                    MountAccess::ReadWrite,
+                    Some(1024),
+                    Some(10),
+                )
+                .unwrap()
+            }),
+        ),
+        (
+            "environment_variables",
+            Box::new(|v| v.environment = EnvironmentPolicy::new(["PATH".to_owned()], []).unwrap()),
+        ),
+        (
+            "environment_secrets",
+            Box::new(|v| {
+                v.environment = EnvironmentPolicy::new([], ["API_TOKEN".to_owned()]).unwrap()
+            }),
+        ),
+        (
+            "process_operation",
+            Box::new(|v| v.process.operation = ProcessOperationKind::LocalSkillExecutable),
+        ),
+        (
+            "allow_children",
+            Box::new(|v| v.process.allow_children = false),
+        ),
+        (
+            "kill_process_tree",
+            Box::new(|v| v.process.kill_process_tree = false),
+        ),
+        (
+            "normalized_action_digest",
+            Box::new(|v| v.normalized_action_digest = digest('8')),
+        ),
+        (
+            "risk_reason",
+            Box::new(|v| {
+                v.risk = RiskAssessment::new(
+                    [RiskClass::ProcessExecute, RiskClass::WorkspaceWrite],
+                    ["sandbox.changed_reason"],
+                )
+                .unwrap()
+            }),
+        ),
+        (
+            "risk_class",
+            Box::new(|v| {
+                v.risk = RiskAssessment::new(
+                    [
+                        RiskClass::Read,
+                        RiskClass::ProcessExecute,
+                        RiskClass::WorkspaceWrite,
+                    ],
+                    ["sandbox.opaque_shell"],
+                )
+                .unwrap()
+            }),
+        ),
+        (
+            "required_controls",
+            Box::new(|v| {
+                v.required_controls = CapabilitySet::new(
+                    required_docker_controls()
+                        .iter()
+                        .chain([SandboxControl::RestrictedIdentity]),
+                )
+            }),
+        ),
     ];
 
-    for mutate in mutations {
+    for field in [
+        "cpu_millis",
+        "memory_bytes",
+        "pids",
+        "tmpfs_bytes",
+        "writable_layer_bytes",
+        "scratch_bytes",
+        "output_root_bytes",
+        "wall_clock_ms",
+        "max_input_bytes",
+        "max_output_bytes",
+    ] {
+        let field_name = field.to_owned();
+        let mutation_field = field_name.clone();
+        let field_name: &'static str = Box::leak(field_name.into_boxed_str());
+        mutations.push((
+            field_name,
+            Box::new(move |v| v.resources = changed_limits(&mutation_field)),
+        ));
+    }
+
+    for (name, mutate) in mutations {
         let mut input = base_input();
         mutate(&mut input);
-        assert_ne!(baseline, plan_digest(input));
+        assert_ne!(
+            baseline,
+            plan_digest(input),
+            "authority field {name} was not bound"
+        );
     }
 }
 
@@ -355,4 +543,60 @@ fn platform_resource_identity_vectors_are_stable_and_path_is_not_identity() {
         observed.insert(digest.as_str().to_owned());
     }
     assert_eq!(observed.len(), 2);
+}
+
+#[test]
+fn mount_targets_and_persisted_plan_values_cannot_bypass_validation() {
+    let source = snapshot_binding("/workspace", digest('a'));
+    assert!(MountRule::new(
+        source.clone(),
+        "/workspace/../escape",
+        MountAccess::ReadOnly,
+        None,
+        None,
+    )
+    .is_err());
+    assert!(MountRule::new(
+        source.clone(),
+        "/workspace//src",
+        MountAccess::ReadOnly,
+        None,
+        None,
+    )
+    .is_err());
+    assert!(MountRule::new(
+        source.clone(),
+        "c:/workspace",
+        MountAccess::ReadOnly,
+        None,
+        None,
+    )
+    .is_err());
+
+    let valid_identity = ResourceIdentity::snapshot(digest('a')).unwrap();
+    let mut identity_json = serde_json::to_value(&valid_identity).unwrap();
+    identity_json["content_digest"] = serde_json::json!(digest('b'));
+    assert!(serde_json::from_value::<ResourceIdentity>(identity_json).is_err());
+
+    let mut binding_json = serde_json::to_value(&source).unwrap();
+    binding_json["display_path"] = serde_json::json!("/workspace/../escape");
+    assert!(serde_json::from_value::<ResourceBinding>(binding_json).is_err());
+
+    let valid_mount = readonly_workspace_mount();
+    let mut mount_json = serde_json::to_value(&valid_mount).unwrap();
+    mount_json["target"] = serde_json::json!("/workspace/../escape");
+    assert!(serde_json::from_value::<MountRule>(mount_json).is_err());
+
+    assert!(
+        serde_json::from_value::<EnvironmentPolicy>(serde_json::json!({
+            "variable_names": ["bad-name"],
+            "secret_references": []
+        }))
+        .is_err()
+    );
+
+    let limits = ResourceLimits::bounded_defaults();
+    let mut limits_json = serde_json::to_value(&limits).unwrap();
+    limits_json["cpu_millis"] = serde_json::json!(0);
+    assert!(serde_json::from_value::<ResourceLimits>(limits_json).is_err());
 }

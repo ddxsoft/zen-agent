@@ -116,6 +116,7 @@ impl<'de> Deserialize<'de> for ExecutionIdentity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilitySet {
     controls: BTreeSet<SandboxControl>,
 }
@@ -243,7 +244,7 @@ impl SandboxRequestIdentity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlatformResourceIdentity {
     Windows {
         volume_serial: u32,
@@ -261,10 +262,32 @@ pub enum PlatformResourceIdentity {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResourceIdentity {
     platform: PlatformResourceIdentity,
     content_digest: Option<SecurityDigest>,
+}
+
+impl<'de> Deserialize<'de> for ResourceIdentity {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            platform: PlatformResourceIdentity,
+            content_digest: Option<SecurityDigest>,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        let identity = Self {
+            platform: wire.platform,
+            content_digest: wire.content_digest,
+        };
+        identity.validate().map_err(serde::de::Error::custom)?;
+        Ok(identity)
+    }
 }
 
 impl ResourceIdentity {
@@ -424,10 +447,27 @@ impl ResourceIdentity {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResourceBinding {
     display_path: String,
     resource_identity: ResourceIdentity,
+}
+
+impl<'de> Deserialize<'de> for ResourceBinding {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            display_path: String,
+            resource_identity: ResourceIdentity,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        Self::new(wire.display_path, wire.resource_identity).map_err(serde::de::Error::custom)
+    }
 }
 
 impl ResourceBinding {
@@ -486,7 +526,7 @@ impl MountAccess {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MountRule {
     source: ResourceBinding,
     target: String,
@@ -505,8 +545,8 @@ impl MountRule {
     ) -> Result<Self> {
         let target = target.into();
         validate_text("mount target", &target, 1024)?;
-        if !is_absolute_path(&target) {
-            bail!("mount target must be absolute");
+        if !is_absolute_path(&target) || !is_normalized_path(&target) {
+            bail!("mount target must be absolute and normalized without dot segments");
         }
         match access {
             MountAccess::ReadOnly if max_bytes.is_some() || max_files.is_some() => {
@@ -524,7 +564,7 @@ impl MountRule {
         }
         Ok(Self {
             source,
-            target: normalize_path(&target),
+            target,
             access,
             max_bytes,
             max_files,
@@ -574,6 +614,33 @@ impl MountRule {
     }
 }
 
+impl<'de> Deserialize<'de> for MountRule {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            source: ResourceBinding,
+            target: String,
+            access: MountAccess,
+            max_bytes: Option<u64>,
+            max_files: Option<u32>,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        Self::new(
+            wire.source,
+            wire.target,
+            wire.access,
+            wire.max_bytes,
+            wire.max_files,
+        )
+        .map_err(serde::de::Error::custom)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NetworkMode {
@@ -586,10 +653,27 @@ impl NetworkMode {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EnvironmentPolicy {
     variable_names: BTreeSet<String>,
     secret_references: BTreeSet<String>,
+}
+
+impl<'de> Deserialize<'de> for EnvironmentPolicy {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            variable_names: BTreeSet<String>,
+            secret_references: BTreeSet<String>,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        Self::new(wire.variable_names, wire.secret_references).map_err(serde::de::Error::custom)
+    }
 }
 
 impl EnvironmentPolicy {
@@ -643,7 +727,7 @@ impl EnvironmentPolicy {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResourceLimits {
     cpu_millis: u32,
     memory_bytes: u64,
@@ -655,6 +739,43 @@ pub struct ResourceLimits {
     wall_clock_ms: u64,
     max_input_bytes: u64,
     max_output_bytes: u64,
+}
+
+impl<'de> Deserialize<'de> for ResourceLimits {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            cpu_millis: u32,
+            memory_bytes: u64,
+            pids: u32,
+            tmpfs_bytes: u64,
+            writable_layer_bytes: u64,
+            scratch_bytes: u64,
+            output_root_bytes: u64,
+            wall_clock_ms: u64,
+            max_input_bytes: u64,
+            max_output_bytes: u64,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        Self::new(
+            wire.cpu_millis,
+            wire.memory_bytes,
+            wire.pids,
+            wire.tmpfs_bytes,
+            wire.writable_layer_bytes,
+            wire.scratch_bytes,
+            wire.output_root_bytes,
+            wire.wall_clock_ms,
+            wire.max_input_bytes,
+            wire.max_output_bytes,
+        )
+        .map_err(serde::de::Error::custom)
+    }
 }
 
 impl ResourceLimits {
@@ -751,6 +872,7 @@ impl ResourceLimits {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProcessPolicy {
     pub operation: ProcessOperationKind,
     pub mode: ExecutionMode,
@@ -1184,6 +1306,10 @@ fn is_absolute_path(value: &str) -> bool {
 
 fn is_normalized_path(value: &str) -> bool {
     if value.contains('\\') || (value.len() > 1 && value.ends_with('/')) || value.contains("//") {
+        return false;
+    }
+    if value.len() >= 3 && value.as_bytes()[1] == b':' && !value.as_bytes()[0].is_ascii_uppercase()
+    {
         return false;
     }
     let path = if value.len() >= 3 && value.as_bytes()[1] == b':' {

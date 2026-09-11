@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use anyhow::{bail, Result};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 macro_rules! stable_security_enum {
     ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
@@ -123,10 +123,27 @@ impl ApprovalMode {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RiskAssessment {
     classes: BTreeSet<RiskClass>,
     reason_codes: Vec<String>,
+}
+
+impl<'de> Deserialize<'de> for RiskAssessment {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            classes: BTreeSet<RiskClass>,
+            reason_codes: Vec<String>,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        Self::new(wire.classes, wire.reason_codes).map_err(serde::de::Error::custom)
+    }
 }
 
 impl RiskAssessment {

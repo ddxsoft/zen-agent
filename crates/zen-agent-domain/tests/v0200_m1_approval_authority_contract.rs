@@ -114,13 +114,48 @@ fn ttl_hard_ceilings_are_frozen_and_operator_can_only_shorten() {
 fn reusable_grant_digest_is_deterministic_and_once_is_rejected() {
     let now = OffsetDateTime::UNIX_EPOCH;
     let policy = ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap();
-    let first = GrantScope::new(workspace_grant_input(now), now, &policy).unwrap();
+    let mut first_input = workspace_grant_input(now);
+    first_input.mount_ceiling.push(
+        MountRule::new(
+            snapshot("/workspace/src", 'c'),
+            "/workspace/src",
+            MountAccess::ReadOnly,
+            None,
+            None,
+        )
+        .unwrap(),
+    );
+    let first = GrantScope::new(first_input, now, &policy).unwrap();
     let mut reordered = workspace_grant_input(now);
     reordered.allowed_risk_classes = [RiskClass::WorkspaceWrite, RiskClass::Read]
         .into_iter()
         .collect();
+    reordered.mount_ceiling.insert(
+        0,
+        MountRule::new(
+            snapshot("/workspace/src", 'c'),
+            "/workspace/src",
+            MountAccess::ReadOnly,
+            None,
+            None,
+        )
+        .unwrap(),
+    );
     let second = GrantScope::new(reordered, now, &policy).unwrap();
     assert_eq!(first.grant_scope_digest(), second.grant_scope_digest());
+
+    let mut duplicate_target = workspace_grant_input(now);
+    duplicate_target.mount_ceiling.push(
+        MountRule::new(
+            snapshot("/workspace/other", 'd'),
+            "/workspace",
+            MountAccess::ReadOnly,
+            None,
+            None,
+        )
+        .unwrap(),
+    );
+    assert!(GrantScope::new(duplicate_target, now, &policy).is_err());
 
     let mut once = workspace_grant_input(now);
     once.scope = ApprovalScope::Once;
