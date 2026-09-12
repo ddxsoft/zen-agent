@@ -163,6 +163,7 @@ fn inspect_linux_elf(bytes: &[u8], expected_machine: u16) -> Result<Option<Strin
         .filter(|end| *end <= bytes.len())
         .ok_or(InitError::Bundle)?;
     let mut interpreter = None;
+    let mut dynamic_segment = None;
     let mut has_loadable_segment = false;
     for offset in (program_offset..program_bytes).step_by(program_entry_bytes) {
         let program_type = u32::from_le_bytes(
@@ -199,6 +200,29 @@ fn inspect_linux_elf(bytes: &[u8], expected_machine: u16) -> Result<Option<Strin
             has_loadable_segment = true;
             continue;
         }
+        if program_type == 2 {
+            if dynamic_segment.is_some() {
+                return Err(InitError::Bundle);
+            }
+            let value_offset = usize::try_from(u64::from_le_bytes(
+                bytes[offset + 8..offset + 16]
+                    .try_into()
+                    .map_err(|_| InitError::Bundle)?,
+            ))
+            .map_err(|_| InitError::Bundle)?;
+            let value_bytes = usize::try_from(u64::from_le_bytes(
+                bytes[offset + 32..offset + 40]
+                    .try_into()
+                    .map_err(|_| InitError::Bundle)?,
+            ))
+            .map_err(|_| InitError::Bundle)?;
+            value_offset
+                .checked_add(value_bytes)
+                .filter(|end| *end <= bytes.len())
+                .ok_or(InitError::Bundle)?;
+            dynamic_segment = Some((value_offset, value_bytes));
+            continue;
+        }
         if program_type != 3 {
             continue;
         }
@@ -233,7 +257,47 @@ fn inspect_linux_elf(bytes: &[u8], expected_machine: u16) -> Result<Option<Strin
     if !has_loadable_segment {
         return Err(InitError::Bundle);
     }
+    if let Some((offset, size)) = dynamic_segment {
+        verify_static_dynamic_segment(bytes, offset, size)?;
+    }
     Ok(interpreter)
+}
+
+fn verify_static_dynamic_segment(
+    bytes: &[u8],
+    offset: usize,
+    size: usize,
+) -> Result<(), InitError> {
+    const DT_NEEDED: i64 = 1;
+    const DT_RPATH: i64 = 15;
+    const DT_RUNPATH: i64 = 29;
+    const DT_DEPAUDIT: i64 = 0x6fff_fefb;
+    const DT_AUDIT: i64 = 0x6fff_fefc;
+    const DT_AUXILIARY: i64 = 0x7fff_fffd;
+    const DT_FILTER: i64 = 0x7fff_ffff;
+    if size == 0 || size % 16 != 0 {
+        return Err(InitError::Bundle);
+    }
+    let end = offset.checked_add(size).ok_or(InitError::Bundle)?;
+    let dynamic = bytes.get(offset..end).ok_or(InitError::Bundle)?;
+    let mut terminated = false;
+    for entry in dynamic.chunks_exact(16) {
+        let tag = i64::from_le_bytes(entry[..8].try_into().map_err(|_| InitError::Bundle)?);
+        if tag == 0 {
+            terminated = true;
+            break;
+        }
+        if matches!(
+            tag,
+            DT_NEEDED | DT_RPATH | DT_RUNPATH | DT_DEPAUDIT | DT_AUDIT | DT_AUXILIARY | DT_FILTER
+        ) {
+            return Err(InitError::Bundle);
+        }
+    }
+    if !terminated {
+        return Err(InitError::Bundle);
+    }
+    Ok(())
 }
 
 fn verify_bundle_script(bytes: &[u8], logical_interpreter: &str) -> Result<(), InitError> {
