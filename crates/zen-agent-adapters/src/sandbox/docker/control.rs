@@ -233,7 +233,7 @@ const VERSION_FORMAT: &str = concat!(
 );
 const INFO_FORMAT: &str = r#"{"Driver":{{json .Driver}}}"#;
 const IMAGE_INSPECT_FORMAT: &str = concat!(
-    r#"{"Id":{{json .Id}},"RepoDigests":{{json .RepoDigests}},"Os":{{json .Os}},"Architecture":{{json .Architecture}},"Config":{"Healthcheck":{{json .Config.Healthcheck}},"Volumes":{{json .Config.Volumes}}}}"#
+    r#"{"Id":{{json .Id}},"RepoDigests":{{json .RepoDigests}},"Os":{{json .Os}},"Architecture":{{json .Architecture}},"Config":{"Healthcheck":{{json (index .Config "Healthcheck")}},"Volumes":{{json (index .Config "Volumes")}}}}"#
 );
 const PREPARED_INSPECT_FORMAT: &str = concat!(
     r#"{"Id":{{json .Id}},"State":{"Running":{{json .State.Running}}},"Image":{{json .Image}},"Path":{{json .Path}},"Args":{{json .Args}},"Config":{"User":{{json .Config.User}},"Env":{{json .Config.Env}},"Entrypoint":{{json .Config.Entrypoint}},"Healthcheck":{{json .Config.Healthcheck}},"Volumes":{{json .Config.Volumes}},"Labels":{{json .Config.Labels}}},"HostConfig":{"ReadonlyRootfs":{{json .HostConfig.ReadonlyRootfs}},"NetworkMode":{{json .HostConfig.NetworkMode}},"IpcMode":{{json .HostConfig.IpcMode}},"PidsLimit":{{json .HostConfig.PidsLimit}},"Memory":{{json .HostConfig.Memory}},"MemorySwap":{{json .HostConfig.MemorySwap}},"NanoCpus":{{json .HostConfig.NanoCpus}},"CapDrop":{{json .HostConfig.CapDrop}},"SecurityOpt":{{json .HostConfig.SecurityOpt}},"Tmpfs":{{json .HostConfig.Tmpfs}}},"Mounts":[{{range $index, $mount := .Mounts}}{{if $index}},{{end}}{"Type":{{json $mount.Type}},"Source":{{json $mount.Source}},"Destination":{{json $mount.Destination}},"RW":{{json $mount.RW}}}{{end}}]}"#

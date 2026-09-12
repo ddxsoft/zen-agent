@@ -123,6 +123,22 @@ fn every_operation_uses_exact_cli_endpoint_empty_config_and_no_shell() {
 }
 
 #[test]
+fn image_inspect_projects_absent_optional_config_keys_as_null() {
+    let cli = std::env::current_exe().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let profile = config(&cli, &root.path().join("identity.json"));
+    let control_dir = root.path().join("docker-config");
+    std::fs::create_dir(&control_dir).unwrap();
+
+    let invocation =
+        build_docker_invocation(&profile, &control_dir, DockerOperation::ImageInspect).unwrap();
+    let projection = invocation.argv().get(7).expect("image inspect format");
+
+    assert!(projection.contains(r#"index .Config "Healthcheck""#));
+    assert!(projection.contains(r#"index .Config "Volumes""#));
+}
+
+#[test]
 fn hostile_parent_environment_is_rejected_before_invocation() {
     let cli = std::env::current_exe().unwrap();
     let root = tempfile::tempdir().unwrap();
