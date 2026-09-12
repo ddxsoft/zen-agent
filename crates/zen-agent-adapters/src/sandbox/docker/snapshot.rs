@@ -172,6 +172,39 @@ impl DockerSealedSnapshot {
         Ok(())
     }
 
+    pub(crate) fn publish_container_projection(
+        &mut self,
+        executable_paths: &[PathBuf],
+    ) -> Result<(), SandboxRuntimeError> {
+        self.revalidate()?;
+        for path in executable_paths {
+            let metadata = std::fs::symlink_metadata(path).map_err(|_| resource_changed())?;
+            if !path.starts_with(&self.root) || !metadata.is_file() || is_link_or_reparse(&metadata)
+            {
+                return Err(resource_changed());
+            }
+        }
+        set_container_projection_permissions(&self.root, executable_paths)?;
+        for mount in &self.control_mounts {
+            set_container_readable_file(&mount.host_path, false)?;
+        }
+        let mut authority_manifest =
+            capture_authority_manifest(&self.root, &self.policy, self.max_entries)?;
+        if let Some(control_root) = self
+            .control_mounts
+            .first()
+            .and_then(|mount| mount.host_path.parent())
+        {
+            authority_manifest.extend(capture_authority_manifest(
+                control_root,
+                &self.policy,
+                CONTROL_FILE_ENTRIES,
+            )?);
+        }
+        self.authority_manifest = authority_manifest;
+        self.revalidate()
+    }
+
     pub(crate) fn discard(&self) -> Result<(), SandboxRuntimeError> {
         self.revalidate()?;
         let snapshot_parent = self.root.parent().ok_or_else(backend_unavailable)?;
@@ -1190,6 +1223,55 @@ fn set_read_only(path: &Path) -> Result<(), SandboxRuntimeError> {
     std::fs::set_permissions(path, permissions).map_err(|_| backend_unavailable())
 }
 
+fn set_container_projection_permissions(
+    root: &Path,
+    executable_paths: &[PathBuf],
+) -> Result<(), SandboxRuntimeError> {
+    let executable_paths = executable_paths.iter().collect::<BTreeSet<_>>();
+    let mut pending = vec![root.to_path_buf()];
+    let mut directories = Vec::new();
+    while let Some(path) = pending.pop() {
+        let metadata = std::fs::symlink_metadata(&path).map_err(|_| backend_unavailable())?;
+        if is_link_or_reparse(&metadata) {
+            return Err(resource_changed());
+        }
+        if metadata.is_dir() {
+            directories.push(path.clone());
+            for child in std::fs::read_dir(&path).map_err(|_| backend_unavailable())? {
+                pending.push(child.map_err(|_| backend_unavailable())?.path());
+            }
+        } else if metadata.is_file() {
+            set_container_readable_file(&path, executable_paths.contains(&path))?;
+        } else {
+            return Err(resource_changed());
+        }
+    }
+    #[cfg(unix)]
+    for directory in directories.into_iter().rev() {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o555))
+            .map_err(|_| backend_unavailable())?;
+    }
+    #[cfg(windows)]
+    let _ = directories;
+    Ok(())
+}
+
+fn set_container_readable_file(path: &Path, executable: bool) -> Result<(), SandboxRuntimeError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if executable { 0o555 } else { 0o444 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .map_err(|_| backend_unavailable())
+    }
+    #[cfg(windows)]
+    {
+        let _ = executable;
+        set_read_only(path)
+    }
+}
+
 fn same_identity(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
     if left.len() != right.len() || left.modified().ok() != right.modified().ok() {
         return false;
@@ -1267,7 +1349,52 @@ fn reject_hardlinks(metadata: &std::fs::Metadata, file: &File) -> Result<(), San
 
 fn discard_directory(path: &Path, expected_parent: &Path) {
     if path.is_absolute() && path.parent() == Some(expected_parent) {
-        let _ = std::fs::remove_dir_all(path);
+        if make_tree_removable(path).is_ok() {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
+fn make_tree_removable(root: &Path) -> Result<(), SandboxRuntimeError> {
+    if !root.exists() {
+        return Ok(());
+    }
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let metadata = std::fs::symlink_metadata(&path).map_err(|_| backend_unavailable())?;
+        if is_link_or_reparse(&metadata) {
+            return Err(backend_unavailable());
+        }
+        if metadata.is_dir() {
+            set_owner_private(&path, true)?;
+            for child in std::fs::read_dir(&path).map_err(|_| backend_unavailable())? {
+                pending.push(child.map_err(|_| backend_unavailable())?.path());
+            }
+        } else if metadata.is_file() {
+            set_owner_private(&path, false)?;
+        } else {
+            return Err(backend_unavailable());
+        }
+    }
+    Ok(())
+}
+
+fn set_owner_private(path: &Path, directory: bool) -> Result<(), SandboxRuntimeError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if directory { 0o700 } else { 0o600 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .map_err(|_| backend_unavailable())
+    }
+    #[cfg(windows)]
+    {
+        let _ = directory;
+        let mut permissions = std::fs::metadata(path)
+            .map_err(|_| backend_unavailable())?
+            .permissions();
+        permissions.set_readonly(false);
+        std::fs::set_permissions(path, permissions).map_err(|_| backend_unavailable())
     }
 }
 

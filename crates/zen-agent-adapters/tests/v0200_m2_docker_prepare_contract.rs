@@ -895,9 +895,48 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
     .await
     .unwrap();
     let snapshot_root = prepared.snapshot().root().to_path_buf();
+    let published_entry = snapshot_root.join("src").join("tool");
+    let published_manifest = snapshot_root.join("src").join("manifest.json");
 
     assert_eq!(control.events(), ["create", "inspect"]);
     assert_eq!(prepared.lease().state(), SandboxLeaseState::Prepared);
+    assert!(std::fs::metadata(&published_entry)
+        .unwrap()
+        .permissions()
+        .readonly());
+    assert!(std::fs::metadata(&published_manifest)
+        .unwrap()
+        .permissions()
+        .readonly());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&snapshot_root)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o555
+        );
+        assert_eq!(
+            std::fs::metadata(&published_entry)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o555
+        );
+        assert_eq!(
+            std::fs::metadata(&published_manifest)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o444
+        );
+    }
+    prepared.snapshot().revalidate().unwrap();
     let reconcile = ReconcileRequest::from_evidence(prepared.lease().prepared_evidence());
     let persisted = tempfile::tempdir().unwrap();
     let bytes_staging = persisted.path().join("prepared-record.json.tmp");
@@ -1063,7 +1102,11 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
     assert_eq!(prepared.lease().state(), SandboxLeaseState::Running);
     assert!(snapshot_root.exists());
     *cleanup.absent.lock().unwrap() = true;
-    std::fs::write(snapshot_root.join("src").join("tool"), b"changed").unwrap();
+    let snapshot_entry = snapshot_root.join("src").join("tool");
+    let mut permissions = std::fs::metadata(&snapshot_entry).unwrap().permissions();
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&snapshot_entry, permissions).unwrap();
+    std::fs::write(snapshot_entry, b"changed").unwrap();
     assert_eq!(
         terminate_prepared_docker_lease(&mut prepared, &cleanup)
             .await

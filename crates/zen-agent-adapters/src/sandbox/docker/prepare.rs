@@ -155,7 +155,7 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
     plan: &SandboxExecutionPlan,
     attestation: &SandboxAttestation,
     request: SandboxPrepareRequest,
-    snapshot: DockerSealedSnapshot,
+    mut snapshot: DockerSealedSnapshot,
     control: &C,
 ) -> Result<DockerPreparedLease, SandboxRuntimeError> {
     if generation != attestation.generation() {
@@ -171,7 +171,7 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
         }
         return Err(error);
     }
-    let control_root = exact_control_root(&snapshot)?;
+    let control_root = exact_control_root(&snapshot)?.to_path_buf();
     let working_directory = project_workspace_path(plan, plan.working_directory().display_path())?;
     let authorization_root = std::fs::canonicalize(plan.authorization_root().display_path())
         .map_err(|_| capability_mismatch())?;
@@ -195,6 +195,11 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
     if bundle_manifest.entry != executable_name {
         return Err(capability_mismatch());
     }
+    let mut executable_paths = vec![bundle_root.join(&bundle_manifest.entry)];
+    if let Some(interpreter) = &bundle_manifest.interpreter {
+        executable_paths.push(bundle_root.join(&interpreter.path));
+    }
+    snapshot.publish_container_projection(&executable_paths)?;
     let executable_identity = plan
         .executable()
         .resource_identity()
@@ -218,7 +223,7 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
         service_instance,
         snapshot.root(),
         &bundle_root,
-        control_root,
+        &control_root,
         plan.process().allow_children,
     )?
     .with_resource_limits(plan.resources().clone())?;
