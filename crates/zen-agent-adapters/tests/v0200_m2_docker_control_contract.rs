@@ -5,8 +5,8 @@ use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
     build_docker_invocation, docker_adapter_supported_controls, docker_container_is_absent,
     parse_docker_canary_identity, parse_docker_image_identity, parse_docker_info_storage_driver,
-    parse_docker_version_identity, verify_cli_file_identity, DockerCommandOutput, DockerOperation,
-    DockerTransportError,
+    parse_docker_version_identity, verify_cli_file_identity, DockerCommandOutput,
+    DockerCreateRecoveryIdentity, DockerOperation, DockerTransportError,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
@@ -76,10 +76,16 @@ fn every_operation_uses_exact_cli_endpoint_empty_config_and_no_shell() {
     let profile = config(&cli, &root.path().join("identity.json"));
     let control_dir = root.path().join("docker-config");
     std::fs::create_dir(&control_dir).unwrap();
+    let canary = DockerCreateRecoveryIdentity::canary(
+        "service-a",
+        7,
+        uuid::Uuid::parse_str("00000000-0000-4000-8000-000000000004").unwrap(),
+    )
+    .unwrap();
     for operation in [
         DockerOperation::Version,
         DockerOperation::ImageInspect,
-        DockerOperation::CanaryCreate,
+        DockerOperation::CanaryCreate(canary.clone()),
         DockerOperation::ContainerInspect("container123".to_owned()),
         DockerOperation::CopyOutput("container123".to_owned()),
         DockerOperation::Remove("container123".to_owned()),
@@ -102,7 +108,7 @@ fn every_operation_uses_exact_cli_endpoint_empty_config_and_no_shell() {
             .argv()
             .iter()
             .any(|arg| arg.contains([';', '|', '&', '`'])));
-        if matches!(operation, DockerOperation::CanaryCreate) {
+        if matches!(operation, DockerOperation::CanaryCreate(_)) {
             for required in [
                 "--cap-drop=ALL",
                 "--security-opt=no-new-privileges=true",
@@ -120,6 +126,55 @@ fn every_operation_uses_exact_cli_endpoint_empty_config_and_no_shell() {
             assert_eq!(&invocation.argv()[4..], ["cp", "container123:/output", "-"]);
         }
     }
+}
+
+#[test]
+fn canary_create_recovery_identity_uses_closed_non_secret_labels() {
+    let cli = std::env::current_exe().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let profile = config(&cli, &root.path().join("identity.json"));
+    let control_dir = root.path().join("docker-config");
+    std::fs::create_dir(&control_dir).unwrap();
+    let probe = uuid::Uuid::parse_str("00000000-0000-4000-8000-000000000004").unwrap();
+    let identity = DockerCreateRecoveryIdentity::canary("service-a", 7, probe).unwrap();
+    let invocation = build_docker_invocation(
+        &profile,
+        &control_dir,
+        DockerOperation::CanaryCreate(identity.clone()),
+    )
+    .unwrap();
+
+    assert!(identity.name().starts_with("zen-m2-"));
+    assert!(identity.name().len() <= 63);
+    assert_eq!(
+        identity.expected_labels(),
+        &BTreeMap::from([
+            ("io.zen-agent.schema".to_owned(), "v0.20.0-m2".to_owned()),
+            ("io.zen-agent.service".to_owned(), "service-a".to_owned()),
+            ("io.zen-agent.generation".to_owned(), "7".to_owned()),
+            ("io.zen-agent.kind".to_owned(), "canary".to_owned()),
+            ("io.zen-agent.probe".to_owned(), probe.to_string()),
+        ])
+    );
+    assert!(!identity
+        .expected_labels()
+        .keys()
+        .any(|name| name.contains("owner") || name.contains("nonce") || name.contains("secret")));
+    assert_eq!(
+        invocation
+            .argv()
+            .iter()
+            .filter(|argument| argument.as_str() == format!("--name={}", identity.name()))
+            .count(),
+        1
+    );
+    for (name, value) in identity.expected_labels() {
+        assert!(invocation
+            .argv()
+            .contains(&format!("--label={name}={value}")));
+    }
+    assert!(DockerCreateRecoveryIdentity::canary("service\nforeign", 7, probe).is_err());
+    assert!(DockerCreateRecoveryIdentity::canary("service-a", 0, probe).is_err());
 }
 
 #[test]

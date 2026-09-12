@@ -2,12 +2,92 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
 use zen_agent_core::DockerSandboxProfileConfig;
 use zen_agent_domain::{ResourceLimits, SandboxErrorCode, SandboxRuntimeError, SecurityDigest};
 
 use super::{control, DockerInvocation, DockerTransportError};
 
 pub const INIT_PATH: &str = "/usr/local/bin/zen-agent-sandbox-init";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockerCreateRecoveryIdentity {
+    name: String,
+    expected_labels: BTreeMap<String, String>,
+}
+
+impl DockerCreateRecoveryIdentity {
+    pub fn prepared(input: &DockerPreparedSpecInput) -> Result<Self, DockerTransportError> {
+        let generation = input.generation.to_string();
+        let canonical = [
+            "prepared",
+            input.service_instance.as_str(),
+            input.execution_id.as_str(),
+            input.lease_id.as_str(),
+            generation.as_str(),
+        ]
+        .join("\0");
+        let encoded = format!("{:x}", Sha256::digest(canonical.as_bytes()));
+        let name = format!("zen-m2-{}", &encoded[..40]);
+        if name.len() > 63
+            || !name.chars().all(|character| {
+                character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
+            })
+        {
+            return Err(DockerTransportError::InvalidInvocation);
+        }
+        Ok(Self {
+            name,
+            expected_labels: input.labels(),
+        })
+    }
+
+    pub fn canary(
+        service_instance: &str,
+        generation: u64,
+        probe_nonce: uuid::Uuid,
+    ) -> Result<Self, DockerTransportError> {
+        if service_instance.is_empty()
+            || service_instance.len() > 128
+            || service_instance.chars().any(char::is_control)
+            || generation == 0
+            || probe_nonce.is_nil()
+        {
+            return Err(DockerTransportError::InvalidInvocation);
+        }
+        let generation = generation.to_string();
+        let probe_nonce = probe_nonce.to_string();
+        let canonical = [
+            "canary",
+            service_instance,
+            generation.as_str(),
+            probe_nonce.as_str(),
+        ]
+        .join("\0");
+        let encoded = format!("{:x}", Sha256::digest(canonical.as_bytes()));
+        Ok(Self {
+            name: format!("zen-m2-{}", &encoded[..40]),
+            expected_labels: BTreeMap::from([
+                ("io.zen-agent.schema".to_owned(), "v0.20.0-m2".to_owned()),
+                (
+                    "io.zen-agent.service".to_owned(),
+                    service_instance.to_owned(),
+                ),
+                ("io.zen-agent.generation".to_owned(), generation),
+                ("io.zen-agent.kind".to_owned(), "canary".to_owned()),
+                ("io.zen-agent.probe".to_owned(), probe_nonce),
+            ]),
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn expected_labels(&self) -> &BTreeMap<String, String> {
+        &self.expected_labels
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct DockerPreparedSpecInput {
@@ -123,6 +203,10 @@ impl DockerPreparedSpecInput {
         ])
     }
 
+    pub fn recovery_identity(&self) -> Result<DockerCreateRecoveryIdentity, DockerTransportError> {
+        DockerCreateRecoveryIdentity::prepared(self)
+    }
+
     pub(crate) fn snapshot_root(&self) -> &Path {
         &self.snapshot_root
     }
@@ -214,6 +298,7 @@ pub fn build_docker_create_invocation(
         bind_mount(&input.control_root.join("resolv.conf"), "/etc/resolv.conf")?,
         format!("--entrypoint={INIT_PATH}"),
     ];
+    argv.push(format!("--name={}", input.recovery_identity()?.name()));
     for (name, value) in input.labels() {
         argv.push(format!("--label={name}={value}"));
     }

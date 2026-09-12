@@ -44,7 +44,10 @@ pub use snapshot::{
     inspect_docker_service_root_policy, DockerControlMount, DockerOutputCandidate,
     DockerOutputLimits, DockerSealedSnapshot, DockerSnapshotRequest, DockerSnapshotStore,
 };
-pub use spec::{build_docker_create_invocation, DockerPreparedSpecInput, INIT_PATH};
+pub use spec::{
+    build_docker_create_invocation, DockerCreateRecoveryIdentity, DockerPreparedSpecInput,
+    INIT_PATH,
+};
 
 const MAX_INVOCATION_ARGV_BYTES: usize = 64 * 1024;
 const MAX_INVOCATION_STDIN_BYTES: usize = 1024 * 1024;
@@ -494,6 +497,7 @@ where
         let control = DockerControlPlane::new(
             self.config.clone(),
             self.service_root.clone(),
+            self.service_instance.clone(),
             self.generation,
             self.environment_provider_digest.clone(),
             Arc::clone(&self.transport),
@@ -559,6 +563,7 @@ where
         let control = DockerControlPlane::new(
             self.config.clone(),
             self.service_root.clone(),
+            self.service_instance.clone(),
             self.generation,
             self.environment_provider_digest.clone(),
             Arc::clone(&self.transport),
@@ -601,6 +606,7 @@ where
         let control = DockerControlPlane::new(
             self.config.clone(),
             self.service_root.clone(),
+            self.service_instance.clone(),
             self.generation,
             self.environment_provider_digest.clone(),
             Arc::clone(&self.transport),
@@ -696,6 +702,7 @@ where
         let control = DockerControlPlane::new(
             self.config.clone(),
             self.service_root.clone(),
+            self.service_instance.clone(),
             self.generation,
             self.environment_provider_digest.clone(),
             Arc::clone(&self.transport),
@@ -734,6 +741,7 @@ where
         let control = DockerControlPlane::new(
             self.config.clone(),
             self.service_root.clone(),
+            self.service_instance.clone(),
             self.generation,
             self.environment_provider_digest.clone(),
             Arc::clone(&self.transport),
@@ -760,6 +768,7 @@ where
         let control = DockerControlPlane::new(
             self.config.clone(),
             self.service_root.clone(),
+            self.service_instance.clone(),
             self.generation,
             self.environment_provider_digest.clone(),
             Arc::clone(&self.transport),
@@ -777,6 +786,7 @@ where
         let control = DockerControlPlane::new(
             self.config.clone(),
             self.service_root.clone(),
+            self.service_instance.clone(),
             self.generation,
             self.environment_provider_digest.clone(),
             Arc::clone(&self.transport),
@@ -799,6 +809,7 @@ where
         let control = DockerControlPlane::new(
             self.config.clone(),
             self.service_root.clone(),
+            self.service_instance.clone(),
             self.generation,
             self.environment_provider_digest.clone(),
             Arc::clone(&self.transport),
@@ -856,6 +867,7 @@ where
         DockerControlPlane::new(
             self.config.clone(),
             self.service_root.clone(),
+            self.service_instance.clone(),
             self.generation,
             self.environment_provider_digest.clone(),
             Arc::clone(&self.transport),

@@ -51,7 +51,7 @@ pub enum DockerOperation {
     Version,
     Info,
     ImageInspect,
-    CanaryCreate,
+    CanaryCreate(super::DockerCreateRecoveryIdentity),
     ContainerInspect(String),
     PreparedContainerInspect(String),
     ReconcileContainerInspect(String),
@@ -131,37 +131,43 @@ pub fn build_docker_invocation(
             IMAGE_INSPECT_FORMAT.to_owned(),
             config.image.clone(),
         ]),
-        DockerOperation::CanaryCreate => argv.extend([
-            "create".to_owned(),
-            "--pull=never".to_owned(),
-            "--no-healthcheck".to_owned(),
-            "--ipc=none".to_owned(),
-            "--network=none".to_owned(),
-            "--read-only".to_owned(),
-            "--cap-drop=ALL".to_owned(),
-            "--security-opt=no-new-privileges=true".to_owned(),
-            format!("--pids-limit={}", config.pids_limit),
-            format!("--memory={}m", config.memory_mb),
-            format!("--memory-swap={}m", config.memory_mb),
-            format!("--cpus={:.3}", f64::from(config.cpu_millis) / 1000.0),
-            format!(
-                "--user={}:{}",
-                config.container_identity.uid, config.container_identity.gid
-            ),
-            format!(
-                "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
-                config.tmpfs_mb, config.inode_limits.tmpfs
-            ),
-            format!(
-                "--tmpfs=/scratch:rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
-                config.scratch_mb, config.inode_limits.scratch
-            ),
-            format!(
-                "--tmpfs=/output:rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
-                config.output_mb, config.inode_limits.output
-            ),
-            config.image.clone(),
-        ]),
+        DockerOperation::CanaryCreate(identity) => {
+            argv.extend([
+                "create".to_owned(),
+                "--pull=never".to_owned(),
+                "--no-healthcheck".to_owned(),
+                "--ipc=none".to_owned(),
+                "--network=none".to_owned(),
+                "--read-only".to_owned(),
+                "--cap-drop=ALL".to_owned(),
+                "--security-opt=no-new-privileges=true".to_owned(),
+                format!("--pids-limit={}", config.pids_limit),
+                format!("--memory={}m", config.memory_mb),
+                format!("--memory-swap={}m", config.memory_mb),
+                format!("--cpus={:.3}", f64::from(config.cpu_millis) / 1000.0),
+                format!(
+                    "--user={}:{}",
+                    config.container_identity.uid, config.container_identity.gid
+                ),
+                format!(
+                    "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
+                    config.tmpfs_mb, config.inode_limits.tmpfs
+                ),
+                format!(
+                    "--tmpfs=/scratch:rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
+                    config.scratch_mb, config.inode_limits.scratch
+                ),
+                format!(
+                    "--tmpfs=/output:rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
+                    config.output_mb, config.inode_limits.output
+                ),
+                format!("--name={}", identity.name()),
+            ]);
+            for (name, value) in identity.expected_labels() {
+                argv.push(format!("--label={name}={value}"));
+            }
+            argv.push(config.image.clone());
+        }
         DockerOperation::ContainerInspect(id) => {
             validate_container_id(&id)?;
             argv.extend([
@@ -1748,6 +1754,7 @@ async fn read_bounded_output<R: tokio::io::AsyncRead + Unpin>(
 pub struct DockerControlPlane<T> {
     config: DockerSandboxProfileConfig,
     service_root: DockerServiceRootPolicy,
+    service_instance: String,
     generation: BackendGeneration,
     environment_provider_digest: SecurityDigest,
     transport: Arc<T>,
@@ -1757,6 +1764,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
     pub fn new(
         config: DockerSandboxProfileConfig,
         service_root: DockerServiceRootPolicy,
+        service_instance: String,
         generation: BackendGeneration,
         environment_provider_digest: SecurityDigest,
         transport: Arc<T>,
@@ -1764,6 +1772,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         Self {
             config,
             service_root,
+            service_instance,
             generation,
             environment_provider_digest,
             transport,
@@ -1944,7 +1953,15 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             64 * 1024,
         )?;
         let image_identity = parse_docker_image_identity(&image.stdout, &manifest, &self.config)?;
-        let create = self.invoke(DockerOperation::CanaryCreate).await?;
+        let canary_identity = super::DockerCreateRecoveryIdentity::canary(
+            &self.service_instance,
+            self.generation.value(),
+            uuid::Uuid::new_v4(),
+        )
+        .map_err(|_| backend_unavailable())?;
+        let create = self
+            .invoke(DockerOperation::CanaryCreate(canary_identity))
+            .await?;
         let container_id = std::str::from_utf8(&create.stdout)
             .map_err(|_| backend_unavailable())?
             .trim();

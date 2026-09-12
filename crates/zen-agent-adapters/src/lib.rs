@@ -152,14 +152,14 @@ pub use sandbox::docker::{
     verify_docker_prepared_inspect, verify_local_endpoint_identity,
     DockerActivationEnvironmentProvider, DockerArtifactState, DockerAttachedProcess,
     DockerAttachedSession, DockerCanaryIdentity, DockerCliTransport, DockerCommandOutput,
-    DockerControlMount, DockerControlPlane, DockerImageIdentity, DockerInvocation,
-    DockerLifecycleControl, DockerLocalBreaker, DockerOneShotProtocol, DockerOperation,
-    DockerOutputCandidate, DockerOutputLimits, DockerPrepareControl, DockerPreparedLease,
-    DockerPreparedSpecInput, DockerProcessSessionProtocol, DockerReconcileObservation,
-    DockerRecoveryControl, DockerSandboxRuntime, DockerSealedSnapshot, DockerServiceRootPolicy,
-    DockerSnapshotRequest, DockerSnapshotStore, DockerSuccessfulOutputControl,
-    DockerTransportError, DockerVersionIdentity, ProcessDockerCliTransport,
-    ResolvedActivationEnvironment, INIT_PATH,
+    DockerControlMount, DockerControlPlane, DockerCreateRecoveryIdentity, DockerImageIdentity,
+    DockerInvocation, DockerLifecycleControl, DockerLocalBreaker, DockerOneShotProtocol,
+    DockerOperation, DockerOutputCandidate, DockerOutputLimits, DockerPrepareControl,
+    DockerPreparedLease, DockerPreparedSpecInput, DockerProcessSessionProtocol,
+    DockerReconcileObservation, DockerRecoveryControl, DockerSandboxRuntime, DockerSealedSnapshot,
+    DockerServiceRootPolicy, DockerSnapshotRequest, DockerSnapshotStore,
+    DockerSuccessfulOutputControl, DockerTransportError, DockerVersionIdentity,
+    ProcessDockerCliTransport, ResolvedActivationEnvironment, INIT_PATH,
 };
 #[cfg(feature = "full")]
 pub use sqlite::{SqliteFrontierFaultPoint, SqliteRuntimeStateStore};

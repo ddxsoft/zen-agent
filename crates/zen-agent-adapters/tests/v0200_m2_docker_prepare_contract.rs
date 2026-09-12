@@ -308,6 +308,89 @@ fn create_argv_is_complete_deterministic_and_contains_no_raw_authority() {
 }
 
 #[test]
+fn deterministic_create_recovery_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let snapshot = root.path().join("snapshot").join("abc");
+    let control = root.path().join("control");
+    write_bundle_fixture(&snapshot);
+    std::fs::create_dir(&control).unwrap();
+    for name in ["hosts", "hostname", "resolv.conf"] {
+        std::fs::write(control.join(name), b"").unwrap();
+    }
+    let make_input = |lease: &str, generation: u64| {
+        DockerPreparedSpecInput::new(
+            "00000000-0000-4000-8000-000000000001",
+            lease,
+            digest('1'),
+            digest('2'),
+            digest('3'),
+            generation,
+            "service-a",
+            &snapshot,
+            &snapshot,
+            &control,
+            false,
+        )
+        .unwrap()
+        .with_resource_limits(profile_limits())
+        .unwrap()
+    };
+    let input = make_input("00000000-0000-4000-8000-000000000002", 7);
+    let first = input.recovery_identity().unwrap();
+    let second = input.recovery_identity().unwrap();
+    let other_lease = make_input("00000000-0000-4000-8000-000000000003", 7)
+        .recovery_identity()
+        .unwrap();
+    let other_generation = make_input("00000000-0000-4000-8000-000000000002", 8)
+        .recovery_identity()
+        .unwrap();
+
+    assert_eq!(first, second);
+    assert_ne!(first, other_lease);
+    assert_ne!(first, other_generation);
+    assert!(first.name().starts_with("zen-m2-"));
+    assert!(first.name().len() <= 63);
+    let expected_digest = format!(
+        "{:x}",
+        Sha256::digest(
+            b"prepared\0service-a\000000000-0000-4000-8000-000000000001\000000000-0000-4000-8000-000000000002\07"
+        )
+    );
+    assert_eq!(first.name(), format!("zen-m2-{}", &expected_digest[..40]));
+    assert!(first
+        .name()
+        .chars()
+        .all(|character| character.is_ascii_lowercase()
+            || character.is_ascii_digit()
+            || character == '-'));
+    assert_eq!(first.expected_labels(), &input.labels());
+
+    let profile = profile(
+        &std::env::current_exe().unwrap(),
+        &root.path().join("identity.json"),
+    );
+    let invocation =
+        build_docker_create_invocation(&profile, &root.path().join("docker-config"), &input)
+            .unwrap();
+    let name = format!("--name={}", first.name());
+    let name_positions = invocation
+        .argv()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, argument)| (argument == &name).then_some(index))
+        .collect::<Vec<_>>();
+    let image_position = invocation
+        .argv()
+        .iter()
+        .position(|argument| argument == &profile.image)
+        .unwrap();
+    assert_eq!(name_positions.len(), 1);
+    assert!(name_positions[0] < image_position);
+    assert!(!first.name().contains(digest('1').as_str()));
+    assert!(!first.name().contains(digest('2').as_str()));
+}
+
+#[test]
 fn create_argv_uses_narrow_plan_limits_instead_of_profile_ceilings() {
     let root = tempfile::tempdir().unwrap();
     let snapshot = root.path().join("snapshot").join("abc");
