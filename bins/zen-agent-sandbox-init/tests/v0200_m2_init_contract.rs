@@ -8,6 +8,83 @@ fn sha(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
 
+fn minimal_static_elf(machine: u16) -> Vec<u8> {
+    let mut bytes = vec![0_u8; 120];
+    let file_size = bytes.len() as u64;
+    bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
+    bytes[18..20].copy_from_slice(&machine.to_le_bytes());
+    bytes[20..24].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[24..32].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    bytes[32..40].copy_from_slice(&64_u64.to_le_bytes());
+    bytes[52..54].copy_from_slice(&64_u16.to_le_bytes());
+    bytes[54..56].copy_from_slice(&56_u16.to_le_bytes());
+    bytes[56..58].copy_from_slice(&1_u16.to_le_bytes());
+    bytes[64..68].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[68..72].copy_from_slice(&5_u32.to_le_bytes());
+    bytes[72..80].copy_from_slice(&0_u64.to_le_bytes());
+    bytes[80..88].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    bytes[88..96].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    bytes[96..104].copy_from_slice(&file_size.to_le_bytes());
+    bytes[104..112].copy_from_slice(&file_size.to_le_bytes());
+    bytes[112..120].copy_from_slice(&0x1000_u64.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn linux_abi_verifier_binds_elf_architecture_to_authenticated_image_platform() {
+    let root = tempfile::tempdir().unwrap();
+    let write_bundle = |entry: &[u8]| {
+        std::fs::write(root.path().join("tool"), entry).unwrap();
+        std::fs::write(
+            root.path().join("manifest.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "schema_revision":"v0.20.0-workload-bundle-v1",
+                "platform":"linux",
+                "entry":"tool",
+                "entry_sha256":sha(entry),
+                "interpreter":null,
+                "dependencies":[]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    };
+
+    write_bundle(&minimal_static_elf(62));
+    WorkloadBundleManifest::load_and_verify_linux_abi(root.path(), "linux/amd64").unwrap();
+    assert!(WorkloadBundleManifest::load_and_verify_linux_abi(root.path(), "linux/arm64").is_err());
+    assert!(
+        WorkloadBundleManifest::load_and_verify_linux_abi(root.path(), "linux/riscv64").is_err()
+    );
+
+    write_bundle(b"MZ\x90\0windows-pe");
+    assert!(WorkloadBundleManifest::load_and_verify_linux_abi(root.path(), "linux/amd64").is_err());
+}
+
+#[test]
+fn linux_abi_verifier_rejects_elf_without_a_loadable_segment() {
+    let root = tempfile::tempdir().unwrap();
+    let mut entry = minimal_static_elf(62);
+    entry[64..68].copy_from_slice(&0_u32.to_le_bytes());
+    std::fs::write(root.path().join("tool"), &entry).unwrap();
+    std::fs::write(
+        root.path().join("manifest.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schema_revision":"v0.20.0-workload-bundle-v1",
+            "platform":"linux",
+            "entry":"tool",
+            "entry_sha256":sha(&entry),
+            "interpreter":null,
+            "dependencies":[]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    assert!(WorkloadBundleManifest::load_and_verify_linux_abi(root.path(), "linux/amd64").is_err());
+}
+
 #[test]
 fn bundle_manifest_binds_entry_interpreter_and_dependencies() {
     let root = tempfile::tempdir().unwrap();

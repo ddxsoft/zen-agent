@@ -71,6 +71,50 @@ impl WorkloadBundleManifest {
         Ok(manifest)
     }
 
+    pub fn load_and_verify_linux_abi(
+        bundle_root: &Path,
+        image_platform: &str,
+    ) -> Result<Self, InitError> {
+        let manifest = Self::load_and_verify(bundle_root)?;
+        let expected_machine = linux_machine_for_platform(image_platform)?;
+        let entry = std::fs::read(checked_bundle_path(bundle_root, &manifest.entry)?)
+            .map_err(|_| InitError::Bundle)?;
+        match &manifest.interpreter {
+            None => {
+                if inspect_linux_elf(&entry, expected_machine)?.is_some() {
+                    return Err(InitError::Bundle);
+                }
+            }
+            Some(interpreter) => {
+                let logical_interpreter =
+                    format!("/.zen-bundle/{}", interpreter.path.replace('\\', "/"));
+                if entry.starts_with(b"\x7fELF") {
+                    if inspect_linux_elf(&entry, expected_machine)?.as_deref()
+                        != Some(logical_interpreter.as_str())
+                    {
+                        return Err(InitError::Bundle);
+                    }
+                } else {
+                    verify_bundle_script(&entry, &logical_interpreter)?;
+                }
+                let interpreter_bytes =
+                    std::fs::read(checked_bundle_path(bundle_root, &interpreter.path)?)
+                        .map_err(|_| InitError::Bundle)?;
+                if inspect_linux_elf(&interpreter_bytes, expected_machine)?.is_some() {
+                    return Err(InitError::Bundle);
+                }
+            }
+        }
+        for dependency in &manifest.dependencies {
+            let bytes = std::fs::read(checked_bundle_path(bundle_root, &dependency.path)?)
+                .map_err(|_| InitError::Bundle)?;
+            if inspect_linux_elf(&bytes, expected_machine)?.is_some() {
+                return Err(InitError::Bundle);
+            }
+        }
+        Ok(manifest)
+    }
+
     fn command(&self, bundle_root: &Path, argv: &[String]) -> Result<Command, InitError> {
         let logical_entry = format!("/.zen-bundle/{}", self.entry.replace('\\', "/"));
         if argv.first().map(String::as_str) != Some(logical_entry.as_str()) {
@@ -87,6 +131,131 @@ impl WorkloadBundleManifest {
         command.args(&argv[1..]);
         Ok(command)
     }
+}
+
+fn linux_machine_for_platform(image_platform: &str) -> Result<u16, InitError> {
+    match image_platform {
+        "linux/amd64" => Ok(62),
+        "linux/arm64" => Ok(183),
+        _ => Err(InitError::Bundle),
+    }
+}
+
+fn inspect_linux_elf(bytes: &[u8], expected_machine: u16) -> Result<Option<String>, InitError> {
+    if bytes.len() < 64
+        || &bytes[..4] != b"\x7fELF"
+        || bytes[4] != 2
+        || bytes[5] != 1
+        || bytes[6] != 1
+        || !matches!(bytes[7], 0 | 3)
+        || !matches!(u16::from_le_bytes([bytes[16], bytes[17]]), 2 | 3)
+        || u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]) != 1
+        || u16::from_le_bytes([bytes[52], bytes[53]]) < 64
+    {
+        return Err(InitError::Bundle);
+    }
+    if u16::from_le_bytes([bytes[18], bytes[19]]) != expected_machine {
+        return Err(InitError::Bundle);
+    }
+    let program_offset = usize::try_from(u64::from_le_bytes(
+        bytes[32..40].try_into().map_err(|_| InitError::Bundle)?,
+    ))
+    .map_err(|_| InitError::Bundle)?;
+    let program_entry_bytes = usize::from(u16::from_le_bytes([bytes[54], bytes[55]]));
+    let program_entries = usize::from(u16::from_le_bytes([bytes[56], bytes[57]]));
+    if program_entries == 0 || program_entry_bytes < 56 {
+        return Err(InitError::Bundle);
+    }
+    let program_bytes = program_entry_bytes
+        .checked_mul(program_entries)
+        .and_then(|size| program_offset.checked_add(size))
+        .filter(|end| *end <= bytes.len())
+        .ok_or(InitError::Bundle)?;
+    let mut interpreter = None;
+    let mut has_loadable_segment = false;
+    for offset in (program_offset..program_bytes).step_by(program_entry_bytes) {
+        let program_type = u32::from_le_bytes(
+            bytes[offset..offset + 4]
+                .try_into()
+                .map_err(|_| InitError::Bundle)?,
+        );
+        if program_type == 1 {
+            let value_offset = usize::try_from(u64::from_le_bytes(
+                bytes[offset + 8..offset + 16]
+                    .try_into()
+                    .map_err(|_| InitError::Bundle)?,
+            ))
+            .map_err(|_| InitError::Bundle)?;
+            let file_bytes = usize::try_from(u64::from_le_bytes(
+                bytes[offset + 32..offset + 40]
+                    .try_into()
+                    .map_err(|_| InitError::Bundle)?,
+            ))
+            .map_err(|_| InitError::Bundle)?;
+            let memory_bytes = u64::from_le_bytes(
+                bytes[offset + 40..offset + 48]
+                    .try_into()
+                    .map_err(|_| InitError::Bundle)?,
+            );
+            if u64::try_from(file_bytes).map_err(|_| InitError::Bundle)? > memory_bytes
+                || value_offset
+                    .checked_add(file_bytes)
+                    .filter(|end| *end <= bytes.len())
+                    .is_none()
+            {
+                return Err(InitError::Bundle);
+            }
+            has_loadable_segment = true;
+            continue;
+        }
+        if program_type != 3 {
+            continue;
+        }
+        if interpreter.is_some() {
+            return Err(InitError::Bundle);
+        }
+        let value_offset = usize::try_from(u64::from_le_bytes(
+            bytes[offset + 8..offset + 16]
+                .try_into()
+                .map_err(|_| InitError::Bundle)?,
+        ))
+        .map_err(|_| InitError::Bundle)?;
+        let value_bytes = usize::try_from(u64::from_le_bytes(
+            bytes[offset + 32..offset + 40]
+                .try_into()
+                .map_err(|_| InitError::Bundle)?,
+        ))
+        .map_err(|_| InitError::Bundle)?;
+        let end = value_offset
+            .checked_add(value_bytes)
+            .filter(|end| *end <= bytes.len())
+            .ok_or(InitError::Bundle)?;
+        let value = bytes[value_offset..end]
+            .strip_suffix(&[0])
+            .ok_or(InitError::Bundle)?;
+        let value = std::str::from_utf8(value).map_err(|_| InitError::Bundle)?;
+        if value.is_empty() || value.len() > 1024 || value.chars().any(char::is_control) {
+            return Err(InitError::Bundle);
+        }
+        interpreter = Some(value.to_owned());
+    }
+    if !has_loadable_segment {
+        return Err(InitError::Bundle);
+    }
+    Ok(interpreter)
+}
+
+fn verify_bundle_script(bytes: &[u8], logical_interpreter: &str) -> Result<(), InitError> {
+    let first_line = bytes
+        .split(|byte| *byte == b'\n')
+        .next()
+        .and_then(|line| line.strip_suffix(b"\r").or(Some(line)))
+        .and_then(|line| std::str::from_utf8(line).ok())
+        .ok_or(InitError::Bundle)?;
+    if first_line != format!("#!{logical_interpreter}") {
+        return Err(InitError::Bundle);
+    }
+    Ok(())
 }
 
 pub async fn run_bridge<R, W>(

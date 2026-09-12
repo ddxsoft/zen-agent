@@ -116,12 +116,13 @@ fn service_policy(root: &std::path::Path) -> zen_agent_adapters::DockerServiceRo
 
 fn write_bundle_fixture(root: &std::path::Path) {
     std::fs::create_dir_all(root).unwrap();
-    std::fs::write(root.join("tool"), b"abc").unwrap();
+    let entry = static_elf_fixture();
+    std::fs::write(root.join("tool"), &entry).unwrap();
     let manifest = serde_json::json!({
         "schema_revision": "v0.20.0-workload-bundle-v1",
         "platform": "linux",
         "entry": "tool",
-        "entry_sha256": format!("sha256:{:x}", Sha256::digest(b"abc")),
+        "entry_sha256": format!("sha256:{:x}", Sha256::digest(&entry)),
         "interpreter": null,
         "dependencies": []
     });
@@ -130,6 +131,29 @@ fn write_bundle_fixture(root: &std::path::Path) {
         serde_json::to_vec(&manifest).unwrap(),
     )
     .unwrap();
+}
+
+fn static_elf_fixture() -> Vec<u8> {
+    let mut bytes = vec![0_u8; 120];
+    let file_size = bytes.len() as u64;
+    bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
+    bytes[18..20].copy_from_slice(&62_u16.to_le_bytes());
+    bytes[20..24].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[24..32].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    bytes[32..40].copy_from_slice(&64_u64.to_le_bytes());
+    bytes[52..54].copy_from_slice(&64_u16.to_le_bytes());
+    bytes[54..56].copy_from_slice(&56_u16.to_le_bytes());
+    bytes[56..58].copy_from_slice(&1_u16.to_le_bytes());
+    bytes[64..68].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[68..72].copy_from_slice(&5_u32.to_le_bytes());
+    bytes[72..80].copy_from_slice(&0_u64.to_le_bytes());
+    bytes[80..88].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    bytes[88..96].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    bytes[96..104].copy_from_slice(&file_size.to_le_bytes());
+    bytes[104..112].copy_from_slice(&file_size.to_le_bytes());
+    bytes[112..120].copy_from_slice(&0x1000_u64.to_le_bytes());
+    bytes
 }
 
 #[cfg(windows)]
@@ -944,7 +968,7 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
         frames: Mutex::new(Some(VecDeque::from([
             Ok(Frame::Ready {
                 pid: 42,
-                executable_identity: bytes_digest(b"abc").as_str().to_owned(),
+                executable_identity: bytes_digest(&static_elf_fixture()).as_str().to_owned(),
             }),
             Ok(Frame::Stdout {
                 exchange_id: None,
@@ -1049,7 +1073,7 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
     );
     assert_eq!(prepared.lease().state(), SandboxLeaseState::Running);
     assert!(snapshot_root.exists());
-    std::fs::write(snapshot_root.join("src").join("tool"), b"abc").unwrap();
+    std::fs::write(snapshot_root.join("src").join("tool"), static_elf_fixture()).unwrap();
     assert_eq!(
         terminate_prepared_docker_lease(&mut prepared, &cleanup)
             .await
@@ -1138,7 +1162,7 @@ async fn successful_one_shot_exports_output_before_remove_and_preserves_candidat
         frames: Mutex::new(Some(VecDeque::from([
             Ok(Frame::Ready {
                 pid: 42,
-                executable_identity: bytes_digest(b"abc").as_str().to_owned(),
+                executable_identity: bytes_digest(&static_elf_fixture()).as_str().to_owned(),
             }),
             Ok(Frame::Exit { code: 0 }),
         ]))),
@@ -1231,7 +1255,7 @@ async fn prepared_process_session_starts_once_and_reuses_the_attached_stream() {
         frames: Mutex::new(Some(VecDeque::from([
             Ok(Frame::Ready {
                 pid: 42,
-                executable_identity: bytes_digest(b"abc").as_str().to_owned(),
+                executable_identity: bytes_digest(&static_elf_fixture()).as_str().to_owned(),
             }),
             Ok(Frame::Stdout {
                 exchange_id: Some(1),
@@ -1627,7 +1651,10 @@ fn prepared_plan_with_mode(
     write_bundle_fixture(&root.join("src"));
     let root_binding = snapshot_binding(root, directory_digest(root));
     let source_binding = snapshot_binding(&root.join("src"), directory_digest(&root.join("src")));
-    let executable_binding = snapshot_binding(&root.join("src").join("tool"), bytes_digest(b"abc"));
+    let executable_binding = snapshot_binding(
+        &root.join("src").join("tool"),
+        bytes_digest(&static_elf_fixture()),
+    );
     SandboxExecutionPlan::new(SandboxExecutionPlanInput {
         execution_id: ExecutionIdentity::parse("00000000-0000-4000-8000-000000000001").unwrap(),
         schema_revision: 1,
