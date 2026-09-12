@@ -31,6 +31,36 @@ fn minimal_static_elf(machine: u16) -> Vec<u8> {
     bytes
 }
 
+fn minimal_dynamic_elf(machine: u16, interpreter: &str) -> Vec<u8> {
+    let interpreter_offset = 176_usize;
+    let mut bytes = vec![0_u8; interpreter_offset + interpreter.len() + 1];
+    let file_size = bytes.len() as u64;
+    bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    bytes[16..18].copy_from_slice(&3_u16.to_le_bytes());
+    bytes[18..20].copy_from_slice(&machine.to_le_bytes());
+    bytes[20..24].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[24..32].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    bytes[32..40].copy_from_slice(&64_u64.to_le_bytes());
+    bytes[52..54].copy_from_slice(&64_u16.to_le_bytes());
+    bytes[54..56].copy_from_slice(&56_u16.to_le_bytes());
+    bytes[56..58].copy_from_slice(&2_u16.to_le_bytes());
+    bytes[64..68].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[68..72].copy_from_slice(&5_u32.to_le_bytes());
+    bytes[80..88].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    bytes[88..96].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    bytes[96..104].copy_from_slice(&file_size.to_le_bytes());
+    bytes[104..112].copy_from_slice(&file_size.to_le_bytes());
+    bytes[112..120].copy_from_slice(&0x1000_u64.to_le_bytes());
+    bytes[120..124].copy_from_slice(&3_u32.to_le_bytes());
+    bytes[128..136].copy_from_slice(&(interpreter_offset as u64).to_le_bytes());
+    bytes[152..160].copy_from_slice(&((interpreter.len() + 1) as u64).to_le_bytes());
+    bytes[160..168].copy_from_slice(&((interpreter.len() + 1) as u64).to_le_bytes());
+    bytes[168..176].copy_from_slice(&1_u64.to_le_bytes());
+    bytes[interpreter_offset..interpreter_offset + interpreter.len()]
+        .copy_from_slice(interpreter.as_bytes());
+    bytes
+}
+
 #[test]
 fn linux_abi_verifier_binds_elf_architecture_to_authenticated_image_platform() {
     let root = tempfile::tempdir().unwrap();
@@ -77,6 +107,58 @@ fn linux_abi_verifier_rejects_elf_without_a_loadable_segment() {
             "entry_sha256":sha(&entry),
             "interpreter":null,
             "dependencies":[]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    assert!(WorkloadBundleManifest::load_and_verify_linux_abi(root.path(), "linux/amd64").is_err());
+}
+
+#[test]
+fn linux_abi_verifier_rejects_uncontrolled_dynamic_elf_loading() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("bin")).unwrap();
+    let interpreter_path = "bin/ld-linux.so";
+    let logical_interpreter = format!("/.zen-bundle/{interpreter_path}");
+    let entry = minimal_dynamic_elf(62, &logical_interpreter);
+    let interpreter = minimal_static_elf(62);
+    std::fs::write(root.path().join("tool"), &entry).unwrap();
+    std::fs::write(root.path().join(interpreter_path), &interpreter).unwrap();
+    std::fs::write(
+        root.path().join("manifest.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schema_revision":"v0.20.0-workload-bundle-v1",
+            "platform":"linux",
+            "entry":"tool",
+            "entry_sha256":sha(&entry),
+            "interpreter":{"path":interpreter_path,"sha256":sha(&interpreter)},
+            "dependencies":[]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    assert!(WorkloadBundleManifest::load_and_verify_linux_abi(root.path(), "linux/amd64").is_err());
+}
+
+#[test]
+fn linux_abi_verifier_rejects_declared_but_uncontrolled_dependencies() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("lib")).unwrap();
+    let entry = minimal_static_elf(62);
+    let dependency = minimal_static_elf(62);
+    std::fs::write(root.path().join("tool"), &entry).unwrap();
+    std::fs::write(root.path().join("lib/runtime.so"), &dependency).unwrap();
+    std::fs::write(
+        root.path().join("manifest.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schema_revision":"v0.20.0-workload-bundle-v1",
+            "platform":"linux",
+            "entry":"tool",
+            "entry_sha256":sha(&entry),
+            "interpreter":null,
+            "dependencies":[{"path":"lib/runtime.so","sha256":sha(&dependency)}]
         }))
         .unwrap(),
     )

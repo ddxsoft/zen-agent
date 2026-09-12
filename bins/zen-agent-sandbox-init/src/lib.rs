@@ -77,6 +77,9 @@ impl WorkloadBundleManifest {
     ) -> Result<Self, InitError> {
         let manifest = Self::load_and_verify(bundle_root)?;
         let expected_machine = linux_machine_for_platform(image_platform)?;
+        if !manifest.dependencies.is_empty() {
+            return Err(InitError::Bundle);
+        }
         let entry = std::fs::read(checked_bundle_path(bundle_root, &manifest.entry)?)
             .map_err(|_| InitError::Bundle)?;
         match &manifest.interpreter {
@@ -89,27 +92,15 @@ impl WorkloadBundleManifest {
                 let logical_interpreter =
                     format!("/.zen-bundle/{}", interpreter.path.replace('\\', "/"));
                 if entry.starts_with(b"\x7fELF") {
-                    if inspect_linux_elf(&entry, expected_machine)?.as_deref()
-                        != Some(logical_interpreter.as_str())
-                    {
-                        return Err(InitError::Bundle);
-                    }
-                } else {
-                    verify_bundle_script(&entry, &logical_interpreter)?;
+                    return Err(InitError::Bundle);
                 }
+                verify_bundle_script(&entry, &logical_interpreter)?;
                 let interpreter_bytes =
                     std::fs::read(checked_bundle_path(bundle_root, &interpreter.path)?)
                         .map_err(|_| InitError::Bundle)?;
                 if inspect_linux_elf(&interpreter_bytes, expected_machine)?.is_some() {
                     return Err(InitError::Bundle);
                 }
-            }
-        }
-        for dependency in &manifest.dependencies {
-            let bytes = std::fs::read(checked_bundle_path(bundle_root, &dependency.path)?)
-                .map_err(|_| InitError::Bundle)?;
-            if inspect_linux_elf(&bytes, expected_machine)?.is_some() {
-                return Err(InitError::Bundle);
             }
         }
         Ok(manifest)
@@ -284,7 +275,7 @@ where
     else {
         return Err(InitError::Protocol);
     };
-    let manifest = WorkloadBundleManifest::load_and_verify(bundle_root)?;
+    let manifest = load_runtime_bundle(bundle_root)?;
     let mut command = manifest.command(bundle_root, &argv)?;
     configure_child_process_tree(&mut command)?;
     command
@@ -539,6 +530,21 @@ where
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn load_runtime_bundle(bundle_root: &Path) -> Result<WorkloadBundleManifest, InitError> {
+    let image_platform = match std::env::consts::ARCH {
+        "x86_64" => "linux/amd64",
+        "aarch64" => "linux/arm64",
+        _ => return Err(InitError::Bundle),
+    };
+    WorkloadBundleManifest::load_and_verify_linux_abi(bundle_root, image_platform)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn load_runtime_bundle(bundle_root: &Path) -> Result<WorkloadBundleManifest, InitError> {
+    WorkloadBundleManifest::load_and_verify(bundle_root)
 }
 
 #[cfg(unix)]

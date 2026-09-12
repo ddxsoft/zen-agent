@@ -11,7 +11,7 @@
     "entry": {"$ref": "#/$defs/relativePath"},
     "entry_sha256": {"$ref": "#/$defs/digest"},
     "interpreter": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/file"}]},
-    "dependencies": {"type": "array", "maxItems": 128, "uniqueItems": true, "items": {"$ref": "#/$defs/file"}}
+    "dependencies": {"type": "array", "maxItems": 0, "description": "Reserved for a future ABI revision; v1 accepts only statically linked executables/interpreters.", "items": {"$ref": "#/$defs/file"}}
   },
   "$defs": {
     "relativePath": {"type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*$"},
