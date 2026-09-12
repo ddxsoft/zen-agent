@@ -16,9 +16,10 @@ use zen_agent_domain::{
 };
 
 use super::{
-    DockerAttachedProcess, DockerCliTransport, DockerCommandOutput, DockerInvocation,
-    DockerLifecycleControl, DockerPrepareControl, DockerPreparedLease, DockerServiceRootPolicy,
-    DockerTransportError,
+    parse_docker_discovery_ids, parse_docker_reconcile_observation, DockerAttachedProcess,
+    DockerCliTransport, DockerCommandOutput, DockerInvocation, DockerLifecycleControl,
+    DockerPrepareControl, DockerPreparedLease, DockerReconcileObservation, DockerRecoveryControl,
+    DockerServiceRootPolicy, DockerSuccessfulOutputControl, DockerTransportError,
 };
 
 const HOSTILE_ENVIRONMENT: &[&str] = &[
@@ -51,6 +52,8 @@ pub enum DockerOperation {
     CanaryCreate,
     ContainerInspect(String),
     PreparedContainerInspect(String),
+    ReconcileContainerInspect(String),
+    DiscoverOwned(String),
     CopyOutput(String),
     Remove(String),
 }
@@ -148,6 +151,30 @@ pub fn build_docker_invocation(
                 id,
             ]);
         }
+        DockerOperation::ReconcileContainerInspect(id) => {
+            validate_container_id(&id)?;
+            argv.extend([
+                "container".to_owned(),
+                "inspect".to_owned(),
+                "--format".to_owned(),
+                RECONCILE_INSPECT_FORMAT.to_owned(),
+                id,
+            ]);
+        }
+        DockerOperation::DiscoverOwned(service) => {
+            validate_service_instance(&service)?;
+            argv.extend([
+                "ps".to_owned(),
+                "--all".to_owned(),
+                "--no-trunc".to_owned(),
+                "--filter".to_owned(),
+                "label=io.zen-agent.schema=v0.20.0-m2".to_owned(),
+                "--filter".to_owned(),
+                format!("label=io.zen-agent.service={service}"),
+                "--format".to_owned(),
+                "{{.ID}}".to_owned(),
+            ]);
+        }
         DockerOperation::CopyOutput(id) => {
             validate_container_id(&id)?;
             argv.extend(["cp".to_owned(), format!("{id}:/output"), "-".to_owned()]);
@@ -179,9 +206,23 @@ const IMAGE_INSPECT_FORMAT: &str = concat!(
 const PREPARED_INSPECT_FORMAT: &str = concat!(
     r#"{"Id":{{json .Id}},"State":{"Running":{{json .State.Running}}},"Image":{{json .Image}},"Path":{{json .Path}},"Args":{{json .Args}},"Config":{"User":{{json .Config.User}},"Env":{{json .Config.Env}},"Entrypoint":{{json .Config.Entrypoint}},"Healthcheck":{{json .Config.Healthcheck}},"Volumes":{{json .Config.Volumes}},"Labels":{{json .Config.Labels}}},"HostConfig":{"ReadonlyRootfs":{{json .HostConfig.ReadonlyRootfs}},"NetworkMode":{{json .HostConfig.NetworkMode}},"IpcMode":{{json .HostConfig.IpcMode}},"PidsLimit":{{json .HostConfig.PidsLimit}},"Memory":{{json .HostConfig.Memory}},"MemorySwap":{{json .HostConfig.MemorySwap}},"NanoCpus":{{json .HostConfig.NanoCpus}},"CapDrop":{{json .HostConfig.CapDrop}},"SecurityOpt":{{json .HostConfig.SecurityOpt}},"Tmpfs":{{json .HostConfig.Tmpfs}}},"Mounts":{{json .Mounts}}}"#
 );
+const RECONCILE_INSPECT_FORMAT: &str = concat!(
+    r#"{"Id":{{json .Id}},"State":{"Status":{{json .State.Status}},"Running":{{json .State.Running}}},"Config":{"Labels":{{json .Config.Labels}}}}"#
+);
 
 fn validate_container_id(id: &str) -> Result<(), DockerTransportError> {
     if id.len() < 12 || id.len() > 64 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return Err(DockerTransportError::InvalidInvocation);
+    }
+    Ok(())
+}
+
+fn validate_service_instance(value: &str) -> Result<(), DockerTransportError> {
+    if value.is_empty()
+        || value.len() > 256
+        || value.trim() != value
+        || value.chars().any(char::is_control)
+    {
         return Err(DockerTransportError::InvalidInvocation);
     }
     Ok(())
@@ -1574,6 +1615,81 @@ impl<T: DockerCliTransport> DockerLifecycleControl for DockerControlPlane<T> {
         self.invoke(DockerOperation::Remove(container_id.to_owned()))
             .await
             .map(|_| ())
+    }
+}
+
+#[async_trait]
+impl<T: DockerCliTransport> DockerRecoveryControl for DockerControlPlane<T> {
+    async fn observe(
+        &self,
+        container_id: &str,
+    ) -> Result<Option<DockerReconcileObservation>, SandboxRuntimeError> {
+        let output = self
+            .invoke_raw(DockerOperation::ReconcileContainerInspect(
+                container_id.to_owned(),
+            ))
+            .await?;
+        if output.exit_code == 1 && output.stdout.is_empty() {
+            return Ok(None);
+        }
+        if output.exit_code != 0 {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ReconcileFailed,
+            ));
+        }
+        parse_docker_reconcile_observation(&output.stdout).map(Some)
+    }
+
+    async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.invoke(DockerOperation::Remove(container_id.to_owned()))
+            .await
+            .map(|_| ())
+    }
+
+    async fn verify_absent(&self, container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        let output = self
+            .invoke_raw(DockerOperation::ReconcileContainerInspect(
+                container_id.to_owned(),
+            ))
+            .await?;
+        Ok(output.exit_code == 1 && output.stdout.is_empty())
+    }
+
+    async fn discover(&self, service_instance: &str) -> Result<Vec<String>, SandboxRuntimeError> {
+        let output = self
+            .invoke(DockerOperation::DiscoverOwned(service_instance.to_owned()))
+            .await?;
+        parse_docker_discovery_ids(&output.stdout)
+    }
+
+    async fn cleanup_local_artifacts(
+        &self,
+        request: &zen_agent_domain::ReconcileRequest,
+    ) -> Result<(), SandboxRuntimeError> {
+        super::DockerSnapshotStore::new(
+            self.service_root.clone(),
+            self.config.snapshot_max_entries,
+        )?
+        .discard_reconciled_execution(request.execution_id())
+    }
+}
+
+#[async_trait]
+impl<T: DockerCliTransport> DockerSuccessfulOutputControl for DockerControlPlane<T> {
+    async fn copy_output(&self, container_id: &str) -> Result<Vec<u8>, SandboxRuntimeError> {
+        self.invoke(DockerOperation::CopyOutput(container_id.to_owned()))
+            .await
+            .map(|output| output.stdout)
+    }
+
+    async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.invoke(DockerOperation::Remove(container_id.to_owned()))
+            .await
+            .map(|_| ())
+    }
+
+    async fn verify_absent(&self, container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        <Self as DockerRecoveryControl>::verify_absent(self, container_id).await
     }
 }
 

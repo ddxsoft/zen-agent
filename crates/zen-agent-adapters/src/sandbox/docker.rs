@@ -5,12 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use sha2::{Digest, Sha256};
 use zen_agent_core::DockerSandboxProfileConfig;
 use zen_agent_domain::{
-    BackendGeneration, BoundedStdioExchange, BoundedStdioReply, EnvironmentPolicy,
-    ProcessSessionHandle, ProcessSessionId, SandboxErrorCode, SandboxExecRequest,
-    SandboxExecResult, SandboxExecutionPlan, SandboxPrepareRequest, SandboxRuntimeError,
-    SecurityDigest,
+    BackendGeneration, BackendHealth, BoundedStdioExchange, BoundedStdioReply, EnvironmentPolicy,
+    ProcessSessionHandle, ProcessSessionId, ReconcileOutcome, ReconcileRequest, SandboxAttestation,
+    SandboxErrorCode, SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan,
+    SandboxPrepareRequest, SandboxRuntimeError, SandboxTermination, SecurityDigest,
 };
 use zen_agent_sandbox_protocol::{Frame, ProtocolLimits};
 
@@ -29,8 +30,12 @@ pub use control::{
 pub use inspect::verify_docker_prepared_inspect;
 pub use lifecycle::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
-    build_docker_start_invocation, drive_one_shot_attached, DockerAttachedSession,
-    DockerLifecycleControl, DockerOneShotProtocol, DockerProcessSessionProtocol,
+    build_docker_start_invocation, collect_successful_docker_lease, drive_one_shot_attached,
+    parse_docker_discovery_ids, parse_docker_reconcile_observation, reconcile_docker_artifact,
+    terminate_prepared_docker_lease, DockerArtifactState, DockerAttachedSession,
+    DockerLifecycleControl, DockerLocalBreaker, DockerOneShotProtocol,
+    DockerProcessSessionProtocol, DockerReconcileObservation, DockerRecoveryControl,
+    DockerSuccessfulOutputControl,
 };
 pub use prepare::{prepare_stopped_docker_container, DockerPrepareControl, DockerPreparedLease};
 pub use snapshot::{
@@ -314,6 +319,8 @@ pub struct DockerSandboxRuntime<T, E> {
     transport: Arc<T>,
     environment_provider: Arc<E>,
     sessions: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<RuntimeSession>>>>,
+    breaker: DockerLocalBreaker,
+    service_instance: String,
 }
 
 struct RuntimeSession {
@@ -351,6 +358,16 @@ where
             ));
         }
         let environment_provider_digest = environment_provider.identity_digest().clone();
+        let mut identity = Sha256::new();
+        identity.update(b"zen-agent-docker-service-instance-v1\0");
+        identity.update(service_root.root.to_string_lossy().as_bytes());
+        identity.update(b"\0");
+        identity.update(service_root.service_identity.as_bytes());
+        for principal in &service_root.allowed_write_principals {
+            identity.update(b"\0");
+            identity.update(principal.as_bytes());
+        }
+        let service_instance = format!("sha256:{:x}", identity.finalize());
         Ok(Self {
             config,
             service_root,
@@ -359,6 +376,8 @@ where
             transport,
             environment_provider,
             sessions: tokio::sync::Mutex::new(HashMap::new()),
+            breaker: DockerLocalBreaker::new(),
+            service_instance,
         })
     }
 
@@ -376,6 +395,10 @@ where
 
     pub fn service_root(&self) -> &DockerServiceRootPolicy {
         &self.service_root
+    }
+
+    pub fn health(&self) -> BackendHealth {
+        self.breaker.health()
     }
 
     pub async fn resolve_activation_environment(
@@ -447,12 +470,11 @@ where
             plan.resources().max_input_bytes(),
         )?;
         let docker_config_root = self.service_root.root.join("docker-control-config");
-        let service_instance = snapshot_store.authority_digest().as_str();
         prepare_stopped_docker_container(
             &self.config,
             &docker_config_root,
             self.generation,
-            service_instance,
+            &self.service_instance,
             plan,
             &attestation,
             request,
@@ -480,7 +502,7 @@ where
             self.environment_provider_digest.clone(),
             Arc::clone(&self.transport),
         );
-        activate_prepared_docker_one_shot(
+        let result = activate_prepared_docker_one_shot(
             &self.config,
             &self.service_root.root.join("docker-control-config"),
             prepared,
@@ -488,7 +510,16 @@ where
             environment,
             &control,
         )
-        .await
+        .await;
+        if result.as_ref().is_err_and(|error| {
+            matches!(
+                error.code(),
+                SandboxErrorCode::StartAmbiguous | SandboxErrorCode::TerminationFailed
+            )
+        }) {
+            self.breaker.open("one-shot activation outcome uncertain");
+        }
+        result
     }
 
     pub async fn activate_prepared_process_session(
@@ -519,7 +550,17 @@ where
             environment,
             &control,
         )
-        .await?;
+        .await
+        .map_err(|error| {
+            if matches!(
+                error.code(),
+                SandboxErrorCode::StartAmbiguous | SandboxErrorCode::TerminationFailed
+            ) {
+                self.breaker
+                    .open("process-session activation outcome uncertain");
+            }
+            error
+        })?;
         let handle = ProcessSessionHandle::from_running_lease(
             ProcessSessionId::new(),
             prepared.lease(),
@@ -546,7 +587,6 @@ where
         handle: &ProcessSessionHandle,
         request: BoundedStdioExchange,
     ) -> Result<BoundedStdioReply, SandboxRuntimeError> {
-        handle.allows_exchange(&request, time::OffsetDateTime::now_utc())?;
         let key = handle.session_id().to_string();
         let entry = self
             .sessions
@@ -561,6 +601,12 @@ where
                 return Err(SandboxRuntimeError::from_code(
                     SandboxErrorCode::SessionExpired,
                 ));
+            }
+            if let Err(error) = handle.allows_exchange(&request, time::OffsetDateTime::now_utc()) {
+                entry.attached.terminate().await;
+                drop(entry);
+                self.sessions.lock().await.remove(&key);
+                return Err(error);
             }
             entry.attached.exchange(request).await
         };
@@ -586,6 +632,131 @@ where
         }
         entry.attached.terminate().await;
         Ok(())
+    }
+
+    pub async fn terminate_prepared(
+        &self,
+        prepared: &mut DockerPreparedLease,
+    ) -> Result<SandboxTermination, SandboxRuntimeError> {
+        let lease_id = prepared.lease().lease_id().to_string();
+        let candidates = self
+            .sessions
+            .lock()
+            .await
+            .iter()
+            .map(|(key, entry)| (key.clone(), Arc::clone(entry)))
+            .collect::<Vec<_>>();
+        let mut closed = Vec::new();
+        for (key, entry) in candidates {
+            let mut entry = entry.lock().await;
+            if entry.handle.lease_id().to_string() == lease_id {
+                entry.attached.terminate().await;
+                closed.push(key);
+            }
+        }
+        let mut sessions = self.sessions.lock().await;
+        for key in closed {
+            sessions.remove(&key);
+        }
+        drop(sessions);
+        let control = DockerControlPlane::new(
+            self.config.clone(),
+            self.service_root.clone(),
+            self.generation,
+            self.environment_provider_digest.clone(),
+            Arc::clone(&self.transport),
+        );
+        match terminate_prepared_docker_lease(prepared, &control).await {
+            Ok(outcome) => Ok(outcome),
+            Err(error) => {
+                self.breaker.open(error.detail());
+                Err(error)
+            }
+        }
+    }
+
+    pub async fn collect_successful_output(
+        &self,
+        prepared: &mut DockerPreparedLease,
+    ) -> Result<DockerOutputCandidate, SandboxRuntimeError> {
+        let control = DockerControlPlane::new(
+            self.config.clone(),
+            self.service_root.clone(),
+            self.generation,
+            self.environment_provider_digest.clone(),
+            Arc::clone(&self.transport),
+        );
+        match collect_successful_docker_lease(prepared, &control).await {
+            Ok(candidate) => Ok(candidate),
+            Err(error) => {
+                self.breaker.open(error.detail());
+                Err(error)
+            }
+        }
+    }
+
+    pub async fn discover_owned_artifacts(&self) -> Result<Vec<String>, SandboxRuntimeError> {
+        let control = DockerControlPlane::new(
+            self.config.clone(),
+            self.service_root.clone(),
+            self.generation,
+            self.environment_provider_digest.clone(),
+            Arc::clone(&self.transport),
+        );
+        match control.discover(&self.service_instance).await {
+            Ok(ids) => Ok(ids),
+            Err(error) => {
+                self.breaker.open(error.detail());
+                Err(SandboxRuntimeError::from_code(
+                    SandboxErrorCode::ReconcileFailed,
+                ))
+            }
+        }
+    }
+
+    pub async fn reconcile_persisted(
+        &self,
+        request: &ReconcileRequest,
+    ) -> Result<ReconcileOutcome, SandboxRuntimeError> {
+        let control = DockerControlPlane::new(
+            self.config.clone(),
+            self.service_root.clone(),
+            self.generation,
+            self.environment_provider_digest.clone(),
+            Arc::clone(&self.transport),
+        );
+        match reconcile_docker_artifact(request, self.generation, &self.service_instance, &control)
+            .await
+        {
+            Ok(outcome) => Ok(outcome),
+            Err(error) => {
+                self.breaker.open(error.detail());
+                Err(error)
+            }
+        }
+    }
+
+    pub fn complete_startup_reconciliation(
+        &self,
+        attestation: SandboxAttestation,
+        reconciled_claims: BTreeSet<String>,
+        discovered: BTreeSet<String>,
+        disposed_unclaimed: BTreeSet<String>,
+    ) -> Result<(), SandboxRuntimeError> {
+        if attestation.backend() != zen_agent_domain::BackendKind::Docker
+            || attestation.generation() != self.generation
+        {
+            self.breaker.open("startup attestation identity mismatch");
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ReconcileFailed,
+            ));
+        }
+        self.breaker.complete_startup(
+            attestation,
+            reconciled_claims,
+            discovered,
+            disposed_unclaimed,
+        )
     }
 }
 

@@ -11,7 +11,8 @@ use zen_agent_domain::{
 
 use super::{
     build_docker_create_invocation, verify_docker_prepared_inspect, DockerCommandOutput,
-    DockerInvocation, DockerPreparedSpecInput, DockerSealedSnapshot,
+    DockerInvocation, DockerOutputCandidate, DockerOutputLimits, DockerPreparedSpecInput,
+    DockerSealedSnapshot,
 };
 
 #[async_trait]
@@ -31,7 +32,7 @@ pub struct DockerPreparedLease {
     lease: SandboxLease,
     record: PreparedEvidenceRecord,
     container_id: String,
-    snapshot: DockerSealedSnapshot,
+    snapshot: Option<DockerSealedSnapshot>,
     spec_input: DockerPreparedSpecInput,
     working_directory: String,
     executable_identity: String,
@@ -39,6 +40,8 @@ pub struct DockerPreparedLease {
     environment_policy: zen_agent_domain::EnvironmentPolicy,
     max_input_bytes: u64,
     process_session_ttl_seconds: Option<u64>,
+    output_limits: DockerOutputLimits,
+    pending_output: Option<DockerOutputCandidate>,
 }
 
 impl DockerPreparedLease {
@@ -55,7 +58,9 @@ impl DockerPreparedLease {
     }
 
     pub fn snapshot(&self) -> &DockerSealedSnapshot {
-        &self.snapshot
+        self.snapshot
+            .as_ref()
+            .expect("non-terminated Docker lease retains its snapshot")
     }
 
     pub(crate) fn lease_mut(&mut self) -> &mut SandboxLease {
@@ -96,9 +101,48 @@ impl DockerPreparedLease {
         SandboxLease,
         PreparedEvidenceRecord,
         String,
-        DockerSealedSnapshot,
+        Option<DockerSealedSnapshot>,
     ) {
         (self.lease, self.record, self.container_id, self.snapshot)
+    }
+
+    pub(crate) fn discard_snapshot(&mut self) -> Result<(), SandboxRuntimeError> {
+        if let Some(snapshot) = self.snapshot.as_ref() {
+            snapshot.discard()?;
+        }
+        self.snapshot = None;
+        Ok(())
+    }
+
+    pub(crate) fn has_pending_output(&self) -> bool {
+        self.pending_output.is_some()
+    }
+
+    pub(crate) fn stage_output(&mut self, tar: Vec<u8>) -> Result<(), SandboxRuntimeError> {
+        if self.pending_output.is_some() {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::TerminationFailed,
+            ));
+        }
+        let candidate = self.snapshot().stage_output_tar(
+            self.lease.prepared_evidence().execution_id(),
+            std::io::Cursor::new(tar),
+            self.output_limits,
+        )?;
+        self.pending_output = Some(candidate);
+        Ok(())
+    }
+
+    pub(crate) fn discard_snapshot_preserving_output(&mut self) -> Result<(), SandboxRuntimeError> {
+        if let Some(snapshot) = self.snapshot.as_ref() {
+            snapshot.discard_inputs_preserving_output()?;
+        }
+        self.snapshot = None;
+        Ok(())
+    }
+
+    pub(crate) fn take_pending_output(&mut self) -> Option<DockerOutputCandidate> {
+        self.pending_output.take()
     }
 }
 
@@ -137,6 +181,11 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
         .as_str()
         .to_owned();
     let wall_clock_ms = plan.resources().wall_clock_ms();
+    let output_limits = DockerOutputLimits::new(
+        plan.resources().output_root_bytes(),
+        u32::try_from(profile.inode_limits.output).map_err(|_| capability_mismatch())?,
+        profile.snapshot_max_entries,
+    )?;
     let input = DockerPreparedSpecInput::new(
         plan.execution_id().to_string(),
         request.lease_id().to_string(),
@@ -210,7 +259,7 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             lease: SandboxLease::prepared(evidence),
             record,
             container_id,
-            snapshot,
+            snapshot: Some(snapshot),
             spec_input: input,
             working_directory,
             executable_identity,
@@ -218,6 +267,8 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             environment_policy: plan.environment().clone(),
             max_input_bytes: plan.resources().max_input_bytes(),
             process_session_ttl_seconds: plan.process_session_ttl_seconds(),
+            output_limits,
+            pending_output: None,
         }),
         Err(error) => {
             if control.remove(&container_id).await.is_err() || snapshot.discard().is_err() {

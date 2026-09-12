@@ -227,6 +227,8 @@ fn docker_invocation_and_environment_are_bounded_and_redacted() {
 
 #[test]
 fn docker_runtime_constructor_is_fail_closed_and_does_not_spawn() {
+    let _collect_successful_output =
+        DockerSandboxRuntime::<Transport, EnvironmentProvider>::collect_successful_output;
     let root = tempfile::tempdir().unwrap();
     let identity_path = root.path().join("image-identity.json");
     std::fs::write(&identity_path, b"{}").unwrap();
@@ -238,7 +240,7 @@ fn docker_runtime_constructor_is_fail_closed_and_does_not_spawn() {
     config(identity_path.clone())
         .validate()
         .expect("fixture config must be valid before adapter authority checks");
-    DockerSandboxRuntime::new(
+    let runtime = DockerSandboxRuntime::new(
         config(identity_path),
         service_root,
         BackendGeneration::new(1).unwrap(),
@@ -248,6 +250,7 @@ fn docker_runtime_constructor_is_fail_closed_and_does_not_spawn() {
         }),
     )
     .unwrap();
+    assert!(!runtime.health().is_ready());
 
     let unsafe_root = DockerServiceRootPolicy {
         root: PathBuf::from("relative"),

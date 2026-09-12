@@ -5,10 +5,13 @@ use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
-    build_docker_create_invocation, inspect_docker_service_root_policy,
-    prepare_stopped_docker_container, verify_docker_prepared_inspect, DockerAttachedProcess,
+    build_docker_create_invocation, collect_successful_docker_lease,
+    inspect_docker_service_root_policy, prepare_stopped_docker_container,
+    terminate_prepared_docker_lease, verify_docker_prepared_inspect, DockerAttachedProcess,
     DockerCommandOutput, DockerInvocation, DockerLifecycleControl, DockerPrepareControl,
-    DockerPreparedLease, DockerPreparedSpecInput, DockerSnapshotStore, DockerTransportError,
+    DockerPreparedLease, DockerPreparedSpecInput, DockerReconcileObservation,
+    DockerRecoveryControl, DockerSnapshotStore, DockerSuccessfulOutputControl,
+    DockerTransportError,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
@@ -22,7 +25,7 @@ use zen_agent_domain::{
     ReconcileRequest, ResourceBinding, ResourceIdentity, ResourceLimits, RiskAssessment, RiskClass,
     SandboxAttestation, SandboxControl, SandboxErrorCode, SandboxExecRequest, SandboxExecutionPlan,
     SandboxExecutionPlanInput, SandboxLeaseId, SandboxLeaseState, SandboxPrepareRequest,
-    SandboxRequestIdentity, SandboxRuntimeError, SecurityDigest,
+    SandboxRequestIdentity, SandboxRuntimeError, SandboxTermination, SecurityDigest,
 };
 use zen_agent_sandbox_protocol::{Frame, ProtocolLimits};
 
@@ -580,6 +583,88 @@ struct ScriptedLifecycleControl {
     frames: Mutex<Option<VecDeque<Result<Frame, DockerTransportError>>>>,
 }
 
+struct CleanupControl {
+    events: Mutex<Vec<String>>,
+    absent: Mutex<bool>,
+}
+
+#[async_trait]
+impl DockerRecoveryControl for CleanupControl {
+    async fn observe(
+        &self,
+        _container_id: &str,
+    ) -> Result<Option<DockerReconcileObservation>, SandboxRuntimeError> {
+        unreachable!()
+    }
+
+    async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.events.lock().unwrap().push("rm".to_owned());
+        Ok(())
+    }
+
+    async fn verify_absent(&self, _container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("verify-absent".to_owned());
+        Ok(*self.absent.lock().unwrap())
+    }
+
+    async fn discover(&self, _service: &str) -> Result<Vec<String>, SandboxRuntimeError> {
+        unreachable!()
+    }
+
+    async fn cleanup_local_artifacts(
+        &self,
+        _request: &ReconcileRequest,
+    ) -> Result<(), SandboxRuntimeError> {
+        unreachable!()
+    }
+}
+
+struct OutputControl {
+    events: Mutex<Vec<String>>,
+    tar: Mutex<Option<Vec<u8>>>,
+    absent: Mutex<bool>,
+}
+
+#[async_trait]
+impl DockerSuccessfulOutputControl for OutputControl {
+    async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.events.lock().unwrap().push("rm".to_owned());
+        *self.absent.lock().unwrap() = true;
+        Ok(())
+    }
+
+    async fn verify_absent(&self, _container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("verify-absent".to_owned());
+        Ok(*self.absent.lock().unwrap())
+    }
+
+    async fn copy_output(&self, _container_id: &str) -> Result<Vec<u8>, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("copy-output".to_owned());
+        self.tar
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or_else(|| SandboxRuntimeError::from_code(SandboxErrorCode::TerminationFailed))
+    }
+}
+
+fn output_tar() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    {
+        let mut builder = tar::Builder::new(&mut bytes);
+        let payload = b"candidate";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(payload.len() as u64);
+        header.set_mode(0o600);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "result.txt", payload.as_slice())
+            .unwrap();
+        builder.finish().unwrap();
+    }
+    bytes
+}
+
 #[async_trait]
 impl DockerLifecycleControl for ScriptedLifecycleControl {
     async fn revalidate(
@@ -656,6 +741,7 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
     )
     .await
     .unwrap();
+    let snapshot_root = prepared.snapshot().root().to_path_buf();
 
     assert_eq!(control.events(), ["create", "inspect"]);
     assert_eq!(prepared.lease().state(), SandboxLeaseState::Prepared);
@@ -798,6 +884,157 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
             .count(),
         1
     );
+
+    let cleanup = CleanupControl {
+        events: Mutex::new(Vec::new()),
+        absent: Mutex::new(false),
+    };
+    assert_eq!(
+        terminate_prepared_docker_lease(&mut prepared, &cleanup)
+            .await
+            .unwrap_err()
+            .code(),
+        SandboxErrorCode::TerminationFailed
+    );
+    assert_eq!(prepared.lease().state(), SandboxLeaseState::Running);
+    assert!(snapshot_root.exists());
+    *cleanup.absent.lock().unwrap() = true;
+    std::fs::write(snapshot_root.join("src").join("tool"), b"changed").unwrap();
+    assert_eq!(
+        terminate_prepared_docker_lease(&mut prepared, &cleanup)
+            .await
+            .unwrap_err()
+            .code(),
+        SandboxErrorCode::TerminationFailed
+    );
+    assert_eq!(prepared.lease().state(), SandboxLeaseState::Running);
+    assert!(snapshot_root.exists());
+    std::fs::write(snapshot_root.join("src").join("tool"), b"abc").unwrap();
+    assert_eq!(
+        terminate_prepared_docker_lease(&mut prepared, &cleanup)
+            .await
+            .unwrap(),
+        SandboxTermination::Terminated
+    );
+    assert_eq!(prepared.lease().state(), SandboxLeaseState::Terminated);
+    assert!(!snapshot_root.exists());
+    assert_eq!(
+        *cleanup.events.lock().unwrap(),
+        [
+            "verify-absent",
+            "rm",
+            "verify-absent",
+            "verify-absent",
+            "verify-absent"
+        ]
+    );
+    assert_eq!(
+        terminate_prepared_docker_lease(&mut prepared, &cleanup)
+            .await
+            .unwrap(),
+        SandboxTermination::AlreadyTerminated
+    );
+    assert_eq!(
+        *cleanup.events.lock().unwrap(),
+        [
+            "verify-absent",
+            "rm",
+            "verify-absent",
+            "verify-absent",
+            "verify-absent"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn successful_one_shot_exports_output_before_remove_and_preserves_candidate() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::create_dir(source.path().join("src")).unwrap();
+    std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let profile = profile(
+        &std::env::current_exe().unwrap(),
+        &service.path().join("identity.json"),
+    );
+    let store = DockerSnapshotStore::new(
+        inspect_docker_service_root_policy(service.path()).unwrap(),
+        16,
+    )
+    .unwrap();
+    let attestation = prepared_attestation();
+    let plan = prepared_plan(source.path(), &attestation);
+    let approved = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )
+        .unwrap();
+    let control_root = sealed.control_mounts()[0]
+        .host_path()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let prepare_control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
+    let mut prepared = prepare_stopped_docker_container(
+        &profile,
+        &service.path().join("docker-config"),
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &plan,
+        &attestation,
+        prepare_request(),
+        sealed,
+        &prepare_control,
+    )
+    .await
+    .unwrap();
+    let snapshot_root = prepared.snapshot().root().to_path_buf();
+    let lifecycle = ScriptedLifecycleControl {
+        events: Mutex::new(Vec::new()),
+        frames: Mutex::new(Some(VecDeque::from([
+            Ok(Frame::Ready {
+                pid: 42,
+                executable_identity: bytes_digest(b"abc").as_str().to_owned(),
+            }),
+            Ok(Frame::Exit { code: 0 }),
+        ]))),
+    };
+    activate_prepared_docker_one_shot(
+        &profile,
+        &service.path().join("docker-config"),
+        &mut prepared,
+        SandboxExecRequest::new(vec!["/.zen-bundle/tool".to_owned()], Vec::new(), 65_536).unwrap(),
+        BTreeMap::new(),
+        &lifecycle,
+    )
+    .await
+    .unwrap();
+    let output = OutputControl {
+        events: Mutex::new(Vec::new()),
+        tar: Mutex::new(Some(output_tar())),
+        absent: Mutex::new(false),
+    };
+    let candidate = collect_successful_docker_lease(&mut prepared, &output)
+        .await
+        .unwrap();
+    assert_eq!(
+        *output.events.lock().unwrap(),
+        ["copy-output", "rm", "verify-absent"]
+    );
+    assert_eq!(
+        std::fs::read(candidate.root().join("result.txt")).unwrap(),
+        b"candidate"
+    );
+    assert!(candidate.revalidate().is_ok());
+    assert!(!snapshot_root.exists());
+    assert_eq!(prepared.lease().state(), SandboxLeaseState::Terminated);
 }
 
 #[tokio::test]

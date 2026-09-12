@@ -1,19 +1,24 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use zen_agent_adapters::{
-    build_docker_start_invocation, drive_one_shot_attached, DockerAttachedProcess,
-    DockerAttachedSession, DockerOneShotProtocol, DockerProcessSessionProtocol,
-    DockerTransportError,
+    build_docker_invocation, build_docker_start_invocation, drive_one_shot_attached,
+    parse_docker_discovery_ids, parse_docker_reconcile_observation, reconcile_docker_artifact,
+    DockerArtifactState, DockerAttachedProcess, DockerAttachedSession, DockerLocalBreaker,
+    DockerOneShotProtocol, DockerOperation, DockerProcessSessionProtocol,
+    DockerReconcileObservation, DockerRecoveryControl, DockerTransportError,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
     DockerImageIdentityProfileConfig, DockerInodeLimitProfileConfig, DockerPullPolicyProfile,
     DockerSandboxProfileConfig, NetworkProfile, WorkspaceMountProfile,
 };
-use zen_agent_domain::{BoundedStdioExchange, SandboxErrorCode};
+use zen_agent_domain::{
+    BackendGeneration, BackendHealth, BoundedStdioExchange, CapabilitySet, ReconcileOutcome,
+    ReconcileRequest, SandboxAttestation, SandboxErrorCode, SandboxRuntimeError,
+};
 use zen_agent_sandbox_protocol::{ActivationMode, Frame, ProtocolLimits};
 
 fn profile(cli: &std::path::Path, metadata: &std::path::Path) -> DockerSandboxProfileConfig {
@@ -66,6 +71,392 @@ fn profile(cli: &std::path::Path, metadata: &std::path::Path) -> DockerSandboxPr
         },
         snapshot_max_entries: 10_000,
     }
+}
+
+fn reconcile_request(container_id: &str) -> ReconcileRequest {
+    serde_json::from_value(serde_json::json!({
+        "schema_revision": 1,
+        "execution_id": "00000000-0000-4000-8000-000000000001",
+        "lease_id": "00000000-0000-4000-8000-000000000002",
+        "backend": "docker",
+        "backend_generation": 7,
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "owner_token": "fedcba9876543210fedcba9876543210",
+        "artifact_identity": format!("docker-container:v1:{container_id}")
+    }))
+    .unwrap()
+}
+
+fn recovery_labels(request: &ReconcileRequest, service: &str) -> BTreeMap<String, String> {
+    use sha2::{Digest, Sha256};
+    let digest = |value: &str| format!("sha256:{:x}", Sha256::digest(value.as_bytes()));
+    BTreeMap::from([
+        ("io.zen-agent.schema".to_owned(), "v0.20.0-m2".to_owned()),
+        (
+            "io.zen-agent.execution".to_owned(),
+            request.execution_id().to_string(),
+        ),
+        (
+            "io.zen-agent.lease".to_owned(),
+            request.lease_id().to_string(),
+        ),
+        (
+            "io.zen-agent.owner".to_owned(),
+            digest(request.owner_token().as_str()),
+        ),
+        (
+            "io.zen-agent.nonce".to_owned(),
+            digest(request.nonce().as_str()),
+        ),
+        (
+            "io.zen-agent.generation".to_owned(),
+            request.backend_generation().value().to_string(),
+        ),
+        ("io.zen-agent.service".to_owned(), service.to_owned()),
+    ])
+}
+
+struct RecoveryControl {
+    observation: Mutex<Result<Option<DockerReconcileObservation>, SandboxRuntimeError>>,
+    events: Mutex<Vec<String>>,
+    remove_fails: bool,
+    absent: bool,
+}
+
+#[async_trait]
+impl DockerRecoveryControl for RecoveryControl {
+    async fn observe(
+        &self,
+        _container_id: &str,
+    ) -> Result<Option<DockerReconcileObservation>, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("inspect".to_owned());
+        self.observation.lock().unwrap().clone()
+    }
+
+    async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.events.lock().unwrap().push("rm".to_owned());
+        if self.remove_fails {
+            Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ReconcileFailed,
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    async fn verify_absent(&self, _container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("verify-absent".to_owned());
+        Ok(self.absent)
+    }
+
+    async fn discover(&self, _service: &str) -> Result<Vec<String>, SandboxRuntimeError> {
+        Ok(Vec::new())
+    }
+
+    async fn cleanup_local_artifacts(
+        &self,
+        _request: &ReconcileRequest,
+    ) -> Result<(), SandboxRuntimeError> {
+        self.events.lock().unwrap().push("cleanup-local".to_owned());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn reconcile_maps_owned_stopped_running_exited_and_missing_artifacts() {
+    let id = &"e".repeat(64);
+    let request = reconcile_request(id);
+    let labels = recovery_labels(&request, "service-a");
+    for (state, expected, expected_events) in [
+        (
+            DockerArtifactState::Prepared,
+            ReconcileOutcome::Prepared,
+            vec!["inspect"],
+        ),
+        (
+            DockerArtifactState::Running,
+            ReconcileOutcome::Running,
+            vec!["inspect"],
+        ),
+        (
+            DockerArtifactState::Exited,
+            ReconcileOutcome::Terminated,
+            vec!["inspect", "rm", "verify-absent", "cleanup-local"],
+        ),
+    ] {
+        let control = RecoveryControl {
+            observation: Mutex::new(Ok(Some(
+                DockerReconcileObservation::new(id.to_owned(), state, labels.clone()).unwrap(),
+            ))),
+            events: Mutex::new(Vec::new()),
+            remove_fails: false,
+            absent: true,
+        };
+        assert_eq!(
+            reconcile_docker_artifact(
+                &request,
+                BackendGeneration::new(7).unwrap(),
+                "service-a",
+                &control,
+            )
+            .await
+            .unwrap(),
+            expected
+        );
+        assert_eq!(*control.events.lock().unwrap(), expected_events);
+    }
+
+    let missing = RecoveryControl {
+        observation: Mutex::new(Ok(None)),
+        events: Mutex::new(Vec::new()),
+        remove_fails: false,
+        absent: true,
+    };
+    assert_eq!(
+        reconcile_docker_artifact(
+            &request,
+            BackendGeneration::new(7).unwrap(),
+            "service-a",
+            &missing,
+        )
+        .await
+        .unwrap(),
+        ReconcileOutcome::NotFound
+    );
+    assert_eq!(
+        *missing.events.lock().unwrap(),
+        ["inspect", "cleanup-local"]
+    );
+}
+
+#[tokio::test]
+async fn reconcile_never_deletes_identity_mismatches_and_maps_uncertainty() {
+    let id = &"e".repeat(64);
+    let request = reconcile_request(id);
+    let baseline = recovery_labels(&request, "service-a");
+    for field in [
+        "io.zen-agent.service",
+        "io.zen-agent.owner",
+        "io.zen-agent.execution",
+        "io.zen-agent.lease",
+        "io.zen-agent.generation",
+        "io.zen-agent.nonce",
+        "io.zen-agent.schema",
+    ] {
+        let mut labels = baseline.clone();
+        labels.insert(field.to_owned(), "wrong".to_owned());
+        let control = RecoveryControl {
+            observation: Mutex::new(Ok(Some(
+                DockerReconcileObservation::new(id.to_owned(), DockerArtifactState::Exited, labels)
+                    .unwrap(),
+            ))),
+            events: Mutex::new(Vec::new()),
+            remove_fails: false,
+            absent: true,
+        };
+        assert_eq!(
+            reconcile_docker_artifact(
+                &request,
+                BackendGeneration::new(7).unwrap(),
+                "service-a",
+                &control,
+            )
+            .await
+            .unwrap(),
+            ReconcileOutcome::IdentityMismatch,
+            "{field}"
+        );
+        assert_eq!(*control.events.lock().unwrap(), ["inspect"]);
+    }
+
+    let reused = RecoveryControl {
+        observation: Mutex::new(Ok(Some(
+            DockerReconcileObservation::new("f".repeat(64), DockerArtifactState::Exited, baseline)
+                .unwrap(),
+        ))),
+        events: Mutex::new(Vec::new()),
+        remove_fails: false,
+        absent: true,
+    };
+    assert_eq!(
+        reconcile_docker_artifact(
+            &request,
+            BackendGeneration::new(7).unwrap(),
+            "service-a",
+            &reused,
+        )
+        .await
+        .unwrap(),
+        ReconcileOutcome::IdentityMismatch
+    );
+
+    for control in [
+        RecoveryControl {
+            observation: Mutex::new(Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ))),
+            events: Mutex::new(Vec::new()),
+            remove_fails: false,
+            absent: true,
+        },
+        RecoveryControl {
+            observation: Mutex::new(Ok(Some(
+                DockerReconcileObservation::new(
+                    id.to_owned(),
+                    DockerArtifactState::Exited,
+                    recovery_labels(&request, "service-a"),
+                )
+                .unwrap(),
+            ))),
+            events: Mutex::new(Vec::new()),
+            remove_fails: true,
+            absent: false,
+        },
+    ] {
+        assert_eq!(
+            reconcile_docker_artifact(
+                &request,
+                BackendGeneration::new(7).unwrap(),
+                "service-a",
+                &control,
+            )
+            .await
+            .unwrap_err()
+            .code(),
+            SandboxErrorCode::ReconcileFailed
+        );
+    }
+
+    let stale_generation = RecoveryControl {
+        observation: Mutex::new(Ok(None)),
+        events: Mutex::new(Vec::new()),
+        remove_fails: false,
+        absent: true,
+    };
+    assert_eq!(
+        reconcile_docker_artifact(
+            &request,
+            BackendGeneration::new(8).unwrap(),
+            "service-a",
+            &stale_generation,
+        )
+        .await
+        .unwrap(),
+        ReconcileOutcome::IdentityMismatch
+    );
+    assert!(stale_generation.events.lock().unwrap().is_empty());
+}
+
+#[test]
+fn local_breaker_starts_unavailable_and_requires_complete_disposition() {
+    let breaker = DockerLocalBreaker::new();
+    let claimed = "a".repeat(64);
+    let missing = "b".repeat(64);
+    let orphan = "c".repeat(64);
+    assert!(matches!(breaker.health(), BackendHealth::Unavailable(_)));
+    let attestation = SandboxAttestation::new(
+        zen_agent_domain::BackendKind::Docker,
+        "docker-27.3.1".to_owned(),
+        CapabilitySet::new([]),
+        None,
+        BackendGeneration::new(7).unwrap(),
+        Vec::new(),
+    )
+    .unwrap();
+    assert!(breaker
+        .complete_startup(
+            attestation.clone(),
+            BTreeSet::from([claimed.clone()]),
+            BTreeSet::from([claimed.clone(), orphan.clone()]),
+            BTreeSet::new(),
+        )
+        .is_err());
+    assert!(!breaker.is_ready());
+    breaker
+        .complete_startup(
+            attestation.clone(),
+            BTreeSet::from([claimed.clone(), missing]),
+            BTreeSet::from([claimed, orphan.clone()]),
+            BTreeSet::from([orphan]),
+        )
+        .unwrap();
+    assert_eq!(breaker.health(), BackendHealth::Ready(attestation.clone()));
+    breaker.open("cleanup uncertain");
+    assert!(!breaker.is_ready());
+    assert!(breaker
+        .complete_startup(
+            attestation,
+            BTreeSet::from(["short".to_owned()]),
+            BTreeSet::new(),
+            BTreeSet::new(),
+        )
+        .is_err());
+}
+
+#[test]
+fn reconcile_parser_is_bounded_and_distinguishes_container_states() {
+    let id = "e".repeat(64);
+    let request = reconcile_request(&id);
+    let labels = recovery_labels(&request, "service-a");
+    for (status, running, expected) in [
+        ("created", false, DockerArtifactState::Prepared),
+        ("running", true, DockerArtifactState::Running),
+        ("exited", false, DockerArtifactState::Exited),
+    ] {
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "Id": id,
+            "State": {"Status": status, "Running": running},
+            "Config": {"Labels": labels},
+        }))
+        .unwrap();
+        assert_eq!(
+            parse_docker_reconcile_observation(&bytes).unwrap().state(),
+            expected
+        );
+    }
+    assert!(parse_docker_reconcile_observation(&vec![b'x'; 1024 * 1024 + 1]).is_err());
+    assert!(parse_docker_reconcile_observation(br#"{"Id":"bad"}"#).is_err());
+}
+
+#[test]
+fn discovery_parser_accepts_only_bounded_unique_full_container_ids() {
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    assert_eq!(
+        parse_docker_discovery_ids(format!("{a}\n{b}\n").as_bytes()).unwrap(),
+        vec![a.clone(), b]
+    );
+    assert!(parse_docker_discovery_ids(format!("{a}\n{a}\n").as_bytes()).is_err());
+    assert!(parse_docker_discovery_ids(b"short\n").is_err());
+}
+
+#[test]
+fn orphan_discovery_invocation_uses_only_exact_schema_and_service_labels() {
+    let root = tempfile::tempdir().unwrap();
+    let invocation = build_docker_invocation(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &root.path().join("identity.json"),
+        ),
+        &root.path().join("docker-config"),
+        DockerOperation::DiscoverOwned("service-a".to_owned()),
+    )
+    .unwrap();
+    assert_eq!(
+        &invocation.argv()[4..],
+        [
+            "ps",
+            "--all",
+            "--no-trunc",
+            "--filter",
+            "label=io.zen-agent.schema=v0.20.0-m2",
+            "--filter",
+            "label=io.zen-agent.service=service-a",
+            "--format",
+            "{{.ID}}",
+        ]
+    );
+    assert!(!invocation.argv().iter().any(|arg| arg.contains("name=")));
 }
 
 #[test]

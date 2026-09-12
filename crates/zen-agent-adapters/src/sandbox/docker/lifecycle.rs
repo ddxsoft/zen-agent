@@ -1,17 +1,22 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use zen_agent_core::DockerSandboxProfileConfig;
 use zen_agent_domain::{
-    BoundedStdioExchange, BoundedStdioReply, ExecutionMode, SandboxErrorCode, SandboxExecRequest,
-    SandboxExecResult, SandboxRuntimeError,
+    BackendGeneration, BackendHealth, BackendKind, BoundedStdioExchange, BoundedStdioReply,
+    ExecutionMode, ReconcileOutcome, ReconcileRequest, SandboxAttestation, SandboxErrorCode,
+    SandboxExecRequest, SandboxExecResult, SandboxRuntimeError, SandboxTermination,
 };
 use zen_agent_sandbox_protocol::{ActivationMode, Frame, ProtocolLimits};
 
 use super::{
-    control, DockerAttachedProcess, DockerInvocation, DockerPreparedLease, DockerTransportError,
+    control, DockerAttachedProcess, DockerInvocation, DockerOutputCandidate, DockerPreparedLease,
+    DockerTransportError,
 };
 
 #[async_trait]
@@ -28,6 +33,407 @@ pub trait DockerLifecycleControl: Send + Sync {
     ) -> Result<Box<dyn DockerAttachedProcess>, SandboxRuntimeError>;
 
     async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockerArtifactState {
+    Prepared,
+    Running,
+    Exited,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockerReconcileObservation {
+    container_id: String,
+    state: DockerArtifactState,
+    labels: BTreeMap<String, String>,
+}
+
+impl DockerReconcileObservation {
+    pub fn new(
+        container_id: String,
+        state: DockerArtifactState,
+        labels: BTreeMap<String, String>,
+    ) -> Result<Self, SandboxRuntimeError> {
+        if !valid_container_id(&container_id)
+            || labels.is_empty()
+            || labels.len() > 32
+            || labels.iter().any(|(key, value)| {
+                key.is_empty()
+                    || key.len() > 128
+                    || value.is_empty()
+                    || value.len() > 256
+                    || key.chars().any(char::is_control)
+                    || value.chars().any(char::is_control)
+            })
+        {
+            return Err(reconcile_failed());
+        }
+        Ok(Self {
+            container_id,
+            state,
+            labels,
+        })
+    }
+
+    pub const fn state(&self) -> DockerArtifactState {
+        self.state
+    }
+
+    pub fn container_id(&self) -> &str {
+        &self.container_id
+    }
+
+    pub fn labels(&self) -> &BTreeMap<String, String> {
+        &self.labels
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReconcileInspectWire {
+    #[serde(rename = "Id")]
+    id: String,
+    #[serde(rename = "State")]
+    state: ReconcileStateWire,
+    #[serde(rename = "Config")]
+    config: ReconcileConfigWire,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReconcileStateWire {
+    #[serde(rename = "Status")]
+    status: String,
+    #[serde(rename = "Running")]
+    running: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReconcileConfigWire {
+    #[serde(rename = "Labels")]
+    labels: BTreeMap<String, String>,
+}
+
+pub fn parse_docker_reconcile_observation(
+    bytes: &[u8],
+) -> Result<DockerReconcileObservation, SandboxRuntimeError> {
+    if bytes.is_empty() || bytes.len() > 1024 * 1024 {
+        return Err(reconcile_failed());
+    }
+    let wire: ReconcileInspectWire =
+        serde_json::from_slice(bytes).map_err(|_| reconcile_failed())?;
+    let state = match (wire.state.status.as_str(), wire.state.running) {
+        ("created", false) => DockerArtifactState::Prepared,
+        ("running", true) => DockerArtifactState::Running,
+        ("exited" | "dead", false) => DockerArtifactState::Exited,
+        _ => return Err(reconcile_failed()),
+    };
+    DockerReconcileObservation::new(wire.id, state, wire.config.labels)
+}
+
+pub fn parse_docker_discovery_ids(bytes: &[u8]) -> Result<Vec<String>, SandboxRuntimeError> {
+    if bytes.len() > 1024 * 1024 {
+        return Err(reconcile_failed());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| reconcile_failed())?;
+    let mut ids = Vec::new();
+    let mut unique = BTreeSet::new();
+    for line in text.lines() {
+        let id = line.trim_end_matches('\r');
+        if ids.len() == 4096 || !valid_container_id(id) || !unique.insert(id.to_owned()) {
+            return Err(reconcile_failed());
+        }
+        ids.push(id.to_owned());
+    }
+    ids.sort();
+    Ok(ids)
+}
+
+#[async_trait]
+pub trait DockerRecoveryControl: Send + Sync {
+    async fn observe(
+        &self,
+        container_id: &str,
+    ) -> Result<Option<DockerReconcileObservation>, SandboxRuntimeError>;
+
+    async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError>;
+
+    async fn verify_absent(&self, container_id: &str) -> Result<bool, SandboxRuntimeError>;
+
+    async fn discover(&self, service_instance: &str) -> Result<Vec<String>, SandboxRuntimeError>;
+
+    async fn cleanup_local_artifacts(
+        &self,
+        request: &ReconcileRequest,
+    ) -> Result<(), SandboxRuntimeError>;
+}
+
+#[async_trait]
+pub trait DockerSuccessfulOutputControl: Send + Sync {
+    async fn copy_output(&self, container_id: &str) -> Result<Vec<u8>, SandboxRuntimeError>;
+
+    async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError>;
+
+    async fn verify_absent(&self, container_id: &str) -> Result<bool, SandboxRuntimeError>;
+}
+
+pub async fn reconcile_docker_artifact<C: DockerRecoveryControl>(
+    request: &ReconcileRequest,
+    expected_generation: BackendGeneration,
+    service_instance: &str,
+    control: &C,
+) -> Result<ReconcileOutcome, SandboxRuntimeError> {
+    if request.backend() != BackendKind::Docker || !valid_service_instance(service_instance) {
+        return Err(reconcile_failed());
+    }
+    if request.backend_generation() != expected_generation {
+        return Ok(ReconcileOutcome::IdentityMismatch);
+    }
+    let container_id = request
+        .artifact_identity()
+        .as_str()
+        .strip_prefix("docker-container:v1:")
+        .filter(|value| valid_container_id(value))
+        .ok_or_else(reconcile_failed)?;
+    let observation = control
+        .observe(container_id)
+        .await
+        .map_err(|_| reconcile_failed())?;
+    let Some(observation) = observation else {
+        control
+            .cleanup_local_artifacts(request)
+            .await
+            .map_err(|_| reconcile_failed())?;
+        return Ok(ReconcileOutcome::NotFound);
+    };
+    if !observation_matches(&observation, request, service_instance, container_id) {
+        return Ok(ReconcileOutcome::IdentityMismatch);
+    }
+    match observation.state {
+        DockerArtifactState::Prepared => Ok(ReconcileOutcome::Prepared),
+        DockerArtifactState::Running => Ok(ReconcileOutcome::Running),
+        DockerArtifactState::Exited => {
+            control
+                .remove(container_id)
+                .await
+                .map_err(|_| reconcile_failed())?;
+            if !control
+                .verify_absent(container_id)
+                .await
+                .map_err(|_| reconcile_failed())?
+            {
+                return Err(reconcile_failed());
+            }
+            control
+                .cleanup_local_artifacts(request)
+                .await
+                .map_err(|_| reconcile_failed())?;
+            Ok(ReconcileOutcome::Terminated)
+        }
+    }
+}
+
+pub async fn terminate_prepared_docker_lease<C: DockerRecoveryControl>(
+    prepared: &mut DockerPreparedLease,
+    control: &C,
+) -> Result<SandboxTermination, SandboxRuntimeError> {
+    if matches!(
+        prepared.lease().state(),
+        zen_agent_domain::SandboxLeaseState::Terminated
+    ) {
+        return Ok(SandboxTermination::AlreadyTerminated);
+    }
+    let container_id = prepared.container_id().to_owned();
+    let already_absent = control
+        .verify_absent(&container_id)
+        .await
+        .map_err(|_| termination_failed())?;
+    if !already_absent {
+        control
+            .remove(&container_id)
+            .await
+            .map_err(|_| termination_failed())?;
+        if !control
+            .verify_absent(&container_id)
+            .await
+            .map_err(|_| termination_failed())?
+        {
+            return Err(termination_failed());
+        }
+    }
+    prepared
+        .discard_snapshot()
+        .map_err(|_| termination_failed())?;
+    Ok(prepared.lease_mut().mark_terminated())
+}
+
+pub async fn collect_successful_docker_lease<C: DockerSuccessfulOutputControl>(
+    prepared: &mut DockerPreparedLease,
+    control: &C,
+) -> Result<DockerOutputCandidate, SandboxRuntimeError> {
+    if prepared.lease().state() != zen_agent_domain::SandboxLeaseState::Running {
+        return Err(termination_failed());
+    }
+    let container_id = prepared.container_id().to_owned();
+    let newly_staged = !prepared.has_pending_output();
+    if newly_staged {
+        let tar = control
+            .copy_output(&container_id)
+            .await
+            .map_err(|_| termination_failed())?;
+        prepared.stage_output(tar)?;
+        control
+            .remove(&container_id)
+            .await
+            .map_err(|_| termination_failed())?;
+    } else if !control
+        .verify_absent(&container_id)
+        .await
+        .map_err(|_| termination_failed())?
+    {
+        control
+            .remove(&container_id)
+            .await
+            .map_err(|_| termination_failed())?;
+    }
+    if !control
+        .verify_absent(&container_id)
+        .await
+        .map_err(|_| termination_failed())?
+    {
+        return Err(termination_failed());
+    }
+    prepared.discard_snapshot_preserving_output()?;
+    prepared.lease_mut().mark_terminated();
+    prepared
+        .take_pending_output()
+        .ok_or_else(termination_failed)
+}
+
+fn observation_matches(
+    observation: &DockerReconcileObservation,
+    request: &ReconcileRequest,
+    service_instance: &str,
+    container_id: &str,
+) -> bool {
+    let expected = [
+        ("io.zen-agent.schema", "v0.20.0-m2".to_owned()),
+        ("io.zen-agent.execution", request.execution_id().to_string()),
+        ("io.zen-agent.lease", request.lease_id().to_string()),
+        (
+            "io.zen-agent.owner",
+            raw_digest(request.owner_token().as_str()),
+        ),
+        ("io.zen-agent.nonce", raw_digest(request.nonce().as_str())),
+        (
+            "io.zen-agent.generation",
+            request.backend_generation().value().to_string(),
+        ),
+        ("io.zen-agent.service", service_instance.to_owned()),
+    ];
+    observation.container_id == container_id
+        && expected.iter().all(|(key, value)| {
+            observation
+                .labels
+                .get(*key)
+                .is_some_and(|actual| actual == value)
+        })
+}
+
+pub struct DockerLocalBreaker {
+    health: Mutex<BackendHealth>,
+}
+
+impl Default for DockerLocalBreaker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DockerLocalBreaker {
+    pub fn new() -> Self {
+        Self {
+            health: Mutex::new(BackendHealth::Unavailable(reconcile_failed())),
+        }
+    }
+
+    pub fn health(&self) -> BackendHealth {
+        self.health.lock().expect("breaker mutex poisoned").clone()
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.health().is_ready()
+    }
+
+    pub fn open(&self, reason: &str) {
+        let digest = raw_digest(if reason.len() <= 4096 {
+            reason
+        } else {
+            "oversized-recovery-reason"
+        });
+        let error = SandboxRuntimeError::new(
+            SandboxErrorCode::ReconcileFailed,
+            format!("docker recovery unavailable: {digest}"),
+        )
+        .unwrap_or_else(|error| error);
+        *self.health.lock().expect("breaker mutex poisoned") = BackendHealth::Unavailable(error);
+    }
+
+    pub fn complete_startup(
+        &self,
+        attestation: SandboxAttestation,
+        reconciled_claims: BTreeSet<String>,
+        discovered: BTreeSet<String>,
+        disposed_unclaimed: BTreeSet<String>,
+    ) -> Result<(), SandboxRuntimeError> {
+        if reconciled_claims.len() > 4096
+            || discovered.len() > 4096
+            || disposed_unclaimed.len() > 4096
+            || reconciled_claims
+                .iter()
+                .chain(&discovered)
+                .chain(&disposed_unclaimed)
+                .any(|id| !valid_container_id(id))
+            || !disposed_unclaimed.is_subset(&discovered)
+            || !reconciled_claims.is_disjoint(&disposed_unclaimed)
+            || !discovered
+                .iter()
+                .all(|id| reconciled_claims.contains(id) || disposed_unclaimed.contains(id))
+        {
+            self.open("incomplete startup reconciliation");
+            return Err(reconcile_failed());
+        }
+        *self.health.lock().expect("breaker mutex poisoned") = BackendHealth::Ready(attestation);
+        Ok(())
+    }
+}
+
+fn valid_container_id(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn valid_service_instance(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 256
+        && value.trim() == value
+        && !value.chars().any(char::is_control)
+}
+
+fn raw_digest(value: &str) -> String {
+    format!("sha256:{:x}", Sha256::digest(value.as_bytes()))
+}
+
+fn reconcile_failed() -> SandboxRuntimeError {
+    SandboxRuntimeError::from_code(SandboxErrorCode::ReconcileFailed)
+}
+
+fn termination_failed() -> SandboxRuntimeError {
+    SandboxRuntimeError::from_code(SandboxErrorCode::TerminationFailed)
 }
 
 pub fn build_docker_start_invocation(

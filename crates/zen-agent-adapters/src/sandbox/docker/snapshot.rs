@@ -166,7 +166,7 @@ impl DockerSealedSnapshot {
         Ok(())
     }
 
-    pub(crate) fn discard(self) -> Result<(), SandboxRuntimeError> {
+    pub(crate) fn discard(&self) -> Result<(), SandboxRuntimeError> {
         self.revalidate()?;
         let snapshot_parent = self.root.parent().ok_or_else(backend_unavailable)?;
         let execution_root = snapshot_parent.parent().ok_or_else(backend_unavailable)?;
@@ -178,6 +178,31 @@ impl DockerSealedSnapshot {
         }
         discard_directory(execution_root, docker_root);
         if execution_root.exists() {
+            return Err(backend_unavailable());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stage_output_tar<R: Read>(
+        &self,
+        execution: &ExecutionIdentity,
+        reader: R,
+        limits: DockerOutputLimits,
+    ) -> Result<DockerOutputCandidate, SandboxRuntimeError> {
+        DockerSnapshotStore::new(self.policy.clone(), limits.max_entries)?
+            .stage_output_tar(execution, reader, limits)
+    }
+
+    pub(crate) fn discard_inputs_preserving_output(&self) -> Result<(), SandboxRuntimeError> {
+        self.revalidate()?;
+        let snapshot_parent = self.root.parent().ok_or_else(backend_unavailable)?;
+        let execution_root = snapshot_parent.parent().ok_or_else(backend_unavailable)?;
+        let control_root = execution_root.join("control");
+        discard_directory(snapshot_parent, execution_root);
+        if control_root.exists() {
+            discard_directory(&control_root, execution_root);
+        }
+        if snapshot_parent.exists() || control_root.exists() {
             return Err(backend_unavailable());
         }
         Ok(())
@@ -243,6 +268,28 @@ impl DockerSnapshotStore {
 
     pub fn authority_digest(&self) -> &SecurityDigest {
         &self.authority_digest
+    }
+
+    pub(crate) fn discard_reconciled_execution(
+        &self,
+        execution: &ExecutionIdentity,
+    ) -> Result<(), SandboxRuntimeError> {
+        let execution_root = self.execution_root(execution)?;
+        if !execution_root.exists() {
+            return Ok(());
+        }
+        let docker_root = execution_root.parent().ok_or_else(backend_unavailable)?;
+        let metadata =
+            std::fs::symlink_metadata(&execution_root).map_err(|_| backend_unavailable())?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(backend_unavailable());
+        }
+        verify_tree_authority(&execution_root, &self.policy)?;
+        discard_directory(&execution_root, docker_root);
+        if execution_root.exists() {
+            return Err(backend_unavailable());
+        }
+        Ok(())
     }
 
     pub fn seal(
