@@ -665,7 +665,7 @@ fn run_production_control_probe(version: &serde_json::Value) -> ProductionProbeO
         cpu_millis: 1000,
         pids_limit: 32,
         tmpfs_mb: 1,
-        writable_layer_mb: 1,
+        writable_layer_mb: 0,
         scratch_mb: 1,
         output_mb: 1,
         timeout_seconds: 15,
@@ -1578,6 +1578,7 @@ fn run_live_preflight() -> LiveResult {
 fn snapshot_swap_check() -> (bool, bool, String) {
     let source = tempfile::tempdir().expect("snapshot source");
     let service = tempfile::tempdir().expect("snapshot service root");
+    protect_live_service_root(service.path());
     let path = source.path().join("input");
     if std::fs::write(&path, b"trusted").is_err() {
         return (false, false, "0".repeat(64));
@@ -2376,7 +2377,7 @@ fn cli_identity_profile(
         cpu_millis: 1000,
         pids_limit: 32,
         tmpfs_mb: 1,
-        writable_layer_mb: 1,
+        writable_layer_mb: 0,
         scratch_mb: 1,
         output_mb: 1,
         timeout_seconds: 15,
