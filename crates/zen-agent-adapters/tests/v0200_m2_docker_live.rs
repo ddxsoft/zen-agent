@@ -123,7 +123,7 @@ fn live_workload_bundles_bind_the_payload_bytes_they_execute() {
         .expect("stage live workload bundles");
 
     assert_eq!(bundles.len(), 4);
-    for bundle in bundles.values() {
+    for (kind, bundle) in &bundles {
         let manifest =
             WorkloadBundleManifest::load_and_verify_linux_abi(&bundle.root, "linux/amd64")
                 .expect("generated bundle must satisfy the production ABI verifier");
@@ -131,6 +131,18 @@ fn live_workload_bundles_bind_the_payload_bytes_they_execute() {
         assert_eq!(
             manifest.entry_sha256,
             format!("sha256:{:x}", Sha256::digest(entry))
+        );
+        assert_eq!(
+            bundle.activation_argv.first(),
+            Some(&format!("/.zen-bundle/{}", manifest.entry))
+        );
+        assert_eq!(
+            bundle.mode,
+            if *kind == "mcp" {
+                ActivationMode::ProcessSession
+            } else {
+                ActivationMode::OneShot
+            }
         );
     }
 }
@@ -145,6 +157,25 @@ fn windows_native_live_scenario_uses_a_fixed_digest_bound_pe_fixture() {
     assert!(
         !live.contains("std::env::current_exe()\n        .ok()\n        .map(|path| docker_probe")
     );
+}
+
+#[test]
+fn workload_bundle_live_scenarios_use_sandbox_init_framed_activation() {
+    let live = source("crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs");
+    let helper = live
+        .rsplit_once("fn docker_workload_bundle_probe(")
+        .and_then(|(_, tail)| tail.split_once("fn blocked_probe_result"))
+        .map(|(helper, _)| helper)
+        .expect("workload bundle live helper");
+    let probe = source("packaging/sandbox/v0.20.0/live-probe.rs");
+
+    assert!(helper.contains("/usr/local/bin/zen-agent-sandbox-init"));
+    assert!(helper.contains("drive_one_shot_attached"));
+    assert!(helper.contains("DockerAttachedSession::start_with_expected_identity"));
+    assert!(helper.contains("ActivationMode::ProcessSession"));
+    assert!(!helper.contains("\"run\".to_owned()"));
+    assert!(!helper.contains("bundle.entrypoint.clone()"));
+    assert!(probe.contains("Some(\"mcp-session\")"));
 }
 
 #[test]
@@ -367,8 +398,9 @@ struct ProbeResult {
 
 struct LiveWorkloadBundle {
     root: PathBuf,
-    entrypoint: String,
-    arguments: Vec<String>,
+    activation_argv: Vec<String>,
+    mode: ActivationMode,
+    entry_digest: String,
     manifest_digest: String,
 }
 
@@ -585,7 +617,7 @@ fn stage_live_workload_bundles(
     for (kind, entry, arguments) in [
         ("static", "bin/static-tool", vec!["success".to_owned()]),
         ("plugin", "bin/plugin", vec!["plugin".to_owned()]),
-        ("mcp", "bin/mcp-server", vec!["mcp".to_owned()]),
+        ("mcp", "bin/mcp-server", vec!["mcp-session".to_owned()]),
     ] {
         let root = bundles_root.join(kind);
         let entry_path = root.join(entry);
@@ -607,8 +639,15 @@ fn stage_live_workload_bundles(
             kind,
             LiveWorkloadBundle {
                 root,
-                entrypoint: format!("/.zen-bundle/{entry}"),
-                arguments,
+                activation_argv: std::iter::once(format!("/.zen-bundle/{entry}"))
+                    .chain(arguments)
+                    .collect(),
+                mode: if kind == "mcp" {
+                    ActivationMode::ProcessSession
+                } else {
+                    ActivationMode::OneShot
+                },
+                entry_digest: payload_digest.clone(),
                 manifest_digest: format!("{:x}", Sha256::digest(&manifest_bytes)),
             },
         );
@@ -640,8 +679,9 @@ fn stage_live_workload_bundles(
         "script",
         LiveWorkloadBundle {
             root,
-            entrypoint: "/.zen-bundle/bin/zen-script".to_owned(),
-            arguments: vec!["/.zen-bundle/app/main.zen-script".to_owned()],
+            activation_argv: vec!["/.zen-bundle/app/main.zen-script".to_owned()],
+            mode: ActivationMode::OneShot,
+            entry_digest: format!("sha256:{:x}", Sha256::digest(script)),
             manifest_digest: format!("{:x}", Sha256::digest(&manifest_bytes)),
         },
     );
@@ -3065,9 +3105,132 @@ fn docker_workload_bundle_probe(
     bundle: &LiveWorkloadBundle,
     control_root: &Path,
 ) -> ProbeResult {
-    let mut arguments = vec![
-        "run".to_owned(),
-        "--rm".to_owned(),
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(_) => return blocked_probe_result(),
+    };
+    runtime.block_on(async {
+        let name = format!(
+            "zen-m2-bundle-{}-{}",
+            std::process::id(),
+            &bundle.manifest_digest[..8]
+        );
+        let container_id = match create_workload_bundle_container(
+            cli,
+            endpoint,
+            image,
+            bundle,
+            control_root,
+            &name,
+        ) {
+            Ok(id) => id,
+            Err(_) => return blocked_probe_result(),
+        };
+        let limits = ProtocolLimits::new(64 * 1024, 1024 * 1024, 1024 * 1024, 64 * 1024)
+            .expect("fixed protocol limits");
+        let activation = Frame::Activate {
+            request_digest: activation_request_digest(&bundle.activation_argv, &[])
+                .expect("controlled activation digest"),
+            mode: bundle.mode,
+            argv: bundle.activation_argv.clone(),
+            working_directory: "/".to_owned(),
+            environment: Default::default(),
+            max_output_bytes: 64 * 1024,
+            ttl_ms: (bundle.mode == ActivationMode::ProcessSession).then_some(5_000),
+            stdin: Vec::new(),
+        };
+        let transport = ProcessDockerCliTransport;
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let protocol_ok = match attached_invocation(cli, endpoint, control_root, &container_id) {
+            Ok(invocation) => match transport.spawn_attached(invocation).await {
+                Ok(mut attached) if bundle.mode == ActivationMode::OneShot => {
+                    match drive_one_shot_attached(
+                        attached.as_mut(),
+                        activation,
+                        limits,
+                        64 * 1024,
+                        Duration::from_secs(5),
+                    )
+                    .await
+                    {
+                        Ok(result) => {
+                            stdout.extend_from_slice(result.stdout());
+                            stderr.extend_from_slice(result.stderr());
+                            result.exit_code() == 0 && !result.truncated()
+                        }
+                        Err(_) => false,
+                    }
+                }
+                Ok(attached) => {
+                    match DockerAttachedSession::start_with_expected_identity(
+                        attached,
+                        activation,
+                        limits,
+                        64 * 1024,
+                        Duration::from_secs(5),
+                        &bundle.entry_digest,
+                    )
+                    .await
+                    {
+                        Ok(mut session) => {
+                            let exchange = session
+                                .exchange(
+                                    BoundedStdioExchange::new(
+                                        b"{\"jsonrpc\":\"2.0\",\"id\":1}\n".to_vec(),
+                                        2_000,
+                                        64 * 1024,
+                                    )
+                                    .expect("controlled MCP exchange"),
+                                )
+                                .await;
+                            let exchange_ok = match exchange {
+                                Ok(reply) => {
+                                    stdout.extend_from_slice(reply.payload());
+                                    !reply.truncated()
+                                }
+                                Err(_) => false,
+                            };
+                            session.terminate().await;
+                            exchange_ok
+                        }
+                        Err(_) => false,
+                    }
+                }
+                Err(_) => false,
+            },
+            Err(_) => false,
+        };
+        let removed = remove_and_verify_absent(cli, endpoint, control_root, &container_id);
+        let mut observation = bundle.manifest_digest.as_bytes().to_vec();
+        observation.extend_from_slice(&stdout);
+        observation.extend_from_slice(&stderr);
+        observation
+            .extend_from_slice(format!(";protocol={protocol_ok};removed={removed}").as_bytes());
+        ProbeResult {
+            success: protocol_ok && removed,
+            stdout,
+            digest: format!("{:x}", Sha256::digest(observation)),
+        }
+    })
+}
+
+fn create_workload_bundle_container(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    bundle: &LiveWorkloadBundle,
+    control_root: &Path,
+    name: &str,
+) -> Result<String, ()> {
+    let arguments = vec![
+        "create".to_owned(),
+        "--interactive".to_owned(),
+        "--name".to_owned(),
+        name.to_owned(),
         "--label".to_owned(),
         format!("io.zen-agent.live={}", live_run_identity()),
         "--pull".to_owned(),
@@ -3094,29 +3257,18 @@ fn docker_workload_bundle_probe(
             "type=bind,src={},dst=/.zen-bundle,readonly",
             bundle.root.display()
         ),
-        "--entrypoint".to_owned(),
-        bundle.entrypoint.clone(),
+        "--entrypoint=/usr/local/bin/zen-agent-sandbox-init".to_owned(),
         image.to_owned(),
+        "--protocol".to_owned(),
+        "v1".to_owned(),
     ];
-    arguments.extend(bundle.arguments.iter().cloned());
-    let output = Command::new(cli)
-        .env_clear()
-        .args(["--host", endpoint, "--config"])
-        .arg(control_root)
-        .args(&arguments)
-        .output();
-    match output {
-        Ok(output) => {
-            let mut log = bundle.manifest_digest.as_bytes().to_vec();
-            log.extend_from_slice(&output.stdout);
-            log.extend_from_slice(&output.stderr);
-            ProbeResult {
-                success: output.status.success(),
-                stdout: output.stdout,
-                digest: format!("{:x}", Sha256::digest(log)),
-            }
-        }
-        Err(_) => blocked_probe_result(),
+    let refs = arguments.iter().map(String::as_str).collect::<Vec<_>>();
+    let bytes = docker_raw(cli, endpoint, control_root, &refs)?;
+    let id = String::from_utf8(bytes).map_err(|_| ())?.trim().to_owned();
+    if id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(id)
+    } else {
+        Err(())
     }
 }
 

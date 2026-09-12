@@ -1,6 +1,6 @@
 use std::env;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::process::{self, Command};
 use std::time::Duration;
@@ -154,6 +154,19 @@ fn main() {
         })(),
         Some("plugin") => io::stdout().write_all(b"plugin-ok"),
         Some("mcp") => io::stdout().write_all(b"{\"jsonrpc\":\"2.0\",\"result\":{}}\n"),
+        Some("mcp-session") => (|| -> io::Result<()> {
+            let stdin = io::stdin();
+            let mut stdout = io::stdout().lock();
+            for line in stdin.lock().lines() {
+                let request = line?;
+                if request.is_empty() {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "empty request"));
+                }
+                stdout.write_all(b"{\"jsonrpc\":\"2.0\",\"result\":{}}\n")?;
+                stdout.flush()?;
+            }
+            Ok(())
+        })(),
         Some("protocol") => {
             run_protocol(arguments.get(1).map(String::as_str).unwrap_or("probe-live"))
         }
