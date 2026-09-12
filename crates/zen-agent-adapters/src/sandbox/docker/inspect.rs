@@ -137,6 +137,10 @@ pub fn verify_docker_prepared_inspect(
             input.snapshot_root().to_string_lossy().into_owned(),
         ),
         (
+            "/.zen-bundle".to_owned(),
+            input.bundle_root().to_string_lossy().into_owned(),
+        ),
+        (
             "/etc/hosts".to_owned(),
             input
                 .control_root()

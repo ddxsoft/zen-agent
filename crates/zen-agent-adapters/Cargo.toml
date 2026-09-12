@@ -32,6 +32,7 @@ full = [
   "dep:tokio",
   "dep:toml",
   "dep:zen-agent-core",
+  "dep:zen-agent-sandbox-init",
 ]
 
 [dependencies]
@@ -57,6 +58,7 @@ zen-agent-domain = { path = "../zen-agent-domain", optional = true }
 zen-agent-core = { path = "../zen-agent-core", optional = true }
 zen-agent-ports = { path = "../zen-agent-ports", optional = true }
 zen-agent-sandbox-protocol = { path = "../zen-agent-sandbox-protocol" }
+zen-agent-sandbox-init = { path = "../../bins/zen-agent-sandbox-init", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

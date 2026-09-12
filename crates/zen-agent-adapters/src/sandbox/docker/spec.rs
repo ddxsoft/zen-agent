@@ -19,6 +19,7 @@ pub struct DockerPreparedSpecInput {
     generation: u64,
     service_instance: String,
     snapshot_root: PathBuf,
+    bundle_root: PathBuf,
     control_root: PathBuf,
     allow_children: bool,
     resource_limits: Option<ResourceLimits>,
@@ -35,6 +36,7 @@ impl DockerPreparedSpecInput {
         generation: u64,
         service_instance: impl Into<String>,
         snapshot_root: &Path,
+        bundle_root: &Path,
         control_root: &Path,
         allow_children: bool,
     ) -> Result<Self, SandboxRuntimeError> {
@@ -48,6 +50,8 @@ impl DockerPreparedSpecInput {
             || service_instance.len() > 128
             || service_instance.chars().any(char::is_control)
             || !safe_mount_root(snapshot_root)
+            || !safe_mount_root(bundle_root)
+            || !bundle_root.starts_with(snapshot_root)
             || !safe_mount_root(control_root)
         {
             return Err(capability_mismatch());
@@ -59,6 +63,8 @@ impl DockerPreparedSpecInput {
                 return Err(capability_mismatch());
             }
         }
+        zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify(bundle_root)
+            .map_err(|_| capability_mismatch())?;
         Ok(Self {
             execution_id,
             lease_id,
@@ -68,6 +74,7 @@ impl DockerPreparedSpecInput {
             generation,
             service_instance,
             snapshot_root: snapshot_root.to_path_buf(),
+            bundle_root: bundle_root.to_path_buf(),
             control_root: control_root.to_path_buf(),
             allow_children,
             resource_limits: None,
@@ -121,6 +128,9 @@ impl DockerPreparedSpecInput {
     }
     pub(crate) fn control_root(&self) -> &Path {
         &self.control_root
+    }
+    pub(crate) fn bundle_root(&self) -> &Path {
+        &self.bundle_root
     }
     pub(crate) const fn allow_children(&self) -> bool {
         self.allow_children
@@ -198,6 +208,7 @@ pub fn build_docker_create_invocation(
             config.inode_limits.output
         ),
         bind_mount(&input.snapshot_root, "/workspace")?,
+        bind_mount(&input.bundle_root, "/.zen-bundle")?,
         bind_mount(&input.control_root.join("hosts"), "/etc/hosts")?,
         bind_mount(&input.control_root.join("hostname"), "/etc/hostname")?,
         bind_mount(&input.control_root.join("resolv.conf"), "/etc/resolv.conf")?,

@@ -173,6 +173,25 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
     }
     let control_root = exact_control_root(&snapshot)?;
     let working_directory = project_workspace_path(plan, plan.working_directory().display_path())?;
+    let authorization_root = std::fs::canonicalize(plan.authorization_root().display_path())
+        .map_err(|_| capability_mismatch())?;
+    let executable = std::fs::canonicalize(plan.executable().display_path())
+        .map_err(|_| capability_mismatch())?;
+    let bundle_source = executable.parent().ok_or_else(capability_mismatch)?;
+    let bundle_relative = bundle_source
+        .strip_prefix(&authorization_root)
+        .map_err(|_| capability_mismatch())?;
+    let bundle_root = snapshot.root().join(bundle_relative);
+    let bundle_manifest =
+        zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify(&bundle_root)
+            .map_err(|_| capability_mismatch())?;
+    let executable_name = executable
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(capability_mismatch)?;
+    if bundle_manifest.entry != executable_name {
+        return Err(capability_mismatch());
+    }
     let executable_identity = plan
         .executable()
         .resource_identity()
@@ -195,6 +214,7 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
         generation.value(),
         service_instance,
         snapshot.root(),
+        &bundle_root,
         control_root,
         plan.process().allow_children,
     )?

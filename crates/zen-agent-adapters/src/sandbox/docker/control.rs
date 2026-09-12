@@ -135,6 +135,14 @@ pub fn build_docker_invocation(
                 "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
                 config.tmpfs_mb, config.inode_limits.tmpfs
             ),
+            format!(
+                "--tmpfs=/scratch:rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
+                config.scratch_mb, config.inode_limits.scratch
+            ),
+            format!(
+                "--tmpfs=/output:rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
+                config.output_mb, config.inode_limits.output
+            ),
             config.image.clone(),
         ]),
         DockerOperation::ContainerInspect(id) => {
@@ -360,7 +368,24 @@ pub struct DockerImageIdentity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DockerCanaryIdentity {
     pub container_id: String,
-    pub proven_controls: CapabilitySet,
+    pub daemon_controls: CapabilitySet,
+}
+
+/// Combines controls observed from the disposable Docker canary with controls enforced by the
+/// adapter's snapshot, activation-protocol, lifecycle, and output-staging paths. Keeping the two
+/// sets separate prevents a Docker inspect result from claiming host-side guarantees that it
+/// cannot observe.
+pub fn docker_adapter_supported_controls(canary: &DockerCanaryIdentity) -> CapabilitySet {
+    CapabilitySet::new(canary.daemon_controls.iter().chain([
+        SandboxControl::FilesystemPolicy,
+        SandboxControl::EnvironmentAllowlist,
+        SandboxControl::SuspendedStart,
+        SandboxControl::DiskLimit,
+        SandboxControl::ScratchLimit,
+        SandboxControl::WallClockLimit,
+        SandboxControl::InputLimit,
+        SandboxControl::OutputLimit,
+    ]))
 }
 
 #[derive(Deserialize)]
@@ -397,10 +422,29 @@ pub fn parse_docker_canary_identity(
     }
     let wire: CanaryWire = serde_json::from_slice(bytes).map_err(|_| backend_unavailable())?;
     validate_container_id(&wire.id).map_err(|_| backend_unavailable())?;
-    let expected_tmpfs = format!(
-        "rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
-        config.tmpfs_mb, config.inode_limits.tmpfs
-    );
+    let expected_tmpfs = BTreeMap::from([
+        (
+            "/tmp",
+            format!(
+                "rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
+                config.tmpfs_mb, config.inode_limits.tmpfs
+            ),
+        ),
+        (
+            "/scratch",
+            format!(
+                "rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
+                config.scratch_mb, config.inode_limits.scratch
+            ),
+        ),
+        (
+            "/output",
+            format!(
+                "rw,noexec,nosuid,nodev,size={}m,nr_inodes={}",
+                config.output_mb, config.inode_limits.output
+            ),
+        ),
+    ]);
     let user = format!(
         "{}:{}",
         config.container_identity.uid, config.container_identity.gid
@@ -423,15 +467,17 @@ pub fn parse_docker_canary_identity(
             .as_deref()
             .is_some_and(|values| values.iter().any(|value| value == "no-new-privileges"))
         || wire.user != user
-        || wire.tmpfs.get("/tmp") != Some(&expected_tmpfs)
-        || wire.tmpfs.len() != 1
+        || wire.tmpfs.len() != expected_tmpfs.len()
+        || expected_tmpfs
+            .iter()
+            .any(|(target, options)| wire.tmpfs.get(*target) != Some(options))
         || !no_shm_mount
     {
         return Err(backend_unavailable());
     }
     Ok(DockerCanaryIdentity {
         container_id: wire.id,
-        proven_controls: CapabilitySet::new([
+        daemon_controls: CapabilitySet::new([
             SandboxControl::ReadOnlyRoot,
             SandboxControl::NetworkIsolation,
             SandboxControl::ProcessTreeContainment,
@@ -1546,7 +1592,8 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             return Err(backend_unavailable());
         }
         self.invoke(DockerOperation::Version).await?;
-        if !canary.proven_controls.is_superset(required) {
+        let supported_controls = docker_adapter_supported_controls(&canary);
+        if !supported_controls.is_superset(required) {
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::CapabilityMismatch,
             ));
@@ -1589,7 +1636,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         SandboxAttestation::new(
             zen_agent_domain::BackendKind::Docker,
             format!("docker-{}", version.server_version),
-            canary.proven_controls,
+            supported_controls,
             Some(
                 SecurityDigest::parse(self.config.image_identity.manifest_digest.clone())
                     .map_err(|_| image_stale())?,

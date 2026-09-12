@@ -105,12 +105,74 @@ fn profile_limits() -> ResourceLimits {
     .unwrap()
 }
 
+fn service_policy(root: &std::path::Path) -> zen_agent_adapters::DockerServiceRootPolicy {
+    #[cfg(windows)]
+    protect_fixture_dacl(root);
+    inspect_docker_service_root_policy(root).unwrap()
+}
+
+fn write_bundle_fixture(root: &std::path::Path) {
+    std::fs::create_dir_all(root).unwrap();
+    std::fs::write(root.join("tool"), b"abc").unwrap();
+    let manifest = serde_json::json!({
+        "schema_revision": "v0.20.0-workload-bundle-v1",
+        "platform": "linux",
+        "entry": "tool",
+        "entry_sha256": format!("sha256:{:x}", Sha256::digest(b"abc")),
+        "interpreter": null,
+        "dependencies": []
+    });
+    std::fs::write(
+        root.join("manifest.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+}
+
+#[cfg(windows)]
+fn protect_fixture_dacl(root: &std::path::Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+    use windows_sys::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION};
+
+    let owner = inspect_docker_service_root_policy(root)
+        .unwrap()
+        .service_identity;
+    let sddl = format!("D:P(A;OICI;FA;;;{owner})")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    let mut descriptor = std::ptr::null_mut();
+    assert_ne!(
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        },
+        0
+    );
+    let wide_path = root
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    assert_ne!(
+        unsafe { SetFileSecurityW(wide_path.as_ptr(), DACL_SECURITY_INFORMATION, descriptor) },
+        0
+    );
+    unsafe { LocalFree(descriptor.cast()) };
+}
+
 #[test]
 fn create_argv_is_complete_deterministic_and_contains_no_raw_authority() {
     let root = tempfile::tempdir().unwrap();
     let snapshot = root.path().join("snapshot").join("abc");
     let control = root.path().join("control");
-    std::fs::create_dir_all(&snapshot).unwrap();
+    write_bundle_fixture(&snapshot);
     std::fs::create_dir(&control).unwrap();
     for name in ["hosts", "hostname", "resolv.conf"] {
         std::fs::write(control.join(name), b"").unwrap();
@@ -123,6 +185,7 @@ fn create_argv_is_complete_deterministic_and_contains_no_raw_authority() {
         digest('3'),
         7,
         "service-a",
+        &snapshot,
         &snapshot,
         &control,
         false,
@@ -176,6 +239,11 @@ fn create_argv_is_complete_deterministic_and_contains_no_raw_authority() {
         .iter()
         .any(|arg| arg == "pull" || arg == "build" || arg == "login"));
     assert!(!argv.iter().any(|arg| arg.starts_with("--storage-opt")));
+    assert!(argv.iter().any(|arg| arg
+        == &format!(
+            "--mount=type=bind,source={},target=/.zen-bundle,readonly",
+            snapshot.display()
+        )));
     assert_eq!(
         &argv[argv.len() - 3..],
         [
@@ -195,7 +263,7 @@ fn create_argv_uses_narrow_plan_limits_instead_of_profile_ceilings() {
     let root = tempfile::tempdir().unwrap();
     let snapshot = root.path().join("snapshot").join("abc");
     let control = root.path().join("control");
-    std::fs::create_dir_all(&snapshot).unwrap();
+    write_bundle_fixture(&snapshot);
     std::fs::create_dir(&control).unwrap();
     for name in ["hosts", "hostname", "resolv.conf"] {
         std::fs::write(control.join(name), b"").unwrap();
@@ -221,6 +289,7 @@ fn create_argv_uses_narrow_plan_limits_instead_of_profile_ceilings() {
         digest('3'),
         7,
         "service-a",
+        &snapshot,
         &snapshot,
         &control,
         true,
@@ -257,7 +326,7 @@ fn stopped_inspect_rejects_every_security_projection_widening() {
     let root = tempfile::tempdir().unwrap();
     let snapshot = root.path().join("snapshot").join("abc");
     let control = root.path().join("control");
-    std::fs::create_dir_all(&snapshot).unwrap();
+    write_bundle_fixture(&snapshot);
     std::fs::create_dir(&control).unwrap();
     for name in ["hosts", "hostname", "resolv.conf"] {
         std::fs::write(control.join(name), b"").unwrap();
@@ -270,6 +339,7 @@ fn stopped_inspect_rejects_every_security_projection_widening() {
         digest('3'),
         7,
         "service-a",
+        &snapshot,
         &snapshot,
         &control,
         false,
@@ -286,6 +356,7 @@ fn stopped_inspect_rejects_every_security_projection_widening() {
     for mount in value["Mounts"].as_array_mut().unwrap() {
         mount["Source"] = serde_json::json!(match mount["Destination"].as_str().unwrap() {
             "/workspace" => snapshot.clone(),
+            "/.zen-bundle" => snapshot.clone(),
             "/etc/hosts" => control.join("hosts"),
             "/etc/hostname" => control.join("hostname"),
             _ => control.join("resolv.conf"),
@@ -476,6 +547,7 @@ impl ScriptedPrepareControl {
         for mount in inspect["Mounts"].as_array_mut().unwrap() {
             mount["Source"] = serde_json::json!(match mount["Destination"].as_str().unwrap() {
                 "/workspace" => snapshot.to_path_buf(),
+                "/.zen-bundle" => snapshot.join("src"),
                 "/etc/hosts" => control.join("hosts"),
                 "/etc/hostname" => control.join("hostname"),
                 _ => control.join("resolv.conf"),
@@ -698,11 +770,7 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
     std::fs::create_dir(source.path().join("src")).unwrap();
     std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
     let service = tempfile::tempdir().unwrap();
-    let store = DockerSnapshotStore::new(
-        inspect_docker_service_root_policy(service.path()).unwrap(),
-        16,
-    )
-    .unwrap();
+    let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
     let attestation = prepared_attestation();
     let plan = prepared_plan(source.path(), &attestation);
     let approved = plan
@@ -956,11 +1024,7 @@ async fn successful_one_shot_exports_output_before_remove_and_preserves_candidat
         &std::env::current_exe().unwrap(),
         &service.path().join("identity.json"),
     );
-    let store = DockerSnapshotStore::new(
-        inspect_docker_service_root_policy(service.path()).unwrap(),
-        16,
-    )
-    .unwrap();
+    let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
     let attestation = prepared_attestation();
     let plan = prepared_plan(source.path(), &attestation);
     let approved = plan
@@ -1043,11 +1107,7 @@ async fn prepared_process_session_starts_once_and_reuses_the_attached_stream() {
     std::fs::create_dir(source.path().join("src")).unwrap();
     std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
     let service = tempfile::tempdir().unwrap();
-    let store = DockerSnapshotStore::new(
-        inspect_docker_service_root_policy(service.path()).unwrap(),
-        16,
-    )
-    .unwrap();
+    let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
     let attestation = prepared_attestation();
     let plan = prepared_plan_with_mode(
         source.path(),
@@ -1146,11 +1206,7 @@ async fn prepare_failure_after_create_removes_the_container_once() {
     std::fs::create_dir(source.path().join("src")).unwrap();
     std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
     let service = tempfile::tempdir().unwrap();
-    let store = DockerSnapshotStore::new(
-        inspect_docker_service_root_policy(service.path()).unwrap(),
-        16,
-    )
-    .unwrap();
+    let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
     let attestation = prepared_attestation();
     let plan = prepared_plan(source.path(), &attestation);
     let approved = plan
@@ -1199,11 +1255,7 @@ async fn prepare_rejects_mounts_that_the_workspace_projection_cannot_represent()
     std::fs::create_dir(source.path().join("src")).unwrap();
     std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
     let service = tempfile::tempdir().unwrap();
-    let store = DockerSnapshotStore::new(
-        inspect_docker_service_root_policy(service.path()).unwrap(),
-        16,
-    )
-    .unwrap();
+    let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
     let attestation = prepared_attestation();
     let plan = prepared_plan_with_mount_target(source.path(), &attestation, "/unexpected");
     let approved = plan
@@ -1254,11 +1306,7 @@ async fn image_removal_race_does_not_pull_and_discards_the_snapshot() {
     std::fs::create_dir(source.path().join("src")).unwrap();
     std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
     let service = tempfile::tempdir().unwrap();
-    let store = DockerSnapshotStore::new(
-        inspect_docker_service_root_policy(service.path()).unwrap(),
-        16,
-    )
-    .unwrap();
+    let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
     let attestation = prepared_attestation();
     let plan = prepared_plan(source.path(), &attestation);
     let approved = plan
@@ -1310,11 +1358,7 @@ async fn malformed_create_identity_is_not_used_as_a_cleanup_target() {
     std::fs::create_dir(source.path().join("src")).unwrap();
     std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
     let service = tempfile::tempdir().unwrap();
-    let store = DockerSnapshotStore::new(
-        inspect_docker_service_root_policy(service.path()).unwrap(),
-        16,
-    )
-    .unwrap();
+    let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
     let attestation = prepared_attestation();
     let plan = prepared_plan(source.path(), &attestation);
     let approved = plan
@@ -1408,6 +1452,7 @@ fn prepared_plan_with_mode(
     mount_target: &str,
     mode: ExecutionMode,
 ) -> SandboxExecutionPlan {
+    write_bundle_fixture(&root.join("src"));
     let root_binding = snapshot_binding(root, directory_digest(root));
     let source_binding = snapshot_binding(&root.join("src"), directory_digest(&root.join("src")));
     let executable_binding = snapshot_binding(&root.join("src").join("tool"), bytes_digest(b"abc"));

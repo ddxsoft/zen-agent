@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
-    build_docker_invocation, parse_docker_canary_identity, parse_docker_image_identity,
-    parse_docker_info_storage_driver, parse_docker_version_identity, verify_cli_file_identity,
-    DockerOperation, DockerTransportError,
+    build_docker_invocation, docker_adapter_supported_controls, parse_docker_canary_identity,
+    parse_docker_image_identity, parse_docker_info_storage_driver, parse_docker_version_identity,
+    verify_cli_file_identity, DockerOperation, DockerTransportError,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
@@ -236,13 +236,37 @@ fn canary_projection_proves_only_inspected_controls() {
     let expected_id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     let parsed = parse_docker_canary_identity(bytes, expected_id, &profile).unwrap();
     assert!(parsed
-        .proven_controls
+        .daemon_controls
         .is_superset(&zen_agent_domain::CapabilitySet::new([
             zen_agent_domain::SandboxControl::ReadOnlyRoot,
             zen_agent_domain::SandboxControl::NetworkIsolation,
             zen_agent_domain::SandboxControl::MemoryLimit,
             zen_agent_domain::SandboxControl::RunAsNonRoot,
         ])));
+    assert!(!parsed
+        .daemon_controls
+        .is_superset(&zen_agent_domain::CapabilitySet::new([
+            zen_agent_domain::SandboxControl::FilesystemPolicy,
+            zen_agent_domain::SandboxControl::EnvironmentAllowlist,
+            zen_agent_domain::SandboxControl::SuspendedStart,
+            zen_agent_domain::SandboxControl::DiskLimit,
+            zen_agent_domain::SandboxControl::ScratchLimit,
+            zen_agent_domain::SandboxControl::WallClockLimit,
+            zen_agent_domain::SandboxControl::InputLimit,
+            zen_agent_domain::SandboxControl::OutputLimit,
+        ])));
+    assert!(docker_adapter_supported_controls(&parsed).is_superset(
+        &zen_agent_domain::CapabilitySet::new([
+            zen_agent_domain::SandboxControl::FilesystemPolicy,
+            zen_agent_domain::SandboxControl::EnvironmentAllowlist,
+            zen_agent_domain::SandboxControl::SuspendedStart,
+            zen_agent_domain::SandboxControl::DiskLimit,
+            zen_agent_domain::SandboxControl::ScratchLimit,
+            zen_agent_domain::SandboxControl::WallClockLimit,
+            zen_agent_domain::SandboxControl::InputLimit,
+            zen_agent_domain::SandboxControl::OutputLimit,
+        ])
+    ));
 
     for (field, replacement) in [
         ("read_only_rootfs", serde_json::json!(false)),

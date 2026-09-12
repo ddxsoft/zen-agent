@@ -22,8 +22,8 @@ pub mod prepare;
 pub mod snapshot;
 pub mod spec;
 pub use control::{
-    build_docker_invocation, parse_docker_canary_identity, parse_docker_image_identity,
-    parse_docker_info_storage_driver, parse_docker_version_identity,
+    build_docker_invocation, docker_adapter_supported_controls, parse_docker_canary_identity,
+    parse_docker_image_identity, parse_docker_info_storage_driver, parse_docker_version_identity,
     reject_hostile_docker_environment, verify_cli_file_identity, verify_local_endpoint_identity,
     DockerCanaryIdentity, DockerControlPlane, DockerImageIdentity, DockerOperation,
     DockerVersionIdentity, ProcessDockerCliTransport,
