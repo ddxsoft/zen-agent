@@ -113,6 +113,13 @@ fn config(metadata_path: PathBuf) -> DockerSandboxProfileConfig {
         run_as_non_root: true,
         control: DockerControlProfileConfig {
             cli_path: absolute.clone(),
+            cli_trust_root: std::path::Path::new(&absolute)
+                .parent()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            allowed_cli_owners: BTreeSet::from(["service-owner".to_owned()]),
+            allowed_cli_write_principals: BTreeSet::from(["service-owner".to_owned()]),
             allowed_cli_versions: BTreeSet::from(["27.3.1".to_owned()]),
             cli_sha256: Some("b".repeat(64)),
             endpoint: "unix:///var/run/docker.sock".to_owned(),

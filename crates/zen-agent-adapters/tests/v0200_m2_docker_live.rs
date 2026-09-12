@@ -1426,6 +1426,9 @@ fn cli_identity_profile(
         run_as_non_root: true,
         control: DockerControlProfileConfig {
             cli_path: cli.to_string_lossy().into_owned(),
+            cli_trust_root: cli.parent().unwrap().to_string_lossy().into_owned(),
+            allowed_cli_owners: std::collections::BTreeSet::from(["live".to_owned()]),
+            allowed_cli_write_principals: std::collections::BTreeSet::from(["live".to_owned()]),
             allowed_cli_versions: std::collections::BTreeSet::from(["live".to_owned()]),
             cli_sha256: Some(expected_hash.to_owned()),
             endpoint: "npipe:////./pipe/docker_engine".to_owned(),

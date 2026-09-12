@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -1096,6 +1096,145 @@ pub(crate) fn verify_service_path_chain(
         .map_err(|_| backend_unavailable())
 }
 
+fn verify_cli_path_chain(
+    path: &Path,
+    trust_root: &Path,
+    allowed_owners: &BTreeSet<String>,
+    allowed_writers: &BTreeSet<String>,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    if !path.is_absolute()
+        || !trust_root.is_absolute()
+        || allowed_owners.is_empty()
+        || allowed_writers.is_empty()
+        || !allowed_owners.is_subset(allowed_writers)
+    {
+        return Err(backend_unavailable());
+    }
+    let root_metadata = std::fs::symlink_metadata(trust_root).map_err(|_| backend_unavailable())?;
+    if !root_metadata.is_dir() || path_is_link_or_reparse(&root_metadata) {
+        return Err(backend_unavailable());
+    }
+    let canonical_root = std::fs::canonicalize(trust_root).map_err(|_| backend_unavailable())?;
+    let canonical_path = std::fs::canonicalize(path).map_err(|_| backend_unavailable())?;
+    let relative = canonical_path
+        .strip_prefix(&canonical_root)
+        .map_err(|_| backend_unavailable())?;
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(backend_unavailable());
+    }
+
+    let mut current = canonical_root;
+    let mut identities = vec![verify_cli_path_component(
+        &current,
+        false,
+        allowed_owners,
+        allowed_writers,
+    )?];
+    let component_count = relative.components().count();
+    for (index, component) in relative.components().enumerate() {
+        let std::path::Component::Normal(component) = component else {
+            return Err(backend_unavailable());
+        };
+        current.push(component);
+        identities.push(verify_cli_path_component(
+            &current,
+            index + 1 == component_count,
+            allowed_owners,
+            allowed_writers,
+        )?);
+    }
+    if current != canonical_path {
+        return Err(backend_unavailable());
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(b"zen-agent-docker-cli-path-chain-v1\0");
+    for identity in identities {
+        hasher.update(identity.as_str().as_bytes());
+        hasher.update(b"\0");
+    }
+    SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize()))
+        .map_err(|_| backend_unavailable())
+}
+
+fn verify_cli_path_component(
+    path: &Path,
+    leaf: bool,
+    allowed_owners: &BTreeSet<String>,
+    allowed_writers: &BTreeSet<String>,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
+    if path_is_link_or_reparse(&metadata)
+        || (leaf && !metadata.is_file())
+        || (!leaf && !metadata.is_dir())
+    {
+        return Err(backend_unavailable());
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        let handle = open_windows_path_for_security(path)?;
+        let result = (|| {
+            let authority = read_windows_handle_authority(handle)?;
+            if !allowed_owners.contains(&authority.owner)
+                || authority
+                    .writers
+                    .iter()
+                    .any(|(sid, _)| !allowed_writers.contains(sid))
+            {
+                return Err(backend_unavailable());
+            }
+            let identity = windows_handle_file_identity(handle)?;
+            digest_identity(&format!(
+                "{}:{}:{}:{}:{:?}",
+                path.display(),
+                identity.0,
+                identity.1,
+                authority.owner,
+                authority.writers
+            ))
+        })();
+        unsafe { CloseHandle(handle) };
+        result
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let owner = metadata.uid().to_string();
+        if !allowed_owners.contains(&owner) || metadata.mode() & 0o022 != 0 {
+            return Err(backend_unavailable());
+        }
+        digest_identity(&format!(
+            "{}:{}:{}:{}:{}:{}",
+            path.display(),
+            metadata.dev(),
+            metadata.ino(),
+            metadata.uid(),
+            metadata.gid(),
+            metadata.mode() & 0o7777
+        ))
+    }
+}
+
+fn path_is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(unix)]
+    {
+        false
+    }
+}
+
 fn hash_stable_path(path: &Path) -> Result<String, SandboxRuntimeError> {
     let before = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
     if !before.is_file() || before.file_type().is_symlink() {
@@ -1184,29 +1323,136 @@ fn digest_identity(value: &str) -> Result<SecurityDigest, SandboxRuntimeError> {
 
 fn verify_cli_authority(
     config: &DockerSandboxProfileConfig,
-    policy: &DockerServiceRootPolicy,
 ) -> Result<SecurityDigest, SandboxRuntimeError> {
     let path = Path::new(&config.control.cli_path);
-    verify_service_path_chain(path, policy)
+    verify_cli_path_chain(
+        path,
+        Path::new(&config.control.cli_trust_root),
+        &config.control.allowed_cli_owners,
+        &config.control.allowed_cli_write_principals,
+    )
+}
+
+struct CliPathGuard {
+    #[cfg(unix)]
+    _leaf: std::fs::File,
+    #[cfg(windows)]
+    _components: Vec<WindowsPathLock>,
+}
+
+#[cfg(windows)]
+struct WindowsPathLock(windows_sys::Win32::Foundation::HANDLE);
+
+// Windows kernel handles are process-wide values and may be closed from a
+// different thread than the one that opened them. Ownership remains unique in
+// this RAII wrapper while async transports move the guard between executors.
+#[cfg(windows)]
+unsafe impl Send for WindowsPathLock {}
+
+#[cfg(windows)]
+impl Drop for WindowsPathLock {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
 }
 
 fn lock_cli_for_invocation(
     config: &DockerSandboxProfileConfig,
-) -> Result<std::fs::File, SandboxRuntimeError> {
-    let path = Path::new(&config.control.cli_path);
-    let metadata = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
-    if !metadata.is_file() || metadata.file_type().is_symlink() {
-        return Err(backend_unavailable());
-    }
-    let file = open_regular_file_no_follow(path).map_err(|_| backend_unavailable())?;
-    if !file
-        .metadata()
-        .map_err(|_| backend_unavailable())?
-        .is_file()
+) -> Result<CliPathGuard, SandboxRuntimeError> {
+    lock_cli_path_chain(
+        Path::new(&config.control.cli_path),
+        Path::new(&config.control.cli_trust_root),
+    )
+}
+
+fn lock_cli_path_chain(
+    path: &Path,
+    trust_root: &Path,
+) -> Result<CliPathGuard, SandboxRuntimeError> {
+    let canonical_root = std::fs::canonicalize(trust_root).map_err(|_| backend_unavailable())?;
+    let canonical_path = std::fs::canonicalize(path).map_err(|_| backend_unavailable())?;
+    let relative = canonical_path
+        .strip_prefix(&canonical_root)
+        .map_err(|_| backend_unavailable())?;
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
     {
         return Err(backend_unavailable());
     }
-    Ok(file)
+    #[cfg(unix)]
+    {
+        let leaf =
+            open_regular_file_no_follow(&canonical_path).map_err(|_| backend_unavailable())?;
+        if !leaf
+            .metadata()
+            .map_err(|_| backend_unavailable())?
+            .is_file()
+        {
+            return Err(backend_unavailable());
+        }
+        Ok(CliPathGuard { _leaf: leaf })
+    }
+    #[cfg(windows)]
+    {
+        let mut current = canonical_root;
+        let mut components = vec![open_windows_path_lock(&current, false)?];
+        let component_count = relative.components().count();
+        for (index, component) in relative.components().enumerate() {
+            let std::path::Component::Normal(component) = component else {
+                return Err(backend_unavailable());
+            };
+            current.push(component);
+            components.push(open_windows_path_lock(
+                &current,
+                index + 1 == component_count,
+            )?);
+        }
+        if current != canonical_path {
+            return Err(backend_unavailable());
+        }
+        Ok(CliPathGuard {
+            _components: components,
+        })
+    }
+}
+
+#[cfg(windows)]
+fn open_windows_path_lock(path: &Path, leaf: bool) -> Result<WindowsPathLock, SandboxRuntimeError> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, READ_CONTROL,
+    };
+    let mut wide = path.as_os_str().encode_wide().collect::<Vec<_>>();
+    wide.push(0);
+    let share_mode = if leaf {
+        FILE_SHARE_READ
+    } else {
+        FILE_SHARE_READ | FILE_SHARE_WRITE
+    };
+    let desired_access = if leaf {
+        FILE_GENERIC_READ
+    } else {
+        READ_CONTROL
+    };
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            desired_access,
+            share_mode,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(backend_unavailable());
+    }
+    Ok(WindowsPathLock(handle))
 }
 
 fn same_file_snapshot(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
@@ -1497,7 +1743,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         reject_hostile_docker_environment(&parent).map_err(|_| backend_unavailable())?;
         let _cli_guard = lock_cli_for_invocation(&self.config)?;
         let cli_identity = verify_cli_file_identity(&self.config)?;
-        let cli_authority = verify_cli_authority(&self.config, &self.service_root)?;
+        let cli_authority = verify_cli_authority(&self.config)?;
         let endpoint_before = verify_local_endpoint_identity(&self.config)?;
         let control_dir = self.service_root.root.join("docker-control-config");
         let control_identity = ensure_empty_control_directory(&control_dir, &self.service_root)?;
@@ -1510,7 +1756,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         let endpoint_after = verify_local_endpoint_identity(&self.config)?;
         if endpoint_before != endpoint_after
             || verify_cli_file_identity(&self.config)? != cli_identity
-            || verify_cli_authority(&self.config, &self.service_root)? != cli_authority
+            || verify_cli_authority(&self.config)? != cli_authority
             || ensure_empty_control_directory(&control_dir, &self.service_root)? != control_identity
         {
             return Err(backend_unavailable());
@@ -1548,7 +1794,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         reject_hostile_docker_environment(&parent).map_err(|_| backend_unavailable())?;
         let _cli_guard = lock_cli_for_invocation(&self.config)?;
         let cli_identity = verify_cli_file_identity(&self.config)?;
-        let cli_authority = verify_cli_authority(&self.config, &self.service_root)?;
+        let cli_authority = verify_cli_authority(&self.config)?;
         let endpoint_before = verify_local_endpoint_identity(&self.config)?;
         let control_identity = ensure_empty_control_directory(&control_dir, &self.service_root)?;
         let output = self
@@ -1558,7 +1804,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             .map_err(|_| backend_unavailable())?;
         if verify_local_endpoint_identity(&self.config)? != endpoint_before
             || verify_cli_file_identity(&self.config)? != cli_identity
-            || verify_cli_authority(&self.config, &self.service_root)? != cli_authority
+            || verify_cli_authority(&self.config)? != cli_authority
             || ensure_empty_control_directory(&control_dir, &self.service_root)? != control_identity
         {
             return Err(backend_unavailable());
@@ -1601,7 +1847,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         reject_hostile_docker_environment(&parent).map_err(|_| backend_unavailable())?;
         let _cli_guard = lock_cli_for_invocation(&self.config)?;
         let cli_identity = verify_cli_file_identity(&self.config)?;
-        let cli_authority = verify_cli_authority(&self.config, &self.service_root)?;
+        let cli_authority = verify_cli_authority(&self.config)?;
         let endpoint_before = verify_local_endpoint_identity(&self.config)?;
         let control_identity = ensure_empty_control_directory(&control_dir, &self.service_root)?;
         let mut attached = self
@@ -1611,7 +1857,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::StartAmbiguous))?;
         if verify_local_endpoint_identity(&self.config)? != endpoint_before
             || verify_cli_file_identity(&self.config)? != cli_identity
-            || verify_cli_authority(&self.config, &self.service_root)? != cli_authority
+            || verify_cli_authority(&self.config)? != cli_authority
             || ensure_empty_control_directory(&control_dir, &self.service_root)? != control_identity
         {
             let _ = attached.kill().await;
@@ -1691,7 +1937,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             ));
         }
         let cli_digest = verify_cli_file_identity(&self.config)?;
-        let cli_authority = verify_cli_authority(&self.config, &self.service_root)?;
+        let cli_authority = verify_cli_authority(&self.config)?;
         let endpoint_digest = verify_local_endpoint_identity(&self.config)?;
         let manifest_digest = format!("sha256:{:x}", Sha256::digest(&manifest));
         let findings = vec![
@@ -1953,6 +2199,7 @@ impl From<DockerTransportError> for SandboxRuntimeError {
 #[cfg(all(test, windows))]
 mod windows_authority_regression {
     use super::*;
+    use std::collections::BTreeSet;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
@@ -2120,5 +2367,46 @@ mod windows_authority_regression {
         drop(guard);
         std::fs::remove_file(&cli).unwrap();
         std::fs::rename(&replacement, &cli).unwrap();
+    }
+
+    #[test]
+    fn windows_cli_authority_uses_its_operator_anchor_not_the_service_root() {
+        let cli_root = tempfile::tempdir().unwrap();
+        let unrelated_service_root = tempfile::tempdir().unwrap();
+        let (owner, _) = discover_windows_path_authority(cli_root.path()).unwrap();
+        set_acl(cli_root.path(), &format!("D:P(A;OICI;FA;;;{owner})"));
+        let cli = cli_root.path().join("docker.exe");
+        std::fs::write(&cli, b"trusted cli").unwrap();
+        set_acl(&cli, &format!("D:P(A;;FA;;;{owner})"));
+        let owners = BTreeSet::from([owner.clone()]);
+        let writers = BTreeSet::from([owner.clone()]);
+
+        assert!(verify_cli_path_chain(&cli, cli_root.path(), &owners, &writers).is_ok());
+        assert!(
+            verify_cli_path_chain(&cli, unrelated_service_root.path(), &owners, &writers).is_err()
+        );
+        set_acl(
+            cli_root.path(),
+            &format!("D:P(A;OICI;FA;;;{owner})(A;;DC;;;WD)"),
+        );
+        assert!(verify_cli_path_chain(&cli, cli_root.path(), &owners, &writers).is_err());
+    }
+
+    #[test]
+    fn windows_cli_guard_locks_every_component_below_the_trust_anchor() {
+        let temp = tempfile::tempdir().unwrap();
+        let anchor = temp.path().join("trusted-cli");
+        let bin = anchor.join("bin");
+        let cli = bin.join("docker.exe");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(&cli, b"trusted cli").unwrap();
+        let replacement = temp.path().join("replacement");
+
+        let guard = lock_cli_path_chain(&cli, &anchor).unwrap();
+        assert!(std::fs::write(&cli, b"tampered cli").is_err());
+        assert!(std::fs::rename(&anchor, &replacement).is_err());
+        assert!(std::fs::rename(&bin, anchor.join("renamed-bin")).is_err());
+        drop(guard);
+        std::fs::rename(&anchor, &replacement).unwrap();
     }
 }

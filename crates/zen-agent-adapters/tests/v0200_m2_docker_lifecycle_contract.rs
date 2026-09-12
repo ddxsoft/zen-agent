@@ -47,6 +47,9 @@ fn profile(cli: &std::path::Path, metadata: &std::path::Path) -> DockerSandboxPr
         run_as_non_root: true,
         control: DockerControlProfileConfig {
             cli_path: cli.to_string_lossy().into_owned(),
+            cli_trust_root: cli.parent().unwrap().to_string_lossy().into_owned(),
+            allowed_cli_owners: BTreeSet::from(["operator-owner".to_owned()]),
+            allowed_cli_write_principals: BTreeSet::from(["operator-owner".to_owned()]),
             allowed_cli_versions: BTreeSet::from(["27.3.1".to_owned()]),
             cli_sha256: None,
             endpoint: "unix:///var/run/docker.sock".to_owned(),

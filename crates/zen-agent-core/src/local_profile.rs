@@ -234,6 +234,11 @@ pub struct DockerSandboxProfileConfig {
 #[serde(deny_unknown_fields)]
 pub struct DockerControlProfileConfig {
     pub cli_path: String,
+    pub cli_trust_root: String,
+    #[serde(deserialize_with = "deserialize_unique_string_set")]
+    pub allowed_cli_owners: BTreeSet<String>,
+    #[serde(deserialize_with = "deserialize_unique_string_set")]
+    pub allowed_cli_write_principals: BTreeSet<String>,
     #[serde(deserialize_with = "deserialize_unique_string_set")]
     pub allowed_cli_versions: BTreeSet<String>,
     pub cli_sha256: Option<String>,
@@ -514,6 +519,24 @@ impl DockerSandboxProfileConfig {
 fn validate_docker_control(control: &DockerControlProfileConfig) -> Result<()> {
     if !Path::new(&control.cli_path).is_absolute() || control.cli_path.as_bytes().contains(&0) {
         anyhow::bail!("Docker CLI path must be absolute and contain no NUL");
+    }
+    if !Path::new(&control.cli_trust_root).is_absolute()
+        || control.cli_trust_root.as_bytes().contains(&0)
+    {
+        anyhow::bail!("Docker CLI trust root must be absolute and contain no NUL");
+    }
+    if control.allowed_cli_owners.is_empty()
+        || control.allowed_cli_write_principals.is_empty()
+        || control
+            .allowed_cli_owners
+            .iter()
+            .chain(control.allowed_cli_write_principals.iter())
+            .any(|value| !valid_bounded_printable(value, 256))
+        || !control
+            .allowed_cli_owners
+            .is_subset(&control.allowed_cli_write_principals)
+    {
+        anyhow::bail!("Docker CLI authority principal allowlists are invalid");
     }
     if control.allowed_cli_versions.is_empty()
         || control

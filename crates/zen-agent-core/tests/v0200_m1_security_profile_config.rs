@@ -41,6 +41,9 @@ fn valid_value() -> Value {
           "run_as_non_root":true
           ,"control":{
             "cli_path":"ABSOLUTE_DOCKER_PATH",
+            "cli_trust_root":"ABSOLUTE_CLI_TRUST_ROOT",
+            "allowed_cli_owners":["operator-owner"],
+            "allowed_cli_write_principals":["operator-owner"],
             "allowed_cli_versions":["27.3.1"],
             "cli_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "endpoint":"unix:///var/run/docker.sock",
@@ -86,6 +89,8 @@ fn valid_value() -> Value {
     .unwrap();
     let absolute = std::env::current_exe().unwrap();
     value["sandbox"]["docker"]["control"]["cli_path"] = json!(absolute.to_string_lossy());
+    value["sandbox"]["docker"]["control"]["cli_trust_root"] =
+        json!(absolute.parent().unwrap().to_string_lossy());
     value["sandbox"]["docker"]["image_identity"]["metadata_path"] =
         json!(absolute.to_string_lossy());
     value
@@ -109,6 +114,33 @@ fn recommended_security_profile_parses_and_validates() -> anyhow::Result<()> {
         ResolvedApprovalEnablement::Enabled
     );
     Ok(())
+}
+
+#[test]
+fn docker_cli_authority_accepts_an_explicit_trust_anchor_and_closed_principal_sets() {
+    let mut value = valid_value();
+    let cli = std::env::current_exe().unwrap();
+    value["sandbox"]["docker"]["control"]["cli_trust_root"] =
+        json!(cli.parent().unwrap().to_string_lossy());
+    value["sandbox"]["docker"]["control"]["allowed_cli_owners"] = json!(["operator-owner"]);
+    value["sandbox"]["docker"]["control"]["allowed_cli_write_principals"] =
+        json!(["operator-owner"]);
+
+    parse(value).unwrap();
+}
+
+#[test]
+fn docker_cli_authority_rejects_invalid_anchor_or_open_principal_sets() {
+    for (field, replacement) in [
+        ("cli_trust_root", json!("relative/path")),
+        ("allowed_cli_owners", json!([])),
+        ("allowed_cli_write_principals", json!([])),
+        ("allowed_cli_owners", json!(["untrusted-owner"])),
+    ] {
+        let mut value = valid_value();
+        value["sandbox"]["docker"]["control"][field] = replacement;
+        assert!(parse(value).is_err(), "{field}");
+    }
 }
 
 #[test]
