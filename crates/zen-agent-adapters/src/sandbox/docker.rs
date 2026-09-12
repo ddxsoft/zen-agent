@@ -371,6 +371,7 @@ where
                 SandboxErrorCode::BackendUnavailable,
             ));
         }
+        control::verify_service_path_chain(metadata_path, &service_root)?;
         let environment_provider_digest = environment_provider.identity_digest().clone();
         let mut identity = Sha256::new();
         identity.update(b"zen-agent-docker-service-instance-v1\0");
@@ -806,5 +807,6 @@ fn verify_service_root(policy: &mut DockerServiceRootPolicy) -> Result<(), Sandb
     }
     policy.root = std::fs::canonicalize(&policy.root)
         .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
+    control::verify_service_path_chain(&policy.root, policy)?;
     Ok(())
 }

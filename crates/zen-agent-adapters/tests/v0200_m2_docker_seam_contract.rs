@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use zen_agent_adapters::{
-    DockerActivationEnvironmentProvider, DockerAttachedProcess, DockerCliTransport,
-    DockerCommandOutput, DockerInvocation, DockerSandboxRuntime, DockerServiceRootPolicy,
-    DockerTransportError, ResolvedActivationEnvironment,
+    inspect_docker_service_root_policy, DockerActivationEnvironmentProvider, DockerAttachedProcess,
+    DockerCliTransport, DockerCommandOutput, DockerInvocation, DockerSandboxRuntime,
+    DockerServiceRootPolicy, DockerTransportError, ResolvedActivationEnvironment,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
@@ -20,6 +20,62 @@ use zen_agent_sandbox_protocol::{Frame, ProtocolLimits};
 
 fn digest(fill: char) -> SecurityDigest {
     SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
+}
+
+fn service_policy(root: &std::path::Path) -> DockerServiceRootPolicy {
+    #[cfg(windows)]
+    protect_fixture_dacl(root);
+    inspect_docker_service_root_policy(root).unwrap()
+}
+
+#[cfg(windows)]
+fn protect_fixture_dacl(root: &std::path::Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+    use windows_sys::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION};
+
+    let owner = inspect_docker_service_root_policy(root)
+        .unwrap()
+        .service_identity;
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let is_dir = path.is_dir();
+        if is_dir {
+            pending.extend(
+                std::fs::read_dir(&path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+        }
+        let inheritance = if is_dir { "OICI" } else { "" };
+        let sddl = format!("D:P(A;{inheritance};FA;;;{owner})")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        let mut descriptor = std::ptr::null_mut();
+        assert_ne!(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    1,
+                    &mut descriptor,
+                    std::ptr::null_mut(),
+                )
+            },
+            0
+        );
+        let wide_path = path
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        assert_ne!(
+            unsafe { SetFileSecurityW(wide_path.as_ptr(), DACL_SECURITY_INFORMATION, descriptor) },
+            0
+        );
+        unsafe { LocalFree(descriptor.cast()) };
+    }
 }
 
 fn config(metadata_path: PathBuf) -> DockerSandboxProfileConfig {
@@ -257,11 +313,7 @@ fn docker_runtime_constructor_is_fail_closed_and_does_not_spawn() {
     let root = tempfile::tempdir().unwrap();
     let identity_path = root.path().join("image-identity.json");
     std::fs::write(&identity_path, b"{}").unwrap();
-    let service_root = DockerServiceRootPolicy {
-        root: root.path().to_path_buf(),
-        service_identity: "service-owner".to_owned(),
-        allowed_write_principals: BTreeSet::from(["service-owner".to_owned()]),
-    };
+    let service_root = service_policy(root.path());
     config(identity_path.clone())
         .validate()
         .expect("fixture config must be valid before adapter authority checks");
@@ -307,11 +359,7 @@ async fn environment_provider_identity_drift_fails_before_resolution() {
     });
     let runtime = DockerSandboxRuntime::new(
         config(identity_path),
-        DockerServiceRootPolicy {
-            root: root.path().to_path_buf(),
-            service_identity: "service-owner".to_owned(),
-            allowed_write_principals: BTreeSet::from(["service-owner".to_owned()]),
-        },
+        service_policy(root.path()),
         BackendGeneration::new(1).unwrap(),
         Arc::new(Transport),
         Arc::clone(&provider),
@@ -337,11 +385,7 @@ async fn environment_provider_result_is_revalidated_against_current_policy() {
     std::fs::write(&identity_path, b"{}").unwrap();
     let runtime = DockerSandboxRuntime::new(
         config(identity_path),
-        DockerServiceRootPolicy {
-            root: root.path().to_path_buf(),
-            service_identity: "service-owner".to_owned(),
-            allowed_write_principals: BTreeSet::from(["service-owner".to_owned()]),
-        },
+        service_policy(root.path()),
         BackendGeneration::new(1).unwrap(),
         Arc::new(Transport),
         Arc::new(WiderPolicyEnvironmentProvider {
@@ -358,4 +402,24 @@ async fn environment_provider_result_is_revalidated_against_current_policy() {
         error.code(),
         zen_agent_domain::SandboxErrorCode::ExecutionPlanStale
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn docker_runtime_constructor_rejects_inherited_service_root_dacl() {
+    let root = tempfile::tempdir().unwrap();
+    let identity_path = root.path().join("image-identity.json");
+    std::fs::write(&identity_path, b"{}").unwrap();
+    let discovered = inspect_docker_service_root_policy(root.path()).unwrap();
+
+    let result = DockerSandboxRuntime::new(
+        config(identity_path),
+        discovered,
+        BackendGeneration::new(1).unwrap(),
+        Arc::new(Transport),
+        Arc::new(EnvironmentProvider {
+            identity: digest('e'),
+        }),
+    );
+    assert!(result.is_err());
 }

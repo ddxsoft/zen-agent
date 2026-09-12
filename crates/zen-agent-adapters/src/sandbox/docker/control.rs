@@ -1048,6 +1048,52 @@ pub(crate) fn verify_unix_path_authority(
     ))
 }
 
+pub(crate) fn verify_service_path_chain(
+    path: &Path,
+    policy: &DockerServiceRootPolicy,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    if !path.is_absolute() || !policy.root.is_absolute() {
+        return Err(backend_unavailable());
+    }
+    let canonical = std::fs::canonicalize(path).map_err(|_| backend_unavailable())?;
+    let relative = canonical
+        .strip_prefix(&policy.root)
+        .map_err(|_| backend_unavailable())?;
+    if relative
+        .components()
+        .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(backend_unavailable());
+    }
+    let mut current = policy.root.clone();
+    let mut identities = Vec::new();
+    #[cfg(windows)]
+    identities.push(verify_windows_path_authority(&current, policy)?);
+    #[cfg(unix)]
+    identities.push(verify_unix_path_authority(&current, policy)?);
+    for component in relative.components() {
+        let std::path::Component::Normal(component) = component else {
+            return Err(backend_unavailable());
+        };
+        current.push(component);
+        #[cfg(windows)]
+        identities.push(verify_windows_path_authority(&current, policy)?);
+        #[cfg(unix)]
+        identities.push(verify_unix_path_authority(&current, policy)?);
+    }
+    if canonical != current {
+        return Err(backend_unavailable());
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(b"zen-agent-service-path-chain-v1\0");
+    for identity in identities {
+        hasher.update(identity.as_str().as_bytes());
+        hasher.update(b"\0");
+    }
+    SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize()))
+        .map_err(|_| backend_unavailable())
+}
+
 fn hash_stable_path(path: &Path) -> Result<String, SandboxRuntimeError> {
     let before = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
     if !before.is_file() || before.file_type().is_symlink() {
@@ -1138,14 +1184,7 @@ fn verify_cli_authority(
     policy: &DockerServiceRootPolicy,
 ) -> Result<SecurityDigest, SandboxRuntimeError> {
     let path = Path::new(&config.control.cli_path);
-    #[cfg(unix)]
-    {
-        verify_unix_path_authority(path, policy)
-    }
-    #[cfg(windows)]
-    {
-        verify_windows_path_authority(path, policy)
-    }
+    verify_service_path_chain(path, policy)
 }
 
 fn same_file_snapshot(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
@@ -1438,7 +1477,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         verify_cli_authority(&self.config, &self.service_root)?;
         let endpoint_before = verify_local_endpoint_identity(&self.config)?;
         let control_dir = self.service_root.root.join("docker-control-config");
-        ensure_empty_control_directory(&control_dir, &self.service_root.root)?;
+        let control_identity = ensure_empty_control_directory(&control_dir, &self.service_root)?;
         let invocation = build_docker_invocation(&self.config, &control_dir, operation)?;
         let output = self
             .transport
@@ -1446,7 +1485,9 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             .await
             .map_err(|_| backend_unavailable())?;
         let endpoint_after = verify_local_endpoint_identity(&self.config)?;
-        if endpoint_before != endpoint_after {
+        if endpoint_before != endpoint_after
+            || ensure_empty_control_directory(&control_dir, &self.service_root)? != control_identity
+        {
             return Err(backend_unavailable());
         }
         Ok(output)
@@ -1483,13 +1524,15 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         verify_cli_file_identity(&self.config)?;
         verify_cli_authority(&self.config, &self.service_root)?;
         let endpoint_before = verify_local_endpoint_identity(&self.config)?;
-        ensure_empty_control_directory(&control_dir, &self.service_root.root)?;
+        let control_identity = ensure_empty_control_directory(&control_dir, &self.service_root)?;
         let output = self
             .transport
             .output(invocation)
             .await
             .map_err(|_| backend_unavailable())?;
-        if verify_local_endpoint_identity(&self.config)? != endpoint_before {
+        if verify_local_endpoint_identity(&self.config)? != endpoint_before
+            || ensure_empty_control_directory(&control_dir, &self.service_root)? != control_identity
+        {
             return Err(backend_unavailable());
         }
         Ok(output)
@@ -1531,13 +1574,15 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         verify_cli_file_identity(&self.config)?;
         verify_cli_authority(&self.config, &self.service_root)?;
         let endpoint_before = verify_local_endpoint_identity(&self.config)?;
-        ensure_empty_control_directory(&control_dir, &self.service_root.root)?;
+        let control_identity = ensure_empty_control_directory(&control_dir, &self.service_root)?;
         let mut attached = self
             .transport
             .spawn_attached(invocation)
             .await
             .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::StartAmbiguous))?;
-        if verify_local_endpoint_identity(&self.config)? != endpoint_before {
+        if verify_local_endpoint_identity(&self.config)? != endpoint_before
+            || ensure_empty_control_directory(&control_dir, &self.service_root)? != control_identity
+        {
             let _ = attached.kill().await;
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::StartAmbiguous,
@@ -1642,11 +1687,11 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             finding("docker.image.identity_manifest", &manifest_digest)?,
             finding(
                 "docker.control_config_root",
-                &self
-                    .service_root
-                    .root
-                    .join("docker-control-config")
-                    .to_string_lossy(),
+                ensure_empty_control_directory(
+                    &self.service_root.root.join("docker-control-config"),
+                    &self.service_root,
+                )?
+                .as_str(),
             )?,
         ];
         SandboxAttestation::new(
@@ -1826,8 +1871,8 @@ impl<T: DockerCliTransport> DockerSuccessfulOutputControl for DockerControlPlane
 
 fn ensure_empty_control_directory(
     path: &Path,
-    service_root: &Path,
-) -> Result<(), SandboxRuntimeError> {
+    service_root: &DockerServiceRootPolicy,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
     if !path.exists() {
         #[cfg(unix)]
         {
@@ -1844,7 +1889,7 @@ fn ensure_empty_control_directory(
     let canonical = std::fs::canonicalize(path).map_err(|_| backend_unavailable())?;
     if !metadata.is_dir()
         || metadata.file_type().is_symlink()
-        || canonical.parent() != Some(service_root)
+        || canonical.parent() != Some(service_root.root.as_path())
         || std::fs::read_dir(&canonical)
             .map_err(|_| backend_unavailable())?
             .next()
@@ -1852,7 +1897,7 @@ fn ensure_empty_control_directory(
     {
         return Err(backend_unavailable());
     }
-    Ok(())
+    verify_service_path_chain(&canonical, service_root)
 }
 
 fn finding(code: &str, value: &str) -> Result<BackendFinding, SandboxRuntimeError> {
@@ -1984,5 +2029,50 @@ mod windows_authority_regression {
         assert!(verify_windows_path_authority(temp.path(), &policy).is_err());
         set_acl(temp.path(), &format!("D:P(A;;FA;;;{owner})"));
         assert!(verify_windows_path_authority(temp.path(), &policy).is_ok());
+    }
+
+    #[test]
+    fn windows_service_path_chain_rejects_writable_intermediate_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let (owner, _) = discover_windows_path_authority(temp.path()).unwrap();
+        set_acl(temp.path(), &format!("D:P(A;OICI;FA;;;{owner})"));
+        let parent = temp.path().join("controlled");
+        let leaf = parent.join("identity.json");
+        std::fs::create_dir(&parent).unwrap();
+        std::fs::write(&leaf, b"{}").unwrap();
+        let policy = DockerServiceRootPolicy {
+            root: temp.path().to_owned(),
+            service_identity: owner.clone(),
+            allowed_write_principals: [owner.clone()].into(),
+        };
+        set_acl(&parent, &format!("D:P(A;OICI;FA;;;{owner})(A;;DC;;;WD)"));
+        set_acl(&leaf, &format!("D:P(A;;FA;;;{owner})"));
+
+        assert!(verify_windows_path_authority(&leaf, &policy).is_ok());
+        assert!(verify_service_path_chain(&leaf, &policy).is_err());
+    }
+
+    #[test]
+    fn windows_control_config_requires_safe_chain_and_remains_empty() {
+        let temp = tempfile::tempdir().unwrap();
+        let (owner, _) = discover_windows_path_authority(temp.path()).unwrap();
+        set_acl(temp.path(), &format!("D:P(A;OICI;FA;;;{owner})"));
+        let policy = DockerServiceRootPolicy {
+            root: std::fs::canonicalize(temp.path()).unwrap(),
+            service_identity: owner.clone(),
+            allowed_write_principals: [owner.clone()].into(),
+        };
+        let control = policy.root.join("docker-control-config");
+        let initial = ensure_empty_control_directory(&control, &policy).unwrap();
+        assert_eq!(
+            ensure_empty_control_directory(&control, &policy).unwrap(),
+            initial
+        );
+
+        std::fs::write(control.join("config.json"), b"{}").unwrap();
+        assert!(ensure_empty_control_directory(&control, &policy).is_err());
+        std::fs::remove_file(control.join("config.json")).unwrap();
+        set_acl(&control, &format!("D:P(A;OICI;FA;;;{owner})(A;;DC;;;WD)"));
+        assert!(ensure_empty_control_directory(&control, &policy).is_err());
     }
 }
