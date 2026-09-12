@@ -6,6 +6,7 @@ candidate_sha='' docker_cli_path='' cli_trust_root='' allowed_cli_owner='' allow
 endpoint='' allowed_endpoint_owner='' service_root=''
 allowed_service_root_principal='' image_digest='' image_identity_manifest='' output_path=''
 runner_identity='unprotected-local-runner'
+raw_log_max_bytes=1048576
 
 while (($#)); do
   case "$1" in
@@ -82,12 +83,13 @@ command_hash="$(printf '%s' "$command_text" | sha256sum | awk '{print $1}')"
 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 result_path="$(mktemp "${TMPDIR:-/tmp}/zen-m2-live.XXXXXXXX.json")"
 log_path="$(mktemp "${TMPDIR:-/tmp}/zen-m2-live.XXXXXXXX.log")"
+projected_log_path="$(mktemp "${TMPDIR:-/tmp}/zen-m2-live.XXXXXXXX.projected.log")"
 probe_path="$repo/target/v0200-m2-live/zen-agent-live-probe"
 mkdir -p -- "$(dirname "$probe_path")"
 if ! rustc --edition 2021 -C target-feature=+crt-static -C opt-level=2 -C strip=symbols "$repo/packaging/sandbox/v0.20.0/live-probe.rs" -o "$probe_path"; then
   add_blocked live_probe_build_failed
 fi
-trap 'rm -f -- "$result_path" "$log_path"' EXIT
+trap 'rm -f -- "$result_path" "$log_path" "$projected_log_path"' EXIT
 
 if ((${#blocked[@]} == 0)); then
   export ZEN_AGENT_M2_DOCKER_LIVE=1 ZEN_AGENT_M2_LIVE_RESULT="$result_path"
@@ -106,8 +108,30 @@ if ((${#blocked[@]} == 0)); then
     add_blocked live_test_failed
   fi
 fi
-run_log_hash="$(sha_file "$log_path")"
-if grep -Eiq '(token|secret|password|owner[_-]?token)[[:space:]]*[=:]' "$log_path"; then
+raw_log_size="$(wc -c < "$log_path" | tr -d '[:space:]')"
+if ((raw_log_size > raw_log_max_bytes)); then
+  add_blocked raw_log_too_large
+fi
+if ! python3 - "$log_path" "$projected_log_path" "$raw_log_max_bytes" <<'PY'
+import re, sys
+
+raw_path, projected_path, limit_text = sys.argv[1:]
+limit = int(limit_text)
+with open(raw_path, "rb") as source:
+    raw = source.read(limit + 1)[:limit]
+text = raw.decode("utf-8", errors="replace")
+text = re.sub(r"(?i)\b(token|secret|password|owner[_-]?token)(\s*[=:]\s*)\S+", r"\1\2[REDACTED]", text)
+text = re.sub(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@", r"\1[REDACTED]@", text)
+text = re.sub(r"(?i)\b[0-9a-f]{32}\b", "[REDACTED]", text)
+projection = text.encode("utf-8")[:limit]
+with open(projected_path, "wb") as target:
+    target.write(projection)
+PY
+then
+  add_blocked raw_log_projection_failed
+fi
+run_log_hash="$(sha_file "$projected_log_path")"
+if grep -Eiq '(token|secret|password|owner[_-]?token)[[:space:]]*[=:][[:space:]]*[^[]|[a-z][a-z0-9+.-]*://[^/[:space:]:@]+:[^/[:space:]@]+@|(^|[^0-9a-fA-F])[0-9a-fA-F]{32}([^0-9a-fA-F]|$)' "$projected_log_path"; then
   add_blocked raw_log_secret_pattern
 fi
 

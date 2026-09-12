@@ -329,6 +329,17 @@ fn docker_image_and_live_runner_sources_are_fail_closed() {
     ] {
         assert!(readme.contains(phrase), "README contract missing {phrase}");
     }
+    for runner in [&windows, &linux] {
+        assert!(runner.contains("raw_log_max_bytes"));
+        assert!(runner.contains("raw_log_too_large"));
+        assert!(runner.contains("[REDACTED]"));
+    }
+    assert!(windows.contains("projectedLogPath"));
+    assert!(windows.contains("Get-Sha256 $projectedLogPath"));
+    assert!(!windows.contains("GetBytes((@($log)"));
+    assert!(linux.contains("projected_log_path"));
+    assert!(linux.contains("sha_file \"$projected_log_path\""));
+    assert!(!linux.contains("run_log_hash=\"$(sha_file \"$log_path\")\""));
     let schema_json: serde_json::Value =
         serde_json::from_str(&schema).expect("identity schema JSON");
     assert_eq!(schema_json["additionalProperties"], false);

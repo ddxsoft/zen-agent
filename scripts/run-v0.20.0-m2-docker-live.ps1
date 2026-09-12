@@ -50,6 +50,35 @@ function Get-Sha256([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+function Write-RedactedLogProjection([string]$RawPath, [string]$ProjectedPath, [int]$MaxBytes) {
+    $stream = [IO.File]::Open($RawPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $length = [int][Math]::Min($stream.Length, $MaxBytes)
+        $bytes = [byte[]]::new($length)
+        $offset = 0
+        while ($offset -lt $length) {
+            $read = $stream.Read($bytes, $offset, $length - $offset)
+            if ($read -eq 0) { break }
+            $offset += $read
+        }
+        if ($offset -lt $length) { [Array]::Resize([ref]$bytes, $offset) }
+    } finally {
+        $stream.Dispose()
+    }
+    $redacted = [Text.UTF8Encoding]::new($false, $false).GetString($bytes)
+    $redacted = $redacted -replace '(?i)\b(token|secret|password|owner[_-]?token)(\s*[=:]\s*)\S+', '$1$2[REDACTED]'
+    $redacted = $redacted -replace '(?i)([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@', '$1[REDACTED]@'
+    $redacted = $redacted -replace '(?i)\b[0-9a-f]{32}\b', '[REDACTED]'
+    $projected = [Text.UTF8Encoding]::new($false).GetBytes($redacted)
+    if ($projected.Length -gt $MaxBytes) {
+        $bounded = [byte[]]::new($MaxBytes)
+        [Array]::Copy($projected, $bounded, $MaxBytes)
+        $projected = $bounded
+    }
+    [IO.File]::WriteAllBytes($ProjectedPath, $projected)
+    return $redacted
+}
+
 function Write-Evidence([array]$ScenarioResults, [array]$Remaining, [hashtable]$Facts) {
     $status = if ($blocked.Count -eq 0 -and @($ScenarioResults | Where-Object { $_.outcome -ne 'PASS' }).Count -eq 0 -and $Remaining.Count -eq 0) { 'PASS' } else { 'BLOCKED' }
     $document = [ordered]@{
@@ -82,6 +111,7 @@ $facts = @{
     identity_hash = ('0' * 64); test_source_hash = ('0' * 64); command_hash = ('0' * 64); test_binary_hash = ('0' * 64); run_log_hash = ('0' * 64)
 }
 $probePath = Join-Path $repo 'target/v0200-m2-live/zen-agent-live-probe'
+$raw_log_max_bytes = 1MB
 
 try {
     if (-not $IsWindows) { Add-Blocked 'host_not_windows' }
@@ -123,6 +153,8 @@ $scenarioResults = @($scenarios | ForEach-Object { [ordered]@{ id = $_; outcome 
 $remaining = @()
 if ($blocked.Count -eq 0) {
     $resultPath = Join-Path ([IO.Path]::GetTempPath()) ("zen-m2-live-{0}.json" -f [guid]::NewGuid().ToString('N'))
+    $rawLogPath = Join-Path ([IO.Path]::GetTempPath()) ("zen-m2-live-{0}.raw.log" -f [guid]::NewGuid().ToString('N'))
+    $projectedLogPath = Join-Path ([IO.Path]::GetTempPath()) ("zen-m2-live-{0}.projected.log" -f [guid]::NewGuid().ToString('N'))
     try {
         $env:ZEN_AGENT_M2_DOCKER_LIVE = '1'; $env:ZEN_AGENT_M2_LIVE_RESULT = $resultPath
         $env:ZEN_AGENT_M2_DOCKER_CLI = $DockerCliPath; $env:ZEN_AGENT_M2_ENDPOINT = $Endpoint
@@ -133,19 +165,27 @@ if ($blocked.Count -eq 0) {
         $env:ZEN_AGENT_M2_SERVICE_ROOT = [IO.Path]::GetFullPath($ServiceRoot); $env:ZEN_AGENT_M2_ENDPOINT_OWNER = $AllowedEndpointOwner
         $env:ZEN_AGENT_M2_SERVICE_OWNER = $AllowedServiceRootPrincipal
         $env:ZEN_AGENT_M2_LIVE_PROBE = $probePath
-        $log = & cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture 2>&1
-        $facts.run_log_hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes((@($log) -join "`n")))).ToLowerInvariant()
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $resultPath)) { Add-Blocked 'live_test_failed' }
+        & cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture *> $rawLogPath
+        $cargoExitCode = $LASTEXITCODE
+        if (-not (Test-Path -LiteralPath $rawLogPath -PathType Leaf)) { Add-Blocked 'raw_log_missing' }
+        else {
+            if ((Get-Item -LiteralPath $rawLogPath).Length -gt $raw_log_max_bytes) { Add-Blocked 'raw_log_too_large' }
+            $redactedLog = Write-RedactedLogProjection $rawLogPath $projectedLogPath $raw_log_max_bytes
+            $facts.run_log_hash = Get-Sha256 $projectedLogPath
+            if ($redactedLog -match '(?i)(token|secret|password|owner[_-]?token)\s*[=:]\s*(?!\[REDACTED\])\S' -or $redactedLog -match '(?i)[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@') { Add-Blocked 'raw_log_secret_pattern' }
+        }
+        if ($cargoExitCode -ne 0 -or -not (Test-Path -LiteralPath $resultPath)) { Add-Blocked 'live_test_failed' }
         else {
             $live = Get-Content -Raw -LiteralPath $resultPath | ConvertFrom-Json
             $scenarioResults = @($live.scenarios)
             $remaining = @($live.remaining_artifacts)
             foreach ($name in @('cli_version','daemon_version','api_version','daemon_os','daemon_arch','storage_driver','image_id','manifest_digest','config_digest','test_binary_hash','cli_policy_digest','cli_authority_digest','endpoint_authority_digest','service_root_authority_digest','control_root_authority_digest')) { $facts[$name] = [string]$live.$name }
-            foreach ($line in @($log)) { if ([string]$line -match '(?i)(token|secret|password|owner[_-]?token)\s*[=:]') { Add-Blocked 'raw_log_secret_pattern' } }
         }
     } finally {
         Remove-Item Env:ZEN_AGENT_M2_DOCKER_LIVE,Env:ZEN_AGENT_M2_LIVE_RESULT,Env:ZEN_AGENT_M2_DOCKER_CLI,Env:ZEN_AGENT_M2_CLI_TRUST_ROOT,Env:ZEN_AGENT_M2_CLI_OWNER,Env:ZEN_AGENT_M2_CLI_WRITE_PRINCIPAL,Env:ZEN_AGENT_M2_ENDPOINT,Env:ZEN_AGENT_M2_PIPE_SERVER_PATH,Env:ZEN_AGENT_M2_PIPE_SERVER_SHA256,Env:ZEN_AGENT_M2_IMAGE_DIGEST,Env:ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST,Env:ZEN_AGENT_M2_SERVICE_ROOT,Env:ZEN_AGENT_M2_ENDPOINT_OWNER,Env:ZEN_AGENT_M2_SERVICE_OWNER,Env:ZEN_AGENT_M2_LIVE_PROBE -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $resultPath) { Remove-Item -LiteralPath $resultPath -Force }
+        if (Test-Path -LiteralPath $rawLogPath) { Remove-Item -LiteralPath $rawLogPath -Force }
+        if (Test-Path -LiteralPath $projectedLogPath) { Remove-Item -LiteralPath $projectedLogPath -Force }
     }
 }
 
