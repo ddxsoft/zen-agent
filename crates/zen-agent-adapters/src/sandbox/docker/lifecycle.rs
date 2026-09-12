@@ -134,6 +134,17 @@ pub fn parse_docker_reconcile_observation(
 }
 
 pub fn parse_docker_discovery_ids(bytes: &[u8]) -> Result<Vec<String>, SandboxRuntimeError> {
+    parse_docker_discovery_ids_with_limit(bytes, 4096)
+}
+
+pub fn parse_docker_create_discovery_ids(bytes: &[u8]) -> Result<Vec<String>, SandboxRuntimeError> {
+    parse_docker_discovery_ids_with_limit(bytes, 16)
+}
+
+fn parse_docker_discovery_ids_with_limit(
+    bytes: &[u8],
+    max_ids: usize,
+) -> Result<Vec<String>, SandboxRuntimeError> {
     if bytes.len() > 1024 * 1024 {
         return Err(reconcile_failed());
     }
@@ -142,7 +153,7 @@ pub fn parse_docker_discovery_ids(bytes: &[u8]) -> Result<Vec<String>, SandboxRu
     let mut unique = BTreeSet::new();
     for line in text.lines() {
         let id = line.trim_end_matches('\r');
-        if ids.len() == 4096 || !valid_container_id(id) || !unique.insert(id.to_owned()) {
+        if ids.len() == max_ids || !valid_container_id(id) || !unique.insert(id.to_owned()) {
             return Err(reconcile_failed());
         }
         ids.push(id.to_owned());

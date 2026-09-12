@@ -9,9 +9,9 @@ use zen_agent_adapters::{
     build_docker_create_invocation, collect_successful_docker_lease,
     inspect_docker_service_root_policy, prepare_stopped_docker_container,
     terminate_prepared_docker_lease, verify_docker_prepared_inspect,
-    DockerActivationEnvironmentProvider, DockerAttachedProcess, DockerCliTransport,
-    DockerCommandOutput, DockerInvocation, DockerLifecycleControl, DockerPrepareControl,
-    DockerPreparedLease, DockerPreparedSpecInput, DockerReconcileObservation,
+    DockerActivationEnvironmentProvider, DockerArtifactState, DockerAttachedProcess,
+    DockerCliTransport, DockerCommandOutput, DockerInvocation, DockerLifecycleControl,
+    DockerPrepareControl, DockerPreparedLease, DockerPreparedSpecInput, DockerReconcileObservation,
     DockerRecoveryControl, DockerSandboxRuntime, DockerSnapshotStore,
     DockerSuccessfulOutputControl, DockerTransportError, ResolvedActivationEnvironment,
 };
@@ -666,8 +666,29 @@ struct ScriptedPrepareControl {
     events: Mutex<Vec<String>>,
     inspect: Mutex<serde_json::Value>,
     fail_inspect: bool,
-    fail_create: bool,
+    create_outcome: ScriptedCreateOutcome,
+    discovery: ScriptedDiscovery,
+    fail_remove: bool,
+    fail_absence_proof: bool,
+    absent_after_remove: bool,
+    removed: Mutex<Vec<String>>,
     container_id: String,
+}
+
+#[derive(Clone, Copy)]
+enum ScriptedCreateOutcome {
+    Success,
+    NonZero,
+    TransportError,
+    MalformedStdout,
+}
+
+#[derive(Clone, Copy)]
+enum ScriptedDiscovery {
+    Empty,
+    Owned,
+    Foreign,
+    Error,
 }
 
 impl ScriptedPrepareControl {
@@ -691,13 +712,22 @@ impl ScriptedPrepareControl {
             events: Mutex::new(Vec::new()),
             inspect: Mutex::new(inspect),
             fail_inspect,
-            fail_create: false,
+            create_outcome: ScriptedCreateOutcome::Success,
+            discovery: ScriptedDiscovery::Empty,
+            fail_remove: false,
+            fail_absence_proof: false,
+            absent_after_remove: true,
+            removed: Mutex::new(Vec::new()),
             container_id: "e".repeat(64),
         }
     }
 
     fn events(&self) -> Vec<String> {
         self.events.lock().unwrap().clone()
+    }
+
+    fn removed(&self) -> Vec<String> {
+        self.removed.lock().unwrap().clone()
     }
 }
 
@@ -708,7 +738,12 @@ impl DockerPrepareControl for ScriptedPrepareControl {
         invocation: DockerInvocation,
     ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
         self.events.lock().unwrap().push("create".to_owned());
-        if self.fail_create {
+        if matches!(self.create_outcome, ScriptedCreateOutcome::TransportError) {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
+        }
+        if matches!(self.create_outcome, ScriptedCreateOutcome::NonZero) {
             return Ok(DockerCommandOutput {
                 exit_code: 1,
                 stdout: Vec::new(),
@@ -723,6 +758,13 @@ impl DockerPrepareControl for ScriptedPrepareControl {
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect::<BTreeMap<_, _>>();
         self.inspect.lock().unwrap()["Config"]["Labels"] = serde_json::json!(labels);
+        if matches!(self.create_outcome, ScriptedCreateOutcome::MalformedStdout) {
+            return Ok(DockerCommandOutput {
+                exit_code: 0,
+                stdout: b"../../not-a-container\n".to_vec(),
+                stderr: Vec::new(),
+            });
+        }
         Ok(DockerCommandOutput {
             exit_code: 0,
             stdout: format!("{}\n", self.container_id).into_bytes(),
@@ -747,9 +789,52 @@ impl DockerPrepareControl for ScriptedPrepareControl {
         })
     }
 
-    async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
+    async fn discover_create(
+        &self,
+        identity: &zen_agent_adapters::DockerCreateRecoveryIdentity,
+    ) -> Result<Vec<DockerReconcileObservation>, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("discover".to_owned());
+        if matches!(self.discovery, ScriptedDiscovery::Error) {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ReconcileFailed,
+            ));
+        }
+        if matches!(self.discovery, ScriptedDiscovery::Empty) {
+            return Ok(Vec::new());
+        }
+        let mut labels = identity.expected_labels().clone();
+        if matches!(self.discovery, ScriptedDiscovery::Foreign) {
+            labels.insert(
+                "io.zen-agent.lease".to_owned(),
+                "00000000-0000-4000-8000-000000000099".to_owned(),
+            );
+        }
+        Ok(vec![DockerReconcileObservation::new(
+            self.container_id.clone(),
+            DockerArtifactState::Prepared,
+            labels,
+        )?])
+    }
+
+    async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError> {
         self.events.lock().unwrap().push("rm".to_owned());
+        self.removed.lock().unwrap().push(container_id.to_owned());
+        if self.fail_remove {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::TerminationFailed,
+            ));
+        }
         Ok(())
+    }
+
+    async fn verify_absent(&self, _container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("absent".to_owned());
+        if self.fail_absence_proof {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ReconcileFailed,
+            ));
+        }
+        Ok(self.absent_after_remove)
     }
 }
 
@@ -1477,7 +1562,8 @@ async fn prepare_failure_after_create_removes_the_container_once() {
         .unwrap()
         .to_path_buf();
     let snapshot_root = sealed.root().to_path_buf();
-    let control = ScriptedPrepareControl::new(sealed.root(), &control_root, true);
+    let mut control = ScriptedPrepareControl::new(sealed.root(), &control_root, true);
+    control.discovery = ScriptedDiscovery::Owned;
     let result = prepare_stopped_docker_container(
         &profile(
             &std::env::current_exe().unwrap(),
@@ -1494,7 +1580,10 @@ async fn prepare_failure_after_create_removes_the_container_once() {
     )
     .await;
     assert!(result.is_err());
-    assert_eq!(control.events(), ["create", "inspect", "rm"]);
+    assert_eq!(
+        control.events(),
+        ["create", "inspect", "discover", "rm", "absent"]
+    );
     assert!(!snapshot_root.exists());
 }
 
@@ -1803,8 +1892,20 @@ async fn prepare_rejects_mounts_that_the_workspace_projection_cannot_represent()
     assert!(!snapshot_root.exists());
 }
 
-#[tokio::test]
-async fn image_removal_race_does_not_pull_and_discards_the_snapshot() {
+struct FailedPrepareObservation {
+    code: SandboxErrorCode,
+    snapshot_exists: bool,
+    events: Vec<String>,
+    removed: Vec<String>,
+}
+
+async fn run_failed_create(
+    create_outcome: ScriptedCreateOutcome,
+    discovery: ScriptedDiscovery,
+    fail_remove: bool,
+    fail_absence_proof: bool,
+    absent_after_remove: bool,
+) -> FailedPrepareObservation {
     let source = tempfile::tempdir().unwrap();
     std::fs::create_dir(source.path().join("src")).unwrap();
     std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
@@ -1832,7 +1933,11 @@ async fn image_removal_race_does_not_pull_and_discards_the_snapshot() {
         .unwrap()
         .to_path_buf();
     let mut control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
-    control.fail_create = true;
+    control.create_outcome = create_outcome;
+    control.discovery = discovery;
+    control.fail_remove = fail_remove;
+    control.fail_absence_proof = fail_absence_proof;
+    control.absent_after_remove = absent_after_remove;
     let error = prepare_stopped_docker_container(
         &profile(
             &std::env::current_exe().unwrap(),
@@ -1850,59 +1955,97 @@ async fn image_removal_race_does_not_pull_and_discards_the_snapshot() {
     .await
     .err()
     .unwrap();
-    assert_eq!(error.code(), SandboxErrorCode::ImageUnavailable);
-    assert_eq!(control.events(), ["create"]);
-    assert!(!snapshot_root.exists());
+    FailedPrepareObservation {
+        code: error.code(),
+        snapshot_exists: snapshot_root.exists(),
+        events: control.events(),
+        removed: control.removed(),
+    }
 }
 
 #[tokio::test]
-async fn malformed_create_identity_is_not_used_as_a_cleanup_target() {
-    let source = tempfile::tempdir().unwrap();
-    std::fs::create_dir(source.path().join("src")).unwrap();
-    std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
-    let service = tempfile::tempdir().unwrap();
-    let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
-    let attestation = prepared_attestation();
-    let plan = prepared_plan(source.path(), &attestation);
-    let approved = plan
-        .approved_resource_bindings()
-        .into_iter()
-        .cloned()
-        .collect::<Vec<_>>();
-    let sealed = store
-        .seal_plan_bindings(
-            plan.execution_id(),
-            plan.authorization_root(),
-            &approved,
-            plan.resources().max_input_bytes(),
-        )
-        .unwrap();
-    let snapshot_root = sealed.root().to_path_buf();
-    let control_root = sealed.control_mounts()[0]
-        .host_path()
-        .parent()
-        .unwrap()
-        .to_path_buf();
-    let mut control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
-    control.container_id = "../../not-a-container".to_owned();
-    let result = prepare_stopped_docker_container(
-        &profile(
-            &std::env::current_exe().unwrap(),
-            &service.path().join("identity.json"),
-        ),
-        &service.path().join("docker-config"),
-        BackendGeneration::new(7).unwrap(),
-        "service-a",
-        &plan,
-        &attestation,
-        prepare_request(),
-        sealed,
-        &control,
+async fn image_removal_race_proves_absence_before_discarding_the_snapshot() {
+    let observed = run_failed_create(
+        ScriptedCreateOutcome::NonZero,
+        ScriptedDiscovery::Empty,
+        false,
+        false,
+        true,
     )
     .await;
-    assert!(result.is_err());
-    assert_eq!(control.events(), ["create"]);
-    assert!(!snapshot_root.exists());
+    assert_eq!(observed.code, SandboxErrorCode::ImageUnavailable);
+    assert_eq!(observed.events, ["create", "discover"]);
+    assert!(observed.removed.is_empty());
+    assert!(!observed.snapshot_exists);
+}
+
+#[tokio::test]
+async fn ambiguous_create_malformed_stdout_removes_owned_artifact_and_proves_absence() {
+    let observed = run_failed_create(
+        ScriptedCreateOutcome::MalformedStdout,
+        ScriptedDiscovery::Owned,
+        false,
+        false,
+        true,
+    )
+    .await;
+    assert_eq!(observed.code, SandboxErrorCode::BackendUnavailable);
+    assert_eq!(observed.events, ["create", "discover", "rm", "absent"]);
+    assert_eq!(observed.removed, ["e".repeat(64)]);
+    assert!(!observed.snapshot_exists);
+}
+
+#[tokio::test]
+async fn ambiguous_create_transport_error_recovers_daemon_side_artifact() {
+    let observed = run_failed_create(
+        ScriptedCreateOutcome::TransportError,
+        ScriptedDiscovery::Owned,
+        false,
+        false,
+        true,
+    )
+    .await;
+    assert_eq!(observed.code, SandboxErrorCode::BackendUnavailable);
+    assert_eq!(observed.events, ["create", "discover", "rm", "absent"]);
+    assert_eq!(observed.removed, ["e".repeat(64)]);
+    assert!(!observed.snapshot_exists);
+}
+
+#[tokio::test]
+async fn ambiguous_create_preserves_same_name_foreign_artifact_and_snapshot() {
+    let observed = run_failed_create(
+        ScriptedCreateOutcome::MalformedStdout,
+        ScriptedDiscovery::Foreign,
+        false,
+        false,
+        true,
+    )
+    .await;
+    assert_eq!(observed.code, SandboxErrorCode::TerminationFailed);
+    assert_eq!(observed.events, ["create", "discover"]);
+    assert!(observed.removed.is_empty());
+    assert!(observed.snapshot_exists);
+}
+
+#[tokio::test]
+async fn ambiguous_create_cleanup_uncertainty_retains_snapshot() {
+    for (discovery, fail_remove, fail_absence_proof, absent_after_remove) in [
+        (ScriptedDiscovery::Error, false, false, true),
+        (ScriptedDiscovery::Owned, true, false, true),
+        (ScriptedDiscovery::Owned, false, true, true),
+        (ScriptedDiscovery::Owned, false, false, false),
+    ] {
+        let observed = run_failed_create(
+            ScriptedCreateOutcome::MalformedStdout,
+            discovery,
+            fail_remove,
+            fail_absence_proof,
+            absent_after_remove,
+        )
+        .await;
+        assert_eq!(observed.code, SandboxErrorCode::TerminationFailed);
+        assert!(observed.snapshot_exists);
+    }
 }
 
 fn prepared_attestation() -> SandboxAttestation {

@@ -1144,9 +1144,24 @@ impl DockerPrepareControl for PrepareCreateCounter {
         ))
     }
 
+    async fn discover_create(
+        &self,
+        _identity: &zen_agent_adapters::DockerCreateRecoveryIdentity,
+    ) -> Result<Vec<zen_agent_adapters::DockerReconcileObservation>, SandboxRuntimeError> {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::ReconcileFailed,
+        ))
+    }
+
     async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
         Err(SandboxRuntimeError::from_code(
             SandboxErrorCode::TerminationFailed,
+        ))
+    }
+
+    async fn verify_absent(&self, _container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::ReconcileFailed,
         ))
     }
 }

@@ -55,6 +55,7 @@ pub enum DockerOperation {
     ContainerInspect(String),
     PreparedContainerInspect(String),
     ReconcileContainerInspect(String),
+    DiscoverCreate(super::DockerCreateRecoveryIdentity),
     DiscoverOwned(String),
     CopyOutput(String),
     Remove(String),
@@ -197,6 +198,16 @@ pub fn build_docker_invocation(
                 RECONCILE_INSPECT_FORMAT.to_owned(),
                 id,
             ]);
+        }
+        DockerOperation::DiscoverCreate(identity) => {
+            argv.extend([
+                "ps".to_owned(),
+                "--all".to_owned(),
+                "--no-trunc".to_owned(),
+                "--filter".to_owned(),
+                format!("name=^/{}$", identity.name()),
+            ]);
+            argv.extend(["--format".to_owned(), "{{.ID}}".to_owned()]);
         }
         DockerOperation::DiscoverOwned(service) => {
             validate_service_instance(&service)?;
@@ -2069,10 +2080,31 @@ impl<T: DockerCliTransport> DockerPrepareControl for DockerControlPlane<T> {
         .await
     }
 
+    async fn discover_create(
+        &self,
+        identity: &super::DockerCreateRecoveryIdentity,
+    ) -> Result<Vec<DockerReconcileObservation>, SandboxRuntimeError> {
+        let output = self
+            .invoke(DockerOperation::DiscoverCreate(identity.clone()))
+            .await?;
+        let ids = super::parse_docker_create_discovery_ids(&output.stdout)?;
+        let mut observations = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(observation) = <Self as DockerRecoveryControl>::observe(self, &id).await? {
+                observations.push(observation);
+            }
+        }
+        Ok(observations)
+    }
+
     async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError> {
         self.invoke(DockerOperation::Remove(container_id.to_owned()))
             .await
             .map(|_| ())
+    }
+
+    async fn verify_absent(&self, container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        <Self as DockerRecoveryControl>::verify_absent(self, container_id).await
     }
 }
 

@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
     build_docker_invocation, docker_adapter_supported_controls, docker_container_is_absent,
-    parse_docker_canary_identity, parse_docker_image_identity, parse_docker_info_storage_driver,
-    parse_docker_version_identity, verify_cli_file_identity, DockerCommandOutput,
-    DockerCreateRecoveryIdentity, DockerOperation, DockerTransportError,
+    parse_docker_canary_identity, parse_docker_create_discovery_ids, parse_docker_image_identity,
+    parse_docker_info_storage_driver, parse_docker_version_identity, verify_cli_file_identity,
+    DockerCommandOutput, DockerCreateRecoveryIdentity, DockerOperation, DockerTransportError,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
@@ -175,6 +175,57 @@ fn canary_create_recovery_identity_uses_closed_non_secret_labels() {
     }
     assert!(DockerCreateRecoveryIdentity::canary("service\nforeign", 7, probe).is_err());
     assert!(DockerCreateRecoveryIdentity::canary("service-a", 0, probe).is_err());
+}
+
+#[test]
+fn create_recovery_discovery_filters_only_exact_name_before_label_attestation() {
+    let cli = std::env::current_exe().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let profile = config(&cli, &root.path().join("identity.json"));
+    let control_dir = root.path().join("docker-config");
+    std::fs::create_dir(&control_dir).unwrap();
+    let identity = DockerCreateRecoveryIdentity::canary(
+        "service-a",
+        7,
+        uuid::Uuid::parse_str("00000000-0000-4000-8000-000000000004").unwrap(),
+    )
+    .unwrap();
+    let invocation = build_docker_invocation(
+        &profile,
+        &control_dir,
+        DockerOperation::DiscoverCreate(identity.clone()),
+    )
+    .unwrap();
+    let filters = invocation
+        .argv()
+        .windows(2)
+        .filter_map(|pair| (pair[0] == "--filter").then_some(pair[1].as_str()))
+        .collect::<BTreeSet<_>>();
+
+    assert_eq!(
+        filters,
+        BTreeSet::from([format!("name=^/{}$", identity.name())])
+            .iter()
+            .map(String::as_str)
+            .collect()
+    );
+}
+
+#[test]
+fn create_recovery_discovery_is_bounded_to_sixteen_unique_ids() {
+    let ids = (0..16)
+        .map(|index| format!("{index:064x}"))
+        .collect::<Vec<_>>();
+    let sixteen = format!("{}\n", ids.join("\n"));
+    assert_eq!(
+        parse_docker_create_discovery_ids(sixteen.as_bytes()).unwrap(),
+        ids
+    );
+
+    let seventeen = format!("{}{:064x}\n", sixteen, 16);
+    assert!(parse_docker_create_discovery_ids(seventeen.as_bytes()).is_err());
+    let duplicate = format!("{0}\n{0}\n", "e".repeat(64));
+    assert!(parse_docker_create_discovery_ids(duplicate.as_bytes()).is_err());
 }
 
 #[test]

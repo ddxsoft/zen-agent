@@ -11,8 +11,8 @@ use zen_agent_domain::{
 
 use super::{
     build_docker_create_invocation, verify_docker_prepared_inspect, DockerCommandOutput,
-    DockerInvocation, DockerOutputCandidate, DockerOutputLimits, DockerPreparedSpecInput,
-    DockerSealedSnapshot,
+    DockerCreateRecoveryIdentity, DockerInvocation, DockerOutputCandidate, DockerOutputLimits,
+    DockerPreparedSpecInput, DockerReconcileObservation, DockerSealedSnapshot,
 };
 
 #[async_trait]
@@ -25,7 +25,14 @@ pub trait DockerPrepareControl: Send + Sync {
     async fn inspect(&self, container_id: &str)
         -> Result<DockerCommandOutput, SandboxRuntimeError>;
 
+    async fn discover_create(
+        &self,
+        identity: &DockerCreateRecoveryIdentity,
+    ) -> Result<Vec<DockerReconcileObservation>, SandboxRuntimeError>;
+
     async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError>;
+
+    async fn verify_absent(&self, container_id: &str) -> Result<bool, SandboxRuntimeError>;
 }
 
 pub struct DockerPreparedLease {
@@ -222,6 +229,9 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             plan.process().allow_children,
         )?
         .with_resource_limits(plan.resources().clone())?;
+        let recovery_identity = input
+            .recovery_identity()
+            .map_err(|_| capability_mismatch())?;
         let invocation = build_docker_create_invocation(profile, docker_config_root, &input)
             .map_err(|_| capability_mismatch())?;
         Ok::<_, SandboxRuntimeError>((
@@ -230,23 +240,20 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             wall_clock_ms,
             output_limits,
             input,
+            recovery_identity,
             invocation,
         ))
     })();
-    let (working_directory, executable_identity, wall_clock_ms, output_limits, input, invocation) =
-        match pre_create {
-            Ok(value) => value,
-            Err(error) => {
-                if snapshot.discard().is_err() {
-                    return Err(SandboxRuntimeError::from_code(
-                        SandboxErrorCode::TerminationFailed,
-                    ));
-                }
-                return Err(error);
-            }
-        };
-    let created = match control.create(invocation).await {
-        Ok(created) => created,
+    let (
+        working_directory,
+        executable_identity,
+        wall_clock_ms,
+        output_limits,
+        input,
+        recovery_identity,
+        invocation,
+    ) = match pre_create {
+        Ok(value) => value,
         Err(error) => {
             if snapshot.discard().is_err() {
                 return Err(SandboxRuntimeError::from_code(
@@ -256,12 +263,15 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             return Err(error);
         }
     };
-    if created.exit_code != 0 {
-        if snapshot.discard().is_err() {
-            return Err(SandboxRuntimeError::from_code(
-                SandboxErrorCode::TerminationFailed,
-            ));
+    let created = match control.create(invocation).await {
+        Ok(created) => created,
+        Err(error) => {
+            recover_failed_create(&recovery_identity, &mut snapshot, control).await?;
+            return Err(error);
         }
+    };
+    if created.exit_code != 0 {
+        recover_failed_create(&recovery_identity, &mut snapshot, control).await?;
         return Err(SandboxRuntimeError::from_code(
             SandboxErrorCode::ImageUnavailable,
         ));
@@ -269,11 +279,7 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
     let container_id = match parse_container_id(&created.stdout) {
         Ok(container_id) => container_id,
         Err(error) => {
-            if snapshot.discard().is_err() {
-                return Err(SandboxRuntimeError::from_code(
-                    SandboxErrorCode::TerminationFailed,
-                ));
-            }
+            recover_failed_create(&recovery_identity, &mut snapshot, control).await?;
             return Err(error);
         }
     };
@@ -315,14 +321,43 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             pending_output: None,
         }),
         Err(error) => {
-            if control.remove(&container_id).await.is_err() || snapshot.discard().is_err() {
-                return Err(SandboxRuntimeError::from_code(
-                    SandboxErrorCode::TerminationFailed,
-                ));
-            }
+            recover_failed_create(&recovery_identity, &mut snapshot, control).await?;
             Err(error)
         }
     }
+}
+
+async fn recover_failed_create<C: DockerPrepareControl>(
+    identity: &DockerCreateRecoveryIdentity,
+    snapshot: &mut DockerSealedSnapshot,
+    control: &C,
+) -> Result<(), SandboxRuntimeError> {
+    let observations = control
+        .discover_create(identity)
+        .await
+        .map_err(|_| termination_failed())?;
+    match observations.as_slice() {
+        [] => snapshot.discard().map_err(|_| termination_failed()),
+        [observation] if identity.matches(observation) => {
+            control
+                .remove(observation.container_id())
+                .await
+                .map_err(|_| termination_failed())?;
+            if !control
+                .verify_absent(observation.container_id())
+                .await
+                .map_err(|_| termination_failed())?
+            {
+                return Err(termination_failed());
+            }
+            snapshot.discard().map_err(|_| termination_failed())
+        }
+        _ => Err(termination_failed()),
+    }
+}
+
+fn termination_failed() -> SandboxRuntimeError {
+    SandboxRuntimeError::from_code(SandboxErrorCode::TerminationFailed)
 }
 
 fn project_workspace_path(

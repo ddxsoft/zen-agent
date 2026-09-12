@@ -33,7 +33,8 @@ pub use inspect::verify_docker_prepared_inspect;
 pub use lifecycle::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
     build_docker_start_invocation, collect_successful_docker_lease, drive_one_shot_attached,
-    parse_docker_discovery_ids, parse_docker_reconcile_observation, reconcile_docker_artifact,
+    parse_docker_create_discovery_ids, parse_docker_discovery_ids,
+    parse_docker_reconcile_observation, reconcile_docker_artifact,
     terminate_attached_docker_session, terminate_prepared_docker_lease, DockerArtifactState,
     DockerAttachedSession, DockerLifecycleControl, DockerLocalBreaker, DockerOneShotProtocol,
     DockerProcessSessionProtocol, DockerReconcileObservation, DockerRecoveryControl,

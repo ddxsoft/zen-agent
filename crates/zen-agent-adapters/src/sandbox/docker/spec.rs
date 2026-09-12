@@ -87,6 +87,10 @@ impl DockerCreateRecoveryIdentity {
     pub fn expected_labels(&self) -> &BTreeMap<String, String> {
         &self.expected_labels
     }
+
+    pub fn matches(&self, observation: &super::DockerReconcileObservation) -> bool {
+        observation.labels() == &self.expected_labels
+    }
 }
 
 #[derive(Debug, Clone)]
