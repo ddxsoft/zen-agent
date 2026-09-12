@@ -790,6 +790,8 @@ pub struct DockerAttachedSession {
     protocol: DockerProcessSessionProtocol,
     limits: zen_agent_sandbox_protocol::ProtocolLimits,
     io_timeout: Duration,
+    ready_pid: u32,
+    executable_identity: String,
     closed: bool,
 }
 
@@ -857,6 +859,13 @@ impl DockerAttachedSession {
                 return Err(start_ambiguous());
             }
         };
+        let (ready_pid, executable_identity) = match &ready {
+            Frame::Ready {
+                pid,
+                executable_identity,
+            } => (*pid, executable_identity.clone()),
+            _ => (0, String::new()),
+        };
         let mut protocol = DockerProcessSessionProtocol::new(max_reply_bytes)?;
         if let Frame::Ready {
             executable_identity,
@@ -878,8 +887,18 @@ impl DockerAttachedSession {
             protocol,
             limits,
             io_timeout: timeout,
+            ready_pid,
+            executable_identity,
             closed: false,
         })
+    }
+
+    pub const fn ready_pid(&self) -> u32 {
+        self.ready_pid
+    }
+
+    pub fn executable_identity(&self) -> &str {
+        &self.executable_identity
     }
 
     pub async fn exchange(

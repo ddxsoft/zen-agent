@@ -173,6 +173,11 @@ fn workload_bundle_live_scenarios_use_sandbox_init_framed_activation() {
     assert!(helper.contains("drive_one_shot_attached"));
     assert!(helper.contains("DockerAttachedSession::start_with_expected_identity"));
     assert!(helper.contains("ActivationMode::ProcessSession"));
+    assert!(helper.contains("session.ready_pid()"));
+    assert!(helper.contains("session.executable_identity()"));
+    assert!(helper.matches(".exchange(").count() >= 2);
+    assert!(helper.contains("\\\"id\\\":1"));
+    assert!(helper.contains("\\\"id\\\":2"));
     assert!(!helper.contains("\"run\".to_owned()"));
     assert!(!helper.contains("bundle.entrypoint.clone()"));
     assert!(probe.contains("Some(\"mcp-session\")"));
@@ -3308,6 +3313,7 @@ fn docker_workload_bundle_probe(
         let transport = ProcessDockerCliTransport;
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
+        let mut session_observation = Vec::new();
         let protocol_ok = match attached_invocation(cli, endpoint, control_root, &container_id) {
             Ok(invocation) => match transport.spawn_attached(invocation).await {
                 Ok(mut attached) if bundle.mode == ActivationMode::OneShot => {
@@ -3340,7 +3346,11 @@ fn docker_workload_bundle_probe(
                     .await
                     {
                         Ok(mut session) => {
-                            let exchange = session
+                            let ready_pid = session.ready_pid();
+                            let executable_identity = session.executable_identity().to_owned();
+                            let ready_ok =
+                                ready_pid != 0 && executable_identity == bundle.entry_digest;
+                            let first = session
                                 .exchange(
                                     BoundedStdioExchange::new(
                                         b"{\"jsonrpc\":\"2.0\",\"id\":1}\n".to_vec(),
@@ -3350,15 +3360,38 @@ fn docker_workload_bundle_probe(
                                     .expect("controlled MCP exchange"),
                                 )
                                 .await;
-                            let exchange_ok = match exchange {
+                            let first_ok = match first {
                                 Ok(reply) => {
                                     stdout.extend_from_slice(reply.payload());
                                     !reply.truncated()
+                                        && reply.payload().starts_with(b"{\"jsonrpc\":\"2.0\"")
                                 }
                                 Err(_) => false,
                             };
+                            let second = session
+                                .exchange(
+                                    BoundedStdioExchange::new(
+                                        b"{\"jsonrpc\":\"2.0\",\"id\":2}\n".to_vec(),
+                                        2_000,
+                                        64 * 1024,
+                                    )
+                                    .expect("controlled second MCP exchange"),
+                                )
+                                .await;
+                            let second_ok = match second {
+                                Ok(reply) => {
+                                    stdout.extend_from_slice(reply.payload());
+                                    !reply.truncated()
+                                        && reply.payload().starts_with(b"{\"jsonrpc\":\"2.0\"")
+                                }
+                                Err(_) => false,
+                            };
+                            session_observation.extend_from_slice(
+                                format!("pid={ready_pid};identity={executable_identity}")
+                                    .as_bytes(),
+                            );
                             session.terminate().await;
-                            exchange_ok
+                            ready_ok && first_ok && second_ok
                         }
                         Err(_) => false,
                     }
@@ -3371,6 +3404,7 @@ fn docker_workload_bundle_probe(
         let mut observation = bundle.manifest_digest.as_bytes().to_vec();
         observation.extend_from_slice(&stdout);
         observation.extend_from_slice(&stderr);
+        observation.extend_from_slice(&session_observation);
         observation
             .extend_from_slice(format!(";protocol={protocol_ok};removed={removed}").as_bytes());
         ProbeResult {

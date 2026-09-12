@@ -1221,6 +1221,8 @@ async fn attached_process_session_uses_one_start_stream_and_monotonic_exchanges(
     )
     .await
     .unwrap();
+    assert_eq!(session.ready_pid(), 42);
+    assert_eq!(session.executable_identity(), "bundle-entry");
     let first = session
         .exchange(BoundedStdioExchange::new(b"a".to_vec(), 100, 16).unwrap())
         .await
