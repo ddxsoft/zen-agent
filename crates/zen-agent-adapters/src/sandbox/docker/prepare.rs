@@ -158,20 +158,13 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
     mut snapshot: DockerSealedSnapshot,
     control: &C,
 ) -> Result<DockerPreparedLease, SandboxRuntimeError> {
-    if generation != attestation.generation() {
-        return Err(stale());
-    }
-    attestation.verify_plan(plan)?;
-    snapshot.revalidate()?;
-    if let Err(error) = validate_workspace_projection(plan) {
-        if snapshot.discard().is_err() {
-            return Err(SandboxRuntimeError::from_code(
-                SandboxErrorCode::TerminationFailed,
-            ));
-        }
-        return Err(error);
-    }
     let pre_create = (|| {
+        if generation != attestation.generation() {
+            return Err(stale());
+        }
+        attestation.verify_plan(plan)?;
+        snapshot.revalidate()?;
+        validate_workspace_projection(plan)?;
         let control_root = exact_control_root(&snapshot)?.to_path_buf();
         let working_directory =
             project_workspace_path(plan, plan.working_directory().display_path())?;

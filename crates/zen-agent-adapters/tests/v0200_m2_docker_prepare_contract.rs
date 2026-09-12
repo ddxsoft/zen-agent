@@ -1595,7 +1595,7 @@ async fn prepare_discards_snapshot_when_verified_manifest_entry_does_not_match_p
         .to_path_buf();
     let control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
 
-    let result = prepare_stopped_docker_container(
+    let error = prepare_stopped_docker_container(
         &profile(
             &std::env::current_exe().unwrap(),
             &service.path().join("identity.json"),
@@ -1609,9 +1609,62 @@ async fn prepare_discards_snapshot_when_verified_manifest_entry_does_not_match_p
         sealed,
         &control,
     )
-    .await;
+    .await
+    .err()
+    .unwrap();
 
-    assert!(result.is_err());
+    assert_eq!(error.code(), SandboxErrorCode::CapabilityMismatch);
+    assert!(control.events().is_empty());
+    assert!(!snapshot_root.exists());
+}
+
+#[tokio::test]
+async fn prepare_discards_snapshot_when_generation_is_stale_before_create() {
+    let source = tempfile::tempdir().unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let attestation = prepared_attestation();
+    let plan = prepared_plan(source.path(), &attestation);
+    let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
+    let approved = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )
+        .unwrap();
+    let snapshot_root = sealed.root().to_path_buf();
+    let control_root = sealed.control_mounts()[0]
+        .host_path()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
+
+    let error = prepare_stopped_docker_container(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        BackendGeneration::new(8).unwrap(),
+        "service-a",
+        &plan,
+        &attestation,
+        prepare_request(),
+        sealed,
+        &control,
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert_eq!(error.code(), SandboxErrorCode::ExecutionPlanStale);
     assert!(control.events().is_empty());
     assert!(!snapshot_root.exists());
 }

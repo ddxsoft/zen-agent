@@ -526,7 +526,7 @@ where
             plan.resources().max_input_bytes(),
         )?;
         let docker_config_root = self.service_root.root.join("docker-control-config");
-        prepare_stopped_docker_container(
+        let result = prepare_stopped_docker_container(
             &self.config,
             &docker_config_root,
             self.generation,
@@ -537,7 +537,11 @@ where
             snapshot,
             &control,
         )
-        .await
+        .await;
+        if let Err(error) = &result {
+            quarantine_prepare_cleanup_failure(&self.breaker, error);
+        }
+        result
     }
 
     pub async fn activate_prepared_one_shot(
@@ -1007,6 +1011,12 @@ fn verify_public_lease(
     Ok(())
 }
 
+fn quarantine_prepare_cleanup_failure(breaker: &DockerLocalBreaker, error: &SandboxRuntimeError) {
+    if error.code() == SandboxErrorCode::TerminationFailed {
+        breaker.open("docker prepare cleanup uncertain");
+    }
+}
+
 fn docker_session_container_id(handle: &ProcessSessionHandle) -> Result<&str, SandboxRuntimeError> {
     handle
         .backend_identity()
@@ -1079,4 +1089,51 @@ fn verify_service_root(policy: &mut DockerServiceRootPolicy) -> Result<(), Sandb
         .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
     control::verify_service_path_chain(&policy.root, policy)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn attestation() -> SandboxAttestation {
+        SandboxAttestation::new(
+            BackendKind::Docker,
+            "docker-27.3.1".to_owned(),
+            zen_agent_domain::CapabilitySet::new([]),
+            None,
+            BackendGeneration::new(7).unwrap(),
+            Vec::new(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn prepare_cleanup_failure_opens_breaker_until_successful_reconciliation() {
+        let breaker = DockerLocalBreaker::new();
+        breaker
+            .complete_startup(
+                attestation(),
+                BTreeSet::new(),
+                BTreeSet::new(),
+                BTreeSet::new(),
+            )
+            .unwrap();
+        assert!(breaker.is_ready());
+
+        quarantine_prepare_cleanup_failure(
+            &breaker,
+            &SandboxRuntimeError::from_code(SandboxErrorCode::TerminationFailed),
+        );
+        assert!(!breaker.is_ready());
+
+        breaker
+            .complete_startup(
+                attestation(),
+                BTreeSet::new(),
+                BTreeSet::new(),
+                BTreeSet::new(),
+            )
+            .unwrap();
+        assert!(breaker.is_ready());
+    }
 }
