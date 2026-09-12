@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
-    drive_one_shot_attached, inspect_docker_service_root_policy,
+    drive_one_shot_attached, inspect_docker_service_root_policy, parse_docker_info_storage_driver,
     parse_docker_reconcile_observation, parse_docker_version_identity,
     prepare_stopped_docker_container, reconcile_docker_artifact, reject_hostile_docker_environment,
     verify_cli_file_identity, DockerActivationEnvironmentProvider, DockerAttachedSession,
@@ -123,6 +123,39 @@ fn scenario_timing_covers_the_measured_probe_body() {
 
     assert_eq!(result, "observed");
     assert!(duration_ms >= 5, "duration must include the probe body");
+}
+
+#[test]
+fn live_profiles_keep_a_plan_ceiling_while_read_only_enforces_zero_actual_layer() {
+    let live = source("crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs");
+
+    assert_eq!(live.matches("writable_layer_mb: 0").count(), 1);
+    assert!(live.matches("writable_layer_mb: 1").count() >= 2);
+    assert!(live.contains("--read-only"));
+}
+
+#[test]
+fn daemon_identity_projection_matches_the_strict_version_schema() {
+    let version = serde_json::json!({
+        "Client": { "Version": "28.0.4" },
+        "Server": {
+            "Version": "28.0.4",
+            "ApiVersion": "1.48",
+            "Os": "linux",
+            "Arch": "amd64"
+        }
+    });
+    let info = serde_json::json!({ "Driver": "overlayfs" });
+
+    let (version_bytes, info_bytes) =
+        project_daemon_identity(&version, &info).expect("daemon identity projection");
+    assert!(parse_docker_version_identity(&version_bytes).is_ok());
+    assert_eq!(
+        parse_docker_info_storage_driver(&info_bytes).unwrap(),
+        "overlayfs"
+    );
+    let projected: serde_json::Value = serde_json::from_slice(&version_bytes).unwrap();
+    assert!(projected["Server"].get("Driver").is_none());
 }
 
 #[test]
@@ -665,7 +698,7 @@ fn run_production_control_probe(version: &serde_json::Value) -> ProductionProbeO
         cpu_millis: 1000,
         pids_limit: 32,
         tmpfs_mb: 1,
-        writable_layer_mb: 0,
+        writable_layer_mb: 1,
         scratch_mb: 1,
         output_mb: 1,
         timeout_seconds: 15,
@@ -2290,31 +2323,24 @@ fn run_identity_drift_checks(
         control_root,
         &["info", "--format", "{{json .}}"],
     );
-    let version_bytes = version.ok().zip(info.ok()).and_then(|(version, info)| {
-        serde_json::to_vec(&serde_json::json!({
-            "Client": { "Version": string_at(&version, &["Client", "Version"]) },
-            "Server": {
-                "Version": string_at(&version, &["Server", "Version"]),
-                "ApiVersion": string_at(&version, &["Server", "ApiVersion"]),
-                "Os": string_at(&version, &["Server", "Os"]),
-                "Arch": string_at(&version, &["Server", "Arch"]),
-                "Driver": string_at(&info, &["Driver"]),
-            }
-        }))
+    let identity_bytes = version
         .ok()
+        .zip(info.ok())
+        .and_then(|(version, info)| project_daemon_identity(&version, &info));
+    let daemon_positive = identity_bytes.as_ref().and_then(|(version, info)| {
+        parse_docker_version_identity(version)
+            .ok()
+            .zip(parse_docker_info_storage_driver(info).ok())
     });
-    let daemon_positive = version_bytes
+    let daemon_rejected = identity_bytes
         .as_ref()
-        .and_then(|bytes| parse_docker_version_identity(bytes).ok());
-    let daemon_rejected = version_bytes
-        .as_ref()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+        .and_then(|(version, _)| serde_json::from_slice::<serde_json::Value>(version).ok())
         .and_then(|mut value| {
             value["Server"]["Version"] = serde_json::json!("identity-changed");
             parse_docker_version_identity(&serde_json::to_vec(&value).ok()?).ok()
         })
-        .zip(daemon_positive.clone())
-        .is_some_and(|(changed, baseline)| changed != baseline);
+        .zip(daemon_positive.as_ref())
+        .is_some_and(|(changed, (baseline, _))| &changed != baseline);
 
     let cli_copy = fixture_root.join("docker-cli-identity-copy.exe");
     let copied = std::fs::copy(cli, &cli_copy).is_ok();
@@ -2360,6 +2386,27 @@ fn run_identity_drift_checks(
     ])
 }
 
+fn project_daemon_identity(
+    version: &serde_json::Value,
+    info: &serde_json::Value,
+) -> Option<(Vec<u8>, Vec<u8>)> {
+    let version = serde_json::to_vec(&serde_json::json!({
+        "Client": { "Version": string_at(version, &["Client", "Version"]) },
+        "Server": {
+            "Version": string_at(version, &["Server", "Version"]),
+            "ApiVersion": string_at(version, &["Server", "ApiVersion"]),
+            "Os": string_at(version, &["Server", "Os"]),
+            "Arch": string_at(version, &["Server", "Arch"]),
+        }
+    }))
+    .ok()?;
+    let info = serde_json::to_vec(&serde_json::json!({
+        "Driver": string_at(info, &["Driver"]),
+    }))
+    .ok()?;
+    Some((version, info))
+}
+
 fn cli_identity_profile(
     cli: &Path,
     expected_hash: &str,
@@ -2377,7 +2424,7 @@ fn cli_identity_profile(
         cpu_millis: 1000,
         pids_limit: 32,
         tmpfs_mb: 1,
-        writable_layer_mb: 0,
+        writable_layer_mb: 1,
         scratch_mb: 1,
         output_mb: 1,
         timeout_seconds: 15,
