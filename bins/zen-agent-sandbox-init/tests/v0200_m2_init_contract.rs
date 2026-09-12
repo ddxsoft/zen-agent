@@ -284,6 +284,88 @@ async fn one_shot_streams_stdin_and_output_concurrently_in_bounded_frames() {
     assert!(result.2 > 1);
 }
 
+#[tokio::test]
+async fn one_shot_holds_the_terminal_barrier_until_the_host_releases_it() {
+    let bundle = tempfile::tempdir().unwrap();
+    let entry_name = if cfg!(windows) {
+        "fixture.exe"
+    } else {
+        "fixture"
+    };
+    let entry = bundle.path().join(entry_name);
+    std::fs::copy(std::env::current_exe().unwrap(), &entry).unwrap();
+    let entry_bytes = std::fs::read(&entry).unwrap();
+    std::fs::write(
+        bundle.path().join("manifest.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schema_revision":"v0.20.0-workload-bundle-v1",
+            "platform":"linux",
+            "entry":entry_name,
+            "entry_sha256":sha(&entry_bytes),
+            "interpreter":null,
+            "dependencies":[]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let limits = ProtocolLimits::new(4096, 64 * 1024, 512 * 1024, 512 * 1024).unwrap();
+    let (mut host_input, bridge_input) = tokio::io::duplex(1024 * 1024);
+    let (bridge_output, mut host_output) = tokio::io::duplex(1024 * 1024);
+    let bundle_root = bundle.path().to_path_buf();
+    let mut bridge =
+        tokio::spawn(
+            async move { run_bridge(bridge_input, bridge_output, &bundle_root, limits).await },
+        );
+    write_frame(
+        &mut host_input,
+        &Frame::Activate {
+            request_digest: format!("sha256:{}", "1".repeat(64)),
+            mode: ActivationMode::OneShot,
+            argv: vec![
+                format!("/.zen-bundle/{entry_name}"),
+                "--exact".to_owned(),
+                "controlled_stdio_child_for_bridge_regression".to_owned(),
+                "--nocapture".to_owned(),
+                "--test-threads=1".to_owned(),
+            ],
+            working_directory: "/".to_owned(),
+            environment: [("ZEN_AGENT_INIT_STDIO_FIXTURE".to_owned(), "1".to_owned())]
+                .into_iter()
+                .collect(),
+            max_output_bytes: 512 * 1024,
+            ttl_ms: None,
+            stdin: vec![b'i'; 256 * 1024],
+        },
+        limits,
+    )
+    .await
+    .unwrap();
+    loop {
+        if matches!(
+            read_frame(&mut host_output, limits).await.unwrap(),
+            Frame::Exit { code: 0 }
+        ) {
+            break;
+        }
+    }
+
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), &mut bridge)
+            .await
+            .is_err(),
+        "bridge exited before the host could export tmpfs output"
+    );
+    write_frame(&mut host_input, &Frame::Terminate, limits)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), bridge)
+        .await
+        .expect("bridge ignored terminal barrier release")
+        .unwrap()
+        .unwrap();
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn process_session_bounds_delivery_to_a_child_that_does_not_read_stdin() {

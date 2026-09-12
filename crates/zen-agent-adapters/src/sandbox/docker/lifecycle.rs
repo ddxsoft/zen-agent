@@ -508,6 +508,29 @@ async fn drive_one_shot_attached_expected(
             SandboxErrorCode::LeaseStateInvalid,
         ));
     }
+    let deadline = tokio::time::Instant::now() + timeout;
+    let result = receive_one_shot_terminal_barrier(
+        attached,
+        activation,
+        limits,
+        max_output_bytes,
+        timeout,
+        expected_executable_identity,
+    )
+    .await?;
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    release_one_shot_terminal_barrier(attached, limits, remaining).await?;
+    Ok(result)
+}
+
+async fn receive_one_shot_terminal_barrier(
+    attached: &mut dyn DockerAttachedProcess,
+    activation: Frame,
+    limits: ProtocolLimits,
+    max_output_bytes: u64,
+    timeout: Duration,
+    expected_executable_identity: Option<&str>,
+) -> Result<SandboxExecResult, SandboxRuntimeError> {
     let operation = async {
         attached
             .write_frame(&activation, limits)
@@ -523,12 +546,6 @@ async fn drive_one_shot_attached_expected(
                 .await
                 .map_err(|_| start_ambiguous())?;
             if let Some(result) = protocol.accept(frame)? {
-                let exit_code = attached.wait().await.map_err(|_| start_ambiguous())?;
-                // The trusted init reports the workload status in the authenticated Exit frame.
-                // Its own process exits zero after the protocol has been flushed successfully.
-                if exit_code != 0 {
-                    return Err(start_ambiguous());
-                }
                 return Ok(result);
             }
         }
@@ -546,13 +563,49 @@ async fn drive_one_shot_attached_expected(
     }
 }
 
-pub async fn activate_prepared_docker_one_shot<C: DockerLifecycleControl>(
+async fn release_one_shot_terminal_barrier(
+    attached: &mut dyn DockerAttachedProcess,
+    limits: ProtocolLimits,
+    timeout: Duration,
+) -> Result<(), SandboxRuntimeError> {
+    if timeout.is_zero() {
+        bounded_kill(attached).await;
+        return Err(start_ambiguous());
+    }
+    let release = tokio::time::timeout(timeout, async {
+        attached
+            .write_frame(&Frame::Terminate, limits)
+            .await
+            .map_err(|_| start_ambiguous())?;
+        let exit_code = attached.wait().await.map_err(|_| start_ambiguous())?;
+        // The authenticated Exit frame is the workload status. The trusted bridge
+        // must itself exit zero after the host releases the export barrier.
+        if exit_code != 0 {
+            return Err(start_ambiguous());
+        }
+        Ok(())
+    })
+    .await;
+    match release {
+        Ok(Ok(())) => Ok(()),
+        _ => {
+            bounded_kill(attached).await;
+            Err(start_ambiguous())
+        }
+    }
+}
+
+pub async fn activate_prepared_docker_one_shot<
+    C: DockerLifecycleControl,
+    O: DockerSuccessfulOutputControl,
+>(
     profile: &DockerSandboxProfileConfig,
     docker_config_root: &Path,
     prepared: &mut DockerPreparedLease,
     request: SandboxExecRequest,
     environment: BTreeMap<String, String>,
     control: &C,
+    output_control: &O,
 ) -> Result<SandboxExecResult, SandboxRuntimeError> {
     prepared
         .lease_mut()
@@ -587,7 +640,7 @@ pub async fn activate_prepared_docker_one_shot<C: DockerLifecycleControl>(
         .max(1);
     let limits = ProtocolLimits::new(64 * 1024, max_frame_bytes, max_frame_bytes, max_reply_bytes)
         .map_err(|_| start_ambiguous())?;
-    let result = drive_one_shot_attached_expected(
+    let result = receive_one_shot_terminal_barrier(
         attached.as_mut(),
         activation,
         limits,
@@ -599,6 +652,27 @@ pub async fn activate_prepared_docker_one_shot<C: DockerLifecycleControl>(
     match result {
         Ok(result) => {
             prepared.lease_mut().mark_running()?;
+            if result.exit_code() == 0 {
+                let tar = match output_control.copy_output(&container_id).await {
+                    Ok(tar) => tar,
+                    Err(_) => {
+                        let _ = output_control.remove(&container_id).await;
+                        return Err(termination_failed());
+                    }
+                };
+                if prepared.stage_output(tar).is_err() {
+                    let _ = output_control.remove(&container_id).await;
+                    return Err(termination_failed());
+                }
+            }
+            let release_timeout = Duration::from_secs(profile.control.control_timeout_seconds);
+            if release_one_shot_terminal_barrier(attached.as_mut(), limits, release_timeout)
+                .await
+                .is_err()
+            {
+                let _ = output_control.remove(&container_id).await;
+                return Err(termination_failed());
+            }
             Ok(result)
         }
         Err(error) => {

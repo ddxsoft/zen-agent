@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
@@ -623,15 +624,19 @@ impl DockerPrepareControl for ScriptedPrepareControl {
 
 struct LifecycleAttached {
     frames: VecDeque<Result<Frame, DockerTransportError>>,
+    barrier_released: Arc<AtomicBool>,
 }
 
 #[async_trait]
 impl DockerAttachedProcess for LifecycleAttached {
     async fn write_frame(
         &mut self,
-        _frame: &Frame,
+        frame: &Frame,
         _limits: ProtocolLimits,
     ) -> Result<(), DockerTransportError> {
+        if matches!(frame, Frame::Terminate) {
+            self.barrier_released.store(true, Ordering::SeqCst);
+        }
         Ok(())
     }
 
@@ -653,6 +658,7 @@ impl DockerAttachedProcess for LifecycleAttached {
 struct ScriptedLifecycleControl {
     events: Mutex<Vec<String>>,
     frames: Mutex<Option<VecDeque<Result<Frame, DockerTransportError>>>>,
+    barrier_released: Arc<AtomicBool>,
 }
 
 struct CleanupControl {
@@ -695,6 +701,7 @@ struct OutputControl {
     events: Mutex<Vec<String>>,
     tar: Mutex<Option<Vec<u8>>>,
     absent: Mutex<bool>,
+    barrier_released: Option<Arc<AtomicBool>>,
 }
 
 #[async_trait]
@@ -712,6 +719,15 @@ impl DockerSuccessfulOutputControl for OutputControl {
 
     async fn copy_output(&self, _container_id: &str) -> Result<Vec<u8>, SandboxRuntimeError> {
         self.events.lock().unwrap().push("copy-output".to_owned());
+        if self
+            .barrier_released
+            .as_ref()
+            .is_some_and(|released| released.load(Ordering::SeqCst))
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::TerminationFailed,
+            ));
+        }
         self.tar
             .lock()
             .unwrap()
@@ -755,6 +771,7 @@ impl DockerLifecycleControl for ScriptedLifecycleControl {
         self.events.lock().unwrap().push("start".to_owned());
         Ok(Box::new(LifecycleAttached {
             frames: self.frames.lock().unwrap().take().unwrap(),
+            barrier_released: Arc::clone(&self.barrier_released),
         }))
     }
 
@@ -877,6 +894,7 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
         );
     }
 
+    let barrier_released = Arc::new(AtomicBool::new(false));
     let lifecycle = ScriptedLifecycleControl {
         events: Mutex::new(Vec::new()),
         frames: Mutex::new(Some(VecDeque::from([
@@ -890,6 +908,13 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
             }),
             Ok(Frame::Exit { code: 0 }),
         ]))),
+        barrier_released: Arc::clone(&barrier_released),
+    };
+    let output = OutputControl {
+        events: Mutex::new(Vec::new()),
+        tar: Mutex::new(Some(output_tar())),
+        absent: Mutex::new(false),
+        barrier_released: Some(barrier_released),
     };
     let exec =
         SandboxExecRequest::new(vec!["/.zen-bundle/tool".to_owned()], Vec::new(), 65_536).unwrap();
@@ -903,6 +928,7 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
         SandboxExecRequest::new(vec!["/.zen-bundle/other".to_owned()], Vec::new(), 65_536).unwrap(),
         BTreeMap::new(),
         &lifecycle,
+        &output,
     )
     .await
     .unwrap_err();
@@ -918,6 +944,7 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
         exec,
         BTreeMap::new(),
         &lifecycle,
+        &output,
     )
     .await
     .unwrap();
@@ -938,6 +965,7 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
         SandboxExecRequest::new(vec!["/.zen-bundle/tool".to_owned()], Vec::new(), 65_536).unwrap(),
         BTreeMap::new(),
         &lifecycle,
+        &output,
     )
     .await
     .unwrap_err();
@@ -1060,6 +1088,7 @@ async fn successful_one_shot_exports_output_before_remove_and_preserves_candidat
     .await
     .unwrap();
     let snapshot_root = prepared.snapshot().root().to_path_buf();
+    let barrier_released = Arc::new(AtomicBool::new(false));
     let lifecycle = ScriptedLifecycleControl {
         events: Mutex::new(Vec::new()),
         frames: Mutex::new(Some(VecDeque::from([
@@ -1069,6 +1098,13 @@ async fn successful_one_shot_exports_output_before_remove_and_preserves_candidat
             }),
             Ok(Frame::Exit { code: 0 }),
         ]))),
+        barrier_released: Arc::clone(&barrier_released),
+    };
+    let output = OutputControl {
+        events: Mutex::new(Vec::new()),
+        tar: Mutex::new(Some(output_tar())),
+        absent: Mutex::new(false),
+        barrier_released: Some(barrier_released),
     };
     activate_prepared_docker_one_shot(
         &profile,
@@ -1077,20 +1113,16 @@ async fn successful_one_shot_exports_output_before_remove_and_preserves_candidat
         SandboxExecRequest::new(vec!["/.zen-bundle/tool".to_owned()], Vec::new(), 65_536).unwrap(),
         BTreeMap::new(),
         &lifecycle,
+        &output,
     )
     .await
     .unwrap();
-    let output = OutputControl {
-        events: Mutex::new(Vec::new()),
-        tar: Mutex::new(Some(output_tar())),
-        absent: Mutex::new(false),
-    };
     let candidate = collect_successful_docker_lease(&mut prepared, &output)
         .await
         .unwrap();
     assert_eq!(
         *output.events.lock().unwrap(),
-        ["copy-output", "rm", "verify-absent"]
+        ["copy-output", "verify-absent", "rm", "verify-absent"]
     );
     assert_eq!(
         std::fs::read(candidate.root().join("result.txt")).unwrap(),
@@ -1166,6 +1198,7 @@ async fn prepared_process_session_starts_once_and_reuses_the_attached_stream() {
                 truncated: false,
             }),
         ]))),
+        barrier_released: Arc::new(AtomicBool::new(false)),
     };
     let exec =
         SandboxExecRequest::new(vec!["/.zen-bundle/tool".to_owned()], Vec::new(), 65_536).unwrap();

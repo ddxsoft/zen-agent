@@ -767,7 +767,7 @@ impl DockerAttachedProcess for ScriptedAttached {
 }
 
 #[tokio::test]
-async fn attached_one_shot_writes_one_activation_and_waits_for_ready_before_exit() {
+async fn attached_one_shot_releases_terminal_barrier_before_waiting_for_bridge_exit() {
     let activation = Frame::Activate {
         request_digest: format!("sha256:{}", "1".repeat(64)),
         mode: ActivationMode::OneShot,
@@ -803,7 +803,7 @@ async fn attached_one_shot_writes_one_activation_and_waits_for_ready_before_exit
     )
     .await
     .unwrap();
-    assert_eq!(attached.writes, [activation]);
+    assert_eq!(attached.writes, [activation, Frame::Terminate]);
     assert_eq!(result.exit_code(), 7);
     assert_eq!(result.stdout(), b"ok");
     assert!(!attached.killed);

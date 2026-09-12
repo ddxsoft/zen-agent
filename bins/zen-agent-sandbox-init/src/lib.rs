@@ -10,6 +10,7 @@ use tokio::time::{Duration, Instant};
 use zen_agent_sandbox_protocol::{read_frame, write_frame, ActivationMode, Frame, ProtocolLimits};
 
 const BUNDLE_MANIFEST_MAX_BYTES: usize = 64 * 1024;
+const OUTPUT_EXPORT_BARRIER_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -256,6 +257,16 @@ where
             )
             .await
             .map_err(|_| InitError::Io)?;
+            match tokio::time::timeout(
+                OUTPUT_EXPORT_BARRIER_TIMEOUT,
+                read_frame(&mut input, limits),
+            )
+            .await
+            {
+                Ok(Ok(Frame::Terminate)) | Ok(Err(_)) => {}
+                Ok(Ok(_)) => return Err(InitError::Protocol),
+                Err(_) => return Err(InitError::Io),
+            }
             reap_adopted_descendants();
         }
         ActivationMode::ProcessSession => {

@@ -546,6 +546,7 @@ where
             request,
             environment,
             &control,
+            &control,
         )
         .await;
         if result.as_ref().is_err_and(|error| {
