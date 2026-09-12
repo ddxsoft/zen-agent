@@ -122,12 +122,19 @@ fn write_bundle_fixture(root: &std::path::Path) {
 }
 
 fn write_bundle_fixture_with_payload(root: &std::path::Path, entry: &[u8]) {
+    write_bundle_fixture_with_entry(root, "tool", entry);
+}
+
+fn write_bundle_fixture_with_entry(root: &std::path::Path, manifest_entry: &str, entry: &[u8]) {
     std::fs::create_dir_all(root).unwrap();
-    std::fs::write(root.join("tool"), entry).unwrap();
+    std::fs::write(root.join(manifest_entry), entry).unwrap();
+    if manifest_entry != "tool" {
+        std::fs::write(root.join("tool"), entry).unwrap();
+    }
     let manifest = serde_json::json!({
         "schema_revision": "v0.20.0-workload-bundle-v1",
         "platform": "linux",
-        "entry": "tool",
+        "entry": manifest_entry,
         "entry_sha256": format!("sha256:{:x}", Sha256::digest(entry)),
         "interpreter": null,
         "dependencies": []
@@ -1561,6 +1568,55 @@ async fn prepare_rejects_a_fixed_pe_bundle_before_docker_create() {
 }
 
 #[tokio::test]
+async fn prepare_discards_snapshot_when_verified_manifest_entry_does_not_match_plan() {
+    let source = tempfile::tempdir().unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let attestation = prepared_attestation();
+    let mismatched_plan = prepared_plan_with_bundle_entry(source.path(), &attestation, "other");
+    let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
+    let approved = mismatched_plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            mismatched_plan.execution_id(),
+            mismatched_plan.authorization_root(),
+            &approved,
+            mismatched_plan.resources().max_input_bytes(),
+        )
+        .unwrap();
+    let snapshot_root = sealed.root().to_path_buf();
+    let control_root = sealed.control_mounts()[0]
+        .host_path()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
+
+    let result = prepare_stopped_docker_container(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &mismatched_plan,
+        &attestation,
+        prepare_request(),
+        sealed,
+        &control,
+    )
+    .await;
+
+    assert!(result.is_err());
+    assert!(control.events().is_empty());
+    assert!(!snapshot_root.exists());
+}
+
+#[tokio::test]
 async fn prepare_rejects_mounts_that_the_workspace_projection_cannot_represent() {
     let source = tempfile::tempdir().unwrap();
     std::fs::create_dir(source.path().join("src")).unwrap();
@@ -1786,6 +1842,21 @@ fn prepared_plan_with_payload(
     )
 }
 
+fn prepared_plan_with_bundle_entry(
+    root: &std::path::Path,
+    attestation: &SandboxAttestation,
+    manifest_entry: &str,
+) -> SandboxExecutionPlan {
+    prepared_plan_with_mode_payload_and_entry(
+        root,
+        attestation,
+        "/workspace",
+        ExecutionMode::OneShot,
+        &static_elf_fixture(),
+        manifest_entry,
+    )
+}
+
 fn prepared_plan_with_mode_and_payload(
     root: &std::path::Path,
     attestation: &SandboxAttestation,
@@ -1793,7 +1864,25 @@ fn prepared_plan_with_mode_and_payload(
     mode: ExecutionMode,
     payload: &[u8],
 ) -> SandboxExecutionPlan {
-    write_bundle_fixture_with_payload(&root.join("src"), payload);
+    prepared_plan_with_mode_payload_and_entry(
+        root,
+        attestation,
+        mount_target,
+        mode,
+        payload,
+        "tool",
+    )
+}
+
+fn prepared_plan_with_mode_payload_and_entry(
+    root: &std::path::Path,
+    attestation: &SandboxAttestation,
+    mount_target: &str,
+    mode: ExecutionMode,
+    payload: &[u8],
+    manifest_entry: &str,
+) -> SandboxExecutionPlan {
+    write_bundle_fixture_with_entry(&root.join("src"), manifest_entry, payload);
     let root_binding = snapshot_binding(root, directory_digest(root));
     let source_binding = snapshot_binding(&root.join("src"), directory_digest(&root.join("src")));
     let executable_binding =

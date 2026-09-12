@@ -171,73 +171,87 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
         }
         return Err(error);
     }
-    let control_root = exact_control_root(&snapshot)?.to_path_buf();
-    let working_directory = project_workspace_path(plan, plan.working_directory().display_path())?;
-    let authorization_root = std::fs::canonicalize(plan.authorization_root().display_path())
-        .map_err(|_| capability_mismatch())?;
-    let executable = std::fs::canonicalize(plan.executable().display_path())
-        .map_err(|_| capability_mismatch())?;
-    let bundle_source = executable.parent().ok_or_else(capability_mismatch)?;
-    let bundle_relative = bundle_source
-        .strip_prefix(&authorization_root)
-        .map_err(|_| capability_mismatch())?;
-    let bundle_root = snapshot.root().join(bundle_relative);
-    let bundle_manifest =
-        match zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(
+    let pre_create = (|| {
+        let control_root = exact_control_root(&snapshot)?.to_path_buf();
+        let working_directory =
+            project_workspace_path(plan, plan.working_directory().display_path())?;
+        let authorization_root = std::fs::canonicalize(plan.authorization_root().display_path())
+            .map_err(|_| capability_mismatch())?;
+        let executable = std::fs::canonicalize(plan.executable().display_path())
+            .map_err(|_| capability_mismatch())?;
+        let bundle_source = executable.parent().ok_or_else(capability_mismatch)?;
+        let bundle_relative = bundle_source
+            .strip_prefix(&authorization_root)
+            .map_err(|_| capability_mismatch())?;
+        let bundle_root = snapshot.root().join(bundle_relative);
+        let bundle_manifest =
+            zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(
+                &bundle_root,
+                &profile.image_identity.platform,
+            )
+            .map_err(|_| capability_mismatch())?;
+        let executable_name = executable
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(capability_mismatch)?;
+        if bundle_manifest.entry != executable_name {
+            return Err(capability_mismatch());
+        }
+        let mut executable_paths = vec![bundle_root.join(&bundle_manifest.entry)];
+        if let Some(interpreter) = &bundle_manifest.interpreter {
+            executable_paths.push(bundle_root.join(&interpreter.path));
+        }
+        snapshot.publish_container_projection(&executable_paths)?;
+        let executable_identity = plan
+            .executable()
+            .resource_identity()
+            .content_digest()
+            .ok_or_else(capability_mismatch)?
+            .as_str()
+            .to_owned();
+        let wall_clock_ms = plan.resources().wall_clock_ms();
+        let output_limits = DockerOutputLimits::new(
+            plan.resources().output_root_bytes(),
+            u32::try_from(profile.inode_limits.output).map_err(|_| capability_mismatch())?,
+            profile.snapshot_max_entries,
+        )?;
+        let input = DockerPreparedSpecInput::new(
+            plan.execution_id().to_string(),
+            request.lease_id().to_string(),
+            raw_digest(request.owner_token().as_str().as_bytes())?,
+            raw_digest(request.nonce().as_str().as_bytes())?,
+            plan.execution_plan_digest().clone(),
+            generation.value(),
+            service_instance,
+            snapshot.root(),
             &bundle_root,
-            &profile.image_identity.platform,
-        ) {
-            Ok(manifest) => manifest,
-            Err(_) => {
+            &control_root,
+            plan.process().allow_children,
+        )?
+        .with_resource_limits(plan.resources().clone())?;
+        let invocation = build_docker_create_invocation(profile, docker_config_root, &input)
+            .map_err(|_| capability_mismatch())?;
+        Ok::<_, SandboxRuntimeError>((
+            working_directory,
+            executable_identity,
+            wall_clock_ms,
+            output_limits,
+            input,
+            invocation,
+        ))
+    })();
+    let (working_directory, executable_identity, wall_clock_ms, output_limits, input, invocation) =
+        match pre_create {
+            Ok(value) => value,
+            Err(error) => {
                 if snapshot.discard().is_err() {
                     return Err(SandboxRuntimeError::from_code(
                         SandboxErrorCode::TerminationFailed,
                     ));
                 }
-                return Err(capability_mismatch());
+                return Err(error);
             }
         };
-    let executable_name = executable
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(capability_mismatch)?;
-    if bundle_manifest.entry != executable_name {
-        return Err(capability_mismatch());
-    }
-    let mut executable_paths = vec![bundle_root.join(&bundle_manifest.entry)];
-    if let Some(interpreter) = &bundle_manifest.interpreter {
-        executable_paths.push(bundle_root.join(&interpreter.path));
-    }
-    snapshot.publish_container_projection(&executable_paths)?;
-    let executable_identity = plan
-        .executable()
-        .resource_identity()
-        .content_digest()
-        .ok_or_else(capability_mismatch)?
-        .as_str()
-        .to_owned();
-    let wall_clock_ms = plan.resources().wall_clock_ms();
-    let output_limits = DockerOutputLimits::new(
-        plan.resources().output_root_bytes(),
-        u32::try_from(profile.inode_limits.output).map_err(|_| capability_mismatch())?,
-        profile.snapshot_max_entries,
-    )?;
-    let input = DockerPreparedSpecInput::new(
-        plan.execution_id().to_string(),
-        request.lease_id().to_string(),
-        raw_digest(request.owner_token().as_str().as_bytes())?,
-        raw_digest(request.nonce().as_str().as_bytes())?,
-        plan.execution_plan_digest().clone(),
-        generation.value(),
-        service_instance,
-        snapshot.root(),
-        &bundle_root,
-        &control_root,
-        plan.process().allow_children,
-    )?
-    .with_resource_limits(plan.resources().clone())?;
-    let invocation = build_docker_create_invocation(profile, docker_config_root, &input)
-        .map_err(|_| capability_mismatch())?;
     let created = match control.create(invocation).await {
         Ok(created) => created,
         Err(error) => {
