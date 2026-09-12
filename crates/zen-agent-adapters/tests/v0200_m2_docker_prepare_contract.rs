@@ -118,14 +118,17 @@ fn service_policy(root: &std::path::Path) -> zen_agent_adapters::DockerServiceRo
 }
 
 fn write_bundle_fixture(root: &std::path::Path) {
+    write_bundle_fixture_with_payload(root, &static_elf_fixture());
+}
+
+fn write_bundle_fixture_with_payload(root: &std::path::Path, entry: &[u8]) {
     std::fs::create_dir_all(root).unwrap();
-    let entry = static_elf_fixture();
-    std::fs::write(root.join("tool"), &entry).unwrap();
+    std::fs::write(root.join("tool"), entry).unwrap();
     let manifest = serde_json::json!({
         "schema_revision": "v0.20.0-workload-bundle-v1",
         "platform": "linux",
         "entry": "tool",
-        "entry_sha256": format!("sha256:{:x}", Sha256::digest(&entry)),
+        "entry_sha256": format!("sha256:{:x}", Sha256::digest(entry)),
         "interpreter": null,
         "dependencies": []
     });
@@ -156,6 +159,15 @@ fn static_elf_fixture() -> Vec<u8> {
     bytes[96..104].copy_from_slice(&file_size.to_le_bytes());
     bytes[104..112].copy_from_slice(&file_size.to_le_bytes());
     bytes[112..120].copy_from_slice(&0x1000_u64.to_le_bytes());
+    bytes
+}
+
+fn fixed_pe_fixture() -> Vec<u8> {
+    let mut bytes = vec![0_u8; 128];
+    bytes[..2].copy_from_slice(b"MZ");
+    bytes[0x3c..0x40].copy_from_slice(&0x40_u32.to_le_bytes());
+    bytes[0x40..0x44].copy_from_slice(b"PE\0\0");
+    bytes[0x44..0x46].copy_from_slice(&0x8664_u16.to_le_bytes());
     bytes
 }
 
@@ -1492,6 +1504,63 @@ async fn unavailable_runtime_rejects_prepare_before_any_docker_admission_side_ef
 }
 
 #[tokio::test]
+async fn prepare_rejects_a_fixed_pe_bundle_before_docker_create() {
+    let source = tempfile::tempdir().unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
+    let attestation = prepared_attestation();
+    let pe = fixed_pe_fixture();
+    let plan = prepared_plan_with_payload(source.path(), &attestation, &pe);
+    let approved = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )
+        .unwrap();
+    let snapshot_root = sealed.root().to_path_buf();
+    let control_root = sealed.control_mounts()[0]
+        .host_path()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
+
+    let error = match prepare_stopped_docker_container(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &plan,
+        &attestation,
+        prepare_request(),
+        sealed,
+        &control,
+    )
+    .await
+    {
+        Ok(_) => panic!("fixed PE bundle reached Docker create"),
+        Err(error) => error,
+    };
+
+    assert_eq!(error.code(), SandboxErrorCode::CapabilityMismatch);
+    assert!(
+        control.events().is_empty(),
+        "Docker create must not be called"
+    );
+    assert!(!snapshot_root.exists());
+}
+
+#[tokio::test]
 async fn prepare_rejects_mounts_that_the_workspace_projection_cannot_represent() {
     let source = tempfile::tempdir().unwrap();
     std::fs::create_dir(source.path().join("src")).unwrap();
@@ -1694,13 +1763,41 @@ fn prepared_plan_with_mode(
     mount_target: &str,
     mode: ExecutionMode,
 ) -> SandboxExecutionPlan {
-    write_bundle_fixture(&root.join("src"));
+    prepared_plan_with_mode_and_payload(
+        root,
+        attestation,
+        mount_target,
+        mode,
+        &static_elf_fixture(),
+    )
+}
+
+fn prepared_plan_with_payload(
+    root: &std::path::Path,
+    attestation: &SandboxAttestation,
+    payload: &[u8],
+) -> SandboxExecutionPlan {
+    prepared_plan_with_mode_and_payload(
+        root,
+        attestation,
+        "/workspace",
+        ExecutionMode::OneShot,
+        payload,
+    )
+}
+
+fn prepared_plan_with_mode_and_payload(
+    root: &std::path::Path,
+    attestation: &SandboxAttestation,
+    mount_target: &str,
+    mode: ExecutionMode,
+    payload: &[u8],
+) -> SandboxExecutionPlan {
+    write_bundle_fixture_with_payload(&root.join("src"), payload);
     let root_binding = snapshot_binding(root, directory_digest(root));
     let source_binding = snapshot_binding(&root.join("src"), directory_digest(&root.join("src")));
-    let executable_binding = snapshot_binding(
-        &root.join("src").join("tool"),
-        bytes_digest(&static_elf_fixture()),
-    );
+    let executable_binding =
+        snapshot_binding(&root.join("src").join("tool"), bytes_digest(payload));
     SandboxExecutionPlan::new(SandboxExecutionPlanInput {
         execution_id: ExecutionIdentity::parse("00000000-0000-4000-8000-000000000001").unwrap(),
         schema_revision: 1,

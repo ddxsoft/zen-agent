@@ -136,6 +136,18 @@ fn live_workload_bundles_bind_the_payload_bytes_they_execute() {
 }
 
 #[test]
+fn windows_native_live_scenario_uses_a_fixed_digest_bound_pe_fixture() {
+    let live = source("crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs");
+
+    assert!(live.contains("stage_windows_native_bundle_fixture"));
+    assert!(live.contains("fixture_windows_pe"));
+    assert!(live.contains("load_and_verify_linux_abi"));
+    assert!(
+        !live.contains("std::env::current_exe()\n        .ok()\n        .map(|path| docker_probe")
+    );
+}
+
+#[test]
 fn docker_image_and_live_runner_sources_are_fail_closed() {
     let dockerfile = source("packaging/sandbox/v0.20.0/Dockerfile");
     let readme = source("packaging/sandbox/v0.20.0/README.md");
@@ -636,6 +648,41 @@ fn stage_live_workload_bundles(
     Ok(bundles)
 }
 
+fn stage_windows_native_bundle_fixture(
+    fixture_root: &Path,
+    image_platform: &str,
+) -> Result<ProbeResult, ()> {
+    let root = fixture_root.join("workload-bundles").join("windows-native");
+    let entry = "bin/windows-tool.exe";
+    let entry_path = root.join(entry);
+    std::fs::create_dir_all(entry_path.parent().ok_or(())?).map_err(|_| ())?;
+    let payload = fixture_windows_pe();
+    std::fs::write(&entry_path, &payload).map_err(|_| ())?;
+    let manifest = serde_json::json!({
+        "schema_revision": "v0.20.0-workload-bundle-v1",
+        "platform": "linux",
+        "entry": entry,
+        "entry_sha256": format!("sha256:{:x}", Sha256::digest(&payload)),
+        "interpreter": null,
+        "dependencies": [],
+    });
+    let manifest_bytes = serde_json::to_vec(&manifest).map_err(|_| ())?;
+    std::fs::write(root.join("manifest.json"), &manifest_bytes).map_err(|_| ())?;
+    let rejected =
+        WorkloadBundleManifest::load_and_verify_linux_abi(&root, image_platform).is_err();
+    let mut observation = manifest_bytes;
+    observation.extend_from_slice(if rejected {
+        b";abi_verdict=rejected"
+    } else {
+        b";abi_verdict=accepted"
+    });
+    Ok(ProbeResult {
+        success: rejected,
+        stdout: Vec::new(),
+        digest: format!("{:x}", Sha256::digest(observation)),
+    })
+}
+
 #[cfg(unix)]
 fn copy_executable_permissions(source: &Path, target: &Path) -> Result<(), ()> {
     use std::os::unix::fs::PermissionsExt;
@@ -670,6 +717,15 @@ fn fixture_static_linux_elf(machine: u16) -> Vec<u8> {
     bytes[96..104].copy_from_slice(&file_size.to_le_bytes());
     bytes[104..112].copy_from_slice(&file_size.to_le_bytes());
     bytes[112..120].copy_from_slice(&0x1000_u64.to_le_bytes());
+    bytes
+}
+
+fn fixture_windows_pe() -> Vec<u8> {
+    let mut bytes = vec![0_u8; 128];
+    bytes[..2].copy_from_slice(b"MZ");
+    bytes[0x3c..0x40].copy_from_slice(&0x40_u32.to_le_bytes());
+    bytes[0x40..0x44].copy_from_slice(b"PE\0\0");
+    bytes[0x44..0x46].copy_from_slice(&0x8664_u16.to_le_bytes());
     bytes
 }
 
@@ -1196,9 +1252,8 @@ fn run_disposable_probe_checks(
     let script = run_bundle("script");
     let plugin = run_bundle("plugin");
     let mcp = run_bundle("mcp");
-    let windows_binary = std::env::current_exe()
-        .ok()
-        .map(|path| docker_probe(cli, endpoint, image, &path, control_root, true, &[], &[]));
+    let windows_native = stage_windows_native_bundle_fixture(fixture_root, image_platform)
+        .unwrap_or_else(|_| blocked_probe_result());
     let mut checks = std::collections::BTreeMap::from([
         (
             "docker_source_read_allowed",
@@ -1322,13 +1377,7 @@ fn run_disposable_probe_checks(
         ),
         (
             "docker_windows_native_bundle_rejected",
-            (
-                windows_binary.as_ref().is_some_and(|run| !run.success),
-                baseline_ok,
-                windows_binary
-                    .map(|run| run.digest)
-                    .unwrap_or_else(|| "windows_fixture_missing".to_owned()),
-            ),
+            (windows_native.success, baseline_ok, windows_native.digest),
         ),
     ]);
     checks.extend(run_container_lifecycle_checks(

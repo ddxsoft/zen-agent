@@ -183,11 +183,20 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
         .map_err(|_| capability_mismatch())?;
     let bundle_root = snapshot.root().join(bundle_relative);
     let bundle_manifest =
-        zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(
+        match zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(
             &bundle_root,
             &profile.image_identity.platform,
-        )
-        .map_err(|_| capability_mismatch())?;
+        ) {
+            Ok(manifest) => manifest,
+            Err(_) => {
+                if snapshot.discard().is_err() {
+                    return Err(SandboxRuntimeError::from_code(
+                        SandboxErrorCode::TerminationFailed,
+                    ));
+                }
+                return Err(capability_mismatch());
+            }
+        };
     let executable_name = executable
         .file_name()
         .and_then(|name| name.to_str())
