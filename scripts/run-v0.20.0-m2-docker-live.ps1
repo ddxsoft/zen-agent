@@ -155,6 +155,14 @@ if ($blocked.Count -eq 0) {
     $resultPath = Join-Path ([IO.Path]::GetTempPath()) ("zen-m2-live-{0}.json" -f [guid]::NewGuid().ToString('N'))
     $rawLogPath = Join-Path ([IO.Path]::GetTempPath()) ("zen-m2-live-{0}.raw.log" -f [guid]::NewGuid().ToString('N'))
     $projectedLogPath = Join-Path ([IO.Path]::GetTempPath()) ("zen-m2-live-{0}.projected.log" -f [guid]::NewGuid().ToString('N'))
+    $hostileEnvironmentNames = @(
+        'DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','DOCKER_CERT_PATH','DOCKER_TLS_VERIFY',
+        'DOCKER_API_VERSION','DOCKER_CLI_PLUGIN_EXTRA_DIRS','DOCKER_AUTH_CONFIG',
+        'DOCKER_CONTENT_TRUST','DOCKER_CONTENT_TRUST_SERVER','DOCKER_CUSTOM_HEADERS',
+        'DOCKER_DEFAULT_PLATFORM','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY',
+        'http_proxy','https_proxy','all_proxy','no_proxy'
+    )
+    $savedHostileEnvironment = @{}
     try {
         $env:ZEN_AGENT_M2_DOCKER_LIVE = '1'; $env:ZEN_AGENT_M2_LIVE_RESULT = $resultPath
         $env:ZEN_AGENT_M2_DOCKER_CLI = $DockerCliPath; $env:ZEN_AGENT_M2_ENDPOINT = $Endpoint
@@ -165,6 +173,13 @@ if ($blocked.Count -eq 0) {
         $env:ZEN_AGENT_M2_SERVICE_ROOT = [IO.Path]::GetFullPath($ServiceRoot); $env:ZEN_AGENT_M2_ENDPOINT_OWNER = $AllowedEndpointOwner
         $env:ZEN_AGENT_M2_SERVICE_OWNER = $AllowedServiceRootPrincipal
         $env:ZEN_AGENT_M2_LIVE_PROBE = $probePath
+        foreach ($name in $hostileEnvironmentNames) {
+            $entry = Get-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            if ($null -ne $entry) {
+                $savedHostileEnvironment[$name] = $entry.Value
+                Remove-Item -LiteralPath "Env:$name"
+            }
+        }
         & cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture *> $rawLogPath
         $cargoExitCode = $LASTEXITCODE
         if (-not (Test-Path -LiteralPath $rawLogPath -PathType Leaf)) { Add-Blocked 'raw_log_missing' }
@@ -182,6 +197,9 @@ if ($blocked.Count -eq 0) {
             foreach ($name in @('cli_version','daemon_version','api_version','daemon_os','daemon_arch','storage_driver','image_id','manifest_digest','config_digest','test_binary_hash','cli_policy_digest','cli_authority_digest','endpoint_authority_digest','service_root_authority_digest','control_root_authority_digest')) { $facts[$name] = [string]$live.$name }
         }
     } finally {
+        foreach ($name in $savedHostileEnvironment.Keys) {
+            Set-Item -LiteralPath "Env:$name" -Value $savedHostileEnvironment[$name]
+        }
         Remove-Item Env:ZEN_AGENT_M2_DOCKER_LIVE,Env:ZEN_AGENT_M2_LIVE_RESULT,Env:ZEN_AGENT_M2_DOCKER_CLI,Env:ZEN_AGENT_M2_CLI_TRUST_ROOT,Env:ZEN_AGENT_M2_CLI_OWNER,Env:ZEN_AGENT_M2_CLI_WRITE_PRINCIPAL,Env:ZEN_AGENT_M2_ENDPOINT,Env:ZEN_AGENT_M2_PIPE_SERVER_PATH,Env:ZEN_AGENT_M2_PIPE_SERVER_SHA256,Env:ZEN_AGENT_M2_IMAGE_DIGEST,Env:ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST,Env:ZEN_AGENT_M2_SERVICE_ROOT,Env:ZEN_AGENT_M2_ENDPOINT_OWNER,Env:ZEN_AGENT_M2_SERVICE_OWNER,Env:ZEN_AGENT_M2_LIVE_PROBE -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $resultPath) { Remove-Item -LiteralPath $resultPath -Force }
         if (Test-Path -LiteralPath $rawLogPath) { Remove-Item -LiteralPath $rawLogPath -Force }

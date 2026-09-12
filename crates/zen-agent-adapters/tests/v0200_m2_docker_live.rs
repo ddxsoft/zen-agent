@@ -336,6 +336,21 @@ fn docker_image_and_live_runner_sources_are_fail_closed() {
     let windows = source("scripts/run-v0.20.0-m2-docker-live.ps1");
     let linux = source("scripts/run-v0.20.0-m2-docker-live.sh");
 
+    for hostile in [
+        "DOCKER_HOST",
+        "DOCKER_CONTEXT",
+        "DOCKER_CONFIG",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+    ] {
+        assert!(windows.contains(hostile));
+        assert!(linux.contains(hostile));
+    }
+    assert!(windows.contains("Remove-Item -LiteralPath \"Env:$name\""));
+    assert!(linux.contains("clean_environment+=( -u \"$name\" )"));
+
     let from = dockerfile
         .lines()
         .filter(|line| line.trim_start().starts_with("FROM "))

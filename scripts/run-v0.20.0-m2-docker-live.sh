@@ -100,8 +100,19 @@ if ((${#blocked[@]} == 0)); then
   export ZEN_AGENT_M2_SERVICE_ROOT="$service_root" ZEN_AGENT_M2_ENDPOINT_OWNER="$allowed_endpoint_owner"
   export ZEN_AGENT_M2_SERVICE_OWNER="$allowed_service_root_principal"
   export ZEN_AGENT_M2_LIVE_PROBE="$probe_path"
+  hostile_environment=(
+    DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY
+    DOCKER_API_VERSION DOCKER_CLI_PLUGIN_EXTRA_DIRS DOCKER_AUTH_CONFIG
+    DOCKER_CONTENT_TRUST DOCKER_CONTENT_TRUST_SERVER DOCKER_CUSTOM_HEADERS
+    DOCKER_DEFAULT_PLATFORM HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY
+    http_proxy https_proxy all_proxy no_proxy
+  )
+  clean_environment=(env)
+  for name in "${hostile_environment[@]}"; do
+    clean_environment+=( -u "$name" )
+  done
   set +e
-  cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture 2>&1 | tee "$log_path"
+  "${clean_environment[@]}" cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture 2>&1 | tee "$log_path"
   cargo_status=${PIPESTATUS[0]}
   set -e
   if ((cargo_status != 0)); then
