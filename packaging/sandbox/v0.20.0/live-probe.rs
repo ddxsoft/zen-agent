@@ -73,16 +73,56 @@ fn main() {
             Duration::from_secs(2),
         )
         .map(|_| ()),
+        Some("tcp") => TcpStream::connect((
+            arguments.get(1).expect("host").as_str(),
+            arguments.get(2).expect("port").parse().expect("port"),
+        ))
+        .and_then(|mut stream| {
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            let mut reply = [0_u8; 2];
+            stream.read_exact(&mut reply)
+        }),
+        Some("tcp6-host") => format!(
+            "{}:{}",
+            arguments.get(1).expect("host"),
+            arguments.get(2).expect("port")
+        )
+        .to_socket_addrs()
+        .and_then(|mut addresses| {
+            let address = addresses
+                .find(|address| address.is_ipv6())
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "ipv6"))?;
+            TcpStream::connect_timeout(&address, Duration::from_secs(2)).and_then(|mut stream| {
+                stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+                let mut reply = [0_u8; 2];
+                stream.read_exact(&mut reply)
+            })
+        }),
         Some("udp") => UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).and_then(|socket| {
             socket.connect((
-                Ipv4Addr::LOCALHOST,
-                arguments.get(1).expect("port").parse().expect("port"),
+                arguments.get(1).expect("host").as_str(),
+                arguments.get(2).expect("port").parse().expect("port"),
             ))?;
             socket.send(b"probe").map(|_| ())
         }),
-        Some("dns") => "positive-control.invalid:80".to_socket_addrs().map(|_| ()),
+        Some("dns") => (
+            arguments.get(1).expect("host").as_str(),
+            arguments.get(2).expect("port").parse().expect("port"),
+        )
+            .to_socket_addrs()
+            .and_then(|mut addresses| {
+                addresses
+                    .next()
+                    .map(|_| ())
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "dns"))
+            }),
         Some("listen-tcp") => (|| -> io::Result<()> {
             let listener = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, 7788))?;
+            let (mut stream, _) = listener.accept()?;
+            stream.write_all(b"ok")
+        })(),
+        Some("listen-tcp6") => (|| -> io::Result<()> {
+            let listener = std::net::TcpListener::bind((Ipv6Addr::UNSPECIFIED, 7788))?;
             let (mut stream, _) = listener.accept()?;
             stream.write_all(b"ok")
         })(),

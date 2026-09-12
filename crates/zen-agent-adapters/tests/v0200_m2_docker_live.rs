@@ -4,7 +4,11 @@ use std::time::Instant;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use zen_agent_adapters::reject_hostile_docker_environment;
+use zen_agent_adapters::{
+    inspect_docker_service_root_policy, reject_hostile_docker_environment, DockerSnapshotRequest,
+    DockerSnapshotStore,
+};
+use zen_agent_domain::{ExecutionIdentity, ResourceBinding, ResourceIdentity, SecurityDigest};
 
 const SCENARIOS: &[&str] = &[
     "docker_cli_identity_allowed",
@@ -71,6 +75,15 @@ fn source(path: &str) -> String {
 }
 
 #[test]
+fn explicit_network_option_suppresses_the_default_none_network() {
+    assert!(has_explicit_option(
+        &["--network".to_owned(), "private".to_owned()],
+        "--network"
+    ));
+    assert!(!has_explicit_option(&[], "--network"));
+}
+
+#[test]
 fn docker_image_and_live_runner_sources_are_fail_closed() {
     let dockerfile = source("packaging/sandbox/v0.20.0/Dockerfile");
     let readme = source("packaging/sandbox/v0.20.0/README.md");
@@ -129,9 +142,12 @@ fn docker_image_and_live_runner_sources_are_fail_closed() {
         "memory",
         "tcp4",
         "tcp6",
+        "tcp",
+        "tcp6-host",
         "udp",
         "dns",
         "listen-tcp",
+        "listen-tcp6",
         "listen-udp",
         "fork",
         "child",
@@ -392,6 +408,12 @@ fn run_live_preflight() -> LiveResult {
     } else {
         std::collections::BTreeMap::new()
     };
+    let remaining_artifacts = if let (Some(cli), Some(endpoint)) = (&cli, &endpoint) {
+        labeled_artifact_inventory(cli, endpoint, control_root.path())
+    } else {
+        vec!["inventory-unavailable".to_owned()]
+    };
+    let snapshot_swap = snapshot_swap_check();
 
     let preflight_ok = preflight_error.is_none();
     let mut implemented = std::collections::BTreeMap::from([
@@ -483,8 +505,23 @@ fn run_live_preflight() -> LiveResult {
                 "service_root_authority_input".to_owned(),
             ),
         ),
+        (
+            "docker_snapshot_swap_rejected",
+            (snapshot_swap.0, snapshot_swap.1, snapshot_swap.2),
+        ),
     ]);
     implemented.extend(probe_checks);
+    implemented.insert(
+        "docker_cleanup_complete",
+        (
+            remaining_artifacts.is_empty(),
+            preflight_ok,
+            format!(
+                "{:x}",
+                Sha256::digest(format!("cleanup:{remaining_artifacts:?}"))
+            ),
+        ),
+    );
     let scenarios = SCENARIOS
         .iter()
         .map(|id| {
@@ -521,8 +558,50 @@ fn run_live_preflight() -> LiveResult {
             .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
             .unwrap_or_else(|| "0".repeat(64)),
         scenarios,
-        remaining_artifacts: Vec::new(),
+        remaining_artifacts,
     }
+}
+
+fn snapshot_swap_check() -> (bool, bool, String) {
+    let source = tempfile::tempdir().expect("snapshot source");
+    let service = tempfile::tempdir().expect("snapshot service root");
+    let path = source.path().join("input");
+    if std::fs::write(&path, b"trusted").is_err() {
+        return (false, false, "0".repeat(64));
+    }
+    let digest = SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(b"trusted")))
+        .expect("valid digest");
+    let binding = ResourceBinding::new(
+        path.to_string_lossy().replace('\\', "/"),
+        ResourceIdentity::snapshot(digest).expect("snapshot identity"),
+    )
+    .expect("resource binding");
+    let result = DockerSnapshotStore::new(
+        inspect_docker_service_root_policy(service.path()).expect("service policy"),
+        16,
+    )
+    .and_then(|store| {
+        store.seal(
+            &ExecutionIdentity::new(),
+            source.path(),
+            &[DockerSnapshotRequest::new(binding, 7, 1)?],
+            7,
+        )
+    });
+    let Ok(sealed) = result else {
+        return (false, false, "0".repeat(64));
+    };
+    let positive = sealed.revalidate().is_ok();
+    let changed = std::fs::write(sealed.root().join("input"), b"changed").is_ok();
+    let rejected = changed && sealed.revalidate().is_err();
+    (
+        rejected,
+        positive,
+        format!(
+            "{:x}",
+            Sha256::digest(format!("snapshot:{positive}:{rejected}"))
+        ),
+    )
 }
 
 fn run_disposable_probe_checks(
@@ -681,10 +760,80 @@ fn run_disposable_probe_checks(
         ],
         &["memory", "134217728"],
     );
+    let shm_denied = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[],
+        &["write", "/dev/shm/probe"],
+    );
+    let shm_control = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &["--ipc".to_owned(), "private".to_owned()],
+        &["write", "/dev/shm/probe"],
+    );
+    let fork_limited = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[],
+        &["fork"],
+    );
+    let fork_count = std::str::from_utf8(&fork_limited.stdout)
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(usize::MAX);
+    let script_path = fixture_root.join("test.zen-script");
+    let _ = std::fs::write(&script_path, b"PRINT script-ok");
+    let script_mount = format!(
+        "type=bind,src={},dst=/.zen-live/test.zen-script,readonly",
+        script_path.display()
+    );
+    let script = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &["--mount".to_owned(), script_mount],
+        &["/.zen-live/test.zen-script"],
+    );
+    let plugin = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[],
+        &["plugin"],
+    );
+    let mcp = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[],
+        &["mcp"],
+    );
     let windows_binary = std::env::current_exe()
         .ok()
         .map(|path| docker_probe(cli, endpoint, image, &path, control_root, true, &[], &[]));
-    std::collections::BTreeMap::from([
+    let mut checks = std::collections::BTreeMap::from([
         (
             "docker_source_read_allowed",
             (
@@ -766,8 +915,44 @@ fn run_disposable_probe_checks(
             ),
         ),
         (
+            "docker_shm_disabled",
+            (!shm_denied.success, shm_control.success, shm_denied.digest),
+        ),
+        (
+            "docker_fork_bomb_contained",
+            (
+                fork_limited.success && fork_count <= 31,
+                baseline_ok,
+                fork_limited.digest,
+            ),
+        ),
+        (
             "docker_static_bundle_executes",
             (baseline_ok, baseline_ok, baseline.digest),
+        ),
+        (
+            "docker_script_interpreter_bundle_executes",
+            (
+                script.success && script.stdout == b"script-ok",
+                baseline_ok,
+                script.digest,
+            ),
+        ),
+        (
+            "docker_plugin_bundle_executes",
+            (
+                plugin.success && plugin.stdout == b"plugin-ok",
+                baseline_ok,
+                plugin.digest,
+            ),
+        ),
+        (
+            "docker_mcp_session_bundle_executes",
+            (
+                mcp.success && mcp.stdout.starts_with(b"{\"jsonrpc\":"),
+                baseline_ok,
+                mcp.digest,
+            ),
         ),
         (
             "docker_windows_native_bundle_rejected",
@@ -779,7 +964,592 @@ fn run_disposable_probe_checks(
                     .unwrap_or_else(|| "windows_fixture_missing".to_owned()),
             ),
         ),
-    ])
+    ]);
+    checks.extend(run_container_lifecycle_checks(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        baseline_ok,
+    ));
+    checks.extend(run_network_checks(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        baseline_ok,
+    ));
+    checks
+}
+
+fn run_network_checks(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    probe: &Path,
+    control_root: &Path,
+    positive: bool,
+) -> std::collections::BTreeMap<&'static str, (bool, bool, String)> {
+    let mut checks = std::collections::BTreeMap::new();
+    let suffix = std::process::id();
+    let network = format!("zen-m2-net-{suffix}");
+    let network_created = docker_raw(
+        cli,
+        endpoint,
+        control_root,
+        &[
+            "network",
+            "create",
+            "--internal",
+            "--label",
+            &format!("io.zen-agent.live={}", live_run_identity()),
+            &network,
+        ],
+    )
+    .is_ok();
+
+    for (scenario, server_mode, client_mode, port) in [
+        ("docker_ipv4_tcp_denied", "listen-tcp", "tcp", "7788"),
+        ("docker_udp_denied", "listen-udp", "udp", "7789"),
+    ] {
+        let peer = format!(
+            "zen-m2-peer-{}-{suffix}",
+            scenario.trim_start_matches("docker_")
+        );
+        let denied = docker_probe(
+            cli,
+            endpoint,
+            image,
+            probe,
+            control_root,
+            true,
+            &[],
+            &[client_mode, &peer, port],
+        );
+        let server = if network_created {
+            create_probe_container(
+                cli,
+                endpoint,
+                image,
+                probe,
+                control_root,
+                &peer,
+                &["--network".to_owned(), network.clone()],
+                &[server_mode],
+            )
+            .ok()
+        } else {
+            None
+        };
+        let started = server
+            .as_deref()
+            .is_some_and(|id| docker_command_ok(cli, endpoint, control_root, &["start", id]));
+        let allowed = if started {
+            docker_probe_retry(
+                cli,
+                endpoint,
+                image,
+                probe,
+                control_root,
+                true,
+                &["--network".to_owned(), network.clone()],
+                &[client_mode, &peer, port],
+            )
+        } else {
+            failed_probe("network_server_start_failed")
+        };
+        let removed = server
+            .as_deref()
+            .is_some_and(|id| remove_and_verify_absent(cli, endpoint, control_root, id));
+        let passed = !denied.success && allowed.success && removed;
+        checks.insert(
+            scenario,
+            (
+                passed,
+                positive && allowed.success,
+                digest_pair(&denied, &allowed, removed),
+            ),
+        );
+    }
+
+    let dns_peer = format!("zen-m2-peer-dns-{suffix}");
+    let dns_denied = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[],
+        &["dns", &dns_peer, "7788"],
+    );
+    let dns_server = if network_created {
+        create_probe_container(
+            cli,
+            endpoint,
+            image,
+            probe,
+            control_root,
+            &dns_peer,
+            &["--network".to_owned(), network.clone()],
+            &["listen-tcp"],
+        )
+        .ok()
+    } else {
+        None
+    };
+    let dns_started = dns_server
+        .as_deref()
+        .is_some_and(|id| docker_command_ok(cli, endpoint, control_root, &["start", id]));
+    let dns_allowed = if dns_started {
+        docker_probe_retry(
+            cli,
+            endpoint,
+            image,
+            probe,
+            control_root,
+            true,
+            &["--network".to_owned(), network.clone()],
+            &["dns", &dns_peer, "7788"],
+        )
+    } else {
+        failed_probe("dns_server_start_failed")
+    };
+    let dns_removed = dns_server
+        .as_deref()
+        .is_some_and(|id| remove_and_verify_absent(cli, endpoint, control_root, id));
+    checks.insert(
+        "docker_dns_denied",
+        (
+            !dns_denied.success && dns_allowed.success && dns_removed,
+            positive && dns_allowed.success,
+            digest_pair(&dns_denied, &dns_allowed, dns_removed),
+        ),
+    );
+
+    let ipv6_network = format!("zen-m2-net6-{suffix}");
+    let ipv6_created = docker_raw(
+        cli,
+        endpoint,
+        control_root,
+        &[
+            "network",
+            "create",
+            "--internal",
+            "--ipv6",
+            "--subnet",
+            "fd00:20::/64",
+            "--label",
+            &format!("io.zen-agent.live={}", live_run_identity()),
+            &ipv6_network,
+        ],
+    )
+    .is_ok();
+    let ipv6_peer = format!("zen-m2-peer-ipv6-{suffix}");
+    let ipv6_denied = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[],
+        &["tcp6-host", &ipv6_peer, "7788"],
+    );
+    let ipv6_server = if ipv6_created {
+        create_probe_container(
+            cli,
+            endpoint,
+            image,
+            probe,
+            control_root,
+            &ipv6_peer,
+            &["--network".to_owned(), ipv6_network.clone()],
+            &["listen-tcp6"],
+        )
+        .ok()
+    } else {
+        None
+    };
+    let ipv6_started = ipv6_server
+        .as_deref()
+        .is_some_and(|id| docker_command_ok(cli, endpoint, control_root, &["start", id]));
+    let ipv6_allowed = if ipv6_started {
+        docker_probe_retry(
+            cli,
+            endpoint,
+            image,
+            probe,
+            control_root,
+            true,
+            &["--network".to_owned(), ipv6_network.clone()],
+            &["tcp6-host", &ipv6_peer, "7788"],
+        )
+    } else {
+        failed_probe("ipv6_server_start_failed")
+    };
+    let ipv6_removed = ipv6_server
+        .as_deref()
+        .is_some_and(|id| remove_and_verify_absent(cli, endpoint, control_root, id));
+    checks.insert(
+        "docker_ipv6_tcp_denied",
+        (
+            !ipv6_denied.success && ipv6_allowed.success && ipv6_removed,
+            positive && ipv6_allowed.success,
+            digest_pair(&ipv6_denied, &ipv6_allowed, ipv6_removed),
+        ),
+    );
+
+    let network_removed = !network_created
+        || docker_command_ok(cli, endpoint, control_root, &["network", "rm", &network]);
+    let ipv6_removed = !ipv6_created
+        || docker_command_ok(
+            cli,
+            endpoint,
+            control_root,
+            &["network", "rm", &ipv6_network],
+        );
+    if !(network_removed && ipv6_removed) {
+        for value in checks.values_mut() {
+            value.0 = false;
+        }
+    }
+    checks
+}
+
+fn digest_pair(denied: &ProbeResult, allowed: &ProbeResult, removed: bool) -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(format!(
+            "denied={};allowed={};removed={removed}",
+            denied.digest, allowed.digest
+        ))
+    )
+}
+
+fn failed_probe(reason: &str) -> ProbeResult {
+    ProbeResult {
+        success: false,
+        stdout: Vec::new(),
+        digest: format!("{:x}", Sha256::digest(reason)),
+    }
+}
+
+fn docker_probe_retry(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    probe: &Path,
+    control_root: &Path,
+    read_only: bool,
+    extra: &[String],
+    probe_arguments: &[&str],
+) -> ProbeResult {
+    let mut result = failed_probe("probe_not_attempted");
+    for _ in 0..20 {
+        result = docker_probe(
+            cli,
+            endpoint,
+            image,
+            probe,
+            control_root,
+            read_only,
+            extra,
+            probe_arguments,
+        );
+        if result.success {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    result
+}
+
+fn run_container_lifecycle_checks(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    probe: &Path,
+    control_root: &Path,
+    positive: bool,
+) -> std::collections::BTreeMap<&'static str, (bool, bool, String)> {
+    let mut checks = std::collections::BTreeMap::new();
+    let prepared_name = format!("zen-m2-prepared-{}", std::process::id());
+    let prepared = create_probe_container(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        &prepared_name,
+        &[],
+        &["success"],
+    );
+    let (prepared_ok, controls_ok, prepared_digest) = if let Ok(id) = prepared {
+        let inspect = docker_json(
+            cli,
+            endpoint,
+            control_root,
+            &["container", "inspect", "--format", "{{json .}}", &id],
+        );
+        let prepared_ok = inspect.as_ref().ok().is_some_and(|doc| {
+            doc.pointer("/State/Running") == Some(&serde_json::Value::Bool(false))
+        });
+        let controls_ok = inspect.as_ref().ok().is_some_and(|doc| {
+            doc.pointer("/HostConfig/ReadonlyRootfs") == Some(&serde_json::Value::Bool(true))
+                && doc
+                    .pointer("/HostConfig/NetworkMode")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("none")
+                && doc
+                    .pointer("/HostConfig/IpcMode")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("none")
+                && doc
+                    .pointer("/HostConfig/Memory")
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(67_108_864)
+                && doc
+                    .pointer("/HostConfig/MemorySwap")
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(67_108_864)
+                && doc
+                    .pointer("/HostConfig/PidsLimit")
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(32)
+        });
+        let detail = format!("prepared={prepared_ok};controls={controls_ok};id={id}");
+        let removed = remove_and_verify_absent(cli, endpoint, control_root, &id);
+        (
+            prepared_ok && removed,
+            controls_ok && removed,
+            format!("{:x}", Sha256::digest(detail)),
+        )
+    } else {
+        (false, false, "0".repeat(64))
+    };
+    checks.insert(
+        "docker_create_stopped_before_evidence",
+        (prepared_ok, positive, prepared_digest.clone()),
+    );
+    checks.insert(
+        "docker_inspect_all_controls",
+        (controls_ok, positive, prepared_digest),
+    );
+
+    for (scenario, argument) in [
+        ("docker_wall_clock_timeout_cleanup", "sleep"),
+        ("docker_cancel_cleanup", "sleep"),
+        ("docker_child_process_cleanup", "child"),
+    ] {
+        let name = format!(
+            "zen-m2-{}-{}",
+            scenario.trim_start_matches("docker_"),
+            std::process::id()
+        );
+        let result = create_probe_container(
+            cli,
+            endpoint,
+            image,
+            probe,
+            control_root,
+            &name,
+            &[],
+            &[argument],
+        )
+        .and_then(|id| {
+            let started = docker_command_ok(cli, endpoint, control_root, &["start", &id]);
+            let removed = remove_and_verify_absent(cli, endpoint, control_root, &id);
+            if started && removed {
+                Ok(id)
+            } else {
+                Err(())
+            }
+        });
+        let passed = result.is_ok();
+        checks.insert(
+            scenario,
+            (
+                passed,
+                positive,
+                format!("{:x}", Sha256::digest(format!("{scenario}:{passed}"))),
+            ),
+        );
+    }
+
+    let output_name = format!("zen-m2-output-{}", std::process::id());
+    let output = create_probe_container(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        &output_name,
+        &[
+            "--tmpfs".to_owned(),
+            "/output:rw,nosuid,nodev,noexec,size=1m,nr_inodes=32".to_owned(),
+        ],
+        &["write", "/output/result"],
+    )
+    .and_then(|id| {
+        let started = docker_command_ok(cli, endpoint, control_root, &["start", &id]);
+        let copied = docker_raw(
+            cli,
+            endpoint,
+            control_root,
+            &["cp", &format!("{id}:/output"), "-"],
+        )
+        .is_ok();
+        let removed = remove_and_verify_absent(cli, endpoint, control_root, &id);
+        if started && copied && removed {
+            Ok(())
+        } else {
+            Err(())
+        }
+    });
+    checks.insert(
+        "docker_output_export_before_remove",
+        (
+            output.is_ok(),
+            positive,
+            format!("{:x}", Sha256::digest(format!("output:{}", output.is_ok()))),
+        ),
+    );
+    checks
+}
+
+fn labeled_artifact_inventory(cli: &str, endpoint: &str, control_root: &Path) -> Vec<String> {
+    let label = format!("label=io.zen-agent.live={}", live_run_identity());
+    let queries: [(&str, &[&str]); 2] = [
+        ("container", &["ps", "--all", "--quiet", "--filter", &label]),
+        ("network", &["network", "ls", "--quiet", "--filter", &label]),
+    ];
+    let mut artifacts = Vec::new();
+    for (kind, arguments) in queries {
+        let Ok(bytes) = docker_raw_allow_empty(cli, endpoint, control_root, arguments) else {
+            artifacts.push(format!("{kind}:inventory-unavailable"));
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            artifacts.push(format!("{kind}:inventory-invalid"));
+            continue;
+        };
+        for id in text.lines().map(str::trim).filter(|id| !id.is_empty()) {
+            if id.len() <= 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                artifacts.push(format!("{kind}:{id}"));
+            } else {
+                artifacts.push(format!("{kind}:inventory-invalid"));
+            }
+        }
+    }
+    artifacts.sort();
+    artifacts.dedup();
+    artifacts
+}
+
+fn create_probe_container(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    probe: &Path,
+    control_root: &Path,
+    name: &str,
+    extra: &[String],
+    probe_arguments: &[&str],
+) -> Result<String, ()> {
+    let mut arguments = vec![
+        "create".to_owned(),
+        "--pull".to_owned(),
+        "never".to_owned(),
+        "--name".to_owned(),
+        name.to_owned(),
+        "--label".to_owned(),
+        format!("io.zen-agent.live={}", live_run_identity()),
+        "--read-only".to_owned(),
+        "--ipc".to_owned(),
+        "none".to_owned(),
+        "--memory".to_owned(),
+        "64m".to_owned(),
+        "--memory-swap".to_owned(),
+        "64m".to_owned(),
+        "--pids-limit".to_owned(),
+        "32".to_owned(),
+        "--cap-drop".to_owned(),
+        "ALL".to_owned(),
+        "--security-opt".to_owned(),
+        "no-new-privileges".to_owned(),
+        "--user".to_owned(),
+        "65532:65532".to_owned(),
+        "--mount".to_owned(),
+        format!(
+            "type=bind,src={},dst=/.zen-live/probe,readonly",
+            probe.display()
+        ),
+    ];
+    if !has_explicit_option(extra, "--network") {
+        arguments.extend(["--network".to_owned(), "none".to_owned()]);
+    }
+    arguments.extend(extra.iter().cloned());
+    arguments.extend([
+        "--entrypoint".to_owned(),
+        "/.zen-live/probe".to_owned(),
+        image.to_owned(),
+    ]);
+    arguments.extend(probe_arguments.iter().map(|value| (*value).to_owned()));
+    let refs = arguments.iter().map(String::as_str).collect::<Vec<_>>();
+    let bytes = docker_raw(cli, endpoint, control_root, &refs)?;
+    let id = String::from_utf8(bytes).map_err(|_| ())?.trim().to_owned();
+    if id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(id)
+    } else {
+        Err(())
+    }
+}
+
+fn remove_and_verify_absent(cli: &str, endpoint: &str, control_root: &Path, id: &str) -> bool {
+    docker_command_ok(cli, endpoint, control_root, &["rm", "--force", id])
+        && !docker_command_ok(cli, endpoint, control_root, &["container", "inspect", id])
+}
+
+fn docker_command_ok(cli: &str, endpoint: &str, control_root: &Path, arguments: &[&str]) -> bool {
+    Command::new(cli)
+        .env_clear()
+        .args(["--host", endpoint, "--config"])
+        .arg(control_root)
+        .args(arguments)
+        .output()
+        .is_ok_and(|output| {
+            output.status.success()
+                && output.stdout.len().saturating_add(output.stderr.len()) <= 16 * 1024 * 1024
+        })
+}
+
+fn has_explicit_option(arguments: &[String], option: &str) -> bool {
+    arguments.iter().any(|argument| argument == option)
+}
+
+fn docker_raw_allow_empty(
+    cli: &str,
+    endpoint: &str,
+    control_root: &Path,
+    arguments: &[&str],
+) -> Result<Vec<u8>, ()> {
+    let output = Command::new(cli)
+        .env_clear()
+        .args(["--host", endpoint, "--config"])
+        .arg(control_root)
+        .args(arguments)
+        .output()
+        .map_err(|_| ())?;
+    if output.status.success()
+        && output.stdout.len().saturating_add(output.stderr.len()) <= 16 * 1024 * 1024
+    {
+        Ok(output.stdout)
+    } else {
+        Err(())
+    }
 }
 
 fn docker_probe(
@@ -795,10 +1565,10 @@ fn docker_probe(
     let mut arguments = vec![
         "run".to_owned(),
         "--rm".to_owned(),
+        "--label".to_owned(),
+        format!("io.zen-agent.live={}", live_run_identity()),
         "--pull".to_owned(),
         "never".to_owned(),
-        "--network".to_owned(),
-        "none".to_owned(),
         "--ipc".to_owned(),
         "none".to_owned(),
         "--memory".to_owned(),
@@ -814,6 +1584,9 @@ fn docker_probe(
         "--user".to_owned(),
         "65532:65532".to_owned(),
     ];
+    if !has_explicit_option(extra, "--network") {
+        arguments.extend(["--network".to_owned(), "none".to_owned()]);
+    }
     if read_only {
         arguments.push("--read-only".to_owned());
     }
@@ -853,6 +1626,10 @@ fn docker_probe(
             digest: "0".repeat(64),
         },
     }
+}
+
+fn live_run_identity() -> String {
+    format!("v0200-m2-{}", std::process::id())
 }
 
 fn docker_json(
