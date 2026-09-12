@@ -247,6 +247,11 @@ fn workload_bundle_live_scenarios_use_sandbox_init_framed_activation() {
 fn live_evidence_exports_observed_authority_and_preserves_observation_digests() {
     let live = source("crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs");
     let control = source("crates/zen-agent-adapters/src/sandbox/docker/control.rs");
+    let production_probe = live
+        .rsplit_once("fn run_production_control_probe(")
+        .and_then(|(_, tail)| tail.split_once("fn raw_security_digest"))
+        .map(|(probe, _)| probe)
+        .expect("production control probe helper");
     let windows = source("scripts/run-v0.20.0-m2-docker-live.ps1");
     let linux = source("scripts/run-v0.20.0-m2-docker-live.sh");
 
@@ -261,9 +266,12 @@ fn live_evidence_exports_observed_authority_and_preserves_observation_digests() 
         assert!(linux.contains(field), "Linux evidence missing {field}");
     }
     assert!(control.contains("digest_finding(\"docker.cli.authority\""));
+    assert!(control.contains("digest_finding(\"docker.cli.policy\""));
     assert!(control.contains("digest_finding(\"docker.endpoint\""));
     assert!(control.contains("digest_finding(\"docker.service_root.authority\""));
     assert!(control.contains("digest_finding(\"docker.control_config_root\""));
+    assert!(production_probe.contains("finding(\"docker.cli.policy\")"));
+    assert!(!production_probe.contains("let cli_policy_digest = observation_digest("));
     assert!(!live.contains(concat!("Sha256::digest(", "detail.as_bytes())")));
     assert!(!windows.contains(concat!(
         "GetBytes(\"$Endpoint`0$",
@@ -678,27 +686,6 @@ fn run_production_control_probe(version: &serde_json::Value) -> ProductionProbeO
         },
         snapshot_max_entries: 64,
     };
-    let cli_policy_digest = observation_digest(
-        format!(
-            "{}\0{}\0{}",
-            config.control.cli_trust_root,
-            config
-                .control
-                .allowed_cli_owners
-                .iter()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(";"),
-            config
-                .control
-                .allowed_cli_write_principals
-                .iter()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(";")
-        )
-        .as_bytes(),
-    );
     let provider = Arc::new(LiveEnvironmentProvider {
         identity: security_digest(b"v0200-m2-live-environment-provider"),
     });
@@ -734,12 +721,14 @@ fn run_production_control_probe(version: &serde_json::Value) -> ProductionProbeO
                     .map(|finding| raw_security_digest(finding.value_digest()))
                     .unwrap_or_else(|| "0".repeat(64))
             };
+            let cli_policy_digest = finding("docker.cli.policy");
             let cli_authority_digest = finding("docker.cli.authority");
             let endpoint_authority_digest = finding("docker.endpoint");
             let service_root_authority_digest = finding("docker.service_root.authority");
             let control_root_authority_digest = finding("docker.control_config_root");
             let complete = [
                 &cli_authority_digest,
+                &cli_policy_digest,
                 &endpoint_authority_digest,
                 &service_root_authority_digest,
                 &control_root_authority_digest,

@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
-use zen_agent_core::DockerSandboxProfileConfig;
+use zen_agent_core::{DockerControlProfileConfig, DockerSandboxProfileConfig};
 use zen_agent_domain::{
     BackendFinding, BackendGeneration, CapabilitySet, SandboxAttestation, SandboxControl,
     SandboxErrorCode, SandboxRuntimeError, SecurityDigest,
@@ -1979,6 +1979,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         }
         let cli_digest = verify_cli_file_identity(&self.config)?;
         let cli_authority = verify_cli_authority(&self.config)?;
+        let cli_policy = docker_cli_policy_digest(&self.config.control)?;
         let endpoint_digest = verify_local_endpoint_identity(&self.config)?;
         let service_root_authority =
             verify_service_path_chain(&self.service_root.root, &self.service_root)?;
@@ -1990,6 +1991,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         let findings = vec![
             finding("docker.cli", cli_digest.as_str())?,
             digest_finding("docker.cli.authority", cli_authority)?,
+            digest_finding("docker.cli.policy", cli_policy)?,
             digest_finding("docker.endpoint", endpoint_digest)?,
             digest_finding("docker.service_root.authority", service_root_authority)?,
             finding(
@@ -2229,6 +2231,51 @@ fn digest_finding(
     value_digest: SecurityDigest,
 ) -> Result<BackendFinding, SandboxRuntimeError> {
     BackendFinding::new(code, value_digest).map_err(|_| backend_unavailable())
+}
+
+fn docker_cli_policy_digest(
+    policy: &DockerControlProfileConfig,
+) -> Result<SecurityDigest, SandboxRuntimeError> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"zen-agent-docker-cli-policy-v1\0");
+    update_cli_policy_value(&mut hasher, "cli_path", &policy.cli_path);
+    update_cli_policy_value(&mut hasher, "cli_trust_root", &policy.cli_trust_root);
+    update_cli_policy_set(
+        &mut hasher,
+        "allowed_cli_owners",
+        &policy.allowed_cli_owners,
+    );
+    update_cli_policy_set(
+        &mut hasher,
+        "allowed_cli_write_principals",
+        &policy.allowed_cli_write_principals,
+    );
+    update_cli_policy_set(
+        &mut hasher,
+        "allowed_cli_versions",
+        &policy.allowed_cli_versions,
+    );
+    update_cli_policy_value(
+        &mut hasher,
+        "cli_sha256",
+        policy.cli_sha256.as_deref().unwrap_or("<none>"),
+    );
+    SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize()))
+        .map_err(|_| backend_unavailable())
+}
+
+fn update_cli_policy_set(hasher: &mut Sha256, label: &str, values: &BTreeSet<String>) {
+    update_cli_policy_value(hasher, &format!("{label}.count"), &values.len().to_string());
+    for value in values {
+        update_cli_policy_value(hasher, label, value);
+    }
+}
+
+fn update_cli_policy_value(hasher: &mut Sha256, label: &str, value: &str) {
+    hasher.update((label.len() as u64).to_be_bytes());
+    hasher.update(label.as_bytes());
+    hasher.update((value.len() as u64).to_be_bytes());
+    hasher.update(value.as_bytes());
 }
 
 fn backend_unavailable() -> SandboxRuntimeError {
@@ -2506,5 +2553,53 @@ mod unix_cli_path_regression {
             verify_cli_path_chain(&linked_bin.join("docker"), &anchor, &owners, &owners).is_err()
         );
         assert!(lock_cli_path_chain(&linked_bin.join("docker"), &anchor).is_err());
+    }
+}
+
+#[cfg(test)]
+mod cli_policy_digest_regression {
+    use super::*;
+    use zen_agent_core::DockerControlProfileConfig;
+
+    fn policy() -> DockerControlProfileConfig {
+        DockerControlProfileConfig {
+            cli_path: "/trusted/bin/docker".to_owned(),
+            cli_trust_root: "/trusted".to_owned(),
+            allowed_cli_owners: BTreeSet::from(["owner-a".to_owned()]),
+            allowed_cli_write_principals: BTreeSet::from(["writer-a".to_owned()]),
+            allowed_cli_versions: BTreeSet::from(["27.3.1".to_owned()]),
+            cli_sha256: Some("a".repeat(64)),
+            endpoint: "unix:///var/run/docker.sock".to_owned(),
+            allowed_endpoint_owners: BTreeSet::from(["0:0:0660".to_owned()]),
+            windows_pipe_servers: Vec::new(),
+            control_timeout_seconds: 15,
+        }
+    }
+
+    #[test]
+    fn cli_policy_digest_binds_every_cli_authority_input() {
+        let baseline = docker_cli_policy_digest(&policy()).unwrap();
+        let mutations: Vec<Box<dyn Fn(&mut DockerControlProfileConfig)>> = vec![
+            Box::new(|value| value.cli_path.push_str("-other")),
+            Box::new(|value| value.cli_trust_root.push_str("-other")),
+            Box::new(|value| {
+                value.allowed_cli_owners.insert("owner-b".to_owned());
+            }),
+            Box::new(|value| {
+                value
+                    .allowed_cli_write_principals
+                    .insert("writer-b".to_owned());
+            }),
+            Box::new(|value| {
+                value.allowed_cli_versions.insert("28.0.0".to_owned());
+            }),
+            Box::new(|value| value.cli_sha256 = Some("b".repeat(64))),
+        ];
+
+        for mutate in mutations {
+            let mut changed = policy();
+            mutate(&mut changed);
+            assert_ne!(docker_cli_policy_digest(&changed).unwrap(), baseline);
+        }
     }
 }
