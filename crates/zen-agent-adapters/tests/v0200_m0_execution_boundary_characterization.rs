@@ -1,7 +1,5 @@
 use zen_agent_adapters::{NativeToolExecutor, StaticPersonalPolicyEvaluator};
-use zen_agent_domain::{
-    PolicyDecisionOutcome, SandboxProfile, ToolBackend, ToolPolicyRequest,
-};
+use zen_agent_domain::{PolicyDecisionOutcome, SandboxProfile, ToolBackend, ToolPolicyRequest};
 use zen_agent_ports::{
     PolicyEvaluatorPort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
 };
