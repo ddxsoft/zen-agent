@@ -787,12 +787,20 @@ impl DockerAttachedSession {
             return Err(session_expired());
         }
         let timeout = Duration::from_millis(exchange.timeout_ms());
+        let deadline = tokio::time::Instant::now() + timeout;
+        let request_delivery_timeout =
+            Duration::from_millis(request_delivery_timeout_ms(exchange.timeout_ms()));
         let frame = self.protocol.begin_exchange(&exchange)?;
+        let delivery = tokio::time::timeout(
+            request_delivery_timeout,
+            self.attached.write_frame(&frame, self.limits),
+        )
+        .await;
+        if !matches!(delivery, Ok(Ok(()))) {
+            self.close().await;
+            return Err(session_expired());
+        }
         let operation = async {
-            self.attached
-                .write_frame(&frame, self.limits)
-                .await
-                .map_err(|_| session_expired())?;
             loop {
                 let frame = self
                     .attached
@@ -804,7 +812,8 @@ impl DockerAttachedSession {
                 }
             }
         };
-        match tokio::time::timeout(timeout, operation).await {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, operation).await {
             Ok(Ok(reply)) => Ok(reply),
             Ok(Err(error)) => {
                 self.close().await;
@@ -950,6 +959,7 @@ pub struct DockerProcessSessionProtocol {
     active: Option<(u64, u64)>,
     reply: Vec<u8>,
     unsolicited: Vec<u8>,
+    diagnostic_bytes: u64,
 }
 
 impl DockerProcessSessionProtocol {
@@ -964,6 +974,7 @@ impl DockerProcessSessionProtocol {
             active: None,
             reply: Vec::new(),
             unsolicited: Vec::new(),
+            diagnostic_bytes: 0,
         })
     }
 
@@ -993,6 +1004,13 @@ impl DockerProcessSessionProtocol {
         {
             return Err(lease_invalid());
         }
+        let pending_output_bytes = self
+            .diagnostic_bytes
+            .checked_add(self.unsolicited.len() as u64)
+            .ok_or_else(output_limit)?;
+        if pending_output_bytes > exchange.max_reply_bytes() {
+            return Err(output_limit());
+        }
         let exchange_id = self
             .next_exchange_id
             .checked_add(1)
@@ -1002,7 +1020,7 @@ impl DockerProcessSessionProtocol {
         self.reply.clear();
         Ok(Frame::Exchange {
             exchange_id,
-            timeout_ms: exchange.timeout_ms(),
+            timeout_ms: bridge_response_timeout_ms(exchange.timeout_ms()),
             payload: exchange.payload().to_vec(),
         })
     }
@@ -1015,19 +1033,23 @@ impl DockerProcessSessionProtocol {
             Frame::Stdout {
                 exchange_id: None,
                 payload,
+            } => {
+                let remaining = self
+                    .max_reply_bytes
+                    .checked_sub(self.diagnostic_bytes)
+                    .and_then(|value| value.checked_sub(self.reply.len() as u64))
+                    .ok_or_else(output_limit)?;
+                append_bounded(&mut self.unsolicited, payload, remaining)?;
+                Ok(None)
             }
-            | Frame::Stderr {
+            Frame::Stderr {
                 exchange_id: None,
                 payload,
             } => {
-                append_bounded(&mut self.unsolicited, payload, self.max_reply_bytes)?;
+                self.append_diagnostic(payload.len(), self.max_reply_bytes)?;
                 Ok(None)
             }
             Frame::Stdout {
-                exchange_id: Some(exchange_id),
-                payload,
-            }
-            | Frame::Stderr {
                 exchange_id: Some(exchange_id),
                 payload,
             } => {
@@ -1037,8 +1059,20 @@ impl DockerProcessSessionProtocol {
                 }
                 let remaining = max_reply_bytes
                     .checked_sub(self.unsolicited.len() as u64)
+                    .and_then(|value| value.checked_sub(self.diagnostic_bytes))
                     .ok_or_else(output_limit)?;
                 append_bounded(&mut self.reply, payload, remaining)?;
+                Ok(None)
+            }
+            Frame::Stderr {
+                exchange_id: Some(exchange_id),
+                payload,
+            } => {
+                let (active, max_reply_bytes) = self.active.ok_or_else(lease_invalid)?;
+                if exchange_id != active {
+                    return Err(lease_invalid());
+                }
+                self.append_diagnostic(payload.len(), max_reply_bytes)?;
                 Ok(None)
             }
             Frame::ReplyEnd {
@@ -1051,12 +1085,42 @@ impl DockerProcessSessionProtocol {
                 }
                 let mut payload = std::mem::take(&mut self.unsolicited);
                 payload.extend(std::mem::take(&mut self.reply));
+                self.diagnostic_bytes = 0;
                 self.active = None;
                 BoundedStdioReply::new(payload, truncated, max_reply_bytes).map(Some)
             }
             _ => Err(lease_invalid()),
         }
     }
+
+    fn append_diagnostic(
+        &mut self,
+        payload_bytes: usize,
+        max_reply_bytes: u64,
+    ) -> Result<(), SandboxRuntimeError> {
+        let total = self
+            .diagnostic_bytes
+            .checked_add(self.unsolicited.len() as u64)
+            .and_then(|value| value.checked_add(self.reply.len() as u64))
+            .and_then(|value| value.checked_add(payload_bytes as u64))
+            .ok_or_else(output_limit)?;
+        if total > max_reply_bytes {
+            return Err(output_limit());
+        }
+        self.diagnostic_bytes = self
+            .diagnostic_bytes
+            .checked_add(payload_bytes as u64)
+            .ok_or_else(output_limit)?;
+        Ok(())
+    }
+}
+
+const fn bridge_response_timeout_ms(exchange_timeout_ms: u64) -> u64 {
+    exchange_timeout_ms / 2 + exchange_timeout_ms % 2
+}
+
+const fn request_delivery_timeout_ms(exchange_timeout_ms: u64) -> u64 {
+    exchange_timeout_ms / 4 + if exchange_timeout_ms % 4 == 0 { 0 } else { 1 }
 }
 
 fn append_bounded(

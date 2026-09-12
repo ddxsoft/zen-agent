@@ -585,7 +585,7 @@ fn process_session_serializes_monotonic_exchanges_until_matching_reply_end() {
         protocol.begin_exchange(&request).unwrap(),
         Frame::Exchange {
             exchange_id: 1,
-            timeout_ms: 100,
+            timeout_ms: 50,
             payload: b"one".to_vec(),
         }
     );
@@ -611,7 +611,7 @@ fn process_session_serializes_monotonic_exchanges_until_matching_reply_end() {
         protocol.begin_exchange(&second).unwrap(),
         Frame::Exchange {
             exchange_id: 2,
-            timeout_ms: 100,
+            timeout_ms: 50,
             payload: b"two".to_vec(),
         }
     );
@@ -622,6 +622,64 @@ fn process_session_serializes_monotonic_exchanges_until_matching_reply_end() {
         })
         .unwrap_err();
     assert_eq!(replay.code(), SandboxErrorCode::LeaseStateInvalid);
+}
+
+#[test]
+fn process_session_keeps_stderr_out_of_the_bounded_business_reply() {
+    let mut protocol = DockerProcessSessionProtocol::new(32).unwrap();
+    protocol
+        .accept_ready(Frame::Ready {
+            pid: 42,
+            executable_identity: "bundle-entry".to_owned(),
+        })
+        .unwrap();
+    let request = BoundedStdioExchange::new(b"request\n".to_vec(), 100, 32).unwrap();
+    protocol.begin_exchange(&request).unwrap();
+    protocol
+        .accept_reply(Frame::Stderr {
+            exchange_id: Some(1),
+            payload: b"diagnostic\n".to_vec(),
+        })
+        .unwrap();
+    protocol
+        .accept_reply(Frame::Stdout {
+            exchange_id: Some(1),
+            payload: b"reply\n".to_vec(),
+        })
+        .unwrap();
+
+    let reply = protocol
+        .accept_reply(Frame::ReplyEnd {
+            exchange_id: 1,
+            truncated: false,
+        })
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(reply.payload(), b"reply\n");
+}
+
+#[test]
+fn process_session_reserves_transport_time_outside_the_bridge_response_window() {
+    let mut protocol = DockerProcessSessionProtocol::new(16).unwrap();
+    protocol
+        .accept_ready(Frame::Ready {
+            pid: 42,
+            executable_identity: "bundle-entry".to_owned(),
+        })
+        .unwrap();
+    let request = BoundedStdioExchange::new(b"request\n".to_vec(), 400, 16).unwrap();
+
+    let frame = protocol.begin_exchange(&request).unwrap();
+
+    assert_eq!(
+        frame,
+        Frame::Exchange {
+            exchange_id: 1,
+            timeout_ms: 200,
+            payload: b"request\n".to_vec(),
+        }
+    );
 }
 
 #[test]
@@ -647,6 +705,27 @@ fn process_session_rejects_exchange_before_ready_and_reply_overflow() {
                 exchange_id: Some(1),
                 payload: b"12345".to_vec(),
             })
+            .unwrap_err()
+            .code(),
+        SandboxErrorCode::OutputLimitExceeded
+    );
+
+    let mut unsolicited_overflow = DockerProcessSessionProtocol::new(32).unwrap();
+    unsolicited_overflow
+        .accept_ready(Frame::Ready {
+            pid: 42,
+            executable_identity: "bundle-entry".to_owned(),
+        })
+        .unwrap();
+    unsolicited_overflow
+        .accept_reply(Frame::Stderr {
+            exchange_id: None,
+            payload: b"diagnostic".to_vec(),
+        })
+        .unwrap();
+    assert_eq!(
+        unsolicited_overflow
+            .begin_exchange(&request)
             .unwrap_err()
             .code(),
         SandboxErrorCode::OutputLimitExceeded
@@ -908,6 +987,37 @@ async fn process_session_deadlines_include_exchange_and_terminate_writes() {
         }
         assert!(killed.load(Ordering::SeqCst));
     }
+}
+
+#[tokio::test]
+async fn process_session_request_delivery_cannot_consume_the_response_reserve() {
+    let limits = ProtocolLimits::new(4096, 4096, 4096, 16).unwrap();
+    let killed = Arc::new(AtomicBool::new(false));
+    let attached = HangingWriteAttached {
+        writes: AtomicUsize::new(0),
+        killed: Arc::clone(&killed),
+        ready: true,
+    };
+    let mut session = DockerAttachedSession::start(
+        Box::new(attached),
+        activation(ActivationMode::ProcessSession),
+        limits,
+        16,
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap();
+
+    let error = tokio::time::timeout(
+        Duration::from_millis(200),
+        session.exchange(BoundedStdioExchange::new(Vec::new(), 400, 16).unwrap()),
+    )
+    .await
+    .expect("exchange request delivery consumed the bridge response reserve")
+    .unwrap_err();
+
+    assert_eq!(error.code(), SandboxErrorCode::SessionExpired);
+    assert!(killed.load(Ordering::SeqCst));
 }
 
 #[async_trait]

@@ -283,3 +283,196 @@ async fn one_shot_streams_stdin_and_output_concurrently_in_bounded_frames() {
     assert!(result.1 >= b"stderr-marker".len());
     assert!(result.2 > 1);
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn process_session_bounds_delivery_to_a_child_that_does_not_read_stdin() {
+    let bundle = tempfile::tempdir().unwrap();
+    let entry_name = "fixture.exe";
+    let command_interpreter = std::env::var_os("COMSPEC").expect("COMSPEC is required on Windows");
+    let entry = bundle.path().join(entry_name);
+    std::fs::copy(command_interpreter, &entry).unwrap();
+    let entry_bytes = std::fs::read(&entry).unwrap();
+    std::fs::write(
+        bundle.path().join("manifest.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schema_revision":"v0.20.0-workload-bundle-v1",
+            "platform":"linux",
+            "entry":entry_name,
+            "entry_sha256":sha(&entry_bytes),
+            "interpreter":null,
+            "dependencies":[]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let limits = ProtocolLimits::new(4096, 1024 * 1024, 1024 * 1024, 1024 * 1024).unwrap();
+    let (mut host_input, bridge_input) = tokio::io::duplex(2 * 1024 * 1024);
+    let (bridge_output, mut host_output) = tokio::io::duplex(64 * 1024);
+    let bundle_root = bundle.path().to_path_buf();
+    let bridge =
+        tokio::spawn(
+            async move { run_bridge(bridge_input, bridge_output, &bundle_root, limits).await },
+        );
+    let mut environment = std::collections::BTreeMap::new();
+    if let Some(system_root) = std::env::var_os("SystemRoot") {
+        environment.insert(
+            "SystemRoot".to_owned(),
+            system_root.to_string_lossy().into_owned(),
+        );
+    }
+    write_frame(
+        &mut host_input,
+        &Frame::Activate {
+            request_digest: format!("sha256:{}", "1".repeat(64)),
+            mode: ActivationMode::ProcessSession,
+            argv: vec![
+                format!("/.zen-bundle/{entry_name}"),
+                "/Q".to_owned(),
+                "/D".to_owned(),
+                "/C".to_owned(),
+                "for /L %i in (1,1,1000000000) do @rem".to_owned(),
+            ],
+            working_directory: "/".to_owned(),
+            environment,
+            max_output_bytes: 1024 * 1024,
+            ttl_ms: Some(5_000),
+            stdin: Vec::new(),
+        },
+        limits,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        read_frame(&mut host_output, limits).await.unwrap(),
+        Frame::Ready { .. }
+    ));
+    write_frame(
+        &mut host_input,
+        &Frame::Exchange {
+            exchange_id: 1,
+            timeout_ms: 100,
+            payload: vec![b'i'; 512 * 1024],
+        },
+        limits,
+    )
+    .await
+    .unwrap();
+
+    let result = tokio::time::timeout(std::time::Duration::from_millis(500), bridge)
+        .await
+        .expect("bridge let a blocked child stdin write escape the exchange deadline")
+        .unwrap();
+    assert!(matches!(result, Err(InitError::Io)));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn process_session_emits_bounded_separate_stdout_and_stderr_frames() {
+    let bundle = tempfile::tempdir().unwrap();
+    let entry_name = "fixture.exe";
+    let command_interpreter = std::env::var_os("COMSPEC").expect("COMSPEC is required on Windows");
+    let entry = bundle.path().join(entry_name);
+    std::fs::copy(command_interpreter, &entry).unwrap();
+    let entry_bytes = std::fs::read(&entry).unwrap();
+    std::fs::write(
+        bundle.path().join("manifest.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schema_revision":"v0.20.0-workload-bundle-v1",
+            "platform":"linux",
+            "entry":entry_name,
+            "entry_sha256":sha(&entry_bytes),
+            "interpreter":null,
+            "dependencies":[]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let limits = ProtocolLimits::new(4096, 64 * 1024, 64 * 1024, 64 * 1024).unwrap();
+    let (mut host_input, bridge_input) = tokio::io::duplex(128 * 1024);
+    let (bridge_output, mut host_output) = tokio::io::duplex(128 * 1024);
+    let bundle_root = bundle.path().to_path_buf();
+    let bridge =
+        tokio::spawn(
+            async move { run_bridge(bridge_input, bridge_output, &bundle_root, limits).await },
+        );
+    let mut environment = std::collections::BTreeMap::new();
+    if let Some(system_root) = std::env::var_os("SystemRoot") {
+        environment.insert(
+            "SystemRoot".to_owned(),
+            system_root.to_string_lossy().into_owned(),
+        );
+    }
+    write_frame(
+        &mut host_input,
+        &Frame::Activate {
+            request_digest: format!("sha256:{}", "1".repeat(64)),
+            mode: ActivationMode::ProcessSession,
+            argv: vec![
+                format!("/.zen-bundle/{entry_name}"),
+                "/Q".to_owned(),
+                "/D".to_owned(),
+            ],
+            working_directory: "/".to_owned(),
+            environment,
+            max_output_bytes: 64 * 1024,
+            ttl_ms: Some(5_000),
+            stdin: Vec::new(),
+        },
+        limits,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        read_frame(&mut host_output, limits).await.unwrap(),
+        Frame::Ready { .. }
+    ));
+    write_frame(
+        &mut host_input,
+        &Frame::Exchange {
+            exchange_id: 1,
+            timeout_ms: 200,
+            payload: b"echo reply-token & echo diagnostic-token 1>&2\r\n".to_vec(),
+        },
+        limits,
+    )
+    .await
+    .unwrap();
+
+    let (stdout, stderr) = tokio::time::timeout(std::time::Duration::from_millis(400), async {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        loop {
+            match read_frame(&mut host_output, limits).await.unwrap() {
+                Frame::Stdout {
+                    exchange_id: Some(1),
+                    payload,
+                } => stdout.extend(payload),
+                Frame::Stderr {
+                    exchange_id: Some(1),
+                    payload,
+                } => stderr.extend(payload),
+                Frame::ReplyEnd {
+                    exchange_id: 1,
+                    truncated: false,
+                } => break (stdout, stderr),
+                other => panic!("unexpected session frame: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("bridge did not reserve host transport time after its response window");
+    assert!(String::from_utf8_lossy(&stdout).contains("reply-token"));
+    assert!(String::from_utf8_lossy(&stderr).contains("diagnostic-token"));
+
+    write_frame(&mut host_input, &Frame::Terminate, limits)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), bridge)
+        .await
+        .expect("bridge did not terminate the real child session")
+        .unwrap()
+        .unwrap();
+}

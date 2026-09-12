@@ -279,14 +279,23 @@ where
                         timeout_ms,
                         payload,
                     })) => {
-                        child_stdin
-                            .write_all(&payload)
-                            .await
-                            .map_err(|_| InitError::Io)?;
-                        child_stdin.flush().await.map_err(|_| InitError::Io)?;
                         let exchange_deadline = Instant::now()
                             + Duration::from_millis(timeout_ms)
                                 .min(deadline.saturating_duration_since(Instant::now()));
+                        let delivery = tokio::time::timeout(
+                            exchange_deadline.saturating_duration_since(Instant::now()),
+                            async {
+                                child_stdin.write_all(&payload).await?;
+                                child_stdin.flush().await
+                            },
+                        )
+                        .await;
+                        if !matches!(delivery, Ok(Ok(()))) {
+                            terminate_process_tree(&mut child, pid).await?;
+                            let _ = child.wait().await;
+                            reap_adopted_descendants();
+                            return Err(InitError::Io);
+                        }
                         let mut total = 0usize;
                         let mut truncated = false;
                         loop {
