@@ -182,7 +182,7 @@ pub fn verify_docker_prepared_inspect(
             )
         || !wire.config.environment.is_empty()
         || wire.config.entrypoint != [INIT_PATH]
-        || wire.config.healthcheck.is_some()
+        || !healthcheck_is_disabled(wire.config.healthcheck.as_ref())
         || wire.config.volumes.is_some()
         || wire.config.labels != input.labels()
         || !wire.host.read_only_root
@@ -220,6 +220,19 @@ pub fn verify_docker_prepared_inspect(
         SandboxControl::RestrictedIdentity,
         SandboxControl::RunAsNonRoot,
     ])))
+}
+
+fn healthcheck_is_disabled(value: Option<&serde_json::Value>) -> bool {
+    match value {
+        None | Some(serde_json::Value::Null) => true,
+        Some(value) => value.as_object().is_some_and(|object| {
+            object.len() == 1
+                && object
+                    .get("Test")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|test| test.len() == 1 && test[0].as_str() == Some("NONE"))
+        }),
+    }
 }
 
 fn capability_mismatch() -> SandboxRuntimeError {

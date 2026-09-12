@@ -162,7 +162,7 @@ async fn activation_and_stdio_limits_fail_closed() {
 
     let mut wrong_digest = activation();
     if let Frame::Activate { request_digest, .. } = &mut wrong_digest {
-        *request_digest = format!("sha256:{}", "0".repeat(64));
+        *request_digest = "not-a-security-digest".to_owned();
     }
     assert_eq!(
         write_frame(&mut Vec::new(), &wrong_digest, limits())

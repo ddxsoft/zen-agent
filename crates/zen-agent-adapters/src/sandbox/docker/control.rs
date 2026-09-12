@@ -48,6 +48,7 @@ const HOSTILE_ENVIRONMENT: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DockerOperation {
     Version,
+    Info,
     ImageInspect,
     CanaryCreate,
     ContainerInspect(String),
@@ -100,6 +101,11 @@ pub fn build_docker_invocation(
             "version".to_owned(),
             "--format".to_owned(),
             VERSION_FORMAT.to_owned(),
+        ]),
+        DockerOperation::Info => argv.extend([
+            "info".to_owned(),
+            "--format".to_owned(),
+            INFO_FORMAT.to_owned(),
         ]),
         DockerOperation::ImageInspect => argv.extend([
             "image".to_owned(),
@@ -198,13 +204,14 @@ const CANARY_INSPECT_FORMAT: &str = concat!(
     r#"{"id":{{json .Id}},"read_only_rootfs":{{json .HostConfig.ReadonlyRootfs}},"network_mode":{{json .HostConfig.NetworkMode}},"ipc_mode":{{json .HostConfig.IpcMode}},"pids_limit":{{json .HostConfig.PidsLimit}},"memory":{{json .HostConfig.Memory}},"memory_swap":{{json .HostConfig.MemorySwap}},"nano_cpus":{{json .HostConfig.NanoCpus}},"cap_drop":{{json .HostConfig.CapDrop}},"security_opt":{{json .HostConfig.SecurityOpt}},"user":{{json .Config.User}},"tmpfs":{{json .HostConfig.Tmpfs}},"mounts":{{json .Mounts}}}"#
 );
 const VERSION_FORMAT: &str = concat!(
-    r#"{"Client":{"Version":{{json .Client.Version}}},"Server":{"Version":{{json .Server.Version}},"ApiVersion":{{json .Server.ApiVersion}},"Os":{{json .Server.Os}},"Arch":{{json .Server.Arch}},"Driver":{{json .Server.Driver}}}}"#
+    r#"{"Client":{"Version":{{json .Client.Version}}},"Server":{"Version":{{json .Server.Version}},"ApiVersion":{{json .Server.APIVersion}},"Os":{{json .Server.Os}},"Arch":{{json .Server.Arch}}}}"#
 );
+const INFO_FORMAT: &str = r#"{"Driver":{{json .Driver}}}"#;
 const IMAGE_INSPECT_FORMAT: &str = concat!(
     r#"{"Id":{{json .Id}},"RepoDigests":{{json .RepoDigests}},"Os":{{json .Os}},"Architecture":{{json .Architecture}},"Config":{"Healthcheck":{{json .Config.Healthcheck}},"Volumes":{{json .Config.Volumes}}}}"#
 );
 const PREPARED_INSPECT_FORMAT: &str = concat!(
-    r#"{"Id":{{json .Id}},"State":{"Running":{{json .State.Running}}},"Image":{{json .Image}},"Path":{{json .Path}},"Args":{{json .Args}},"Config":{"User":{{json .Config.User}},"Env":{{json .Config.Env}},"Entrypoint":{{json .Config.Entrypoint}},"Healthcheck":{{json .Config.Healthcheck}},"Volumes":{{json .Config.Volumes}},"Labels":{{json .Config.Labels}}},"HostConfig":{"ReadonlyRootfs":{{json .HostConfig.ReadonlyRootfs}},"NetworkMode":{{json .HostConfig.NetworkMode}},"IpcMode":{{json .HostConfig.IpcMode}},"PidsLimit":{{json .HostConfig.PidsLimit}},"Memory":{{json .HostConfig.Memory}},"MemorySwap":{{json .HostConfig.MemorySwap}},"NanoCpus":{{json .HostConfig.NanoCpus}},"CapDrop":{{json .HostConfig.CapDrop}},"SecurityOpt":{{json .HostConfig.SecurityOpt}},"Tmpfs":{{json .HostConfig.Tmpfs}}},"Mounts":{{json .Mounts}}}"#
+    r#"{"Id":{{json .Id}},"State":{"Running":{{json .State.Running}}},"Image":{{json .Image}},"Path":{{json .Path}},"Args":{{json .Args}},"Config":{"User":{{json .Config.User}},"Env":{{json .Config.Env}},"Entrypoint":{{json .Config.Entrypoint}},"Healthcheck":{{json .Config.Healthcheck}},"Volumes":{{json .Config.Volumes}},"Labels":{{json .Config.Labels}}},"HostConfig":{"ReadonlyRootfs":{{json .HostConfig.ReadonlyRootfs}},"NetworkMode":{{json .HostConfig.NetworkMode}},"IpcMode":{{json .HostConfig.IpcMode}},"PidsLimit":{{json .HostConfig.PidsLimit}},"Memory":{{json .HostConfig.Memory}},"MemorySwap":{{json .HostConfig.MemorySwap}},"NanoCpus":{{json .HostConfig.NanoCpus}},"CapDrop":{{json .HostConfig.CapDrop}},"SecurityOpt":{{json .HostConfig.SecurityOpt}},"Tmpfs":{{json .HostConfig.Tmpfs}}},"Mounts":[{{range $index, $mount := .Mounts}}{{if $index}},{{end}}{"Type":{{json $mount.Type}},"Source":{{json $mount.Source}},"Destination":{{json $mount.Destination}},"RW":{{json $mount.RW}}}{{end}}]}"#
 );
 const RECONCILE_INSPECT_FORMAT: &str = concat!(
     r#"{"Id":{{json .Id}},"State":{"Status":{{json .State.Status}},"Running":{{json .State.Running}}},"Config":{"Labels":{{json .Config.Labels}}}}"#
@@ -289,6 +296,11 @@ struct ServerWire {
     os: String,
     #[serde(rename = "Arch")]
     architecture: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InfoWire {
     #[serde(rename = "Driver")]
     driver: String,
 }
@@ -306,7 +318,6 @@ pub fn parse_docker_version_identity(
         &wire.server.api_version,
         &wire.server.os,
         &wire.server.architecture,
-        &wire.server.driver,
     ] {
         if value.is_empty() || value.len() > 128 || value.chars().any(char::is_control) {
             return Err(backend_unavailable());
@@ -321,8 +332,22 @@ pub fn parse_docker_version_identity(
         server_api_version: wire.server.api_version,
         os: wire.server.os,
         architecture: wire.server.architecture,
-        storage_driver: wire.server.driver,
+        storage_driver: String::new(),
     })
+}
+
+pub fn parse_docker_info_storage_driver(bytes: &[u8]) -> Result<String, SandboxRuntimeError> {
+    if bytes.is_empty() || bytes.len() > 1024 * 1024 {
+        return Err(backend_unavailable());
+    }
+    let wire: InfoWire = serde_json::from_slice(bytes).map_err(|_| backend_unavailable())?;
+    if wire.driver.is_empty()
+        || wire.driver.len() > 128
+        || wire.driver.chars().any(char::is_control)
+    {
+        return Err(backend_unavailable());
+    }
+    Ok(wire.driver)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1463,7 +1488,9 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         required: &CapabilitySet,
     ) -> Result<SandboxAttestation, SandboxRuntimeError> {
         let version = self.invoke(DockerOperation::Version).await?;
-        let version = parse_docker_version_identity(&version.stdout)?;
+        let mut version = parse_docker_version_identity(&version.stdout)?;
+        version.storage_driver =
+            parse_docker_info_storage_driver(&self.invoke(DockerOperation::Info).await?.stdout)?;
         if !self
             .config
             .control

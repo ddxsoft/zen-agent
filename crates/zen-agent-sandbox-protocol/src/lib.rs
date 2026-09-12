@@ -171,6 +171,7 @@ impl fmt::Debug for Frame {
 enum FrameHeader {
     ActivateV1 {
         request_digest: String,
+        payload_digest: String,
         mode: ActivationMode,
         argv: Vec<String>,
         working_directory: String,
@@ -303,6 +304,7 @@ pub async fn read_frame<R: AsyncRead + Unpin>(
         .read_exact(&mut payload)
         .await
         .map_err(|_| ProtocolViolation::Truncated)?;
+    validate_payload_digest(&header, &payload)?;
     let frame = assemble_frame(header, payload);
     validate_frame(&frame, limits)?;
     Ok(frame)
@@ -357,7 +359,6 @@ fn validate_frame(frame: &Frame, limits: ProtocolLimits) -> Result<(), ProtocolV
                 || matches!(mode, ActivationMode::OneShot) && ttl_ms.is_some()
                 || matches!(mode, ActivationMode::ProcessSession)
                     && ttl_ms.is_none_or(|ttl| ttl == 0)
-                || activation_request_digest(argv, stdin)? != *request_digest
             {
                 return Err(ProtocolViolation::InvalidFrame);
             }
@@ -433,6 +434,7 @@ fn validate_header_keys(value: &serde_json::Value) -> Result<(), ProtocolViolati
         "activate_v1" => &[
             "kind",
             "request_digest",
+            "payload_digest",
             "mode",
             "argv",
             "working_directory",
@@ -471,6 +473,7 @@ fn frame_parts(frame: &Frame) -> Result<(FrameHeader, &[u8]), ProtocolViolation>
         } => (
             FrameHeader::ActivateV1 {
                 request_digest: request_digest.clone(),
+                payload_digest: activation_request_digest(argv, stdin)?,
                 mode: *mode,
                 argv: argv.clone(),
                 working_directory: working_directory.clone(),
@@ -559,6 +562,7 @@ fn assemble_frame(header: FrameHeader, payload: Vec<u8>) -> Frame {
     match header {
         FrameHeader::ActivateV1 {
             request_digest,
+            payload_digest: _,
             mode,
             argv,
             working_directory,
@@ -611,6 +615,21 @@ fn assemble_frame(header: FrameHeader, payload: Vec<u8>) -> Frame {
         FrameHeader::TerminateV1 => Frame::Terminate,
         FrameHeader::ProtocolErrorV1 { code } => Frame::ProtocolError { code },
     }
+}
+
+fn validate_payload_digest(header: &FrameHeader, payload: &[u8]) -> Result<(), ProtocolViolation> {
+    if let FrameHeader::ActivateV1 {
+        payload_digest,
+        argv,
+        ..
+    } = header
+    {
+        validate_digest(payload_digest)?;
+        if activation_request_digest(argv, payload)? != *payload_digest {
+            return Err(ProtocolViolation::InvalidFrame);
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug)]

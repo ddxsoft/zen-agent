@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
     build_docker_invocation, parse_docker_canary_identity, parse_docker_image_identity,
-    parse_docker_version_identity, verify_cli_file_identity, DockerOperation, DockerTransportError,
+    parse_docker_info_storage_driver, parse_docker_version_identity, verify_cli_file_identity,
+    DockerOperation, DockerTransportError,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
@@ -147,6 +148,10 @@ fn strict_version_and_image_identity_projection_rejects_mutations() {
     let parsed = parse_docker_version_identity(version).unwrap();
     assert_eq!(parsed.server_api_version(), "1.47");
     assert_eq!(parsed.platform(), "linux/amd64");
+    assert_eq!(
+        parse_docker_info_storage_driver(br#"{"Driver":"overlay2"}"#).unwrap(),
+        "overlay2"
+    );
 
     for mutate in [
         |value: &mut serde_json::Value| value["Server"]["Os"] = serde_json::json!("windows"),
@@ -255,4 +260,80 @@ fn canary_projection_proves_only_inspected_controls() {
         )
         .is_err());
     }
+}
+
+#[tokio::test]
+#[ignore = "requires operator-installed local Docker CLI and daemon; no pull/build"]
+async fn production_version_projection_is_accepted_by_real_docker_cli() {
+    use zen_agent_adapters::{DockerCliTransport, ProcessDockerCliTransport};
+    let cli = PathBuf::from(std::env::var("ZEN_AGENT_M2_DOCKER_CLI").expect("fixed Docker CLI"));
+    let root = tempfile::tempdir().unwrap();
+    let mut profile = config(&cli, &root.path().join("identity.json"));
+    profile.control.endpoint =
+        std::env::var("ZEN_AGENT_M2_ENDPOINT").expect("explicit local endpoint");
+    let invocation =
+        build_docker_invocation(&profile, root.path(), DockerOperation::Version).unwrap();
+    let output = ProcessDockerCliTransport.output(invocation).await.unwrap();
+    assert_eq!(
+        output.exit_code,
+        0,
+        "real CLI rejected production template: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    parse_docker_version_identity(&output.stdout).unwrap();
+    let invocation = build_docker_invocation(&profile, root.path(), DockerOperation::Info).unwrap();
+    let output = ProcessDockerCliTransport.output(invocation).await.unwrap();
+    assert_eq!(
+        output.exit_code,
+        0,
+        "real CLI rejected production info template: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    parse_docker_info_storage_driver(&output.stdout).unwrap();
+}
+
+#[tokio::test]
+async fn m1_authorized_request_survives_the_real_activation_codec() {
+    use zen_agent_domain::SandboxRequestIdentity;
+    use zen_agent_sandbox_protocol::{
+        read_frame, write_frame, ActivationMode, Frame, ProtocolLimits,
+    };
+    let argv = vec![
+        "/.zen-bundle/bin/tool".to_owned(),
+        "literal argument".to_owned(),
+    ];
+    let stdin = b"approved input".to_vec();
+    let identity = SandboxRequestIdentity::from_normalized(
+        &argv,
+        zen_agent_domain::SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(&stdin)))
+            .unwrap(),
+        stdin.len() as u64,
+    )
+    .unwrap();
+    let frame = Frame::Activate {
+        request_digest: identity.request_digest().as_str().to_owned(),
+        mode: ActivationMode::OneShot,
+        argv,
+        working_directory: "/workspace".to_owned(),
+        environment: BTreeMap::new(),
+        max_output_bytes: 4096,
+        ttl_ms: None,
+        stdin,
+    };
+    let limits = ProtocolLimits::new(65536, 1048576, 1048576, 16777216).unwrap();
+    let mut wire = Vec::new();
+    write_frame(&mut wire, &frame, limits)
+        .await
+        .expect("M1 authority digest must not be compared with the transport payload digest");
+    assert_eq!(
+        read_frame(&mut std::io::Cursor::new(&wire), limits)
+            .await
+            .unwrap(),
+        frame
+    );
+    // Tampering serialized transport bytes must fail even with unchanged M1 authority.
+    *wire.last_mut().unwrap() ^= 1;
+    assert!(read_frame(&mut std::io::Cursor::new(&wire), limits)
+        .await
+        .is_err());
 }
