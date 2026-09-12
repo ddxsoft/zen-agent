@@ -696,6 +696,7 @@ fn query_process_path(
 struct WindowsAuthority {
     owner: String,
     writers: Vec<(String, u32)>,
+    dacl_protected: bool,
 }
 
 #[cfg(windows)]
@@ -703,20 +704,22 @@ fn read_windows_handle_authority(
     handle: windows_sys::Win32::Foundation::HANDLE,
 ) -> Result<WindowsAuthority, SandboxRuntimeError> {
     use std::ffi::c_void;
-    use windows_sys::Win32::Foundation::{LocalFree, GENERIC_WRITE};
+    use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::{
         ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
     };
     use windows_sys::Win32::Security::{
-        GetAce, ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
-        PSID,
+        GetAce, GetSecurityDescriptorControl, MapGenericMask, ACCESS_ALLOWED_ACE, ACL,
+        DACL_SECURITY_INFORMATION, GENERIC_MAPPING, OWNER_SECURITY_INFORMATION, PSID,
+        SE_DACL_PROTECTED,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_APPEND_DATA, FILE_GENERIC_WRITE, FILE_WRITE_DATA, WRITE_DAC, WRITE_OWNER,
+        DELETE, FILE_ALL_ACCESS, FILE_APPEND_DATA, FILE_DELETE_CHILD, FILE_GENERIC_EXECUTE,
+        FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA,
+        FILE_WRITE_EA, WRITE_DAC, WRITE_OWNER,
     };
     use windows_sys::Win32::System::SystemServices::{
-        ACCESS_ALLOWED_ACE_TYPE, ACCESS_ALLOWED_CALLBACK_ACE_TYPE,
-        ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE, ACCESS_ALLOWED_OBJECT_ACE_TYPE,
+        ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE,
     };
 
     let mut owner: PSID = std::ptr::null_mut();
@@ -743,10 +746,27 @@ fn read_windows_handle_authority(
     let result = (|| {
         let owner_sid = sid_string(owner)?;
         let mut writers = Vec::new();
-        let write_mask = GENERIC_WRITE
-            | FILE_GENERIC_WRITE
-            | FILE_WRITE_DATA
+        let mut control = 0;
+        let mut revision = 0;
+        if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0 {
+            return Err(backend_unavailable());
+        }
+        // File, directory and named-pipe generic rights share these bit positions. In a
+        // directory WRITE_DATA/APPEND_DATA are ADD_FILE/ADD_SUBDIRECTORY; in a pipe the
+        // latter is CREATE_PIPE_INSTANCE. Never intersect FILE_GENERIC_WRITE itself:
+        // it also contains READ_CONTROL/SYNCHRONIZE, both legitimate read-only rights.
+        let mapping = GENERIC_MAPPING {
+            GenericRead: FILE_GENERIC_READ,
+            GenericWrite: FILE_GENERIC_WRITE,
+            GenericExecute: FILE_GENERIC_EXECUTE,
+            GenericAll: FILE_ALL_ACCESS,
+        };
+        let write_mask = FILE_WRITE_DATA
             | FILE_APPEND_DATA
+            | FILE_WRITE_EA
+            | FILE_WRITE_ATTRIBUTES
+            | FILE_DELETE_CHILD
+            | DELETE
             | WRITE_DAC
             | WRITE_OWNER;
         let ace_count = unsafe { (*dacl).AceCount };
@@ -756,11 +776,9 @@ fn read_windows_handle_authority(
                 return Err(backend_unavailable());
             }
             let header = unsafe { &*(ace as *const windows_sys::Win32::Security::ACE_HEADER) };
-            if matches!(
+            if !matches!(
                 u32::from(header.AceType),
-                ACCESS_ALLOWED_CALLBACK_ACE_TYPE
-                    | ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE
-                    | ACCESS_ALLOWED_OBJECT_ACE_TYPE
+                ACCESS_ALLOWED_ACE_TYPE | ACCESS_DENIED_ACE_TYPE
             ) {
                 return Err(backend_unavailable());
             }
@@ -768,16 +786,23 @@ fn read_windows_handle_authority(
                 continue;
             }
             let allowed_ace = unsafe { &*(ace as *const ACCESS_ALLOWED_ACE) };
-            if allowed_ace.Mask & write_mask != 0 {
+            let mut expanded = allowed_ace.Mask;
+            unsafe {
+                MapGenericMask(&mut expanded, &mapping);
+            }
+            // Inherit-only ACEs can mutate descendants and remain subject to the same
+            // closed trustee policy. Deny ACEs never justify accepting an untrusted allow.
+            if expanded & write_mask != 0 {
                 let sid = std::ptr::addr_of!(allowed_ace.SidStart) as PSID;
                 let sid = sid_string(sid)?;
-                writers.push((sid, allowed_ace.Mask));
+                writers.push((sid, expanded));
             }
         }
         writers.sort();
         Ok(WindowsAuthority {
             owner: owner_sid,
             writers,
+            dacl_protected: control & SE_DACL_PROTECTED != 0,
         })
     })();
     fn sid_string(sid: PSID) -> Result<String, SandboxRuntimeError> {
@@ -819,7 +844,10 @@ fn windows_handle_security_identity(
     {
         return Err(backend_unavailable());
     }
-    let mut identities = vec![format!("owner:{}", authority.owner)];
+    let mut identities = vec![format!(
+        "owner:{}:protected:{}",
+        authority.owner, authority.dacl_protected
+    )];
     identities.extend(
         authority
             .writers
@@ -836,11 +864,16 @@ pub(crate) fn verify_windows_path_authority(
 ) -> Result<SecurityDigest, SandboxRuntimeError> {
     use windows_sys::Win32::Foundation::CloseHandle;
     let handle = open_windows_path_for_security(path)?;
-    let security = windows_handle_security_identity(
-        handle,
-        &policy.allowed_write_principals,
-        Some(&policy.service_identity),
-    );
+    let security = (|| {
+        if path == policy.root && !read_windows_handle_authority(handle)?.dacl_protected {
+            return Err(backend_unavailable());
+        }
+        windows_handle_security_identity(
+            handle,
+            &policy.allowed_write_principals,
+            Some(&policy.service_identity),
+        )
+    })();
     let result = security.and_then(|security| {
         let identity = windows_handle_file_identity(handle)?;
         digest_identity(&format!(
@@ -1740,5 +1773,118 @@ fn image_stale() -> SandboxRuntimeError {
 impl From<DockerTransportError> for SandboxRuntimeError {
     fn from(_: DockerTransportError) -> Self {
         backend_unavailable()
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_authority_regression {
+    use super::*;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+    use windows_sys::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION};
+
+    fn set_acl(path: &Path, sddl: &str) {
+        let sddl = sddl.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+        let mut descriptor = std::ptr::null_mut();
+        assert_ne!(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    1,
+                    &mut descriptor,
+                    std::ptr::null_mut(),
+                )
+            },
+            0
+        );
+        let path = path
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        let result =
+            unsafe { SetFileSecurityW(path.as_ptr(), DACL_SECURITY_INFORMATION, descriptor) };
+        unsafe {
+            LocalFree(descriptor.cast());
+        }
+        assert_ne!(result, 0);
+    }
+
+    #[test]
+    fn windows_authority_real_dacl_classifies_every_mutation_right_and_readonly_ace() {
+        let temp = tempfile::tempdir().unwrap();
+        let (owner, _) = discover_windows_path_authority(temp.path()).unwrap();
+        let policy = DockerServiceRootPolicy {
+            root: temp.path().to_owned(),
+            service_identity: owner.clone(),
+            allowed_write_principals: [owner.clone()].into(),
+        };
+        // Each ACE is installed on actual NTFS objects. Everyone is deliberately untrusted.
+        for directory in [false, true] {
+            let object = temp
+                .path()
+                .join(if directory { "directory" } else { "cli.exe" });
+            if directory {
+                std::fs::create_dir(&object).unwrap();
+            } else {
+                std::fs::write(&object, b"fixed cli identity").unwrap();
+            }
+            for right in [
+                0x1000_0000_u32,
+                0x4000_0000,
+                0x0001_0000,
+                0x40,
+                0x2,
+                0x4,
+                0x10,
+                0x100,
+                0x0004_0000,
+                0x0008_0000,
+            ] {
+                set_acl(
+                    &object,
+                    &format!("D:P(A;;FA;;;{owner})(A;;0x{right:08x};;;WD)"),
+                );
+                assert!(
+                    verify_windows_path_authority(&object, &policy).is_err(),
+                    "mutation ACE {right:08x} on directory={directory} was accepted"
+                );
+            }
+            for right in [
+                0x8000_0000_u32,
+                0x0012_0089,
+                0x0002_0000,
+                0x0010_0000,
+                0x1,
+                0x8,
+                0x20,
+                0x80,
+            ] {
+                set_acl(
+                    &object,
+                    &format!("D:P(A;;FA;;;{owner})(A;;0x{right:08x};;;WD)"),
+                );
+                assert!(
+                    verify_windows_path_authority(&object, &policy).is_ok(),
+                    "read-only ACE {right:08x} on directory={directory} was rejected"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn windows_authority_root_requires_protected_dacl() {
+        let temp = tempfile::tempdir().unwrap();
+        let (owner, _) = discover_windows_path_authority(temp.path()).unwrap();
+        let policy = DockerServiceRootPolicy {
+            root: temp.path().to_owned(),
+            service_identity: owner.clone(),
+            allowed_write_principals: [owner.clone()].into(),
+        };
+        set_acl(temp.path(), &format!("D:(A;;FA;;;{owner})"));
+        assert!(verify_windows_path_authority(temp.path(), &policy).is_err());
+        set_acl(temp.path(), &format!("D:P(A;;FA;;;{owner})"));
+        assert!(verify_windows_path_authority(temp.path(), &policy).is_ok());
     }
 }
