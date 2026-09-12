@@ -159,7 +159,12 @@ fn main() {
         }
         Some(path) if path.ends_with(".zen-script") => (|| -> io::Result<()> {
             let script = fs::read_to_string(path)?;
-            let payload = script
+            let body = script
+                .split_once('\n')
+                .filter(|(shebang, _)| shebang.starts_with("#!"))
+                .map(|(_, body)| body)
+                .unwrap_or(&script);
+            let payload = body
                 .strip_prefix("PRINT ")
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "script"))?;
             io::stdout().write_all(payload.as_bytes())

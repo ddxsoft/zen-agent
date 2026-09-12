@@ -29,6 +29,7 @@ use zen_agent_domain::{
     SandboxExecutionPlanInput, SandboxLeaseId, SandboxPrepareRequest, SandboxRequestIdentity,
     SandboxRuntimeError, SecurityDigest,
 };
+use zen_agent_sandbox_init::WorkloadBundleManifest;
 use zen_agent_sandbox_protocol::{
     activation_request_digest, ActivationMode, Frame, ProtocolLimits,
 };
@@ -104,6 +105,28 @@ fn explicit_network_option_suppresses_the_default_none_network() {
         "--network"
     ));
     assert!(!has_explicit_option(&[], "--network"));
+}
+
+#[test]
+fn live_workload_bundles_bind_the_payload_bytes_they_execute() {
+    let fixture = tempfile::tempdir().unwrap();
+    let probe = fixture.path().join("probe");
+    std::fs::write(&probe, fixture_static_linux_elf(62)).unwrap();
+
+    let bundles = stage_live_workload_bundles(fixture.path(), &probe, "linux/amd64")
+        .expect("stage live workload bundles");
+
+    assert_eq!(bundles.len(), 4);
+    for bundle in bundles.values() {
+        let manifest =
+            WorkloadBundleManifest::load_and_verify_linux_abi(&bundle.root, "linux/amd64")
+                .expect("generated bundle must satisfy the production ABI verifier");
+        let entry = std::fs::read(bundle.root.join(&manifest.entry)).unwrap();
+        assert_eq!(
+            manifest.entry_sha256,
+            format!("sha256:{:x}", Sha256::digest(entry))
+        );
+    }
 }
 
 #[test]
@@ -312,6 +335,130 @@ struct ProbeResult {
     digest: String,
 }
 
+struct LiveWorkloadBundle {
+    root: PathBuf,
+    entrypoint: String,
+    arguments: Vec<String>,
+    manifest_digest: String,
+}
+
+fn stage_live_workload_bundles(
+    fixture_root: &Path,
+    probe: &Path,
+    image_platform: &str,
+) -> Result<std::collections::BTreeMap<&'static str, LiveWorkloadBundle>, ()> {
+    let payload = std::fs::read(probe).map_err(|_| ())?;
+    if payload.is_empty() || payload.len() > 128 * 1024 * 1024 {
+        return Err(());
+    }
+    let payload_digest = format!("sha256:{:x}", Sha256::digest(&payload));
+    let bundles_root = fixture_root.join("workload-bundles");
+    std::fs::create_dir(&bundles_root).map_err(|_| ())?;
+    let mut bundles = std::collections::BTreeMap::new();
+
+    for (kind, entry, arguments) in [
+        ("static", "bin/static-tool", vec!["success".to_owned()]),
+        ("plugin", "bin/plugin", vec!["plugin".to_owned()]),
+        ("mcp", "bin/mcp-server", vec!["mcp".to_owned()]),
+    ] {
+        let root = bundles_root.join(kind);
+        let entry_path = root.join(entry);
+        std::fs::create_dir_all(entry_path.parent().ok_or(())?).map_err(|_| ())?;
+        std::fs::write(&entry_path, &payload).map_err(|_| ())?;
+        copy_executable_permissions(probe, &entry_path)?;
+        let manifest = serde_json::json!({
+            "schema_revision": "v0.20.0-workload-bundle-v1",
+            "platform": "linux",
+            "entry": entry,
+            "entry_sha256": payload_digest,
+            "interpreter": null,
+            "dependencies": [],
+        });
+        let manifest_bytes = serde_json::to_vec(&manifest).map_err(|_| ())?;
+        std::fs::write(root.join("manifest.json"), &manifest_bytes).map_err(|_| ())?;
+        WorkloadBundleManifest::load_and_verify_linux_abi(&root, image_platform).map_err(|_| ())?;
+        bundles.insert(
+            kind,
+            LiveWorkloadBundle {
+                root,
+                entrypoint: format!("/.zen-bundle/{entry}"),
+                arguments,
+                manifest_digest: format!("{:x}", Sha256::digest(&manifest_bytes)),
+            },
+        );
+    }
+
+    let root = bundles_root.join("script");
+    let interpreter = "bin/zen-script";
+    let entry = "app/main.zen-script";
+    let interpreter_path = root.join(interpreter);
+    let entry_path = root.join(entry);
+    std::fs::create_dir_all(interpreter_path.parent().ok_or(())?).map_err(|_| ())?;
+    std::fs::create_dir_all(entry_path.parent().ok_or(())?).map_err(|_| ())?;
+    std::fs::write(&interpreter_path, &payload).map_err(|_| ())?;
+    copy_executable_permissions(probe, &interpreter_path)?;
+    let script = b"#!/.zen-bundle/bin/zen-script\nPRINT script-ok";
+    std::fs::write(&entry_path, script).map_err(|_| ())?;
+    let manifest = serde_json::json!({
+        "schema_revision": "v0.20.0-workload-bundle-v1",
+        "platform": "linux",
+        "entry": entry,
+        "entry_sha256": format!("sha256:{:x}", Sha256::digest(script)),
+        "interpreter": {"path": interpreter, "sha256": payload_digest},
+        "dependencies": [],
+    });
+    let manifest_bytes = serde_json::to_vec(&manifest).map_err(|_| ())?;
+    std::fs::write(root.join("manifest.json"), &manifest_bytes).map_err(|_| ())?;
+    WorkloadBundleManifest::load_and_verify_linux_abi(&root, image_platform).map_err(|_| ())?;
+    bundles.insert(
+        "script",
+        LiveWorkloadBundle {
+            root,
+            entrypoint: "/.zen-bundle/bin/zen-script".to_owned(),
+            arguments: vec!["/.zen-bundle/app/main.zen-script".to_owned()],
+            manifest_digest: format!("{:x}", Sha256::digest(&manifest_bytes)),
+        },
+    );
+    Ok(bundles)
+}
+
+#[cfg(unix)]
+fn copy_executable_permissions(source: &Path, target: &Path) -> Result<(), ()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(source)
+        .map_err(|_| ())?
+        .permissions()
+        .mode();
+    std::fs::set_permissions(target, std::fs::Permissions::from_mode(mode | 0o500)).map_err(|_| ())
+}
+
+#[cfg(windows)]
+fn copy_executable_permissions(_source: &Path, _target: &Path) -> Result<(), ()> {
+    Ok(())
+}
+
+fn fixture_static_linux_elf(machine: u16) -> Vec<u8> {
+    let mut bytes = vec![0_u8; 120];
+    let file_size = bytes.len() as u64;
+    bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
+    bytes[18..20].copy_from_slice(&machine.to_le_bytes());
+    bytes[20..24].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[24..32].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    bytes[32..40].copy_from_slice(&64_u64.to_le_bytes());
+    bytes[52..54].copy_from_slice(&64_u16.to_le_bytes());
+    bytes[54..56].copy_from_slice(&56_u16.to_le_bytes());
+    bytes[56..58].copy_from_slice(&1_u16.to_le_bytes());
+    bytes[64..68].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[68..72].copy_from_slice(&5_u32.to_le_bytes());
+    bytes[80..88].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    bytes[88..96].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    bytes[96..104].copy_from_slice(&file_size.to_le_bytes());
+    bytes[104..112].copy_from_slice(&file_size.to_le_bytes());
+    bytes[112..120].copy_from_slice(&0x1000_u64.to_le_bytes());
+    bytes
+}
+
 fn required_environment(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
@@ -384,6 +531,7 @@ fn run_live_preflight() -> LiveResult {
     let identity_image = string_at(&identity, &["image"]);
     let manifest_digest = string_at(&identity, &["manifest_digest"]);
     let config_digest = string_at(&identity, &["config_digest"]);
+    let image_platform = string_at(&identity, &["platform"]);
     let identity_matches = image.as_deref() == Some(identity_image.as_str())
         && image_id == config_digest
         && inspect
@@ -428,6 +576,7 @@ fn run_live_preflight() -> LiveResult {
             Path::new(probe),
             control_root.path(),
             disposable.path(),
+            &image_platform,
         )
     } else {
         std::collections::BTreeMap::new()
@@ -635,6 +784,7 @@ fn run_disposable_probe_checks(
     probe: &Path,
     control_root: &Path,
     fixture_root: &Path,
+    image_platform: &str,
 ) -> std::collections::BTreeMap<&'static str, (bool, bool, String)> {
     let baseline = docker_probe(
         cli,
@@ -818,42 +968,18 @@ fn run_disposable_probe_checks(
         .ok()
         .and_then(|value| value.trim().parse::<usize>().ok())
         .unwrap_or(usize::MAX);
-    let script_path = fixture_root.join("test.zen-script");
-    let _ = std::fs::write(&script_path, b"PRINT script-ok");
-    let script_mount = format!(
-        "type=bind,src={},dst=/.zen-live/test.zen-script,readonly",
-        script_path.display()
-    );
-    let script = docker_probe(
-        cli,
-        endpoint,
-        image,
-        probe,
-        control_root,
-        true,
-        &["--mount".to_owned(), script_mount],
-        &["/.zen-live/test.zen-script"],
-    );
-    let plugin = docker_probe(
-        cli,
-        endpoint,
-        image,
-        probe,
-        control_root,
-        true,
-        &[],
-        &["plugin"],
-    );
-    let mcp = docker_probe(
-        cli,
-        endpoint,
-        image,
-        probe,
-        control_root,
-        true,
-        &[],
-        &["mcp"],
-    );
+    let bundles = stage_live_workload_bundles(fixture_root, probe, image_platform).ok();
+    let run_bundle = |kind| {
+        bundles
+            .as_ref()
+            .and_then(|items| items.get(kind))
+            .map(|bundle| docker_workload_bundle_probe(cli, endpoint, image, bundle, control_root))
+            .unwrap_or_else(blocked_probe_result)
+    };
+    let static_bundle = run_bundle("static");
+    let script = run_bundle("script");
+    let plugin = run_bundle("plugin");
+    let mcp = run_bundle("mcp");
     let windows_binary = std::env::current_exe()
         .ok()
         .map(|path| docker_probe(cli, endpoint, image, &path, control_root, true, &[], &[]));
@@ -952,7 +1078,7 @@ fn run_disposable_probe_checks(
         ),
         (
             "docker_static_bundle_executes",
-            (baseline_ok, baseline_ok, baseline.digest),
+            (static_bundle.success, baseline_ok, static_bundle.digest),
         ),
         (
             "docker_script_interpreter_bundle_executes",
@@ -2664,6 +2790,76 @@ fn docker_probe(
             stdout: Vec::new(),
             digest: "0".repeat(64),
         },
+    }
+}
+
+fn docker_workload_bundle_probe(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    bundle: &LiveWorkloadBundle,
+    control_root: &Path,
+) -> ProbeResult {
+    let mut arguments = vec![
+        "run".to_owned(),
+        "--rm".to_owned(),
+        "--label".to_owned(),
+        format!("io.zen-agent.live={}", live_run_identity()),
+        "--pull".to_owned(),
+        "never".to_owned(),
+        "--ipc".to_owned(),
+        "none".to_owned(),
+        "--memory".to_owned(),
+        "64m".to_owned(),
+        "--memory-swap".to_owned(),
+        "64m".to_owned(),
+        "--pids-limit".to_owned(),
+        "32".to_owned(),
+        "--cap-drop".to_owned(),
+        "ALL".to_owned(),
+        "--security-opt".to_owned(),
+        "no-new-privileges".to_owned(),
+        "--user".to_owned(),
+        "65532:65532".to_owned(),
+        "--network".to_owned(),
+        "none".to_owned(),
+        "--read-only".to_owned(),
+        "--mount".to_owned(),
+        format!(
+            "type=bind,src={},dst=/.zen-bundle,readonly",
+            bundle.root.display()
+        ),
+        "--entrypoint".to_owned(),
+        bundle.entrypoint.clone(),
+        image.to_owned(),
+    ];
+    arguments.extend(bundle.arguments.iter().cloned());
+    let output = Command::new(cli)
+        .env_clear()
+        .args(["--host", endpoint, "--config"])
+        .arg(control_root)
+        .args(&arguments)
+        .output();
+    match output {
+        Ok(output) => {
+            let mut log = bundle.manifest_digest.as_bytes().to_vec();
+            log.extend_from_slice(&output.stdout);
+            log.extend_from_slice(&output.stderr);
+            ProbeResult {
+                success: output.status.success(),
+                stdout: output.stdout,
+                digest: format!("{:x}", Sha256::digest(log)),
+            }
+        }
+        Err(_) => blocked_probe_result(),
+    }
+}
+
+fn blocked_probe_result() -> ProbeResult {
+    ProbeResult {
+        success: false,
+        stdout: Vec::new(),
+        digest: "0".repeat(64),
     }
 }
 
