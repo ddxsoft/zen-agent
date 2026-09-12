@@ -154,6 +154,9 @@ fn main() {
         })(),
         Some("plugin") => io::stdout().write_all(b"plugin-ok"),
         Some("mcp") => io::stdout().write_all(b"{\"jsonrpc\":\"2.0\",\"result\":{}}\n"),
+        Some("protocol") => {
+            run_protocol(arguments.get(1).map(String::as_str).unwrap_or("probe-live"))
+        }
         Some(path) if path.ends_with(".zen-script") => (|| -> io::Result<()> {
             let script = fs::read_to_string(path)?;
             let payload = script
@@ -165,6 +168,127 @@ fn main() {
     };
     if let Err(error) = result {
         eprintln!("probe_error={:?}", error.kind());
-        process::exit(23);
+        process::exit(match error.kind() {
+            io::ErrorKind::InvalidInput => 21,
+            io::ErrorKind::InvalidData => 22,
+            io::ErrorKind::UnexpectedEof => 24,
+            io::ErrorKind::BrokenPipe => 25,
+            _ => 23,
+        });
     }
+}
+
+fn run_protocol(executable_identity: &str) -> io::Result<()> {
+    if executable_identity.is_empty()
+        || executable_identity.len() > 256
+        || executable_identity.chars().any(char::is_control)
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "identity"));
+    }
+    let stdin = io::stdin();
+    let mut reader = stdin.lock();
+    let stdout = io::stdout();
+    let mut writer = stdout.lock();
+    let (activation, _) = read_wire_frame(&mut reader)?;
+    if !activation.contains("\"kind\":\"activate_v1\"") {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "activate"));
+    }
+    write_wire_frame(
+        &mut writer,
+        &format!(
+            "{{\"kind\":\"ready_v1\",\"pid\":{},\"executable_identity\":\"{}\"}}",
+            process::id(),
+            executable_identity
+        ),
+        &[],
+    )?;
+    if activation.contains("\"mode\":\"one_shot\"") {
+        write_wire_frame(
+            &mut writer,
+            "{\"kind\":\"stdout_v1\",\"exchange_id\":null,\"payload_bytes\":10}",
+            b"oneshot-ok",
+        )?;
+        return write_wire_frame(&mut writer, "{\"kind\":\"exit_v1\",\"code\":0}", &[]);
+    }
+    if !activation.contains("\"mode\":\"process_session\"") {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "mode"));
+    }
+    loop {
+        let (header, payload) = read_wire_frame(&mut reader)?;
+        if header.contains("\"kind\":\"terminate_v1\"") {
+            return Ok(());
+        }
+        if !header.contains("\"kind\":\"exchange_v1\"") {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "exchange"));
+        }
+        let exchange_id = json_u64(&header, "exchange_id")?;
+        write_wire_frame(
+            &mut writer,
+            &format!(
+                "{{\"kind\":\"stdout_v1\",\"exchange_id\":{exchange_id},\"payload_bytes\":{}}}",
+                payload.len()
+            ),
+            &payload,
+        )?;
+        write_wire_frame(
+            &mut writer,
+            &format!(
+                "{{\"kind\":\"reply_end_v1\",\"exchange_id\":{exchange_id},\"truncated\":false}}"
+            ),
+            &[],
+        )?;
+    }
+}
+
+fn read_wire_frame(reader: &mut impl Read) -> io::Result<(String, Vec<u8>)> {
+    let mut prefix = [0_u8; 4];
+    reader.read_exact(&mut prefix)?;
+    let header_len = u32::from_be_bytes(prefix) as usize;
+    if header_len == 0 || header_len > 64 * 1024 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "header"));
+    }
+    let mut header = vec![0_u8; header_len];
+    reader.read_exact(&mut header)?;
+    let header = String::from_utf8(header)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "utf8"))?;
+    let payload_len = json_u64_optional(&header, "payload_bytes")?.unwrap_or(0);
+    if payload_len > 1024 * 1024 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "payload"));
+    }
+    let mut payload = vec![0_u8; payload_len as usize];
+    reader.read_exact(&mut payload)?;
+    Ok((header, payload))
+}
+
+fn write_wire_frame(writer: &mut impl Write, header: &str, payload: &[u8]) -> io::Result<()> {
+    let length = u32::try_from(header.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "header"))?;
+    writer.write_all(&length.to_be_bytes())?;
+    writer.write_all(header.as_bytes())?;
+    writer.write_all(payload)?;
+    writer.flush()
+}
+
+fn json_u64(header: &str, field: &str) -> io::Result<u64> {
+    json_u64_optional(header, field)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "field"))
+}
+
+fn json_u64_optional(header: &str, field: &str) -> io::Result<Option<u64>> {
+    let marker = format!("\"{field}\":");
+    let Some(rest) = header.split_once(&marker).map(|(_, rest)| rest) else {
+        return Ok(None);
+    };
+    let digits = rest
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .collect::<Vec<_>>();
+    if digits.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "number"));
+    }
+    let text = std::str::from_utf8(&digits)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "number"))?;
+    text.parse::<u64>()
+        .map(Some)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "number"))
 }

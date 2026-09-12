@@ -1,14 +1,26 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
-    inspect_docker_service_root_policy, reject_hostile_docker_environment, DockerSnapshotRequest,
-    DockerSnapshotStore,
+    drive_one_shot_attached, inspect_docker_service_root_policy, reject_hostile_docker_environment,
+    DockerAttachedSession, DockerCliTransport, DockerInvocation, DockerSnapshotRequest,
+    DockerSnapshotStore, ProcessDockerCliTransport,
 };
-use zen_agent_domain::{ExecutionIdentity, ResourceBinding, ResourceIdentity, SecurityDigest};
+use zen_agent_domain::{
+    ApprovalMode, ApprovalScope, BackendGeneration, BackendKind, BoundedStdioExchange,
+    CapabilitySet, EnvironmentPolicy, ExecutionIdentity, ExecutionMode, ExecutionOrigin,
+    LeaseNonce, LeaseOwnerToken, MountAccess, MountRule, NetworkMode, PreparedResourceBinding,
+    ProcessOperationKind, ProcessPolicy, ReconcileRequest, ResourceBinding, ResourceIdentity,
+    ResourceLimits, RiskAssessment, RiskClass, SandboxArtifactIdentity, SandboxAttestation,
+    SandboxControl, SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxLeaseId,
+    SandboxPrepareRequest, SandboxRequestIdentity, SecurityDigest,
+};
+use zen_agent_sandbox_protocol::{
+    activation_request_digest, ActivationMode, Frame, ProtocolLimits,
+};
 
 const SCENARIOS: &[&str] = &[
     "docker_cli_identity_allowed",
@@ -154,6 +166,7 @@ fn docker_image_and_live_runner_sources_are_fail_closed() {
         "session",
         "plugin",
         "mcp",
+        "protocol",
     ] {
         assert!(
             probe.contains(&format!("Some(\"{mode}\")")),
@@ -981,7 +994,509 @@ fn run_disposable_probe_checks(
         control_root,
         baseline_ok,
     ));
+    checks.extend(run_attached_protocol_checks(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        baseline_ok,
+    ));
+    checks.extend(run_prepared_record_check(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        fixture_root,
+        baseline_ok,
+    ));
     checks
+}
+
+fn run_prepared_record_check(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    probe: &Path,
+    control_root: &Path,
+    fixture_root: &Path,
+    positive: bool,
+) -> std::collections::BTreeMap<&'static str, (bool, bool, String)> {
+    let name = format!("zen-m2-record-{}", std::process::id());
+    let container_id = create_probe_container(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        &name,
+        &[],
+        &["success"],
+    )
+    .ok();
+    let checked = container_id
+        .as_deref()
+        .and_then(|id| prepared_record_round_trip(id, fixture_root).ok());
+    let removed = container_id
+        .as_deref()
+        .is_some_and(|id| remove_and_verify_absent(cli, endpoint, control_root, id));
+    let pass = checked == Some((true, true)) && removed;
+    std::collections::BTreeMap::from([(
+        "docker_prepared_record_bytes_digest_independent",
+        (
+            pass,
+            positive && checked.is_some_and(|value| value.0),
+            format!(
+                "{:x}",
+                Sha256::digest(format!("checked={checked:?};removed={removed}"))
+            ),
+        ),
+    )])
+}
+
+fn prepared_record_round_trip(container_id: &str, fixture_root: &Path) -> Result<(bool, bool), ()> {
+    let controls = CapabilitySet::new([
+        SandboxControl::ReadOnlyRoot,
+        SandboxControl::FilesystemPolicy,
+        SandboxControl::NetworkIsolation,
+        SandboxControl::EnvironmentAllowlist,
+        SandboxControl::SuspendedStart,
+        SandboxControl::ProcessTreeContainment,
+        SandboxControl::CpuLimit,
+        SandboxControl::MemoryLimit,
+        SandboxControl::PidsLimit,
+        SandboxControl::DiskLimit,
+        SandboxControl::WritableLayerLimit,
+        SandboxControl::ScratchLimit,
+        SandboxControl::WallClockLimit,
+        SandboxControl::InputLimit,
+        SandboxControl::OutputLimit,
+        SandboxControl::ResourceIdentity,
+        SandboxControl::NoNewPrivileges,
+        SandboxControl::RestrictedIdentity,
+        SandboxControl::RunAsNonRoot,
+    ]);
+    let generation = BackendGeneration::new(7).map_err(|_| ())?;
+    let attestation = SandboxAttestation::new(
+        BackendKind::Docker,
+        "docker-live".to_owned(),
+        controls.clone(),
+        None,
+        generation,
+        Vec::new(),
+    )
+    .map_err(|_| ())?;
+    let root = ResourceBinding::new(
+        fixture_root.to_string_lossy().replace('\\', "/"),
+        ResourceIdentity::snapshot(security_digest(b"fixture-root")).map_err(|_| ())?,
+    )
+    .map_err(|_| ())?;
+    let executable = ResourceBinding::new(
+        fixture_root
+            .join("source.txt")
+            .to_string_lossy()
+            .replace('\\', "/"),
+        ResourceIdentity::snapshot(security_digest(b"source-ok")).map_err(|_| ())?,
+    )
+    .map_err(|_| ())?;
+    let limits = ResourceLimits::new(
+        1000,
+        64 * 1024 * 1024,
+        32,
+        1024 * 1024,
+        1024 * 1024,
+        1024 * 1024,
+        1024 * 1024,
+        15_000,
+        1024 * 1024,
+        64 * 1024,
+    )
+    .map_err(|_| ())?;
+    let plan = SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+        execution_id: ExecutionIdentity::new(),
+        schema_revision: 1,
+        policy_revision: "live-policy-v1".to_owned(),
+        workspace_id: "live-workspace".to_owned(),
+        session_id: "live-session".to_owned(),
+        task_id: "live-task".to_owned(),
+        origin: ExecutionOrigin::LocalInteractive,
+        tool_name: "live.probe".to_owned(),
+        tool_descriptor_digest: security_digest(b"live-tool"),
+        backend: BackendKind::Docker,
+        backend_version: "docker-live".to_owned(),
+        backend_attestation_digest: attestation.attestation_digest().clone(),
+        authorization_root: root.clone(),
+        working_directory: root.clone(),
+        executable,
+        inputs: Vec::new(),
+        request_identity: SandboxRequestIdentity::from_normalized(
+            &["/.zen-live/probe"],
+            security_digest(&[]),
+            0,
+        )
+        .map_err(|_| ())?,
+        mounts: vec![
+            MountRule::new(root, "/workspace", MountAccess::ReadOnly, None, None)
+                .map_err(|_| ())?,
+        ],
+        network: NetworkMode::None,
+        environment: EnvironmentPolicy::empty(),
+        resources: limits,
+        process: ProcessPolicy {
+            operation: ProcessOperationKind::OpaqueShell,
+            mode: ExecutionMode::OneShot,
+            allow_children: true,
+            kill_process_tree: true,
+        },
+        process_session_ttl_seconds: None,
+        normalized_action_digest: security_digest(b"live-action"),
+        risk: RiskAssessment::new([RiskClass::ProcessExecute], ["sandbox.process"])
+            .map_err(|_| ())?,
+        approval_mode: ApprovalMode::ApproveOnce,
+        legal_approval_scopes: [ApprovalScope::Once].into_iter().collect(),
+        required_controls: controls,
+    })
+    .map_err(|_| ())?;
+    let prepared_resources = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .enumerate()
+        .map(|(index, binding)| {
+            PreparedResourceBinding::new(binding.clone(), format!("live-handle-{index}"))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| ())?;
+    let evidence = zen_agent_domain::PreparedSandboxEvidence::new(
+        &plan,
+        &attestation,
+        SandboxPrepareRequest::new(
+            SandboxLeaseId::new(),
+            LeaseNonce::parse("0123456789abcdef0123456789abcdef").map_err(|_| ())?,
+            LeaseOwnerToken::parse("fedcba9876543210fedcba9876543210").map_err(|_| ())?,
+        ),
+        SandboxArtifactIdentity::parse(format!("docker-container:v1:{container_id}"))
+            .map_err(|_| ())?,
+        Vec::new(),
+        prepared_resources,
+    )
+    .map_err(|_| ())?;
+    let record = evidence.persistence_record().map_err(|_| ())?;
+    let bytes_path = fixture_root.join("prepared-record.json");
+    let digest_path = fixture_root.join("prepared-record.digest");
+    std::fs::write(&bytes_path, record.bytes()).map_err(|_| ())?;
+    std::fs::write(&digest_path, record.persistence_digest().as_str()).map_err(|_| ())?;
+    let bytes = std::fs::read(bytes_path).map_err(|_| ())?;
+    let digest = SecurityDigest::parse(std::fs::read_to_string(digest_path).map_err(|_| ())?)
+        .map_err(|_| ())?;
+    let owner = ReconcileRequest::from_evidence(&evidence);
+    let restored = zen_agent_domain::PreparedSandboxEvidence::from_json_slice(
+        &bytes,
+        &digest,
+        &plan,
+        &attestation,
+        &owner,
+    )
+    .is_ok();
+    let mut changed = bytes;
+    if let Some(last) = changed.last_mut() {
+        *last ^= 1;
+    }
+    let rejected = zen_agent_domain::PreparedSandboxEvidence::from_json_slice(
+        &changed,
+        &digest,
+        &plan,
+        &attestation,
+        &owner,
+    )
+    .is_err();
+    Ok((restored, rejected))
+}
+
+fn security_digest(bytes: &[u8]) -> SecurityDigest {
+    SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(bytes))).expect("SHA-256 digest")
+}
+
+fn run_attached_protocol_checks(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    probe: &Path,
+    control_root: &Path,
+    positive: bool,
+) -> std::collections::BTreeMap<&'static str, (bool, bool, String)> {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(_) => return std::collections::BTreeMap::new(),
+    };
+    runtime.block_on(async {
+        let limits = ProtocolLimits::new(64 * 1024, 1024 * 1024, 1024 * 1024, 64 * 1024)
+            .expect("fixed protocol limits");
+        let transport = ProcessDockerCliTransport;
+        let one_shot_name = format!("zen-m2-oneshot-{}", std::process::id());
+        let one_shot_id = create_probe_container(
+            cli,
+            endpoint,
+            image,
+            probe,
+            control_root,
+            &one_shot_name,
+            &["--interactive".to_owned()],
+            &["protocol", "probe-live"],
+        )
+        .ok();
+        let mut one_shot_stage = if one_shot_id.is_some() {
+            "created"
+        } else {
+            "create_failed"
+        };
+        let one_shot = if let Some(id) = one_shot_id.as_deref() {
+            let argv = vec!["/.zen-live/probe".to_owned()];
+            let activation = Frame::Activate {
+                request_digest: activation_request_digest(&argv, &[])
+                    .expect("controlled activation digest"),
+                mode: ActivationMode::OneShot,
+                argv,
+                working_directory: "/".to_owned(),
+                environment: Default::default(),
+                max_output_bytes: 64 * 1024,
+                ttl_ms: None,
+                stdin: Vec::new(),
+            };
+            match attached_invocation(cli, endpoint, control_root, id) {
+                Ok(invocation) => match transport.spawn_attached(invocation).await {
+                    Ok(mut attached) => match drive_one_shot_attached(
+                        attached.as_mut(),
+                        activation,
+                        limits,
+                        64 * 1024,
+                        Duration::from_secs(5),
+                    )
+                    .await
+                    {
+                        Ok(result) => {
+                            one_shot_stage = "drive_complete";
+                            result.stdout() == b"oneshot-ok"
+                        }
+                        Err(_) => {
+                            one_shot_stage = "drive_failed";
+                            false
+                        }
+                    },
+                    Err(_) => {
+                        one_shot_stage = "spawn_failed";
+                        false
+                    }
+                },
+                Err(_) => {
+                    one_shot_stage = "invocation_failed";
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        let one_shot_removed = one_shot_id.as_deref().is_some_and(|id| {
+            if !one_shot {
+                protocol_failure_diagnostic(cli, endpoint, control_root, id, "oneshot");
+            }
+            remove_and_verify_absent(cli, endpoint, control_root, id)
+        });
+        let one_shot_pass = one_shot && one_shot_removed;
+
+        let session_name = format!("zen-m2-session-{}", std::process::id());
+        let session_id = create_probe_container(
+            cli,
+            endpoint,
+            image,
+            probe,
+            control_root,
+            &session_name,
+            &["--interactive".to_owned()],
+            &["protocol", "probe-live"],
+        )
+        .ok();
+        let mut session_started = false;
+        let mut correlation = false;
+        let mut session_stage = if session_id.is_some() {
+            "created"
+        } else {
+            "create_failed"
+        };
+        if let Some(id) = session_id.as_deref() {
+            let argv = vec!["/.zen-live/probe".to_owned()];
+            let activation = Frame::Activate {
+                request_digest: activation_request_digest(&argv, &[])
+                    .expect("controlled activation digest"),
+                mode: ActivationMode::ProcessSession,
+                argv,
+                working_directory: "/".to_owned(),
+                environment: Default::default(),
+                max_output_bytes: 64 * 1024,
+                ttl_ms: Some(5_000),
+                stdin: Vec::new(),
+            };
+            if let Ok(invocation) = attached_invocation(cli, endpoint, control_root, id) {
+                if let Ok(attached) = transport.spawn_attached(invocation).await {
+                    match DockerAttachedSession::start(
+                        attached,
+                        activation,
+                        limits,
+                        64 * 1024,
+                        Duration::from_secs(5),
+                    )
+                    .await
+                    {
+                        Ok(mut session) => {
+                            session_started = true;
+                            let first = session
+                                .exchange(
+                                    BoundedStdioExchange::new(b"one".to_vec(), 2_000, 64 * 1024)
+                                        .expect("controlled exchange"),
+                                )
+                                .await;
+                            let second = session
+                                .exchange(
+                                    BoundedStdioExchange::new(b"two".to_vec(), 2_000, 64 * 1024)
+                                        .expect("controlled exchange"),
+                                )
+                                .await;
+                            correlation = first.is_ok_and(|reply| reply.payload() == b"one")
+                                && second.is_ok_and(|reply| reply.payload() == b"two");
+                            session_stage = if correlation {
+                                "exchange_complete"
+                            } else {
+                                "exchange_failed"
+                            };
+                            session.terminate().await;
+                        }
+                        Err(_) => session_stage = "ready_failed",
+                    }
+                } else {
+                    session_stage = "spawn_failed";
+                }
+            } else {
+                session_stage = "invocation_failed";
+            }
+        }
+        let session_removed = session_id.as_deref().is_some_and(|id| {
+            if !session_started || !correlation {
+                protocol_failure_diagnostic(cli, endpoint, control_root, id, "session");
+            }
+            remove_and_verify_absent(cli, endpoint, control_root, id)
+        });
+        let session_pass = session_started && session_removed;
+        if !one_shot_pass || !session_pass || !correlation {
+            eprintln!("M2_PROTOCOL_DIAGNOSTIC oneshot={one_shot_stage} session={session_stage}");
+        }
+        let session_digest = format!(
+            "{:x}",
+            Sha256::digest(format!(
+                "started={session_started};correlation={correlation};removed={session_removed}"
+            ))
+        );
+        std::collections::BTreeMap::from([
+            (
+                "docker_oneshot_ready_before_exit",
+                (
+                    one_shot_pass,
+                    positive && one_shot,
+                    format!(
+                        "{:x}",
+                        Sha256::digest(format!("oneshot={one_shot};removed={one_shot_removed}"))
+                    ),
+                ),
+            ),
+            (
+                "docker_process_session_single_start",
+                (
+                    session_pass,
+                    positive && session_started,
+                    session_digest.clone(),
+                ),
+            ),
+            (
+                "docker_session_exchange_correlation",
+                (
+                    session_pass && correlation,
+                    positive && session_started,
+                    session_digest,
+                ),
+            ),
+        ])
+    })
+}
+
+fn protocol_failure_diagnostic(
+    cli: &str,
+    endpoint: &str,
+    control_root: &Path,
+    container_id: &str,
+    mode: &str,
+) {
+    let state = docker_json(
+        cli,
+        endpoint,
+        control_root,
+        &[
+            "container",
+            "inspect",
+            "--format",
+            "{{json .State}}",
+            container_id,
+        ],
+    );
+    let exit_code = state
+        .as_ref()
+        .ok()
+        .and_then(|value| value.get("ExitCode"))
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(-1);
+    let log = docker_raw_allow_empty(cli, endpoint, control_root, &["logs", container_id])
+        .unwrap_or_default();
+    let marker = [
+        "InvalidInput",
+        "InvalidData",
+        "UnexpectedEof",
+        "BrokenPipe",
+        "Other",
+    ]
+    .into_iter()
+    .find(|kind| {
+        log.windows(kind.len())
+            .any(|window| window == kind.as_bytes())
+    })
+    .unwrap_or("unavailable");
+    eprintln!("M2_PROTOCOL_STATE mode={mode} exit={exit_code} probe_error={marker}");
+}
+
+fn attached_invocation(
+    cli: &str,
+    endpoint: &str,
+    control_root: &Path,
+    container_id: &str,
+) -> Result<DockerInvocation, ()> {
+    DockerInvocation::new(
+        PathBuf::from(cli),
+        vec![
+            "--host".to_owned(),
+            endpoint.to_owned(),
+            "--config".to_owned(),
+            control_root.to_string_lossy().into_owned(),
+            "start".to_owned(),
+            "--attach".to_owned(),
+            "--interactive".to_owned(),
+            container_id.to_owned(),
+        ],
+        std::collections::BTreeMap::new(),
+        Vec::new(),
+        Duration::from_secs(15),
+        16 * 1024 * 1024,
+    )
+    .map_err(|_| ())
 }
 
 fn run_network_checks(
