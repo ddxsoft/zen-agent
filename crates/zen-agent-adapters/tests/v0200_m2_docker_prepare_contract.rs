@@ -877,6 +877,75 @@ struct ScriptedLifecycleControl {
     barrier_released: Arc<AtomicBool>,
 }
 
+struct FailedSessionActivationControl {
+    events: Mutex<Vec<String>>,
+    absent: AtomicBool,
+}
+
+#[async_trait]
+impl DockerLifecycleControl for FailedSessionActivationControl {
+    async fn revalidate(
+        &self,
+        _profile: &DockerSandboxProfileConfig,
+        prepared: &DockerPreparedLease,
+    ) -> Result<(), SandboxRuntimeError> {
+        prepared.snapshot().revalidate()
+    }
+
+    async fn start(
+        &self,
+        _invocation: DockerInvocation,
+    ) -> Result<Box<dyn DockerAttachedProcess>, SandboxRuntimeError> {
+        Ok(Box::new(LifecycleAttached {
+            frames: VecDeque::from([Ok(Frame::Ready {
+                pid: 42,
+                executable_identity:
+                    "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+                        .to_owned(),
+            })]),
+            barrier_released: Arc::new(AtomicBool::new(false)),
+        }))
+    }
+
+    async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.events.lock().unwrap().push("rm".to_owned());
+        self.absent.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl DockerRecoveryControl for FailedSessionActivationControl {
+    async fn observe(
+        &self,
+        _container_id: &str,
+    ) -> Result<Option<DockerReconcileObservation>, SandboxRuntimeError> {
+        unreachable!()
+    }
+
+    async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.events.lock().unwrap().push("rm".to_owned());
+        self.absent.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn verify_absent(&self, _container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("verify-absent".to_owned());
+        Ok(self.absent.load(Ordering::SeqCst))
+    }
+
+    async fn discover(&self, _service: &str) -> Result<Vec<String>, SandboxRuntimeError> {
+        unreachable!()
+    }
+
+    async fn cleanup_local_artifacts(
+        &self,
+        _request: &ReconcileRequest,
+    ) -> Result<(), SandboxRuntimeError> {
+        unreachable!()
+    }
+}
+
 struct AdmissionCountingTransport {
     calls: AtomicUsize,
 }
@@ -1036,6 +1105,37 @@ impl DockerLifecycleControl for ScriptedLifecycleControl {
     async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
         self.events.lock().unwrap().push("rm".to_owned());
         Ok(())
+    }
+}
+
+#[async_trait]
+impl DockerRecoveryControl for ScriptedLifecycleControl {
+    async fn observe(
+        &self,
+        _container_id: &str,
+    ) -> Result<Option<DockerReconcileObservation>, SandboxRuntimeError> {
+        unreachable!()
+    }
+
+    async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.events.lock().unwrap().push("rm".to_owned());
+        Ok(())
+    }
+
+    async fn verify_absent(&self, _container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("verify-absent".to_owned());
+        Ok(true)
+    }
+
+    async fn discover(&self, _service: &str) -> Result<Vec<String>, SandboxRuntimeError> {
+        unreachable!()
+    }
+
+    async fn cleanup_local_artifacts(
+        &self,
+        _request: &ReconcileRequest,
+    ) -> Result<(), SandboxRuntimeError> {
+        unreachable!()
     }
 }
 
@@ -1532,6 +1632,85 @@ async fn prepared_process_session_starts_once_and_reuses_the_attached_stream() {
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn process_session_finalizer_cleans_a_failed_post_start_activation() {
+    let source = tempfile::tempdir().unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
+    let attestation = prepared_attestation();
+    let plan = prepared_plan_with_mode(
+        source.path(),
+        &attestation,
+        "/workspace",
+        ExecutionMode::ProcessSession,
+    );
+    let approved = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )
+        .unwrap();
+    let snapshot_root = sealed.root().to_path_buf();
+    let control_root = sealed.control_mounts()[0]
+        .host_path()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let prepare_control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
+    let mut prepared = prepare_stopped_docker_container(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &plan,
+        &attestation,
+        prepare_request(),
+        sealed,
+        &prepare_control,
+    )
+    .await
+    .unwrap();
+    let control = FailedSessionActivationControl {
+        events: Mutex::new(Vec::new()),
+        absent: AtomicBool::new(false),
+    };
+
+    let result = activate_prepared_docker_process_session(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        &mut prepared,
+        SandboxExecRequest::new(vec!["/.zen-bundle/tool".to_owned()], Vec::new(), 65_536).unwrap(),
+        BTreeMap::new(),
+        &control,
+    )
+    .await;
+    let error = match result {
+        Ok(_) => panic!("mismatched Ready identity admitted"),
+        Err(error) => error,
+    };
+
+    assert_eq!(error.code(), SandboxErrorCode::StartAmbiguous);
+    assert_eq!(
+        *control.events.lock().unwrap(),
+        ["verify-absent", "rm", "verify-absent"]
+    );
+    assert_eq!(prepared.lease().state(), SandboxLeaseState::Terminated);
+    assert!(!snapshot_root.exists());
 }
 
 #[tokio::test]

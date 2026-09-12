@@ -478,3 +478,369 @@ fn stale() -> SandboxRuntimeError {
 fn capability_mismatch() -> SandboxRuntimeError {
     SandboxRuntimeError::from_code(SandboxErrorCode::CapabilityMismatch)
 }
+
+#[cfg(test)]
+pub(super) mod test_support {
+    use std::collections::BTreeSet;
+
+    use sha2::{Digest, Sha256};
+    use zen_agent_domain::{
+        ApprovalMode, ApprovalScope, BackendGeneration, CapabilitySet, EnvironmentPolicy,
+        ExecutionIdentity, ExecutionMode, ExecutionOrigin, LeaseNonce, LeaseOwnerToken,
+        MountAccess, MountRule, NetworkMode, ProcessOperationKind, ProcessPolicy, ResourceBinding,
+        ResourceIdentity, ResourceLimits, RiskAssessment, RiskClass, SandboxArtifactIdentity,
+        SandboxAttestation, SandboxControl, SandboxExecRequest, SandboxExecutionPlan,
+        SandboxExecutionPlanInput, SandboxLease, SandboxLeaseId, SandboxPrepareRequest,
+        SandboxRequestIdentity, SecurityDigest,
+    };
+
+    use super::{DockerOutputLimits, DockerPreparedLease, DockerPreparedSpecInput};
+    use crate::sandbox::docker::{inspect_docker_service_root_policy, DockerSnapshotStore};
+
+    pub(in crate::sandbox::docker) struct PreparedFixture {
+        pub(in crate::sandbox::docker) _source: tempfile::TempDir,
+        pub(in crate::sandbox::docker) _service: tempfile::TempDir,
+        pub(in crate::sandbox::docker) prepared: DockerPreparedLease,
+        pub(in crate::sandbox::docker) snapshot_root: std::path::PathBuf,
+        pub(in crate::sandbox::docker) request: SandboxExecRequest,
+        pub(in crate::sandbox::docker) attestation: SandboxAttestation,
+    }
+
+    pub(in crate::sandbox::docker) fn running_process_session_fixture() -> PreparedFixture {
+        process_session_fixture(true)
+    }
+
+    pub(in crate::sandbox::docker) fn prepared_process_session_fixture() -> PreparedFixture {
+        process_session_fixture(false)
+    }
+
+    fn process_session_fixture(running: bool) -> PreparedFixture {
+        let source = tempfile::tempdir().unwrap();
+        let service = tempfile::tempdir().unwrap();
+        write_bundle(&source.path().join("src"));
+        #[cfg(windows)]
+        protect_fixture_dacl(service.path());
+        let service_policy = inspect_docker_service_root_policy(service.path()).unwrap();
+        let attestation = attestation();
+        let plan = plan(source.path(), &attestation);
+        let store = DockerSnapshotStore::new(service_policy, 32).unwrap();
+        let approved = plan
+            .approved_resource_bindings()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        let snapshot = store
+            .seal_plan_bindings(
+                plan.execution_id(),
+                plan.authorization_root(),
+                &approved,
+                plan.resources().max_input_bytes(),
+            )
+            .unwrap();
+        let snapshot_root = snapshot.root().to_path_buf();
+        let control_root = snapshot.control_mounts()[0]
+            .host_path()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let prepare = SandboxPrepareRequest::new(
+            SandboxLeaseId::parse("00000000-0000-4000-8000-000000000002").unwrap(),
+            LeaseNonce::parse("0123456789abcdef0123456789abcdef").unwrap(),
+            LeaseOwnerToken::parse("fedcba9876543210fedcba9876543210").unwrap(),
+        );
+        let input = DockerPreparedSpecInput::new(
+            plan.execution_id().to_string(),
+            prepare.lease_id().to_string(),
+            digest_bytes(prepare.owner_token().as_str().as_bytes()),
+            digest_bytes(prepare.nonce().as_str().as_bytes()),
+            plan.execution_plan_digest().clone(),
+            7,
+            "service-a",
+            snapshot.root(),
+            &snapshot.root().join("src"),
+            &control_root,
+            true,
+        )
+        .unwrap()
+        .with_resource_limits(limits())
+        .unwrap();
+        let evidence = zen_agent_domain::PreparedSandboxEvidence::new(
+            &plan,
+            &attestation,
+            prepare,
+            SandboxArtifactIdentity::parse(format!("docker-container:v1:{}", "a".repeat(64)))
+                .unwrap(),
+            Vec::new(),
+            snapshot.bindings().to_vec(),
+        )
+        .unwrap();
+        let record = evidence.persistence_record().unwrap();
+        let request =
+            SandboxExecRequest::new(vec!["/.zen-bundle/tool".to_owned()], Vec::new(), 65_536)
+                .unwrap();
+        let mut lease = SandboxLease::prepared(evidence);
+        if running {
+            lease
+                .authorize_activation(ExecutionMode::ProcessSession, &request)
+                .unwrap();
+            lease.mark_running().unwrap();
+        }
+        let prepared = DockerPreparedLease {
+            lease,
+            record,
+            container_id: "a".repeat(64),
+            snapshot: Some(snapshot),
+            spec_input: input,
+            working_directory: "/workspace/src".to_owned(),
+            executable_identity: digest_bytes(&elf()).as_str().to_owned(),
+            wall_clock_ms: 1_000,
+            environment_policy: EnvironmentPolicy::empty(),
+            max_input_bytes: 1_048_576,
+            process_session_ttl_seconds: Some(60),
+            output_limits: DockerOutputLimits::new(4 * 1024 * 1024, 1_024, 10_000).unwrap(),
+            pending_output: None,
+        };
+        PreparedFixture {
+            _source: source,
+            _service: service,
+            prepared,
+            snapshot_root,
+            request,
+            attestation,
+        }
+    }
+
+    fn attestation() -> SandboxAttestation {
+        SandboxAttestation::new(
+            zen_agent_domain::BackendKind::Docker,
+            "docker-27.3.1".to_owned(),
+            CapabilitySet::new([
+                SandboxControl::ReadOnlyRoot,
+                SandboxControl::FilesystemPolicy,
+                SandboxControl::NetworkIsolation,
+                SandboxControl::EnvironmentAllowlist,
+                SandboxControl::SuspendedStart,
+                SandboxControl::ProcessTreeContainment,
+                SandboxControl::CpuLimit,
+                SandboxControl::MemoryLimit,
+                SandboxControl::PidsLimit,
+                SandboxControl::DiskLimit,
+                SandboxControl::WritableLayerLimit,
+                SandboxControl::ScratchLimit,
+                SandboxControl::WallClockLimit,
+                SandboxControl::InputLimit,
+                SandboxControl::OutputLimit,
+                SandboxControl::ResourceIdentity,
+                SandboxControl::NoNewPrivileges,
+                SandboxControl::RestrictedIdentity,
+                SandboxControl::RunAsNonRoot,
+            ]),
+            Some(digest('a')),
+            BackendGeneration::new(7).unwrap(),
+            Vec::new(),
+        )
+        .unwrap()
+    }
+
+    fn plan(root: &std::path::Path, attestation: &SandboxAttestation) -> SandboxExecutionPlan {
+        let root_binding = binding(root, directory_digest(root));
+        let working = binding(&root.join("src"), directory_digest(&root.join("src")));
+        let executable = binding(&root.join("src/tool"), digest_bytes(&elf()));
+        SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+            execution_id: ExecutionIdentity::parse("00000000-0000-4000-8000-000000000001").unwrap(),
+            schema_revision: 1,
+            policy_revision: "policy-v1".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+            session_id: "session-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            origin: ExecutionOrigin::LocalInteractive,
+            tool_name: "native.shell.run".to_owned(),
+            tool_descriptor_digest: digest('1'),
+            backend: zen_agent_domain::BackendKind::Docker,
+            backend_version: "docker-27.3.1".to_owned(),
+            backend_attestation_digest: attestation.attestation_digest().clone(),
+            authorization_root: root_binding.clone(),
+            working_directory: working,
+            executable,
+            inputs: Vec::new(),
+            request_identity: SandboxRequestIdentity::from_normalized(
+                &["/.zen-bundle/tool"],
+                digest_bytes(&[]),
+                0,
+            )
+            .unwrap(),
+            mounts: vec![MountRule::new(
+                root_binding,
+                "/workspace",
+                MountAccess::ReadOnly,
+                None,
+                None,
+            )
+            .unwrap()],
+            network: NetworkMode::None,
+            environment: EnvironmentPolicy::empty(),
+            resources: limits(),
+            process: ProcessPolicy {
+                operation: ProcessOperationKind::OpaqueShell,
+                mode: ExecutionMode::ProcessSession,
+                allow_children: true,
+                kill_process_tree: true,
+            },
+            process_session_ttl_seconds: Some(60),
+            normalized_action_digest: digest('2'),
+            risk: RiskAssessment::new([RiskClass::ProcessExecute], ["sandbox.process"]).unwrap(),
+            approval_mode: ApprovalMode::ApproveOnce,
+            legal_approval_scopes: BTreeSet::from([ApprovalScope::Once]),
+            required_controls: attestation.supported_controls().clone(),
+        })
+        .unwrap()
+    }
+
+    fn limits() -> ResourceLimits {
+        ResourceLimits::new(
+            1_000,
+            512 * 1024 * 1024,
+            32,
+            64 * 1024 * 1024,
+            64 * 1024 * 1024,
+            8 * 1024 * 1024,
+            4 * 1024 * 1024,
+            120_000,
+            1_048_576,
+            65_536,
+        )
+        .unwrap()
+    }
+
+    fn write_bundle(root: &std::path::Path) {
+        std::fs::create_dir_all(root).unwrap();
+        let executable = elf();
+        std::fs::write(root.join("tool"), &executable).unwrap();
+        std::fs::write(
+            root.join("manifest.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "schema_revision": "v0.20.0-workload-bundle-v1",
+                "platform": "linux",
+                "entry": "tool",
+                "entry_sha256": digest_bytes(&executable).as_str(),
+                "interpreter": null,
+                "dependencies": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn elf() -> Vec<u8> {
+        let mut bytes = vec![0_u8; 120];
+        let size = bytes.len() as u64;
+        bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
+        bytes[18..20].copy_from_slice(&62_u16.to_le_bytes());
+        bytes[20..24].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[24..32].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+        bytes[32..40].copy_from_slice(&64_u64.to_le_bytes());
+        bytes[52..54].copy_from_slice(&64_u16.to_le_bytes());
+        bytes[54..56].copy_from_slice(&56_u16.to_le_bytes());
+        bytes[56..58].copy_from_slice(&1_u16.to_le_bytes());
+        bytes[64..68].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[68..72].copy_from_slice(&5_u32.to_le_bytes());
+        bytes[80..88].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+        bytes[88..96].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+        bytes[96..104].copy_from_slice(&size.to_le_bytes());
+        bytes[104..112].copy_from_slice(&size.to_le_bytes());
+        bytes[112..120].copy_from_slice(&0x1000_u64.to_le_bytes());
+        bytes
+    }
+
+    fn binding(path: &std::path::Path, digest: SecurityDigest) -> ResourceBinding {
+        ResourceBinding::new(
+            path.to_string_lossy().replace('\\', "/"),
+            ResourceIdentity::snapshot(digest).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn digest(fill: char) -> SecurityDigest {
+        SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
+    }
+
+    fn digest_bytes(bytes: &[u8]) -> SecurityDigest {
+        SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(bytes))).unwrap()
+    }
+
+    fn directory_digest(path: &std::path::Path) -> SecurityDigest {
+        let mut records = records(path, path);
+        records.sort();
+        let mut hasher = Sha256::new();
+        hasher.update(b"zen-agent-docker-snapshot-v1\0");
+        for (kind, relative, bytes) in records {
+            hasher.update([kind]);
+            hasher.update(b"\0");
+            hasher.update(relative.replace('\\', "/").as_bytes());
+            hasher.update(b"\0");
+            if kind == b'f' {
+                hasher.update((bytes.len() as u64).to_be_bytes());
+                hasher.update(Sha256::digest(&bytes));
+            }
+        }
+        SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize())).unwrap()
+    }
+
+    fn records(root: &std::path::Path, directory: &std::path::Path) -> Vec<(u8, String, Vec<u8>)> {
+        let mut records = Vec::new();
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            if path.is_dir() {
+                records.push((b'd', relative, Vec::new()));
+                records.extend(self::records(root, &path));
+            } else {
+                records.push((b'f', relative, std::fs::read(path).unwrap()));
+            }
+        }
+        records
+    }
+
+    #[cfg(windows)]
+    fn protect_fixture_dacl(root: &std::path::Path) {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+        use windows_sys::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION};
+
+        let owner = inspect_docker_service_root_policy(root)
+            .unwrap()
+            .service_identity;
+        let sddl = format!("D:P(A;OICI;FA;;;{owner})")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        let mut descriptor = std::ptr::null_mut();
+        assert_ne!(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    1,
+                    &mut descriptor,
+                    std::ptr::null_mut(),
+                )
+            },
+            0
+        );
+        let wide = root
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        assert_ne!(
+            unsafe { SetFileSecurityW(wide.as_ptr(), DACL_SECURITY_INFORMATION, descriptor) },
+            0
+        );
+        unsafe { LocalFree(descriptor.cast()) };
+    }
+}

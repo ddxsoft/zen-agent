@@ -726,7 +726,9 @@ pub async fn activate_prepared_docker_one_shot<
     }
 }
 
-pub async fn activate_prepared_docker_process_session<C: DockerLifecycleControl>(
+pub async fn activate_prepared_docker_process_session<
+    C: DockerLifecycleControl + DockerRecoveryControl,
+>(
     profile: &DockerSandboxProfileConfig,
     docker_config_root: &Path,
     prepared: &mut DockerPreparedLease,
@@ -750,7 +752,13 @@ pub async fn activate_prepared_docker_process_session<C: DockerLifecycleControl>
         .ok_or_else(lease_invalid)?;
     let invocation = build_docker_start_invocation(profile, docker_config_root, &container_id)
         .map_err(|_| start_ambiguous())?;
-    let attached = control.start(invocation).await?;
+    let attached = match control.start(invocation).await {
+        Ok(attached) => attached,
+        Err(error) => {
+            terminate_prepared_docker_lease(prepared, control).await?;
+            return Err(error);
+        }
+    };
     let activation = Frame::Activate {
         request_digest: request.request_digest().as_str().to_owned(),
         mode: ActivationMode::ProcessSession,
@@ -786,11 +794,7 @@ pub async fn activate_prepared_docker_process_session<C: DockerLifecycleControl>
             Ok(session)
         }
         Err(error) => {
-            if control.remove(&container_id).await.is_err() {
-                return Err(SandboxRuntimeError::from_code(
-                    SandboxErrorCode::TerminationFailed,
-                ));
-            }
+            terminate_prepared_docker_lease(prepared, control).await?;
             Err(error)
         }
     }
