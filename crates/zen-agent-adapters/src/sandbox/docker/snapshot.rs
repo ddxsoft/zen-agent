@@ -18,7 +18,7 @@ use zen_agent_domain::{
     SandboxRuntimeError, SecurityDigest,
 };
 
-use super::{control, DockerServiceRootPolicy};
+use super::{control, open_regular_file_no_follow, DockerServiceRootPolicy};
 
 const SNAPSHOT_DOMAIN: &[u8] = b"zen-agent-docker-snapshot-v1\0";
 const CONTROL_HOSTS: &[u8] = b"127.0.0.1 localhost\n::1 localhost\n";
@@ -785,7 +785,7 @@ fn copy_regular_file(
     if !before.is_file() || before.file_type().is_symlink() || before.len() > max_bytes {
         return Err(resource_changed());
     }
-    let mut input = File::open(source).map_err(|_| resource_changed())?;
+    let mut input = open_regular_file_no_follow(source).map_err(|_| resource_changed())?;
     reject_hardlinks(&before, &input)?;
     let opened = input.metadata().map_err(|_| resource_changed())?;
     let identity_before = opened_file_identity(&input)?;
@@ -819,7 +819,7 @@ fn copy_regular_file(
     let opened_after = input.metadata().map_err(|_| resource_changed())?;
     let path_after = std::fs::symlink_metadata(source).map_err(|_| resource_changed())?;
     let identity_after = opened_file_identity(&input)?;
-    let path_file = File::open(source).map_err(|_| resource_changed())?;
+    let path_file = open_regular_file_no_follow(source).map_err(|_| resource_changed())?;
     let path_identity = opened_file_identity(&path_file)?;
     if copied != before.len()
         || !same_identity(&opened, &opened_after)
@@ -915,7 +915,7 @@ fn copy_directory_digest_only(
 }
 
 fn digest_file(path: &Path, max_bytes: u64) -> Result<(SecurityDigest, u64), SandboxRuntimeError> {
-    let mut file = File::open(path).map_err(|_| resource_changed())?;
+    let mut file = open_regular_file_no_follow(path).map_err(|_| resource_changed())?;
     let metadata = file.metadata().map_err(|_| resource_changed())?;
     if !metadata.is_file() || metadata.len() > max_bytes {
         return Err(resource_changed());

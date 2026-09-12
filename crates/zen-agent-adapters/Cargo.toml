@@ -25,6 +25,7 @@ full = [
   "channels",
   "dep:ed25519-dalek",
   "dep:keyring",
+  "dep:libc",
   "dep:serde",
   "dep:serde_yaml",
   "dep:sqlx",
@@ -43,6 +44,7 @@ base64 = { workspace = true, optional = true }
 cbc = { workspace = true, optional = true }
 ed25519-dalek = { workspace = true, optional = true }
 keyring = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

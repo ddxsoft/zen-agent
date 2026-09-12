@@ -227,6 +227,16 @@ fn cli_hash_is_read_from_a_stable_open_file_handle() {
 }
 
 #[test]
+fn control_identity_reads_use_the_no_follow_stable_opener() {
+    let source = include_str!("../src/sandbox/docker/control.rs");
+    assert!(
+        !source.contains("std::fs::File::open(path)"),
+        "CLI and identity-manifest paths must not be reopened with a follow-capable handle"
+    );
+    assert!(source.contains("open_regular_file_no_follow(path)"));
+}
+
+#[test]
 fn canary_projection_proves_only_inspected_controls() {
     let root = tempfile::tempdir().unwrap();
     let profile = config(

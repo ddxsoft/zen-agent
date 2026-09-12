@@ -50,6 +50,27 @@ const MAX_INVOCATION_STDIN_BYTES: usize = 1024 * 1024;
 const MAX_CONTROL_OUTPUT_BYTES: usize = 16 * 1024 * 1024 * 1024;
 const MAX_CONTROL_TIMEOUT: Duration = Duration::from_secs(60);
 
+pub(crate) fn open_regular_file_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        };
+        options
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options.open(path)
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct DockerInvocation {
     program: PathBuf,

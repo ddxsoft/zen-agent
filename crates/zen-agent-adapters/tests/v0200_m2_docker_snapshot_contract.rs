@@ -270,6 +270,11 @@ fn snapshot_copy_walk_does_not_collect_an_unbounded_directory_before_budgeting()
         !source.contains(".collect::<Result<Vec<_>, _>>()"),
         "snapshot copy must consume read_dir incrementally so max_entries can stop the walk"
     );
+    assert!(
+        !source.contains("File::open(source)"),
+        "snapshot inputs must use the no-follow stable regular-file opener"
+    );
+    assert!(source.contains("open_regular_file_no_follow(source)"));
 }
 
 fn tar_with_file(path: &str, bytes: &[u8]) -> Vec<u8> {

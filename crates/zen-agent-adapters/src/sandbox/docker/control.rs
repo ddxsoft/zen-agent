@@ -16,10 +16,11 @@ use zen_agent_domain::{
 };
 
 use super::{
-    parse_docker_discovery_ids, parse_docker_reconcile_observation, DockerAttachedProcess,
-    DockerCliTransport, DockerCommandOutput, DockerInvocation, DockerLifecycleControl,
-    DockerPrepareControl, DockerPreparedLease, DockerReconcileObservation, DockerRecoveryControl,
-    DockerServiceRootPolicy, DockerSuccessfulOutputControl, DockerTransportError,
+    open_regular_file_no_follow, parse_docker_discovery_ids, parse_docker_reconcile_observation,
+    DockerAttachedProcess, DockerCliTransport, DockerCommandOutput, DockerInvocation,
+    DockerLifecycleControl, DockerPrepareControl, DockerPreparedLease, DockerReconcileObservation,
+    DockerRecoveryControl, DockerServiceRootPolicy, DockerSuccessfulOutputControl,
+    DockerTransportError,
 };
 
 const HOSTILE_ENVIRONMENT: &[&str] = &[
@@ -598,7 +599,7 @@ pub fn verify_cli_file_identity(
         return Err(backend_unavailable());
     }
     let canonical_before = std::fs::canonicalize(path).map_err(|_| backend_unavailable())?;
-    let mut file = std::fs::File::open(path).map_err(|_| backend_unavailable())?;
+    let mut file = open_regular_file_no_follow(path).map_err(|_| backend_unavailable())?;
     let handle_metadata_before = file.metadata().map_err(|_| backend_unavailable())?;
     #[cfg(windows)]
     let windows_identity_before = windows_file_identity(&file)?;
@@ -616,8 +617,9 @@ pub fn verify_cli_file_identity(
     let windows_identity_after = windows_file_identity(&file)?;
     let path_metadata_after = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
     #[cfg(windows)]
-    let windows_path_identity =
-        windows_file_identity(&std::fs::File::open(path).map_err(|_| backend_unavailable())?)?;
+    let windows_path_identity = windows_file_identity(
+        &open_regular_file_no_follow(path).map_err(|_| backend_unavailable())?,
+    )?;
     let canonical_after = std::fs::canonicalize(path).map_err(|_| backend_unavailable())?;
     if canonical_before != canonical_after
         || !path_metadata_after.is_file()
@@ -1099,7 +1101,7 @@ fn hash_stable_path(path: &Path) -> Result<String, SandboxRuntimeError> {
     if !before.is_file() || before.file_type().is_symlink() {
         return Err(backend_unavailable());
     }
-    let mut file = std::fs::File::open(path).map_err(|_| backend_unavailable())?;
+    let mut file = open_regular_file_no_follow(path).map_err(|_| backend_unavailable())?;
     let handle_before = file.metadata().map_err(|_| backend_unavailable())?;
     #[cfg(windows)]
     let windows_identity_before = windows_file_identity(&file)?;
@@ -1117,8 +1119,9 @@ fn hash_stable_path(path: &Path) -> Result<String, SandboxRuntimeError> {
     let windows_identity_after = windows_file_identity(&file)?;
     let after = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
     #[cfg(windows)]
-    let windows_path_identity =
-        windows_file_identity(&std::fs::File::open(path).map_err(|_| backend_unavailable())?)?;
+    let windows_path_identity = windows_file_identity(
+        &open_regular_file_no_follow(path).map_err(|_| backend_unavailable())?,
+    )?;
     if !same_file_snapshot(&before, &handle_before)
         || !same_file_snapshot(&handle_before, &handle_after)
         || !same_file_snapshot(&handle_after, &after)
@@ -1139,7 +1142,7 @@ fn read_stable_path(path: &Path, max_bytes: usize) -> Result<Vec<u8>, SandboxRun
     if !before.is_file() || before.file_type().is_symlink() || before.len() > max_bytes as u64 {
         return Err(image_stale());
     }
-    let mut file = std::fs::File::open(path).map_err(|_| image_stale())?;
+    let mut file = open_regular_file_no_follow(path).map_err(|_| image_stale())?;
     let handle_before = file.metadata().map_err(|_| image_stale())?;
     #[cfg(windows)]
     let windows_identity_before = windows_file_identity(&file).map_err(|_| image_stale())?;
@@ -1157,7 +1160,7 @@ fn read_stable_path(path: &Path, max_bytes: usize) -> Result<Vec<u8>, SandboxRun
     let windows_identity_after = windows_file_identity(&file).map_err(|_| image_stale())?;
     #[cfg(windows)]
     let windows_path_identity =
-        windows_file_identity(&std::fs::File::open(path).map_err(|_| image_stale())?)
+        windows_file_identity(&open_regular_file_no_follow(path).map_err(|_| image_stale())?)
             .map_err(|_| image_stale())?;
     if !same_file_snapshot(&before, &handle_before)
         || !same_file_snapshot(&handle_before, &handle_after)
@@ -1185,6 +1188,25 @@ fn verify_cli_authority(
 ) -> Result<SecurityDigest, SandboxRuntimeError> {
     let path = Path::new(&config.control.cli_path);
     verify_service_path_chain(path, policy)
+}
+
+fn lock_cli_for_invocation(
+    config: &DockerSandboxProfileConfig,
+) -> Result<std::fs::File, SandboxRuntimeError> {
+    let path = Path::new(&config.control.cli_path);
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(backend_unavailable());
+    }
+    let file = open_regular_file_no_follow(path).map_err(|_| backend_unavailable())?;
+    if !file
+        .metadata()
+        .map_err(|_| backend_unavailable())?
+        .is_file()
+    {
+        return Err(backend_unavailable());
+    }
+    Ok(file)
 }
 
 fn same_file_snapshot(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
@@ -1473,8 +1495,9 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
     ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
         let parent = std::env::vars().collect::<BTreeMap<_, _>>();
         reject_hostile_docker_environment(&parent).map_err(|_| backend_unavailable())?;
-        verify_cli_file_identity(&self.config)?;
-        verify_cli_authority(&self.config, &self.service_root)?;
+        let _cli_guard = lock_cli_for_invocation(&self.config)?;
+        let cli_identity = verify_cli_file_identity(&self.config)?;
+        let cli_authority = verify_cli_authority(&self.config, &self.service_root)?;
         let endpoint_before = verify_local_endpoint_identity(&self.config)?;
         let control_dir = self.service_root.root.join("docker-control-config");
         let control_identity = ensure_empty_control_directory(&control_dir, &self.service_root)?;
@@ -1486,6 +1509,8 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             .map_err(|_| backend_unavailable())?;
         let endpoint_after = verify_local_endpoint_identity(&self.config)?;
         if endpoint_before != endpoint_after
+            || verify_cli_file_identity(&self.config)? != cli_identity
+            || verify_cli_authority(&self.config, &self.service_root)? != cli_authority
             || ensure_empty_control_directory(&control_dir, &self.service_root)? != control_identity
         {
             return Err(backend_unavailable());
@@ -1521,8 +1546,9 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         }
         let parent = std::env::vars().collect::<BTreeMap<_, _>>();
         reject_hostile_docker_environment(&parent).map_err(|_| backend_unavailable())?;
-        verify_cli_file_identity(&self.config)?;
-        verify_cli_authority(&self.config, &self.service_root)?;
+        let _cli_guard = lock_cli_for_invocation(&self.config)?;
+        let cli_identity = verify_cli_file_identity(&self.config)?;
+        let cli_authority = verify_cli_authority(&self.config, &self.service_root)?;
         let endpoint_before = verify_local_endpoint_identity(&self.config)?;
         let control_identity = ensure_empty_control_directory(&control_dir, &self.service_root)?;
         let output = self
@@ -1531,6 +1557,8 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             .await
             .map_err(|_| backend_unavailable())?;
         if verify_local_endpoint_identity(&self.config)? != endpoint_before
+            || verify_cli_file_identity(&self.config)? != cli_identity
+            || verify_cli_authority(&self.config, &self.service_root)? != cli_authority
             || ensure_empty_control_directory(&control_dir, &self.service_root)? != control_identity
         {
             return Err(backend_unavailable());
@@ -1571,8 +1599,9 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         }
         let parent = std::env::vars().collect::<BTreeMap<_, _>>();
         reject_hostile_docker_environment(&parent).map_err(|_| backend_unavailable())?;
-        verify_cli_file_identity(&self.config)?;
-        verify_cli_authority(&self.config, &self.service_root)?;
+        let _cli_guard = lock_cli_for_invocation(&self.config)?;
+        let cli_identity = verify_cli_file_identity(&self.config)?;
+        let cli_authority = verify_cli_authority(&self.config, &self.service_root)?;
         let endpoint_before = verify_local_endpoint_identity(&self.config)?;
         let control_identity = ensure_empty_control_directory(&control_dir, &self.service_root)?;
         let mut attached = self
@@ -1581,6 +1610,8 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             .await
             .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::StartAmbiguous))?;
         if verify_local_endpoint_identity(&self.config)? != endpoint_before
+            || verify_cli_file_identity(&self.config)? != cli_identity
+            || verify_cli_authority(&self.config, &self.service_root)? != cli_authority
             || ensure_empty_control_directory(&control_dir, &self.service_root)? != control_identity
         {
             let _ = attached.kill().await;
@@ -2074,5 +2105,20 @@ mod windows_authority_regression {
         std::fs::remove_file(control.join("config.json")).unwrap();
         set_acl(&control, &format!("D:P(A;OICI;FA;;;{owner})(A;;DC;;;WD)"));
         assert!(ensure_empty_control_directory(&control, &policy).is_err());
+    }
+
+    #[test]
+    fn windows_cli_guard_blocks_name_replacement_until_spawn_returns() {
+        let temp = tempfile::tempdir().unwrap();
+        let cli = temp.path().join("docker.exe");
+        let replacement = temp.path().join("replacement.exe");
+        std::fs::write(&cli, b"trusted").unwrap();
+        std::fs::write(&replacement, b"replacement").unwrap();
+        let guard = open_regular_file_no_follow(&cli).unwrap();
+
+        assert!(std::fs::remove_file(&cli).is_err());
+        drop(guard);
+        std::fs::remove_file(&cli).unwrap();
+        std::fs::rename(&replacement, &cli).unwrap();
     }
 }
