@@ -23,10 +23,11 @@ pub mod prepare;
 pub mod snapshot;
 pub mod spec;
 pub use control::{
-    build_docker_invocation, docker_adapter_supported_controls, docker_container_is_absent,
-    parse_docker_canary_identity, parse_docker_image_identity, parse_docker_info_storage_driver,
-    parse_docker_version_identity, reject_hostile_docker_environment, verify_cli_file_identity,
-    verify_local_endpoint_identity, DockerCanaryIdentity, DockerControlPlane, DockerImageIdentity,
+    build_docker_invocation, create_verified_docker_canary, docker_adapter_supported_controls,
+    docker_container_is_absent, parse_docker_canary_identity, parse_docker_image_identity,
+    parse_docker_info_storage_driver, parse_docker_version_identity,
+    reject_hostile_docker_environment, verify_cli_file_identity, verify_local_endpoint_identity,
+    DockerCanaryControl, DockerCanaryIdentity, DockerControlPlane, DockerImageIdentity,
     DockerOperation, DockerVersionIdentity, ProcessDockerCliTransport,
 };
 pub use inspect::verify_docker_prepared_inspect;
@@ -503,7 +504,13 @@ where
             self.environment_provider_digest.clone(),
             Arc::clone(&self.transport),
         );
-        let attestation = control.probe(plan.required_controls()).await?;
+        let attestation = match control.probe(plan.required_controls()).await {
+            Ok(attestation) => attestation,
+            Err(error) => {
+                quarantine_canary_cleanup_failure(&self.breaker, &error);
+                return Err(error);
+            }
+        };
         if attestation.generation() != self.generation {
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::ExecutionPlanStale,
@@ -865,7 +872,7 @@ where
                 SandboxErrorCode::BackendUnavailable,
             ));
         }
-        DockerControlPlane::new(
+        let result = DockerControlPlane::new(
             self.config.clone(),
             self.service_root.clone(),
             self.service_instance.clone(),
@@ -874,7 +881,11 @@ where
             Arc::clone(&self.transport),
         )
         .probe(&request.required_controls)
-        .await
+        .await;
+        if let Err(error) = &result {
+            quarantine_canary_cleanup_failure(&self.breaker, error);
+        }
+        result
     }
 
     async fn prepare(
@@ -1030,6 +1041,12 @@ fn quarantine_prepare_cleanup_failure(breaker: &DockerLocalBreaker, error: &Sand
     }
 }
 
+fn quarantine_canary_cleanup_failure(breaker: &DockerLocalBreaker, error: &SandboxRuntimeError) {
+    if error.code() == SandboxErrorCode::TerminationFailed {
+        breaker.open("docker canary cleanup uncertain");
+    }
+}
+
 fn docker_session_container_id(handle: &ProcessSessionHandle) -> Result<&str, SandboxRuntimeError> {
     handle
         .backend_identity()
@@ -1148,5 +1165,25 @@ mod tests {
             )
             .unwrap();
         assert!(breaker.is_ready());
+    }
+
+    #[test]
+    fn canary_cleanup_failure_opens_breaker() {
+        let breaker = DockerLocalBreaker::new();
+        breaker
+            .complete_startup(
+                attestation(),
+                BTreeSet::new(),
+                BTreeSet::new(),
+                BTreeSet::new(),
+            )
+            .unwrap();
+
+        quarantine_canary_cleanup_failure(
+            &breaker,
+            &SandboxRuntimeError::from_code(SandboxErrorCode::TerminationFailed),
+        );
+
+        assert!(!breaker.is_ready());
     }
 }

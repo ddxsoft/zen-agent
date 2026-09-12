@@ -332,12 +332,20 @@ async fn recover_failed_create<C: DockerPrepareControl>(
     snapshot: &mut DockerSealedSnapshot,
     control: &C,
 ) -> Result<(), SandboxRuntimeError> {
+    cleanup_docker_create_artifact(identity, control).await?;
+    snapshot.discard().map_err(|_| termination_failed())
+}
+
+pub(crate) async fn cleanup_docker_create_artifact<C: DockerPrepareControl>(
+    identity: &DockerCreateRecoveryIdentity,
+    control: &C,
+) -> Result<(), SandboxRuntimeError> {
     let observations = control
         .discover_create(identity)
         .await
         .map_err(|_| termination_failed())?;
     match observations.as_slice() {
-        [] => snapshot.discard().map_err(|_| termination_failed()),
+        [] => Ok(()),
         [observation] if identity.matches(observation) => {
             control
                 .remove(observation.container_id())
@@ -350,7 +358,7 @@ async fn recover_failed_create<C: DockerPrepareControl>(
             {
                 return Err(termination_failed());
             }
-            snapshot.discard().map_err(|_| termination_failed())
+            Ok(())
         }
         _ => Err(termination_failed()),
     }

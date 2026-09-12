@@ -1,18 +1,23 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
+use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
-    build_docker_invocation, docker_adapter_supported_controls, docker_container_is_absent,
-    parse_docker_canary_identity, parse_docker_create_discovery_ids, parse_docker_image_identity,
-    parse_docker_info_storage_driver, parse_docker_version_identity, verify_cli_file_identity,
-    DockerCommandOutput, DockerCreateRecoveryIdentity, DockerOperation, DockerTransportError,
+    build_docker_invocation, create_verified_docker_canary, docker_adapter_supported_controls,
+    docker_container_is_absent, parse_docker_canary_identity, parse_docker_create_discovery_ids,
+    parse_docker_image_identity, parse_docker_info_storage_driver, parse_docker_version_identity,
+    verify_cli_file_identity, DockerArtifactState, DockerCanaryControl, DockerCommandOutput,
+    DockerCreateRecoveryIdentity, DockerInvocation, DockerOperation, DockerPrepareControl,
+    DockerReconcileObservation, DockerTransportError,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
     DockerImageIdentityProfileConfig, DockerInodeLimitProfileConfig, DockerPullPolicyProfile,
     DockerSandboxProfileConfig, NetworkProfile, WorkspaceMountProfile,
 };
+use zen_agent_domain::{SandboxErrorCode, SandboxRuntimeError};
 
 fn config(cli: &Path, metadata: &Path) -> DockerSandboxProfileConfig {
     DockerSandboxProfileConfig {
@@ -66,6 +71,127 @@ fn config(cli: &Path, metadata: &Path) -> DockerSandboxProfileConfig {
             output: 1024,
         },
         snapshot_max_entries: 10_000,
+    }
+}
+
+const CANARY_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+#[derive(Clone, Copy)]
+enum CanaryCreateOutcome {
+    Valid,
+    Malformed,
+    TransportError,
+}
+
+struct ScriptedCanaryControl {
+    create: CanaryCreateOutcome,
+    inspect_error: bool,
+    foreign: bool,
+    remove_error: bool,
+    absence: Result<bool, SandboxErrorCode>,
+    removed: Mutex<Vec<String>>,
+}
+
+impl ScriptedCanaryControl {
+    fn owned(create: CanaryCreateOutcome) -> Self {
+        Self {
+            create,
+            inspect_error: false,
+            foreign: false,
+            remove_error: false,
+            absence: Ok(true),
+            removed: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl DockerPrepareControl for ScriptedCanaryControl {
+    async fn create(
+        &self,
+        _invocation: DockerInvocation,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        unreachable!("canary uses create_canary")
+    }
+
+    async fn inspect(
+        &self,
+        _container_id: &str,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        unreachable!("canary uses inspect_canary")
+    }
+
+    async fn discover_create(
+        &self,
+        identity: &DockerCreateRecoveryIdentity,
+    ) -> Result<Vec<DockerReconcileObservation>, SandboxRuntimeError> {
+        let mut labels = identity.expected_labels().clone();
+        if self.foreign {
+            labels.insert(
+                "io.zen-agent.probe".to_owned(),
+                uuid::Uuid::new_v4().to_string(),
+            );
+        }
+        Ok(vec![DockerReconcileObservation::new(
+            CANARY_ID.to_owned(),
+            DockerArtifactState::Prepared,
+            labels,
+        )?])
+    }
+
+    async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.removed.lock().unwrap().push(container_id.to_owned());
+        if self.remove_error {
+            Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::TerminationFailed,
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    async fn verify_absent(&self, _container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        self.absence.map_err(SandboxRuntimeError::from_code)
+    }
+}
+
+#[async_trait]
+impl DockerCanaryControl for ScriptedCanaryControl {
+    async fn create_canary(
+        &self,
+        _identity: &DockerCreateRecoveryIdentity,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        match self.create {
+            CanaryCreateOutcome::Valid => Ok(DockerCommandOutput {
+                exit_code: 0,
+                stdout: format!("{CANARY_ID}\n").into_bytes(),
+                stderr: Vec::new(),
+            }),
+            CanaryCreateOutcome::Malformed => Ok(DockerCommandOutput {
+                exit_code: 0,
+                stdout: b"not/a/container\n".to_vec(),
+                stderr: Vec::new(),
+            }),
+            CanaryCreateOutcome::TransportError => Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            )),
+        }
+    }
+
+    async fn inspect_canary(
+        &self,
+        _container_id: &str,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        if self.inspect_error {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
+        }
+        Ok(DockerCommandOutput {
+            exit_code: 0,
+            stdout: include_bytes!("fixtures/v0200-m2-docker-canary-inspect.json").to_vec(),
+            stderr: Vec::new(),
+        })
     }
 }
 
@@ -444,6 +570,92 @@ fn canary_projection_proves_only_inspected_controls() {
             &profile
         )
         .is_err());
+    }
+}
+
+fn canary_recovery_identity() -> DockerCreateRecoveryIdentity {
+    DockerCreateRecoveryIdentity::canary(
+        "service-a",
+        7,
+        uuid::Uuid::parse_str("00000000-0000-4000-8000-000000000004").unwrap(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn verified_canary_is_removed_and_proven_absent() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = config(
+        &std::env::current_exe().unwrap(),
+        &root.path().join("identity.json"),
+    );
+    let control = ScriptedCanaryControl::owned(CanaryCreateOutcome::Valid);
+
+    let canary = create_verified_docker_canary(&profile, &canary_recovery_identity(), &control)
+        .await
+        .unwrap();
+
+    assert_eq!(canary.container_id, CANARY_ID);
+    assert_eq!(*control.removed.lock().unwrap(), [CANARY_ID]);
+}
+
+#[tokio::test]
+async fn canary_cleanup_recovers_malformed_create_and_inspect_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = config(
+        &std::env::current_exe().unwrap(),
+        &root.path().join("identity.json"),
+    );
+    for mut control in [
+        ScriptedCanaryControl::owned(CanaryCreateOutcome::Malformed),
+        ScriptedCanaryControl {
+            inspect_error: true,
+            ..ScriptedCanaryControl::owned(CanaryCreateOutcome::Valid)
+        },
+        ScriptedCanaryControl::owned(CanaryCreateOutcome::TransportError),
+    ] {
+        let error =
+            create_verified_docker_canary(&profile, &canary_recovery_identity(), &mut control)
+                .await
+                .unwrap_err();
+        assert_eq!(error.code(), SandboxErrorCode::BackendUnavailable);
+        assert_eq!(*control.removed.lock().unwrap(), [CANARY_ID]);
+    }
+}
+
+#[tokio::test]
+async fn canary_cleanup_uncertainty_takes_precedence() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = config(
+        &std::env::current_exe().unwrap(),
+        &root.path().join("identity.json"),
+    );
+    for mut control in [
+        ScriptedCanaryControl {
+            remove_error: true,
+            ..ScriptedCanaryControl::owned(CanaryCreateOutcome::Valid)
+        },
+        ScriptedCanaryControl {
+            absence: Ok(false),
+            ..ScriptedCanaryControl::owned(CanaryCreateOutcome::Valid)
+        },
+        ScriptedCanaryControl {
+            absence: Err(SandboxErrorCode::ReconcileFailed),
+            ..ScriptedCanaryControl::owned(CanaryCreateOutcome::Valid)
+        },
+        ScriptedCanaryControl {
+            foreign: true,
+            ..ScriptedCanaryControl::owned(CanaryCreateOutcome::Valid)
+        },
+    ] {
+        let error =
+            create_verified_docker_canary(&profile, &canary_recovery_identity(), &mut control)
+                .await
+                .unwrap_err();
+        assert_eq!(error.code(), SandboxErrorCode::TerminationFailed);
+        if control.foreign {
+            assert!(control.removed.lock().unwrap().is_empty());
+        }
     }
 }
 

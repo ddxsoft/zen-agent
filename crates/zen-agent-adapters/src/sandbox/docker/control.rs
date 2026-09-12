@@ -1771,6 +1771,60 @@ pub struct DockerControlPlane<T> {
     transport: Arc<T>,
 }
 
+#[async_trait]
+pub trait DockerCanaryControl: super::DockerPrepareControl {
+    async fn create_canary(
+        &self,
+        identity: &super::DockerCreateRecoveryIdentity,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError>;
+
+    async fn inspect_canary(
+        &self,
+        container_id: &str,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError>;
+}
+
+pub async fn create_verified_docker_canary<C: DockerCanaryControl>(
+    profile: &DockerSandboxProfileConfig,
+    identity: &super::DockerCreateRecoveryIdentity,
+    control: &C,
+) -> Result<DockerCanaryIdentity, SandboxRuntimeError> {
+    let created = match control.create_canary(identity).await {
+        Ok(output) if output.exit_code == 0 => output,
+        Ok(_) => {
+            super::prepare::cleanup_docker_create_artifact(identity, control).await?;
+            return Err(backend_unavailable());
+        }
+        Err(error) => {
+            super::prepare::cleanup_docker_create_artifact(identity, control).await?;
+            return Err(error);
+        }
+    };
+    let container_id = match std::str::from_utf8(&created.stdout)
+        .map(str::trim)
+        .map_err(|_| backend_unavailable())
+        .and_then(|id| {
+            validate_container_id(id)
+                .map_err(|_| backend_unavailable())
+                .map(|_| id.to_owned())
+        }) {
+        Ok(container_id) => container_id,
+        Err(error) => {
+            super::prepare::cleanup_docker_create_artifact(identity, control).await?;
+            return Err(error);
+        }
+    };
+    let canary = match control.inspect_canary(&container_id).await {
+        Ok(output) if output.exit_code == 0 => {
+            parse_docker_canary_identity(&output.stdout, &container_id, profile)
+        }
+        Ok(_) => Err(backend_unavailable()),
+        Err(error) => Err(error),
+    };
+    super::prepare::cleanup_docker_create_artifact(identity, control).await?;
+    canary
+}
+
 impl<T: DockerCliTransport> DockerControlPlane<T> {
     pub fn new(
         config: DockerSandboxProfileConfig,
@@ -1970,38 +2024,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             uuid::Uuid::new_v4(),
         )
         .map_err(|_| backend_unavailable())?;
-        let create = self
-            .invoke(DockerOperation::CanaryCreate(canary_identity))
-            .await?;
-        let container_id = std::str::from_utf8(&create.stdout)
-            .map_err(|_| backend_unavailable())?
-            .trim();
-        validate_container_id(container_id).map_err(|_| backend_unavailable())?;
-        let container_id = container_id.to_owned();
-        let inspected = self
-            .invoke(DockerOperation::ContainerInspect(container_id.clone()))
-            .await;
-        let inspected = match inspected {
-            Ok(value) => value,
-            Err(error) => {
-                let _ = self
-                    .invoke(DockerOperation::Remove(container_id.clone()))
-                    .await;
-                return Err(error);
-            }
-        };
-        let canary = parse_docker_canary_identity(&inspected.stdout, &container_id, &self.config);
-        let removed = self
-            .invoke(DockerOperation::Remove(container_id.clone()))
-            .await;
-        let canary = canary?;
-        removed?;
-        let absent = self
-            .invoke_raw(DockerOperation::ContainerInspect(container_id.clone()))
-            .await?;
-        if !docker_container_is_absent(&absent, &container_id) {
-            return Err(backend_unavailable());
-        }
+        let canary = create_verified_docker_canary(&self.config, &canary_identity, self).await?;
         self.invoke(DockerOperation::Version).await?;
         let supported_controls = docker_adapter_supported_controls(&canary);
         if !supported_controls.is_superset(required) {
@@ -2058,6 +2081,25 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             findings,
         )
         .map_err(|_| backend_unavailable())
+    }
+}
+
+#[async_trait]
+impl<T: DockerCliTransport> DockerCanaryControl for DockerControlPlane<T> {
+    async fn create_canary(
+        &self,
+        identity: &super::DockerCreateRecoveryIdentity,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        self.invoke_raw(DockerOperation::CanaryCreate(identity.clone()))
+            .await
+    }
+
+    async fn inspect_canary(
+        &self,
+        container_id: &str,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        self.invoke_raw(DockerOperation::ContainerInspect(container_id.to_owned()))
+            .await
     }
 }
 
