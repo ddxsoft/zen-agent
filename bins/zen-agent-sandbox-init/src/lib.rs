@@ -139,50 +139,118 @@ where
     .map_err(|_| InitError::Io)?;
 
     let mut child_stdin = child.stdin.take().ok_or(InitError::Spawn)?;
-    child_stdin
-        .write_all(&stdin)
-        .await
-        .map_err(|_| InitError::Io)?;
     match mode {
         ActivationMode::OneShot => {
-            drop(child_stdin);
-            let captured = child.wait_with_output().await.map_err(|_| InitError::Io)?;
-            let total = captured
-                .stdout
-                .len()
-                .checked_add(captured.stderr.len())
-                .ok_or(InitError::OutputLimit)?;
-            if total > max_output_bytes as usize {
-                return Err(InitError::OutputLimit);
-            }
-            if !captured.stdout.is_empty() {
-                write_frame(
-                    &mut output,
-                    &Frame::Stdout {
-                        exchange_id: None,
-                        payload: captured.stdout,
-                    },
-                    limits,
-                )
-                .await
-                .map_err(|_| InitError::Io)?;
-            }
-            if !captured.stderr.is_empty() {
-                write_frame(
-                    &mut output,
-                    &Frame::Stderr {
-                        exchange_id: None,
-                        payload: captured.stderr,
-                    },
-                    limits,
-                )
-                .await
-                .map_err(|_| InitError::Io)?;
-            }
+            let mut child_stdout = child.stdout.take().ok_or(InitError::Spawn)?;
+            let mut child_stderr = child.stderr.take().ok_or(InitError::Spawn)?;
+            let mut stdin_writer = tokio::spawn(async move {
+                child_stdin
+                    .write_all(&stdin)
+                    .await
+                    .map_err(|_| InitError::Io)?;
+                child_stdin.shutdown().await.map_err(|_| InitError::Io)
+            });
+            let frame_bytes = limits.max_frame_bytes().min(64 * 1024).max(1);
+            let output_limit =
+                usize::try_from(max_output_bytes).map_err(|_| InitError::OutputLimit)?;
+            let mut stdout_buffer = vec![0_u8; frame_bytes];
+            let mut stderr_buffer = vec![0_u8; frame_bytes];
+            let mut stdout_open = true;
+            let mut stderr_open = true;
+            let mut stdin_done = false;
+            let mut status = None;
+            let mut total = 0usize;
+            let stream_result = loop {
+                if stdin_done && !stdout_open && !stderr_open {
+                    if let Some(status) = status {
+                        break Ok(status);
+                    }
+                }
+                tokio::select! {
+                    result = child_stdout.read(&mut stdout_buffer), if stdout_open => {
+                        match result {
+                            Ok(0) => stdout_open = false,
+                            Ok(count) => {
+                                let Some(next_total) = total.checked_add(count) else {
+                                    break Err(InitError::OutputLimit);
+                                };
+                                total = next_total;
+                                if total > output_limit {
+                                    break Err(InitError::OutputLimit);
+                                }
+                                if write_frame(
+                                    &mut output,
+                                    &Frame::Stdout {
+                                        exchange_id: None,
+                                        payload: stdout_buffer[..count].to_vec(),
+                                    },
+                                    limits,
+                                )
+                                .await
+                                .is_err()
+                                {
+                                    break Err(InitError::Io);
+                                }
+                            }
+                            Err(_) => break Err(InitError::Io),
+                        }
+                    }
+                    result = child_stderr.read(&mut stderr_buffer), if stderr_open => {
+                        match result {
+                            Ok(0) => stderr_open = false,
+                            Ok(count) => {
+                                let Some(next_total) = total.checked_add(count) else {
+                                    break Err(InitError::OutputLimit);
+                                };
+                                total = next_total;
+                                if total > output_limit {
+                                    break Err(InitError::OutputLimit);
+                                }
+                                if write_frame(
+                                    &mut output,
+                                    &Frame::Stderr {
+                                        exchange_id: None,
+                                        payload: stderr_buffer[..count].to_vec(),
+                                    },
+                                    limits,
+                                )
+                                .await
+                                .is_err()
+                                {
+                                    break Err(InitError::Io);
+                                }
+                            }
+                            Err(_) => break Err(InitError::Io),
+                        }
+                    }
+                    result = child.wait(), if status.is_none() => {
+                        match result {
+                            Ok(value) => status = Some(value),
+                            Err(_) => break Err(InitError::Io),
+                        }
+                    }
+                    result = &mut stdin_writer, if !stdin_done => {
+                        match result {
+                            Ok(Ok(())) => stdin_done = true,
+                            _ => break Err(InitError::Io),
+                        }
+                    }
+                }
+            };
+            let status = match stream_result {
+                Ok(status) => status,
+                Err(error) => {
+                    stdin_writer.abort();
+                    terminate_process_tree(&mut child, pid).await?;
+                    let _ = child.wait().await;
+                    reap_adopted_descendants();
+                    return Err(error);
+                }
+            };
             write_frame(
                 &mut output,
                 &Frame::Exit {
-                    code: captured.status.code().unwrap_or(255),
+                    code: status.code().unwrap_or(255),
                 },
                 limits,
             )
@@ -191,6 +259,10 @@ where
             reap_adopted_descendants();
         }
         ActivationMode::ProcessSession => {
+            child_stdin
+                .write_all(&stdin)
+                .await
+                .map_err(|_| InitError::Io)?;
             // Session framing/correlation is adapter-owned. The init writes each
             // exchange (including zero length) to the same child and emits an
             // explicit end marker; stream EOF is never synthesized as input.

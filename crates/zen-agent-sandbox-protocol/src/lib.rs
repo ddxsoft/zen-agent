@@ -40,6 +40,10 @@ impl ProtocolLimits {
             max_reply_bytes,
         })
     }
+
+    pub const fn max_frame_bytes(self) -> usize {
+        self.max_frame_bytes
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -296,7 +300,11 @@ pub async fn read_frame<R: AsyncRead + Unpin>(
         .map_err(|_| ProtocolViolation::InvalidUtf8OrJson)?;
     validate_header_keys(&value)?;
     let payload_len = header_payload_len(&header);
-    if payload_len > limits.max_frame_bytes {
+    let payload_limit = match &header {
+        FrameHeader::ActivateV1 { .. } => limits.max_activation_stdin_bytes,
+        _ => limits.max_frame_bytes,
+    };
+    if payload_len > payload_limit {
         return Err(ProtocolViolation::PayloadLimit);
     }
     let mut payload = vec![0_u8; payload_len];
