@@ -524,7 +524,9 @@ async fn drive_one_shot_attached_expected(
                 .map_err(|_| start_ambiguous())?;
             if let Some(result) = protocol.accept(frame)? {
                 let exit_code = attached.wait().await.map_err(|_| start_ambiguous())?;
-                if exit_code != result.exit_code() {
+                // The trusted init reports the workload status in the authenticated Exit frame.
+                // Its own process exits zero after the protocol has been flushed successfully.
+                if exit_code != 0 {
                     return Err(start_ambiguous());
                 }
                 return Ok(result);

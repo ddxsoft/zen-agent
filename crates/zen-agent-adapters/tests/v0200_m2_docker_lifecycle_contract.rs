@@ -657,6 +657,7 @@ struct ScriptedAttached {
     writes: Vec<Frame>,
     reads: VecDeque<Result<Frame, DockerTransportError>>,
     killed: bool,
+    bridge_exit_code: i32,
 }
 
 #[async_trait]
@@ -677,7 +678,7 @@ impl DockerAttachedProcess for ScriptedAttached {
     }
 
     async fn wait(&mut self) -> Result<i32, DockerTransportError> {
-        Ok(0)
+        Ok(self.bridge_exit_code)
     }
 
     async fn kill(&mut self) -> Result<(), DockerTransportError> {
@@ -709,9 +710,10 @@ async fn attached_one_shot_writes_one_activation_and_waits_for_ready_before_exit
                 exchange_id: None,
                 payload: b"ok".to_vec(),
             }),
-            Ok(Frame::Exit { code: 0 }),
+            Ok(Frame::Exit { code: 7 }),
         ]),
         killed: false,
+        bridge_exit_code: 0,
     };
     let result = drive_one_shot_attached(
         &mut attached,
@@ -723,6 +725,7 @@ async fn attached_one_shot_writes_one_activation_and_waits_for_ready_before_exit
     .await
     .unwrap();
     assert_eq!(attached.writes, [activation]);
+    assert_eq!(result.exit_code(), 7);
     assert_eq!(result.stdout(), b"ok");
     assert!(!attached.killed);
 }
@@ -743,10 +746,38 @@ async fn attached_one_shot_stream_loss_after_activation_is_ambiguous_and_killed(
         writes: Vec::new(),
         reads: VecDeque::from([Err(DockerTransportError::ProtocolFailure)]),
         killed: false,
+        bridge_exit_code: 0,
     };
     let error = drive_one_shot_attached(
         &mut attached,
         activation,
+        ProtocolLimits::new(4096, 4096, 4096, 16).unwrap(),
+        16,
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code(), SandboxErrorCode::StartAmbiguous);
+    assert!(attached.killed);
+}
+
+#[tokio::test]
+async fn attached_one_shot_rejects_nonzero_bridge_exit_after_workload_result() {
+    let mut attached = ScriptedAttached {
+        writes: Vec::new(),
+        reads: VecDeque::from([
+            Ok(Frame::Ready {
+                pid: 42,
+                executable_identity: "bundle-entry".to_owned(),
+            }),
+            Ok(Frame::Exit { code: 0 }),
+        ]),
+        killed: false,
+        bridge_exit_code: 9,
+    };
+    let error = drive_one_shot_attached(
+        &mut attached,
+        activation(ActivationMode::OneShot),
         ProtocolLimits::new(4096, 4096, 4096, 16).unwrap(),
         16,
         Duration::from_secs(1),
