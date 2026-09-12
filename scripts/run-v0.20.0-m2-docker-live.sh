@@ -2,7 +2,8 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-candidate_sha='' docker_cli_path='' endpoint='' allowed_endpoint_owner='' service_root=''
+candidate_sha='' docker_cli_path='' cli_trust_root='' allowed_cli_owner='' allowed_cli_write_principal=''
+endpoint='' allowed_endpoint_owner='' service_root=''
 allowed_service_root_principal='' image_digest='' image_identity_manifest='' output_path=''
 runner_identity='unprotected-local-runner'
 
@@ -10,6 +11,9 @@ while (($#)); do
   case "$1" in
     --candidate-sha) candidate_sha="${2-}"; shift 2 ;;
     --docker-cli-path) docker_cli_path="${2-}"; shift 2 ;;
+    --cli-trust-root) cli_trust_root="${2-}"; shift 2 ;;
+    --allowed-cli-owner) allowed_cli_owner="${2-}"; shift 2 ;;
+    --allowed-cli-write-principal) allowed_cli_write_principal="${2-}"; shift 2 ;;
     --endpoint) endpoint="${2-}"; shift 2 ;;
     --allowed-endpoint-owner) allowed_endpoint_owner="${2-}"; shift 2 ;;
     --service-root) service_root="${2-}"; shift 2 ;;
@@ -23,6 +27,7 @@ while (($#)); do
 done
 
 scenario_registry=(
+docker_production_runtime_probe
 docker_cli_identity_allowed docker_hostile_environment_rejected docker_local_endpoint_identity_allowed docker_remote_endpoint_rejected
 docker_image_prepulled_by_digest docker_image_missing_rejected docker_image_stale_rejected docker_image_removal_never_pulls
 docker_image_healthcheck_rejected docker_image_volume_rejected docker_create_stopped_before_evidence docker_prepared_record_bytes_digest_independent
@@ -52,6 +57,14 @@ tree="$(git -C "$repo" rev-parse "${candidate_sha}^{tree}" 2>/dev/null || true)"
 mapfile -t dirty_paths < <(git -C "$repo" status --porcelain | cut -c4- | tr '\\' '/')
 ((${#dirty_paths[@]} == 0)) || add_blocked dirty_tree
 [[ "$docker_cli_path" == /* && -x "$docker_cli_path" ]] || add_blocked docker_cli_invalid
+[[ "$cli_trust_root" == /* && -d "$cli_trust_root" ]] || add_blocked cli_trust_root_invalid
+[[ -n "$allowed_cli_owner" ]] || add_blocked cli_owner_missing
+[[ -n "$allowed_cli_write_principal" ]] || add_blocked cli_write_principal_missing
+if [[ -d "$cli_trust_root" && -e "$docker_cli_path" ]]; then
+  canonical_cli="$(readlink -f -- "$docker_cli_path" 2>/dev/null || true)"
+  canonical_cli_root="$(readlink -f -- "$cli_trust_root" 2>/dev/null || true)"
+  [[ -n "$canonical_cli" && "$canonical_cli" == "$canonical_cli_root/"* ]] || add_blocked docker_cli_outside_trust_root
+fi
 [[ "$endpoint" == unix:///* && "$endpoint" != *tcp://* && "$endpoint" != *ssh://* ]] || add_blocked remote_or_unknown_endpoint
 [[ -n "$allowed_endpoint_owner" ]] || add_blocked endpoint_owner_missing
 [[ "$service_root" == /* && -d "$service_root" ]] || add_blocked service_root_invalid
@@ -80,6 +93,8 @@ trap 'rm -f -- "$result_path"' EXIT
 if ((${#blocked[@]} == 0)); then
   export ZEN_AGENT_M2_DOCKER_LIVE=1 ZEN_AGENT_M2_LIVE_RESULT="$result_path"
   export ZEN_AGENT_M2_DOCKER_CLI="$docker_cli_path" ZEN_AGENT_M2_ENDPOINT="$endpoint"
+  export ZEN_AGENT_M2_CLI_TRUST_ROOT="$cli_trust_root" ZEN_AGENT_M2_CLI_OWNER="$allowed_cli_owner"
+  export ZEN_AGENT_M2_CLI_WRITE_PRINCIPAL="$allowed_cli_write_principal"
   export ZEN_AGENT_M2_IMAGE_DIGEST="$image_digest" ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST="$image_identity_manifest"
   export ZEN_AGENT_M2_SERVICE_ROOT="$service_root" ZEN_AGENT_M2_ENDPOINT_OWNER="$allowed_endpoint_owner"
   export ZEN_AGENT_M2_SERVICE_OWNER="$allowed_service_root_principal"

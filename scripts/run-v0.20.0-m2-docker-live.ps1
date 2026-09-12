@@ -2,8 +2,13 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$CandidateSha,
     [Parameter(Mandatory)][string]$DockerCliPath,
+    [Parameter(Mandatory)][string]$CliTrustRoot,
+    [Parameter(Mandatory)][string]$AllowedCliOwner,
+    [Parameter(Mandatory)][string]$AllowedCliWritePrincipal,
     [Parameter(Mandatory)][string]$Endpoint,
     [Parameter(Mandatory)][string]$AllowedEndpointOwner,
+    [Parameter(Mandatory)][string]$PipeServerPath,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$PipeServerSha256,
     [Parameter(Mandatory)][string]$ServiceRoot,
     [Parameter(Mandatory)][string]$AllowedServiceRootPrincipal,
     [Parameter(Mandatory)][ValidatePattern('^[^@\s]+@sha256:[0-9a-f]{64}$')][string]$ImageDigest,
@@ -17,6 +22,7 @@ $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $started = [datetimeoffset]::UtcNow
 $scenarios = @(
+    'docker_production_runtime_probe',
     'docker_cli_identity_allowed','docker_hostile_environment_rejected','docker_local_endpoint_identity_allowed','docker_remote_endpoint_rejected',
     'docker_image_prepulled_by_digest','docker_image_missing_rejected','docker_image_stale_rejected','docker_image_removal_never_pulls',
     'docker_image_healthcheck_rejected','docker_image_volume_rejected','docker_create_stopped_before_evidence','docker_prepared_record_bytes_digest_independent',
@@ -87,8 +93,18 @@ try {
     if ($facts.dirty.Count -ne 0) { Add-Blocked 'dirty_tree' }
     if (-not [IO.Path]::IsPathRooted($DockerCliPath) -or -not (Test-Path -LiteralPath $DockerCliPath -PathType Leaf)) { Add-Blocked 'docker_cli_invalid' }
     else { $facts.cli_hash = Get-Sha256 $DockerCliPath }
+    if (-not [IO.Path]::IsPathRooted($CliTrustRoot) -or -not (Test-Path -LiteralPath $CliTrustRoot -PathType Container)) { Add-Blocked 'cli_trust_root_invalid' }
+    else {
+        $canonicalCli = [IO.Path]::GetFullPath($DockerCliPath)
+        $canonicalTrust = [IO.Path]::GetFullPath($CliTrustRoot).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+        if (-not $canonicalCli.StartsWith($canonicalTrust, [StringComparison]::OrdinalIgnoreCase)) { Add-Blocked 'docker_cli_outside_trust_root' }
+    }
+    if ([string]::IsNullOrWhiteSpace($AllowedCliOwner)) { Add-Blocked 'cli_owner_missing' }
+    if ([string]::IsNullOrWhiteSpace($AllowedCliWritePrincipal)) { Add-Blocked 'cli_write_principal_missing' }
     if ($Endpoint -cne 'npipe:////./pipe/docker_engine') { Add-Blocked 'remote_or_unknown_endpoint' }
     if ([string]::IsNullOrWhiteSpace($AllowedEndpointOwner)) { Add-Blocked 'endpoint_owner_missing' }
+    if (-not [IO.Path]::IsPathRooted($PipeServerPath) -or -not (Test-Path -LiteralPath $PipeServerPath -PathType Leaf)) { Add-Blocked 'pipe_server_invalid' }
+    elseif ((Get-Sha256 $PipeServerPath) -cne $PipeServerSha256) { Add-Blocked 'pipe_server_hash_mismatch' }
     if (-not [IO.Path]::IsPathRooted($ServiceRoot) -or -not (Test-Path -LiteralPath $ServiceRoot -PathType Container)) { Add-Blocked 'service_root_invalid' }
     if ([string]::IsNullOrWhiteSpace($AllowedServiceRootPrincipal)) { Add-Blocked 'service_root_principal_missing' }
     if (-not (Test-Path -LiteralPath $ImageIdentityManifest -PathType Leaf)) { Add-Blocked 'identity_manifest_missing' }
@@ -112,6 +128,9 @@ if ($blocked.Count -eq 0) {
     try {
         $env:ZEN_AGENT_M2_DOCKER_LIVE = '1'; $env:ZEN_AGENT_M2_LIVE_RESULT = $resultPath
         $env:ZEN_AGENT_M2_DOCKER_CLI = $DockerCliPath; $env:ZEN_AGENT_M2_ENDPOINT = $Endpoint
+        $env:ZEN_AGENT_M2_CLI_TRUST_ROOT = [IO.Path]::GetFullPath($CliTrustRoot)
+        $env:ZEN_AGENT_M2_CLI_OWNER = $AllowedCliOwner; $env:ZEN_AGENT_M2_CLI_WRITE_PRINCIPAL = $AllowedCliWritePrincipal
+        $env:ZEN_AGENT_M2_PIPE_SERVER_PATH = [IO.Path]::GetFullPath($PipeServerPath); $env:ZEN_AGENT_M2_PIPE_SERVER_SHA256 = $PipeServerSha256
         $env:ZEN_AGENT_M2_IMAGE_DIGEST = $ImageDigest; $env:ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST = [IO.Path]::GetFullPath($ImageIdentityManifest)
         $env:ZEN_AGENT_M2_SERVICE_ROOT = [IO.Path]::GetFullPath($ServiceRoot); $env:ZEN_AGENT_M2_ENDPOINT_OWNER = $AllowedEndpointOwner
         $env:ZEN_AGENT_M2_SERVICE_OWNER = $AllowedServiceRootPrincipal
@@ -126,7 +145,7 @@ if ($blocked.Count -eq 0) {
             foreach ($line in @($log)) { if ([string]$line -match '(?i)(token|secret|password|owner[_-]?token)\s*[=:]') { Add-Blocked 'raw_log_secret_pattern' } }
         }
     } finally {
-        Remove-Item Env:ZEN_AGENT_M2_DOCKER_LIVE,Env:ZEN_AGENT_M2_LIVE_RESULT,Env:ZEN_AGENT_M2_DOCKER_CLI,Env:ZEN_AGENT_M2_ENDPOINT,Env:ZEN_AGENT_M2_IMAGE_DIGEST,Env:ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST,Env:ZEN_AGENT_M2_SERVICE_ROOT,Env:ZEN_AGENT_M2_ENDPOINT_OWNER,Env:ZEN_AGENT_M2_SERVICE_OWNER,Env:ZEN_AGENT_M2_LIVE_PROBE -ErrorAction SilentlyContinue
+        Remove-Item Env:ZEN_AGENT_M2_DOCKER_LIVE,Env:ZEN_AGENT_M2_LIVE_RESULT,Env:ZEN_AGENT_M2_DOCKER_CLI,Env:ZEN_AGENT_M2_CLI_TRUST_ROOT,Env:ZEN_AGENT_M2_CLI_OWNER,Env:ZEN_AGENT_M2_CLI_WRITE_PRINCIPAL,Env:ZEN_AGENT_M2_ENDPOINT,Env:ZEN_AGENT_M2_PIPE_SERVER_PATH,Env:ZEN_AGENT_M2_PIPE_SERVER_SHA256,Env:ZEN_AGENT_M2_IMAGE_DIGEST,Env:ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST,Env:ZEN_AGENT_M2_SERVICE_ROOT,Env:ZEN_AGENT_M2_ENDPOINT_OWNER,Env:ZEN_AGENT_M2_SERVICE_OWNER,Env:ZEN_AGENT_M2_LIVE_PROBE -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $resultPath) { Remove-Item -LiteralPath $resultPath -Force }
     }
 }

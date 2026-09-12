@@ -1,7 +1,9 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -10,14 +12,16 @@ use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
     drive_one_shot_attached, inspect_docker_service_root_policy,
     parse_docker_reconcile_observation, parse_docker_version_identity, reconcile_docker_artifact,
-    reject_hostile_docker_environment, verify_cli_file_identity, DockerAttachedSession,
-    DockerCliTransport, DockerInvocation, DockerReconcileObservation, DockerRecoveryControl,
-    DockerSnapshotRequest, DockerSnapshotStore, ProcessDockerCliTransport,
+    reject_hostile_docker_environment, verify_cli_file_identity,
+    DockerActivationEnvironmentProvider, DockerAttachedSession, DockerCliTransport,
+    DockerInvocation, DockerReconcileObservation, DockerRecoveryControl, DockerSandboxRuntime,
+    DockerServiceRootPolicy, DockerSnapshotRequest, DockerSnapshotStore, ProcessDockerCliTransport,
+    ResolvedActivationEnvironment,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
-    DockerImageIdentityProfileConfig, DockerInodeLimitProfileConfig, DockerPullPolicyProfile,
-    DockerSandboxProfileConfig, NetworkProfile, WorkspaceMountProfile,
+    DockerImageIdentityProfileConfig, DockerInodeLimitProfileConfig, DockerPipeServerProfileConfig,
+    DockerPullPolicyProfile, DockerSandboxProfileConfig, NetworkProfile, WorkspaceMountProfile,
 };
 use zen_agent_domain::{
     ApprovalMode, ApprovalScope, BackendGeneration, BackendKind, BoundedStdioExchange,
@@ -26,15 +30,17 @@ use zen_agent_domain::{
     ProcessOperationKind, ProcessPolicy, ReconcileOutcome, ReconcileRequest, ResourceBinding,
     ResourceIdentity, ResourceLimits, RiskAssessment, RiskClass, SandboxArtifactIdentity,
     SandboxAttestation, SandboxControl, SandboxErrorCode, SandboxExecutionPlan,
-    SandboxExecutionPlanInput, SandboxLeaseId, SandboxPrepareRequest, SandboxRequestIdentity,
-    SandboxRuntimeError, SecurityDigest,
+    SandboxExecutionPlanInput, SandboxLeaseId, SandboxPrepareRequest, SandboxProbeRequest,
+    SandboxRequestIdentity, SandboxRuntimeError, SecurityDigest,
 };
+use zen_agent_ports::SandboxRuntimePort;
 use zen_agent_sandbox_init::WorkloadBundleManifest;
 use zen_agent_sandbox_protocol::{
     activation_request_digest, ActivationMode, Frame, ProtocolLimits,
 };
 
 const SCENARIOS: &[&str] = &[
+    "docker_production_runtime_probe",
     "docker_cli_identity_allowed",
     "docker_hostile_environment_rejected",
     "docker_local_endpoint_identity_allowed",
@@ -230,6 +236,9 @@ fn docker_image_and_live_runner_sources_are_fail_closed() {
         for required in [
             "candidate",
             "docker",
+            "cli_trust",
+            "cli_owner",
+            "cli_write",
             "endpoint",
             "service",
             "image",
@@ -262,6 +271,15 @@ fn docker_image_and_live_runner_sources_are_fail_closed() {
             );
         }
     }
+    assert!(
+        windows.to_ascii_lowercase().contains("pipe_server"),
+        "Windows live input must pin the named-pipe server executable"
+    );
+    assert!(
+        source("crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs")
+            .contains("run_production_control_probe"),
+        "live readiness must execute the production Docker control-plane seam"
+    );
     assert!(
         !source("crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs")
             .contains(concat!("scenario_probe_", "not_implemented")),
@@ -340,6 +358,202 @@ struct LiveWorkloadBundle {
     entrypoint: String,
     arguments: Vec<String>,
     manifest_digest: String,
+}
+
+struct LiveEnvironmentProvider {
+    identity: SecurityDigest,
+}
+
+#[async_trait]
+impl DockerActivationEnvironmentProvider for LiveEnvironmentProvider {
+    fn identity_digest(&self) -> &SecurityDigest {
+        &self.identity
+    }
+
+    async fn resolve(
+        &self,
+        policy: &EnvironmentPolicy,
+        expected_identity: &SecurityDigest,
+    ) -> Result<ResolvedActivationEnvironment, SandboxRuntimeError> {
+        if expected_identity != &self.identity {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        ResolvedActivationEnvironment::new(policy, BTreeMap::new(), BTreeMap::new(), 1024)
+    }
+}
+
+fn run_production_control_probe(version: &serde_json::Value) -> (bool, bool, String) {
+    let required = [
+        "ZEN_AGENT_M2_DOCKER_CLI",
+        "ZEN_AGENT_M2_CLI_TRUST_ROOT",
+        "ZEN_AGENT_M2_CLI_OWNER",
+        "ZEN_AGENT_M2_CLI_WRITE_PRINCIPAL",
+        "ZEN_AGENT_M2_ENDPOINT",
+        "ZEN_AGENT_M2_ENDPOINT_OWNER",
+        "ZEN_AGENT_M2_IMAGE_DIGEST",
+        "ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST",
+        "ZEN_AGENT_M2_SERVICE_ROOT",
+        "ZEN_AGENT_M2_SERVICE_OWNER",
+    ];
+    let values = required
+        .iter()
+        .map(|name| required_environment(name).map(|value| (*name, value)))
+        .collect::<Option<BTreeMap<_, _>>>();
+    let Some(values) = values else {
+        return (false, false, "production_probe_input_missing".to_owned());
+    };
+    let endpoint = &values["ZEN_AGENT_M2_ENDPOINT"];
+    let pipe_servers = if endpoint.starts_with("npipe:") {
+        let Some(path) = required_environment("ZEN_AGENT_M2_PIPE_SERVER_PATH") else {
+            return (false, false, "pipe_server_path_missing".to_owned());
+        };
+        let Some(sha256) = required_environment("ZEN_AGENT_M2_PIPE_SERVER_SHA256") else {
+            return (false, false, "pipe_server_hash_missing".to_owned());
+        };
+        vec![DockerPipeServerProfileConfig {
+            executable_path: path,
+            sha256,
+        }]
+    } else {
+        Vec::new()
+    };
+    let identity_path = Path::new(&values["ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST"]);
+    let identity_bytes = match std::fs::read(identity_path) {
+        Ok(bytes) if !bytes.is_empty() && bytes.len() <= 64 * 1024 => bytes,
+        _ => return (false, false, "identity_manifest_unreadable".to_owned()),
+    };
+    let identity: serde_json::Value = match serde_json::from_slice(&identity_bytes) {
+        Ok(value) => value,
+        Err(_) => return (false, false, "identity_manifest_invalid".to_owned()),
+    };
+    let cli_path = &values["ZEN_AGENT_M2_DOCKER_CLI"];
+    let cli_bytes = match std::fs::read(cli_path) {
+        Ok(bytes) if !bytes.is_empty() && bytes.len() <= 128 * 1024 * 1024 => bytes,
+        _ => return (false, false, "cli_unreadable".to_owned()),
+    };
+    let client_version = string_at(version, &["Client", "Version"]);
+    let server_version = string_at(version, &["Server", "Version"]);
+    let platform = string_at(&identity, &["platform"]);
+    let manifest_digest = string_at(&identity, &["manifest_digest"]);
+    let config_digest = string_at(&identity, &["config_digest"]);
+    if client_version.is_empty()
+        || server_version.is_empty()
+        || platform.is_empty()
+        || manifest_digest.is_empty()
+        || config_digest.is_empty()
+    {
+        return (false, false, "production_probe_identity_missing".to_owned());
+    }
+    let owners = split_principal_set(&values["ZEN_AGENT_M2_CLI_OWNER"]);
+    let writers = split_principal_set(&values["ZEN_AGENT_M2_CLI_WRITE_PRINCIPAL"]);
+    let service_owner = values["ZEN_AGENT_M2_SERVICE_OWNER"].clone();
+    let service_policy = DockerServiceRootPolicy {
+        root: PathBuf::from(&values["ZEN_AGENT_M2_SERVICE_ROOT"]),
+        service_identity: service_owner.clone(),
+        allowed_write_principals: BTreeSet::from([service_owner]),
+    };
+    let config = DockerSandboxProfileConfig {
+        enabled: true,
+        image: values["ZEN_AGENT_M2_IMAGE_DIGEST"].clone(),
+        pull_policy: DockerPullPolicyProfile::Never,
+        daemon: DockerDaemonProfile::LocalOnly,
+        workspace_mount: WorkspaceMountProfile::Policy,
+        read_only_rootfs: true,
+        network: NetworkProfile::None,
+        memory_mb: 64,
+        cpu_millis: 1000,
+        pids_limit: 32,
+        tmpfs_mb: 1,
+        writable_layer_mb: 1,
+        scratch_mb: 1,
+        output_mb: 1,
+        timeout_seconds: 15,
+        max_input_bytes: 1024 * 1024,
+        max_output_bytes: 64 * 1024,
+        cap_drop_all: true,
+        no_new_privileges: true,
+        run_as_non_root: true,
+        control: DockerControlProfileConfig {
+            cli_path: cli_path.clone(),
+            cli_trust_root: values["ZEN_AGENT_M2_CLI_TRUST_ROOT"].clone(),
+            allowed_cli_owners: owners,
+            allowed_cli_write_principals: writers,
+            allowed_cli_versions: BTreeSet::from([client_version, server_version]),
+            cli_sha256: Some(format!("{:x}", Sha256::digest(cli_bytes))),
+            endpoint: endpoint.clone(),
+            allowed_endpoint_owners: split_principal_set(&values["ZEN_AGENT_M2_ENDPOINT_OWNER"]),
+            windows_pipe_servers: pipe_servers,
+            control_timeout_seconds: 15,
+        },
+        image_identity: DockerImageIdentityProfileConfig {
+            platform,
+            index_digest: identity
+                .get("index_digest")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            manifest_digest,
+            config_digest,
+            metadata_path: identity_path.to_string_lossy().into_owned(),
+            metadata_sha256: format!("{:x}", Sha256::digest(&identity_bytes)),
+        },
+        container_identity: DockerContainerIdentityProfileConfig {
+            uid: 65532,
+            gid: 65532,
+        },
+        inode_limits: DockerInodeLimitProfileConfig {
+            tmpfs: 32,
+            scratch: 32,
+            output: 32,
+        },
+        snapshot_max_entries: 64,
+    };
+    let provider = Arc::new(LiveEnvironmentProvider {
+        identity: security_digest(b"v0200-m2-live-environment-provider"),
+    });
+    let runtime = match DockerSandboxRuntime::new(
+        config,
+        service_policy,
+        BackendGeneration::new(7).expect("fixed generation"),
+        Arc::new(ProcessDockerCliTransport),
+        provider,
+    ) {
+        Ok(runtime) => runtime,
+        Err(_) => {
+            return (
+                false,
+                false,
+                "production_runtime_constructor_rejected".to_owned(),
+            )
+        }
+    };
+    let executor = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(executor) => executor,
+        Err(_) => return (false, false, "production_probe_executor_failed".to_owned()),
+    };
+    match executor.block_on(runtime.probe(SandboxProbeRequest {
+        backend: BackendKind::Docker,
+        required_controls: CapabilitySet::new([]),
+    })) {
+        Ok(attestation) => (
+            true,
+            true,
+            attestation.attestation_digest().as_str().to_owned(),
+        ),
+        Err(_) => (false, false, "production_runtime_probe_rejected".to_owned()),
+    }
+}
+
+fn split_principal_set(value: &str) -> BTreeSet<String> {
+    value
+        .split(';')
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn stage_live_workload_bundles(
@@ -538,6 +752,7 @@ fn run_live_preflight() -> LiveResult {
             .get("RepoDigests")
             .and_then(serde_json::Value::as_array)
             .is_some_and(|items| items.iter().any(|item| item.as_str() == image.as_deref()));
+    let production_runtime_probe = run_production_control_probe(&version);
     let local_endpoint = endpoint.as_deref().is_some_and(|value| {
         value == "npipe:////./pipe/docker_engine" || value.starts_with("unix:///")
     });
@@ -590,6 +805,7 @@ fn run_live_preflight() -> LiveResult {
 
     let preflight_ok = preflight_error.is_none();
     let mut implemented = std::collections::BTreeMap::from([
+        ("docker_production_runtime_probe", production_runtime_probe),
         (
             "docker_cli_identity_allowed",
             (preflight_ok, preflight_ok, "cli_preflight".to_owned()),
