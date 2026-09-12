@@ -7,9 +7,10 @@ use async_trait::async_trait;
 use zen_agent_adapters::{
     build_docker_invocation, build_docker_start_invocation, drive_one_shot_attached,
     parse_docker_discovery_ids, parse_docker_reconcile_observation, reconcile_docker_artifact,
-    DockerArtifactState, DockerAttachedProcess, DockerAttachedSession, DockerLocalBreaker,
-    DockerOneShotProtocol, DockerOperation, DockerProcessSessionProtocol,
-    DockerReconcileObservation, DockerRecoveryControl, DockerTransportError,
+    terminate_attached_docker_session, DockerArtifactState, DockerAttachedProcess,
+    DockerAttachedSession, DockerLocalBreaker, DockerOneShotProtocol, DockerOperation,
+    DockerProcessSessionProtocol, DockerReconcileObservation, DockerRecoveryControl,
+    DockerTransportError,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
@@ -122,6 +123,49 @@ struct RecoveryControl {
     events: Mutex<Vec<String>>,
     remove_fails: bool,
     absent: bool,
+}
+
+struct SessionCleanupControl {
+    events: Mutex<Vec<String>>,
+    absent: AtomicBool,
+    remove_fails: bool,
+}
+
+#[async_trait]
+impl DockerRecoveryControl for SessionCleanupControl {
+    async fn observe(
+        &self,
+        _container_id: &str,
+    ) -> Result<Option<DockerReconcileObservation>, SandboxRuntimeError> {
+        unreachable!()
+    }
+
+    async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.events.lock().unwrap().push("rm".to_owned());
+        if self.remove_fails {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::TerminationFailed,
+            ));
+        }
+        self.absent.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn verify_absent(&self, _container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("verify-absent".to_owned());
+        Ok(self.absent.load(Ordering::SeqCst))
+    }
+
+    async fn discover(&self, _service: &str) -> Result<Vec<String>, SandboxRuntimeError> {
+        unreachable!()
+    }
+
+    async fn cleanup_local_artifacts(
+        &self,
+        _request: &ReconcileRequest,
+    ) -> Result<(), SandboxRuntimeError> {
+        unreachable!()
+    }
 }
 
 #[async_trait]
@@ -1045,6 +1089,83 @@ impl DockerAttachedProcess for SharedAttached {
         *self.killed.lock().unwrap() = true;
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn process_session_termination_removes_and_verifies_the_owned_container() {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let killed = Arc::new(Mutex::new(false));
+    let attached = SharedAttached {
+        writes: Arc::clone(&writes),
+        reads: VecDeque::from([Ok(Frame::Ready {
+            pid: 42,
+            executable_identity: "bundle-entry".to_owned(),
+        })]),
+        killed: Arc::clone(&killed),
+    };
+    let limits = ProtocolLimits::new(4096, 4096, 4096, 16).unwrap();
+    let mut session = DockerAttachedSession::start(
+        Box::new(attached),
+        activation(ActivationMode::ProcessSession),
+        limits,
+        16,
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap();
+    let cleanup = SessionCleanupControl {
+        events: Mutex::new(Vec::new()),
+        absent: AtomicBool::new(false),
+        remove_fails: false,
+    };
+
+    terminate_attached_docker_session(&mut session, &"a".repeat(64), &cleanup)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        *cleanup.events.lock().unwrap(),
+        ["verify-absent", "rm", "verify-absent"]
+    );
+    assert!(matches!(
+        writes.lock().unwrap().last(),
+        Some(Frame::Terminate)
+    ));
+    assert!(*killed.lock().unwrap());
+}
+
+#[tokio::test]
+async fn process_session_termination_fails_closed_without_absence_proof() {
+    let attached = SharedAttached {
+        writes: Arc::new(Mutex::new(Vec::new())),
+        reads: VecDeque::from([Ok(Frame::Ready {
+            pid: 42,
+            executable_identity: "bundle-entry".to_owned(),
+        })]),
+        killed: Arc::new(Mutex::new(false)),
+    };
+    let limits = ProtocolLimits::new(4096, 4096, 4096, 16).unwrap();
+    let mut session = DockerAttachedSession::start(
+        Box::new(attached),
+        activation(ActivationMode::ProcessSession),
+        limits,
+        16,
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap();
+    let cleanup = SessionCleanupControl {
+        events: Mutex::new(Vec::new()),
+        absent: AtomicBool::new(false),
+        remove_fails: true,
+    };
+
+    let error = terminate_attached_docker_session(&mut session, &"a".repeat(64), &cleanup)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), SandboxErrorCode::TerminationFailed);
+    assert_eq!(*cleanup.events.lock().unwrap(), ["verify-absent", "rm"]);
 }
 
 #[tokio::test]

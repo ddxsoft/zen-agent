@@ -34,8 +34,8 @@ pub use lifecycle::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
     build_docker_start_invocation, collect_successful_docker_lease, drive_one_shot_attached,
     parse_docker_discovery_ids, parse_docker_reconcile_observation, reconcile_docker_artifact,
-    terminate_prepared_docker_lease, DockerArtifactState, DockerAttachedSession,
-    DockerLifecycleControl, DockerLocalBreaker, DockerOneShotProtocol,
+    terminate_attached_docker_session, terminate_prepared_docker_lease, DockerArtifactState,
+    DockerAttachedSession, DockerLifecycleControl, DockerLocalBreaker, DockerOneShotProtocol,
     DockerProcessSessionProtocol, DockerReconcileObservation, DockerRecoveryControl,
     DockerSuccessfulOutputControl,
 };
@@ -662,15 +662,14 @@ where
                 ));
             }
             if let Err(error) = handle.allows_exchange(&request, time::OffsetDateTime::now_utc()) {
-                entry.attached.terminate().await;
                 drop(entry);
-                self.sessions.lock().await.remove(&key);
+                self.terminate_process_session(handle).await?;
                 return Err(error);
             }
             entry.attached.exchange(request).await
         };
         if result.is_err() {
-            self.sessions.lock().await.remove(&key);
+            self.terminate_process_session(handle).await?;
         }
         result
     }
@@ -680,7 +679,7 @@ where
         handle: &ProcessSessionHandle,
     ) -> Result<(), SandboxRuntimeError> {
         let key = handle.session_id().to_string();
-        let Some(entry) = self.sessions.lock().await.remove(&key) else {
+        let Some(entry) = self.sessions.lock().await.get(&key).cloned() else {
             return Ok(());
         };
         let mut entry = entry.lock().await;
@@ -689,7 +688,22 @@ where
                 SandboxErrorCode::SessionExpired,
             ));
         }
-        entry.attached.terminate().await;
+        let container_id = docker_session_container_id(handle)?;
+        let control = DockerControlPlane::new(
+            self.config.clone(),
+            self.service_root.clone(),
+            self.generation,
+            self.environment_provider_digest.clone(),
+            Arc::clone(&self.transport),
+        );
+        if let Err(error) =
+            terminate_attached_docker_session(&mut entry.attached, container_id, &control).await
+        {
+            self.breaker.open(error.detail());
+            return Err(error);
+        }
+        drop(entry);
+        self.sessions.lock().await.remove(&key);
         Ok(())
     }
 
@@ -713,11 +727,6 @@ where
                 closed.push(key);
             }
         }
-        let mut sessions = self.sessions.lock().await;
-        for key in closed {
-            sessions.remove(&key);
-        }
-        drop(sessions);
         let control = DockerControlPlane::new(
             self.config.clone(),
             self.service_root.clone(),
@@ -726,7 +735,13 @@ where
             Arc::clone(&self.transport),
         );
         match terminate_prepared_docker_lease(prepared, &control).await {
-            Ok(outcome) => Ok(outcome),
+            Ok(outcome) => {
+                let mut sessions = self.sessions.lock().await;
+                for key in closed {
+                    sessions.remove(&key);
+                }
+                Ok(outcome)
+            }
             Err(error) => {
                 self.breaker.open(error.detail());
                 Err(error)
@@ -990,6 +1005,19 @@ fn verify_public_lease(
         ));
     }
     Ok(())
+}
+
+fn docker_session_container_id(handle: &ProcessSessionHandle) -> Result<&str, SandboxRuntimeError> {
+    handle
+        .backend_identity()
+        .strip_prefix("docker-container:v1:")
+        .filter(|value| {
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+        .ok_or_else(|| SandboxRuntimeError::from_code(SandboxErrorCode::TerminationFailed))
 }
 
 fn sync_public_activation_state(

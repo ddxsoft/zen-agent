@@ -269,6 +269,35 @@ pub async fn terminate_prepared_docker_lease<C: DockerRecoveryControl>(
     Ok(prepared.lease_mut().mark_terminated())
 }
 
+pub async fn terminate_attached_docker_session<C: DockerRecoveryControl>(
+    session: &mut DockerAttachedSession,
+    container_id: &str,
+    control: &C,
+) -> Result<(), SandboxRuntimeError> {
+    if !valid_container_id(container_id) {
+        return Err(termination_failed());
+    }
+    session.terminate().await;
+    let already_absent = control
+        .verify_absent(container_id)
+        .await
+        .map_err(|_| termination_failed())?;
+    if !already_absent {
+        control
+            .remove(container_id)
+            .await
+            .map_err(|_| termination_failed())?;
+        if !control
+            .verify_absent(container_id)
+            .await
+            .map_err(|_| termination_failed())?
+        {
+            return Err(termination_failed());
+        }
+    }
+    Ok(())
+}
+
 pub async fn collect_successful_docker_lease<C: DockerSuccessfulOutputControl>(
     prepared: &mut DockerPreparedLease,
     control: &C,
