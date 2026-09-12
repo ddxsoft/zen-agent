@@ -141,17 +141,19 @@ pub use policy::{
 };
 #[cfg(feature = "full")]
 pub use sandbox::docker::{
-    build_docker_create_invocation, build_docker_invocation, inspect_docker_service_root_policy,
-    parse_docker_canary_identity, parse_docker_image_identity, parse_docker_version_identity,
-    prepare_stopped_docker_container, reject_hostile_docker_environment, verify_cli_file_identity,
-    verify_docker_prepared_inspect, verify_local_endpoint_identity,
-    DockerActivationEnvironmentProvider, DockerAttachedProcess, DockerCanaryIdentity,
-    DockerCliTransport, DockerCommandOutput, DockerControlMount, DockerControlPlane,
-    DockerImageIdentity, DockerInvocation, DockerOperation, DockerOutputCandidate,
+    activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
+    build_docker_create_invocation, build_docker_invocation, build_docker_start_invocation,
+    drive_one_shot_attached, inspect_docker_service_root_policy, parse_docker_canary_identity,
+    parse_docker_image_identity, parse_docker_version_identity, prepare_stopped_docker_container,
+    reject_hostile_docker_environment, verify_cli_file_identity, verify_docker_prepared_inspect,
+    verify_local_endpoint_identity, DockerActivationEnvironmentProvider, DockerAttachedProcess,
+    DockerAttachedSession, DockerCanaryIdentity, DockerCliTransport, DockerCommandOutput,
+    DockerControlMount, DockerControlPlane, DockerImageIdentity, DockerInvocation,
+    DockerLifecycleControl, DockerOneShotProtocol, DockerOperation, DockerOutputCandidate,
     DockerOutputLimits, DockerPrepareControl, DockerPreparedLease, DockerPreparedSpecInput,
-    DockerSandboxRuntime, DockerSealedSnapshot, DockerServiceRootPolicy, DockerSnapshotRequest,
-    DockerSnapshotStore, DockerTransportError, DockerVersionIdentity, ProcessDockerCliTransport,
-    ResolvedActivationEnvironment, INIT_PATH,
+    DockerProcessSessionProtocol, DockerSandboxRuntime, DockerSealedSnapshot,
+    DockerServiceRootPolicy, DockerSnapshotRequest, DockerSnapshotStore, DockerTransportError,
+    DockerVersionIdentity, ProcessDockerCliTransport, ResolvedActivationEnvironment, INIT_PATH,
 };
 #[cfg(feature = "full")]
 pub use sqlite::{SqliteFrontierFaultPoint, SqliteRuntimeStateStore};

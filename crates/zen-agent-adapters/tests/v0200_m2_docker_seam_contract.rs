@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use zen_agent_core::{
     DockerSandboxProfileConfig, NetworkProfile, WorkspaceMountProfile,
 };
 use zen_agent_domain::{BackendGeneration, EnvironmentPolicy, SandboxRuntimeError, SecurityDigest};
+use zen_agent_sandbox_protocol::{Frame, ProtocolLimits};
 
 fn digest(fill: char) -> SecurityDigest {
     SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
@@ -77,7 +79,28 @@ fn config(metadata_path: PathBuf) -> DockerSandboxProfileConfig {
 }
 
 struct Attached;
-impl DockerAttachedProcess for Attached {}
+#[async_trait]
+impl DockerAttachedProcess for Attached {
+    async fn write_frame(
+        &mut self,
+        _frame: &Frame,
+        _limits: ProtocolLimits,
+    ) -> Result<(), DockerTransportError> {
+        Err(DockerTransportError::ProtocolFailure)
+    }
+
+    async fn read_frame(&mut self, _limits: ProtocolLimits) -> Result<Frame, DockerTransportError> {
+        Err(DockerTransportError::ProtocolFailure)
+    }
+
+    async fn wait(&mut self) -> Result<i32, DockerTransportError> {
+        Err(DockerTransportError::ProtocolFailure)
+    }
+
+    async fn kill(&mut self) -> Result<(), DockerTransportError> {
+        Ok(())
+    }
+}
 
 struct Transport;
 #[async_trait]
@@ -99,6 +122,33 @@ impl DockerCliTransport for Transport {
 
 struct EnvironmentProvider {
     identity: SecurityDigest,
+}
+
+struct DriftingEnvironmentProvider {
+    initial: SecurityDigest,
+    drifted: SecurityDigest,
+    drifted_now: AtomicBool,
+    resolve_calls: AtomicUsize,
+}
+
+#[async_trait]
+impl DockerActivationEnvironmentProvider for DriftingEnvironmentProvider {
+    fn identity_digest(&self) -> &SecurityDigest {
+        if self.drifted_now.load(Ordering::SeqCst) {
+            &self.drifted
+        } else {
+            &self.initial
+        }
+    }
+
+    async fn resolve(
+        &self,
+        policy: &EnvironmentPolicy,
+        _expected_identity: &SecurityDigest,
+    ) -> Result<ResolvedActivationEnvironment, SandboxRuntimeError> {
+        self.resolve_calls.fetch_add(1, Ordering::SeqCst);
+        ResolvedActivationEnvironment::new(policy, BTreeMap::new(), BTreeMap::new(), 1024)
+    }
 }
 
 #[async_trait]
@@ -150,6 +200,13 @@ fn docker_invocation_and_environment_are_bounded_and_redacted() {
     )
     .unwrap();
     assert!(!format!("{resolved:?}").contains("super-secret-value"));
+    assert_eq!(
+        resolved.protocol_environment().unwrap(),
+        BTreeMap::from([
+            ("MODE".to_owned(), "test".to_owned()),
+            ("TOKEN".to_owned(), "super-secret-value".to_owned()),
+        ])
+    );
     assert!(ResolvedActivationEnvironment::new(
         &policy,
         BTreeMap::from([("EXTRA".to_owned(), Vec::new())]),
@@ -157,6 +214,15 @@ fn docker_invocation_and_environment_are_bounded_and_redacted() {
         64,
     )
     .is_err());
+
+    let invalid_utf8 = ResolvedActivationEnvironment::new(
+        &EnvironmentPolicy::new(["MODE".to_owned()], []).unwrap(),
+        BTreeMap::from([("MODE".to_owned(), vec![0xff])]),
+        BTreeMap::new(),
+        64,
+    )
+    .unwrap();
+    assert!(invalid_utf8.protocol_environment().is_err());
 }
 
 #[test]
@@ -198,4 +264,40 @@ fn docker_runtime_constructor_is_fail_closed_and_does_not_spawn() {
         }),
     )
     .is_err());
+}
+
+#[tokio::test]
+async fn environment_provider_identity_drift_fails_before_resolution() {
+    let root = tempfile::tempdir().unwrap();
+    let identity_path = root.path().join("image-identity.json");
+    std::fs::write(&identity_path, b"{}").unwrap();
+    let provider = Arc::new(DriftingEnvironmentProvider {
+        initial: digest('e'),
+        drifted: digest('f'),
+        drifted_now: AtomicBool::new(false),
+        resolve_calls: AtomicUsize::new(0),
+    });
+    let runtime = DockerSandboxRuntime::new(
+        config(identity_path),
+        DockerServiceRootPolicy {
+            root: root.path().to_path_buf(),
+            service_identity: "service-owner".to_owned(),
+            allowed_write_principals: BTreeSet::from(["service-owner".to_owned()]),
+        },
+        BackendGeneration::new(1).unwrap(),
+        Arc::new(Transport),
+        Arc::clone(&provider),
+    )
+    .unwrap();
+    provider.drifted_now.store(true, Ordering::SeqCst);
+
+    let error = runtime
+        .resolve_activation_environment(&EnvironmentPolicy::empty(), 1024)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.code(),
+        zen_agent_domain::SandboxErrorCode::ExecutionPlanStale
+    );
+    assert_eq!(provider.resolve_calls.load(Ordering::SeqCst), 0);
 }

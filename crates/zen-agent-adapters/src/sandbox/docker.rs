@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -7,12 +7,16 @@ use std::time::Duration;
 use async_trait::async_trait;
 use zen_agent_core::DockerSandboxProfileConfig;
 use zen_agent_domain::{
-    BackendGeneration, EnvironmentPolicy, SandboxErrorCode, SandboxExecutionPlan,
-    SandboxPrepareRequest, SandboxRuntimeError, SecurityDigest,
+    BackendGeneration, BoundedStdioExchange, BoundedStdioReply, EnvironmentPolicy,
+    ProcessSessionHandle, ProcessSessionId, SandboxErrorCode, SandboxExecRequest,
+    SandboxExecResult, SandboxExecutionPlan, SandboxPrepareRequest, SandboxRuntimeError,
+    SecurityDigest,
 };
+use zen_agent_sandbox_protocol::{Frame, ProtocolLimits};
 
 pub mod control;
 pub mod inspect;
+pub mod lifecycle;
 pub mod prepare;
 pub mod snapshot;
 pub mod spec;
@@ -23,6 +27,11 @@ pub use control::{
     DockerOperation, DockerVersionIdentity, ProcessDockerCliTransport,
 };
 pub use inspect::verify_docker_prepared_inspect;
+pub use lifecycle::{
+    activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
+    build_docker_start_invocation, drive_one_shot_attached, DockerAttachedSession,
+    DockerLifecycleControl, DockerOneShotProtocol, DockerProcessSessionProtocol,
+};
 pub use prepare::{prepare_stopped_docker_container, DockerPrepareControl, DockerPreparedLease};
 pub use snapshot::{
     inspect_docker_service_root_policy, DockerControlMount, DockerOutputCandidate,
@@ -167,7 +176,20 @@ impl fmt::Display for DockerTransportError {
 
 impl std::error::Error for DockerTransportError {}
 
-pub trait DockerAttachedProcess: Send {}
+#[async_trait]
+pub trait DockerAttachedProcess: Send {
+    async fn write_frame(
+        &mut self,
+        frame: &Frame,
+        limits: ProtocolLimits,
+    ) -> Result<(), DockerTransportError>;
+
+    async fn read_frame(&mut self, limits: ProtocolLimits) -> Result<Frame, DockerTransportError>;
+
+    async fn wait(&mut self) -> Result<i32, DockerTransportError>;
+
+    async fn kill(&mut self) -> Result<(), DockerTransportError>;
+}
 
 #[async_trait]
 pub trait DockerCliTransport: Send + Sync {
@@ -249,6 +271,21 @@ impl ResolvedActivationEnvironment {
                 .collect(),
         })
     }
+
+    pub fn protocol_environment(&self) -> Result<BTreeMap<String, String>, SandboxRuntimeError> {
+        let mut environment = BTreeMap::new();
+        for (name, value) in self.variables.iter().chain(&self.secrets) {
+            let value = std::str::from_utf8(&value.0).map_err(|_| {
+                SandboxRuntimeError::from_code(SandboxErrorCode::ExecutionPlanStale)
+            })?;
+            if environment.insert(name.clone(), value.to_owned()).is_some() {
+                return Err(SandboxRuntimeError::from_code(
+                    SandboxErrorCode::ExecutionPlanStale,
+                ));
+            }
+        }
+        Ok(environment)
+    }
 }
 
 #[async_trait]
@@ -275,7 +312,13 @@ pub struct DockerSandboxRuntime<T, E> {
     generation: BackendGeneration,
     environment_provider_digest: SecurityDigest,
     transport: Arc<T>,
-    _environment_provider: Arc<E>,
+    environment_provider: Arc<E>,
+    sessions: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<RuntimeSession>>>>,
+}
+
+struct RuntimeSession {
+    handle: ProcessSessionHandle,
+    attached: DockerAttachedSession,
 }
 
 impl<T, E> DockerSandboxRuntime<T, E>
@@ -314,7 +357,8 @@ where
             generation,
             environment_provider_digest,
             transport,
-            _environment_provider: environment_provider,
+            environment_provider,
+            sessions: tokio::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -332,6 +376,40 @@ where
 
     pub fn service_root(&self) -> &DockerServiceRootPolicy {
         &self.service_root
+    }
+
+    pub async fn resolve_activation_environment(
+        &self,
+        policy: &EnvironmentPolicy,
+        max_bytes: usize,
+    ) -> Result<BTreeMap<String, String>, SandboxRuntimeError> {
+        if self.environment_provider.identity_digest() != &self.environment_provider_digest {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        let resolved = self
+            .environment_provider
+            .resolve(policy, &self.environment_provider_digest)
+            .await?;
+        if self.environment_provider.identity_digest() != &self.environment_provider_digest {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        let environment = resolved.protocol_environment()?;
+        let total = environment.iter().try_fold(0usize, |total, (name, value)| {
+            total.checked_add(name.len())?.checked_add(value.len())
+        });
+        if max_bytes == 0
+            || max_bytes > MAX_INVOCATION_STDIN_BYTES
+            || total.is_none_or(|n| n > max_bytes)
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::LeaseStateInvalid,
+            ));
+        }
+        Ok(environment)
     }
 
     /// Produces a stopped, fully inspected container plus the exact evidence record that the
@@ -382,6 +460,132 @@ where
             &control,
         )
         .await
+    }
+
+    pub async fn activate_prepared_one_shot(
+        &self,
+        prepared: &mut DockerPreparedLease,
+        request: SandboxExecRequest,
+    ) -> Result<SandboxExecResult, SandboxRuntimeError> {
+        let environment = self
+            .resolve_activation_environment(
+                prepared.environment_policy(),
+                usize::try_from(prepared.max_input_bytes()).unwrap_or(usize::MAX),
+            )
+            .await?;
+        let control = DockerControlPlane::new(
+            self.config.clone(),
+            self.service_root.clone(),
+            self.generation,
+            self.environment_provider_digest.clone(),
+            Arc::clone(&self.transport),
+        );
+        activate_prepared_docker_one_shot(
+            &self.config,
+            &self.service_root.root.join("docker-control-config"),
+            prepared,
+            request,
+            environment,
+            &control,
+        )
+        .await
+    }
+
+    pub async fn activate_prepared_process_session(
+        &self,
+        prepared: &mut DockerPreparedLease,
+        request: SandboxExecRequest,
+    ) -> Result<ProcessSessionHandle, SandboxRuntimeError> {
+        let max_reply_bytes = request.max_output_bytes();
+        let max_exchange_bytes = prepared.max_input_bytes().min(1024 * 1024);
+        let environment = self
+            .resolve_activation_environment(
+                prepared.environment_policy(),
+                usize::try_from(prepared.max_input_bytes()).unwrap_or(usize::MAX),
+            )
+            .await?;
+        let control = DockerControlPlane::new(
+            self.config.clone(),
+            self.service_root.clone(),
+            self.generation,
+            self.environment_provider_digest.clone(),
+            Arc::clone(&self.transport),
+        );
+        let attached = activate_prepared_docker_process_session(
+            &self.config,
+            &self.service_root.root.join("docker-control-config"),
+            prepared,
+            request,
+            environment,
+            &control,
+        )
+        .await?;
+        let handle = ProcessSessionHandle::from_running_lease(
+            ProcessSessionId::new(),
+            prepared.lease(),
+            format!("docker-container:v1:{}", prepared.container_id()),
+            time::OffsetDateTime::now_utc(),
+            max_exchange_bytes,
+            max_reply_bytes,
+        )?;
+        let key = handle.session_id().to_string();
+        let entry = Arc::new(tokio::sync::Mutex::new(RuntimeSession {
+            handle: handle.clone(),
+            attached,
+        }));
+        if self.sessions.lock().await.insert(key, entry).is_some() {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::LeaseStateInvalid,
+            ));
+        }
+        Ok(handle)
+    }
+
+    pub async fn exchange_process_session(
+        &self,
+        handle: &ProcessSessionHandle,
+        request: BoundedStdioExchange,
+    ) -> Result<BoundedStdioReply, SandboxRuntimeError> {
+        handle.allows_exchange(&request, time::OffsetDateTime::now_utc())?;
+        let key = handle.session_id().to_string();
+        let entry = self
+            .sessions
+            .lock()
+            .await
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| SandboxRuntimeError::from_code(SandboxErrorCode::SessionExpired))?;
+        let result = {
+            let mut entry = entry.lock().await;
+            if &entry.handle != handle {
+                return Err(SandboxRuntimeError::from_code(
+                    SandboxErrorCode::SessionExpired,
+                ));
+            }
+            entry.attached.exchange(request).await
+        };
+        if result.is_err() {
+            self.sessions.lock().await.remove(&key);
+        }
+        result
+    }
+
+    pub async fn terminate_process_session(
+        &self,
+        handle: &ProcessSessionHandle,
+    ) -> Result<(), SandboxRuntimeError> {
+        let key = handle.session_id().to_string();
+        let Some(entry) = self.sessions.lock().await.remove(&key) else {
+            return Ok(());
+        };
+        let mut entry = entry.lock().await;
+        if &entry.handle != handle {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::SessionExpired,
+            ));
+        }
+        entry.attached.terminate().await;
+        Ok(())
     }
 }
 

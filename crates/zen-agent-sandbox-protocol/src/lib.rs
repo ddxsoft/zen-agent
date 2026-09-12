@@ -49,7 +49,7 @@ pub enum ActivationMode {
     ProcessSession,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Frame {
     Activate {
         request_digest: String,
@@ -89,6 +89,81 @@ pub enum Frame {
     ProtocolError {
         code: String,
     },
+}
+
+impl fmt::Debug for Frame {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Activate {
+                request_digest,
+                mode,
+                argv,
+                working_directory,
+                environment,
+                max_output_bytes,
+                ttl_ms,
+                stdin,
+            } => formatter
+                .debug_struct("Activate")
+                .field("request_digest", request_digest)
+                .field("mode", mode)
+                .field("argv", argv)
+                .field("working_directory", working_directory)
+                .field("environment_names", &environment.keys().collect::<Vec<_>>())
+                .field("max_output_bytes", max_output_bytes)
+                .field("ttl_ms", ttl_ms)
+                .field("stdin_bytes", &stdin.len())
+                .finish(),
+            Self::Ready {
+                pid,
+                executable_identity,
+            } => formatter
+                .debug_struct("Ready")
+                .field("pid", pid)
+                .field("executable_identity", executable_identity)
+                .finish(),
+            Self::Exchange {
+                exchange_id,
+                timeout_ms,
+                payload,
+            } => formatter
+                .debug_struct("Exchange")
+                .field("exchange_id", exchange_id)
+                .field("timeout_ms", timeout_ms)
+                .field("payload_bytes", &payload.len())
+                .finish(),
+            Self::Stdout {
+                exchange_id,
+                payload,
+            } => formatter
+                .debug_struct("Stdout")
+                .field("exchange_id", exchange_id)
+                .field("payload_bytes", &payload.len())
+                .finish(),
+            Self::Stderr {
+                exchange_id,
+                payload,
+            } => formatter
+                .debug_struct("Stderr")
+                .field("exchange_id", exchange_id)
+                .field("payload_bytes", &payload.len())
+                .finish(),
+            Self::ReplyEnd {
+                exchange_id,
+                truncated,
+            } => formatter
+                .debug_struct("ReplyEnd")
+                .field("exchange_id", exchange_id)
+                .field("truncated", truncated)
+                .finish(),
+            Self::Exit { code } => formatter.debug_struct("Exit").field("code", code).finish(),
+            Self::Terminate => formatter.write_str("Terminate"),
+            Self::ProtocolError { code } => formatter
+                .debug_struct("ProtocolError")
+                .field("code", code)
+                .finish(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

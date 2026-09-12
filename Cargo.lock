@@ -5350,6 +5350,7 @@ dependencies = [
  "zen-agent-core",
  "zen-agent-domain",
  "zen-agent-ports",
+ "zen-agent-sandbox-protocol",
 ]
 
 [[package]]

@@ -250,3 +250,21 @@ fn unsolicited_output_is_bounded_and_does_not_complete_an_exchange() {
         ProtocolViolation::AggregateOutputLimit
     );
 }
+
+#[test]
+fn activation_debug_output_never_contains_environment_values_or_stdin() {
+    let frame = Frame::Activate {
+        request_digest: format!("sha256:{}", "a".repeat(64)),
+        mode: ActivationMode::OneShot,
+        argv: vec!["/.zen-bundle/tool".to_owned()],
+        working_directory: "/workspace".to_owned(),
+        environment: BTreeMap::from([("TOKEN".to_owned(), "super-secret".to_owned())]),
+        max_output_bytes: 1024,
+        ttl_ms: None,
+        stdin: b"private-input".to_vec(),
+    };
+    let debug = format!("{frame:?}");
+    assert!(!debug.contains("super-secret"));
+    assert!(!debug.contains("private-input"));
+    assert!(debug.contains("TOKEN"));
+}

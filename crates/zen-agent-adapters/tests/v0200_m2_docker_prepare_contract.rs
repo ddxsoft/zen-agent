@@ -1,12 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
+    activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
     build_docker_create_invocation, inspect_docker_service_root_policy,
-    prepare_stopped_docker_container, verify_docker_prepared_inspect, DockerCommandOutput,
-    DockerInvocation, DockerPrepareControl, DockerPreparedSpecInput, DockerSnapshotStore,
+    prepare_stopped_docker_container, verify_docker_prepared_inspect, DockerAttachedProcess,
+    DockerCommandOutput, DockerInvocation, DockerLifecycleControl, DockerPrepareControl,
+    DockerPreparedLease, DockerPreparedSpecInput, DockerSnapshotStore, DockerTransportError,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
@@ -14,14 +16,15 @@ use zen_agent_core::{
     DockerSandboxProfileConfig, NetworkProfile, WorkspaceMountProfile,
 };
 use zen_agent_domain::{
-    ApprovalMode, ApprovalScope, BackendGeneration, CapabilitySet, EnvironmentPolicy,
-    ExecutionIdentity, ExecutionMode, ExecutionOrigin, LeaseNonce, LeaseOwnerToken, MountAccess,
-    MountRule, NetworkMode, ProcessOperationKind, ProcessPolicy, ReconcileRequest, ResourceBinding,
-    ResourceIdentity, ResourceLimits, RiskAssessment, RiskClass, SandboxAttestation,
-    SandboxControl, SandboxErrorCode, SandboxExecutionPlan, SandboxExecutionPlanInput,
-    SandboxLeaseId, SandboxLeaseState, SandboxPrepareRequest, SandboxRequestIdentity,
-    SandboxRuntimeError, SecurityDigest,
+    ApprovalMode, ApprovalScope, BackendGeneration, BoundedStdioExchange, CapabilitySet,
+    EnvironmentPolicy, ExecutionIdentity, ExecutionMode, ExecutionOrigin, LeaseNonce,
+    LeaseOwnerToken, MountAccess, MountRule, NetworkMode, ProcessOperationKind, ProcessPolicy,
+    ReconcileRequest, ResourceBinding, ResourceIdentity, ResourceLimits, RiskAssessment, RiskClass,
+    SandboxAttestation, SandboxControl, SandboxErrorCode, SandboxExecRequest, SandboxExecutionPlan,
+    SandboxExecutionPlanInput, SandboxLeaseId, SandboxLeaseState, SandboxPrepareRequest,
+    SandboxRequestIdentity, SandboxRuntimeError, SecurityDigest,
 };
+use zen_agent_sandbox_protocol::{Frame, ProtocolLimits};
 
 fn digest(fill: char) -> SecurityDigest {
     SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
@@ -543,6 +546,67 @@ impl DockerPrepareControl for ScriptedPrepareControl {
     }
 }
 
+struct LifecycleAttached {
+    frames: VecDeque<Result<Frame, DockerTransportError>>,
+}
+
+#[async_trait]
+impl DockerAttachedProcess for LifecycleAttached {
+    async fn write_frame(
+        &mut self,
+        _frame: &Frame,
+        _limits: ProtocolLimits,
+    ) -> Result<(), DockerTransportError> {
+        Ok(())
+    }
+
+    async fn read_frame(&mut self, _limits: ProtocolLimits) -> Result<Frame, DockerTransportError> {
+        self.frames
+            .pop_front()
+            .unwrap_or(Err(DockerTransportError::ProtocolFailure))
+    }
+
+    async fn wait(&mut self) -> Result<i32, DockerTransportError> {
+        Ok(0)
+    }
+
+    async fn kill(&mut self) -> Result<(), DockerTransportError> {
+        Ok(())
+    }
+}
+
+struct ScriptedLifecycleControl {
+    events: Mutex<Vec<String>>,
+    frames: Mutex<Option<VecDeque<Result<Frame, DockerTransportError>>>>,
+}
+
+#[async_trait]
+impl DockerLifecycleControl for ScriptedLifecycleControl {
+    async fn revalidate(
+        &self,
+        _profile: &DockerSandboxProfileConfig,
+        prepared: &DockerPreparedLease,
+    ) -> Result<(), SandboxRuntimeError> {
+        self.events.lock().unwrap().push("revalidate".to_owned());
+        prepared.snapshot().revalidate()
+    }
+
+    async fn start(
+        &self,
+        _invocation: DockerInvocation,
+    ) -> Result<Box<dyn DockerAttachedProcess>, SandboxRuntimeError> {
+        self.events.lock().unwrap().push("start".to_owned());
+        Ok(Box::new(LifecycleAttached {
+            frames: self.frames.lock().unwrap().take().unwrap(),
+        }))
+    }
+
+    async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.events.lock().unwrap().push("rm".to_owned());
+        Ok(())
+    }
+}
+
 #[tokio::test]
 async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence() {
     let source = tempfile::tempdir().unwrap();
@@ -576,7 +640,7 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
         .to_path_buf();
     let control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
     let request = prepare_request();
-    let prepared = prepare_stopped_docker_container(
+    let mut prepared = prepare_stopped_docker_container(
         &profile(
             &std::env::current_exe().unwrap(),
             &service.path().join("identity.json"),
@@ -658,6 +722,185 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
             "{field}"
         );
     }
+
+    let lifecycle = ScriptedLifecycleControl {
+        events: Mutex::new(Vec::new()),
+        frames: Mutex::new(Some(VecDeque::from([
+            Ok(Frame::Ready {
+                pid: 42,
+                executable_identity: bytes_digest(b"abc").as_str().to_owned(),
+            }),
+            Ok(Frame::Stdout {
+                exchange_id: None,
+                payload: b"ok".to_vec(),
+            }),
+            Ok(Frame::Exit { code: 0 }),
+        ]))),
+    };
+    let exec =
+        SandboxExecRequest::new(vec!["/.zen-bundle/tool".to_owned()], Vec::new(), 65_536).unwrap();
+    let mismatch = activate_prepared_docker_one_shot(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        &mut prepared,
+        SandboxExecRequest::new(vec!["/.zen-bundle/other".to_owned()], Vec::new(), 65_536).unwrap(),
+        BTreeMap::new(),
+        &lifecycle,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(mismatch.code(), SandboxErrorCode::ExecutionPlanStale);
+    assert!(lifecycle.events.lock().unwrap().is_empty());
+    let result = activate_prepared_docker_one_shot(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        &mut prepared,
+        exec,
+        BTreeMap::new(),
+        &lifecycle,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.stdout(), b"ok");
+    assert_eq!(prepared.lease().state(), SandboxLeaseState::Running);
+    assert_eq!(
+        lifecycle.events.lock().unwrap().as_slice(),
+        ["revalidate", "start"]
+    );
+
+    let replay = activate_prepared_docker_one_shot(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        &mut prepared,
+        SandboxExecRequest::new(vec!["/.zen-bundle/tool".to_owned()], Vec::new(), 65_536).unwrap(),
+        BTreeMap::new(),
+        &lifecycle,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(replay.code(), SandboxErrorCode::LeaseStateInvalid);
+    assert_eq!(
+        lifecycle
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| event.as_str() == "start")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn prepared_process_session_starts_once_and_reuses_the_attached_stream() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::create_dir(source.path().join("src")).unwrap();
+    std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(
+        inspect_docker_service_root_policy(service.path()).unwrap(),
+        16,
+    )
+    .unwrap();
+    let attestation = prepared_attestation();
+    let plan = prepared_plan_with_mode(
+        source.path(),
+        &attestation,
+        "/workspace",
+        ExecutionMode::ProcessSession,
+    );
+    let approved = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )
+        .unwrap();
+    let control_root = sealed.control_mounts()[0]
+        .host_path()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let prepare_control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
+    let mut prepared = prepare_stopped_docker_container(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &plan,
+        &attestation,
+        prepare_request(),
+        sealed,
+        &prepare_control,
+    )
+    .await
+    .unwrap();
+    let lifecycle = ScriptedLifecycleControl {
+        events: Mutex::new(Vec::new()),
+        frames: Mutex::new(Some(VecDeque::from([
+            Ok(Frame::Ready {
+                pid: 42,
+                executable_identity: bytes_digest(b"abc").as_str().to_owned(),
+            }),
+            Ok(Frame::Stdout {
+                exchange_id: Some(1),
+                payload: b"reply".to_vec(),
+            }),
+            Ok(Frame::ReplyEnd {
+                exchange_id: 1,
+                truncated: false,
+            }),
+        ]))),
+    };
+    let exec =
+        SandboxExecRequest::new(vec!["/.zen-bundle/tool".to_owned()], Vec::new(), 65_536).unwrap();
+    let mut session = activate_prepared_docker_process_session(
+        &profile(
+            &std::env::current_exe().unwrap(),
+            &service.path().join("identity.json"),
+        ),
+        &service.path().join("docker-config"),
+        &mut prepared,
+        exec,
+        BTreeMap::new(),
+        &lifecycle,
+    )
+    .await
+    .unwrap();
+    let reply = session
+        .exchange(BoundedStdioExchange::new(b"request".to_vec(), 100, 65_536).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(reply.payload(), b"reply");
+    assert_eq!(prepared.lease().state(), SandboxLeaseState::Running);
+    assert_eq!(
+        lifecycle
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| event.as_str() == "start")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -911,13 +1154,22 @@ fn prepared_attestation() -> SandboxAttestation {
 }
 
 fn prepared_plan(root: &std::path::Path, attestation: &SandboxAttestation) -> SandboxExecutionPlan {
-    prepared_plan_with_mount_target(root, attestation, "/workspace")
+    prepared_plan_with_mode(root, attestation, "/workspace", ExecutionMode::OneShot)
 }
 
 fn prepared_plan_with_mount_target(
     root: &std::path::Path,
     attestation: &SandboxAttestation,
     mount_target: &str,
+) -> SandboxExecutionPlan {
+    prepared_plan_with_mode(root, attestation, mount_target, ExecutionMode::OneShot)
+}
+
+fn prepared_plan_with_mode(
+    root: &std::path::Path,
+    attestation: &SandboxAttestation,
+    mount_target: &str,
+    mode: ExecutionMode,
 ) -> SandboxExecutionPlan {
     let root_binding = snapshot_binding(root, directory_digest(root));
     let source_binding = snapshot_binding(&root.join("src"), directory_digest(&root.join("src")));
@@ -958,11 +1210,11 @@ fn prepared_plan_with_mount_target(
         resources: profile_limits(),
         process: ProcessPolicy {
             operation: ProcessOperationKind::OpaqueShell,
-            mode: ExecutionMode::OneShot,
+            mode,
             allow_children: true,
             kill_process_tree: true,
         },
-        process_session_ttl_seconds: None,
+        process_session_ttl_seconds: (mode == ExecutionMode::ProcessSession).then_some(60),
         normalized_action_digest: digest('2'),
         risk: RiskAssessment::new([RiskClass::ProcessExecute], ["sandbox.process"]).unwrap(),
         approval_mode: ApprovalMode::ApproveOnce,

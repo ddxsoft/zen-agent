@@ -17,7 +17,8 @@ use zen_agent_domain::{
 
 use super::{
     DockerAttachedProcess, DockerCliTransport, DockerCommandOutput, DockerInvocation,
-    DockerPrepareControl, DockerServiceRootPolicy, DockerTransportError,
+    DockerLifecycleControl, DockerPrepareControl, DockerPreparedLease, DockerServiceRootPolicy,
+    DockerTransportError,
 };
 
 const HOSTILE_ENVIRONMENT: &[&str] = &[
@@ -1037,9 +1038,56 @@ fn windows_handle_file_identity(
 
 pub struct ProcessDockerCliTransport;
 pub struct ProcessDockerAttachedProcess {
-    _child: tokio::process::Child,
+    child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    stdout: tokio::process::ChildStdout,
+    stderr: Option<tokio::task::JoinHandle<Result<Vec<u8>, DockerTransportError>>>,
 }
-impl DockerAttachedProcess for ProcessDockerAttachedProcess {}
+
+#[async_trait]
+impl DockerAttachedProcess for ProcessDockerAttachedProcess {
+    async fn write_frame(
+        &mut self,
+        frame: &zen_agent_sandbox_protocol::Frame,
+        limits: zen_agent_sandbox_protocol::ProtocolLimits,
+    ) -> Result<(), DockerTransportError> {
+        zen_agent_sandbox_protocol::write_frame(&mut self.stdin, frame, limits)
+            .await
+            .map_err(|_| DockerTransportError::ProtocolFailure)
+    }
+
+    async fn read_frame(
+        &mut self,
+        limits: zen_agent_sandbox_protocol::ProtocolLimits,
+    ) -> Result<zen_agent_sandbox_protocol::Frame, DockerTransportError> {
+        zen_agent_sandbox_protocol::read_frame(&mut self.stdout, limits)
+            .await
+            .map_err(|_| DockerTransportError::ProtocolFailure)
+    }
+
+    async fn wait(&mut self) -> Result<i32, DockerTransportError> {
+        let status = self
+            .child
+            .wait()
+            .await
+            .map_err(|_| DockerTransportError::ProtocolFailure)?;
+        if let Some(stderr) = self.stderr.take() {
+            stderr
+                .await
+                .map_err(|_| DockerTransportError::ProtocolFailure)??;
+        }
+        Ok(status.code().unwrap_or(255))
+    }
+
+    async fn kill(&mut self) -> Result<(), DockerTransportError> {
+        let _ = self.child.kill().await;
+        let _ = self.child.wait().await;
+        if let Some(stderr) = self.stderr.take() {
+            let _ = stderr.await;
+        }
+        Ok(())
+    }
+}
 
 #[async_trait]
 impl DockerCliTransport for ProcessDockerCliTransport {
@@ -1137,10 +1185,29 @@ impl DockerCliTransport for ProcessDockerCliTransport {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let child = command
+        let mut child = command
             .spawn()
             .map_err(|_| DockerTransportError::SpawnFailed)?;
-        Ok(Box::new(ProcessDockerAttachedProcess { _child: child }))
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or(DockerTransportError::SpawnFailed)?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or(DockerTransportError::SpawnFailed)?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or(DockerTransportError::SpawnFailed)?;
+        let max_stderr_bytes = invocation.max_output_bytes();
+        let stderr = tokio::spawn(read_bounded_output(stderr, max_stderr_bytes));
+        Ok(Box::new(ProcessDockerAttachedProcess {
+            child,
+            stdin,
+            stdout,
+            stderr: Some(stderr),
+        }))
     }
 }
 
@@ -1265,6 +1332,57 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             return Err(backend_unavailable());
         }
         Ok(output)
+    }
+
+    async fn spawn_prebuilt_start(
+        &self,
+        invocation: DockerInvocation,
+    ) -> Result<Box<dyn DockerAttachedProcess>, SandboxRuntimeError> {
+        let control_dir = self.service_root.root.join("docker-control-config");
+        let control_dir_text = control_dir.to_string_lossy().into_owned();
+        let expected_prefix = [
+            "--host",
+            self.config.control.endpoint.as_str(),
+            "--config",
+            control_dir_text.as_str(),
+            "start",
+            "--attach",
+            "--interactive",
+        ];
+        if invocation.program() != Path::new(&self.config.control.cli_path)
+            || invocation.argv().len() != expected_prefix.len() + 1
+            || !invocation
+                .argv()
+                .iter()
+                .take(expected_prefix.len())
+                .map(String::as_str)
+                .eq(expected_prefix)
+            || validate_container_id(&invocation.argv()[expected_prefix.len()]).is_err()
+            || invocation.environment() != &sanitized_platform_environment()
+            || !invocation.env_clear()
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::StartAmbiguous,
+            ));
+        }
+        let parent = std::env::vars().collect::<BTreeMap<_, _>>();
+        reject_hostile_docker_environment(&parent).map_err(|_| backend_unavailable())?;
+        verify_cli_file_identity(&self.config)?;
+        verify_cli_authority(&self.config, &self.service_root)?;
+        let endpoint_before = verify_local_endpoint_identity(&self.config)?;
+        ensure_empty_control_directory(&control_dir, &self.service_root.root)?;
+        let mut attached = self
+            .transport
+            .spawn_attached(invocation)
+            .await
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::StartAmbiguous))?;
+        if verify_local_endpoint_identity(&self.config)? != endpoint_before {
+            let _ = attached.kill().await;
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::StartAmbiguous,
+            ));
+        }
+        Ok(attached)
     }
     pub async fn probe(
         &self,
@@ -1399,6 +1517,57 @@ impl<T: DockerCliTransport> DockerPrepareControl for DockerControlPlane<T> {
             container_id.to_owned(),
         ))
         .await
+    }
+
+    async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.invoke(DockerOperation::Remove(container_id.to_owned()))
+            .await
+            .map(|_| ())
+    }
+}
+
+#[async_trait]
+impl<T: DockerCliTransport> DockerLifecycleControl for DockerControlPlane<T> {
+    async fn revalidate(
+        &self,
+        profile: &DockerSandboxProfileConfig,
+        prepared: &DockerPreparedLease,
+    ) -> Result<(), SandboxRuntimeError> {
+        if profile != &self.config {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        let image = self.invoke_raw(DockerOperation::ImageInspect).await?;
+        if image.exit_code != 0 {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ImageUnavailable,
+            ));
+        }
+        let manifest = read_stable_path(
+            Path::new(&self.config.image_identity.metadata_path),
+            64 * 1024,
+        )?;
+        parse_docker_image_identity(&image.stdout, &manifest, &self.config)?;
+        let inspected = self
+            .invoke(DockerOperation::PreparedContainerInspect(
+                prepared.container_id().to_owned(),
+            ))
+            .await?;
+        super::verify_docker_prepared_inspect(
+            &inspected.stdout,
+            prepared.container_id(),
+            &self.config,
+            prepared.spec_input(),
+        )
+        .map(|_| ())
+    }
+
+    async fn start(
+        &self,
+        invocation: DockerInvocation,
+    ) -> Result<Box<dyn DockerAttachedProcess>, SandboxRuntimeError> {
+        self.spawn_prebuilt_start(invocation).await
     }
 
     async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError> {

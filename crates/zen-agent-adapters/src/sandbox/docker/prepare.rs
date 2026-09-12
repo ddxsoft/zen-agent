@@ -32,6 +32,13 @@ pub struct DockerPreparedLease {
     record: PreparedEvidenceRecord,
     container_id: String,
     snapshot: DockerSealedSnapshot,
+    spec_input: DockerPreparedSpecInput,
+    working_directory: String,
+    executable_identity: String,
+    wall_clock_ms: u64,
+    environment_policy: zen_agent_domain::EnvironmentPolicy,
+    max_input_bytes: u64,
+    process_session_ttl_seconds: Option<u64>,
 }
 
 impl DockerPreparedLease {
@@ -49,6 +56,38 @@ impl DockerPreparedLease {
 
     pub fn snapshot(&self) -> &DockerSealedSnapshot {
         &self.snapshot
+    }
+
+    pub(crate) fn lease_mut(&mut self) -> &mut SandboxLease {
+        &mut self.lease
+    }
+
+    pub(crate) fn spec_input(&self) -> &DockerPreparedSpecInput {
+        &self.spec_input
+    }
+
+    pub(crate) fn working_directory(&self) -> &str {
+        &self.working_directory
+    }
+
+    pub(crate) fn executable_identity(&self) -> &str {
+        &self.executable_identity
+    }
+
+    pub(crate) const fn wall_clock_ms(&self) -> u64 {
+        self.wall_clock_ms
+    }
+
+    pub(crate) fn environment_policy(&self) -> &zen_agent_domain::EnvironmentPolicy {
+        &self.environment_policy
+    }
+
+    pub(crate) const fn max_input_bytes(&self) -> u64 {
+        self.max_input_bytes
+    }
+
+    pub(crate) const fn process_session_ttl_seconds(&self) -> Option<u64> {
+        self.process_session_ttl_seconds
     }
 
     pub fn into_parts(
@@ -89,6 +128,15 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
         return Err(error);
     }
     let control_root = exact_control_root(&snapshot)?;
+    let working_directory = project_workspace_path(plan, plan.working_directory().display_path())?;
+    let executable_identity = plan
+        .executable()
+        .resource_identity()
+        .content_digest()
+        .ok_or_else(capability_mismatch)?
+        .as_str()
+        .to_owned();
+    let wall_clock_ms = plan.resources().wall_clock_ms();
     let input = DockerPreparedSpecInput::new(
         plan.execution_id().to_string(),
         request.lease_id().to_string(),
@@ -163,6 +211,13 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             record,
             container_id,
             snapshot,
+            spec_input: input,
+            working_directory,
+            executable_identity,
+            wall_clock_ms,
+            environment_policy: plan.environment().clone(),
+            max_input_bytes: plan.resources().max_input_bytes(),
+            process_session_ttl_seconds: plan.process_session_ttl_seconds(),
         }),
         Err(error) => {
             if control.remove(&container_id).await.is_err() || snapshot.discard().is_err() {
@@ -172,6 +227,26 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             }
             Err(error)
         }
+    }
+}
+
+fn project_workspace_path(
+    plan: &SandboxExecutionPlan,
+    source: &str,
+) -> Result<String, SandboxRuntimeError> {
+    let authorization_root = std::fs::canonicalize(plan.authorization_root().display_path())
+        .map_err(|_| capability_mismatch())?;
+    let source = std::fs::canonicalize(source).map_err(|_| capability_mismatch())?;
+    let relative = source
+        .strip_prefix(authorization_root)
+        .map_err(|_| capability_mismatch())?;
+    if relative.as_os_str().is_empty() {
+        Ok("/workspace".to_owned())
+    } else {
+        Ok(format!(
+            "/workspace/{}",
+            relative.to_string_lossy().replace('\\', "/")
+        ))
     }
 }
 
