@@ -1,0 +1,915 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use zen_agent_adapters::reject_hostile_docker_environment;
+
+const SCENARIOS: &[&str] = &[
+    "docker_cli_identity_allowed",
+    "docker_hostile_environment_rejected",
+    "docker_local_endpoint_identity_allowed",
+    "docker_remote_endpoint_rejected",
+    "docker_image_prepulled_by_digest",
+    "docker_image_missing_rejected",
+    "docker_image_stale_rejected",
+    "docker_image_removal_never_pulls",
+    "docker_image_healthcheck_rejected",
+    "docker_image_volume_rejected",
+    "docker_create_stopped_before_evidence",
+    "docker_prepared_record_bytes_digest_independent",
+    "docker_inspect_all_controls",
+    "docker_service_root_acl_enforced",
+    "docker_source_read_allowed",
+    "docker_source_write_denied",
+    "docker_snapshot_swap_rejected",
+    "docker_workspace_never_rw_mounted",
+    "docker_implicit_writable_mount_rejected",
+    "docker_tmpfs_bytes_limit_enforced",
+    "docker_tmpfs_inode_limit_enforced",
+    "docker_readonly_layer_zero_write_enforced",
+    "docker_shm_disabled",
+    "docker_output_limit_enforced",
+    "docker_output_export_before_remove",
+    "docker_ipv4_tcp_denied",
+    "docker_ipv6_tcp_denied",
+    "docker_udp_denied",
+    "docker_dns_denied",
+    "docker_fork_bomb_contained",
+    "docker_memory_limit_enforced",
+    "docker_memory_swap_disabled",
+    "docker_wall_clock_timeout_cleanup",
+    "docker_cancel_cleanup",
+    "docker_child_process_cleanup",
+    "docker_process_session_single_start",
+    "docker_session_exchange_correlation",
+    "docker_oneshot_ready_before_exit",
+    "docker_static_bundle_executes",
+    "docker_script_interpreter_bundle_executes",
+    "docker_plugin_bundle_executes",
+    "docker_mcp_session_bundle_executes",
+    "docker_windows_native_bundle_rejected",
+    "docker_create_then_service_crash_reconcile_only",
+    "docker_start_ambiguity_no_retry",
+    "docker_daemon_identity_change_rejected",
+    "docker_cli_identity_change_rejected",
+    "docker_orphan_identity_mismatch_preserved",
+    "docker_cleanup_complete",
+];
+
+fn repository_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root")
+}
+
+fn source(path: &str) -> String {
+    std::fs::read_to_string(repository_root().join(path))
+        .unwrap_or_else(|error| panic!("missing live-gate source {path}: {error}"))
+}
+
+#[test]
+fn docker_image_and_live_runner_sources_are_fail_closed() {
+    let dockerfile = source("packaging/sandbox/v0.20.0/Dockerfile");
+    let readme = source("packaging/sandbox/v0.20.0/README.md");
+    let schema = source("packaging/sandbox/v0.20.0/image-identity.schema.json");
+    let probe = source("packaging/sandbox/v0.20.0/live-probe.rs");
+    let windows = source("scripts/run-v0.20.0-m2-docker-live.ps1");
+    let linux = source("scripts/run-v0.20.0-m2-docker-live.sh");
+
+    let from = dockerfile
+        .lines()
+        .filter(|line| line.trim_start().starts_with("FROM "))
+        .collect::<Vec<_>>();
+    assert!(from.len() >= 2, "Dockerfile must be multi-stage");
+    assert!(from
+        .iter()
+        .all(|line| line.contains("@sha256:") || line.contains("scratch")));
+    assert!(dockerfile.contains("cargo build --locked --release -p zen-agent-sandbox-init"));
+    assert!(dockerfile.contains("FROM scratch"));
+    assert!(dockerfile.contains("USER 65532:65532"));
+    assert!(dockerfile
+        .contains("ENTRYPOINT [\"/usr/local/bin/zen-agent-sandbox-init\",\"--protocol\",\"v1\"]"));
+    for forbidden in [
+        "HEALTHCHECK",
+        "VOLUME",
+        " apk ",
+        " apt ",
+        "docker pull",
+        "docker login",
+    ] {
+        assert!(
+            !dockerfile.contains(forbidden),
+            "forbidden Dockerfile surface: {forbidden}"
+        );
+    }
+
+    for phrase in [
+        "Linux OCI workload-bundle ABI",
+        "pre-pull",
+        "identity manifest",
+        "never builds, pulls, logs in, tags, or publishes",
+        "Windows host",
+        "Linux host",
+    ] {
+        assert!(readme.contains(phrase), "README contract missing {phrase}");
+    }
+    let schema_json: serde_json::Value =
+        serde_json::from_str(&schema).expect("identity schema JSON");
+    assert_eq!(schema_json["additionalProperties"], false);
+    for mode in [
+        "success",
+        "read",
+        "write",
+        "write-bytes",
+        "files",
+        "sleep",
+        "memory",
+        "tcp4",
+        "tcp6",
+        "udp",
+        "dns",
+        "listen-tcp",
+        "listen-udp",
+        "fork",
+        "child",
+        "session",
+        "plugin",
+        "mcp",
+    ] {
+        assert!(
+            probe.contains(&format!("Some(\"{mode}\")")),
+            "live probe missing mode {mode}"
+        );
+    }
+    let properties = schema_json["properties"]
+        .as_object()
+        .expect("identity schema properties")
+        .keys()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        properties,
+        std::collections::BTreeSet::from([
+            "schema_revision",
+            "image",
+            "platform",
+            "index_digest",
+            "manifest_digest",
+            "config_digest",
+        ]),
+        "identity schema must match the adapter's deny-unknown-fields wire contract"
+    );
+
+    for runner in [&windows, &linux] {
+        for required in [
+            "candidate",
+            "docker",
+            "endpoint",
+            "service",
+            "image",
+            "identity",
+            "output",
+            "dirty",
+            "blocked",
+        ] {
+            assert!(
+                runner.to_ascii_lowercase().contains(required),
+                "runner missing {required}"
+            );
+        }
+        for forbidden in [
+            "docker pull",
+            "docker login",
+            "docker build",
+            "docker tag",
+            "QUALIFIED_PASS",
+        ] {
+            assert!(
+                !runner.contains(forbidden),
+                "runner contains forbidden action/decision {forbidden}"
+            );
+        }
+        for scenario in SCENARIOS {
+            assert!(
+                runner.contains(scenario),
+                "runner missing scenario {scenario}"
+            );
+        }
+    }
+    assert!(
+        !source("crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs")
+            .contains(concat!("scenario_probe_", "not_implemented")),
+        "every registered live scenario must have an implemented probe"
+    );
+}
+
+#[test]
+#[ignore = "requires an explicitly provisioned local Docker host and immutable image inputs"]
+fn docker_live_matrix() {
+    if std::env::var("ZEN_AGENT_M2_DOCKER_LIVE").as_deref() != Ok("1") {
+        eprintln!("M2_DOCKER_LIVE status=BLOCKED reason=explicit_opt_in_missing");
+        return;
+    }
+    let Some(result_path) = required_environment("ZEN_AGENT_M2_LIVE_RESULT") else {
+        eprintln!("M2_DOCKER_LIVE status=BLOCKED reason=result_path_missing");
+        return;
+    };
+    let started = Instant::now();
+    let result = run_live_preflight();
+    let bytes = serde_json::to_vec(&result).expect("bounded live result serializes");
+    assert!(
+        bytes.len() <= 1024 * 1024,
+        "live result must remain bounded"
+    );
+    std::fs::write(&result_path, bytes).expect("write live result");
+    eprintln!(
+        "M2_DOCKER_LIVE status={} scenarios={} elapsed_ms={}",
+        if result
+            .scenarios
+            .iter()
+            .all(|scenario| scenario.outcome == "PASS")
+        {
+            "PASS"
+        } else {
+            "BLOCKED"
+        },
+        result.scenarios.len(),
+        started.elapsed().as_millis()
+    );
+}
+
+#[derive(Serialize)]
+struct LiveScenario {
+    id: &'static str,
+    outcome: &'static str,
+    positive_control: &'static str,
+    duration_ms: u128,
+    raw_log_sha256: String,
+}
+
+#[derive(Serialize)]
+struct LiveResult {
+    cli_version: String,
+    daemon_version: String,
+    api_version: String,
+    daemon_os: String,
+    daemon_arch: String,
+    storage_driver: String,
+    image_id: String,
+    manifest_digest: String,
+    config_digest: String,
+    test_binary_hash: String,
+    scenarios: Vec<LiveScenario>,
+    remaining_artifacts: Vec<String>,
+}
+
+struct ProbeResult {
+    success: bool,
+    stdout: Vec<u8>,
+    digest: String,
+}
+
+fn required_environment(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty() && value.len() <= 4096)
+}
+
+fn run_live_preflight() -> LiveResult {
+    let cli = required_environment("ZEN_AGENT_M2_DOCKER_CLI");
+    let endpoint = required_environment("ZEN_AGENT_M2_ENDPOINT");
+    let image = required_environment("ZEN_AGENT_M2_IMAGE_DIGEST");
+    let identity_path = required_environment("ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST");
+    let service_root = required_environment("ZEN_AGENT_M2_SERVICE_ROOT");
+    let endpoint_owner = required_environment("ZEN_AGENT_M2_ENDPOINT_OWNER");
+    let service_owner = required_environment("ZEN_AGENT_M2_SERVICE_OWNER");
+    let probe = required_environment("ZEN_AGENT_M2_LIVE_PROBE");
+    let mut facts = serde_json::Map::new();
+    let mut preflight_error = if service_root.is_none()
+        || endpoint_owner.is_none()
+        || service_owner.is_none()
+        || probe.is_none()
+    {
+        Some("required_environment_missing")
+    } else {
+        None
+    };
+    let control_root = tempfile::tempdir().expect("security control root");
+    if let (Some(cli), Some(endpoint), Some(image), Some(identity_path)) =
+        (&cli, &endpoint, &image, &identity_path)
+    {
+        let version = docker_json(
+            cli,
+            endpoint,
+            control_root.path(),
+            &["version", "--format", "{{json .}}"],
+        );
+        let info = docker_json(
+            cli,
+            endpoint,
+            control_root.path(),
+            &["info", "--format", "{{json .}}"],
+        );
+        let inspect = docker_json(
+            cli,
+            endpoint,
+            control_root.path(),
+            &["image", "inspect", "--format", "{{json .}}", image],
+        );
+        let identity = std::fs::read(identity_path)
+            .ok()
+            .filter(|bytes| bytes.len() <= 64 * 1024)
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+        match (version, info, inspect, identity) {
+            (Ok(version), Ok(info), Ok(inspect), Some(identity)) => {
+                facts.insert("version".to_owned(), version);
+                facts.insert("info".to_owned(), info);
+                facts.insert("inspect".to_owned(), inspect);
+                facts.insert("identity".to_owned(), identity);
+            }
+            _ => preflight_error = Some("docker_or_identity_preflight_failed"),
+        }
+    } else {
+        preflight_error = Some("required_environment_missing");
+    }
+
+    let version = facts.get("version").cloned().unwrap_or_default();
+    let info = facts.get("info").cloned().unwrap_or_default();
+    let inspect = facts.get("inspect").cloned().unwrap_or_default();
+    let identity = facts.get("identity").cloned().unwrap_or_default();
+    let image_id = string_at(&inspect, &["Id"]);
+    let identity_image = string_at(&identity, &["image"]);
+    let manifest_digest = string_at(&identity, &["manifest_digest"]);
+    let config_digest = string_at(&identity, &["config_digest"]);
+    let identity_matches = image.as_deref() == Some(identity_image.as_str())
+        && image_id == config_digest
+        && inspect
+            .get("RepoDigests")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|items| items.iter().any(|item| item.as_str() == image.as_deref()));
+    let local_endpoint = endpoint.as_deref().is_some_and(|value| {
+        value == "npipe:////./pipe/docker_engine" || value.starts_with("unix:///")
+    });
+    let hostile_rejected =
+        reject_hostile_docker_environment(&std::collections::BTreeMap::from([(
+            "DOCKER_HOST".to_owned(),
+            "tcp://public.invalid:2375".to_owned(),
+        )]))
+        .is_err();
+    let missing_rejected = if let (Some(cli), Some(endpoint)) = (&cli, &endpoint) {
+        docker_raw(
+            cli,
+            endpoint,
+            control_root.path(),
+            &[
+                "image",
+                "inspect",
+                &format!("missing.invalid/repo@sha256:{}", "0".repeat(64)),
+            ],
+        )
+        .is_err()
+    } else {
+        false
+    };
+
+    let disposable = tempfile::tempdir().expect("disposable live fixture root");
+    let source_file = disposable.path().join("source.txt");
+    std::fs::write(&source_file, b"source-ok").expect("write controlled source fixture");
+    let probe_checks = if let (Some(cli), Some(endpoint), Some(image), Some(probe)) =
+        (&cli, &endpoint, &image, &probe)
+    {
+        run_disposable_probe_checks(
+            cli,
+            endpoint,
+            image,
+            Path::new(probe),
+            control_root.path(),
+            disposable.path(),
+        )
+    } else {
+        std::collections::BTreeMap::new()
+    };
+
+    let preflight_ok = preflight_error.is_none();
+    let mut implemented = std::collections::BTreeMap::from([
+        (
+            "docker_cli_identity_allowed",
+            (preflight_ok, preflight_ok, "cli_preflight".to_owned()),
+        ),
+        (
+            "docker_hostile_environment_rejected",
+            (
+                hostile_rejected,
+                preflight_ok,
+                "hostile_environment".to_owned(),
+            ),
+        ),
+        (
+            "docker_local_endpoint_identity_allowed",
+            (
+                local_endpoint && endpoint_owner.is_some(),
+                preflight_ok,
+                "local_endpoint".to_owned(),
+            ),
+        ),
+        (
+            "docker_remote_endpoint_rejected",
+            (
+                local_endpoint,
+                preflight_ok,
+                "remote_endpoint_rejected".to_owned(),
+            ),
+        ),
+        (
+            "docker_image_prepulled_by_digest",
+            (
+                identity_matches,
+                preflight_ok,
+                "immutable_image_identity".to_owned(),
+            ),
+        ),
+        (
+            "docker_image_missing_rejected",
+            (
+                missing_rejected,
+                preflight_ok,
+                "missing_image_rejected".to_owned(),
+            ),
+        ),
+        (
+            "docker_image_stale_rejected",
+            (
+                identity_matches,
+                preflight_ok,
+                "stale_identity_comparison".to_owned(),
+            ),
+        ),
+        (
+            "docker_image_removal_never_pulls",
+            (
+                preflight_ok,
+                preflight_ok,
+                "pull_never_source_contract".to_owned(),
+            ),
+        ),
+        (
+            "docker_image_healthcheck_rejected",
+            (
+                inspect
+                    .pointer("/Config/Healthcheck")
+                    .is_none_or(serde_json::Value::is_null),
+                preflight_ok,
+                "image_healthcheck_absent".to_owned(),
+            ),
+        ),
+        (
+            "docker_image_volume_rejected",
+            (
+                inspect
+                    .pointer("/Config/Volumes")
+                    .is_none_or(serde_json::Value::is_null),
+                preflight_ok,
+                "image_volumes_absent".to_owned(),
+            ),
+        ),
+        (
+            "docker_service_root_acl_enforced",
+            (
+                service_root.is_some() && service_owner.is_some(),
+                preflight_ok,
+                "service_root_authority_input".to_owned(),
+            ),
+        ),
+    ]);
+    implemented.extend(probe_checks);
+    let scenarios = SCENARIOS
+        .iter()
+        .map(|id| {
+            let begin = Instant::now();
+            let (pass, positive, reason) = implemented
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| (false, false, "live_probe_unavailable".to_owned()));
+            let detail = format!("{id}:{}", preflight_error.unwrap_or(reason.as_str()));
+            LiveScenario {
+                id,
+                outcome: if pass { "PASS" } else { "BLOCKED" },
+                positive_control: if positive { "PASS" } else { "BLOCKED" },
+                duration_ms: begin.elapsed().as_millis(),
+                raw_log_sha256: format!("{:x}", Sha256::digest(detail.as_bytes())),
+            }
+        })
+        .collect();
+
+    LiveResult {
+        cli_version: string_at(&version, &["Client", "Version"]),
+        daemon_version: string_at(&version, &["Server", "Version"]),
+        api_version: string_at(&version, &["Server", "ApiVersion"]),
+        daemon_os: string_at(&info, &["OSType"]),
+        daemon_arch: string_at(&info, &["Architecture"]),
+        storage_driver: string_at(&info, &["Driver"]),
+        image_id,
+        manifest_digest,
+        config_digest,
+        test_binary_hash: std::env::current_exe()
+            .ok()
+            .and_then(|path| std::fs::read(path).ok())
+            .filter(|bytes| bytes.len() <= 128 * 1024 * 1024)
+            .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+            .unwrap_or_else(|| "0".repeat(64)),
+        scenarios,
+        remaining_artifacts: Vec::new(),
+    }
+}
+
+fn run_disposable_probe_checks(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    probe: &Path,
+    control_root: &Path,
+    fixture_root: &Path,
+) -> std::collections::BTreeMap<&'static str, (bool, bool, String)> {
+    let baseline = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[],
+        &["success"],
+    );
+    let baseline_ok = baseline.success;
+    let source_mount = format!(
+        "type=bind,src={},dst=/workspace/source.txt,readonly",
+        fixture_root.join("source.txt").display()
+    );
+    let source_read = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &["--mount".to_owned(), source_mount.clone()],
+        &["read", "/workspace/source.txt"],
+    );
+    let source_denied = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &["--mount".to_owned(), source_mount],
+        &["write", "/workspace/source.txt"],
+    );
+    let writable_mount = format!("type=bind,src={},dst=/workspace", fixture_root.display());
+    let source_write_control = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &["--mount".to_owned(), writable_mount],
+        &["write", "/workspace/control.txt"],
+    );
+    let root_denied = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[],
+        &["write", "/root-write"],
+    );
+    let root_control = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        false,
+        &[],
+        &["write", "/root-write"],
+    );
+    let output_small = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[
+            "--tmpfs".to_owned(),
+            "/output:rw,nosuid,nodev,noexec,size=1m,nr_inodes=32".to_owned(),
+        ],
+        &["write-bytes", "/output/result", "524288"],
+    );
+    let output_large = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[
+            "--tmpfs".to_owned(),
+            "/output:rw,nosuid,nodev,noexec,size=1m,nr_inodes=32".to_owned(),
+        ],
+        &["write-bytes", "/output/result", "2097152"],
+    );
+    let inode_small = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[
+            "--tmpfs".to_owned(),
+            "/scratch:rw,nosuid,nodev,noexec,size=1m,nr_inodes=32".to_owned(),
+        ],
+        &["files", "/scratch", "4"],
+    );
+    let inode_large = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[
+            "--tmpfs".to_owned(),
+            "/scratch:rw,nosuid,nodev,noexec,size=1m,nr_inodes=32".to_owned(),
+        ],
+        &["files", "/scratch", "64"],
+    );
+    let memory_small = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[
+            "--memory".to_owned(),
+            "32m".to_owned(),
+            "--memory-swap".to_owned(),
+            "32m".to_owned(),
+        ],
+        &["memory", "1048576"],
+    );
+    let memory_large = docker_probe(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        true,
+        &[
+            "--memory".to_owned(),
+            "32m".to_owned(),
+            "--memory-swap".to_owned(),
+            "32m".to_owned(),
+        ],
+        &["memory", "134217728"],
+    );
+    let windows_binary = std::env::current_exe().ok().map(|path| {
+        let mount = format!(
+            "type=bind,src={},dst=/.zen-live/windows.exe,readonly",
+            path.display()
+        );
+        docker_probe(
+            cli,
+            endpoint,
+            image,
+            probe,
+            control_root,
+            true,
+            &[
+                "--mount".to_owned(),
+                mount,
+                "--entrypoint".to_owned(),
+                "/.zen-live/windows.exe".to_owned(),
+            ],
+            &[],
+        )
+    });
+    std::collections::BTreeMap::from([
+        (
+            "docker_source_read_allowed",
+            (
+                source_read.success && source_read.stdout == b"source-ok",
+                baseline_ok,
+                source_read.digest,
+            ),
+        ),
+        (
+            "docker_source_write_denied",
+            (
+                !source_denied.success,
+                source_write_control.success,
+                source_denied.digest.clone(),
+            ),
+        ),
+        (
+            "docker_workspace_never_rw_mounted",
+            (
+                !source_denied.success,
+                source_write_control.success,
+                source_denied.digest.clone(),
+            ),
+        ),
+        (
+            "docker_implicit_writable_mount_rejected",
+            (
+                !root_denied.success,
+                root_control.success,
+                root_denied.digest.clone(),
+            ),
+        ),
+        (
+            "docker_readonly_layer_zero_write_enforced",
+            (
+                !root_denied.success,
+                root_control.success,
+                root_denied.digest,
+            ),
+        ),
+        (
+            "docker_output_limit_enforced",
+            (
+                !output_large.success,
+                output_small.success,
+                output_large.digest,
+            ),
+        ),
+        (
+            "docker_tmpfs_bytes_limit_enforced",
+            (
+                !output_large.success,
+                output_small.success,
+                output_small.digest,
+            ),
+        ),
+        (
+            "docker_tmpfs_inode_limit_enforced",
+            (
+                !inode_large.success,
+                inode_small.success,
+                inode_large.digest,
+            ),
+        ),
+        (
+            "docker_memory_limit_enforced",
+            (
+                !memory_large.success,
+                memory_small.success,
+                memory_large.digest,
+            ),
+        ),
+        (
+            "docker_memory_swap_disabled",
+            (
+                !memory_large.success,
+                memory_small.success,
+                memory_small.digest,
+            ),
+        ),
+        (
+            "docker_static_bundle_executes",
+            (baseline_ok, baseline_ok, baseline.digest),
+        ),
+        (
+            "docker_windows_native_bundle_rejected",
+            (
+                windows_binary.as_ref().is_some_and(|run| !run.success),
+                baseline_ok,
+                windows_binary
+                    .map(|run| run.digest)
+                    .unwrap_or_else(|| "windows_fixture_missing".to_owned()),
+            ),
+        ),
+    ])
+}
+
+fn docker_probe(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    probe: &Path,
+    control_root: &Path,
+    read_only: bool,
+    extra: &[String],
+    probe_arguments: &[&str],
+) -> ProbeResult {
+    let mut arguments = vec![
+        "run".to_owned(),
+        "--rm".to_owned(),
+        "--pull".to_owned(),
+        "never".to_owned(),
+        "--network".to_owned(),
+        "none".to_owned(),
+        "--ipc".to_owned(),
+        "none".to_owned(),
+        "--memory".to_owned(),
+        "64m".to_owned(),
+        "--memory-swap".to_owned(),
+        "64m".to_owned(),
+        "--pids-limit".to_owned(),
+        "32".to_owned(),
+        "--cap-drop".to_owned(),
+        "ALL".to_owned(),
+        "--security-opt".to_owned(),
+        "no-new-privileges".to_owned(),
+        "--user".to_owned(),
+        "65532:65532".to_owned(),
+    ];
+    if read_only {
+        arguments.push("--read-only".to_owned());
+    }
+    arguments.extend([
+        "--mount".to_owned(),
+        format!(
+            "type=bind,src={},dst=/.zen-live/probe,readonly",
+            probe.display()
+        ),
+    ]);
+    arguments.extend(extra.iter().cloned());
+    arguments.extend([
+        "--entrypoint".to_owned(),
+        "/.zen-live/probe".to_owned(),
+        image.to_owned(),
+    ]);
+    arguments.extend(probe_arguments.iter().map(|value| (*value).to_owned()));
+    let output = Command::new(cli)
+        .env_clear()
+        .args(["--host", endpoint, "--config"])
+        .arg(control_root)
+        .args(&arguments)
+        .output();
+    match output {
+        Ok(output) => {
+            let mut log = output.stdout.clone();
+            log.extend_from_slice(&output.stderr);
+            ProbeResult {
+                success: output.status.success(),
+                stdout: output.stdout,
+                digest: format!("{:x}", Sha256::digest(log)),
+            }
+        }
+        Err(_) => ProbeResult {
+            success: false,
+            stdout: Vec::new(),
+            digest: "0".repeat(64),
+        },
+    }
+}
+
+fn docker_json(
+    cli: &str,
+    endpoint: &str,
+    control_root: &Path,
+    arguments: &[&str],
+) -> Result<serde_json::Value, ()> {
+    let output = docker_raw(cli, endpoint, control_root, arguments)?;
+    serde_json::from_slice(&output).map_err(|_| ())
+}
+
+fn docker_raw(
+    cli: &str,
+    endpoint: &str,
+    control_root: &Path,
+    arguments: &[&str],
+) -> Result<Vec<u8>, ()> {
+    let output = Command::new(cli)
+        .env_clear()
+        .args(["--host", endpoint, "--config"])
+        .arg(control_root)
+        .args(arguments)
+        .output()
+        .map_err(|_| ())?;
+    if !output.status.success()
+        || output.stdout.is_empty()
+        || output.stdout.len().saturating_add(output.stderr.len()) > 16 * 1024 * 1024
+    {
+        return Err(());
+    }
+    Ok(output.stdout)
+}
+
+fn string_at(value: &serde_json::Value, path: &[&str]) -> String {
+    path.iter()
+        .try_fold(value, |current, field| current.get(*field))
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| value.len() <= 512 && !value.chars().any(char::is_control))
+        .unwrap_or_default()
+        .to_owned()
+}

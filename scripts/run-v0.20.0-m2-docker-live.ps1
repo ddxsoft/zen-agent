@@ -1,0 +1,138 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$CandidateSha,
+    [Parameter(Mandatory)][string]$DockerCliPath,
+    [Parameter(Mandatory)][string]$Endpoint,
+    [Parameter(Mandatory)][string]$AllowedEndpointOwner,
+    [Parameter(Mandatory)][string]$ServiceRoot,
+    [Parameter(Mandatory)][string]$AllowedServiceRootPrincipal,
+    [Parameter(Mandatory)][ValidatePattern('^[^@\s]+@sha256:[0-9a-f]{64}$')][string]$ImageDigest,
+    [Parameter(Mandatory)][string]$ImageIdentityManifest,
+    [Parameter(Mandatory)][string]$OutputPath,
+    [string]$RunnerIdentity = 'unprotected-local-runner'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$started = [datetimeoffset]::UtcNow
+$scenarios = @(
+    'docker_cli_identity_allowed','docker_hostile_environment_rejected','docker_local_endpoint_identity_allowed','docker_remote_endpoint_rejected',
+    'docker_image_prepulled_by_digest','docker_image_missing_rejected','docker_image_stale_rejected','docker_image_removal_never_pulls',
+    'docker_image_healthcheck_rejected','docker_image_volume_rejected','docker_create_stopped_before_evidence','docker_prepared_record_bytes_digest_independent',
+    'docker_inspect_all_controls','docker_service_root_acl_enforced','docker_source_read_allowed','docker_source_write_denied',
+    'docker_snapshot_swap_rejected','docker_workspace_never_rw_mounted','docker_implicit_writable_mount_rejected','docker_tmpfs_bytes_limit_enforced',
+    'docker_tmpfs_inode_limit_enforced','docker_readonly_layer_zero_write_enforced','docker_shm_disabled','docker_output_limit_enforced',
+    'docker_output_export_before_remove','docker_ipv4_tcp_denied','docker_ipv6_tcp_denied','docker_udp_denied','docker_dns_denied',
+    'docker_fork_bomb_contained','docker_memory_limit_enforced','docker_memory_swap_disabled','docker_wall_clock_timeout_cleanup',
+    'docker_cancel_cleanup','docker_child_process_cleanup','docker_process_session_single_start','docker_session_exchange_correlation',
+    'docker_oneshot_ready_before_exit','docker_static_bundle_executes','docker_script_interpreter_bundle_executes','docker_plugin_bundle_executes',
+    'docker_mcp_session_bundle_executes','docker_windows_native_bundle_rejected','docker_create_then_service_crash_reconcile_only',
+    'docker_start_ambiguity_no_retry','docker_daemon_identity_change_rejected','docker_cli_identity_change_rejected',
+    'docker_orphan_identity_mismatch_preserved','docker_cleanup_complete'
+)
+$blocked = [Collections.Generic.List[string]]::new()
+
+function Add-Blocked([string]$Reason) {
+    $clean = ($Reason -replace '[\r\n\x00-\x1f]', '_')
+    if ($clean.Length -gt 160) { $clean = $clean.Substring(0, 160) }
+    if (-not $blocked.Contains($clean)) { $blocked.Add($clean) }
+}
+
+function Get-Sha256([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return ('0' * 64) }
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Write-Evidence([array]$ScenarioResults, [array]$Remaining, [hashtable]$Facts) {
+    $status = if ($blocked.Count -eq 0 -and @($ScenarioResults | Where-Object { $_.outcome -ne 'PASS' }).Count -eq 0 -and $Remaining.Count -eq 0) { 'PASS' } else { 'BLOCKED' }
+    $document = [ordered]@{
+        schema_revision = 'v0.20.0-m2-docker-live-v1'
+        host_kind = 'windows_host'
+        status = $status
+        candidate = [ordered]@{ sha = $CandidateSha; tree = $Facts.tree; dirty_paths = @($Facts.dirty) }
+        runner = [ordered]@{ identity = $RunnerIdentity; os = 'Windows'; os_build_or_kernel = [Environment]::OSVersion.VersionString; architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() }
+        docker = [ordered]@{ cli_path = $DockerCliPath; cli_sha256 = $Facts.cli_hash; cli_version = $Facts.cli_version; endpoint = $Endpoint; endpoint_authority_digest = $Facts.endpoint_digest; daemon_version = $Facts.daemon_version; api_version = $Facts.api_version; os = $Facts.daemon_os; architecture = $Facts.daemon_arch; storage_driver = $Facts.storage_driver }
+        service_root = [ordered]@{ path = $ServiceRoot; authority_digest = $Facts.service_digest }
+        image = [ordered]@{ repo_digest = $ImageDigest; id = $Facts.image_id; manifest_digest = $Facts.manifest_digest; config_digest = $Facts.config_digest; identity_manifest_sha256 = $Facts.identity_hash }
+        test = [ordered]@{ source_sha256 = $Facts.test_source_hash; command_sha256 = $Facts.command_hash; executable_sha256 = $Facts.test_binary_hash }
+        scenarios = @($ScenarioResults)
+        cleanup = [ordered]@{ status = $(if ($Remaining.Count -eq 0) { 'PASS' } else { 'BLOCKED' }); remaining_artifacts = @($Remaining) }
+        blocked_reason = $(if ($status -eq 'PASS') { $null } else { (@($blocked) -join ';') })
+        started_at = $started.ToString('o')
+        finished_at = [datetimeoffset]::UtcNow.ToString('o')
+    }
+    $parent = Split-Path -Parent ([IO.Path]::GetFullPath($OutputPath))
+    if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent | Out-Null }
+    [IO.File]::WriteAllText([IO.Path]::GetFullPath($OutputPath), ($document | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+    Write-Output "v0.20.0 M2 Docker live status=$status host=windows_host output=$OutputPath"
+    if ($status -ne 'PASS') { exit 2 }
+}
+
+$facts = @{
+    tree = ('0' * 40); dirty = @(); cli_hash = ('0' * 64); cli_version = ''; endpoint_digest = ('0' * 64)
+    daemon_version = ''; api_version = ''; daemon_os = ''; daemon_arch = ''; storage_driver = ''
+    service_digest = ('0' * 64); image_id = "sha256:$('0' * 64)"; manifest_digest = "sha256:$('0' * 64)"; config_digest = "sha256:$('0' * 64)"
+    identity_hash = ('0' * 64); test_source_hash = ('0' * 64); command_hash = ('0' * 64); test_binary_hash = ('0' * 64)
+}
+$probePath = Join-Path $repo 'target/v0200-m2-live/zen-agent-live-probe'
+
+try {
+    if (-not $IsWindows) { Add-Blocked 'host_not_windows' }
+    $actualSha = (git -C $repo rev-parse HEAD 2>$null).Trim()
+    if ($actualSha -cne $CandidateSha) { Add-Blocked "candidate_sha_mismatch:$actualSha" }
+    $candidateTree = (git -C $repo rev-parse "$CandidateSha`^{tree}" 2>$null).Trim()
+    if ($candidateTree -cmatch '^[0-9a-f]{40}$') { $facts.tree = $candidateTree }
+    $facts.dirty = @((git -C $repo status --porcelain) | ForEach-Object { ([string]$_).Substring(3).Replace('\','/') })
+    if ($facts.dirty.Count -ne 0) { Add-Blocked 'dirty_tree' }
+    if (-not [IO.Path]::IsPathRooted($DockerCliPath) -or -not (Test-Path -LiteralPath $DockerCliPath -PathType Leaf)) { Add-Blocked 'docker_cli_invalid' }
+    else { $facts.cli_hash = Get-Sha256 $DockerCliPath }
+    if ($Endpoint -cne 'npipe:////./pipe/docker_engine') { Add-Blocked 'remote_or_unknown_endpoint' }
+    if ([string]::IsNullOrWhiteSpace($AllowedEndpointOwner)) { Add-Blocked 'endpoint_owner_missing' }
+    if (-not [IO.Path]::IsPathRooted($ServiceRoot) -or -not (Test-Path -LiteralPath $ServiceRoot -PathType Container)) { Add-Blocked 'service_root_invalid' }
+    if ([string]::IsNullOrWhiteSpace($AllowedServiceRootPrincipal)) { Add-Blocked 'service_root_principal_missing' }
+    if (-not (Test-Path -LiteralPath $ImageIdentityManifest -PathType Leaf)) { Add-Blocked 'identity_manifest_missing' }
+    else { $facts.identity_hash = Get-Sha256 $ImageIdentityManifest }
+    $facts.test_source_hash = Get-Sha256 (Join-Path $repo 'crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs')
+    $commandText = 'cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture'
+    $facts.command_hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($commandText))).ToLowerInvariant()
+    $facts.endpoint_digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$Endpoint`0$AllowedEndpointOwner"))).ToLowerInvariant()
+    $facts.service_digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$ServiceRoot`0$AllowedServiceRootPrincipal"))).ToLowerInvariant()
+    $rustc = Get-Command rustc -ErrorAction Stop
+    $probeSource = Join-Path $repo 'packaging/sandbox/v0.20.0/live-probe.rs'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $probePath) | Out-Null
+    & $rustc.Source '+1.91.1' '--edition' '2021' '--target' 'x86_64-unknown-linux-musl' '-C' 'linker=rust-lld' '-C' 'target-feature=+crt-static' '-C' 'opt-level=2' '-C' 'strip=symbols' $probeSource '-o' $probePath
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $probePath -PathType Leaf)) { Add-Blocked 'live_probe_build_failed' }
+} catch { Add-Blocked "prerequisite_error:$($_.Exception.Message)" }
+
+$scenarioResults = @($scenarios | ForEach-Object { [ordered]@{ id = $_; outcome = 'BLOCKED'; positive_control = 'BLOCKED'; duration_ms = 0; raw_log_sha256 = ('0' * 64) } })
+$remaining = @()
+if ($blocked.Count -eq 0) {
+    $resultPath = Join-Path ([IO.Path]::GetTempPath()) ("zen-m2-live-{0}.json" -f [guid]::NewGuid().ToString('N'))
+    try {
+        $env:ZEN_AGENT_M2_DOCKER_LIVE = '1'; $env:ZEN_AGENT_M2_LIVE_RESULT = $resultPath
+        $env:ZEN_AGENT_M2_DOCKER_CLI = $DockerCliPath; $env:ZEN_AGENT_M2_ENDPOINT = $Endpoint
+        $env:ZEN_AGENT_M2_IMAGE_DIGEST = $ImageDigest; $env:ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST = [IO.Path]::GetFullPath($ImageIdentityManifest)
+        $env:ZEN_AGENT_M2_SERVICE_ROOT = [IO.Path]::GetFullPath($ServiceRoot); $env:ZEN_AGENT_M2_ENDPOINT_OWNER = $AllowedEndpointOwner
+        $env:ZEN_AGENT_M2_SERVICE_OWNER = $AllowedServiceRootPrincipal
+        $env:ZEN_AGENT_M2_LIVE_PROBE = $probePath
+        $log = & cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture 2>&1
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $resultPath)) { Add-Blocked 'live_test_failed' }
+        else {
+            $live = Get-Content -Raw -LiteralPath $resultPath | ConvertFrom-Json
+            $scenarioResults = @($live.scenarios)
+            $remaining = @($live.remaining_artifacts)
+            foreach ($name in @('cli_version','daemon_version','api_version','daemon_os','daemon_arch','storage_driver','image_id','manifest_digest','config_digest','test_binary_hash')) { $facts[$name] = [string]$live.$name }
+            foreach ($line in @($log)) { if ([string]$line -match '(?i)(token|secret|password|owner[_-]?token)\s*[=:]') { Add-Blocked 'raw_log_secret_pattern' } }
+        }
+    } finally {
+        Remove-Item Env:ZEN_AGENT_M2_DOCKER_LIVE,Env:ZEN_AGENT_M2_LIVE_RESULT,Env:ZEN_AGENT_M2_DOCKER_CLI,Env:ZEN_AGENT_M2_ENDPOINT,Env:ZEN_AGENT_M2_IMAGE_DIGEST,Env:ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST,Env:ZEN_AGENT_M2_SERVICE_ROOT,Env:ZEN_AGENT_M2_ENDPOINT_OWNER,Env:ZEN_AGENT_M2_SERVICE_OWNER,Env:ZEN_AGENT_M2_LIVE_PROBE -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $resultPath) { Remove-Item -LiteralPath $resultPath -Force }
+    }
+}
+
+$actualScenarioIds = @($scenarioResults | ForEach-Object { [string]$_.id } | Sort-Object)
+$expectedScenarioIds = @($scenarios | Sort-Object)
+if (($actualScenarioIds -join "`n") -cne ($expectedScenarioIds -join "`n")) { Add-Blocked 'scenario_registry_mismatch' }
+if (@($scenarioResults | Where-Object { $_.outcome -ne 'PASS' -or $_.positive_control -ne 'PASS' }).Count -ne 0) { Add-Blocked 'scenario_failure' }
+Write-Evidence $scenarioResults $remaining $facts

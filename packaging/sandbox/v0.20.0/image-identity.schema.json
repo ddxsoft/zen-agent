@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zen-agent.local/schemas/v0.20.0/docker-image-identity-v1.json",
+  "title": "Zen Agent v0.20.0 Docker image identity",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_revision",
+    "image",
+    "platform",
+    "index_digest",
+    "manifest_digest",
+    "config_digest"
+  ],
+  "properties": {
+    "schema_revision": { "const": "v0.20.0-image-identity-v1" },
+    "image": { "type": "string", "pattern": "^[^@\\s]+@sha256:[0-9a-f]{64}$", "maxLength": 512 },
+    "platform": { "const": "linux/amd64" },
+    "index_digest": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      ]
+    },
+    "manifest_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "config_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+  }
+}
