@@ -508,11 +508,11 @@ async fn drive_one_shot_attached_expected(
             SandboxErrorCode::LeaseStateInvalid,
         ));
     }
-    if attached.write_frame(&activation, limits).await.is_err() {
-        let _ = attached.kill().await;
-        return Err(start_ambiguous());
-    }
     let operation = async {
+        attached
+            .write_frame(&activation, limits)
+            .await
+            .map_err(|_| start_ambiguous())?;
         let mut protocol = DockerOneShotProtocol::new_with_expected_identity(
             max_output_bytes,
             expected_executable_identity,
@@ -534,11 +534,11 @@ async fn drive_one_shot_attached_expected(
     match tokio::time::timeout(timeout, operation).await {
         Ok(Ok(result)) => Ok(result),
         Ok(Err(error)) => {
-            let _ = attached.kill().await;
+            bounded_kill(attached).await;
             Err(error)
         }
         Err(_) => {
-            let _ = attached.kill().await;
+            bounded_kill(attached).await;
             Err(start_ambiguous())
         }
     }
@@ -684,6 +684,7 @@ pub struct DockerAttachedSession {
     attached: Box<dyn DockerAttachedProcess>,
     protocol: DockerProcessSessionProtocol,
     limits: zen_agent_sandbox_protocol::ProtocolLimits,
+    io_timeout: Duration,
     closed: bool,
 }
 
@@ -736,15 +737,18 @@ impl DockerAttachedSession {
         {
             return Err(lease_invalid());
         }
-        if attached.write_frame(&activation, limits).await.is_err() {
-            let _ = attached.kill().await;
-            return Err(start_ambiguous());
-        }
-        let ready = tokio::time::timeout(timeout, attached.read_frame(limits)).await;
+        let ready = tokio::time::timeout(timeout, async {
+            attached
+                .write_frame(&activation, limits)
+                .await
+                .map_err(|_| DockerTransportError::ProtocolFailure)?;
+            attached.read_frame(limits).await
+        })
+        .await;
         let ready = match ready {
             Ok(Ok(frame)) => frame,
             _ => {
-                let _ = attached.kill().await;
+                bounded_kill(attached.as_mut()).await;
                 return Err(start_ambiguous());
             }
         };
@@ -756,18 +760,19 @@ impl DockerAttachedSession {
         {
             if expected_executable_identity.is_some_and(|expected| expected != executable_identity)
             {
-                let _ = attached.kill().await;
+                bounded_kill(attached.as_mut()).await;
                 return Err(start_ambiguous());
             }
         }
         if let Err(error) = protocol.accept_ready(ready) {
-            let _ = attached.kill().await;
+            bounded_kill(attached.as_mut()).await;
             return Err(error);
         }
         Ok(Self {
             attached,
             protocol,
             limits,
+            io_timeout: timeout,
             closed: false,
         })
     }
@@ -781,16 +786,11 @@ impl DockerAttachedSession {
         }
         let timeout = Duration::from_millis(exchange.timeout_ms());
         let frame = self.protocol.begin_exchange(&exchange)?;
-        if self
-            .attached
-            .write_frame(&frame, self.limits)
-            .await
-            .is_err()
-        {
-            self.close().await;
-            return Err(session_expired());
-        }
         let operation = async {
+            self.attached
+                .write_frame(&frame, self.limits)
+                .await
+                .map_err(|_| session_expired())?;
             loop {
                 let frame = self
                     .attached
@@ -817,18 +817,23 @@ impl DockerAttachedSession {
 
     pub async fn terminate(&mut self) {
         if !self.closed {
-            let _ = self
-                .attached
-                .write_frame(&Frame::Terminate, self.limits)
-                .await;
+            let _ = tokio::time::timeout(
+                self.io_timeout,
+                self.attached.write_frame(&Frame::Terminate, self.limits),
+            )
+            .await;
             self.close().await;
         }
     }
 
     async fn close(&mut self) {
         self.closed = true;
-        let _ = self.attached.kill().await;
+        bounded_kill(self.attached.as_mut()).await;
     }
+}
+
+async fn bounded_kill(attached: &mut dyn DockerAttachedProcess) {
+    let _ = tokio::time::timeout(Duration::from_secs(1), attached.kill()).await;
 }
 
 pub struct DockerOneShotProtocol {

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -760,6 +761,122 @@ struct SharedAttached {
     writes: Arc<Mutex<Vec<Frame>>>,
     reads: VecDeque<Result<Frame, DockerTransportError>>,
     killed: Arc<Mutex<bool>>,
+}
+
+struct HangingWriteAttached {
+    writes: AtomicUsize,
+    killed: Arc<AtomicBool>,
+    ready: bool,
+}
+
+#[async_trait]
+impl DockerAttachedProcess for HangingWriteAttached {
+    async fn write_frame(
+        &mut self,
+        _frame: &Frame,
+        _limits: ProtocolLimits,
+    ) -> Result<(), DockerTransportError> {
+        let index = self.writes.fetch_add(1, Ordering::SeqCst);
+        if index == 0 && self.ready {
+            return Ok(());
+        }
+        std::future::pending().await
+    }
+
+    async fn read_frame(&mut self, _limits: ProtocolLimits) -> Result<Frame, DockerTransportError> {
+        if self.ready {
+            self.ready = false;
+            return Ok(Frame::Ready {
+                pid: 42,
+                executable_identity: "bundle-entry".to_owned(),
+            });
+        }
+        std::future::pending().await
+    }
+
+    async fn wait(&mut self) -> Result<i32, DockerTransportError> {
+        std::future::pending().await
+    }
+
+    async fn kill(&mut self) -> Result<(), DockerTransportError> {
+        self.killed.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+fn activation(mode: ActivationMode) -> Frame {
+    Frame::Activate {
+        request_digest: format!("sha256:{}", "1".repeat(64)),
+        mode,
+        argv: vec!["/.zen-bundle/tool".to_owned()],
+        working_directory: "/workspace".to_owned(),
+        environment: Default::default(),
+        max_output_bytes: 16,
+        ttl_ms: (mode == ActivationMode::ProcessSession).then_some(1_000),
+        stdin: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn one_shot_deadline_includes_activation_write() {
+    let killed = Arc::new(AtomicBool::new(false));
+    let mut attached = HangingWriteAttached {
+        writes: AtomicUsize::new(0),
+        killed: Arc::clone(&killed),
+        ready: false,
+    };
+    let result = tokio::time::timeout(
+        Duration::from_millis(200),
+        drive_one_shot_attached(
+            &mut attached,
+            activation(ActivationMode::OneShot),
+            ProtocolLimits::new(4096, 4096, 4096, 16).unwrap(),
+            16,
+            Duration::from_millis(10),
+        ),
+    )
+    .await
+    .expect("one-shot ignored its own write deadline")
+    .unwrap_err();
+    assert_eq!(result.code(), SandboxErrorCode::StartAmbiguous);
+    assert!(killed.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn process_session_deadlines_include_exchange_and_terminate_writes() {
+    let limits = ProtocolLimits::new(4096, 4096, 4096, 16).unwrap();
+    for terminate in [false, true] {
+        let killed = Arc::new(AtomicBool::new(false));
+        let attached = HangingWriteAttached {
+            writes: AtomicUsize::new(0),
+            killed: Arc::clone(&killed),
+            ready: true,
+        };
+        let mut session = DockerAttachedSession::start(
+            Box::new(attached),
+            activation(ActivationMode::ProcessSession),
+            limits,
+            16,
+            Duration::from_millis(10),
+        )
+        .await
+        .unwrap();
+        if terminate {
+            tokio::time::timeout(Duration::from_millis(200), session.terminate())
+                .await
+                .expect("terminate ignored its write deadline");
+        } else {
+            let result = tokio::time::timeout(
+                Duration::from_millis(200),
+                session.exchange(BoundedStdioExchange::new(Vec::new(), 10, 16).unwrap()),
+            )
+            .await
+            .expect("exchange ignored its write deadline")
+            .unwrap_err();
+            assert_eq!(result.code(), SandboxErrorCode::SessionExpired);
+        }
+        assert!(killed.load(Ordering::SeqCst));
+    }
 }
 
 #[async_trait]
