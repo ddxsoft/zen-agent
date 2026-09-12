@@ -8,10 +8,11 @@ use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use zen_agent_core::DockerSandboxProfileConfig;
 use zen_agent_domain::{
-    BackendGeneration, BackendHealth, BoundedStdioExchange, BoundedStdioReply, EnvironmentPolicy,
-    ProcessSessionHandle, ProcessSessionId, ReconcileOutcome, ReconcileRequest, SandboxAttestation,
-    SandboxErrorCode, SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan,
-    SandboxPrepareRequest, SandboxRuntimeError, SandboxTermination, SecurityDigest,
+    BackendGeneration, BackendHealth, BackendKind, BoundedStdioExchange, BoundedStdioReply,
+    EnvironmentPolicy, ProcessSessionHandle, ProcessSessionId, ReconcileOutcome, ReconcileRequest,
+    SandboxAttestation, SandboxErrorCode, SandboxExecRequest, SandboxExecResult,
+    SandboxExecutionPlan, SandboxLease, SandboxLeaseState, SandboxPrepareRequest,
+    SandboxProbeRequest, SandboxRuntimeError, SandboxTermination, SecurityDigest,
 };
 use zen_agent_sandbox_protocol::{Frame, ProtocolLimits};
 
@@ -353,6 +354,8 @@ pub struct DockerSandboxRuntime<T, E> {
     environment_provider_digest: SecurityDigest,
     transport: Arc<T>,
     environment_provider: Arc<E>,
+    prepared:
+        tokio::sync::Mutex<HashMap<String, Option<Arc<tokio::sync::Mutex<DockerPreparedLease>>>>>,
     sessions: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<RuntimeSession>>>>,
     breaker: DockerLocalBreaker,
     service_instance: String,
@@ -411,6 +414,7 @@ where
             environment_provider_digest,
             transport,
             environment_provider,
+            prepared: tokio::sync::Mutex::new(HashMap::new()),
             sessions: tokio::sync::Mutex::new(HashMap::new()),
             breaker: DockerLocalBreaker::new(),
             service_instance,
@@ -435,6 +439,13 @@ where
 
     pub fn health(&self) -> BackendHealth {
         self.breaker.health()
+    }
+
+    fn require_admission_ready(&self) -> Result<SandboxAttestation, SandboxRuntimeError> {
+        match self.breaker.health() {
+            BackendHealth::Ready(attestation) => Ok(attestation),
+            BackendHealth::Unavailable(error) => Err(error),
+        }
     }
 
     pub async fn resolve_activation_environment(
@@ -479,6 +490,7 @@ where
         plan: &SandboxExecutionPlan,
         request: SandboxPrepareRequest,
     ) -> Result<DockerPreparedLease, SandboxRuntimeError> {
+        let startup_attestation = self.require_admission_ready()?;
         let control = DockerControlPlane::new(
             self.config.clone(),
             self.service_root.clone(),
@@ -488,6 +500,13 @@ where
         );
         let attestation = control.probe(plan.required_controls()).await?;
         if attestation.generation() != self.generation {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        if attestation != startup_attestation {
+            self.breaker
+                .open("docker attestation changed after startup");
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::ExecutionPlanStale,
             ));
@@ -526,6 +545,7 @@ where
         prepared: &mut DockerPreparedLease,
         request: SandboxExecRequest,
     ) -> Result<SandboxExecResult, SandboxRuntimeError> {
+        self.require_admission_ready()?;
         let environment = self
             .resolve_activation_environment(
                 prepared.environment_policy(),
@@ -565,6 +585,7 @@ where
         prepared: &mut DockerPreparedLease,
         request: SandboxExecRequest,
     ) -> Result<ProcessSessionHandle, SandboxRuntimeError> {
+        self.require_admission_ready()?;
         let max_reply_bytes = request.max_output_bytes();
         let max_exchange_bytes = prepared.max_input_bytes().min(1024 * 1024);
         let environment = self
@@ -796,6 +817,205 @@ where
             disposed_unclaimed,
         )
     }
+}
+
+#[async_trait]
+impl<T, E> zen_agent_ports::SandboxRuntimePort for DockerSandboxRuntime<T, E>
+where
+    T: DockerCliTransport,
+    E: DockerActivationEnvironmentProvider,
+{
+    async fn probe(
+        &self,
+        request: SandboxProbeRequest,
+    ) -> Result<SandboxAttestation, SandboxRuntimeError> {
+        if request.backend != BackendKind::Docker {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
+        }
+        DockerControlPlane::new(
+            self.config.clone(),
+            self.service_root.clone(),
+            self.generation,
+            self.environment_provider_digest.clone(),
+            Arc::clone(&self.transport),
+        )
+        .probe(&request.required_controls)
+        .await
+    }
+
+    async fn prepare(
+        &self,
+        plan: SandboxExecutionPlan,
+        request: SandboxPrepareRequest,
+    ) -> Result<SandboxLease, SandboxRuntimeError> {
+        let key = request.lease_id().to_string();
+        {
+            let mut prepared = self.prepared.lock().await;
+            if prepared.contains_key(&key) {
+                return Err(SandboxRuntimeError::from_code(
+                    SandboxErrorCode::LeaseStateInvalid,
+                ));
+            }
+            prepared.insert(key.clone(), None);
+        }
+        let prepared = match self.prepare_stopped(&plan, request).await {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.prepared.lock().await.remove(&key);
+                return Err(error);
+            }
+        };
+        let lease = SandboxLease::prepared(prepared.lease().prepared_evidence().clone());
+        let entry = Arc::new(tokio::sync::Mutex::new(prepared));
+        let mut prepared = self.prepared.lock().await;
+        let Some(slot @ None) = prepared.get_mut(&key) else {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::LeaseStateInvalid,
+            ));
+        };
+        *slot = Some(entry);
+        Ok(lease)
+    }
+
+    async fn activate_one_shot(
+        &self,
+        lease: &mut SandboxLease,
+        request: SandboxExecRequest,
+    ) -> Result<SandboxExecResult, SandboxRuntimeError> {
+        let entry = self.prepared_entry(lease).await?;
+        let mut prepared = entry.lock().await;
+        verify_public_lease(lease, prepared.lease())?;
+        let result = self
+            .activate_prepared_one_shot(&mut prepared, request.clone())
+            .await;
+        sync_public_activation_state(
+            lease,
+            prepared.lease(),
+            zen_agent_domain::ExecutionMode::OneShot,
+            &request,
+        )?;
+        result
+    }
+
+    async fn activate_process_session(
+        &self,
+        lease: &mut SandboxLease,
+        request: SandboxExecRequest,
+    ) -> Result<ProcessSessionHandle, SandboxRuntimeError> {
+        let entry = self.prepared_entry(lease).await?;
+        let mut prepared = entry.lock().await;
+        verify_public_lease(lease, prepared.lease())?;
+        let session = self
+            .activate_prepared_process_session(&mut prepared, request.clone())
+            .await;
+        sync_public_activation_state(
+            lease,
+            prepared.lease(),
+            zen_agent_domain::ExecutionMode::ProcessSession,
+            &request,
+        )?;
+        session
+    }
+
+    async fn exchange(
+        &self,
+        session: &ProcessSessionHandle,
+        request: BoundedStdioExchange,
+    ) -> Result<BoundedStdioReply, SandboxRuntimeError> {
+        self.require_admission_ready()?;
+        self.exchange_process_session(session, request).await
+    }
+
+    async fn terminate(
+        &self,
+        lease: &mut SandboxLease,
+    ) -> Result<SandboxTermination, SandboxRuntimeError> {
+        if lease.state() == SandboxLeaseState::Terminated {
+            return Ok(SandboxTermination::AlreadyTerminated);
+        }
+        let key = lease.lease_id().to_string();
+        let entry = self.prepared_entry(lease).await?;
+        let mut prepared = entry.lock().await;
+        verify_public_lease(lease, prepared.lease())?;
+        let outcome = self.terminate_prepared(&mut prepared).await?;
+        lease.mark_terminated();
+        drop(prepared);
+        self.prepared.lock().await.remove(&key);
+        Ok(outcome)
+    }
+
+    async fn reconcile(
+        &self,
+        request: ReconcileRequest,
+    ) -> Result<ReconcileOutcome, SandboxRuntimeError> {
+        self.reconcile_persisted(&request).await
+    }
+
+    async fn health(&self) -> BackendHealth {
+        DockerSandboxRuntime::health(self)
+    }
+}
+
+impl<T, E> DockerSandboxRuntime<T, E>
+where
+    T: DockerCliTransport,
+    E: DockerActivationEnvironmentProvider,
+{
+    async fn prepared_entry(
+        &self,
+        lease: &SandboxLease,
+    ) -> Result<Arc<tokio::sync::Mutex<DockerPreparedLease>>, SandboxRuntimeError> {
+        self.prepared
+            .lock()
+            .await
+            .get(&lease.lease_id().to_string())
+            .and_then(Clone::clone)
+            .ok_or_else(|| SandboxRuntimeError::from_code(SandboxErrorCode::LeaseStateInvalid))
+    }
+}
+
+fn verify_public_lease(
+    public: &SandboxLease,
+    internal: &SandboxLease,
+) -> Result<(), SandboxRuntimeError> {
+    if public.lease_id() != internal.lease_id()
+        || public.backend() != internal.backend()
+        || public.state() != internal.state()
+        || public.prepared_evidence() != internal.prepared_evidence()
+    {
+        return Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::LeaseStateInvalid,
+        ));
+    }
+    Ok(())
+}
+
+fn sync_public_activation_state(
+    public: &mut SandboxLease,
+    internal: &SandboxLease,
+    mode: zen_agent_domain::ExecutionMode,
+    request: &SandboxExecRequest,
+) -> Result<(), SandboxRuntimeError> {
+    if public.state() == internal.state() {
+        return Ok(());
+    }
+    if public.state() != SandboxLeaseState::Prepared
+        || !matches!(
+            internal.state(),
+            SandboxLeaseState::Starting | SandboxLeaseState::Running
+        )
+    {
+        return Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::LeaseStateInvalid,
+        ));
+    }
+    public.authorize_activation(mode, request)?;
+    if internal.state() == SandboxLeaseState::Running {
+        public.mark_running()?;
+    }
+    Ok(())
 }
 
 fn verify_service_root(policy: &mut DockerServiceRootPolicy) -> Result<(), SandboxRuntimeError> {

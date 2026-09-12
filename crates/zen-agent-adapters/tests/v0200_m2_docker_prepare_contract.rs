@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -8,11 +8,12 @@ use zen_agent_adapters::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
     build_docker_create_invocation, collect_successful_docker_lease,
     inspect_docker_service_root_policy, prepare_stopped_docker_container,
-    terminate_prepared_docker_lease, verify_docker_prepared_inspect, DockerAttachedProcess,
+    terminate_prepared_docker_lease, verify_docker_prepared_inspect,
+    DockerActivationEnvironmentProvider, DockerAttachedProcess, DockerCliTransport,
     DockerCommandOutput, DockerInvocation, DockerLifecycleControl, DockerPrepareControl,
     DockerPreparedLease, DockerPreparedSpecInput, DockerReconcileObservation,
-    DockerRecoveryControl, DockerSnapshotStore, DockerSuccessfulOutputControl,
-    DockerTransportError,
+    DockerRecoveryControl, DockerSandboxRuntime, DockerSnapshotStore,
+    DockerSuccessfulOutputControl, DockerTransportError, ResolvedActivationEnvironment,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
@@ -28,6 +29,7 @@ use zen_agent_domain::{
     SandboxExecutionPlanInput, SandboxLeaseId, SandboxLeaseState, SandboxPrepareRequest,
     SandboxRequestIdentity, SandboxRuntimeError, SandboxTermination, SecurityDigest,
 };
+use zen_agent_ports::SandboxRuntimePort;
 use zen_agent_sandbox_protocol::{Frame, ProtocolLimits};
 
 fn digest(fill: char) -> SecurityDigest {
@@ -661,6 +663,48 @@ struct ScriptedLifecycleControl {
     barrier_released: Arc<AtomicBool>,
 }
 
+struct AdmissionCountingTransport {
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl DockerCliTransport for AdmissionCountingTransport {
+    async fn output(
+        &self,
+        _invocation: DockerInvocation,
+    ) -> Result<DockerCommandOutput, DockerTransportError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(DockerTransportError::SpawnFailed)
+    }
+
+    async fn spawn_attached(
+        &self,
+        _invocation: DockerInvocation,
+    ) -> Result<Box<dyn DockerAttachedProcess>, DockerTransportError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(DockerTransportError::SpawnFailed)
+    }
+}
+
+struct EmptyEnvironmentProvider {
+    identity: SecurityDigest,
+}
+
+#[async_trait]
+impl DockerActivationEnvironmentProvider for EmptyEnvironmentProvider {
+    fn identity_digest(&self) -> &SecurityDigest {
+        &self.identity
+    }
+
+    async fn resolve(
+        &self,
+        policy: &EnvironmentPolicy,
+        _expected_identity: &SecurityDigest,
+    ) -> Result<ResolvedActivationEnvironment, SandboxRuntimeError> {
+        ResolvedActivationEnvironment::new(policy, BTreeMap::new(), BTreeMap::new(), 1024)
+    }
+}
+
 struct CleanupControl {
     events: Mutex<Vec<String>>,
     absent: Mutex<bool>,
@@ -1280,6 +1324,101 @@ async fn prepare_failure_after_create_removes_the_container_once() {
     assert!(result.is_err());
     assert_eq!(control.events(), ["create", "inspect", "rm"]);
     assert!(!snapshot_root.exists());
+}
+
+#[tokio::test]
+async fn unavailable_runtime_rejects_prepare_before_any_docker_admission_side_effect() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::create_dir(source.path().join("src")).unwrap();
+    std::fs::write(source.path().join("src").join("tool"), b"abc").unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let service_root = service_policy(service.path());
+    let identity_path = service.path().join("identity.json");
+    std::fs::write(&identity_path, b"{}").unwrap();
+    let attestation = prepared_attestation();
+    let plan = prepared_plan(source.path(), &attestation);
+    let transport = Arc::new(AdmissionCountingTransport {
+        calls: AtomicUsize::new(0),
+    });
+    let runtime_profile = profile(&std::env::current_exe().unwrap(), &identity_path);
+    let runtime = DockerSandboxRuntime::new(
+        runtime_profile.clone(),
+        service_root.clone(),
+        BackendGeneration::new(7).unwrap(),
+        Arc::clone(&transport),
+        Arc::new(EmptyEnvironmentProvider {
+            identity: digest('e'),
+        }),
+    )
+    .unwrap();
+
+    let error = match runtime.prepare_stopped(&plan, prepare_request()).await {
+        Ok(_) => panic!("unavailable runtime admitted prepare"),
+        Err(error) => error,
+    };
+
+    assert_eq!(error.code(), SandboxErrorCode::ReconcileFailed);
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
+    assert!(!service.path().join("docker-control-config").exists());
+
+    let store = DockerSnapshotStore::new(service_root, 16).unwrap();
+    let approved = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )
+        .unwrap();
+    let control_root = sealed.control_mounts()[0]
+        .host_path()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let prepare_control = ScriptedPrepareControl::new(sealed.root(), &control_root, false);
+    let mut prepared = prepare_stopped_docker_container(
+        &runtime_profile,
+        &service.path().join("docker-config"),
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &plan,
+        &attestation,
+        prepare_request(),
+        sealed,
+        &prepare_control,
+    )
+    .await
+    .unwrap();
+    let error = runtime
+        .activate_prepared_one_shot(
+            &mut prepared,
+            SandboxExecRequest::new(vec!["/.zen-bundle/tool".to_owned()], Vec::new(), 65_536)
+                .unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), SandboxErrorCode::ReconcileFailed);
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
+
+    for _ in 0..2 {
+        let port_error = match SandboxRuntimePort::prepare(
+            &runtime,
+            prepared_plan(source.path(), &attestation),
+            prepare_request(),
+        )
+        .await
+        {
+            Ok(_) => panic!("unavailable runtime port admitted prepare"),
+            Err(error) => error,
+        };
+        assert_eq!(port_error.code(), SandboxErrorCode::ReconcileFailed);
+    }
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

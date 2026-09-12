@@ -16,10 +16,17 @@ use zen_agent_core::{
     DockerSandboxProfileConfig, NetworkProfile, WorkspaceMountProfile,
 };
 use zen_agent_domain::{BackendGeneration, EnvironmentPolicy, SandboxRuntimeError, SecurityDigest};
+use zen_agent_ports::SandboxRuntimePort;
 use zen_agent_sandbox_protocol::{Frame, ProtocolLimits};
 
 fn digest(fill: char) -> SecurityDigest {
     SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
+}
+
+#[test]
+fn docker_runtime_implements_the_m1_runtime_port_without_a_host_fallback() {
+    fn assert_runtime_port<T: SandboxRuntimePort>() {}
+    assert_runtime_port::<DockerSandboxRuntime<Transport, EnvironmentProvider>>();
 }
 
 fn service_policy(root: &std::path::Path) -> DockerServiceRootPolicy {
