@@ -596,7 +596,7 @@ fn run_disposable_probe_checks(
         probe,
         control_root,
         false,
-        &[],
+        &["--user".to_owned(), "0:0".to_owned()],
         &["write", "/root-write"],
     );
     let output_small = docker_probe(
@@ -681,27 +681,9 @@ fn run_disposable_probe_checks(
         ],
         &["memory", "134217728"],
     );
-    let windows_binary = std::env::current_exe().ok().map(|path| {
-        let mount = format!(
-            "type=bind,src={},dst=/.zen-live/windows.exe,readonly",
-            path.display()
-        );
-        docker_probe(
-            cli,
-            endpoint,
-            image,
-            probe,
-            control_root,
-            true,
-            &[
-                "--mount".to_owned(),
-                mount,
-                "--entrypoint".to_owned(),
-                "/.zen-live/windows.exe".to_owned(),
-            ],
-            &[],
-        )
-    });
+    let windows_binary = std::env::current_exe()
+        .ok()
+        .map(|path| docker_probe(cli, endpoint, image, &path, control_root, true, &[], &[]));
     std::collections::BTreeMap::from([
         (
             "docker_source_read_allowed",
