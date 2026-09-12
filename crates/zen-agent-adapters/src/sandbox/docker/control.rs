@@ -1114,28 +1114,38 @@ fn verify_cli_path_chain(
     if !root_metadata.is_dir() || path_is_link_or_reparse(&root_metadata) {
         return Err(backend_unavailable());
     }
+    let lexical_relative = path
+        .strip_prefix(trust_root)
+        .map_err(|_| backend_unavailable())?;
+    if lexical_relative.as_os_str().is_empty()
+        || lexical_relative
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(backend_unavailable());
+    }
     let canonical_root = std::fs::canonicalize(trust_root).map_err(|_| backend_unavailable())?;
     let canonical_path = std::fs::canonicalize(path).map_err(|_| backend_unavailable())?;
-    let relative = canonical_path
+    let canonical_relative = canonical_path
         .strip_prefix(&canonical_root)
         .map_err(|_| backend_unavailable())?;
-    if relative.as_os_str().is_empty()
-        || relative
+    if canonical_relative.as_os_str().is_empty()
+        || canonical_relative
             .components()
             .any(|component| !matches!(component, std::path::Component::Normal(_)))
     {
         return Err(backend_unavailable());
     }
 
-    let mut current = canonical_root;
+    let mut current = trust_root.to_path_buf();
     let mut identities = vec![verify_cli_path_component(
         &current,
         false,
         allowed_owners,
         allowed_writers,
     )?];
-    let component_count = relative.components().count();
-    for (index, component) in relative.components().enumerate() {
+    let component_count = lexical_relative.components().count();
+    for (index, component) in lexical_relative.components().enumerate() {
         let std::path::Component::Normal(component) = component else {
             return Err(backend_unavailable());
         };
@@ -1147,7 +1157,7 @@ fn verify_cli_path_chain(
             allowed_writers,
         )?);
     }
-    if current != canonical_path {
+    if std::fs::canonicalize(&current).map_err(|_| backend_unavailable())? != canonical_path {
         return Err(backend_unavailable());
     }
     let mut hasher = Sha256::new();
@@ -1369,13 +1379,27 @@ fn lock_cli_path_chain(
     path: &Path,
     trust_root: &Path,
 ) -> Result<CliPathGuard, SandboxRuntimeError> {
+    let root_metadata = std::fs::symlink_metadata(trust_root).map_err(|_| backend_unavailable())?;
+    if !root_metadata.is_dir() || path_is_link_or_reparse(&root_metadata) {
+        return Err(backend_unavailable());
+    }
+    let lexical_relative = path
+        .strip_prefix(trust_root)
+        .map_err(|_| backend_unavailable())?;
+    if lexical_relative.as_os_str().is_empty()
+        || lexical_relative
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(backend_unavailable());
+    }
     let canonical_root = std::fs::canonicalize(trust_root).map_err(|_| backend_unavailable())?;
     let canonical_path = std::fs::canonicalize(path).map_err(|_| backend_unavailable())?;
-    let relative = canonical_path
+    let canonical_relative = canonical_path
         .strip_prefix(&canonical_root)
         .map_err(|_| backend_unavailable())?;
-    if relative.as_os_str().is_empty()
-        || relative
+    if canonical_relative.as_os_str().is_empty()
+        || canonical_relative
             .components()
             .any(|component| !matches!(component, std::path::Component::Normal(_)))
     {
@@ -1383,6 +1407,18 @@ fn lock_cli_path_chain(
     }
     #[cfg(unix)]
     {
+        let mut current = trust_root.to_path_buf();
+        for component in lexical_relative.components() {
+            let std::path::Component::Normal(component) = component else {
+                return Err(backend_unavailable());
+            };
+            current.push(component);
+            let metadata =
+                std::fs::symlink_metadata(&current).map_err(|_| backend_unavailable())?;
+            if path_is_link_or_reparse(&metadata) {
+                return Err(backend_unavailable());
+            }
+        }
         let leaf =
             open_regular_file_no_follow(&canonical_path).map_err(|_| backend_unavailable())?;
         if !leaf
@@ -1396,20 +1432,25 @@ fn lock_cli_path_chain(
     }
     #[cfg(windows)]
     {
-        let mut current = canonical_root;
+        let mut current = trust_root.to_path_buf();
         let mut components = vec![open_windows_path_lock(&current, false)?];
-        let component_count = relative.components().count();
-        for (index, component) in relative.components().enumerate() {
+        let component_count = lexical_relative.components().count();
+        for (index, component) in lexical_relative.components().enumerate() {
             let std::path::Component::Normal(component) = component else {
                 return Err(backend_unavailable());
             };
             current.push(component);
+            let metadata =
+                std::fs::symlink_metadata(&current).map_err(|_| backend_unavailable())?;
+            if path_is_link_or_reparse(&metadata) {
+                return Err(backend_unavailable());
+            }
             components.push(open_windows_path_lock(
                 &current,
                 index + 1 == component_count,
             )?);
         }
-        if current != canonical_path {
+        if std::fs::canonicalize(&current).map_err(|_| backend_unavailable())? != canonical_path {
             return Err(backend_unavailable());
         }
         Ok(CliPathGuard {
@@ -2408,5 +2449,55 @@ mod windows_authority_regression {
         assert!(std::fs::rename(&bin, anchor.join("renamed-bin")).is_err());
         drop(guard);
         std::fs::rename(&anchor, &replacement).unwrap();
+    }
+
+    #[test]
+    fn windows_cli_chain_rejects_an_original_reparse_component() {
+        let temp = tempfile::tempdir().unwrap();
+        let anchor = temp.path().join("trusted-cli");
+        let real_bin = temp.path().join("real-bin");
+        let linked_bin = anchor.join("bin");
+        let cli = real_bin.join("docker.exe");
+        std::fs::create_dir(&anchor).unwrap();
+        std::fs::create_dir(&real_bin).unwrap();
+        std::fs::write(&cli, b"trusted cli").unwrap();
+        if std::os::windows::fs::symlink_dir(&real_bin, &linked_bin).is_err() {
+            let output = std::process::Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(&linked_bin)
+                .arg(&real_bin)
+                .output()
+                .expect("create Windows junction fixture");
+            assert!(output.status.success(), "create Windows junction fixture");
+        }
+        let linked_cli = linked_bin.join("docker.exe");
+        let owners = BTreeSet::from(["unused".to_owned()]);
+
+        assert!(verify_cli_path_chain(&linked_cli, &anchor, &owners, &owners).is_err());
+        assert!(lock_cli_path_chain(&linked_cli, &anchor).is_err());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_cli_path_regression {
+    use super::*;
+
+    #[test]
+    fn unix_cli_chain_rejects_an_original_symlink_component() {
+        let temp = tempfile::tempdir().unwrap();
+        let anchor = temp.path().join("trusted-cli");
+        let real_bin = temp.path().join("real-bin");
+        let linked_bin = anchor.join("bin");
+        let cli = real_bin.join("docker");
+        std::fs::create_dir(&anchor).unwrap();
+        std::fs::create_dir(&real_bin).unwrap();
+        std::fs::write(&cli, b"trusted cli").unwrap();
+        std::os::unix::fs::symlink(&real_bin, &linked_bin).unwrap();
+        let owners = BTreeSet::from(["unused".to_owned()]);
+
+        assert!(
+            verify_cli_path_chain(&linked_bin.join("docker"), &anchor, &owners, &owners).is_err()
+        );
+        assert!(lock_cli_path_chain(&linked_bin.join("docker"), &anchor).is_err());
     }
 }
