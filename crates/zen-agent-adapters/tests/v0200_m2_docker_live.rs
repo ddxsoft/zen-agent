@@ -115,6 +115,17 @@ fn explicit_network_option_suppresses_the_default_none_network() {
 }
 
 #[test]
+fn scenario_timing_covers_the_measured_probe_body() {
+    let (result, duration_ms) = measure_probe(|| {
+        std::thread::sleep(Duration::from_millis(10));
+        "observed"
+    });
+
+    assert_eq!(result, "observed");
+    assert!(duration_ms >= 5, "duration must include the probe body");
+}
+
+#[test]
 fn live_workload_bundles_bind_the_payload_bytes_they_execute() {
     let fixture = tempfile::tempdir().unwrap();
     let probe = fixture.path().join("probe");
@@ -786,6 +797,12 @@ fn observation_digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+fn measure_probe<T>(probe: impl FnOnce() -> T) -> (T, u128) {
+    let begin = Instant::now();
+    let result = probe();
+    (result, begin.elapsed().as_millis())
+}
+
 fn split_principal_set(value: &str) -> BTreeSet<String> {
     value
         .split(';')
@@ -1203,6 +1220,7 @@ fn required_environment(name: &str) -> Option<String> {
 }
 
 fn run_live_preflight() -> LiveResult {
+    let preflight_begin = Instant::now();
     let cli = required_environment("ZEN_AGENT_M2_DOCKER_CLI");
     let endpoint = required_environment("ZEN_AGENT_M2_ENDPOINT");
     let image = required_environment("ZEN_AGENT_M2_IMAGE_DIGEST");
@@ -1259,6 +1277,7 @@ fn run_live_preflight() -> LiveResult {
     } else {
         preflight_error = Some("required_environment_missing");
     }
+    let preflight_duration_ms = preflight_begin.elapsed().as_millis();
 
     let version = facts.get("version").cloned().unwrap_or_default();
     let info = facts.get("info").cloned().unwrap_or_default();
@@ -1275,36 +1294,40 @@ fn run_live_preflight() -> LiveResult {
             .get("RepoDigests")
             .and_then(serde_json::Value::as_array)
             .is_some_and(|items| items.iter().any(|item| item.as_str() == image.as_deref()));
-    let production_runtime_probe = run_production_control_probe(&version);
+    let (production_runtime_probe, production_probe_duration_ms) =
+        measure_probe(|| run_production_control_probe(&version));
     let local_endpoint = endpoint.as_deref().is_some_and(|value| {
         value == "npipe:////./pipe/docker_engine" || value.starts_with("unix:///")
     });
-    let hostile_rejected =
+    let (hostile_rejected, hostile_duration_ms) = measure_probe(|| {
         reject_hostile_docker_environment(&std::collections::BTreeMap::from([(
             "DOCKER_HOST".to_owned(),
             "tcp://public.invalid:2375".to_owned(),
         )]))
-        .is_err();
-    let missing_rejected = if let (Some(cli), Some(endpoint)) = (&cli, &endpoint) {
-        docker_raw(
-            cli,
-            endpoint,
-            control_root.path(),
-            &[
-                "image",
-                "inspect",
-                &format!("missing.invalid/repo@sha256:{}", "0".repeat(64)),
-            ],
-        )
         .is_err()
-    } else {
-        false
-    };
+    });
+    let (missing_rejected, missing_duration_ms) = measure_probe(|| {
+        if let (Some(cli), Some(endpoint)) = (&cli, &endpoint) {
+            docker_raw(
+                cli,
+                endpoint,
+                control_root.path(),
+                &[
+                    "image",
+                    "inspect",
+                    &format!("missing.invalid/repo@sha256:{}", "0".repeat(64)),
+                ],
+            )
+            .is_err()
+        } else {
+            false
+        }
+    });
 
     let disposable = tempfile::tempdir().expect("disposable live fixture root");
     let source_file = disposable.path().join("source.txt");
     std::fs::write(&source_file, b"source-ok").expect("write controlled source fixture");
-    let probe_checks =
+    let (probe_checks, disposable_probe_duration_ms) = measure_probe(|| {
         if let (Some(cli), Some(endpoint), Some(image), Some(probe), Some(service_root)) =
             (&cli, &endpoint, &image, &probe, &service_root)
         {
@@ -1320,13 +1343,16 @@ fn run_live_preflight() -> LiveResult {
             )
         } else {
             std::collections::BTreeMap::new()
-        };
-    let remaining_artifacts = if let (Some(cli), Some(endpoint)) = (&cli, &endpoint) {
-        labeled_artifact_inventory(cli, endpoint, control_root.path())
-    } else {
-        vec!["inventory-unavailable".to_owned()]
-    };
-    let snapshot_swap = snapshot_swap_check();
+        }
+    });
+    let (remaining_artifacts, cleanup_duration_ms) = measure_probe(|| {
+        if let (Some(cli), Some(endpoint)) = (&cli, &endpoint) {
+            labeled_artifact_inventory(cli, endpoint, control_root.path())
+        } else {
+            vec!["inventory-unavailable".to_owned()]
+        }
+    });
+    let (snapshot_swap, snapshot_duration_ms) = measure_probe(snapshot_swap_check);
     let docker_identity_observation = observation_digest(
         &serde_json::to_vec(&(
             version.clone(),
@@ -1344,6 +1370,44 @@ fn run_live_preflight() -> LiveResult {
     );
 
     let preflight_ok = preflight_error.is_none();
+    let mut scenario_durations = std::collections::BTreeMap::from([
+        (
+            "docker_production_runtime_probe",
+            production_probe_duration_ms,
+        ),
+        ("docker_cli_identity_allowed", production_probe_duration_ms),
+        (
+            "docker_local_endpoint_identity_allowed",
+            production_probe_duration_ms,
+        ),
+        (
+            "docker_remote_endpoint_rejected",
+            production_probe_duration_ms,
+        ),
+        (
+            "docker_service_root_acl_enforced",
+            production_probe_duration_ms,
+        ),
+        ("docker_hostile_environment_rejected", hostile_duration_ms),
+        ("docker_image_prepulled_by_digest", preflight_duration_ms),
+        ("docker_image_missing_rejected", missing_duration_ms),
+        ("docker_image_stale_rejected", preflight_duration_ms),
+        ("docker_image_removal_never_pulls", preflight_duration_ms),
+        ("docker_image_healthcheck_rejected", preflight_duration_ms),
+        ("docker_image_volume_rejected", preflight_duration_ms),
+        ("docker_snapshot_swap_rejected", snapshot_duration_ms),
+        ("docker_cleanup_complete", cleanup_duration_ms),
+    ]);
+    scenario_durations.extend(
+        probe_checks
+            .keys()
+            .map(|id| (*id, disposable_probe_duration_ms)),
+    );
+    for id in SCENARIOS {
+        scenario_durations
+            .entry(id)
+            .or_insert(preflight_duration_ms);
+    }
     let mut implemented = std::collections::BTreeMap::from([
         (
             "docker_production_runtime_probe",
@@ -1460,7 +1524,6 @@ fn run_live_preflight() -> LiveResult {
     let scenarios = SCENARIOS
         .iter()
         .map(|id| {
-            let begin = Instant::now();
             let (pass, positive, reason) = implemented
                 .get(id)
                 .cloned()
@@ -1478,7 +1541,9 @@ fn run_live_preflight() -> LiveResult {
                 id,
                 outcome: if pass { "PASS" } else { "BLOCKED" },
                 positive_control: if positive { "PASS" } else { "BLOCKED" },
-                duration_ms: begin.elapsed().as_millis(),
+                duration_ms: *scenario_durations
+                    .get(id)
+                    .expect("every registered live scenario has probe timing"),
                 raw_log_sha256,
             }
         })
