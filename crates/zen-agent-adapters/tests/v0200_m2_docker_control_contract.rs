@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
-    build_docker_invocation, docker_adapter_supported_controls, parse_docker_canary_identity,
-    parse_docker_image_identity, parse_docker_info_storage_driver, parse_docker_version_identity,
-    verify_cli_file_identity, DockerOperation, DockerTransportError,
+    build_docker_invocation, docker_adapter_supported_controls, docker_container_is_absent,
+    parse_docker_canary_identity, parse_docker_image_identity, parse_docker_info_storage_driver,
+    parse_docker_version_identity, verify_cli_file_identity, DockerCommandOutput, DockerOperation,
+    DockerTransportError,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
@@ -284,6 +285,54 @@ fn canary_projection_proves_only_inspected_controls() {
         )
         .is_err());
     }
+}
+
+#[test]
+fn container_absence_requires_the_exact_daemon_not_found_proof() {
+    let id = "0".repeat(64);
+    let output = |exit_code, stdout: &[u8], stderr: Vec<u8>| DockerCommandOutput {
+        exit_code,
+        stdout: stdout.to_vec(),
+        stderr,
+    };
+    let exact = format!("Error response from daemon: No such container: {id}\n").into_bytes();
+    assert!(docker_container_is_absent(&output(1, b"", exact), &id));
+    assert!(docker_container_is_absent(
+        &output(
+            1,
+            b"",
+            format!("Error: No such container: {id}\r\n").into_bytes(),
+        ),
+        &id
+    ));
+    assert!(!docker_container_is_absent(
+        &output(
+            1,
+            b"",
+            b"error during connect: Access is denied.\n".to_vec()
+        ),
+        &id
+    ));
+    assert!(!docker_container_is_absent(
+        &output(1, b"", Vec::new()),
+        &id
+    ));
+    assert!(!docker_container_is_absent(
+        &output(
+            1,
+            b"",
+            format!(
+                "Error response from daemon: No such container: {}\n",
+                "1".repeat(64)
+            )
+            .into_bytes(),
+        ),
+        &id
+    ));
+    assert!(!docker_container_is_absent(
+        &output(0, b"{}", Vec::new()),
+        &id
+    ));
 }
 
 #[tokio::test]

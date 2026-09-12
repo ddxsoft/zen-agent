@@ -59,6 +59,22 @@ pub enum DockerOperation {
     Remove(String),
 }
 
+pub fn docker_container_is_absent(output: &DockerCommandOutput, container_id: &str) -> bool {
+    if output.exit_code != 1
+        || !output.stdout.is_empty()
+        || output.stderr.len() > 256
+        || validate_container_id(container_id).is_err()
+    {
+        return false;
+    }
+    let daemon = format!("Error response from daemon: No such container: {container_id}");
+    let cli = format!("Error: No such container: {container_id}");
+    [daemon, cli].iter().any(|expected| {
+        output.stderr == format!("{expected}\n").as_bytes()
+            || output.stderr == format!("{expected}\r\n").as_bytes()
+    })
+}
+
 pub fn reject_hostile_docker_environment(
     parent: &BTreeMap<String, String>,
 ) -> Result<(), DockerTransportError> {
@@ -1588,7 +1604,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         let absent = self
             .invoke_raw(DockerOperation::ContainerInspect(container_id.clone()))
             .await?;
-        if absent.exit_code != 1 || !absent.stdout.is_empty() {
+        if !docker_container_is_absent(&absent, &container_id) {
             return Err(backend_unavailable());
         }
         self.invoke(DockerOperation::Version).await?;
@@ -1736,7 +1752,7 @@ impl<T: DockerCliTransport> DockerRecoveryControl for DockerControlPlane<T> {
                 container_id.to_owned(),
             ))
             .await?;
-        if output.exit_code == 1 && output.stdout.is_empty() {
+        if docker_container_is_absent(&output, container_id) {
             return Ok(None);
         }
         if output.exit_code != 0 {
@@ -1759,7 +1775,15 @@ impl<T: DockerCliTransport> DockerRecoveryControl for DockerControlPlane<T> {
                 container_id.to_owned(),
             ))
             .await?;
-        Ok(output.exit_code == 1 && output.stdout.is_empty())
+        if docker_container_is_absent(&output, container_id) {
+            return Ok(true);
+        }
+        if output.exit_code != 0 {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ReconcileFailed,
+            ));
+        }
+        Ok(false)
     }
 
     async fn discover(&self, service_instance: &str) -> Result<Vec<String>, SandboxRuntimeError> {

@@ -143,9 +143,9 @@ pub use policy::{
 pub use sandbox::docker::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
     build_docker_create_invocation, build_docker_invocation, build_docker_start_invocation,
-    collect_successful_docker_lease, docker_adapter_supported_controls, drive_one_shot_attached,
-    inspect_docker_service_root_policy, parse_docker_canary_identity, parse_docker_discovery_ids,
-    parse_docker_image_identity, parse_docker_info_storage_driver,
+    collect_successful_docker_lease, docker_adapter_supported_controls, docker_container_is_absent,
+    drive_one_shot_attached, inspect_docker_service_root_policy, parse_docker_canary_identity,
+    parse_docker_discovery_ids, parse_docker_image_identity, parse_docker_info_storage_driver,
     parse_docker_reconcile_observation, parse_docker_version_identity,
     prepare_stopped_docker_container, reconcile_docker_artifact, reject_hostile_docker_environment,
     terminate_prepared_docker_lease, verify_cli_file_identity, verify_docker_prepared_inspect,
