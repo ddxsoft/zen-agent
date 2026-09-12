@@ -479,10 +479,14 @@ pub fn parse_docker_canary_identity(
         || wire.memory_swap != mib_i64(config.memory_mb)?
         || wire.nano_cpus != i64::from(config.cpu_millis) * 1_000_000
         || wire.cap_drop.as_deref() != Some(&["ALL".to_owned()])
-        || !wire
-            .security_opt
-            .as_deref()
-            .is_some_and(|values| values.iter().any(|value| value == "no-new-privileges"))
+        || !wire.security_opt.as_deref().is_some_and(|values| {
+            values.iter().any(|value| {
+                matches!(
+                    value.as_str(),
+                    "no-new-privileges" | "no-new-privileges:true" | "no-new-privileges=true"
+                )
+            })
+        })
         || wire.user != user
         || wire.tmpfs.len() != expected_tmpfs.len()
         || expected_tmpfs

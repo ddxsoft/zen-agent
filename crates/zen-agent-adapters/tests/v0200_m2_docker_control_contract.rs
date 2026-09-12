@@ -298,6 +298,31 @@ fn canary_projection_proves_only_inspected_controls() {
         ])
     ));
 
+    for enabled in [
+        "no-new-privileges",
+        "no-new-privileges:true",
+        "no-new-privileges=true",
+    ] {
+        let mut value: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        value["security_opt"] = serde_json::json!([enabled]);
+        assert!(parse_docker_canary_identity(
+            &serde_json::to_vec(&value).unwrap(),
+            expected_id,
+            &profile
+        )
+        .is_ok());
+    }
+    for disabled in ["no-new-privileges:false", "no-new-privileges=false"] {
+        let mut value: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        value["security_opt"] = serde_json::json!([disabled]);
+        assert!(parse_docker_canary_identity(
+            &serde_json::to_vec(&value).unwrap(),
+            expected_id,
+            &profile
+        )
+        .is_err());
+    }
+
     for (field, replacement) in [
         ("read_only_rootfs", serde_json::json!(false)),
         ("network_mode", serde_json::json!("bridge")),
