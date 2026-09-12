@@ -1,22 +1,33 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use async_trait::async_trait;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
-    drive_one_shot_attached, inspect_docker_service_root_policy, reject_hostile_docker_environment,
-    DockerAttachedSession, DockerCliTransport, DockerInvocation, DockerSnapshotRequest,
-    DockerSnapshotStore, ProcessDockerCliTransport,
+    drive_one_shot_attached, inspect_docker_service_root_policy,
+    parse_docker_reconcile_observation, parse_docker_version_identity, reconcile_docker_artifact,
+    reject_hostile_docker_environment, verify_cli_file_identity, DockerAttachedSession,
+    DockerCliTransport, DockerInvocation, DockerReconcileObservation, DockerRecoveryControl,
+    DockerSnapshotRequest, DockerSnapshotStore, ProcessDockerCliTransport,
+};
+use zen_agent_core::{
+    DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
+    DockerImageIdentityProfileConfig, DockerInodeLimitProfileConfig, DockerPullPolicyProfile,
+    DockerSandboxProfileConfig, NetworkProfile, WorkspaceMountProfile,
 };
 use zen_agent_domain::{
     ApprovalMode, ApprovalScope, BackendGeneration, BackendKind, BoundedStdioExchange,
     CapabilitySet, EnvironmentPolicy, ExecutionIdentity, ExecutionMode, ExecutionOrigin,
     LeaseNonce, LeaseOwnerToken, MountAccess, MountRule, NetworkMode, PreparedResourceBinding,
-    ProcessOperationKind, ProcessPolicy, ReconcileRequest, ResourceBinding, ResourceIdentity,
-    ResourceLimits, RiskAssessment, RiskClass, SandboxArtifactIdentity, SandboxAttestation,
-    SandboxControl, SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxLeaseId,
-    SandboxPrepareRequest, SandboxRequestIdentity, SecurityDigest,
+    ProcessOperationKind, ProcessPolicy, ReconcileOutcome, ReconcileRequest, ResourceBinding,
+    ResourceIdentity, ResourceLimits, RiskAssessment, RiskClass, SandboxArtifactIdentity,
+    SandboxAttestation, SandboxControl, SandboxErrorCode, SandboxExecutionPlan,
+    SandboxExecutionPlanInput, SandboxLeaseId, SandboxPrepareRequest, SandboxRequestIdentity,
+    SandboxRuntimeError, SecurityDigest,
 };
 use zen_agent_sandbox_protocol::{
     activation_request_digest, ActivationMode, Frame, ProtocolLimits,
@@ -994,13 +1005,19 @@ fn run_disposable_probe_checks(
         control_root,
         baseline_ok,
     ));
-    checks.extend(run_attached_protocol_checks(
+    let protocol_checks =
+        run_attached_protocol_checks(cli, endpoint, image, probe, control_root, baseline_ok);
+    let protocol_positive = protocol_checks
+        .get("docker_oneshot_ready_before_exit")
+        .is_some_and(|value| value.0);
+    checks.extend(protocol_checks);
+    checks.extend(run_start_ambiguity_check(
         cli,
         endpoint,
         image,
         probe,
         control_root,
-        baseline_ok,
+        baseline_ok && protocol_positive,
     ));
     checks.extend(run_prepared_record_check(
         cli,
@@ -1011,7 +1028,433 @@ fn run_disposable_probe_checks(
         fixture_root,
         baseline_ok,
     ));
+    checks.extend(run_recovery_checks(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        baseline_ok,
+    ));
+    checks.extend(run_identity_drift_checks(
+        cli,
+        endpoint,
+        control_root,
+        fixture_root,
+        baseline_ok,
+    ));
     checks
+}
+
+fn run_recovery_checks(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    probe: &Path,
+    control_root: &Path,
+    positive: bool,
+) -> std::collections::BTreeMap<&'static str, (bool, bool, String)> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("recovery runtime");
+    runtime.block_on(async {
+        let service = "live-service";
+        let template = live_reconcile_request(&"0".repeat(64));
+        let labels = live_recovery_labels(&template, service);
+        let extra = labels
+            .iter()
+            .flat_map(|(key, value)| ["--label".to_owned(), format!("{key}={value}")])
+            .collect::<Vec<_>>();
+        let crash_name = format!("zen-m2-reconcile-{}", std::process::id());
+        let crash_id = create_probe_container(
+            cli,
+            endpoint,
+            image,
+            probe,
+            control_root,
+            &crash_name,
+            &extra,
+            &["success"],
+        )
+        .ok();
+        let crash_control = LiveDockerRecoveryControl::new(cli, endpoint, control_root);
+        let crash_outcome = if let Some(id) = crash_id.as_deref() {
+            reconcile_docker_artifact(
+                &live_reconcile_request(id),
+                BackendGeneration::new(7).expect("generation"),
+                service,
+                &crash_control,
+            )
+            .await
+            .ok()
+        } else {
+            None
+        };
+        let crash_preserved = crash_control.removes.load(Ordering::SeqCst) == 0
+            && crash_id.as_deref().is_some_and(|id| {
+                docker_command_ok(cli, endpoint, control_root, &["container", "inspect", id])
+            });
+        let crash_removed = crash_id
+            .as_deref()
+            .is_some_and(|id| remove_and_verify_absent(cli, endpoint, control_root, id));
+        let crash_pass = crash_outcome == Some(ReconcileOutcome::Prepared)
+            && crash_preserved
+            && crash_removed;
+
+        let mut mismatch_labels = labels;
+        mismatch_labels.insert("io.zen-agent.owner".to_owned(), security_digest(b"wrong").as_str().to_owned());
+        let mismatch_extra = mismatch_labels
+            .iter()
+            .flat_map(|(key, value)| ["--label".to_owned(), format!("{key}={value}")])
+            .collect::<Vec<_>>();
+        let orphan_name = format!("zen-m2-orphan-{}", std::process::id());
+        let orphan_id = create_probe_container(
+            cli,
+            endpoint,
+            image,
+            probe,
+            control_root,
+            &orphan_name,
+            &mismatch_extra,
+            &["success"],
+        )
+        .ok();
+        let orphan_control = LiveDockerRecoveryControl::new(cli, endpoint, control_root);
+        let orphan_outcome = if let Some(id) = orphan_id.as_deref() {
+            reconcile_docker_artifact(
+                &live_reconcile_request(id),
+                BackendGeneration::new(7).expect("generation"),
+                service,
+                &orphan_control,
+            )
+            .await
+            .ok()
+        } else {
+            None
+        };
+        let orphan_preserved = orphan_control.removes.load(Ordering::SeqCst) == 0
+            && orphan_id.as_deref().is_some_and(|id| {
+                docker_command_ok(cli, endpoint, control_root, &["container", "inspect", id])
+            });
+        let orphan_removed = orphan_id
+            .as_deref()
+            .is_some_and(|id| remove_and_verify_absent(cli, endpoint, control_root, id));
+        let orphan_pass = orphan_outcome == Some(ReconcileOutcome::IdentityMismatch)
+            && orphan_preserved
+            && orphan_removed;
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(format!(
+                "crash={crash_outcome:?}:{crash_preserved}:{crash_removed};orphan={orphan_outcome:?}:{orphan_preserved}:{orphan_removed}"
+            ))
+        );
+        std::collections::BTreeMap::from([
+            (
+                "docker_create_then_service_crash_reconcile_only",
+                (crash_pass, positive && crash_preserved, digest.clone()),
+            ),
+            (
+                "docker_orphan_identity_mismatch_preserved",
+                (orphan_pass, positive && crash_pass, digest),
+            ),
+        ])
+    })
+}
+
+struct LiveDockerRecoveryControl {
+    cli: String,
+    endpoint: String,
+    control_root: PathBuf,
+    removes: AtomicUsize,
+}
+
+impl LiveDockerRecoveryControl {
+    fn new(cli: &str, endpoint: &str, control_root: &Path) -> Self {
+        Self {
+            cli: cli.to_owned(),
+            endpoint: endpoint.to_owned(),
+            control_root: control_root.to_owned(),
+            removes: AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait]
+impl DockerRecoveryControl for LiveDockerRecoveryControl {
+    async fn observe(
+        &self,
+        container_id: &str,
+    ) -> Result<Option<DockerReconcileObservation>, SandboxRuntimeError> {
+        let output = docker_output(
+            &self.cli,
+            &self.endpoint,
+            &self.control_root,
+            &[
+                "container",
+                "inspect",
+                "--format",
+                r#"{"Id":{{json .Id}},"State":{"Status":{{json .State.Status}},"Running":{{json .State.Running}}},"Config":{"Labels":{{json .Config.Labels}}}}"#,
+                container_id,
+            ],
+        )?;
+        if output.status.success() {
+            parse_docker_reconcile_observation(&output.stdout).map(Some)
+        } else if output.stdout.is_empty() {
+            Ok(None)
+        } else {
+            Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ReconcileFailed,
+            ))
+        }
+    }
+
+    async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError> {
+        self.removes.fetch_add(1, Ordering::SeqCst);
+        if docker_command_ok(
+            &self.cli,
+            &self.endpoint,
+            &self.control_root,
+            &["rm", "--force", container_id],
+        ) {
+            Ok(())
+        } else {
+            Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ReconcileFailed,
+            ))
+        }
+    }
+
+    async fn verify_absent(&self, container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        Ok(!docker_command_ok(
+            &self.cli,
+            &self.endpoint,
+            &self.control_root,
+            &["container", "inspect", container_id],
+        ))
+    }
+
+    async fn discover(&self, _service_instance: &str) -> Result<Vec<String>, SandboxRuntimeError> {
+        Ok(Vec::new())
+    }
+
+    async fn cleanup_local_artifacts(
+        &self,
+        _request: &ReconcileRequest,
+    ) -> Result<(), SandboxRuntimeError> {
+        Ok(())
+    }
+}
+
+fn live_reconcile_request(container_id: &str) -> ReconcileRequest {
+    serde_json::from_value(serde_json::json!({
+        "schema_revision": 1,
+        "execution_id": "00000000-0000-4000-8000-000000000001",
+        "lease_id": "00000000-0000-4000-8000-000000000002",
+        "backend": "docker",
+        "backend_generation": 7,
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "owner_token": "fedcba9876543210fedcba9876543210",
+        "artifact_identity": format!("docker-container:v1:{container_id}")
+    }))
+    .expect("controlled reconcile request")
+}
+
+fn live_recovery_labels(
+    request: &ReconcileRequest,
+    service: &str,
+) -> std::collections::BTreeMap<String, String> {
+    std::collections::BTreeMap::from([
+        ("io.zen-agent.schema".to_owned(), "v0.20.0-m2".to_owned()),
+        (
+            "io.zen-agent.execution".to_owned(),
+            request.execution_id().to_string(),
+        ),
+        (
+            "io.zen-agent.lease".to_owned(),
+            request.lease_id().to_string(),
+        ),
+        (
+            "io.zen-agent.owner".to_owned(),
+            security_digest(request.owner_token().as_str().as_bytes())
+                .as_str()
+                .to_owned(),
+        ),
+        (
+            "io.zen-agent.nonce".to_owned(),
+            security_digest(request.nonce().as_str().as_bytes())
+                .as_str()
+                .to_owned(),
+        ),
+        (
+            "io.zen-agent.generation".to_owned(),
+            request.backend_generation().value().to_string(),
+        ),
+        ("io.zen-agent.service".to_owned(), service.to_owned()),
+    ])
+}
+
+fn docker_output(
+    cli: &str,
+    endpoint: &str,
+    control_root: &Path,
+    arguments: &[&str],
+) -> Result<std::process::Output, SandboxRuntimeError> {
+    Command::new(cli)
+        .env_clear()
+        .args(["--host", endpoint, "--config"])
+        .arg(control_root)
+        .args(arguments)
+        .output()
+        .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::ReconcileFailed))
+}
+
+fn run_identity_drift_checks(
+    cli: &str,
+    endpoint: &str,
+    control_root: &Path,
+    fixture_root: &Path,
+    positive: bool,
+) -> std::collections::BTreeMap<&'static str, (bool, bool, String)> {
+    let version = docker_json(
+        cli,
+        endpoint,
+        control_root,
+        &["version", "--format", "{{json .}}"],
+    );
+    let info = docker_json(
+        cli,
+        endpoint,
+        control_root,
+        &["info", "--format", "{{json .}}"],
+    );
+    let version_bytes = version.ok().zip(info.ok()).and_then(|(version, info)| {
+        serde_json::to_vec(&serde_json::json!({
+            "Client": { "Version": string_at(&version, &["Client", "Version"]) },
+            "Server": {
+                "Version": string_at(&version, &["Server", "Version"]),
+                "ApiVersion": string_at(&version, &["Server", "ApiVersion"]),
+                "Os": string_at(&version, &["Server", "Os"]),
+                "Arch": string_at(&version, &["Server", "Arch"]),
+                "Driver": string_at(&info, &["Driver"]),
+            }
+        }))
+        .ok()
+    });
+    let daemon_positive = version_bytes
+        .as_ref()
+        .and_then(|bytes| parse_docker_version_identity(bytes).ok());
+    let daemon_rejected = version_bytes
+        .as_ref()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+        .and_then(|mut value| {
+            value["Server"]["Version"] = serde_json::json!("identity-changed");
+            parse_docker_version_identity(&serde_json::to_vec(&value).ok()?).ok()
+        })
+        .zip(daemon_positive.clone())
+        .is_some_and(|(changed, baseline)| changed != baseline);
+
+    let cli_copy = fixture_root.join("docker-cli-identity-copy.exe");
+    let copied = std::fs::copy(cli, &cli_copy).is_ok();
+    let expected_hash = std::fs::read(&cli_copy)
+        .ok()
+        .map(|bytes| format!("{:x}", Sha256::digest(bytes)));
+    let cli_profile = expected_hash
+        .as_deref()
+        .map(|hash| cli_identity_profile(&cli_copy, hash, fixture_root));
+    let cli_positive = copied
+        && cli_profile
+            .as_ref()
+            .is_some_and(|profile| verify_cli_file_identity(profile).is_ok());
+    let changed = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&cli_copy)
+        .and_then(|mut file| file.write_all(b"identity-change"))
+        .is_ok();
+    let cli_rejected = changed
+        && cli_profile
+            .as_ref()
+            .is_some_and(|profile| verify_cli_file_identity(profile).is_err());
+    let digest = format!(
+        "{:x}",
+        Sha256::digest(format!(
+            "daemon={daemon_rejected}:{};cli={cli_rejected}:{cli_positive}",
+            daemon_positive.is_some()
+        ))
+    );
+    std::collections::BTreeMap::from([
+        (
+            "docker_daemon_identity_change_rejected",
+            (
+                daemon_rejected,
+                positive && daemon_positive.is_some(),
+                digest.clone(),
+            ),
+        ),
+        (
+            "docker_cli_identity_change_rejected",
+            (cli_rejected, positive && cli_positive, digest),
+        ),
+    ])
+}
+
+fn cli_identity_profile(
+    cli: &Path,
+    expected_hash: &str,
+    fixture_root: &Path,
+) -> DockerSandboxProfileConfig {
+    DockerSandboxProfileConfig {
+        enabled: true,
+        image: format!("live.invalid/runner@sha256:{}", "a".repeat(64)),
+        pull_policy: DockerPullPolicyProfile::Never,
+        daemon: DockerDaemonProfile::LocalOnly,
+        workspace_mount: WorkspaceMountProfile::Policy,
+        read_only_rootfs: true,
+        network: NetworkProfile::None,
+        memory_mb: 64,
+        cpu_millis: 1000,
+        pids_limit: 32,
+        tmpfs_mb: 1,
+        writable_layer_mb: 1,
+        scratch_mb: 1,
+        output_mb: 1,
+        timeout_seconds: 15,
+        max_input_bytes: 1024 * 1024,
+        max_output_bytes: 64 * 1024,
+        cap_drop_all: true,
+        no_new_privileges: true,
+        run_as_non_root: true,
+        control: DockerControlProfileConfig {
+            cli_path: cli.to_string_lossy().into_owned(),
+            allowed_cli_versions: std::collections::BTreeSet::from(["live".to_owned()]),
+            cli_sha256: Some(expected_hash.to_owned()),
+            endpoint: "npipe:////./pipe/docker_engine".to_owned(),
+            allowed_endpoint_owners: std::collections::BTreeSet::from(["live".to_owned()]),
+            windows_pipe_servers: Vec::new(),
+            control_timeout_seconds: 15,
+        },
+        image_identity: DockerImageIdentityProfileConfig {
+            platform: "linux/amd64".to_owned(),
+            index_digest: None,
+            manifest_digest: format!("sha256:{}", "a".repeat(64)),
+            config_digest: format!("sha256:{}", "b".repeat(64)),
+            metadata_path: fixture_root
+                .join("identity.json")
+                .to_string_lossy()
+                .into_owned(),
+            metadata_sha256: "c".repeat(64),
+        },
+        container_identity: DockerContainerIdentityProfileConfig {
+            uid: 65532,
+            gid: 65532,
+        },
+        inode_limits: DockerInodeLimitProfileConfig {
+            tmpfs: 32,
+            scratch: 32,
+            output: 32,
+        },
+        snapshot_max_entries: 64,
+    }
 }
 
 fn run_prepared_record_check(
@@ -1428,6 +1871,84 @@ fn run_attached_protocol_checks(
             ),
         ])
     })
+}
+
+fn run_start_ambiguity_check(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    probe: &Path,
+    control_root: &Path,
+    positive: bool,
+) -> std::collections::BTreeMap<&'static str, (bool, bool, String)> {
+    let name = format!("zen-m2-ambiguous-{}", std::process::id());
+    let container_id = create_probe_container(
+        cli,
+        endpoint,
+        image,
+        probe,
+        control_root,
+        &name,
+        &["--interactive".to_owned()],
+        &["protocol", "probe-live"],
+    )
+    .ok();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("ambiguity runtime");
+    let ambiguous = runtime.block_on(async {
+        let Some(id) = container_id.as_deref() else {
+            return false;
+        };
+        let Ok(invocation) = attached_invocation(cli, endpoint, control_root, id) else {
+            return false;
+        };
+        let transport = ProcessDockerCliTransport;
+        let Ok(attached) = transport.spawn_attached(invocation).await else {
+            return false;
+        };
+        let argv = vec!["/.zen-live/probe".to_owned()];
+        let activation = Frame::Activate {
+            request_digest: activation_request_digest(&argv, &[])
+                .expect("controlled activation digest"),
+            mode: ActivationMode::ProcessSession,
+            argv,
+            working_directory: "/".to_owned(),
+            environment: Default::default(),
+            max_output_bytes: 64 * 1024,
+            ttl_ms: Some(5_000),
+            stdin: Vec::new(),
+        };
+        DockerAttachedSession::start_with_expected_identity(
+            attached,
+            activation,
+            ProtocolLimits::new(64 * 1024, 1024 * 1024, 1024 * 1024, 64 * 1024)
+                .expect("fixed protocol limits"),
+            64 * 1024,
+            Duration::from_secs(5),
+            "different-executable-identity",
+        )
+        .await
+        .is_err_and(|error| error.code() == SandboxErrorCode::StartAmbiguous)
+    });
+    let removed = container_id
+        .as_deref()
+        .is_some_and(|id| remove_and_verify_absent(cli, endpoint, control_root, id));
+    let pass = ambiguous && removed;
+    std::collections::BTreeMap::from([(
+        "docker_start_ambiguity_no_retry",
+        (
+            pass,
+            positive,
+            format!(
+                "{:x}",
+                Sha256::digest(format!(
+                    "single_start=true;ambiguous={ambiguous};removed={removed}"
+                ))
+            ),
+        ),
+    )])
 }
 
 fn protocol_failure_diagnostic(
