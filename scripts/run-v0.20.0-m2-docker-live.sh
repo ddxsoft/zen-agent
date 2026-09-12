@@ -79,16 +79,15 @@ identity_hash="$(sha_file "$image_identity_manifest")"
 cli_hash="$(sha_file "$docker_cli_path")"
 command_text='cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture'
 command_hash="$(printf '%s' "$command_text" | sha256sum | awk '{print $1}')"
-endpoint_digest="$(printf '%s\0%s' "$endpoint" "$allowed_endpoint_owner" | sha256sum | awk '{print $1}')"
-service_digest="$(printf '%s\0%s' "$service_root" "$allowed_service_root_principal" | sha256sum | awk '{print $1}')"
 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 result_path="$(mktemp "${TMPDIR:-/tmp}/zen-m2-live.XXXXXXXX.json")"
+log_path="$(mktemp "${TMPDIR:-/tmp}/zen-m2-live.XXXXXXXX.log")"
 probe_path="$repo/target/v0200-m2-live/zen-agent-live-probe"
 mkdir -p -- "$(dirname "$probe_path")"
 if ! rustc --edition 2021 -C target-feature=+crt-static -C opt-level=2 -C strip=symbols "$repo/packaging/sandbox/v0.20.0/live-probe.rs" -o "$probe_path"; then
   add_blocked live_probe_build_failed
 fi
-trap 'rm -f -- "$result_path"' EXIT
+trap 'rm -f -- "$result_path" "$log_path"' EXIT
 
 if ((${#blocked[@]} == 0)); then
   export ZEN_AGENT_M2_DOCKER_LIVE=1 ZEN_AGENT_M2_LIVE_RESULT="$result_path"
@@ -99,9 +98,17 @@ if ((${#blocked[@]} == 0)); then
   export ZEN_AGENT_M2_SERVICE_ROOT="$service_root" ZEN_AGENT_M2_ENDPOINT_OWNER="$allowed_endpoint_owner"
   export ZEN_AGENT_M2_SERVICE_OWNER="$allowed_service_root_principal"
   export ZEN_AGENT_M2_LIVE_PROBE="$probe_path"
-  if ! cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture; then
+  set +e
+  cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture 2>&1 | tee "$log_path"
+  cargo_status=${PIPESTATUS[0]}
+  set -e
+  if ((cargo_status != 0)); then
     add_blocked live_test_failed
   fi
+fi
+run_log_hash="$(sha_file "$log_path")"
+if grep -Eiq '(token|secret|password|owner[_-]?token)[[:space:]]*[=:]' "$log_path"; then
+  add_blocked raw_log_secret_pattern
 fi
 
 scenario_json="$result_path"
@@ -116,9 +123,9 @@ fi
 mkdir -p -- "$(dirname "$output_path")"
 SCENARIOS="$(IFS=,; echo "${scenario_registry[*]}")" BLOCKED="$(IFS=';'; echo "${blocked[*]}")" \
 CANDIDATE_SHA="$candidate_sha" TREE="$tree" DIRTY="$(printf '%s\n' "${dirty_paths[@]-}")" RUNNER_IDENTITY="$runner_identity" \
-DOCKER_CLI="$docker_cli_path" CLI_HASH="$cli_hash" ENDPOINT="$endpoint" ENDPOINT_DIGEST="$endpoint_digest" \
-SERVICE_ROOT="$service_root" SERVICE_DIGEST="$service_digest" IMAGE_DIGEST="$image_digest" IDENTITY_HASH="$identity_hash" \
-TEST_SOURCE_HASH="$test_source_hash" COMMAND_HASH="$command_hash" STARTED_AT="$started_at" OUTPUT_PATH="$output_path" \
+DOCKER_CLI="$docker_cli_path" CLI_TRUST_ROOT="$cli_trust_root" CLI_HASH="$cli_hash" ENDPOINT="$endpoint" \
+SERVICE_ROOT="$service_root" IMAGE_DIGEST="$image_digest" IDENTITY_HASH="$identity_hash" \
+TEST_SOURCE_HASH="$test_source_hash" COMMAND_HASH="$command_hash" RUN_LOG_HASH="$run_log_hash" STARTED_AT="$started_at" OUTPUT_PATH="$output_path" \
 python3 - "$scenario_json" <<'PY'
 import datetime, hashlib, json, os, platform, sys
 live=json.load(open(sys.argv[1],encoding="utf-8"))
@@ -134,10 +141,10 @@ doc={
  "schema_revision":"v0.20.0-m2-docker-live-v1","host_kind":"linux_host","status":"PASS" if passed else "BLOCKED",
  "candidate":{"sha":os.environ["CANDIDATE_SHA"],"tree":os.environ["TREE"],"dirty_paths":[x for x in os.environ.get("DIRTY","").splitlines() if x]},
  "runner":{"identity":os.environ["RUNNER_IDENTITY"],"os":"Linux","os_build_or_kernel":platform.release(),"architecture":platform.machine()},
- "docker":{"cli_path":os.environ["DOCKER_CLI"],"cli_sha256":os.environ["CLI_HASH"],"cli_version":live.get("cli_version",""),"endpoint":os.environ["ENDPOINT"],"endpoint_authority_digest":os.environ["ENDPOINT_DIGEST"],"daemon_version":live.get("daemon_version",""),"api_version":live.get("api_version",""),"os":live.get("daemon_os",""),"architecture":live.get("daemon_arch",""),"storage_driver":live.get("storage_driver","")},
- "service_root":{"path":os.environ["SERVICE_ROOT"],"authority_digest":os.environ["SERVICE_DIGEST"]},
+ "docker":{"cli_path":os.environ["DOCKER_CLI"],"cli_trust_root":os.environ["CLI_TRUST_ROOT"],"cli_sha256":os.environ["CLI_HASH"],"cli_policy_digest":live.get("cli_policy_digest","0"*64),"cli_authority_digest":live.get("cli_authority_digest","0"*64),"cli_version":live.get("cli_version",""),"endpoint":os.environ["ENDPOINT"],"endpoint_authority_digest":live.get("endpoint_authority_digest","0"*64),"daemon_version":live.get("daemon_version",""),"api_version":live.get("api_version",""),"os":live.get("daemon_os",""),"architecture":live.get("daemon_arch",""),"storage_driver":live.get("storage_driver","")},
+ "service_root":{"path":os.environ["SERVICE_ROOT"],"authority_digest":live.get("service_root_authority_digest","0"*64),"control_root_authority_digest":live.get("control_root_authority_digest","0"*64)},
  "image":{"repo_digest":os.environ["IMAGE_DIGEST"],"id":live.get("image_id","sha256:"+"0"*64),"manifest_digest":live.get("manifest_digest","sha256:"+"0"*64),"config_digest":live.get("config_digest","sha256:"+"0"*64),"identity_manifest_sha256":os.environ["IDENTITY_HASH"]},
- "test":{"source_sha256":os.environ["TEST_SOURCE_HASH"],"command_sha256":os.environ["COMMAND_HASH"],"executable_sha256":live.get("test_binary_hash","0"*64)},
+ "test":{"source_sha256":os.environ["TEST_SOURCE_HASH"],"command_sha256":os.environ["COMMAND_HASH"],"executable_sha256":live.get("test_binary_hash","0"*64),"raw_log_sha256":os.environ["RUN_LOG_HASH"]},
  "scenarios":scenarios,"cleanup":{"status":"PASS" if not remaining else "BLOCKED","remaining_artifacts":remaining},
  "blocked_reason":None if passed else ";".join(dict.fromkeys(blocked))[:512],"started_at":os.environ["STARTED_AT"],"finished_at":datetime.datetime.now(datetime.timezone.utc).isoformat()
 }

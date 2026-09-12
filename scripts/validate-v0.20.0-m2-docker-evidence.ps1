@@ -60,23 +60,27 @@ function Read-Evidence([string]$Path, [string]$HostKind) {
     Assert-Evidence (-not [string]::IsNullOrWhiteSpace([string]$doc.runner.identity) -and ([string]$doc.runner.identity).Length -le 256) "runner_identity:$HostKind"
     $expectedOs = if ($HostKind -eq 'windows_host') { 'Windows' } else { 'Linux' }
     Assert-Evidence ([string]$doc.runner.os -ceq $expectedOs) "runner_os:$HostKind"
-    Assert-ExactFields $doc.docker @('cli_path','cli_sha256','cli_version','endpoint','endpoint_authority_digest','daemon_version','api_version','os','architecture','storage_driver') "docker:$HostKind"
+    Assert-ExactFields $doc.docker @('cli_path','cli_trust_root','cli_sha256','cli_policy_digest','cli_authority_digest','cli_version','endpoint','endpoint_authority_digest','daemon_version','api_version','os','architecture','storage_driver') "docker:$HostKind"
     Assert-Digest ([string]$doc.docker.cli_sha256) "cli:$HostKind"
+    Assert-Digest ([string]$doc.docker.cli_policy_digest) "cli_policy:$HostKind"
+    Assert-Digest ([string]$doc.docker.cli_authority_digest) "cli_authority:$HostKind"
     Assert-Digest ([string]$doc.docker.endpoint_authority_digest) "endpoint:$HostKind"
     if ($HostKind -eq 'windows_host') { Assert-Evidence ([string]$doc.docker.endpoint -ceq 'npipe:////./pipe/docker_engine') "endpoint:$HostKind" }
     else { Assert-Evidence ([string]$doc.docker.endpoint -cmatch '^unix:///[^\s]+$') "endpoint:$HostKind" }
-    Assert-ExactFields $doc.service_root @('path','authority_digest') "service_root:$HostKind"
+    Assert-ExactFields $doc.service_root @('path','authority_digest','control_root_authority_digest') "service_root:$HostKind"
     Assert-Digest ([string]$doc.service_root.authority_digest) "service_root:$HostKind"
+    Assert-Digest ([string]$doc.service_root.control_root_authority_digest) "control_root:$HostKind"
     Assert-ExactFields $doc.image @('repo_digest','id','manifest_digest','config_digest','identity_manifest_sha256') "image:$HostKind"
     Assert-Evidence ([string]$doc.image.repo_digest -cmatch '^[^@\s]+@sha256:[0-9a-f]{64}$') "repo_digest:$HostKind"
     Assert-Digest ([string]$doc.image.id) "image_id:$HostKind" $true
     Assert-Digest ([string]$doc.image.manifest_digest) "manifest:$HostKind" $true
     Assert-Digest ([string]$doc.image.config_digest) "config:$HostKind" $true
     Assert-Digest ([string]$doc.image.identity_manifest_sha256) "identity_manifest:$HostKind"
-    Assert-ExactFields $doc.test @('source_sha256','command_sha256','executable_sha256') "test:$HostKind"
+    Assert-ExactFields $doc.test @('source_sha256','command_sha256','executable_sha256','raw_log_sha256') "test:$HostKind"
     Assert-Digest ([string]$doc.test.source_sha256) "test_source:$HostKind"
     Assert-Digest ([string]$doc.test.command_sha256) "test_command:$HostKind"
     Assert-Digest ([string]$doc.test.executable_sha256) "test_executable:$HostKind"
+    Assert-Digest ([string]$doc.test.raw_log_sha256) "test_raw_log:$HostKind"
     $ids = @($doc.scenarios | ForEach-Object { [string]$_.id })
     Assert-Evidence ($ids.Count -eq $requiredScenarios.Count -and $ids.Count -eq @($ids | Select-Object -Unique).Count) "duplicate_or_count:$HostKind"
     Assert-Evidence ((@($ids | Sort-Object) -join "`n") -ceq (@($requiredScenarios | Sort-Object) -join "`n")) "scenario_set:$HostKind"
@@ -96,6 +100,9 @@ function Read-Evidence([string]$Path, [string]$HostKind) {
         Assert-Evidence (@($doc.scenarios | Where-Object { $_.outcome -ne 'PASS' -or $_.positive_control -ne 'PASS' }).Count -eq 0) "pass_scenario:$HostKind"
         Assert-Evidence ($doc.cleanup.status -eq 'PASS' -and @($doc.cleanup.remaining_artifacts).Count -eq 0) "pass_cleanup:$HostKind"
         Assert-Evidence ($null -eq $doc.blocked_reason -or [string]::IsNullOrEmpty([string]$doc.blocked_reason)) "pass_reason:$HostKind"
+        foreach ($value in @($doc.docker.cli_policy_digest,$doc.docker.cli_authority_digest,$doc.docker.endpoint_authority_digest,$doc.service_root.authority_digest,$doc.service_root.control_root_authority_digest,$doc.test.raw_log_sha256)) {
+            Assert-Evidence ([string]$value -cne ('0' * 64)) "pass_observation_digest:$HostKind"
+        }
         foreach ($value in @($doc.docker.cli_version,$doc.docker.daemon_version,$doc.docker.api_version,$doc.docker.os,$doc.docker.architecture,$doc.docker.storage_driver)) {
             Assert-Evidence (-not [string]::IsNullOrWhiteSpace([string]$value) -and ([string]$value).Length -le 256) "pass_docker_fact:$HostKind"
         }

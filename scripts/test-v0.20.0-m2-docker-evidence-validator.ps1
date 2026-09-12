@@ -31,10 +31,10 @@ function New-Evidence([string]$HostKind) {
         schema_revision = 'v0.20.0-m2-docker-live-v1'; host_kind = $HostKind; status = 'PASS'
         candidate = [ordered]@{ sha = $sha; tree = $tree; dirty_paths = @() }
         runner = [ordered]@{ identity = 'unprotected-local-runner'; os = $os; os_build_or_kernel = 'test'; architecture = 'x86_64' }
-        docker = [ordered]@{ cli_path = $(if ($HostKind -eq 'windows_host') { 'C:\docker.exe' } else { '/usr/bin/docker' }); cli_sha256 = $digest; cli_version = '27.3.1'; endpoint = $(if ($HostKind -eq 'windows_host') { 'npipe:////./pipe/docker_engine' } else { 'unix:///var/run/docker.sock' }); endpoint_authority_digest = $digest; daemon_version = '27.3.1'; api_version = '1.47'; os = 'linux'; architecture = 'amd64'; storage_driver = 'overlay2' }
-        service_root = [ordered]@{ path = $(if ($HostKind -eq 'windows_host') { 'C:\service' } else { '/var/lib/zen-agent' }); authority_digest = $digest }
+        docker = [ordered]@{ cli_path = $(if ($HostKind -eq 'windows_host') { 'C:\docker.exe' } else { '/usr/bin/docker' }); cli_trust_root = $(if ($HostKind -eq 'windows_host') { 'C:\' } else { '/usr' }); cli_sha256 = $digest; cli_policy_digest = $digest; cli_authority_digest = $digest; cli_version = '27.3.1'; endpoint = $(if ($HostKind -eq 'windows_host') { 'npipe:////./pipe/docker_engine' } else { 'unix:///var/run/docker.sock' }); endpoint_authority_digest = $digest; daemon_version = '27.3.1'; api_version = '1.47'; os = 'linux'; architecture = 'amd64'; storage_driver = 'overlay2' }
+        service_root = [ordered]@{ path = $(if ($HostKind -eq 'windows_host') { 'C:\service' } else { '/var/lib/zen-agent' }); authority_digest = $digest; control_root_authority_digest = $digest }
         image = [ordered]@{ repo_digest = "agentos/runner@sha256:$digest"; id = "sha256:$digest"; manifest_digest = "sha256:$digest"; config_digest = "sha256:$digest"; identity_manifest_sha256 = $digest }
-        test = [ordered]@{ source_sha256 = $digest; command_sha256 = $digest; executable_sha256 = $digest }
+        test = [ordered]@{ source_sha256 = $digest; command_sha256 = $digest; executable_sha256 = $digest; raw_log_sha256 = $digest }
         scenarios = @($scenarioIds | ForEach-Object { [ordered]@{ id = $_; outcome = 'PASS'; positive_control = 'PASS'; duration_ms = 1; raw_log_sha256 = $digest } })
         cleanup = [ordered]@{ status = 'PASS'; remaining_artifacts = @() }
         blocked_reason = $null; started_at = '2026-09-12T00:00:00Z'; finished_at = '2026-09-12T00:00:01Z'
@@ -77,12 +77,16 @@ try {
     Assert-Rejected test_source { param($w,$l) $l.test.source_sha256 = 'd' * 64 }
     Assert-Rejected test_command { param($w,$l) $l.test.command_sha256 = 'd' * 64 }
     Assert-Rejected raw_hash { param($w,$l) $w.scenarios[0].raw_log_sha256 = 'bad' }
+    Assert-Rejected cli_authority { param($w,$l) $w.docker.cli_authority_digest = '0' * 64 }
+    Assert-Rejected cli_policy { param($w,$l) $w.docker.cli_policy_digest = '0' * 64 }
+    Assert-Rejected service_authority { param($w,$l) $w.service_root.authority_digest = '0' * 64 }
+    Assert-Rejected run_log { param($w,$l) $w.test.raw_log_sha256 = '0' * 64 }
     Assert-Rejected unknown_field { param($w,$l) $w | Add-Member injected $true }
     Assert-Rejected injected_decision { param($w,$l) $w | Add-Member decision 'QUALIFIED_PASS' }
 
     $unknownGate = Invoke-Validator $windowsPath $linuxPath 'Qualification'
     Assert-True ($unknownGate.Code -ne 0 -and -not $unknownGate.Text.Contains('QUALIFIED_PASS')) 'qualification_mode_accepted'
-    Write-Output 'v0.20.0 M2 Docker evidence validator tests status=PASS cases=17'
+    Write-Output 'v0.20.0 M2 Docker evidence validator tests status=PASS cases=21'
 } finally {
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }

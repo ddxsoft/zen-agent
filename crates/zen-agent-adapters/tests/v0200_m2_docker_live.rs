@@ -179,6 +179,38 @@ fn workload_bundle_live_scenarios_use_sandbox_init_framed_activation() {
 }
 
 #[test]
+fn live_evidence_exports_observed_authority_and_preserves_observation_digests() {
+    let live = source("crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs");
+    let control = source("crates/zen-agent-adapters/src/sandbox/docker/control.rs");
+    let windows = source("scripts/run-v0.20.0-m2-docker-live.ps1");
+    let linux = source("scripts/run-v0.20.0-m2-docker-live.sh");
+
+    for field in [
+        "cli_authority_digest",
+        "endpoint_authority_digest",
+        "service_root_authority_digest",
+        "control_root_authority_digest",
+    ] {
+        assert!(live.contains(field), "live result missing {field}");
+        assert!(windows.contains(field), "Windows evidence missing {field}");
+        assert!(linux.contains(field), "Linux evidence missing {field}");
+    }
+    assert!(control.contains("digest_finding(\"docker.cli.authority\""));
+    assert!(control.contains("digest_finding(\"docker.endpoint\""));
+    assert!(control.contains("digest_finding(\"docker.service_root.authority\""));
+    assert!(control.contains("digest_finding(\"docker.control_config_root\""));
+    assert!(!live.contains(concat!("Sha256::digest(", "detail.as_bytes())")));
+    assert!(!windows.contains(concat!(
+        "GetBytes(\"$Endpoint`0$",
+        "AllowedEndpointOwner\")"
+    )));
+    assert!(!linux.contains(concat!(
+        "printf '%s\\0%s' \"$endpoint\" \"$allowed_",
+        "endpoint_owner\""
+    )));
+}
+
+#[test]
 fn docker_image_and_live_runner_sources_are_fail_closed() {
     let dockerfile = source("packaging/sandbox/v0.20.0/Dockerfile");
     let readme = source("packaging/sandbox/v0.20.0/README.md");
@@ -385,9 +417,37 @@ struct LiveResult {
     image_id: String,
     manifest_digest: String,
     config_digest: String,
+    cli_policy_digest: String,
+    cli_authority_digest: String,
+    endpoint_authority_digest: String,
+    service_root_authority_digest: String,
+    control_root_authority_digest: String,
     test_binary_hash: String,
     scenarios: Vec<LiveScenario>,
     remaining_artifacts: Vec<String>,
+}
+
+#[derive(Clone)]
+struct ProductionProbeObservation {
+    scenario: (bool, bool, String),
+    cli_policy_digest: String,
+    cli_authority_digest: String,
+    endpoint_authority_digest: String,
+    service_root_authority_digest: String,
+    control_root_authority_digest: String,
+}
+
+impl ProductionProbeObservation {
+    fn blocked(reason: &str) -> Self {
+        Self {
+            scenario: (false, false, observation_digest(reason.as_bytes())),
+            cli_policy_digest: "0".repeat(64),
+            cli_authority_digest: "0".repeat(64),
+            endpoint_authority_digest: "0".repeat(64),
+            service_root_authority_digest: "0".repeat(64),
+            control_root_authority_digest: "0".repeat(64),
+        }
+    }
 }
 
 struct ProbeResult {
@@ -428,7 +488,7 @@ impl DockerActivationEnvironmentProvider for LiveEnvironmentProvider {
     }
 }
 
-fn run_production_control_probe(version: &serde_json::Value) -> (bool, bool, String) {
+fn run_production_control_probe(version: &serde_json::Value) -> ProductionProbeObservation {
     let required = [
         "ZEN_AGENT_M2_DOCKER_CLI",
         "ZEN_AGENT_M2_CLI_TRUST_ROOT",
@@ -446,15 +506,15 @@ fn run_production_control_probe(version: &serde_json::Value) -> (bool, bool, Str
         .map(|name| required_environment(name).map(|value| (*name, value)))
         .collect::<Option<BTreeMap<_, _>>>();
     let Some(values) = values else {
-        return (false, false, "production_probe_input_missing".to_owned());
+        return ProductionProbeObservation::blocked("production_probe_input_missing");
     };
     let endpoint = &values["ZEN_AGENT_M2_ENDPOINT"];
     let pipe_servers = if endpoint.starts_with("npipe:") {
         let Some(path) = required_environment("ZEN_AGENT_M2_PIPE_SERVER_PATH") else {
-            return (false, false, "pipe_server_path_missing".to_owned());
+            return ProductionProbeObservation::blocked("pipe_server_path_missing");
         };
         let Some(sha256) = required_environment("ZEN_AGENT_M2_PIPE_SERVER_SHA256") else {
-            return (false, false, "pipe_server_hash_missing".to_owned());
+            return ProductionProbeObservation::blocked("pipe_server_hash_missing");
         };
         vec![DockerPipeServerProfileConfig {
             executable_path: path,
@@ -466,16 +526,16 @@ fn run_production_control_probe(version: &serde_json::Value) -> (bool, bool, Str
     let identity_path = Path::new(&values["ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST"]);
     let identity_bytes = match std::fs::read(identity_path) {
         Ok(bytes) if !bytes.is_empty() && bytes.len() <= 64 * 1024 => bytes,
-        _ => return (false, false, "identity_manifest_unreadable".to_owned()),
+        _ => return ProductionProbeObservation::blocked("identity_manifest_unreadable"),
     };
     let identity: serde_json::Value = match serde_json::from_slice(&identity_bytes) {
         Ok(value) => value,
-        Err(_) => return (false, false, "identity_manifest_invalid".to_owned()),
+        Err(_) => return ProductionProbeObservation::blocked("identity_manifest_invalid"),
     };
     let cli_path = &values["ZEN_AGENT_M2_DOCKER_CLI"];
     let cli_bytes = match std::fs::read(cli_path) {
         Ok(bytes) if !bytes.is_empty() && bytes.len() <= 128 * 1024 * 1024 => bytes,
-        _ => return (false, false, "cli_unreadable".to_owned()),
+        _ => return ProductionProbeObservation::blocked("cli_unreadable"),
     };
     let client_version = string_at(version, &["Client", "Version"]);
     let server_version = string_at(version, &["Server", "Version"]);
@@ -488,7 +548,7 @@ fn run_production_control_probe(version: &serde_json::Value) -> (bool, bool, Str
         || manifest_digest.is_empty()
         || config_digest.is_empty()
     {
-        return (false, false, "production_probe_identity_missing".to_owned());
+        return ProductionProbeObservation::blocked("production_probe_identity_missing");
     }
     let owners = split_principal_set(&values["ZEN_AGENT_M2_CLI_OWNER"]);
     let writers = split_principal_set(&values["ZEN_AGENT_M2_CLI_WRITE_PRINCIPAL"]);
@@ -553,6 +613,27 @@ fn run_production_control_probe(version: &serde_json::Value) -> (bool, bool, Str
         },
         snapshot_max_entries: 64,
     };
+    let cli_policy_digest = observation_digest(
+        format!(
+            "{}\0{}\0{}",
+            config.control.cli_trust_root,
+            config
+                .control
+                .allowed_cli_owners
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(";"),
+            config
+                .control
+                .allowed_cli_write_principals
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(";")
+        )
+        .as_bytes(),
+    );
     let provider = Arc::new(LiveEnvironmentProvider {
         identity: security_digest(b"v0200-m2-live-environment-provider"),
     });
@@ -565,11 +646,7 @@ fn run_production_control_probe(version: &serde_json::Value) -> (bool, bool, Str
     ) {
         Ok(runtime) => runtime,
         Err(_) => {
-            return (
-                false,
-                false,
-                "production_runtime_constructor_rejected".to_owned(),
-            )
+            return ProductionProbeObservation::blocked("production_runtime_constructor_rejected")
         }
     };
     let executor = match tokio::runtime::Builder::new_current_thread()
@@ -577,19 +654,71 @@ fn run_production_control_probe(version: &serde_json::Value) -> (bool, bool, Str
         .build()
     {
         Ok(executor) => executor,
-        Err(_) => return (false, false, "production_probe_executor_failed".to_owned()),
+        Err(_) => return ProductionProbeObservation::blocked("production_probe_executor_failed"),
     };
     match executor.block_on(runtime.probe(SandboxProbeRequest {
         backend: BackendKind::Docker,
         required_controls: CapabilitySet::new([]),
     })) {
-        Ok(attestation) => (
-            true,
-            true,
-            attestation.attestation_digest().as_str().to_owned(),
-        ),
-        Err(_) => (false, false, "production_runtime_probe_rejected".to_owned()),
+        Ok(attestation) => {
+            let finding = |code| {
+                attestation
+                    .findings()
+                    .iter()
+                    .find(|finding| finding.code() == code)
+                    .map(|finding| raw_security_digest(finding.value_digest()))
+                    .unwrap_or_else(|| "0".repeat(64))
+            };
+            let cli_authority_digest = finding("docker.cli.authority");
+            let endpoint_authority_digest = finding("docker.endpoint");
+            let service_root_authority_digest = finding("docker.service_root.authority");
+            let control_root_authority_digest = finding("docker.control_config_root");
+            let complete = [
+                &cli_authority_digest,
+                &endpoint_authority_digest,
+                &service_root_authority_digest,
+                &control_root_authority_digest,
+            ]
+            .into_iter()
+            .all(|digest| observed_digest(digest));
+            ProductionProbeObservation {
+                scenario: (
+                    complete,
+                    complete,
+                    raw_security_digest(attestation.attestation_digest()),
+                ),
+                cli_policy_digest,
+                cli_authority_digest,
+                endpoint_authority_digest,
+                service_root_authority_digest,
+                control_root_authority_digest,
+            }
+        }
+        Err(_) => ProductionProbeObservation::blocked("production_runtime_probe_rejected"),
     }
+}
+
+fn raw_security_digest(digest: &SecurityDigest) -> String {
+    digest
+        .as_str()
+        .strip_prefix("sha256:")
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn valid_raw_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+}
+
+fn observed_digest(value: &str) -> bool {
+    valid_raw_sha256(value) && value.bytes().any(|byte| byte != b'0')
+}
+
+fn observation_digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 fn split_principal_set(value: &str) -> BTreeSet<String> {
@@ -898,36 +1027,57 @@ fn run_live_preflight() -> LiveResult {
         vec!["inventory-unavailable".to_owned()]
     };
     let snapshot_swap = snapshot_swap_check();
+    let docker_identity_observation = observation_digest(
+        &serde_json::to_vec(&(
+            version.clone(),
+            info.clone(),
+            inspect.clone(),
+            identity.clone(),
+        ))
+        .unwrap_or_default(),
+    );
+    let hostile_observation = observation_digest(
+        format!("DOCKER_HOST=tcp://public.invalid:2375;rejected={hostile_rejected}").as_bytes(),
+    );
+    let pull_never_observation = observation_digest(
+        source("crates/zen-agent-adapters/src/sandbox/docker/control.rs").as_bytes(),
+    );
 
     let preflight_ok = preflight_error.is_none();
     let mut implemented = std::collections::BTreeMap::from([
-        ("docker_production_runtime_probe", production_runtime_probe),
+        (
+            "docker_production_runtime_probe",
+            production_runtime_probe.scenario.clone(),
+        ),
         (
             "docker_cli_identity_allowed",
-            (preflight_ok, preflight_ok, "cli_preflight".to_owned()),
+            (
+                preflight_ok && observed_digest(&production_runtime_probe.cli_authority_digest),
+                preflight_ok,
+                production_runtime_probe.cli_authority_digest.clone(),
+            ),
         ),
         (
             "docker_hostile_environment_rejected",
-            (
-                hostile_rejected,
-                preflight_ok,
-                "hostile_environment".to_owned(),
-            ),
+            (hostile_rejected, preflight_ok, hostile_observation),
         ),
         (
             "docker_local_endpoint_identity_allowed",
             (
-                local_endpoint && endpoint_owner.is_some(),
+                local_endpoint
+                    && endpoint_owner.is_some()
+                    && observed_digest(&production_runtime_probe.endpoint_authority_digest),
                 preflight_ok,
-                "local_endpoint".to_owned(),
+                production_runtime_probe.endpoint_authority_digest.clone(),
             ),
         ),
         (
             "docker_remote_endpoint_rejected",
             (
-                local_endpoint,
+                local_endpoint
+                    && observed_digest(&production_runtime_probe.endpoint_authority_digest),
                 preflight_ok,
-                "remote_endpoint_rejected".to_owned(),
+                production_runtime_probe.endpoint_authority_digest.clone(),
             ),
         ),
         (
@@ -935,7 +1085,7 @@ fn run_live_preflight() -> LiveResult {
             (
                 identity_matches,
                 preflight_ok,
-                "immutable_image_identity".to_owned(),
+                docker_identity_observation.clone(),
             ),
         ),
         (
@@ -943,7 +1093,7 @@ fn run_live_preflight() -> LiveResult {
             (
                 missing_rejected,
                 preflight_ok,
-                "missing_image_rejected".to_owned(),
+                docker_identity_observation.clone(),
             ),
         ),
         (
@@ -951,16 +1101,12 @@ fn run_live_preflight() -> LiveResult {
             (
                 identity_matches,
                 preflight_ok,
-                "stale_identity_comparison".to_owned(),
+                docker_identity_observation.clone(),
             ),
         ),
         (
             "docker_image_removal_never_pulls",
-            (
-                preflight_ok,
-                preflight_ok,
-                "pull_never_source_contract".to_owned(),
-            ),
+            (preflight_ok, preflight_ok, pull_never_observation),
         ),
         (
             "docker_image_healthcheck_rejected",
@@ -969,7 +1115,7 @@ fn run_live_preflight() -> LiveResult {
                     .pointer("/Config/Healthcheck")
                     .is_none_or(serde_json::Value::is_null),
                 preflight_ok,
-                "image_healthcheck_absent".to_owned(),
+                docker_identity_observation.clone(),
             ),
         ),
         (
@@ -979,15 +1125,19 @@ fn run_live_preflight() -> LiveResult {
                     .pointer("/Config/Volumes")
                     .is_none_or(serde_json::Value::is_null),
                 preflight_ok,
-                "image_volumes_absent".to_owned(),
+                docker_identity_observation,
             ),
         ),
         (
             "docker_service_root_acl_enforced",
             (
-                service_root.is_some() && service_owner.is_some(),
+                service_root.is_some()
+                    && service_owner.is_some()
+                    && observed_digest(&production_runtime_probe.service_root_authority_digest),
                 preflight_ok,
-                "service_root_authority_input".to_owned(),
+                production_runtime_probe
+                    .service_root_authority_digest
+                    .clone(),
             ),
         ),
         (
@@ -1015,13 +1165,21 @@ fn run_live_preflight() -> LiveResult {
                 .get(id)
                 .cloned()
                 .unwrap_or_else(|| (false, false, "live_probe_unavailable".to_owned()));
-            let detail = format!("{id}:{}", preflight_error.unwrap_or(reason.as_str()));
+            let raw_log_sha256 = preflight_error
+                .map(|error| observation_digest(error.as_bytes()))
+                .unwrap_or_else(|| {
+                    if valid_raw_sha256(&reason) {
+                        reason
+                    } else {
+                        observation_digest(reason.as_bytes())
+                    }
+                });
             LiveScenario {
                 id,
                 outcome: if pass { "PASS" } else { "BLOCKED" },
                 positive_control: if positive { "PASS" } else { "BLOCKED" },
                 duration_ms: begin.elapsed().as_millis(),
-                raw_log_sha256: format!("{:x}", Sha256::digest(detail.as_bytes())),
+                raw_log_sha256,
             }
         })
         .collect();
@@ -1036,6 +1194,11 @@ fn run_live_preflight() -> LiveResult {
         image_id,
         manifest_digest,
         config_digest,
+        cli_policy_digest: production_runtime_probe.cli_policy_digest,
+        cli_authority_digest: production_runtime_probe.cli_authority_digest,
+        endpoint_authority_digest: production_runtime_probe.endpoint_authority_digest,
+        service_root_authority_digest: production_runtime_probe.service_root_authority_digest,
+        control_root_authority_digest: production_runtime_probe.control_root_authority_digest,
         test_binary_hash: std::env::current_exe()
             .ok()
             .and_then(|path| std::fs::read(path).ok())

@@ -1980,11 +1980,18 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         let cli_digest = verify_cli_file_identity(&self.config)?;
         let cli_authority = verify_cli_authority(&self.config)?;
         let endpoint_digest = verify_local_endpoint_identity(&self.config)?;
+        let service_root_authority =
+            verify_service_path_chain(&self.service_root.root, &self.service_root)?;
+        let control_root_authority = ensure_empty_control_directory(
+            &self.service_root.root.join("docker-control-config"),
+            &self.service_root,
+        )?;
         let manifest_digest = format!("sha256:{:x}", Sha256::digest(&manifest));
         let findings = vec![
             finding("docker.cli", cli_digest.as_str())?,
-            finding("docker.cli.authority", cli_authority.as_str())?,
-            finding("docker.endpoint", endpoint_digest.as_str())?,
+            digest_finding("docker.cli.authority", cli_authority)?,
+            digest_finding("docker.endpoint", endpoint_digest)?,
+            digest_finding("docker.service_root.authority", service_root_authority)?,
             finding(
                 "docker.engine",
                 &format!(
@@ -2003,14 +2010,7 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             finding("docker.image.manifest", &image_identity.repository_digest)?,
             finding("docker.image.platform", &image_identity.platform)?,
             finding("docker.image.identity_manifest", &manifest_digest)?,
-            finding(
-                "docker.control_config_root",
-                ensure_empty_control_directory(
-                    &self.service_root.root.join("docker-control-config"),
-                    &self.service_root,
-                )?
-                .as_str(),
-            )?,
+            digest_finding("docker.control_config_root", control_root_authority)?,
         ];
         SandboxAttestation::new(
             zen_agent_domain::BackendKind::Docker,
@@ -2222,6 +2222,13 @@ fn finding(code: &str, value: &str) -> Result<BackendFinding, SandboxRuntimeErro
     let digest = SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(value.as_bytes())))
         .map_err(|_| backend_unavailable())?;
     BackendFinding::new(code, digest).map_err(|_| backend_unavailable())
+}
+
+fn digest_finding(
+    code: &str,
+    value_digest: SecurityDigest,
+) -> Result<BackendFinding, SandboxRuntimeError> {
+    BackendFinding::new(code, value_digest).map_err(|_| backend_unavailable())
 }
 
 fn backend_unavailable() -> SandboxRuntimeError {

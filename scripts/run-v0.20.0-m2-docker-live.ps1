@@ -58,10 +58,10 @@ function Write-Evidence([array]$ScenarioResults, [array]$Remaining, [hashtable]$
         status = $status
         candidate = [ordered]@{ sha = $CandidateSha; tree = $Facts.tree; dirty_paths = @($Facts.dirty) }
         runner = [ordered]@{ identity = $RunnerIdentity; os = 'Windows'; os_build_or_kernel = [Environment]::OSVersion.VersionString; architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() }
-        docker = [ordered]@{ cli_path = $DockerCliPath; cli_sha256 = $Facts.cli_hash; cli_version = $Facts.cli_version; endpoint = $Endpoint; endpoint_authority_digest = $Facts.endpoint_digest; daemon_version = $Facts.daemon_version; api_version = $Facts.api_version; os = $Facts.daemon_os; architecture = $Facts.daemon_arch; storage_driver = $Facts.storage_driver }
-        service_root = [ordered]@{ path = $ServiceRoot; authority_digest = $Facts.service_digest }
+        docker = [ordered]@{ cli_path = $DockerCliPath; cli_trust_root = $CliTrustRoot; cli_sha256 = $Facts.cli_hash; cli_policy_digest = $Facts.cli_policy_digest; cli_authority_digest = $Facts.cli_authority_digest; cli_version = $Facts.cli_version; endpoint = $Endpoint; endpoint_authority_digest = $Facts.endpoint_authority_digest; daemon_version = $Facts.daemon_version; api_version = $Facts.api_version; os = $Facts.daemon_os; architecture = $Facts.daemon_arch; storage_driver = $Facts.storage_driver }
+        service_root = [ordered]@{ path = $ServiceRoot; authority_digest = $Facts.service_root_authority_digest; control_root_authority_digest = $Facts.control_root_authority_digest }
         image = [ordered]@{ repo_digest = $ImageDigest; id = $Facts.image_id; manifest_digest = $Facts.manifest_digest; config_digest = $Facts.config_digest; identity_manifest_sha256 = $Facts.identity_hash }
-        test = [ordered]@{ source_sha256 = $Facts.test_source_hash; command_sha256 = $Facts.command_hash; executable_sha256 = $Facts.test_binary_hash }
+        test = [ordered]@{ source_sha256 = $Facts.test_source_hash; command_sha256 = $Facts.command_hash; executable_sha256 = $Facts.test_binary_hash; raw_log_sha256 = $Facts.run_log_hash }
         scenarios = @($ScenarioResults)
         cleanup = [ordered]@{ status = $(if ($Remaining.Count -eq 0) { 'PASS' } else { 'BLOCKED' }); remaining_artifacts = @($Remaining) }
         blocked_reason = $(if ($status -eq 'PASS') { $null } else { (@($blocked) -join ';') })
@@ -76,10 +76,10 @@ function Write-Evidence([array]$ScenarioResults, [array]$Remaining, [hashtable]$
 }
 
 $facts = @{
-    tree = ('0' * 40); dirty = @(); cli_hash = ('0' * 64); cli_version = ''; endpoint_digest = ('0' * 64)
+    tree = ('0' * 40); dirty = @(); cli_hash = ('0' * 64); cli_version = ''; cli_policy_digest = ('0' * 64); cli_authority_digest = ('0' * 64); endpoint_authority_digest = ('0' * 64)
     daemon_version = ''; api_version = ''; daemon_os = ''; daemon_arch = ''; storage_driver = ''
-    service_digest = ('0' * 64); image_id = "sha256:$('0' * 64)"; manifest_digest = "sha256:$('0' * 64)"; config_digest = "sha256:$('0' * 64)"
-    identity_hash = ('0' * 64); test_source_hash = ('0' * 64); command_hash = ('0' * 64); test_binary_hash = ('0' * 64)
+    service_root_authority_digest = ('0' * 64); control_root_authority_digest = ('0' * 64); image_id = "sha256:$('0' * 64)"; manifest_digest = "sha256:$('0' * 64)"; config_digest = "sha256:$('0' * 64)"
+    identity_hash = ('0' * 64); test_source_hash = ('0' * 64); command_hash = ('0' * 64); test_binary_hash = ('0' * 64); run_log_hash = ('0' * 64)
 }
 $probePath = Join-Path $repo 'target/v0200-m2-live/zen-agent-live-probe'
 
@@ -112,8 +112,6 @@ try {
     $facts.test_source_hash = Get-Sha256 (Join-Path $repo 'crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs')
     $commandText = 'cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture'
     $facts.command_hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($commandText))).ToLowerInvariant()
-    $facts.endpoint_digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$Endpoint`0$AllowedEndpointOwner"))).ToLowerInvariant()
-    $facts.service_digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$ServiceRoot`0$AllowedServiceRootPrincipal"))).ToLowerInvariant()
     $rustc = Get-Command rustc -ErrorAction Stop
     $probeSource = Join-Path $repo 'packaging/sandbox/v0.20.0/live-probe.rs'
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $probePath) | Out-Null
@@ -136,12 +134,13 @@ if ($blocked.Count -eq 0) {
         $env:ZEN_AGENT_M2_SERVICE_OWNER = $AllowedServiceRootPrincipal
         $env:ZEN_AGENT_M2_LIVE_PROBE = $probePath
         $log = & cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture 2>&1
+        $facts.run_log_hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes((@($log) -join "`n")))).ToLowerInvariant()
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $resultPath)) { Add-Blocked 'live_test_failed' }
         else {
             $live = Get-Content -Raw -LiteralPath $resultPath | ConvertFrom-Json
             $scenarioResults = @($live.scenarios)
             $remaining = @($live.remaining_artifacts)
-            foreach ($name in @('cli_version','daemon_version','api_version','daemon_os','daemon_arch','storage_driver','image_id','manifest_digest','config_digest','test_binary_hash')) { $facts[$name] = [string]$live.$name }
+            foreach ($name in @('cli_version','daemon_version','api_version','daemon_os','daemon_arch','storage_driver','image_id','manifest_digest','config_digest','test_binary_hash','cli_policy_digest','cli_authority_digest','endpoint_authority_digest','service_root_authority_digest','control_root_authority_digest')) { $facts[$name] = [string]$live.$name }
             foreach ($line in @($log)) { if ([string]$line -match '(?i)(token|secret|password|owner[_-]?token)\s*[=:]') { Add-Blocked 'raw_log_secret_pattern' } }
         }
     } finally {
