@@ -11,10 +11,11 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
     drive_one_shot_attached, inspect_docker_service_root_policy,
-    parse_docker_reconcile_observation, parse_docker_version_identity, reconcile_docker_artifact,
-    reject_hostile_docker_environment, verify_cli_file_identity,
-    DockerActivationEnvironmentProvider, DockerAttachedSession, DockerCliTransport,
-    DockerInvocation, DockerReconcileObservation, DockerRecoveryControl, DockerSandboxRuntime,
+    parse_docker_reconcile_observation, parse_docker_version_identity,
+    prepare_stopped_docker_container, reconcile_docker_artifact, reject_hostile_docker_environment,
+    verify_cli_file_identity, DockerActivationEnvironmentProvider, DockerAttachedSession,
+    DockerCliTransport, DockerCommandOutput, DockerInvocation, DockerPrepareControl,
+    DockerReconcileObservation, DockerRecoveryControl, DockerSandboxRuntime,
     DockerServiceRootPolicy, DockerSnapshotRequest, DockerSnapshotStore, ProcessDockerCliTransport,
     ResolvedActivationEnvironment,
 };
@@ -150,14 +151,73 @@ fn live_workload_bundles_bind_the_payload_bytes_they_execute() {
 #[test]
 fn windows_native_live_scenario_uses_a_fixed_digest_bound_pe_fixture() {
     let live = source("crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs");
+    let helper = live
+        .rsplit_once("fn stage_windows_native_bundle_fixture(")
+        .and_then(|(_, tail)| tail.split_once("#[cfg(unix)]"))
+        .map(|(helper, _)| helper)
+        .expect("Windows-native live helper");
 
-    assert!(live.contains("stage_windows_native_bundle_fixture"));
-    assert!(live.contains("fixture_windows_pe"));
-    assert!(live.contains("load_and_verify_linux_abi"));
+    assert!(helper.contains("fixture_windows_pe"));
+    assert!(helper.contains("prepare_stopped_docker_container"));
+    assert!(helper.contains("prepare_create_calls"));
+    assert!(helper.contains("!snapshot_root.exists()"));
     assert!(
         !live.contains("std::env::current_exe()\n        .ok()\n        .map(|path| docker_probe")
     );
 }
+
+#[test]
+fn windows_native_fixture_reaches_production_prepare_and_cleans_snapshot() {
+    let fixture = tempfile::tempdir().unwrap();
+    let service = tempfile::tempdir().unwrap();
+    protect_live_service_root(service.path());
+
+    let result =
+        stage_windows_native_bundle_fixture(fixture.path(), service.path(), "linux/amd64").unwrap();
+
+    assert!(result.success);
+}
+
+#[cfg(windows)]
+fn protect_live_service_root(root: &Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+    use windows_sys::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION};
+
+    let owner = inspect_docker_service_root_policy(root)
+        .unwrap()
+        .service_identity;
+    let sddl = format!("D:P(A;OICI;FA;;;{owner})")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    let mut descriptor = std::ptr::null_mut();
+    assert_ne!(
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        },
+        0
+    );
+    let path = root
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    assert_ne!(
+        unsafe { SetFileSecurityW(path.as_ptr(), DACL_SECURITY_INFORMATION, descriptor) },
+        0
+    );
+    unsafe { LocalFree(descriptor.cast()) };
+}
+
+#[cfg(not(windows))]
+fn protect_live_service_root(_root: &Path) {}
 
 #[test]
 fn workload_bundle_live_scenarios_use_sandbox_init_framed_activation() {
@@ -824,6 +884,7 @@ fn stage_live_workload_bundles(
 
 fn stage_windows_native_bundle_fixture(
     fixture_root: &Path,
+    service_root: &Path,
     image_platform: &str,
 ) -> Result<ProbeResult, ()> {
     let root = fixture_root.join("workload-bundles").join("windows-native");
@@ -842,19 +903,251 @@ fn stage_windows_native_bundle_fixture(
     });
     let manifest_bytes = serde_json::to_vec(&manifest).map_err(|_| ())?;
     std::fs::write(root.join("manifest.json"), &manifest_bytes).map_err(|_| ())?;
-    let rejected =
-        WorkloadBundleManifest::load_and_verify_linux_abi(&root, image_platform).is_err();
+    let controls = live_docker_controls();
+    let generation = BackendGeneration::new(7).map_err(|_| ())?;
+    let attestation = SandboxAttestation::new(
+        BackendKind::Docker,
+        "docker-live".to_owned(),
+        controls.clone(),
+        None,
+        generation,
+        Vec::new(),
+    )
+    .map_err(|_| ())?;
+    let root_binding = ResourceBinding::new(
+        root.to_string_lossy().replace('\\', "/"),
+        ResourceIdentity::snapshot(live_snapshot_tree_digest(&root)?).map_err(|_| ())?,
+    )
+    .map_err(|_| ())?;
+    let executable_binding = ResourceBinding::new(
+        entry_path.to_string_lossy().replace('\\', "/"),
+        ResourceIdentity::snapshot(security_digest(&payload)).map_err(|_| ())?,
+    )
+    .map_err(|_| ())?;
+    let plan = SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+        execution_id: ExecutionIdentity::new(),
+        schema_revision: 1,
+        policy_revision: "live-policy-v1".to_owned(),
+        workspace_id: "live-workspace".to_owned(),
+        session_id: "live-session".to_owned(),
+        task_id: "windows-native-rejection".to_owned(),
+        origin: ExecutionOrigin::LocalInteractive,
+        tool_name: "live.windows-native".to_owned(),
+        tool_descriptor_digest: security_digest(b"live-windows-native-tool"),
+        backend: BackendKind::Docker,
+        backend_version: "docker-live".to_owned(),
+        backend_attestation_digest: attestation.attestation_digest().clone(),
+        authorization_root: root_binding.clone(),
+        working_directory: root_binding.clone(),
+        executable: executable_binding,
+        inputs: Vec::new(),
+        request_identity: SandboxRequestIdentity::from_normalized(
+            &[format!("/.zen-bundle/{entry}")],
+            security_digest(&[]),
+            0,
+        )
+        .map_err(|_| ())?,
+        mounts: vec![MountRule::new(
+            root_binding,
+            "/workspace",
+            MountAccess::ReadOnly,
+            None,
+            None,
+        )
+        .map_err(|_| ())?],
+        network: NetworkMode::None,
+        environment: EnvironmentPolicy::empty(),
+        resources: ResourceLimits::new(
+            1000,
+            64 * 1024 * 1024,
+            32,
+            1024 * 1024,
+            1024 * 1024,
+            1024 * 1024,
+            1024 * 1024,
+            15_000,
+            1024 * 1024,
+            64 * 1024,
+        )
+        .map_err(|_| ())?,
+        process: ProcessPolicy {
+            operation: ProcessOperationKind::OpaqueShell,
+            mode: ExecutionMode::OneShot,
+            allow_children: false,
+            kill_process_tree: true,
+        },
+        process_session_ttl_seconds: None,
+        normalized_action_digest: security_digest(b"live-windows-native-action"),
+        risk: RiskAssessment::new([RiskClass::ProcessExecute], ["sandbox.process"])
+            .map_err(|_| ())?,
+        approval_mode: ApprovalMode::ApproveOnce,
+        legal_approval_scopes: [ApprovalScope::Once].into_iter().collect(),
+        required_controls: controls,
+    })
+    .map_err(|_| ())?;
+    let store = DockerSnapshotStore::new(
+        inspect_docker_service_root_policy(service_root).map_err(|_| ())?,
+        64,
+    )
+    .map_err(|_| ())?;
+    let approved = plan
+        .approved_resource_bindings()
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let sealed = store
+        .seal_plan_bindings(
+            plan.execution_id(),
+            plan.authorization_root(),
+            &approved,
+            plan.resources().max_input_bytes(),
+        )
+        .map_err(|_| ())?;
+    let snapshot_root = sealed.root().to_path_buf();
+    let mut profile = cli_identity_profile(
+        &std::env::current_exe().map_err(|_| ())?,
+        &"0".repeat(64),
+        fixture_root,
+    );
+    profile.image_identity.platform = image_platform.to_owned();
+    let control = PrepareCreateCounter::default();
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| ())?;
+    let error = executor
+        .block_on(prepare_stopped_docker_container(
+            &profile,
+            &service_root.join("docker-control-config"),
+            generation,
+            "live-service",
+            &plan,
+            &attestation,
+            SandboxPrepareRequest::new(
+                SandboxLeaseId::new(),
+                LeaseNonce::parse("0123456789abcdef0123456789abcdef").map_err(|_| ())?,
+                LeaseOwnerToken::parse("fedcba9876543210fedcba9876543210").map_err(|_| ())?,
+            ),
+            sealed,
+            &control,
+        ))
+        .err()
+        .ok_or(())?;
+    let prepare_create_calls = control.prepare_create_calls.load(Ordering::SeqCst);
+    let rejected = error.code() == SandboxErrorCode::CapabilityMismatch
+        && prepare_create_calls == 0
+        && !snapshot_root.exists();
     let mut observation = manifest_bytes;
-    observation.extend_from_slice(if rejected {
-        b";abi_verdict=rejected"
-    } else {
-        b";abi_verdict=accepted"
-    });
+    observation.extend_from_slice(
+        format!(
+            ";prepare_error={:?};prepare_create_calls={prepare_create_calls};snapshot_absent={}",
+            error.code(),
+            !snapshot_root.exists()
+        )
+        .as_bytes(),
+    );
     Ok(ProbeResult {
         success: rejected,
         stdout: Vec::new(),
         digest: format!("{:x}", Sha256::digest(observation)),
     })
+}
+
+#[derive(Default)]
+struct PrepareCreateCounter {
+    prepare_create_calls: AtomicUsize,
+}
+
+#[async_trait]
+impl DockerPrepareControl for PrepareCreateCounter {
+    async fn create(
+        &self,
+        _invocation: DockerInvocation,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        self.prepare_create_calls.fetch_add(1, Ordering::SeqCst);
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
+    async fn inspect(
+        &self,
+        _container_id: &str,
+    ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
+    async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::TerminationFailed,
+        ))
+    }
+}
+
+fn live_docker_controls() -> CapabilitySet {
+    CapabilitySet::new([
+        SandboxControl::ReadOnlyRoot,
+        SandboxControl::FilesystemPolicy,
+        SandboxControl::NetworkIsolation,
+        SandboxControl::EnvironmentAllowlist,
+        SandboxControl::SuspendedStart,
+        SandboxControl::ProcessTreeContainment,
+        SandboxControl::CpuLimit,
+        SandboxControl::MemoryLimit,
+        SandboxControl::PidsLimit,
+        SandboxControl::DiskLimit,
+        SandboxControl::WritableLayerLimit,
+        SandboxControl::ScratchLimit,
+        SandboxControl::WallClockLimit,
+        SandboxControl::InputLimit,
+        SandboxControl::OutputLimit,
+        SandboxControl::ResourceIdentity,
+        SandboxControl::NoNewPrivileges,
+        SandboxControl::RestrictedIdentity,
+        SandboxControl::RunAsNonRoot,
+    ])
+}
+
+fn live_snapshot_tree_digest(root: &Path) -> Result<SecurityDigest, ()> {
+    let mut records = live_snapshot_tree_records(root, root)?;
+    records.sort();
+    let mut hasher = Sha256::new();
+    hasher.update(b"zen-agent-docker-snapshot-v1\0");
+    for (kind, relative, bytes) in records {
+        hasher.update([kind]);
+        hasher.update(b"\0");
+        hasher.update(relative.replace('\\', "/").as_bytes());
+        hasher.update(b"\0");
+        if kind == b'f' {
+            hasher.update((bytes.len() as u64).to_be_bytes());
+            hasher.update(Sha256::digest(&bytes));
+        }
+    }
+    SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize())).map_err(|_| ())
+}
+
+fn live_snapshot_tree_records(
+    root: &Path,
+    directory: &Path,
+) -> Result<Vec<(u8, String, Vec<u8>)>, ()> {
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).map_err(|_| ())? {
+        let path = entry.map_err(|_| ())?.path();
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|_| ())?
+            .to_string_lossy()
+            .into_owned();
+        if path.is_dir() {
+            records.push((b'd', relative, Vec::new()));
+            records.extend(live_snapshot_tree_records(root, &path)?);
+        } else {
+            records.push((b'f', relative, std::fs::read(path).map_err(|_| ())?));
+        }
+    }
+    Ok(records)
 }
 
 #[cfg(unix)]
@@ -1011,21 +1304,23 @@ fn run_live_preflight() -> LiveResult {
     let disposable = tempfile::tempdir().expect("disposable live fixture root");
     let source_file = disposable.path().join("source.txt");
     std::fs::write(&source_file, b"source-ok").expect("write controlled source fixture");
-    let probe_checks = if let (Some(cli), Some(endpoint), Some(image), Some(probe)) =
-        (&cli, &endpoint, &image, &probe)
-    {
-        run_disposable_probe_checks(
-            cli,
-            endpoint,
-            image,
-            Path::new(probe),
-            control_root.path(),
-            disposable.path(),
-            &image_platform,
-        )
-    } else {
-        std::collections::BTreeMap::new()
-    };
+    let probe_checks =
+        if let (Some(cli), Some(endpoint), Some(image), Some(probe), Some(service_root)) =
+            (&cli, &endpoint, &image, &probe, &service_root)
+        {
+            run_disposable_probe_checks(
+                cli,
+                endpoint,
+                image,
+                Path::new(probe),
+                control_root.path(),
+                disposable.path(),
+                Path::new(service_root),
+                &image_platform,
+            )
+        } else {
+            std::collections::BTreeMap::new()
+        };
     let remaining_artifacts = if let (Some(cli), Some(endpoint)) = (&cli, &endpoint) {
         labeled_artifact_inventory(cli, endpoint, control_root.path())
     } else {
@@ -1264,6 +1559,7 @@ fn run_disposable_probe_checks(
     probe: &Path,
     control_root: &Path,
     fixture_root: &Path,
+    service_root: &Path,
     image_platform: &str,
 ) -> std::collections::BTreeMap<&'static str, (bool, bool, String)> {
     let baseline = docker_probe(
@@ -1460,8 +1756,9 @@ fn run_disposable_probe_checks(
     let script = run_bundle("script");
     let plugin = run_bundle("plugin");
     let mcp = run_bundle("mcp");
-    let windows_native = stage_windows_native_bundle_fixture(fixture_root, image_platform)
-        .unwrap_or_else(|_| blocked_probe_result());
+    let windows_native =
+        stage_windows_native_bundle_fixture(fixture_root, service_root, image_platform)
+            .unwrap_or_else(|_| blocked_probe_result());
     let mut checks = std::collections::BTreeMap::from([
         (
             "docker_source_read_allowed",
@@ -2101,27 +2398,7 @@ fn run_prepared_record_check(
 }
 
 fn prepared_record_round_trip(container_id: &str, fixture_root: &Path) -> Result<(bool, bool), ()> {
-    let controls = CapabilitySet::new([
-        SandboxControl::ReadOnlyRoot,
-        SandboxControl::FilesystemPolicy,
-        SandboxControl::NetworkIsolation,
-        SandboxControl::EnvironmentAllowlist,
-        SandboxControl::SuspendedStart,
-        SandboxControl::ProcessTreeContainment,
-        SandboxControl::CpuLimit,
-        SandboxControl::MemoryLimit,
-        SandboxControl::PidsLimit,
-        SandboxControl::DiskLimit,
-        SandboxControl::WritableLayerLimit,
-        SandboxControl::ScratchLimit,
-        SandboxControl::WallClockLimit,
-        SandboxControl::InputLimit,
-        SandboxControl::OutputLimit,
-        SandboxControl::ResourceIdentity,
-        SandboxControl::NoNewPrivileges,
-        SandboxControl::RestrictedIdentity,
-        SandboxControl::RunAsNonRoot,
-    ]);
+    let controls = live_docker_controls();
     let generation = BackendGeneration::new(7).map_err(|_| ())?;
     let attestation = SandboxAttestation::new(
         BackendKind::Docker,
