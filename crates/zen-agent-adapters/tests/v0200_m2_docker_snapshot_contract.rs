@@ -263,6 +263,15 @@ fn validates_tar_before_publishing_an_opaque_output_candidate() {
         .is_err());
 }
 
+#[test]
+fn snapshot_copy_walk_does_not_collect_an_unbounded_directory_before_budgeting() {
+    let source = include_str!("../src/sandbox/docker/snapshot.rs");
+    assert!(
+        !source.contains(".collect::<Result<Vec<_>, _>>()"),
+        "snapshot copy must consume read_dir incrementally so max_entries can stop the walk"
+    );
+}
+
 fn tar_with_file(path: &str, bytes: &[u8]) -> Vec<u8> {
     tar_with_files(&[(path, bytes)])
 }

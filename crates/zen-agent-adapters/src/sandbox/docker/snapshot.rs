@@ -23,6 +23,7 @@ use super::{control, DockerServiceRootPolicy};
 const SNAPSHOT_DOMAIN: &[u8] = b"zen-agent-docker-snapshot-v1\0";
 const CONTROL_HOSTS: &[u8] = b"127.0.0.1 localhost\n::1 localhost\n";
 const CONTROL_HOSTNAME: &[u8] = b"zen-sandbox\n";
+const CONTROL_FILE_ENTRIES: u64 = 3;
 
 /// Inspects an existing service root so installer/bootstrap code can persist an explicit policy.
 /// Runtime code must load the pinned policy instead of rediscovering it on each start.
@@ -128,6 +129,7 @@ pub struct DockerSealedSnapshot {
     control_mounts: Vec<DockerControlMount>,
     policy: DockerServiceRootPolicy,
     authority_manifest: BTreeMap<PathBuf, SecurityDigest>,
+    max_entries: u64,
 }
 
 impl DockerSealedSnapshot {
@@ -144,18 +146,22 @@ impl DockerSealedSnapshot {
         &self.control_mounts
     }
     pub fn revalidate(&self) -> Result<(), SandboxRuntimeError> {
-        let mut current = capture_authority_manifest(&self.root, &self.policy)?;
+        let mut current = capture_authority_manifest(&self.root, &self.policy, self.max_entries)?;
         if let Some(control_root) = self
             .control_mounts
             .first()
             .and_then(|mount| mount.host_path.parent())
         {
-            current.extend(capture_authority_manifest(control_root, &self.policy)?);
+            current.extend(capture_authority_manifest(
+                control_root,
+                &self.policy,
+                CONTROL_FILE_ENTRIES,
+            )?);
         }
         if current != self.authority_manifest {
             return Err(resource_changed());
         }
-        if digest_tree(&self.root, u64::MAX)?.0 != self.digest {
+        if digest_tree(&self.root, self.max_entries)?.0 != self.digest {
             return Err(resource_changed());
         }
         for mount in &self.control_mounts {
@@ -215,6 +221,7 @@ pub struct DockerOutputCandidate {
     handle_token: String,
     policy: DockerServiceRootPolicy,
     authority_manifest: BTreeMap<PathBuf, SecurityDigest>,
+    max_entries: u64,
 }
 
 impl DockerOutputCandidate {
@@ -228,10 +235,12 @@ impl DockerOutputCandidate {
         &self.handle_token
     }
     pub fn revalidate(&self) -> Result<(), SandboxRuntimeError> {
-        if capture_authority_manifest(&self.root, &self.policy)? != self.authority_manifest {
+        if capture_authority_manifest(&self.root, &self.policy, self.max_entries)?
+            != self.authority_manifest
+        {
             return Err(resource_changed());
         }
-        if digest_tree(&self.root, u64::MAX)?.0 != self.digest {
+        if digest_tree(&self.root, self.max_entries)?.0 != self.digest {
             return Err(resource_changed());
         }
         Ok(())
@@ -366,7 +375,13 @@ impl DockerSnapshotStore {
     ) -> Result<DockerSealedSnapshot, SandboxRuntimeError> {
         let max_files = u32::try_from(self.max_entries.min(u64::from(u32::MAX)))
             .map_err(|_| resource_changed())?;
-        let copied = copy_resource(authorization_path, staging, max_input_bytes, max_files)?;
+        let copied = copy_resource(
+            authorization_path,
+            staging,
+            max_input_bytes,
+            max_files,
+            self.max_entries,
+        )?;
         if copied.entries > self.max_entries
             || copied.digest
                 != *authorization_root
@@ -440,10 +455,12 @@ impl DockerSnapshotStore {
         }
         let control_mounts = create_control_files(execution_root, &self.policy)?;
         verify_tree_authority(execution_root, &self.policy)?;
-        let mut authority_manifest = capture_authority_manifest(&published, &self.policy)?;
+        let mut authority_manifest =
+            capture_authority_manifest(&published, &self.policy, self.max_entries)?;
         authority_manifest.extend(capture_authority_manifest(
             &execution_root.join("control"),
             &self.policy,
+            CONTROL_FILE_ENTRIES,
         )?);
         Ok(DockerSealedSnapshot {
             root: published,
@@ -452,6 +469,7 @@ impl DockerSnapshotStore {
             control_mounts,
             policy: self.policy.clone(),
             authority_manifest,
+            max_entries: self.max_entries,
         })
     }
 
@@ -476,7 +494,20 @@ impl DockerSnapshotStore {
                 return Err(resource_changed());
             }
             let destination = staging.join(&relative);
-            let stats = copy_resource(source, &destination, request.max_bytes, request.max_files)?;
+            let remaining_bytes = max_input_bytes
+                .checked_sub(total_bytes)
+                .ok_or_else(resource_changed)?;
+            let remaining_entries = self
+                .max_entries
+                .checked_sub(total_entries)
+                .ok_or_else(resource_changed)?;
+            let stats = copy_resource(
+                source,
+                &destination,
+                request.max_bytes.min(remaining_bytes),
+                request.max_files,
+                remaining_entries,
+            )?;
             total_bytes = total_bytes
                 .checked_add(stats.bytes)
                 .ok_or_else(resource_changed)?;
@@ -518,10 +549,12 @@ impl DockerSnapshotStore {
         }
         let control_mounts = create_control_files(execution_root, &self.policy)?;
         verify_tree_authority(execution_root, &self.policy)?;
-        let mut authority_manifest = capture_authority_manifest(&published, &self.policy)?;
+        let mut authority_manifest =
+            capture_authority_manifest(&published, &self.policy, self.max_entries)?;
         authority_manifest.extend(capture_authority_manifest(
             &execution_root.join("control"),
             &self.policy,
+            CONTROL_FILE_ENTRIES,
         )?);
         Ok(DockerSealedSnapshot {
             root: published,
@@ -530,6 +563,7 @@ impl DockerSnapshotStore {
             control_mounts,
             policy: self.policy.clone(),
             authority_manifest,
+            max_entries: self.max_entries,
         })
     }
 
@@ -551,7 +585,8 @@ impl DockerSnapshotStore {
             }
             std::fs::rename(&staging, &published).map_err(|_| backend_unavailable())?;
             verify_tree_authority(&published, &self.policy)?;
-            let authority_manifest = capture_authority_manifest(&published, &self.policy)?;
+            let authority_manifest =
+                capture_authority_manifest(&published, &self.policy, limits.max_entries)?;
             Ok(DockerOutputCandidate {
                 root: published,
                 handle_token: format!(
@@ -562,6 +597,7 @@ impl DockerSnapshotStore {
                 digest,
                 policy: self.policy.clone(),
                 authority_manifest,
+                max_entries: limits.max_entries,
             })
         });
         if result.is_err() {
@@ -621,15 +657,21 @@ fn verify_tree_authority(
 fn capture_authority_manifest(
     root: &Path,
     policy: &DockerServiceRootPolicy,
+    max_entries: u64,
 ) -> Result<BTreeMap<PathBuf, SecurityDigest>, SandboxRuntimeError> {
     let mut manifest = BTreeMap::new();
     let mut pending = vec![root.to_path_buf()];
+    let mut entries = 0_u64;
     while let Some(path) = pending.pop() {
         let identity = verify_path_authority(&path, policy)?;
         manifest.insert(path.clone(), identity);
         let metadata = std::fs::symlink_metadata(&path).map_err(|_| resource_changed())?;
         if metadata.is_dir() {
             for child in std::fs::read_dir(&path).map_err(|_| resource_changed())? {
+                entries = entries.checked_add(1).ok_or_else(resource_changed)?;
+                if entries > max_entries {
+                    return Err(resource_changed());
+                }
                 pending.push(child.map_err(|_| resource_changed())?.path());
             }
         }
@@ -648,13 +690,14 @@ fn copy_resource(
     destination: &Path,
     max_bytes: u64,
     max_files: u32,
+    max_entries: u64,
 ) -> Result<CopyStats, SandboxRuntimeError> {
     let metadata = std::fs::symlink_metadata(source).map_err(|_| resource_changed())?;
     if is_link_or_reparse(&metadata) {
         return Err(resource_changed());
     }
     if metadata.is_file() {
-        if max_files < 1 {
+        if max_files < 1 || max_entries < 1 {
             return Err(resource_changed());
         }
         if let Some(parent) = destination.parent() {
@@ -671,7 +714,7 @@ fn copy_resource(
         return Err(resource_changed());
     }
     create_private_directory(destination)?;
-    copy_directory(source, destination, max_bytes, max_files)
+    copy_directory(source, destination, max_bytes, max_files, max_entries)
 }
 
 fn copy_directory(
@@ -679,6 +722,7 @@ fn copy_directory(
     destination: &Path,
     max_bytes: u64,
     max_files: u32,
+    max_entries: u64,
 ) -> Result<CopyStats, SandboxRuntimeError> {
     let mut pending = vec![(source.to_path_buf(), PathBuf::new())];
     let mut records = Vec::new();
@@ -687,12 +731,12 @@ fn copy_directory(
     let mut entries = 0_u64;
     let mut collisions = BTreeSet::new();
     while let Some((directory, relative_directory)) = pending.pop() {
-        let mut children = std::fs::read_dir(&directory)
-            .map_err(|_| resource_changed())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| resource_changed())?;
-        children.sort_by_key(|entry| entry.file_name());
-        for child in children {
+        for child in std::fs::read_dir(&directory).map_err(|_| resource_changed())? {
+            let child = child.map_err(|_| resource_changed())?;
+            entries = entries.checked_add(1).ok_or_else(resource_changed)?;
+            if entries > max_entries {
+                return Err(resource_changed());
+            }
             let name = child.file_name();
             let relative = relative_directory.join(name);
             validate_relative_path(&relative)?;
@@ -705,7 +749,6 @@ fn copy_directory(
             if is_link_or_reparse(&metadata) {
                 return Err(resource_changed());
             }
-            entries = entries.checked_add(1).ok_or_else(resource_changed)?;
             if metadata.is_dir() {
                 create_private_directory(&destination.join(&relative))?;
                 records.push(TreeRecord::Directory(relative.clone()));
