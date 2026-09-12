@@ -292,6 +292,19 @@ impl ResolvedActivationEnvironment {
         }
         Ok(environment)
     }
+
+    fn validate_policy(&self, policy: &EnvironmentPolicy) -> Result<(), SandboxRuntimeError> {
+        if self.variables.keys().collect::<BTreeSet<_>>()
+            != policy.variable_names().iter().collect::<BTreeSet<_>>()
+            || self.secrets.keys().collect::<BTreeSet<_>>()
+                != policy.secret_references().iter().collect::<BTreeSet<_>>()
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -421,6 +434,7 @@ where
                 SandboxErrorCode::ExecutionPlanStale,
             ));
         }
+        resolved.validate_policy(policy)?;
         let environment = resolved.protocol_environment()?;
         let total = environment.iter().try_fold(0usize, |total, (name, value)| {
             total.checked_add(name.len())?.checked_add(value.len())

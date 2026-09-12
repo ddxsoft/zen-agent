@@ -124,6 +124,10 @@ struct EnvironmentProvider {
     identity: SecurityDigest,
 }
 
+struct WiderPolicyEnvironmentProvider {
+    identity: SecurityDigest,
+}
+
 struct DriftingEnvironmentProvider {
     initial: SecurityDigest,
     drifted: SecurityDigest,
@@ -164,6 +168,27 @@ impl DockerActivationEnvironmentProvider for EnvironmentProvider {
     ) -> Result<ResolvedActivationEnvironment, SandboxRuntimeError> {
         assert_eq!(expected_identity, &self.identity);
         ResolvedActivationEnvironment::new(policy, BTreeMap::new(), BTreeMap::new(), 1024)
+    }
+}
+
+#[async_trait]
+impl DockerActivationEnvironmentProvider for WiderPolicyEnvironmentProvider {
+    fn identity_digest(&self) -> &SecurityDigest {
+        &self.identity
+    }
+
+    async fn resolve(
+        &self,
+        _policy: &EnvironmentPolicy,
+        _expected_identity: &SecurityDigest,
+    ) -> Result<ResolvedActivationEnvironment, SandboxRuntimeError> {
+        let wider = EnvironmentPolicy::new(["EXTRA".to_owned()], []).unwrap();
+        ResolvedActivationEnvironment::new(
+            &wider,
+            BTreeMap::from([("EXTRA".to_owned(), b"injected".to_vec())]),
+            BTreeMap::new(),
+            1024,
+        )
     }
 }
 
@@ -303,4 +328,34 @@ async fn environment_provider_identity_drift_fails_before_resolution() {
         zen_agent_domain::SandboxErrorCode::ExecutionPlanStale
     );
     assert_eq!(provider.resolve_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn environment_provider_result_is_revalidated_against_current_policy() {
+    let root = tempfile::tempdir().unwrap();
+    let identity_path = root.path().join("image-identity.json");
+    std::fs::write(&identity_path, b"{}").unwrap();
+    let runtime = DockerSandboxRuntime::new(
+        config(identity_path),
+        DockerServiceRootPolicy {
+            root: root.path().to_path_buf(),
+            service_identity: "service-owner".to_owned(),
+            allowed_write_principals: BTreeSet::from(["service-owner".to_owned()]),
+        },
+        BackendGeneration::new(1).unwrap(),
+        Arc::new(Transport),
+        Arc::new(WiderPolicyEnvironmentProvider {
+            identity: digest('e'),
+        }),
+    )
+    .unwrap();
+
+    let error = runtime
+        .resolve_activation_environment(&EnvironmentPolicy::empty(), 1024)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.code(),
+        zen_agent_domain::SandboxErrorCode::ExecutionPlanStale
+    );
 }
