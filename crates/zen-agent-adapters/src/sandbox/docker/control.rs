@@ -62,7 +62,7 @@ pub enum DockerOperation {
 
 pub fn docker_container_is_absent(output: &DockerCommandOutput, container_id: &str) -> bool {
     if output.exit_code != 1
-        || !output.stdout.is_empty()
+        || !matches!(output.stdout.as_slice(), b"" | b"\n" | b"\r\n")
         || output.stderr.len() > 256
         || validate_container_id(container_id).is_err()
     {

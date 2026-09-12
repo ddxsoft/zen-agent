@@ -351,6 +351,10 @@ fn container_absence_requires_the_exact_daemon_not_found_proof() {
     };
     let exact = format!("Error response from daemon: No such container: {id}\n").into_bytes();
     assert!(docker_container_is_absent(&output(1, b"", exact), &id));
+    let exact = format!("Error response from daemon: No such container: {id}\n").into_bytes();
+    assert!(docker_container_is_absent(&output(1, b"\n", exact), &id));
+    let exact = format!("Error response from daemon: No such container: {id}\r\n").into_bytes();
+    assert!(docker_container_is_absent(&output(1, b"\r\n", exact), &id));
     assert!(docker_container_is_absent(
         &output(
             1,
@@ -385,6 +389,14 @@ fn container_absence_requires_the_exact_daemon_not_found_proof() {
     ));
     assert!(!docker_container_is_absent(
         &output(0, b"{}", Vec::new()),
+        &id
+    ));
+    assert!(!docker_container_is_absent(
+        &output(
+            1,
+            b" ",
+            format!("Error response from daemon: No such container: {id}\n").into_bytes(),
+        ),
         &id
     ));
 }
