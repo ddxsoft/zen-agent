@@ -14,6 +14,8 @@ use zen_agent_domain::{
     SandboxRuntimeError, SandboxTermination, SecurityDigest,
 };
 
+type JsonMutationCase = (&'static str, Box<dyn Fn(&mut serde_json::Value)>);
+
 fn digest(fill: char) -> SecurityDigest {
     SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
 }
@@ -518,7 +520,7 @@ fn persisted_runtime_security_values_are_revalidated_on_deserialize() {
     )
     .is_err());
 
-    let mutations: Vec<(&str, Box<dyn Fn(&mut serde_json::Value)>)> = vec![
+    let mutations: Vec<JsonMutationCase> = vec![
         (
             "lease_id",
             Box::new(|v| v["lease_id"] = serde_json::json!("00000000-0000-4000-8000-000000000102")),

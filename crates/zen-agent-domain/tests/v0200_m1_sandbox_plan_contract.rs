@@ -10,6 +10,8 @@ use zen_agent_domain::{
     MAX_PROCESS_SESSION_TTL_SECONDS,
 };
 
+type PlanInputMutationCase = (&'static str, Box<dyn Fn(&mut SandboxExecutionPlanInput)>);
+
 fn digest(fill: char) -> SecurityDigest {
     SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
 }
@@ -178,7 +180,7 @@ fn valid_plan_is_immutable_and_binds_unique_execution_and_request_identity() {
 #[test]
 fn every_top_level_authority_dimension_changes_the_plan_digest() {
     let baseline = plan_digest(base_input());
-    let mut mutations: Vec<(&str, Box<dyn Fn(&mut SandboxExecutionPlanInput)>)> = vec![
+    let mut mutations: Vec<PlanInputMutationCase> = vec![
         (
             "execution_id",
             Box::new(|v| v.execution_id = ExecutionIdentity::new()),
@@ -498,7 +500,7 @@ fn coupled_authority_dimensions_are_bound_and_invalid_partial_changes_fail_close
     .unwrap();
     assert_ne!(baseline, plan_digest(linux), "backend kind was not bound");
 
-    let invalid_partial_changes: Vec<(&str, Box<dyn Fn(&mut SandboxExecutionPlanInput)>)> = vec![
+    let invalid_partial_changes: Vec<PlanInputMutationCase> = vec![
         ("schema_revision", Box::new(|v| v.schema_revision = 2)),
         (
             "backend_kind",

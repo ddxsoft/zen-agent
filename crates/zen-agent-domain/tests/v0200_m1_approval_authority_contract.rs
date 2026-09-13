@@ -9,6 +9,8 @@ use zen_agent_domain::{
     MAX_SESSION_GRANT_TTL_SECONDS,
 };
 
+type CoverageMutationCase = (&'static str, Box<dyn Fn(&mut GrantCoverageRequest)>);
+
 fn digest(fill: char) -> SecurityDigest {
     SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
 }
@@ -276,7 +278,7 @@ fn grant_coverage_rejects_each_identity_mismatch() {
     let input = workspace_grant_input(now);
     let grant = GrantScope::new(input.clone(), now, &policy).unwrap();
     let grant_digest = grant.grant_scope_digest().clone();
-    let cases: Vec<(&str, Box<dyn Fn(&mut GrantCoverageRequest)>)> = vec![
+    let cases: Vec<CoverageMutationCase> = vec![
         ("schema_revision", Box::new(|v| v.schema_revision = 2)),
         (
             "policy_revision",
@@ -345,7 +347,7 @@ fn grant_coverage_rejects_each_authority_widening_and_allows_each_narrowing() {
     let grant = GrantScope::new(input.clone(), now, &policy).unwrap();
     let grant_digest = grant.grant_scope_digest().clone();
 
-    let mut widening_cases: Vec<(&str, Box<dyn Fn(&mut GrantCoverageRequest)>)> = vec![
+    let mut widening_cases: Vec<CoverageMutationCase> = vec![
         (
             "risk_class",
             Box::new(|v| {
@@ -424,7 +426,7 @@ fn grant_coverage_rejects_each_authority_widening_and_allows_each_narrowing() {
         );
     }
 
-    let narrowing_cases: Vec<(&str, Box<dyn Fn(&mut GrantCoverageRequest)>)> = vec![
+    let narrowing_cases: Vec<CoverageMutationCase> = vec![
         (
             "risk_subset",
             Box::new(|v| v.risk_classes = BTreeSet::from([RiskClass::Read])),

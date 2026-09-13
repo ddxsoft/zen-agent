@@ -43,10 +43,7 @@ fn record(estimated: u32, actual: u32) -> ProviderUsageCalibrationRecord {
         invocation_id: "invocation-1".to_owned(),
         estimated_input_units: estimated,
         actual_input_tokens: actual,
-        observed_ratio_millis: actual
-            .checked_mul(1_000)
-            .unwrap_or(u32::MAX)
-            .div_ceil(estimated.max(1)),
+        observed_ratio_millis: actual.saturating_mul(1_000).div_ceil(estimated.max(1)),
     }
 }
 
