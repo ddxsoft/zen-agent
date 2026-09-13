@@ -184,6 +184,10 @@ impl GrantScope {
         self.input.scope
     }
 
+    pub(crate) fn input(&self) -> &GrantScopeInput {
+        &self.input
+    }
+
     pub fn covers(
         &self,
         candidate: &GrantCoverageRequest,

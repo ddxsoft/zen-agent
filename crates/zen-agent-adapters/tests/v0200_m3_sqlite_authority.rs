@@ -352,6 +352,7 @@ fn request_fixture(now: time::OffsetDateTime) -> ScopedApprovalRequestRecord {
 fn reusable_request_fixture(
     now: time::OffsetDateTime,
 ) -> (ScopedApprovalRequestRecord, GrantScopeInput) {
+    let session_identity = uuid::Uuid::new_v4();
     let root = ResourceBinding::new(
         "/workspace",
         ResourceIdentity::snapshot(security_digest('c')).unwrap(),
@@ -361,7 +362,7 @@ fn reusable_request_fixture(
         schema_revision: 1,
         policy_revision: "policy-v1".to_owned(),
         scope: ApprovalScope::Session,
-        session_id: Some("session-grant".to_owned()),
+        session_id: Some(session_identity.to_string()),
         workspace_id: "workspace-1".to_owned(),
         allowed_tool_family: "workspace.edit".to_owned(),
         allowed_tool_family_digest: security_digest('d'),
@@ -392,14 +393,49 @@ fn reusable_request_fixture(
     };
     let grant = GrantScope::new(input.clone(), now, &policy()).unwrap();
     let mut request = request_fixture(now);
+    request.session_id = SessionId(session_identity);
     request.tool_name = "workspace.edit".to_owned();
+    request.tool_descriptor_digest = input.allowed_tool_family_digest.clone();
+    request.risk_classes = input.allowed_risk_classes.clone();
     request.requested_scope = ApprovalScope::Session;
     request.legal_scopes = [ApprovalScope::Once, ApprovalScope::Session]
         .into_iter()
         .collect();
     request.candidate_grant_scope_digest = Some(grant.grant_scope_digest().clone());
     request.candidate_grant_scope_json = Some(grant.to_persistence_json().unwrap());
+    request.summary = RedactedApprovalSummary::from_reusable_grant(&grant).unwrap();
     (request, input)
+}
+
+#[tokio::test]
+async fn reusable_request_binding_rejects_read_presentation_for_write_authority() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        dir.path().join("request-binding.db").display()
+    );
+    let pool = authority_pool(&url).await?;
+    let store =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let (mut request, _) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
+    request.tool_name = "workspace.read".to_owned();
+    request.risk_classes = [RiskClass::Read].into_iter().collect();
+    request.summary = RedactedApprovalSummary::new("workspace.read", "{}", "[]", "{}", "{}", "{}")?;
+
+    assert!(store.create_scoped_request(request).await.is_err());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM scoped_approval_requests_v1")
+            .fetch_one(&pool)
+            .await?,
+        0
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM approval_audit_events_v1")
+            .fetch_one(&pool)
+            .await?,
+        0
+    );
+    Ok(())
 }
 
 fn coverage(input: &GrantScopeInput, presented: SecurityDigest) -> GrantCoverageRequest {
@@ -474,7 +510,7 @@ async fn request_create_is_exactly_idempotent_and_conflicts_on_changed_binding()
 }
 
 #[tokio::test]
-async fn request_scope_fallback_is_only_to_once_and_never_between_reusable_scopes() -> Result<()> {
+async fn request_creation_rejects_illegal_or_substituted_reusable_scope() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let url = format!("sqlite://{}", dir.path().join("request-scope.db").display());
     let pool = authority_pool(&url).await?;
@@ -482,50 +518,19 @@ async fn request_scope_fallback_is_only_to_once_and_never_between_reusable_scope
         SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
     let (mut fallback, _) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
     fallback.legal_scopes = [ApprovalScope::Once].into_iter().collect();
-    store.create_scoped_request(fallback.clone()).await?;
-    let outcome = store
-        .decide_scoped_request(DecideScopedApprovalCommand {
-            request_id: fallback.request_id,
-            expected_updated_at: fallback.updated_at,
-            decision: ApprovalDecision::Approve,
-            actor: "operator-a".to_owned(),
-            note: "approve once only".to_owned(),
-            ttl_policy: policy(),
-            now: fallback.created_at + time::Duration::seconds(1),
-        })
-        .await?;
-    assert!(matches!(
-        outcome,
-        DecideScopedApprovalOutcome::Resolved(ref record)
-            if record.effective_scope == Some(ApprovalScope::Once)
-    ));
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM approval_grants_v1")
-            .fetch_one(&pool)
-            .await?,
-        0
-    );
+    assert!(store.create_scoped_request(fallback).await.is_err());
 
     let (mut unavailable, _) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
     unavailable.turn_id = "turn-unavailable".to_owned();
     unavailable.tool_call_id = "call-unavailable".to_owned();
     unavailable.legal_scopes = [ApprovalScope::ExactRule].into_iter().collect();
-    store.create_scoped_request(unavailable.clone()).await?;
-    let outcome = store
-        .decide_scoped_request(DecideScopedApprovalCommand {
-            request_id: unavailable.request_id,
-            expected_updated_at: unavailable.updated_at,
-            decision: ApprovalDecision::Approve,
-            actor: "operator-a".to_owned(),
-            note: "must not substitute exact rule".to_owned(),
-            ttl_policy: policy(),
-            now: unavailable.created_at + time::Duration::seconds(1),
-        })
-        .await?;
-    assert!(matches!(
-        outcome,
-        DecideScopedApprovalOutcome::ScopeUnavailable
-    ));
+    assert!(store.create_scoped_request(unavailable).await.is_err());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM scoped_approval_requests_v1")
+            .fetch_one(&pool)
+            .await?,
+        0
+    );
     Ok(())
 }
 

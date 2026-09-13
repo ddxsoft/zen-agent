@@ -4,9 +4,10 @@ use time::{Duration, OffsetDateTime};
 use zen_agent_domain::{
     ApprovalGrantState, ApprovalMode, ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy,
     AuditIncidentState, BackendKind, EnvironmentPolicy, ExecutionAuditState, ExecutionIdentity,
-    ExecutionIntentRecord, GrantScope, GrantScopeInput, LeaseNonce, LeaseOwnerToken, MountAccess,
-    MountRule, NetworkMode, PreparedEvidenceRecord, RedactedApprovalSummary, ResourceBinding,
-    ResourceIdentity, ResourceLimits, RiskClass, ScopedApprovalRequestId, SecurityDigest,
+    ExecutionIntentRecord, ExecutionOrigin, GrantScope, GrantScopeInput, LeaseNonce,
+    LeaseOwnerToken, MountAccess, MountRule, NetworkMode, PreparedEvidenceRecord,
+    RedactedApprovalSummary, ResourceBinding, ResourceIdentity, ResourceLimits, RiskClass,
+    ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
     APPROVAL_AUTHORITY_RUNTIME_EPOCH, APPROVAL_AUTHORITY_SCHEMA_REVISION,
 };
 
@@ -25,7 +26,7 @@ fn workspace_grant(now: OffsetDateTime, expires_at: OffsetDateTime) -> GrantScop
             schema_revision: 1,
             policy_revision: "policy-v1".to_owned(),
             scope: ApprovalScope::Session,
-            session_id: Some("session-1".to_owned()),
+            session_id: Some("550e8400-e29b-41d4-a716-446655440002".to_owned()),
             workspace_id: "workspace-1".to_owned(),
             allowed_tool_family: "workspace.edit".to_owned(),
             allowed_tool_family_digest: digest('b'),
@@ -56,6 +57,81 @@ fn workspace_grant(now: OffsetDateTime, expires_at: OffsetDateTime) -> GrantScop
         &ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap(),
     )
     .unwrap()
+}
+
+fn reusable_request(now: OffsetDateTime) -> ScopedApprovalRequestRecord {
+    let grant = workspace_grant(now, now + Duration::hours(2));
+    ScopedApprovalRequestRecord {
+        request_id: ScopedApprovalRequestId::parse("550e8400-e29b-41d4-a716-446655440001").unwrap(),
+        requested_execution_id: ExecutionIdentity::parse("550e8400-e29b-41d4-a716-446655440000")
+            .unwrap(),
+        task_id: TaskId(uuid::Uuid::parse_str("550e8400-e29b-41d4-a716-446655440003").unwrap()),
+        session_id: SessionId(
+            uuid::Uuid::parse_str("550e8400-e29b-41d4-a716-446655440002").unwrap(),
+        ),
+        turn_id: "turn-1".to_owned(),
+        tool_call_id: "call-1".to_owned(),
+        origin: ExecutionOrigin::LocalInteractive,
+        operator_routing_identity: "local-user".to_owned(),
+        tool_name: "workspace.edit".to_owned(),
+        tool_descriptor_digest: digest('b'),
+        risk_classes: BTreeSet::from([RiskClass::Read, RiskClass::WorkspaceWrite]),
+        reason_codes: BTreeSet::from(["approval.required".to_owned()]),
+        summary: RedactedApprovalSummary::from_reusable_grant(&grant).unwrap(),
+        backend: BackendKind::BrokeredInProcess,
+        execution_plan_digest: digest('c'),
+        candidate_grant_scope_digest: Some(grant.grant_scope_digest().clone()),
+        candidate_grant_scope_json: Some(grant.to_persistence_json().unwrap()),
+        requested_scope: ApprovalScope::Session,
+        legal_scopes: BTreeSet::from([ApprovalScope::Once, ApprovalScope::Session]),
+        effective_scope: None,
+        policy_revision: "policy-v1".to_owned(),
+        state: ApprovalRequestLifecycle::Pending,
+        expires_at: now + Duration::minutes(10),
+        decision_actor: None,
+        decision_note: None,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+#[test]
+fn reusable_request_binding_rejects_every_presentation_substitution() {
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let policy = ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap();
+    assert!(reusable_request(now).validate(&policy).is_ok());
+
+    let mut changed = reusable_request(now);
+    changed.tool_name = "workspace.read".to_owned();
+    assert!(changed.validate(&policy).is_err());
+
+    let mut changed = reusable_request(now);
+    changed.tool_descriptor_digest = digest('e');
+    assert!(changed.validate(&policy).is_err());
+
+    let mut changed = reusable_request(now);
+    changed.risk_classes = BTreeSet::from([RiskClass::Read]);
+    assert!(changed.validate(&policy).is_err());
+
+    let mut changed = reusable_request(now);
+    changed.backend = BackendKind::Docker;
+    assert!(changed.validate(&policy).is_err());
+
+    let mut changed = reusable_request(now);
+    changed.policy_revision = "policy-v2".to_owned();
+    assert!(changed.validate(&policy).is_err());
+
+    let mut changed = reusable_request(now);
+    changed.session_id = SessionId(uuid::Uuid::new_v4());
+    assert!(changed.validate(&policy).is_err());
+
+    let mut changed = reusable_request(now);
+    changed.summary.safe_action = "read workspace".to_owned();
+    assert!(changed.validate(&policy).is_err());
+
+    let mut changed = reusable_request(now);
+    changed.summary.mount_summary_json = "[]".to_owned();
+    assert!(changed.validate(&policy).is_err());
 }
 
 #[test]

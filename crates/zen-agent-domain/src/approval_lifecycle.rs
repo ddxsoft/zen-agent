@@ -9,9 +9,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    ApprovalScope, ApprovalTtlPolicy, BackendKind, ExecutionIdentity, ExecutionOrigin, GrantScope,
-    LeaseNonce, LeaseOwnerToken, PreparedEvidenceRecord, RiskClass, SecurityDigest, SessionId,
-    TaskId,
+    canonical_bytes, ApprovalScope, ApprovalTtlPolicy, BackendKind, CanonicalInteger,
+    CanonicalJsonValue, ExecutionIdentity, ExecutionOrigin, GrantScope, LeaseNonce,
+    LeaseOwnerToken, PreparedEvidenceRecord, RiskClass, SecurityDigest, SessionId, TaskId,
 };
 
 pub const APPROVAL_AUTHORITY_SCHEMA_REVISION: u16 = 1;
@@ -216,6 +216,112 @@ impl RedactedApprovalSummary {
         }
         Ok(summary)
     }
+
+    pub fn from_reusable_grant(grant: &GrantScope) -> Result<Self> {
+        let input = grant.input();
+        let mut argument_fields = vec![
+            (
+                "allowed_tool_family_digest".to_owned(),
+                canonical_string(input.allowed_tool_family_digest.as_str()),
+            ),
+            (
+                "approval_ceiling".to_owned(),
+                canonical_string(input.approval_ceiling.as_str()),
+            ),
+            (
+                "authorization_root".to_owned(),
+                input.authorization_root.to_canonical_value(),
+            ),
+            (
+                "backend_trust_revision".to_owned(),
+                canonical_string(&input.backend_trust_revision),
+            ),
+            (
+                "brokered_writeback".to_owned(),
+                CanonicalJsonValue::Bool(input.brokered_writeback),
+            ),
+            (
+                "policy_revision".to_owned(),
+                canonical_string(&input.policy_revision),
+            ),
+            (
+                "schema_revision".to_owned(),
+                CanonicalJsonValue::Integer(CanonicalInteger::new(i64::from(
+                    input.schema_revision,
+                ))?),
+            ),
+            ("scope".to_owned(), canonical_string(input.scope.as_str())),
+            (
+                "workspace_id".to_owned(),
+                canonical_string(&input.workspace_id),
+            ),
+        ];
+        if let Some(value) = &input.session_id {
+            argument_fields.push(("session_id".to_owned(), canonical_string(value)));
+        }
+        if let Some(value) = input.process_operation {
+            argument_fields.push((
+                "process_operation".to_owned(),
+                canonical_string(value.as_str()),
+            ));
+        }
+        if let Some(value) = &input.process_executable {
+            argument_fields.push(("process_executable".to_owned(), value.to_canonical_value()));
+        }
+        if let Some(value) = &input.process_contract_digest {
+            argument_fields.push((
+                "process_contract_digest".to_owned(),
+                canonical_string(value.as_str()),
+            ));
+        }
+        if let Some(value) = &input.normalized_action_digest {
+            argument_fields.push((
+                "normalized_action_digest".to_owned(),
+                canonical_string(value.as_str()),
+            ));
+        }
+
+        Self::new(
+            &input.allowed_tool_family,
+            canonical_text(&CanonicalJsonValue::Object(argument_fields))?,
+            canonical_text(&CanonicalJsonValue::Array(
+                input
+                    .mount_ceiling
+                    .iter()
+                    .map(|mount| mount.to_canonical_value())
+                    .collect(),
+            ))?,
+            canonical_text(&CanonicalJsonValue::Object(vec![(
+                "mode".to_owned(),
+                canonical_string(input.network_ceiling.as_str()),
+            )]))?,
+            canonical_text(&input.resource_ceiling.to_canonical_value())?,
+            canonical_text(&CanonicalJsonValue::Object(vec![
+                (
+                    "secret_references".to_owned(),
+                    CanonicalJsonValue::Array(
+                        input
+                            .environment_ceiling
+                            .secret_references()
+                            .iter()
+                            .map(canonical_string)
+                            .collect(),
+                    ),
+                ),
+                (
+                    "variable_names".to_owned(),
+                    CanonicalJsonValue::Array(
+                        input
+                            .environment_ceiling
+                            .variable_names()
+                            .iter()
+                            .map(canonical_string)
+                            .collect(),
+                    ),
+                ),
+            ]))?,
+        )
+    }
 }
 
 impl fmt::Debug for RedactedApprovalSummary {
@@ -326,11 +432,27 @@ impl ScopedApprovalRequestRecord {
                     bail!("once-only requests cannot carry a reusable grant candidate");
                 }
                 let grant = GrantScope::from_persistence_json(json, self.created_at, ttl_policy)?;
-                if grant.grant_scope_digest() != expected {
-                    bail!("candidate grant scope digest mismatch");
+                let input = grant.input();
+                let session_id = self.session_id.0.to_string();
+                if grant.grant_scope_digest() != expected
+                    || grant.scope() != self.requested_scope
+                    || !self.legal_scopes.contains(&grant.scope())
+                    || input.policy_revision != self.policy_revision
+                    || input.session_id.as_deref() != Some(session_id.as_str())
+                    || input.allowed_tool_family != self.tool_name
+                    || input.allowed_tool_family_digest != self.tool_descriptor_digest
+                    || input.allowed_risk_classes != self.risk_classes
+                    || input.backend != self.backend
+                    || RedactedApprovalSummary::from_reusable_grant(&grant)? != self.summary
+                {
+                    bail!("reusable grant candidate does not match approval presentation");
                 }
             }
             _ => bail!("candidate grant JSON and digest must be present together"),
+        }
+        if self.requested_scope != ApprovalScope::Once && self.candidate_grant_scope_json.is_none()
+        {
+            bail!("reusable approval request requires a grant candidate");
         }
         match self.state {
             ApprovalRequestLifecycle::Pending if self.effective_scope.is_some() => {
@@ -350,6 +472,14 @@ impl ScopedApprovalRequestRecord {
         }
         Ok(())
     }
+}
+
+fn canonical_string(value: impl AsRef<str>) -> CanonicalJsonValue {
+    CanonicalJsonValue::String(value.as_ref().to_owned())
+}
+
+fn canonical_text(value: &CanonicalJsonValue) -> Result<String> {
+    Ok(String::from_utf8(canonical_bytes(value)?)?)
 }
 
 #[derive(Debug, Clone)]
