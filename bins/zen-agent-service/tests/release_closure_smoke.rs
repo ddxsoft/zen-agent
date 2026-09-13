@@ -5869,11 +5869,6 @@ fn v0_19_0_context_planning_development_closure_is_complete_and_honest() {
         "docs/plans/v0.19.1/2026-08-26-zen-agent-v0.19.1-entry-handoff.md",
     ];
 
-    assert!(
-        read_workspace_file("Cargo.toml").contains("version = \"0.19.2\""),
-        "workspace development version must be 0.19.2"
-    );
-
     let corpus = PATHS
         .iter()
         .map(|path| {
