@@ -15,10 +15,11 @@ use zen_agent_domain::{
     ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
 };
 use zen_agent_ports::{
-    ApprovalAuthorityStorePort, ApprovalDecision, ApprovalRequestStorePort,
+    AdvanceExecutionCommand, AdvanceExecutionOutcome, ApprovalAuthorityStorePort, ApprovalDecision,
+    ApprovalRequestStorePort, BeginExecutionIntentCommand, BeginExecutionIntentOutcome,
     CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
-    GrantRevocationOutcome, ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand,
-    TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
+    ExecutionAuthority, GrantRevocationOutcome, ReusableGrantOutcome, ReusableGrantQuery,
+    RevokeGrantCommand, TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
 };
 
 async fn authority_pool(database_url: &str) -> Result<SqlitePool> {
@@ -42,13 +43,14 @@ fn security_digest(fill: char) -> SecurityDigest {
 }
 
 fn request_fixture(now: time::OffsetDateTime) -> ScopedApprovalRequestRecord {
+    let call_identity = uuid::Uuid::new_v4();
     ScopedApprovalRequestRecord {
         request_id: ScopedApprovalRequestId::new(),
         requested_execution_id: ExecutionIdentity::new(),
         task_id: TaskId(uuid::Uuid::new_v4()),
         session_id: SessionId(uuid::Uuid::new_v4()),
-        turn_id: "turn-1".to_owned(),
-        tool_call_id: "call-1".to_owned(),
+        turn_id: format!("turn-{call_identity}"),
+        tool_call_id: format!("call-{call_identity}"),
         origin: ExecutionOrigin::LocalInteractive,
         operator_routing_identity: "local-user".to_owned(),
         tool_name: "workspace.read".to_owned(),
@@ -626,6 +628,414 @@ async fn legacy_authority_paths_fail_closed_when_v0200_epoch_is_active() -> Resu
     ] {
         assert_eq!(error.to_string(), "approval.legacy_authority_inactive");
     }
+    Ok(())
+}
+
+async fn approve_once(
+    store: &SqliteApprovalAuthorityStore,
+    now: time::OffsetDateTime,
+) -> Result<ScopedApprovalRequestRecord> {
+    let request = request_fixture(now);
+    store.create_scoped_request(request.clone()).await?;
+    let outcome = store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            request_id: request.request_id.clone(),
+            expected_updated_at: request.updated_at,
+            decision: ApprovalDecision::Approve,
+            actor: "operator-a".to_owned(),
+            note: "approve once".to_owned(),
+            ttl_policy: policy(),
+            now: now + time::Duration::seconds(1),
+        })
+        .await?;
+    let DecideScopedApprovalOutcome::Resolved(record) = outcome else {
+        anyhow::bail!("once request was not approved")
+    };
+    Ok(record)
+}
+
+async fn approve_reusable(
+    store: &SqliteApprovalAuthorityStore,
+    pool: &SqlitePool,
+) -> Result<(
+    ScopedApprovalRequestRecord,
+    zen_agent_domain::ApprovalGrantId,
+    SecurityDigest,
+)> {
+    let (request, _) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
+    store.create_scoped_request(request.clone()).await?;
+    let approved = match store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            request_id: request.request_id,
+            expected_updated_at: request.updated_at,
+            decision: ApprovalDecision::Approve,
+            actor: "operator-a".to_owned(),
+            note: "approve reusable".to_owned(),
+            ttl_policy: policy(),
+            now: request.created_at + time::Duration::seconds(1),
+        })
+        .await?
+    {
+        DecideScopedApprovalOutcome::Resolved(record) => record,
+        _ => anyhow::bail!("reusable request was not approved"),
+    };
+    let row = sqlx::query(
+        "SELECT grant_id, grant_scope_digest FROM approval_grants_v1 WHERE source_request_id=?",
+    )
+    .bind(approved.request_id.to_string())
+    .fetch_one(pool)
+    .await?;
+    Ok((
+        approved,
+        zen_agent_domain::ApprovalGrantId::parse(row.get::<&str, _>("grant_id"))?,
+        SecurityDigest::parse(row.get::<String, _>("grant_scope_digest"))?,
+    ))
+}
+
+fn begin_once_command(
+    request: &ScopedApprovalRequestRecord,
+    plan_digest: SecurityDigest,
+) -> BeginExecutionIntentCommand {
+    BeginExecutionIntentCommand {
+        authority: ExecutionAuthority::Once {
+            request_id: request.request_id.clone(),
+        },
+        execution_id: request.requested_execution_id.clone(),
+        execution_plan_digest: plan_digest,
+        expected_grant_scope_digest: None,
+        lease_nonce: zen_agent_domain::LeaseNonce::parse("0123456789abcdef0123456789abcdef")
+            .unwrap(),
+        owner_token: zen_agent_domain::LeaseOwnerToken::parse("abcdef0123456789abcdef0123456789")
+            .unwrap(),
+        expected_breaker_epoch: 1,
+        ttl_policy: policy(),
+        now: request.updated_at + time::Duration::seconds(1),
+    }
+}
+
+fn begin_reusable_command(
+    request: &ScopedApprovalRequestRecord,
+    grant_id: zen_agent_domain::ApprovalGrantId,
+    grant_digest: SecurityDigest,
+    execution_id: ExecutionIdentity,
+    nonce: &str,
+) -> BeginExecutionIntentCommand {
+    BeginExecutionIntentCommand {
+        authority: ExecutionAuthority::Reusable {
+            request_id: request.request_id.clone(),
+            grant_id,
+        },
+        execution_id,
+        execution_plan_digest: request.execution_plan_digest.clone(),
+        expected_grant_scope_digest: Some(grant_digest),
+        lease_nonce: zen_agent_domain::LeaseNonce::parse(nonce).unwrap(),
+        owner_token: zen_agent_domain::LeaseOwnerToken::parse("22222222222222222222222222222222")
+            .unwrap(),
+        expected_breaker_epoch: 1,
+        ttl_policy: policy(),
+        now: request.updated_at + time::Duration::seconds(1),
+    }
+}
+
+#[tokio::test]
+async fn intent_once_is_atomic_idempotent_and_rolls_back_before_audit_fault() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", dir.path().join("intent-once.db").display());
+    let pool = authority_pool(&url).await?;
+    let store =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    store
+        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
+        .await?;
+    let approved = approve_once(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
+    let command = begin_once_command(&approved, approved.execution_plan_digest.clone());
+    assert!(matches!(
+        store.begin_execution_intent(command.clone()).await?,
+        BeginExecutionIntentOutcome::Created(_)
+    ));
+    assert!(matches!(
+        store.begin_execution_intent(command.clone()).await?,
+        BeginExecutionIntentOutcome::Duplicate(_)
+    ));
+    let mut changed = command;
+    changed.execution_plan_digest = security_digest('f');
+    assert!(matches!(
+        store.begin_execution_intent(changed).await?,
+        BeginExecutionIntentOutcome::DigestMismatch
+    ));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM execution_intents_v1")
+            .fetch_one(&pool)
+            .await?,
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM execution_audit_events_v1")
+            .fetch_one(&pool)
+            .await?,
+        1
+    );
+
+    let second = approve_once(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
+    store.set_intent_audit_fault_for_test(true);
+    let fault = begin_once_command(&second, second.execution_plan_digest.clone());
+    assert!(store.begin_execution_intent(fault).await.is_err());
+    assert_eq!(
+        store
+            .get_scoped_request(&second.request_id)
+            .await?
+            .unwrap()
+            .state,
+        ApprovalRequestLifecycle::Approved
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM execution_intents_v1")
+            .fetch_one(&pool)
+            .await?,
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn intent_reusable_counts_only_distinct_execution_identities() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        dir.path().join("intent-reusable.db").display()
+    );
+    let pool = authority_pool(&url).await?;
+    let store =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let (approved, grant_id, grant_digest) = approve_reusable(&store, &pool).await?;
+    let command = begin_reusable_command(
+        &approved,
+        grant_id.clone(),
+        grant_digest.clone(),
+        ExecutionIdentity::new(),
+        "11111111111111111111111111111111",
+    );
+    let first_execution_id = command.execution_id.clone();
+    assert!(matches!(
+        store.begin_execution_intent(command.clone()).await?,
+        BeginExecutionIntentOutcome::AdmissionDenied(ref snapshot)
+            if snapshot.health == zen_agent_domain::AuditBreakerHealth::Unknown
+    ));
+    store
+        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
+        .await?;
+    assert!(matches!(
+        store.begin_execution_intent(command.clone()).await?,
+        BeginExecutionIntentOutcome::Created(_)
+    ));
+    assert!(matches!(
+        store.begin_execution_intent(command).await?,
+        BeginExecutionIntentOutcome::Duplicate(_)
+    ));
+    let mut second = begin_reusable_command(
+        &approved,
+        grant_id,
+        grant_digest,
+        ExecutionIdentity::new(),
+        "33333333333333333333333333333333",
+    );
+    second.execution_plan_digest = security_digest('9');
+    let second_execution_id = second.execution_id.clone();
+    assert!(matches!(
+        store.begin_execution_intent(second).await?,
+        BeginExecutionIntentOutcome::Created(_)
+    ));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT use_count FROM approval_grants_v1")
+            .fetch_one(&pool)
+            .await?,
+        2
+    );
+    let mut expected = vec![first_execution_id, second_execution_id];
+    expected.sort_by_key(ToString::to_string);
+    let actual = store
+        .list_recovery_candidates(256)
+        .await?
+        .into_iter()
+        .map(|record| record.execution_id)
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn intent_rechecks_revocation_and_expiry_before_insert() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        dir.path().join("intent-recheck.db").display()
+    );
+    let pool = authority_pool(&url).await?;
+    let store =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    store
+        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
+        .await?;
+    let (approved, grant_id, grant_digest) = approve_reusable(&store, &pool).await?;
+    let grant = store
+        .load_grant_row_for_test(&grant_id.to_string())
+        .await?
+        .unwrap();
+    store
+        .revoke_grant(RevokeGrantCommand {
+            grant_id: grant_id.clone(),
+            expected_updated_at: grant.updated_at,
+            actor: "operator-a".to_owned(),
+            note: "revoke before use".to_owned(),
+            now: approved.updated_at + time::Duration::seconds(1),
+        })
+        .await?;
+    let revoked = begin_reusable_command(
+        &approved,
+        grant_id,
+        grant_digest,
+        ExecutionIdentity::new(),
+        "44444444444444444444444444444444",
+    );
+    assert!(matches!(
+        store.begin_execution_intent(revoked).await?,
+        BeginExecutionIntentOutcome::Revoked
+    ));
+
+    let (approved, grant_id, grant_digest) = approve_reusable(&store, &pool).await?;
+    let mut expired = begin_reusable_command(
+        &approved,
+        grant_id,
+        grant_digest,
+        ExecutionIdentity::new(),
+        "55555555555555555555555555555555",
+    );
+    expired.now = approved.created_at + time::Duration::hours(3);
+    assert!(matches!(
+        store.begin_execution_intent(expired).await?,
+        BeginExecutionIntentOutcome::Expired
+    ));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM execution_intents_v1")
+            .fetch_one(&pool)
+            .await?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn lifecycle_persists_prepared_starting_running_terminal_and_recovery_state() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", dir.path().join("lifecycle.db").display());
+    let pool = authority_pool(&url).await?;
+    let store = SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool, policy()).await?;
+    store
+        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
+        .await?;
+    let approved = approve_once(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
+    let intent = match store
+        .begin_execution_intent(begin_once_command(
+            &approved,
+            approved.execution_plan_digest.clone(),
+        ))
+        .await?
+    {
+        BeginExecutionIntentOutcome::Created(intent) => intent,
+        _ => anyhow::bail!("intent was not created"),
+    };
+    let evidence_digest = SecurityDigest::parse(
+        "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    )?;
+    let evidence = zen_agent_domain::PreparedEvidenceRecord::from_persisted_parts(
+        b"{}".to_vec(),
+        &evidence_digest,
+    )?;
+    let prepared = match store
+        .advance_execution(AdvanceExecutionCommand {
+            execution_id: intent.execution_id.clone(),
+            expected_state: zen_agent_domain::ExecutionAuditState::Intent,
+            expected_revision: intent.state_revision,
+            next_state: zen_agent_domain::ExecutionAuditState::Prepared,
+            prepared_evidence: Some(evidence),
+            reason_code: None,
+            now: intent.updated_at + time::Duration::seconds(1),
+        })
+        .await?
+    {
+        AdvanceExecutionOutcome::Advanced(record) => record,
+        _ => anyhow::bail!("intent was not prepared"),
+    };
+    let starting_command = AdvanceExecutionCommand {
+        execution_id: prepared.execution_id.clone(),
+        expected_state: zen_agent_domain::ExecutionAuditState::Prepared,
+        expected_revision: prepared.state_revision,
+        next_state: zen_agent_domain::ExecutionAuditState::Starting,
+        prepared_evidence: None,
+        reason_code: None,
+        now: prepared.updated_at + time::Duration::seconds(1),
+    };
+    let starting = match store.advance_execution(starting_command.clone()).await? {
+        AdvanceExecutionOutcome::Advanced(record) => record,
+        _ => anyhow::bail!("prepared intent was not marked starting"),
+    };
+    assert_eq!(starting.activation_attempted_at, Some(starting_command.now));
+    assert!(matches!(
+        store.advance_execution(starting_command).await?,
+        AdvanceExecutionOutcome::AlreadyApplied(_)
+    ));
+    let recovery = store.list_recovery_candidates(256).await?;
+    assert_eq!(recovery.len(), 1);
+    assert_eq!(recovery[0].execution_id, starting.execution_id);
+    assert!(store.list_recovery_candidates(0).await.is_err());
+
+    let running = match store
+        .advance_execution(AdvanceExecutionCommand {
+            execution_id: starting.execution_id.clone(),
+            expected_state: zen_agent_domain::ExecutionAuditState::Starting,
+            expected_revision: starting.state_revision,
+            next_state: zen_agent_domain::ExecutionAuditState::Running,
+            prepared_evidence: None,
+            reason_code: None,
+            now: starting.updated_at + time::Duration::seconds(1),
+        })
+        .await?
+    {
+        AdvanceExecutionOutcome::Advanced(record) => record,
+        _ => anyhow::bail!("starting intent was not marked running"),
+    };
+    let terminal_command = AdvanceExecutionCommand {
+        execution_id: running.execution_id.clone(),
+        expected_state: zen_agent_domain::ExecutionAuditState::Running,
+        expected_revision: running.state_revision,
+        next_state: zen_agent_domain::ExecutionAuditState::Succeeded,
+        prepared_evidence: None,
+        reason_code: None,
+        now: running.updated_at + time::Duration::seconds(1),
+    };
+    let succeeded = match store.advance_execution(terminal_command.clone()).await? {
+        AdvanceExecutionOutcome::Advanced(record) => record,
+        _ => anyhow::bail!("running intent was not completed"),
+    };
+    assert!(matches!(
+        store.advance_execution(terminal_command).await?,
+        AdvanceExecutionOutcome::AlreadyApplied(_)
+    ));
+    assert!(matches!(
+        store
+            .advance_execution(AdvanceExecutionCommand {
+                execution_id: succeeded.execution_id,
+                expected_state: zen_agent_domain::ExecutionAuditState::Succeeded,
+                expected_revision: succeeded.state_revision,
+                next_state: zen_agent_domain::ExecutionAuditState::Failed,
+                prepared_evidence: None,
+                reason_code: Some("execution.late_failure".to_owned()),
+                now: succeeded.updated_at + time::Duration::seconds(1),
+            })
+            .await?,
+        AdvanceExecutionOutcome::IllegalTransition
+    ));
+    assert!(store.list_recovery_candidates(256).await?.is_empty());
     Ok(())
 }
 

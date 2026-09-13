@@ -12,30 +12,34 @@ use zen_agent_domain::{
     ApprovalAuditEventId, ApprovalGrantId, ApprovalGrantRecord, ApprovalGrantState,
     ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy, AuditBreakerHealth,
     AuditBreakerIncidentId, AuditBreakerIncidentRecord, AuditIncidentState, BackendKind,
-    ExecutionAuditState, ExecutionIdentity, ExecutionIntentRecord, ExecutionOrigin, GrantCoverage,
-    GrantScope, LeaseNonce, LeaseOwnerToken, PreparedEvidenceRecord, RedactedApprovalSummary,
-    ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
-    MAX_APPROVAL_ACTOR_BYTES, MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODE_BYTES,
-    MAX_EXACT_RULE_GRANT_TTL_SECONDS, MAX_SESSION_GRANT_TTL_SECONDS,
+    ExecutionAuditEventId, ExecutionAuditState, ExecutionIdentity, ExecutionIntentRecord,
+    ExecutionOrigin, GrantCoverage, GrantScope, LeaseNonce, LeaseOwnerToken,
+    PreparedEvidenceRecord, RedactedApprovalSummary, ScopedApprovalRequestId,
+    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId, MAX_APPROVAL_ACTOR_BYTES,
+    MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODE_BYTES, MAX_EXACT_RULE_GRANT_TTL_SECONDS,
+    MAX_SESSION_GRANT_TTL_SECONDS,
 };
 use zen_agent_ports::{
-    AdvanceExecutionCommand, AdvanceExecutionOutcome, ApprovalAuthorityStorePort, ApprovalDecision,
-    BeginExecutionIntentCommand, BeginExecutionIntentOutcome, BreakerMutationOutcome,
-    CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
-    EffectAdmissionOutcome, EffectAdmissionSnapshot, GrantRevocationOutcome,
-    OpenAuditBreakerCommand, RepairAuditBreakerCommand, ReusableGrantOutcome, ReusableGrantQuery,
-    RevokeGrantCommand, TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
+    validate_recovery_candidate_limit, AdvanceExecutionCommand, AdvanceExecutionOutcome,
+    ApprovalAuthorityStorePort, ApprovalDecision, BeginExecutionIntentCommand,
+    BeginExecutionIntentOutcome, BreakerMutationOutcome, CreateScopedApprovalOutcome,
+    DecideScopedApprovalCommand, DecideScopedApprovalOutcome, EffectAdmissionOutcome,
+    EffectAdmissionSnapshot, GrantRevocationOutcome, OpenAuditBreakerCommand,
+    RepairAuditBreakerCommand, ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand,
+    TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
 };
 
 use super::schema;
 
 const LOCAL_AUDIT_HEALTH_UNKNOWN: u8 = 0;
+const LOCAL_AUDIT_HEALTH_CLOSED: u8 = 2;
 
 #[derive(Clone)]
 pub struct SqliteApprovalAuthorityStore {
     pub(crate) pool: SqlitePool,
     pub(crate) ttl_policy: ApprovalTtlPolicy,
     pub(crate) local_audit_health: Arc<AtomicU8>,
+    intent_audit_fault: Arc<AtomicU8>,
 }
 
 impl SqliteApprovalAuthorityStore {
@@ -61,6 +65,7 @@ impl SqliteApprovalAuthorityStore {
             pool,
             ttl_policy,
             local_audit_health: Arc::new(AtomicU8::new(LOCAL_AUDIT_HEALTH_UNKNOWN)),
+            intent_audit_fault: Arc::new(AtomicU8::new(0)),
         })
     }
 
@@ -127,6 +132,23 @@ impl SqliteApprovalAuthorityStore {
     #[doc(hidden)]
     pub fn local_audit_health_for_test(&self) -> u8 {
         self.local_audit_health.load(Ordering::Acquire)
+    }
+
+    #[doc(hidden)]
+    pub async fn initialize_closed_admission_for_test(&self, now: OffsetDateTime) -> Result<()> {
+        sqlx::query("INSERT INTO effect_audit_breaker_v1(singleton, breaker_state, epoch, reason_code, updated_at) VALUES (1, 'CLOSED', 1, NULL, ?) ON CONFLICT(singleton) DO UPDATE SET breaker_state='CLOSED', epoch=1, reason_code=NULL, updated_at=excluded.updated_at")
+            .bind(format_timestamp(now)?)
+            .execute(&self.pool)
+            .await?;
+        self.local_audit_health
+            .store(LOCAL_AUDIT_HEALTH_CLOSED, Ordering::Release);
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    pub fn set_intent_audit_fault_for_test(&self, enabled: bool) {
+        self.intent_audit_fault
+            .store(u8::from(enabled), Ordering::Release);
     }
 }
 
@@ -510,27 +532,288 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
 
     async fn begin_execution_intent(
         &self,
-        _command: BeginExecutionIntentCommand,
+        command: BeginExecutionIntentCommand,
     ) -> Result<BeginExecutionIntentOutcome> {
-        bail!("approval execution intent is not implemented")
+        let mut connection = self.pool.acquire().await?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *connection)
+            .await?;
+        let result = async {
+            if let Some(row) = sqlx::query("SELECT * FROM execution_intents_v1 WHERE execution_id=?")
+                .bind(command.execution_id.to_string())
+                .fetch_optional(&mut *connection)
+                .await?
+            {
+                let existing = map_execution_intent_row(row)?;
+                if existing.execution_plan_digest != command.execution_plan_digest
+                    || existing.grant_scope_digest != command.expected_grant_scope_digest
+                {
+                    return Ok(BeginExecutionIntentOutcome::DigestMismatch);
+                }
+                let (request_id, grant_id) = execution_authority_ids(&command.authority);
+                if existing.request_id == *request_id
+                    && existing.grant_id.as_ref() == grant_id
+                    && existing.lease_nonce == command.lease_nonce
+                    && existing.owner_token == command.owner_token
+                {
+                    return Ok(BeginExecutionIntentOutcome::Duplicate(existing));
+                }
+                return Ok(BeginExecutionIntentOutcome::Conflict);
+            }
+
+            let admission = load_effect_snapshot(&mut connection, command.now).await?;
+            if self.local_audit_health.load(Ordering::Acquire) != LOCAL_AUDIT_HEALTH_CLOSED {
+                return Ok(BeginExecutionIntentOutcome::AdmissionDenied(
+                    EffectAdmissionSnapshot {
+                        health: AuditBreakerHealth::Unknown,
+                        ..admission
+                    },
+                ));
+            }
+            if admission.health != AuditBreakerHealth::Closed
+                || admission.epoch != command.expected_breaker_epoch
+            {
+                return Ok(BeginExecutionIntentOutcome::AdmissionDenied(admission));
+            }
+
+            let (request_id, grant_id) = execution_authority_ids(&command.authority);
+            let Some(request_row) = sqlx::query("SELECT * FROM scoped_approval_requests_v1 WHERE request_id=?")
+                .bind(request_id.to_string())
+                .fetch_optional(&mut *connection)
+                .await?
+            else {
+                return Ok(BeginExecutionIntentOutcome::AuthorityUnavailable);
+            };
+            let request = map_scoped_request_row(request_row, &command.ttl_policy)?;
+            if request.state != ApprovalRequestLifecycle::Approved {
+                return Ok(BeginExecutionIntentOutcome::AuthorityUnavailable);
+            }
+            match (&command.authority, grant_id) {
+                (zen_agent_ports::ExecutionAuthority::Once { .. }, None) => {
+                    if request.effective_scope != Some(ApprovalScope::Once)
+                        || request.requested_execution_id != command.execution_id
+                    {
+                        return Ok(BeginExecutionIntentOutcome::AuthorityUnavailable);
+                    }
+                    if command.now >= request.expires_at {
+                        return Ok(BeginExecutionIntentOutcome::Expired);
+                    }
+                    if command.expected_grant_scope_digest.is_some() {
+                        return Ok(BeginExecutionIntentOutcome::DigestMismatch);
+                    }
+                    if request.execution_plan_digest != command.execution_plan_digest {
+                        return Ok(BeginExecutionIntentOutcome::DigestMismatch);
+                    }
+                }
+                (zen_agent_ports::ExecutionAuthority::Reusable { .. }, Some(grant_id)) => {
+                    if request.effective_scope == Some(ApprovalScope::Once) {
+                        return Ok(BeginExecutionIntentOutcome::AuthorityUnavailable);
+                    }
+                    let Some(grant_row) = sqlx::query("SELECT * FROM approval_grants_v1 WHERE grant_id=?")
+                        .bind(grant_id.to_string())
+                        .fetch_optional(&mut *connection)
+                        .await?
+                    else {
+                        return Ok(BeginExecutionIntentOutcome::AuthorityUnavailable);
+                    };
+                    let grant = map_grant_row(grant_row, &command.ttl_policy)?;
+                    if grant.source_request_id != request.request_id {
+                        return Ok(BeginExecutionIntentOutcome::AuthorityUnavailable);
+                    }
+                    if grant.state == ApprovalGrantState::Revoked {
+                        return Ok(BeginExecutionIntentOutcome::Revoked);
+                    }
+                    if grant.state == ApprovalGrantState::Expired || command.now >= grant.scope.expires_at() {
+                        return Ok(BeginExecutionIntentOutcome::Expired);
+                    }
+                    if command.expected_grant_scope_digest.as_ref() != Some(grant.scope.grant_scope_digest()) {
+                        return Ok(BeginExecutionIntentOutcome::DigestMismatch);
+                    }
+                }
+                _ => return Ok(BeginExecutionIntentOutcome::Conflict),
+            }
+
+            insert_execution_intent(&mut connection, &command, request_id, grant_id).await?;
+            if self.intent_audit_fault.load(Ordering::Acquire) != 0 {
+                bail!("approval.test.intent_audit_fault");
+            }
+            insert_execution_event(&mut connection, &command.execution_id, 0, "INTENT_RECORDED", command.now).await?;
+            match &command.authority {
+                zen_agent_ports::ExecutionAuthority::Once { .. } => {
+                    let changed = sqlx::query("UPDATE scoped_approval_requests_v1 SET lifecycle_state='CONSUMED', updated_at=? WHERE request_id=? AND lifecycle_state='APPROVED'")
+                        .bind(format_timestamp(command.now)?)
+                        .bind(request_id.to_string())
+                        .execute(&mut *connection)
+                        .await?;
+                    if changed.rows_affected() != 1 { return Ok(BeginExecutionIntentOutcome::Conflict); }
+                    let sequence = next_approval_sequence(&mut connection, request_id).await?;
+                    insert_approval_event(&mut connection, request_id, sequence, "CONSUMED", command.now).await?;
+                }
+                zen_agent_ports::ExecutionAuthority::Reusable { .. } => {
+                    let changed = sqlx::query("UPDATE approval_grants_v1 SET use_count=use_count+1, updated_at=? WHERE grant_id=? AND grant_state='ACTIVE' AND expires_at>?")
+                        .bind(format_timestamp(command.now)?)
+                        .bind(grant_id.expect("reusable authority has grant").to_string())
+                        .bind(format_timestamp(command.now)?)
+                        .execute(&mut *connection)
+                        .await?;
+                    if changed.rows_affected() != 1 { return Ok(BeginExecutionIntentOutcome::Conflict); }
+                }
+            }
+            let row = sqlx::query("SELECT * FROM execution_intents_v1 WHERE execution_id=?")
+                .bind(command.execution_id.to_string())
+                .fetch_one(&mut *connection)
+                .await?;
+            Ok(BeginExecutionIntentOutcome::Created(map_execution_intent_row(row)?))
+        }.await;
+        finish_transaction(&mut connection, result).await
     }
 
     async fn get_execution_intent(
         &self,
-        _execution_id: &ExecutionIdentity,
+        execution_id: &ExecutionIdentity,
     ) -> Result<Option<ExecutionIntentRecord>> {
-        bail!("approval execution intent is not implemented")
+        let row = sqlx::query("SELECT * FROM execution_intents_v1 WHERE execution_id=?")
+            .bind(execution_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        row.map(map_execution_intent_row).transpose()
     }
 
     async fn advance_execution(
         &self,
-        _command: AdvanceExecutionCommand,
+        command: AdvanceExecutionCommand,
     ) -> Result<AdvanceExecutionOutcome> {
-        bail!("approval execution lifecycle is not implemented")
+        if command.next_state.is_terminal() {
+            if let Some(reason) = command.reason_code.as_deref() {
+                validate_operator_text(
+                    "execution reason code",
+                    reason,
+                    MAX_APPROVAL_REASON_CODE_BYTES,
+                )?;
+            }
+        } else if command.reason_code.is_some() {
+            return Ok(AdvanceExecutionOutcome::IllegalTransition);
+        }
+        if command.next_state == ExecutionAuditState::Prepared {
+            if command.prepared_evidence.is_none() {
+                return Ok(AdvanceExecutionOutcome::IllegalTransition);
+            }
+        } else if command.prepared_evidence.is_some() {
+            return Ok(AdvanceExecutionOutcome::IllegalTransition);
+        }
+
+        let mut connection = self.pool.acquire().await?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *connection)
+            .await?;
+        let result = async {
+            let Some(row) = sqlx::query("SELECT * FROM execution_intents_v1 WHERE execution_id=?")
+                .bind(command.execution_id.to_string())
+                .fetch_optional(&mut *connection)
+                .await?
+            else {
+                return Ok(AdvanceExecutionOutcome::Conflict);
+            };
+            let current = map_execution_intent_row(row)?;
+            if current.state == command.next_state {
+                return Ok(if exact_execution_retry(&current, &command) {
+                    AdvanceExecutionOutcome::AlreadyApplied(current)
+                } else {
+                    AdvanceExecutionOutcome::Conflict
+                });
+            }
+            if current.state != command.expected_state
+                || current.state_revision != command.expected_revision
+            {
+                return Ok(AdvanceExecutionOutcome::Conflict);
+            }
+            if !current.state.can_transition_to(command.next_state) {
+                return Ok(AdvanceExecutionOutcome::IllegalTransition);
+            }
+
+            let next_revision = current
+                .state_revision
+                .checked_add(1)
+                .context("execution state revision overflow")?;
+            let changed = match command.next_state {
+                ExecutionAuditState::Prepared => {
+                    let evidence = command
+                        .prepared_evidence
+                        .as_ref()
+                        .expect("prepared transition checked above");
+                    sqlx::query("UPDATE execution_intents_v1 SET lifecycle_state='PREPARED', state_revision=?, prepared_evidence_bytes=?, prepared_evidence_digest=?, updated_at=? WHERE execution_id=? AND lifecycle_state='INTENT' AND state_revision=?")
+                        .bind(i64::try_from(next_revision)?)
+                        .bind(evidence.bytes())
+                        .bind(evidence.persistence_digest().as_str())
+                        .bind(format_timestamp(command.now)?)
+                        .bind(command.execution_id.to_string())
+                        .bind(i64::try_from(command.expected_revision)?)
+                        .execute(&mut *connection)
+                        .await?
+                }
+                ExecutionAuditState::Starting => {
+                    sqlx::query("UPDATE execution_intents_v1 SET lifecycle_state='STARTING', state_revision=?, activation_attempted_at=?, updated_at=? WHERE execution_id=? AND lifecycle_state='PREPARED' AND state_revision=? AND activation_attempted_at IS NULL")
+                        .bind(i64::try_from(next_revision)?)
+                        .bind(format_timestamp(command.now)?)
+                        .bind(format_timestamp(command.now)?)
+                        .bind(command.execution_id.to_string())
+                        .bind(i64::try_from(command.expected_revision)?)
+                        .execute(&mut *connection)
+                        .await?
+                }
+                state if state.is_terminal() => {
+                    sqlx::query("UPDATE execution_intents_v1 SET lifecycle_state=?, state_revision=?, final_reason_code=?, updated_at=? WHERE execution_id=? AND lifecycle_state=? AND state_revision=?")
+                        .bind(execution_state_label(state))
+                        .bind(i64::try_from(next_revision)?)
+                        .bind(command.reason_code.as_deref())
+                        .bind(format_timestamp(command.now)?)
+                        .bind(command.execution_id.to_string())
+                        .bind(execution_state_label(command.expected_state))
+                        .bind(i64::try_from(command.expected_revision)?)
+                        .execute(&mut *connection)
+                        .await?
+                }
+                state => {
+                    sqlx::query("UPDATE execution_intents_v1 SET lifecycle_state=?, state_revision=?, updated_at=? WHERE execution_id=? AND lifecycle_state=? AND state_revision=?")
+                        .bind(execution_state_label(state))
+                        .bind(i64::try_from(next_revision)?)
+                        .bind(format_timestamp(command.now)?)
+                        .bind(command.execution_id.to_string())
+                        .bind(execution_state_label(command.expected_state))
+                        .bind(i64::try_from(command.expected_revision)?)
+                        .execute(&mut *connection)
+                        .await?
+                }
+            };
+            if changed.rows_affected() != 1 {
+                return Ok(AdvanceExecutionOutcome::Conflict);
+            }
+            let sequence = next_execution_sequence(&mut connection, &command.execution_id).await?;
+            insert_execution_event(
+                &mut connection,
+                &command.execution_id,
+                sequence,
+                execution_event_label(command.next_state)?,
+                command.now,
+            )
+            .await?;
+            let row = sqlx::query("SELECT * FROM execution_intents_v1 WHERE execution_id=?")
+                .bind(command.execution_id.to_string())
+                .fetch_one(&mut *connection)
+                .await?;
+            Ok(AdvanceExecutionOutcome::Advanced(map_execution_intent_row(row)?))
+        }
+        .await;
+        finish_transaction(&mut connection, result).await
     }
 
-    async fn list_recovery_candidates(&self, _limit: usize) -> Result<Vec<ExecutionIntentRecord>> {
-        bail!("approval execution recovery is not implemented")
+    async fn list_recovery_candidates(&self, limit: usize) -> Result<Vec<ExecutionIntentRecord>> {
+        validate_recovery_candidate_limit(limit)?;
+        let rows = sqlx::query("SELECT * FROM execution_intents_v1 WHERE lifecycle_state IN ('INTENT','PREPARED','STARTING','RUNNING') ORDER BY updated_at, execution_id LIMIT ?")
+            .bind(i64::try_from(limit)?)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter().map(map_execution_intent_row).collect()
     }
 
     async fn load_effect_admission(&self) -> Result<EffectAdmissionSnapshot> {
@@ -565,6 +848,147 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         _command: RepairAuditBreakerCommand,
     ) -> Result<BreakerMutationOutcome> {
         bail!("approval audit breaker is not implemented")
+    }
+}
+
+fn execution_authority_ids(
+    authority: &zen_agent_ports::ExecutionAuthority,
+) -> (&ScopedApprovalRequestId, Option<&ApprovalGrantId>) {
+    match authority {
+        zen_agent_ports::ExecutionAuthority::Once { request_id } => (request_id, None),
+        zen_agent_ports::ExecutionAuthority::Reusable {
+            request_id,
+            grant_id,
+        } => (request_id, Some(grant_id)),
+    }
+}
+
+async fn load_effect_snapshot(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    now: OffsetDateTime,
+) -> Result<EffectAdmissionSnapshot> {
+    let unresolved = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM audit_breaker_incidents_v1 WHERE incident_state='UNRESOLVED'",
+    )
+    .fetch_one(&mut **connection)
+    .await?;
+    let Some(row) = sqlx::query("SELECT * FROM effect_audit_breaker_v1 WHERE singleton=1")
+        .fetch_optional(&mut **connection)
+        .await?
+    else {
+        return Ok(EffectAdmissionSnapshot {
+            health: AuditBreakerHealth::Unknown,
+            epoch: 0,
+            unresolved_incidents: u64::try_from(unresolved)?,
+            reason_code: Some("approval.audit_state_missing".to_owned()),
+            updated_at: now,
+        });
+    };
+    map_effect_admission_row(row, u64::try_from(unresolved)?)
+}
+
+async fn insert_execution_intent(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    command: &BeginExecutionIntentCommand,
+    request_id: &ScopedApprovalRequestId,
+    grant_id: Option<&ApprovalGrantId>,
+) -> Result<()> {
+    sqlx::query(
+        r#"INSERT INTO execution_intents_v1(
+            execution_id, request_id, grant_id, execution_plan_digest, grant_scope_digest,
+            lifecycle_state, state_revision, lease_nonce, owner_token_secret,
+            prepared_evidence_bytes, prepared_evidence_digest, activation_attempted_at,
+            final_reason_code, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'INTENT', 0, ?, ?, NULL, NULL, NULL, NULL, ?, ?)"#,
+    )
+    .bind(command.execution_id.to_string())
+    .bind(request_id.to_string())
+    .bind(grant_id.map(ToString::to_string))
+    .bind(command.execution_plan_digest.as_str())
+    .bind(
+        command
+            .expected_grant_scope_digest
+            .as_ref()
+            .map(SecurityDigest::as_str),
+    )
+    .bind(command.lease_nonce.as_str())
+    .bind(command.owner_token.as_str())
+    .bind(format_timestamp(command.now)?)
+    .bind(format_timestamp(command.now)?)
+    .execute(&mut **connection)
+    .await?;
+    Ok(())
+}
+
+async fn insert_execution_event(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    execution_id: &ExecutionIdentity,
+    sequence_no: i64,
+    event_kind: &str,
+    recorded_at: OffsetDateTime,
+) -> Result<()> {
+    sqlx::query("INSERT INTO execution_audit_events_v1(audit_event_id, execution_id, sequence_no, event_kind, redacted_payload_json, recorded_at) VALUES (?, ?, ?, ?, '{}', ?)")
+        .bind(ExecutionAuditEventId::new().to_string())
+        .bind(execution_id.to_string())
+        .bind(sequence_no)
+        .bind(event_kind)
+        .bind(format_timestamp(recorded_at)?)
+        .execute(&mut **connection)
+        .await?;
+    Ok(())
+}
+
+async fn next_execution_sequence(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    execution_id: &ExecutionIdentity,
+) -> Result<i64> {
+    Ok(sqlx::query_scalar::<_, i64>(
+        "SELECT COALESCE(MAX(sequence_no), -1) + 1 FROM execution_audit_events_v1 WHERE execution_id=?",
+    )
+    .bind(execution_id.to_string())
+    .fetch_one(&mut **connection)
+    .await?)
+}
+
+fn exact_execution_retry(
+    current: &ExecutionIntentRecord,
+    command: &AdvanceExecutionCommand,
+) -> bool {
+    if current.updated_at != command.now || current.final_reason_code != command.reason_code {
+        return false;
+    }
+    match command.next_state {
+        ExecutionAuditState::Prepared => {
+            current.prepared_evidence.as_ref() == command.prepared_evidence.as_ref()
+        }
+        ExecutionAuditState::Starting => current.activation_attempted_at == Some(command.now),
+        _ => true,
+    }
+}
+
+fn execution_state_label(value: ExecutionAuditState) -> &'static str {
+    match value {
+        ExecutionAuditState::Intent => "INTENT",
+        ExecutionAuditState::Prepared => "PREPARED",
+        ExecutionAuditState::Starting => "STARTING",
+        ExecutionAuditState::Running => "RUNNING",
+        ExecutionAuditState::Succeeded => "SUCCEEDED",
+        ExecutionAuditState::Failed => "FAILED",
+        ExecutionAuditState::Aborted => "ABORTED",
+        ExecutionAuditState::StartAmbiguous => "START_AMBIGUOUS",
+    }
+}
+
+fn execution_event_label(value: ExecutionAuditState) -> Result<&'static str> {
+    match value {
+        ExecutionAuditState::Intent => bail!("INTENT event is emitted only by begin"),
+        ExecutionAuditState::Prepared => Ok("PREPARED_RECORDED"),
+        ExecutionAuditState::Starting => Ok("STARTING_RECORDED"),
+        ExecutionAuditState::Running => Ok("RUNNING_RECORDED"),
+        ExecutionAuditState::Succeeded => Ok("SUCCEEDED"),
+        ExecutionAuditState::Failed => Ok("FAILED"),
+        ExecutionAuditState::Aborted => Ok("ABORTED"),
+        ExecutionAuditState::StartAmbiguous => Ok("START_AMBIGUOUS"),
     }
 }
 
