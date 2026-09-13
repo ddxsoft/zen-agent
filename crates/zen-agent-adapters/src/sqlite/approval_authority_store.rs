@@ -4,19 +4,28 @@ use std::sync::{
 };
 
 use anyhow::{bail, Context, Result};
+use async_trait::async_trait;
 use sqlx::{Row, SqlitePool};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    ApprovalGrantId, ApprovalGrantRecord, ApprovalGrantState, ApprovalRequestLifecycle,
-    ApprovalScope, ApprovalTtlPolicy, AuditBreakerHealth, AuditBreakerIncidentId,
-    AuditBreakerIncidentRecord, AuditIncidentState, BackendKind, ExecutionAuditState,
-    ExecutionIdentity, ExecutionIntentRecord, ExecutionOrigin, GrantScope, LeaseNonce,
-    LeaseOwnerToken, PreparedEvidenceRecord, RedactedApprovalSummary, ScopedApprovalRequestId,
-    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId, MAX_APPROVAL_ACTOR_BYTES,
-    MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODE_BYTES,
+    ApprovalAuditEventId, ApprovalGrantId, ApprovalGrantRecord, ApprovalGrantState,
+    ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy, AuditBreakerHealth,
+    AuditBreakerIncidentId, AuditBreakerIncidentRecord, AuditIncidentState, BackendKind,
+    ExecutionAuditState, ExecutionIdentity, ExecutionIntentRecord, ExecutionOrigin, GrantCoverage,
+    GrantScope, LeaseNonce, LeaseOwnerToken, PreparedEvidenceRecord, RedactedApprovalSummary,
+    ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
+    MAX_APPROVAL_ACTOR_BYTES, MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODE_BYTES,
+    MAX_EXACT_RULE_GRANT_TTL_SECONDS, MAX_SESSION_GRANT_TTL_SECONDS,
 };
-use zen_agent_ports::EffectAdmissionSnapshot;
+use zen_agent_ports::{
+    AdvanceExecutionCommand, AdvanceExecutionOutcome, ApprovalAuthorityStorePort, ApprovalDecision,
+    BeginExecutionIntentCommand, BeginExecutionIntentOutcome, BreakerMutationOutcome,
+    CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
+    EffectAdmissionOutcome, EffectAdmissionSnapshot, GrantRevocationOutcome,
+    OpenAuditBreakerCommand, RepairAuditBreakerCommand, ReusableGrantOutcome, ReusableGrantQuery,
+    RevokeGrantCommand, TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
+};
 
 use super::schema;
 
@@ -118,6 +127,699 @@ impl SqliteApprovalAuthorityStore {
     #[doc(hidden)]
     pub fn local_audit_health_for_test(&self) -> u8 {
         self.local_audit_health.load(Ordering::Acquire)
+    }
+}
+
+#[async_trait]
+impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
+    async fn create_scoped_request(
+        &self,
+        request: ScopedApprovalRequestRecord,
+    ) -> Result<CreateScopedApprovalOutcome> {
+        request.validate(&self.ttl_policy)?;
+        if request.state != ApprovalRequestLifecycle::Pending
+            || request.effective_scope.is_some()
+            || request.decision_actor.is_some()
+            || request.decision_note.is_some()
+            || request.created_at != request.updated_at
+        {
+            bail!("new scoped approval request must be pristine and pending");
+        }
+        let mut connection = self.pool.acquire().await?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *connection)
+            .await?;
+        let result = async {
+            let existing = sqlx::query(
+                "SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ? OR (task_id = ? AND session_id = ? AND turn_id = ? AND tool_call_id = ?) LIMIT 1",
+            )
+            .bind(request.request_id.to_string())
+            .bind(request.task_id.0.to_string())
+            .bind(request.session_id.0.to_string())
+            .bind(&request.turn_id)
+            .bind(&request.tool_call_id)
+            .fetch_optional(&mut *connection)
+            .await?;
+            if let Some(row) = existing {
+                let existing = map_scoped_request_row(row, &self.ttl_policy)?;
+                return Ok(if same_request_binding(&existing, &request) {
+                    CreateScopedApprovalOutcome::Duplicate(existing)
+                } else {
+                    CreateScopedApprovalOutcome::Conflict
+                });
+            }
+            insert_request(&mut connection, &request).await?;
+            insert_approval_event(
+                &mut connection,
+                &request.request_id,
+                0,
+                "REQUESTED",
+                request.created_at,
+            )
+            .await?;
+            Ok(CreateScopedApprovalOutcome::Created(request))
+        }
+        .await;
+        finish_transaction(&mut connection, result).await
+    }
+
+    async fn get_scoped_request(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+    ) -> Result<Option<ScopedApprovalRequestRecord>> {
+        let row = sqlx::query("SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ?")
+            .bind(request_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        row.map(|row| map_scoped_request_row(row, &self.ttl_policy))
+            .transpose()
+    }
+
+    async fn decide_scoped_request(
+        &self,
+        command: DecideScopedApprovalCommand,
+    ) -> Result<DecideScopedApprovalOutcome> {
+        validate_operator_text("decision actor", &command.actor, MAX_APPROVAL_ACTOR_BYTES)?;
+        validate_operator_text("decision note", &command.note, MAX_APPROVAL_NOTE_BYTES)?;
+        let mut connection = self.pool.acquire().await?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *connection)
+            .await?;
+        let result = async {
+            let Some(row) =
+                sqlx::query("SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ?")
+                    .bind(command.request_id.to_string())
+                    .fetch_optional(&mut *connection)
+                    .await?
+            else {
+                return Ok(DecideScopedApprovalOutcome::ScopeUnavailable);
+            };
+            let current = map_scoped_request_row(row, &command.ttl_policy)?;
+            if current.state != ApprovalRequestLifecycle::Pending {
+                return Ok(DecideScopedApprovalOutcome::AlreadyResolved(current));
+            }
+            if current.updated_at != command.expected_updated_at {
+                return Ok(DecideScopedApprovalOutcome::Conflict);
+            }
+            if command.now >= current.expires_at {
+                update_request_decision(
+                    &mut connection,
+                    &current.request_id,
+                    ApprovalRequestLifecycle::Expired,
+                    None,
+                    None,
+                    None,
+                    command.now,
+                )
+                .await?;
+                let sequence = next_approval_sequence(&mut connection, &current.request_id).await?;
+                insert_approval_event(
+                    &mut connection,
+                    &current.request_id,
+                    sequence,
+                    "EXPIRED",
+                    command.now,
+                )
+                .await?;
+                let row = load_request_row(&mut connection, &current.request_id).await?;
+                return Ok(DecideScopedApprovalOutcome::Expired(
+                    map_scoped_request_row(row, &command.ttl_policy)?,
+                ));
+            }
+            let next_state;
+            let effective_scope;
+            let event_kind;
+            match command.decision {
+                ApprovalDecision::Deny => {
+                    next_state = ApprovalRequestLifecycle::Denied;
+                    effective_scope = None;
+                    event_kind = "DENIED";
+                }
+                ApprovalDecision::Approve => {
+                    let selected = if current.legal_scopes.contains(&current.requested_scope) {
+                        Some(current.requested_scope)
+                    } else if current.legal_scopes.contains(&ApprovalScope::Once) {
+                        Some(ApprovalScope::Once)
+                    } else {
+                        None
+                    };
+                    let Some(selected) = selected else {
+                        return Ok(DecideScopedApprovalOutcome::ScopeUnavailable);
+                    };
+                    if selected != ApprovalScope::Once {
+                        let json = current
+                            .candidate_grant_scope_json
+                            .as_deref()
+                            .context("reusable approval candidate is unavailable")?;
+                        let scope = GrantScope::from_persistence_json(
+                            json,
+                            current.created_at,
+                            &command.ttl_policy,
+                        )?;
+                        if scope.scope() != selected {
+                            return Ok(DecideScopedApprovalOutcome::ScopeUnavailable);
+                        }
+                        insert_grant(&mut connection, &current, &scope, json, command.now).await?;
+                    }
+                    next_state = ApprovalRequestLifecycle::Approved;
+                    effective_scope = Some(selected);
+                    event_kind = "APPROVED";
+                }
+            }
+            update_request_decision(
+                &mut connection,
+                &current.request_id,
+                next_state,
+                effective_scope,
+                Some(&command.actor),
+                Some(&command.note),
+                command.now,
+            )
+            .await?;
+            let sequence = next_approval_sequence(&mut connection, &current.request_id).await?;
+            insert_approval_event(
+                &mut connection,
+                &current.request_id,
+                sequence,
+                event_kind,
+                command.now,
+            )
+            .await?;
+            let row = load_request_row(&mut connection, &current.request_id).await?;
+            Ok(DecideScopedApprovalOutcome::Resolved(
+                map_scoped_request_row(row, &command.ttl_policy)?,
+            ))
+        }
+        .await;
+        finish_transaction(&mut connection, result).await
+    }
+
+    async fn transition_scoped_request(
+        &self,
+        command: TransitionScopedRequestCommand,
+    ) -> Result<TransitionScopedRequestOutcome> {
+        validate_operator_text(
+            "transition reason code",
+            &command.reason_code,
+            MAX_APPROVAL_REASON_CODE_BYTES,
+        )?;
+        let mut connection = self.pool.acquire().await?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *connection)
+            .await?;
+        let result = async {
+            let row = load_request_row(&mut connection, &command.request_id).await?;
+            let current = map_scoped_request_row(row, &self.ttl_policy)?;
+            if current.state == command.next_state {
+                return Ok(TransitionScopedRequestOutcome::AlreadyApplied(current));
+            }
+            if current.state != command.expected_state
+                || current.updated_at != command.expected_updated_at
+            {
+                return Ok(TransitionScopedRequestOutcome::Conflict);
+            }
+            if command.next_state == ApprovalRequestLifecycle::Consumed {
+                return Ok(TransitionScopedRequestOutcome::IllegalTransition);
+            }
+            if !current.state.can_transition_to(command.next_state) {
+                return Ok(TransitionScopedRequestOutcome::IllegalTransition);
+            }
+            sqlx::query("UPDATE scoped_approval_requests_v1 SET lifecycle_state=?, updated_at=? WHERE request_id=?")
+                .bind(request_state_label(command.next_state))
+                .bind(format_timestamp(command.now)?)
+                .bind(command.request_id.to_string())
+                .execute(&mut *connection)
+                .await?;
+            let sequence = next_approval_sequence(&mut connection, &command.request_id).await?;
+            insert_approval_event(
+                &mut connection,
+                &command.request_id,
+                sequence,
+                request_event_label(command.next_state)?,
+                command.now,
+            )
+            .await?;
+            let row = load_request_row(&mut connection, &command.request_id).await?;
+            Ok(TransitionScopedRequestOutcome::Transitioned(
+                map_scoped_request_row(row, &self.ttl_policy)?,
+            ))
+        }
+        .await;
+        finish_transaction(&mut connection, result).await
+    }
+
+    async fn find_reusable_grant(&self, query: ReusableGrantQuery) -> Result<ReusableGrantOutcome> {
+        if query.coverage.presented_grant_scope_digest != query.grant_scope_digest {
+            return Ok(ReusableGrantOutcome::DigestMismatch);
+        }
+        let rows = sqlx::query(
+            "SELECT * FROM approval_grants_v1 WHERE grant_scope_digest=? ORDER BY created_at DESC, grant_id DESC LIMIT 32",
+        )
+        .bind(query.grant_scope_digest.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        if rows.is_empty() {
+            return Ok(ReusableGrantOutcome::NotFound);
+        }
+        let mut last_outcome = ReusableGrantOutcome::NotFound;
+        for row in rows {
+            let grant_id: String = row.try_get("grant_id")?;
+            let grant = match map_grant_row(row, &query.ttl_policy) {
+                Ok(grant) => grant,
+                Err(current_error) => {
+                    let hard_policy = ApprovalTtlPolicy::new(
+                        600,
+                        MAX_SESSION_GRANT_TTL_SECONDS,
+                        MAX_EXACT_RULE_GRANT_TTL_SECONDS,
+                    )?;
+                    let hard_row = sqlx::query("SELECT * FROM approval_grants_v1 WHERE grant_id=?")
+                        .bind(&grant_id)
+                        .fetch_one(&self.pool)
+                        .await?;
+                    if map_grant_row(hard_row, &hard_policy).is_ok() {
+                        sqlx::query("UPDATE approval_grants_v1 SET grant_state='EXPIRED', updated_at=? WHERE grant_id=? AND grant_state='ACTIVE'")
+                            .bind(format_timestamp(query.now)?)
+                            .bind(&grant_id)
+                            .execute(&self.pool)
+                            .await?;
+                        last_outcome = ReusableGrantOutcome::Expired;
+                        continue;
+                    }
+                    return Err(current_error);
+                }
+            };
+            if grant.state == ApprovalGrantState::Revoked {
+                last_outcome = ReusableGrantOutcome::Revoked;
+                continue;
+            }
+            if grant.state == ApprovalGrantState::Expired || query.now >= grant.scope.expires_at() {
+                sqlx::query("UPDATE approval_grants_v1 SET grant_state='EXPIRED', updated_at=? WHERE grant_id=? AND grant_state='ACTIVE'")
+                    .bind(format_timestamp(query.now)?)
+                    .bind(grant.grant_id.to_string())
+                    .execute(&self.pool)
+                    .await?;
+                last_outcome = ReusableGrantOutcome::Expired;
+                continue;
+            }
+            last_outcome = match grant.scope.covers(&query.coverage, query.now, false) {
+                GrantCoverage::Covered => return Ok(ReusableGrantOutcome::Covered(grant)),
+                GrantCoverage::Expired => ReusableGrantOutcome::Expired,
+                GrantCoverage::Revoked => ReusableGrantOutcome::Revoked,
+                GrantCoverage::DigestMismatch => ReusableGrantOutcome::DigestMismatch,
+                GrantCoverage::StructuredScopeMismatch => {
+                    ReusableGrantOutcome::StructuredScopeMismatch
+                }
+                GrantCoverage::AuthorityWidening => ReusableGrantOutcome::AuthorityWidening,
+            };
+        }
+        Ok(last_outcome)
+    }
+
+    async fn revoke_grant(&self, command: RevokeGrantCommand) -> Result<GrantRevocationOutcome> {
+        validate_operator_text("revocation actor", &command.actor, MAX_APPROVAL_ACTOR_BYTES)?;
+        validate_operator_text("revocation note", &command.note, MAX_APPROVAL_NOTE_BYTES)?;
+        let mut connection = self.pool.acquire().await?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *connection)
+            .await?;
+        let result = async {
+            let Some(row) = sqlx::query("SELECT * FROM approval_grants_v1 WHERE grant_id=?")
+                .bind(command.grant_id.to_string())
+                .fetch_optional(&mut *connection)
+                .await?
+            else {
+                return Ok(GrantRevocationOutcome::Conflict);
+            };
+            let grant = map_grant_row(row, &self.ttl_policy)?;
+            if grant.state == ApprovalGrantState::Revoked {
+                return Ok(GrantRevocationOutcome::AlreadyRevoked(grant));
+            }
+            if grant.state == ApprovalGrantState::Expired || command.now >= grant.scope.expires_at()
+            {
+                sqlx::query("UPDATE approval_grants_v1 SET grant_state='EXPIRED', updated_at=? WHERE grant_id=? AND grant_state='ACTIVE'")
+                    .bind(format_timestamp(command.now)?)
+                    .bind(command.grant_id.to_string())
+                    .execute(&mut *connection)
+                    .await?;
+                let row = sqlx::query("SELECT * FROM approval_grants_v1 WHERE grant_id=?")
+                    .bind(command.grant_id.to_string())
+                    .fetch_one(&mut *connection)
+                    .await?;
+                return Ok(GrantRevocationOutcome::Expired(map_grant_row(
+                    row,
+                    &self.ttl_policy,
+                )?));
+            }
+            if grant.updated_at != command.expected_updated_at {
+                return Ok(GrantRevocationOutcome::Conflict);
+            }
+            let updated = sqlx::query("UPDATE approval_grants_v1 SET grant_state='REVOKED', revoked_at=?, revocation_actor=?, revocation_note=?, updated_at=? WHERE grant_id=? AND grant_state='ACTIVE' AND updated_at=?")
+                .bind(format_timestamp(command.now)?)
+                .bind(&command.actor)
+                .bind(&command.note)
+                .bind(format_timestamp(command.now)?)
+                .bind(command.grant_id.to_string())
+                .bind(format_timestamp(command.expected_updated_at)?)
+                .execute(&mut *connection)
+                .await?;
+            if updated.rows_affected() != 1 {
+                return Ok(GrantRevocationOutcome::Conflict);
+            }
+            let sequence =
+                next_approval_sequence(&mut connection, &grant.source_request_id).await?;
+            insert_approval_event(
+                &mut connection,
+                &grant.source_request_id,
+                sequence,
+                "GRANT_REVOKED",
+                command.now,
+            )
+            .await?;
+            let row = sqlx::query("SELECT * FROM approval_grants_v1 WHERE grant_id=?")
+                .bind(command.grant_id.to_string())
+                .fetch_one(&mut *connection)
+                .await?;
+            Ok(GrantRevocationOutcome::Revoked(map_grant_row(
+                row,
+                &self.ttl_policy,
+            )?))
+        }
+        .await;
+        finish_transaction(&mut connection, result).await
+    }
+
+    async fn begin_execution_intent(
+        &self,
+        _command: BeginExecutionIntentCommand,
+    ) -> Result<BeginExecutionIntentOutcome> {
+        bail!("approval execution intent is not implemented")
+    }
+
+    async fn get_execution_intent(
+        &self,
+        _execution_id: &ExecutionIdentity,
+    ) -> Result<Option<ExecutionIntentRecord>> {
+        bail!("approval execution intent is not implemented")
+    }
+
+    async fn advance_execution(
+        &self,
+        _command: AdvanceExecutionCommand,
+    ) -> Result<AdvanceExecutionOutcome> {
+        bail!("approval execution lifecycle is not implemented")
+    }
+
+    async fn list_recovery_candidates(&self, _limit: usize) -> Result<Vec<ExecutionIntentRecord>> {
+        bail!("approval execution recovery is not implemented")
+    }
+
+    async fn load_effect_admission(&self) -> Result<EffectAdmissionSnapshot> {
+        bail!("approval audit breaker is not implemented")
+    }
+
+    async fn verify_startup_audit_health(
+        &self,
+        _expected_epoch: u64,
+        _now: OffsetDateTime,
+    ) -> Result<BreakerMutationOutcome> {
+        bail!("approval audit breaker is not implemented")
+    }
+
+    async fn check_effect_admission(
+        &self,
+        _expected_epoch: u64,
+        _now: OffsetDateTime,
+    ) -> Result<EffectAdmissionOutcome> {
+        bail!("approval audit breaker is not implemented")
+    }
+
+    async fn open_audit_breaker(
+        &self,
+        _command: OpenAuditBreakerCommand,
+    ) -> Result<BreakerMutationOutcome> {
+        bail!("approval audit breaker is not implemented")
+    }
+
+    async fn repair_audit_breaker(
+        &self,
+        _command: RepairAuditBreakerCommand,
+    ) -> Result<BreakerMutationOutcome> {
+        bail!("approval audit breaker is not implemented")
+    }
+}
+
+async fn finish_transaction<T>(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    result: Result<T>,
+) -> Result<T> {
+    match result {
+        Ok(value) => {
+            sqlx::query("COMMIT").execute(&mut **connection).await?;
+            Ok(value)
+        }
+        Err(error) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut **connection).await;
+            Err(error)
+        }
+    }
+}
+
+async fn insert_request(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    request: &ScopedApprovalRequestRecord,
+) -> Result<()> {
+    sqlx::query(
+        r#"INSERT INTO scoped_approval_requests_v1(
+            request_id, requested_execution_id, task_id, session_id, turn_id, tool_call_id,
+            origin, operator_routing_identity, tool_name, tool_descriptor_digest,
+            risk_classes_json, reason_codes_json, redacted_summary_json, backend_kind,
+            execution_plan_digest, candidate_grant_scope_digest, candidate_grant_scope_json,
+            requested_scope, legal_scopes_json, effective_scope, policy_revision,
+            lifecycle_state, expires_at, decision_actor, decision_note, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+    )
+    .bind(request.request_id.to_string())
+    .bind(request.requested_execution_id.to_string())
+    .bind(request.task_id.0.to_string())
+    .bind(request.session_id.0.to_string())
+    .bind(&request.turn_id)
+    .bind(&request.tool_call_id)
+    .bind(origin_label(request.origin))
+    .bind(&request.operator_routing_identity)
+    .bind(&request.tool_name)
+    .bind(request.tool_descriptor_digest.as_str())
+    .bind(serde_json::to_string(&request.risk_classes)?)
+    .bind(serde_json::to_string(&request.reason_codes)?)
+    .bind(serde_json::to_string(&request.summary)?)
+    .bind(backend_label(request.backend))
+    .bind(request.execution_plan_digest.as_str())
+    .bind(
+        request
+            .candidate_grant_scope_digest
+            .as_ref()
+            .map(SecurityDigest::as_str),
+    )
+    .bind(request.candidate_grant_scope_json.as_deref())
+    .bind(scope_label(request.requested_scope))
+    .bind(serde_json::to_string(&request.legal_scopes)?)
+    .bind(request.effective_scope.map(scope_label))
+    .bind(&request.policy_revision)
+    .bind(request_state_label(request.state))
+    .bind(format_timestamp(request.expires_at)?)
+    .bind(request.decision_actor.as_deref())
+    .bind(request.decision_note.as_deref())
+    .bind(format_timestamp(request.created_at)?)
+    .bind(format_timestamp(request.updated_at)?)
+    .execute(&mut **connection)
+    .await?;
+    Ok(())
+}
+
+async fn insert_approval_event(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    request_id: &ScopedApprovalRequestId,
+    sequence_no: i64,
+    event_kind: &str,
+    recorded_at: OffsetDateTime,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO approval_audit_events_v1(audit_event_id, request_id, sequence_no, event_kind, redacted_payload_json, recorded_at) VALUES (?, ?, ?, ?, '{}', ?)",
+    )
+    .bind(ApprovalAuditEventId::new().to_string())
+    .bind(request_id.to_string())
+    .bind(sequence_no)
+    .bind(event_kind)
+    .bind(format_timestamp(recorded_at)?)
+    .execute(&mut **connection)
+    .await?;
+    Ok(())
+}
+
+async fn next_approval_sequence(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    request_id: &ScopedApprovalRequestId,
+) -> Result<i64> {
+    Ok(sqlx::query_scalar::<_, i64>(
+        "SELECT COALESCE(MAX(sequence_no), -1) + 1 FROM approval_audit_events_v1 WHERE request_id = ?",
+    )
+    .bind(request_id.to_string())
+    .fetch_one(&mut **connection)
+    .await?)
+}
+
+async fn load_request_row(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    request_id: &ScopedApprovalRequestId,
+) -> Result<sqlx::sqlite::SqliteRow> {
+    sqlx::query("SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ?")
+        .bind(request_id.to_string())
+        .fetch_one(&mut **connection)
+        .await
+        .map_err(Into::into)
+}
+
+async fn update_request_decision(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    request_id: &ScopedApprovalRequestId,
+    state: ApprovalRequestLifecycle,
+    effective_scope: Option<ApprovalScope>,
+    actor: Option<&str>,
+    note: Option<&str>,
+    now: OffsetDateTime,
+) -> Result<()> {
+    sqlx::query("UPDATE scoped_approval_requests_v1 SET lifecycle_state=?, effective_scope=?, decision_actor=?, decision_note=?, updated_at=? WHERE request_id=?")
+        .bind(request_state_label(state))
+        .bind(effective_scope.map(scope_label))
+        .bind(actor)
+        .bind(note)
+        .bind(format_timestamp(now)?)
+        .bind(request_id.to_string())
+        .execute(&mut **connection)
+        .await?;
+    Ok(())
+}
+
+async fn insert_grant(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    request: &ScopedApprovalRequestRecord,
+    scope: &GrantScope,
+    canonical_scope_json: &str,
+    now: OffsetDateTime,
+) -> Result<()> {
+    sqlx::query(
+        r#"INSERT INTO approval_grants_v1(
+            grant_id, source_request_id, grant_scope_digest, canonical_scope_json, grant_state,
+            use_count, expires_at, revoked_at, revocation_actor, revocation_note, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'ACTIVE', 0, ?, NULL, NULL, NULL, ?, ?)"#,
+    )
+    .bind(ApprovalGrantId::new().to_string())
+    .bind(request.request_id.to_string())
+    .bind(scope.grant_scope_digest().as_str())
+    .bind(canonical_scope_json)
+    .bind(format_timestamp(scope.expires_at())?)
+    .bind(format_timestamp(now)?)
+    .bind(format_timestamp(now)?)
+    .execute(&mut **connection)
+    .await?;
+    Ok(())
+}
+
+fn same_request_binding(
+    existing: &ScopedApprovalRequestRecord,
+    request: &ScopedApprovalRequestRecord,
+) -> bool {
+    existing.request_id == request.request_id
+        && existing.requested_execution_id == request.requested_execution_id
+        && existing.task_id == request.task_id
+        && existing.session_id == request.session_id
+        && existing.turn_id == request.turn_id
+        && existing.tool_call_id == request.tool_call_id
+        && existing.origin == request.origin
+        && existing.operator_routing_identity == request.operator_routing_identity
+        && existing.tool_name == request.tool_name
+        && existing.tool_descriptor_digest == request.tool_descriptor_digest
+        && existing.risk_classes == request.risk_classes
+        && existing.reason_codes == request.reason_codes
+        && existing.summary == request.summary
+        && existing.backend == request.backend
+        && existing.execution_plan_digest == request.execution_plan_digest
+        && existing.candidate_grant_scope_digest == request.candidate_grant_scope_digest
+        && existing.candidate_grant_scope_json == request.candidate_grant_scope_json
+        && existing.requested_scope == request.requested_scope
+        && existing.legal_scopes == request.legal_scopes
+        && existing.policy_revision == request.policy_revision
+        && existing.expires_at == request.expires_at
+        && existing.created_at == request.created_at
+}
+
+fn validate_operator_text(label: &str, value: &str, max_bytes: usize) -> Result<()> {
+    if value.is_empty()
+        || value.len() > max_bytes
+        || value.trim() != value
+        || value.chars().any(char::is_control)
+    {
+        bail!("{label} must be trimmed, control-free, and 1..={max_bytes} bytes");
+    }
+    Ok(())
+}
+
+fn format_timestamp(value: OffsetDateTime) -> Result<String> {
+    Ok(value.format(&Rfc3339)?)
+}
+
+fn scope_label(value: ApprovalScope) -> &'static str {
+    match value {
+        ApprovalScope::Once => "ONCE",
+        ApprovalScope::Session => "SESSION",
+        ApprovalScope::ExactRule => "EXACT_RULE",
+    }
+}
+
+fn request_state_label(value: ApprovalRequestLifecycle) -> &'static str {
+    match value {
+        ApprovalRequestLifecycle::Pending => "PENDING",
+        ApprovalRequestLifecycle::Approved => "APPROVED",
+        ApprovalRequestLifecycle::Denied => "DENIED",
+        ApprovalRequestLifecycle::Expired => "EXPIRED",
+        ApprovalRequestLifecycle::Stale => "STALE",
+        ApprovalRequestLifecycle::Orphaned => "ORPHANED",
+        ApprovalRequestLifecycle::Consumed => "CONSUMED",
+    }
+}
+
+fn request_event_label(value: ApprovalRequestLifecycle) -> Result<&'static str> {
+    match value {
+        ApprovalRequestLifecycle::Approved => Ok("APPROVED"),
+        ApprovalRequestLifecycle::Denied => Ok("DENIED"),
+        ApprovalRequestLifecycle::Expired => Ok("EXPIRED"),
+        ApprovalRequestLifecycle::Stale => Ok("STALE"),
+        ApprovalRequestLifecycle::Orphaned => Ok("ORPHANED"),
+        ApprovalRequestLifecycle::Consumed => Ok("CONSUMED"),
+        ApprovalRequestLifecycle::Pending => bail!("pending is not a transition event"),
+    }
+}
+
+fn origin_label(value: ExecutionOrigin) -> &'static str {
+    match value {
+        ExecutionOrigin::LocalInteractive => "LOCAL_INTERACTIVE",
+        ExecutionOrigin::Acp => "ACP",
+        ExecutionOrigin::Channel => "CHANNEL",
+        ExecutionOrigin::Scheduler => "SCHEDULER",
+        ExecutionOrigin::LocalExecutable => "LOCAL_EXECUTABLE",
+        ExecutionOrigin::McpStdio => "MCP_STDIO",
+        ExecutionOrigin::RemoteHttp => "REMOTE_HTTP",
+        ExecutionOrigin::RemoteSse => "REMOTE_SSE",
+    }
+}
+
+fn backend_label(value: BackendKind) -> &'static str {
+    match value {
+        BackendKind::BrokeredInProcess => "BROKERED_IN_PROCESS",
+        BackendKind::RemoteEgress => "REMOTE_EGRESS",
+        BackendKind::Docker => "DOCKER",
+        BackendKind::WindowsNative => "WINDOWS_NATIVE",
+        BackendKind::LinuxNative => "LINUX_NATIVE",
+        BackendKind::HostElevated => "HOST_ELEVATED",
     }
 }
 

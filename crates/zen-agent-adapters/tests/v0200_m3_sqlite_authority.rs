@@ -5,7 +5,21 @@ use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 use zen_agent_adapters::{SqliteApprovalAuthorityStore, SqliteRuntimeStateStore};
-use zen_agent_domain::{ApprovalTtlPolicy, RedactedApprovalSummary};
+use zen_agent_domain::{
+    ApprovalMode, ApprovalRequestId, ApprovalRequestLifecycle, ApprovalRequestRecord,
+    ApprovalRequestState, ApprovalScope, ApprovalSource, ApprovalTtlPolicy, BackendKind,
+    EnvironmentPolicy, ExecutionIdentity, ExecutionOrigin, GrantCoverageRequest, GrantScope,
+    GrantScopeInput, McpApprovalBindingDigest, McpApprovalConsumeOutcome, MountAccess, MountRule,
+    NetworkMode, RedactedApprovalSummary, RememberedApprovalDecision, ResourceBinding,
+    ResourceIdentity, ResourceLimits, RiskClass, ScopedApprovalRequestId,
+    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
+};
+use zen_agent_ports::{
+    ApprovalAuthorityStorePort, ApprovalDecision, ApprovalRequestStorePort,
+    CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
+    GrantRevocationOutcome, ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand,
+    TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
+};
 
 async fn authority_pool(database_url: &str) -> Result<SqlitePool> {
     let options = SqliteConnectOptions::from_str(database_url)?
@@ -21,6 +35,598 @@ async fn authority_pool(database_url: &str) -> Result<SqlitePool> {
 
 fn policy() -> ApprovalTtlPolicy {
     ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap()
+}
+
+fn security_digest(fill: char) -> SecurityDigest {
+    SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
+}
+
+fn request_fixture(now: time::OffsetDateTime) -> ScopedApprovalRequestRecord {
+    ScopedApprovalRequestRecord {
+        request_id: ScopedApprovalRequestId::new(),
+        requested_execution_id: ExecutionIdentity::new(),
+        task_id: TaskId(uuid::Uuid::new_v4()),
+        session_id: SessionId(uuid::Uuid::new_v4()),
+        turn_id: "turn-1".to_owned(),
+        tool_call_id: "call-1".to_owned(),
+        origin: ExecutionOrigin::LocalInteractive,
+        operator_routing_identity: "local-user".to_owned(),
+        tool_name: "workspace.read".to_owned(),
+        tool_descriptor_digest: security_digest('a'),
+        risk_classes: [RiskClass::Read].into_iter().collect(),
+        reason_codes: ["approval.required".to_owned()].into_iter().collect(),
+        summary: RedactedApprovalSummary::new("read workspace", "{}", "{}", "{}", "{}", "[]")
+            .unwrap(),
+        backend: BackendKind::BrokeredInProcess,
+        execution_plan_digest: security_digest('b'),
+        candidate_grant_scope_digest: None,
+        candidate_grant_scope_json: None,
+        requested_scope: ApprovalScope::Once,
+        legal_scopes: [ApprovalScope::Once].into_iter().collect(),
+        effective_scope: None,
+        policy_revision: "policy-v1".to_owned(),
+        state: ApprovalRequestLifecycle::Pending,
+        expires_at: now + time::Duration::minutes(10),
+        decision_actor: None,
+        decision_note: None,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+fn reusable_request_fixture(
+    now: time::OffsetDateTime,
+) -> (ScopedApprovalRequestRecord, GrantScopeInput) {
+    let root = ResourceBinding::new(
+        "/workspace",
+        ResourceIdentity::snapshot(security_digest('c')).unwrap(),
+    )
+    .unwrap();
+    let input = GrantScopeInput {
+        schema_revision: 1,
+        policy_revision: "policy-v1".to_owned(),
+        scope: ApprovalScope::Session,
+        session_id: Some("session-grant".to_owned()),
+        workspace_id: "workspace-1".to_owned(),
+        allowed_tool_family: "workspace.edit".to_owned(),
+        allowed_tool_family_digest: security_digest('d'),
+        process_operation: None,
+        process_executable: None,
+        process_contract_digest: None,
+        allowed_risk_classes: [RiskClass::Read, RiskClass::WorkspaceWrite]
+            .into_iter()
+            .collect(),
+        approval_ceiling: ApprovalMode::Approve,
+        backend: BackendKind::BrokeredInProcess,
+        backend_trust_revision: "broker-v1".to_owned(),
+        authorization_root: root.clone(),
+        mount_ceiling: vec![MountRule::new(
+            root,
+            "/workspace",
+            MountAccess::ReadWrite,
+            Some(1024),
+            Some(10),
+        )
+        .unwrap()],
+        network_ceiling: NetworkMode::None,
+        environment_ceiling: EnvironmentPolicy::empty(),
+        resource_ceiling: ResourceLimits::bounded_defaults(),
+        brokered_writeback: false,
+        normalized_action_digest: None,
+        expires_at: now + time::Duration::hours(2),
+    };
+    let grant = GrantScope::new(input.clone(), now, &policy()).unwrap();
+    let mut request = request_fixture(now);
+    request.tool_name = "workspace.edit".to_owned();
+    request.requested_scope = ApprovalScope::Session;
+    request.legal_scopes = [ApprovalScope::Once, ApprovalScope::Session]
+        .into_iter()
+        .collect();
+    request.candidate_grant_scope_digest = Some(grant.grant_scope_digest().clone());
+    request.candidate_grant_scope_json = Some(grant.to_persistence_json().unwrap());
+    (request, input)
+}
+
+fn coverage(input: &GrantScopeInput, presented: SecurityDigest) -> GrantCoverageRequest {
+    GrantCoverageRequest {
+        presented_grant_scope_digest: presented,
+        schema_revision: input.schema_revision,
+        policy_revision: input.policy_revision.clone(),
+        scope: input.scope,
+        session_id: input.session_id.clone(),
+        workspace_id: input.workspace_id.clone(),
+        allowed_tool_family: input.allowed_tool_family.clone(),
+        allowed_tool_family_digest: input.allowed_tool_family_digest.clone(),
+        process_operation: input.process_operation,
+        process_executable: input.process_executable.clone(),
+        process_contract_digest: input.process_contract_digest.clone(),
+        risk_classes: input.allowed_risk_classes.clone(),
+        resolved_decision: input.approval_ceiling,
+        backend: input.backend,
+        backend_trust_revision: input.backend_trust_revision.clone(),
+        authorization_root: input.authorization_root.clone(),
+        requested_mounts: input.mount_ceiling.clone(),
+        network: input.network_ceiling,
+        environment: input.environment_ceiling.clone(),
+        resources: input.resource_ceiling.clone(),
+        brokered_writeback: input.brokered_writeback,
+        normalized_action_digest: input.normalized_action_digest.clone(),
+    }
+}
+
+#[tokio::test]
+async fn request_create_is_exactly_idempotent_and_conflicts_on_changed_binding() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        dir.path().join("request-create.db").display()
+    );
+    let pool = authority_pool(&url).await?;
+    let store =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let request = request_fixture(time::OffsetDateTime::UNIX_EPOCH);
+
+    let (first, second) = tokio::join!(
+        store.create_scoped_request(request.clone()),
+        store.create_scoped_request(request.clone())
+    );
+    let outcomes = [first?, second?];
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, CreateScopedApprovalOutcome::Created(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, CreateScopedApprovalOutcome::Duplicate(_)))
+            .count(),
+        1
+    );
+    let mut changed = request;
+    changed.tool_name = "workspace.write".to_owned();
+    assert!(matches!(
+        store.create_scoped_request(changed).await?,
+        CreateScopedApprovalOutcome::Conflict
+    ));
+    let event_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM approval_audit_events_v1")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(event_count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn request_scope_fallback_is_only_to_once_and_never_between_reusable_scopes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", dir.path().join("request-scope.db").display());
+    let pool = authority_pool(&url).await?;
+    let store =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let (mut fallback, _) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
+    fallback.legal_scopes = [ApprovalScope::Once].into_iter().collect();
+    store.create_scoped_request(fallback.clone()).await?;
+    let outcome = store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            request_id: fallback.request_id,
+            expected_updated_at: fallback.updated_at,
+            decision: ApprovalDecision::Approve,
+            actor: "operator-a".to_owned(),
+            note: "approve once only".to_owned(),
+            ttl_policy: policy(),
+            now: fallback.created_at + time::Duration::seconds(1),
+        })
+        .await?;
+    assert!(matches!(
+        outcome,
+        DecideScopedApprovalOutcome::Resolved(ref record)
+            if record.effective_scope == Some(ApprovalScope::Once)
+    ));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM approval_grants_v1")
+            .fetch_one(&pool)
+            .await?,
+        0
+    );
+
+    let (mut unavailable, _) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
+    unavailable.turn_id = "turn-unavailable".to_owned();
+    unavailable.tool_call_id = "call-unavailable".to_owned();
+    unavailable.legal_scopes = [ApprovalScope::ExactRule].into_iter().collect();
+    store.create_scoped_request(unavailable.clone()).await?;
+    let outcome = store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            request_id: unavailable.request_id,
+            expected_updated_at: unavailable.updated_at,
+            decision: ApprovalDecision::Approve,
+            actor: "operator-a".to_owned(),
+            note: "must not substitute exact rule".to_owned(),
+            ttl_policy: policy(),
+            now: unavailable.created_at + time::Duration::seconds(1),
+        })
+        .await?;
+    assert!(matches!(
+        outcome,
+        DecideScopedApprovalOutcome::ScopeUnavailable
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn request_terminal_transition_is_cas_idempotent_and_consumption_stays_private() -> Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        dir.path().join("request-transition.db").display()
+    );
+    let pool = authority_pool(&url).await?;
+    let store = SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool, policy()).await?;
+    let request = request_fixture(time::OffsetDateTime::UNIX_EPOCH);
+    store.create_scoped_request(request.clone()).await?;
+    let stale = TransitionScopedRequestCommand {
+        request_id: request.request_id.clone(),
+        expected_state: ApprovalRequestLifecycle::Pending,
+        expected_updated_at: request.updated_at,
+        next_state: ApprovalRequestLifecycle::Stale,
+        reason_code: "approval.policy_changed".to_owned(),
+        now: request.created_at + time::Duration::seconds(1),
+    };
+    assert!(matches!(
+        store.transition_scoped_request(stale.clone()).await?,
+        TransitionScopedRequestOutcome::Transitioned(_)
+    ));
+    assert!(matches!(
+        store.transition_scoped_request(stale).await?,
+        TransitionScopedRequestOutcome::AlreadyApplied(_)
+    ));
+
+    let mut approved = request_fixture(time::OffsetDateTime::UNIX_EPOCH);
+    approved.turn_id = "turn-consume".to_owned();
+    approved.tool_call_id = "call-consume".to_owned();
+    store.create_scoped_request(approved.clone()).await?;
+    let resolved = store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            request_id: approved.request_id.clone(),
+            expected_updated_at: approved.updated_at,
+            decision: ApprovalDecision::Approve,
+            actor: "operator-a".to_owned(),
+            note: "approved once".to_owned(),
+            ttl_policy: policy(),
+            now: approved.created_at + time::Duration::seconds(1),
+        })
+        .await?;
+    let DecideScopedApprovalOutcome::Resolved(resolved) = resolved else {
+        panic!("once approval must resolve")
+    };
+    assert!(matches!(
+        store
+            .transition_scoped_request(TransitionScopedRequestCommand {
+                request_id: resolved.request_id,
+                expected_state: ApprovalRequestLifecycle::Approved,
+                expected_updated_at: resolved.updated_at,
+                next_state: ApprovalRequestLifecycle::Consumed,
+                reason_code: "approval.consume".to_owned(),
+                now: resolved.updated_at + time::Duration::seconds(1),
+            })
+            .await?,
+        TransitionScopedRequestOutcome::IllegalTransition
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn request_approve_deny_race_resolves_once_and_expiry_boundary_fails_closed() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        dir.path().join("request-decision.db").display()
+    );
+    let pool = authority_pool(&url).await?;
+    let store =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let request = request_fixture(time::OffsetDateTime::UNIX_EPOCH);
+    store.create_scoped_request(request.clone()).await?;
+    let approve = DecideScopedApprovalCommand {
+        request_id: request.request_id.clone(),
+        expected_updated_at: request.updated_at,
+        decision: ApprovalDecision::Approve,
+        actor: "operator-a".to_owned(),
+        note: "approved".to_owned(),
+        ttl_policy: policy(),
+        now: request.created_at + time::Duration::seconds(1),
+    };
+    let deny = DecideScopedApprovalCommand {
+        decision: ApprovalDecision::Deny,
+        actor: "operator-b".to_owned(),
+        note: "denied".to_owned(),
+        ..approve.clone()
+    };
+    let (first, second) = tokio::join!(
+        store.decide_scoped_request(approve),
+        store.decide_scoped_request(deny)
+    );
+    let outcomes = [first?, second?];
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, DecideScopedApprovalOutcome::Resolved(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, DecideScopedApprovalOutcome::AlreadyResolved(_)))
+            .count(),
+        1
+    );
+
+    let mut expiring = request_fixture(time::OffsetDateTime::UNIX_EPOCH);
+    expiring.turn_id = "turn-2".to_owned();
+    expiring.tool_call_id = "call-2".to_owned();
+    store.create_scoped_request(expiring.clone()).await?;
+    let outcome = store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            request_id: expiring.request_id,
+            expected_updated_at: expiring.updated_at,
+            decision: ApprovalDecision::Approve,
+            actor: "operator-a".to_owned(),
+            note: "too late".to_owned(),
+            ttl_policy: policy(),
+            now: expiring.expires_at,
+        })
+        .await?;
+    assert!(matches!(outcome, DecideScopedApprovalOutcome::Expired(_)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn grant_lookup_enforces_structured_coverage_shortened_ttl_and_revocation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", dir.path().join("grant-lookup.db").display());
+    let pool = authority_pool(&url).await?;
+    let store =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let (request, input) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
+    store.create_scoped_request(request.clone()).await?;
+    store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            request_id: request.request_id,
+            expected_updated_at: request.updated_at,
+            decision: ApprovalDecision::Approve,
+            actor: "operator-a".to_owned(),
+            note: "approve safe edits".to_owned(),
+            ttl_policy: policy(),
+            now: request.created_at + time::Duration::seconds(1),
+        })
+        .await?;
+    let grant_id = sqlx::query_scalar::<_, String>("SELECT grant_id FROM approval_grants_v1")
+        .fetch_one(&pool)
+        .await?;
+    let scope_digest = sqlx::query_scalar::<_, String>(
+        "SELECT grant_scope_digest FROM approval_grants_v1 WHERE grant_id=?",
+    )
+    .bind(&grant_id)
+    .fetch_one(&pool)
+    .await?;
+    let scope_digest = SecurityDigest::parse(scope_digest)?;
+    let query = ReusableGrantQuery {
+        grant_scope_digest: scope_digest.clone(),
+        coverage: coverage(&input, scope_digest.clone()),
+        ttl_policy: policy(),
+        now: time::OffsetDateTime::UNIX_EPOCH + time::Duration::minutes(1),
+    };
+    assert!(matches!(
+        store.find_reusable_grant(query.clone()).await?,
+        ReusableGrantOutcome::Covered(_)
+    ));
+
+    let mut widened = query.clone();
+    widened.coverage.risk_classes.insert(RiskClass::Network);
+    assert!(matches!(
+        store.find_reusable_grant(widened).await?,
+        ReusableGrantOutcome::AuthorityWidening
+    ));
+    let grant_id = zen_agent_domain::ApprovalGrantId::parse(&grant_id)?;
+    let revoke = RevokeGrantCommand {
+        grant_id,
+        expected_updated_at: request.created_at + time::Duration::seconds(1),
+        actor: "operator-a".to_owned(),
+        note: "no longer needed".to_owned(),
+        now: request.created_at + time::Duration::minutes(2),
+    };
+    assert!(matches!(
+        store.revoke_grant(revoke.clone()).await?,
+        GrantRevocationOutcome::Revoked(_)
+    ));
+    assert!(matches!(
+        store.revoke_grant(revoke).await?,
+        GrantRevocationOutcome::AlreadyRevoked(_)
+    ));
+    assert!(matches!(
+        store.find_reusable_grant(query).await?,
+        ReusableGrantOutcome::Revoked
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn grant_shortened_ttl_expires_previously_valid_row() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        dir.path().join("grant-short-ttl.db").display()
+    );
+    let pool = authority_pool(&url).await?;
+    let store =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let (request, input) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
+    store.create_scoped_request(request.clone()).await?;
+    store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            request_id: request.request_id,
+            expected_updated_at: request.updated_at,
+            decision: ApprovalDecision::Approve,
+            actor: "operator-a".to_owned(),
+            note: "approve safe edits".to_owned(),
+            ttl_policy: policy(),
+            now: request.created_at + time::Duration::seconds(1),
+        })
+        .await?;
+    let digest = SecurityDigest::parse(
+        sqlx::query_scalar::<_, String>("SELECT grant_scope_digest FROM approval_grants_v1")
+            .fetch_one(&pool)
+            .await?,
+    )?;
+    let shortened = ReusableGrantQuery {
+        grant_scope_digest: digest.clone(),
+        coverage: coverage(&input, digest),
+        ttl_policy: ApprovalTtlPolicy::new(600, 3600, 86_400)?,
+        now: request.created_at + time::Duration::minutes(1),
+    };
+    assert!(matches!(
+        store.find_reusable_grant(shortened).await?,
+        ReusableGrantOutcome::Expired
+    ));
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT grant_state FROM approval_grants_v1")
+            .fetch_one(&pool)
+            .await?,
+        "EXPIRED"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_authority_paths_fail_closed_when_v0200_epoch_is_active() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", dir.path().join("legacy-fence.db").display());
+    let legacy = SqliteRuntimeStateStore::connect(&url).await?;
+    let pool = authority_pool(&url).await?;
+    let session_id = SessionId(uuid::Uuid::new_v4());
+    let task_id = TaskId(uuid::Uuid::new_v4());
+    sqlx::query("INSERT INTO sessions(session_id, workspace_id, lifecycle_state, created_at, updated_at) VALUES (?, 'workspace-1', 'IDLE', ?, ?)")
+        .bind(session_id.0.to_string())
+        .bind("1970-01-01T00:00:00Z")
+        .bind("1970-01-01T00:00:00Z")
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO tasks(task_id, session_id, workspace_id, input_text, lifecycle_state, created_at, updated_at) VALUES (?, ?, 'workspace-1', 'test', 'WAITING_APPROVAL', ?, ?)")
+        .bind(task_id.0.to_string())
+        .bind(session_id.0.to_string())
+        .bind("1970-01-01T00:00:00Z")
+        .bind("1970-01-01T00:00:00Z")
+        .execute(&pool)
+        .await?;
+    let approval = ApprovalRequestRecord {
+        approval_request_id: ApprovalRequestId(uuid::Uuid::new_v4()),
+        task_id: task_id.clone(),
+        session_id: session_id.clone(),
+        tool_call_id: "legacy-call".to_owned(),
+        source: ApprovalSource::ExistingClient,
+        expires_at: None,
+        requested_action: "legacy action".to_owned(),
+        reason: "legacy reason".to_owned(),
+        safety_context: None,
+        approval_pattern_key: None,
+        operator_explanation: None,
+        approval_state: ApprovalRequestState::Approved,
+        resolution_note: Some("approved".to_owned()),
+        created_at: time::OffsetDateTime::UNIX_EPOCH,
+        updated_at: time::OffsetDateTime::UNIX_EPOCH,
+        resolved_at: Some(time::OffsetDateTime::UNIX_EPOCH),
+    };
+    legacy.create_approval_request(approval.clone()).await?;
+    let remembered = RememberedApprovalDecision {
+        remembered_approval_id: uuid::Uuid::new_v4().to_string(),
+        profile_id: "local".to_owned(),
+        pattern_key: "legacy-pattern".to_owned(),
+        decision: "APPROVED".to_owned(),
+        note: "legacy approval".to_owned(),
+        created_at: time::OffsetDateTime::UNIX_EPOCH,
+    };
+    legacy
+        .remember_approval_decision(remembered.clone())
+        .await?;
+
+    SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    sqlx::query("INSERT INTO approval_authority_metadata_v1(singleton, schema_revision, runtime_epoch, migration_state, upgraded_at) VALUES (1, 1, 'v0.20.0-m3', 'ACTIVE', '1970-01-01T00:00:00Z')")
+        .execute(&pool)
+        .await?;
+
+    assert!(legacy
+        .get_approval_request(&approval.approval_request_id)
+        .await?
+        .is_none());
+    assert!(legacy
+        .get_latest_approval_for_task(&task_id)
+        .await?
+        .is_none());
+    assert!(legacy
+        .get_latest_approval_for_session(&session_id)
+        .await?
+        .is_none());
+    assert!(legacy
+        .list_expired_pending_approvals(time::OffsetDateTime::UNIX_EPOCH, 10)
+        .await?
+        .is_empty());
+    assert!(legacy
+        .list_fail_closed_denied_approvals_needing_completion(10)
+        .await?
+        .is_empty());
+    assert!(legacy
+        .find_remembered_approval_decision("local", "legacy-pattern")
+        .await?
+        .is_empty());
+    assert!(legacy
+        .list_remembered_approval_decisions("local")
+        .await?
+        .is_empty());
+    assert!(
+        !legacy
+            .revoke_remembered_approval_decision("local", &remembered.remembered_approval_id)
+            .await?
+    );
+    let binding = McpApprovalBindingDigest::parse(format!("sha256:{}", "e".repeat(64)))?;
+    assert_eq!(
+        legacy
+            .consume_mcp_approval_if_pending(
+                &approval.approval_request_id,
+                &binding,
+                time::OffsetDateTime::UNIX_EPOCH,
+            )
+            .await?,
+        McpApprovalConsumeOutcome::NotEligible
+    );
+    for error in [
+        legacy
+            .create_approval_request(approval.clone())
+            .await
+            .unwrap_err(),
+        legacy
+            .update_approval_request(approval.clone())
+            .await
+            .unwrap_err(),
+        legacy
+            .resolve_pending_approval(
+                &approval.approval_request_id,
+                ApprovalRequestState::Denied,
+                "deny",
+                time::OffsetDateTime::UNIX_EPOCH,
+            )
+            .await
+            .unwrap_err(),
+        legacy
+            .remember_approval_decision(remembered)
+            .await
+            .unwrap_err(),
+    ] {
+        assert_eq!(error.to_string(), "approval.legacy_authority_inactive");
+    }
+    Ok(())
 }
 
 #[tokio::test]

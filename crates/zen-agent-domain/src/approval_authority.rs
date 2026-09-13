@@ -180,6 +180,10 @@ impl GrantScope {
         self.input.expires_at
     }
 
+    pub const fn scope(&self) -> ApprovalScope {
+        self.input.scope
+    }
+
     pub fn covers(
         &self,
         candidate: &GrantCoverageRequest,

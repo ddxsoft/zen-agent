@@ -18,6 +18,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         &self,
         approval: ApprovalRequestRecord,
     ) -> Result<ApprovalRequestRecord> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Err(anyhow!("approval.legacy_authority_inactive"));
+        }
         sqlx::query(
             r#"
             INSERT INTO approval_requests (
@@ -85,6 +88,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         &self,
         approval_request_id: &ApprovalRequestId,
     ) -> Result<Option<ApprovalRequestRecord>> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Ok(None);
+        }
         let row = sqlx::query(
             r#"
             SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at
@@ -103,6 +109,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         &self,
         approval: ApprovalRequestRecord,
     ) -> Result<ApprovalRequestRecord> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Err(anyhow!("approval.legacy_authority_inactive"));
+        }
         sqlx::query(
             r#"
             UPDATE approval_requests
@@ -151,6 +160,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         now: time::OffsetDateTime,
         limit: usize,
     ) -> Result<Vec<ApprovalRequestRecord>> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Ok(Vec::new());
+        }
         ensure_approval_batch_limit(limit)?;
         let rows = sqlx::query(
             r#"
@@ -175,6 +187,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         &self,
         limit: usize,
     ) -> Result<Vec<ApprovalRequestRecord>> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Ok(Vec::new());
+        }
         ensure_approval_batch_limit(limit)?;
         let rows = sqlx::query(
             r#"
@@ -201,6 +216,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         note: &str,
         now: time::OffsetDateTime,
     ) -> Result<ApprovalResolutionAttempt> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Err(anyhow!("approval.legacy_authority_inactive"));
+        }
         if decision == ApprovalRequestState::Pending {
             return Err(anyhow!("approval decision must be terminal"));
         }
@@ -249,6 +267,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         &self,
         task_id: &TaskId,
     ) -> Result<Option<ApprovalRequestRecord>> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Ok(None);
+        }
         let row = sqlx::query(
             r#"
             SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at
@@ -269,6 +290,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<ApprovalRequestRecord>> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Ok(None);
+        }
         let row = sqlx::query(
             r#"
             SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at
@@ -289,6 +313,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         &self,
         decision: RememberedApprovalDecision,
     ) -> Result<RememberedApprovalDecision> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Err(anyhow!("approval.legacy_authority_inactive"));
+        }
         sqlx::query(
             r#"
             INSERT INTO remembered_approval_decisions (
@@ -319,6 +346,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         profile_id: &str,
         pattern_key: &str,
     ) -> Result<Vec<RememberedApprovalDecision>> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Ok(Vec::new());
+        }
         let rows = sqlx::query(
             r#"
             SELECT remembered_approval_id, profile_id, pattern_key, decision, note, created_at
@@ -339,6 +369,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         &self,
         profile_id: &str,
     ) -> Result<Vec<RememberedApprovalDecision>> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Ok(Vec::new());
+        }
         let rows = sqlx::query(
             r#"
             SELECT remembered_approval_id, profile_id, pattern_key, decision, note, created_at
@@ -359,6 +392,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         profile_id: &str,
         remembered_approval_id: &str,
     ) -> Result<bool> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Ok(false);
+        }
         let result = sqlx::query(
             r#"
             DELETE FROM remembered_approval_decisions
@@ -379,6 +415,9 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         binding_digest: &McpApprovalBindingDigest,
         now: time::OffsetDateTime,
     ) -> Result<McpApprovalConsumeOutcome> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Ok(McpApprovalConsumeOutcome::NotEligible);
+        }
         let now = format_timestamp(now)?;
         let result = sqlx::query(
             "UPDATE approval_requests SET mcp_approval_consumed_at = ?1, updated_at = ?1 WHERE approval_request_id = ?2 AND approval_state = 'APPROVED' AND mcp_mutation = 1 AND mcp_approval_binding_digest = ?3 AND mcp_approval_consumed_at IS NULL AND mcp_approval_expires_at > ?1",
@@ -423,6 +462,23 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
             McpApprovalConsumeOutcome::NotEligible
         })
     }
+}
+
+async fn v0200_authority_epoch_active(pool: &sqlx::SqlitePool) -> Result<bool> {
+    let table_exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='approval_authority_metadata_v1'",
+    )
+    .fetch_one(pool)
+    .await?;
+    if table_exists == 0 {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar::<_, i64>(
+        "SELECT EXISTS(SELECT 1 FROM approval_authority_metadata_v1 WHERE singleton=1 AND schema_revision=1 AND runtime_epoch='v0.20.0-m3')",
+    )
+    .fetch_one(pool)
+    .await?
+        == 1)
 }
 
 fn ensure_approval_batch_limit(limit: usize) -> Result<()> {

@@ -308,9 +308,6 @@ impl ScopedApprovalRequestRecord {
         if self.risk_classes.is_empty() || self.legal_scopes.is_empty() {
             bail!("request risk classes and legal scopes must not be empty");
         }
-        if !self.legal_scopes.contains(&self.requested_scope) {
-            bail!("requested approval scope is not legal");
-        }
         if self.created_at > self.updated_at || self.expires_at <= self.created_at {
             bail!("request timestamps are invalid");
         }
