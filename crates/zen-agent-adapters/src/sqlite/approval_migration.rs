@@ -29,8 +29,14 @@ pub enum ApprovalMigrationKind {
 enum ApprovalMigrationFaultPoint {
     AfterBackupVerified,
     AfterStagedComplete,
+    AfterSourceRenameBeforeMarker,
     AfterSourceRenamed,
+    AfterFenceDirectoryCreated,
+    AfterDatabaseInstalled,
+    AfterEpochCreated,
     AfterFenceInstalled,
+    AfterPendingRemoved,
+    AfterMarkerRemoved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,24 +142,25 @@ async fn migrate_approval_authority_v0200_inner(
 ) -> Result<ApprovalMigrationOutcome> {
     let layout = Layout::new(configured_path)?;
     reject_reparse_or_symlink_ancestors(&layout.source)?;
+    recover_marker_temporary(&layout)?;
 
-    if layout.marker.exists() {
+    if path_exists_no_follow(&layout.marker)? {
         return resume_legacy_migration(&layout).await;
     }
 
-    if layout.source.is_dir() {
+    if path_exists_no_follow(&layout.source)? && require_directory_no_follow(&layout.source).is_ok()
+    {
         validate_fenced_layout(&layout.source).await?;
         return Ok(outcome(&layout, ApprovalMigrationKind::AlreadyFenced, None));
     }
 
     reject_unexpected_artifacts(&layout)?;
-    if !layout.source.exists() {
+    if !path_exists_no_follow(&layout.source)? {
         install_fresh(&layout).await?;
         return Ok(outcome(&layout, ApprovalMigrationKind::FreshInstall, None));
     }
-    if !layout.source.is_file() {
-        bail!("configured approval path is neither a regular file nor fenced directory");
-    }
+    require_regular_file_no_follow(&layout.source)
+        .context("configured approval path is neither a regular file nor fenced directory")?;
 
     checkpoint_closed_database(&layout.source).await?;
     ensure_no_live_sidecars(&layout.source)?;
@@ -178,7 +185,6 @@ async fn resume_legacy_migration(layout: &Layout) -> Result<ApprovalMigrationOut
             require_hash(&layout.pending, &marker.source_sha256)?;
         }
         MigrationPhase::StagedComplete => {
-            require_hash(&layout.source, &marker.source_sha256)?;
             require_hash(&layout.pending, &marker.source_sha256)?;
             require_hash(
                 &layout.stage,
@@ -187,12 +193,21 @@ async fn resume_legacy_migration(layout: &Layout) -> Result<ApprovalMigrationOut
                     .as_deref()
                     .ok_or_else(|| anyhow!("STAGED_COMPLETE marker lacks staged hash"))?,
             )?;
+            if !path_exists_no_follow(&layout.source)? {
+                require_hash(&layout.backup, &marker.source_sha256)?;
+                marker.phase = MigrationPhase::SourceRenamed;
+                write_marker(&layout.marker, &marker)?;
+            } else {
+                require_hash(&layout.source, &marker.source_sha256)?;
+            }
         }
         MigrationPhase::SourceRenamed => {
             require_hash(&layout.backup, &marker.source_sha256)?;
-            require_hash(&layout.pending, &marker.source_sha256)?;
-            install_staged_fence(layout, &marker).await?;
-            cleanup_completed_migration(layout, &marker)?;
+            if path_exists_no_follow(&layout.pending)? {
+                require_hash(&layout.pending, &marker.source_sha256)?;
+            }
+            install_staged_fence(layout, &marker, None).await?;
+            cleanup_completed_migration(layout, &marker, None)?;
             return Ok(outcome(
                 layout,
                 ApprovalMigrationKind::MigratedLegacy,
@@ -209,6 +224,11 @@ async fn finish_legacy_migration(
     fault: Option<ApprovalMigrationFaultPoint>,
 ) -> Result<ApprovalMigrationOutcome> {
     if marker.phase == MigrationPhase::BackupVerified {
+        if path_exists_no_follow(&layout.stage)? {
+            require_regular_file_no_follow(&layout.stage)?;
+            fs::remove_file(&layout.stage)?;
+            sync_parent_directory(&layout.stage)?;
+        }
         copy_and_sync(&layout.pending, &layout.stage)?;
         migrate_staged_database(&layout.stage).await?;
         integrity_check(&layout.stage, true).await?;
@@ -230,13 +250,18 @@ async fn finish_legacy_migration(
         )?;
         fs::rename(&layout.source, &layout.backup)
             .context("rename untouched legacy source to final backup")?;
+        sync_parent_directory(&layout.source)?;
+        inject_fault(
+            fault,
+            ApprovalMigrationFaultPoint::AfterSourceRenameBeforeMarker,
+        )?;
         marker.phase = MigrationPhase::SourceRenamed;
         write_marker(&layout.marker, marker)?;
         inject_fault(fault, ApprovalMigrationFaultPoint::AfterSourceRenamed)?;
     }
-    install_staged_fence(layout, marker).await?;
+    install_staged_fence(layout, marker, fault).await?;
     inject_fault(fault, ApprovalMigrationFaultPoint::AfterFenceInstalled)?;
-    cleanup_completed_migration(layout, marker)?;
+    cleanup_completed_migration(layout, marker, fault)?;
     Ok(outcome(
         layout,
         ApprovalMigrationKind::MigratedLegacy,
@@ -307,7 +332,9 @@ async fn initialize_authority_epoch(
 }
 
 async fn install_fresh(layout: &Layout) -> Result<()> {
+    require_absent_no_follow(&layout.fresh_stage_dir)?;
     fs::create_dir(&layout.fresh_stage_dir).context("create fresh staged fence directory")?;
+    sync_parent_directory(&layout.fresh_stage_dir)?;
     let database = layout.fresh_stage_dir.join(DATABASE_FILE);
     let result = async {
         let pool = writable_pool(&database).await?;
@@ -322,6 +349,7 @@ async fn install_fresh(layout: &Layout) -> Result<()> {
         write_epoch(&layout.fresh_stage_dir.join(EPOCH_FILE))?;
         fs::rename(&layout.fresh_stage_dir, &layout.source)
             .context("install fresh fenced approval directory")?;
+        sync_parent_directory(&layout.source)?;
         Result::<()>::Ok(())
     }
     .await;
@@ -332,32 +360,66 @@ async fn install_fresh(layout: &Layout) -> Result<()> {
     validate_fenced_layout(&layout.source).await
 }
 
-async fn install_staged_fence(layout: &Layout, marker: &MigrationMarker) -> Result<()> {
-    if layout.source.exists() {
-        if layout.source.is_dir() && !layout.stage.exists() {
-            return validate_fenced_layout(&layout.source).await;
-        }
-        bail!("fenced install target collision");
+async fn install_staged_fence(
+    layout: &Layout,
+    marker: &MigrationMarker,
+    fault: Option<ApprovalMigrationFaultPoint>,
+) -> Result<()> {
+    let expected_staged_hash = marker
+        .staged_sha256
+        .as_deref()
+        .context("staged hash missing")?;
+    let database = layout.source.join(DATABASE_FILE);
+    let epoch = layout.source.join(EPOCH_FILE);
+    if !path_exists_no_follow(&layout.source)? {
+        require_hash(&layout.stage, expected_staged_hash)?;
+        fs::create_dir(&layout.source).context("create fenced approval directory")?;
+        sync_parent_directory(&layout.source)?;
+        inject_fault(
+            fault,
+            ApprovalMigrationFaultPoint::AfterFenceDirectoryCreated,
+        )?;
+    } else {
+        require_directory_no_follow(&layout.source)?;
     }
-    require_hash(
-        &layout.stage,
-        marker
-            .staged_sha256
-            .as_deref()
-            .context("staged hash missing")?,
-    )?;
-    fs::create_dir(&layout.source).context("create fenced approval directory")?;
-    fs::rename(&layout.stage, layout.source.join(DATABASE_FILE))
-        .context("install staged v0.20 database")?;
-    write_epoch(&layout.source.join(EPOCH_FILE))?;
+    if !path_exists_no_follow(&database)? {
+        require_absent_no_follow(&epoch)?;
+        require_hash(&layout.stage, expected_staged_hash)?;
+        fs::rename(&layout.stage, &database).context("install staged v0.20 database")?;
+        sync_parent_directory(&database)?;
+        inject_fault(fault, ApprovalMigrationFaultPoint::AfterDatabaseInstalled)?;
+    } else {
+        require_hash(&database, expected_staged_hash)?;
+        require_absent_no_follow(&layout.stage)?;
+    }
+    if !path_exists_no_follow(&epoch)? {
+        write_epoch(&epoch)?;
+        sync_parent_directory(&epoch)?;
+        inject_fault(fault, ApprovalMigrationFaultPoint::AfterEpochCreated)?;
+    } else {
+        require_regular_file_no_follow(&epoch)?;
+    }
     validate_fenced_layout(&layout.source).await
 }
 
-fn cleanup_completed_migration(layout: &Layout, marker: &MigrationMarker) -> Result<()> {
+fn cleanup_completed_migration(
+    layout: &Layout,
+    marker: &MigrationMarker,
+    fault: Option<ApprovalMigrationFaultPoint>,
+) -> Result<()> {
     require_hash(&layout.backup, &marker.source_sha256)?;
-    require_hash(&layout.pending, &marker.source_sha256)?;
-    fs::remove_file(&layout.pending)?;
-    fs::remove_file(&layout.marker)?;
+    if path_exists_no_follow(&layout.pending)? {
+        require_hash(&layout.pending, &marker.source_sha256)?;
+        fs::remove_file(&layout.pending)?;
+        sync_parent_directory(&layout.pending)?;
+        inject_fault(fault, ApprovalMigrationFaultPoint::AfterPendingRemoved)?;
+    }
+    if path_exists_no_follow(&layout.marker)? {
+        require_regular_file_no_follow(&layout.marker)?;
+        fs::remove_file(&layout.marker)?;
+        sync_parent_directory(&layout.marker)?;
+        inject_fault(fault, ApprovalMigrationFaultPoint::AfterMarkerRemoved)?;
+    }
     Ok(())
 }
 
@@ -365,9 +427,7 @@ pub async fn create_v0192_deauthorized_rollback_copy(
     verified_backup: &Path,
     destination: &Path,
 ) -> Result<()> {
-    if destination.exists() {
-        bail!("rollback destination already exists");
-    }
+    require_absent_no_follow(destination).context("rollback destination already exists")?;
     reject_reparse_or_symlink_ancestors(verified_backup)?;
     reject_reparse_or_symlink_ancestors(destination)?;
     checkpoint_closed_database(verified_backup).await?;
@@ -417,9 +477,8 @@ pub(crate) async fn connect_fenced_pool(
 
 async fn validate_fenced_layout(directory: &Path) -> Result<()> {
     reject_reparse_or_symlink_ancestors(directory)?;
-    if !directory.is_dir() {
-        bail!("v0.20 approval authority requires a fenced directory");
-    }
+    require_directory_no_follow(directory)
+        .context("v0.20 approval authority requires a fenced directory")?;
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -438,9 +497,8 @@ async fn validate_fenced_layout(directory: &Path) -> Result<()> {
     }
     let database = directory.join(DATABASE_FILE);
     let epoch_path = directory.join(EPOCH_FILE);
-    if !database.is_file() || !epoch_path.is_file() {
-        bail!("incomplete fenced approval directory");
-    }
+    require_regular_file_no_follow(&database).context("incomplete fenced approval directory")?;
+    require_regular_file_no_follow(&epoch_path).context("incomplete fenced approval directory")?;
     let epoch: EpochFile = read_bounded_json(&epoch_path, MAX_MARKER_BYTES)?;
     if epoch.schema_revision != 1
         || epoch.runtime_epoch != "v0.20.0-m3"
@@ -478,9 +536,7 @@ async fn writable_pool(path: &Path) -> Result<SqlitePool> {
 }
 
 async fn checkpoint_closed_database(path: &Path) -> Result<()> {
-    if !path.is_file() {
-        bail!("SQLite source is not a regular file");
-    }
+    require_regular_file_no_follow(path).context("SQLite source is not a regular file")?;
     let options = SqliteConnectOptions::from_str(&sqlite_url(path))?
         .create_if_missing(false)
         .busy_timeout(Duration::from_secs(1));
@@ -556,6 +612,7 @@ fn write_marker(path: &Path, marker: &MigrationMarker) -> Result<()> {
         bail!("migration marker exceeds bounded size");
     }
     let temporary = sibling(path, ".tmp");
+    require_absent_no_follow(&temporary)?;
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -564,6 +621,7 @@ fn write_marker(path: &Path, marker: &MigrationMarker) -> Result<()> {
     file.sync_all()?;
     drop(file);
     replace_file(&temporary, path)?;
+    sync_parent_directory(path)?;
     Ok(())
 }
 
@@ -572,11 +630,13 @@ fn read_marker(path: &Path) -> Result<MigrationMarker> {
 }
 
 fn read_bounded_json<T: for<'de> Deserialize<'de>>(path: &Path, max: u64) -> Result<T> {
-    let metadata = fs::metadata(path)?;
+    let metadata = require_regular_file_no_follow(path)?;
     if metadata.len() > max {
         bail!("bounded JSON file is too large");
     }
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
+    let bytes = fs::read(path)?;
+    require_regular_file_no_follow(path)?;
+    Ok(serde_json::from_slice(&bytes)?)
 }
 
 fn write_epoch(path: &Path) -> Result<()> {
@@ -585,9 +645,12 @@ fn write_epoch(path: &Path) -> Result<()> {
         runtime_epoch: "v0.20.0-m3".to_owned(),
         database_file: DATABASE_FILE.to_owned(),
     })?;
+    require_absent_no_follow(path)?;
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(&bytes)?;
     file.sync_all()?;
+    drop(file);
+    sync_parent_directory(path)?;
     Ok(())
 }
 
@@ -598,9 +661,8 @@ fn reject_unexpected_artifacts(layout: &Layout) -> Result<()> {
         &layout.stage,
         &layout.fresh_stage_dir,
     ] {
-        if path.exists() {
-            bail!("approval migration path collision: {}", path.display());
-        }
+        require_absent_no_follow(path)
+            .with_context(|| format!("approval migration path collision: {}", path.display()))?;
     }
     Ok(())
 }
@@ -622,14 +684,15 @@ fn ensure_no_live_sidecars(path: &Path) -> Result<()> {
 }
 
 fn copy_and_sync(source: &Path, destination: &Path) -> Result<()> {
-    if destination.exists() {
-        bail!("copy destination already exists");
-    }
+    require_regular_file_no_follow(source)?;
+    require_absent_no_follow(destination)?;
     fs::copy(source, destination)?;
+    require_regular_file_no_follow(destination)?;
     OpenOptions::new()
         .write(true)
         .open(destination)?
         .sync_all()?;
+    sync_parent_directory(destination)?;
     Ok(())
 }
 
@@ -641,7 +704,10 @@ fn require_hash(path: &Path, expected: &str) -> Result<()> {
 }
 
 fn hash_file(path: &Path) -> Result<String> {
-    Ok(format!("{:x}", Sha256::digest(fs::read(path)?)))
+    require_regular_file_no_follow(path)?;
+    let bytes = fs::read(path)?;
+    require_regular_file_no_follow(path)?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
 fn legacy_identity_digest(id: &str, profile: &str, pattern: &str, decision: &str) -> String {
@@ -665,8 +731,79 @@ fn absolute_normalized(path: &Path) -> Result<PathBuf> {
     Ok(std::path::absolute(path)?)
 }
 
+fn path_exists_no_follow(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn reject_existing_link_or_reparse(path: &Path) -> Result<fs::Metadata> {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() || is_windows_reparse_point(&metadata) {
+        bail!("symlink or reparse path is not allowed: {}", path.display());
+    }
+    Ok(metadata)
+}
+
+fn require_regular_file_no_follow(path: &Path) -> Result<fs::Metadata> {
+    let metadata = reject_existing_link_or_reparse(path)?;
+    if !metadata.is_file() {
+        bail!("regular file required: {}", path.display());
+    }
+    Ok(metadata)
+}
+
+fn require_directory_no_follow(path: &Path) -> Result<fs::Metadata> {
+    let metadata = reject_existing_link_or_reparse(path)?;
+    if !metadata.is_dir() {
+        bail!("directory required: {}", path.display());
+    }
+    Ok(metadata)
+}
+
+fn require_absent_no_follow(path: &Path) -> Result<()> {
+    if path_exists_no_follow(path)? {
+        reject_existing_link_or_reparse(path)?;
+        bail!("path must be absent: {}", path.display());
+    }
+    Ok(())
+}
+
+fn recover_marker_temporary(layout: &Layout) -> Result<()> {
+    let temporary = sibling(&layout.marker, ".tmp");
+    if !path_exists_no_follow(&temporary)? {
+        return Ok(());
+    }
+    let marker: MigrationMarker = read_bounded_json(&temporary, MAX_MARKER_BYTES)
+        .context("invalid temporary migration marker")?;
+    validate_marker_paths(layout, &marker)?;
+    if path_exists_no_follow(&layout.marker)? {
+        require_regular_file_no_follow(&layout.marker)?;
+    }
+    replace_file(&temporary, &layout.marker)?;
+    sync_parent_directory(&layout.marker)
+}
+
+#[cfg(unix)]
+fn sync_parent_directory(path: &Path) -> Result<()> {
+    let parent = path.parent().context("migration path has no parent")?;
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn sync_parent_directory(_path: &Path) -> Result<()> {
+    Ok(())
+}
+
 #[cfg(not(windows))]
 fn replace_file(source: &Path, destination: &Path) -> Result<()> {
+    require_regular_file_no_follow(source)?;
+    if path_exists_no_follow(destination)? {
+        require_regular_file_no_follow(destination)?;
+    }
     fs::rename(source, destination)?;
     Ok(())
 }
@@ -678,6 +815,10 @@ fn replace_file(source: &Path, destination: &Path) -> Result<()> {
         MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
     };
 
+    require_regular_file_no_follow(source)?;
+    if path_exists_no_follow(destination)? {
+        require_regular_file_no_follow(destination)?;
+    }
     let source_wide: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
     let destination_wide: Vec<u16> = destination
         .as_os_str()
