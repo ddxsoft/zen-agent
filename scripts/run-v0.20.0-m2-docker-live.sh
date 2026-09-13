@@ -6,7 +6,8 @@ candidate_sha='' docker_cli_path='' cli_trust_root='' allowed_cli_owner='' allow
 endpoint='' allowed_endpoint_owner='' service_root=''
 allowed_service_root_principal='' image_digest='' image_identity_manifest='' output_path=''
 runner_identity='unprotected-local-runner'
-raw_log_max_bytes=1048576
+projected_log_max_bytes=1048576
+fixture_mode='' fixture_output='' fixture_marker=''
 
 while (($#)); do
   case "$1" in
@@ -23,6 +24,9 @@ while (($#)); do
     --image-identity-manifest) image_identity_manifest="${2-}"; shift 2 ;;
     --output-path) output_path="${2-}"; shift 2 ;;
     --runner-identity) runner_identity="${2-}"; shift 2 ;;
+    --fixture-mode) fixture_mode="${2-}"; shift 2 ;;
+    --fixture-output) fixture_output="${2-}"; shift 2 ;;
+    --fixture-marker) fixture_marker="${2-}"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 64 ;;
   esac
 done
@@ -47,6 +51,23 @@ docker_orphan_identity_mismatch_preserved docker_cleanup_complete
 blocked=()
 add_blocked() { blocked+=("$(printf '%s' "$1" | tr '\r\n' '__' | cut -c1-160)"); }
 sha_file() { [[ -f "$1" ]] && sha256sum "$1" | awk '{print $1}' || printf '%064d' 0; }
+
+if [[ -n "$fixture_mode" ]]; then
+  [[ -n "$fixture_output" && ! -e "$fixture_output" ]] || exit 64
+  fixture_complete=0
+  trap 'if ((fixture_complete == 0)); then rm -f -- "$fixture_output"; fi' EXIT INT TERM
+  set +e
+  python3 "$repo/scripts/test-v0.20.0-m2-streaming-redactor.py" --emit-fixture "$fixture_mode" "$fixture_marker" 2>/dev/null |
+    python3 "$repo/scripts/support/v0200_m2_streaming_redactor.py" --output "$fixture_output" --max-bytes "$projected_log_max_bytes"
+  fixture_status=("${PIPESTATUS[0]}" "${PIPESTATUS[1]}")
+  set -e
+  if ((fixture_status[0] != 0 || fixture_status[1] != 0)); then
+    rm -f -- "$fixture_output"
+    exit 2
+  fi
+  fixture_complete=1
+  exit 0
+fi
 
 [[ "$candidate_sha" =~ ^[0-9a-f]{40}$ ]] || add_blocked candidate_sha_malformed
 [[ "$image_digest" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]] || add_blocked mutable_image
@@ -82,14 +103,15 @@ command_text='cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live 
 command_hash="$(printf '%s' "$command_text" | sha256sum | awk '{print $1}')"
 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 result_path="$(mktemp "${TMPDIR:-/tmp}/zen-m2-live.XXXXXXXX.json")"
-log_path="$(mktemp "${TMPDIR:-/tmp}/zen-m2-live.XXXXXXXX.log")"
-projected_log_path="$(mktemp "${TMPDIR:-/tmp}/zen-m2-live.XXXXXXXX.projected.log")"
+projection_dir="$(mktemp -d "${TMPDIR:-/tmp}/zen-m2-live.XXXXXXXX")"
+chmod 700 -- "$projection_dir"
+projected_log_path="$projection_dir/projected.log"
 probe_path="$repo/target/v0200-m2-live/zen-agent-live-probe"
 mkdir -p -- "$(dirname "$probe_path")"
 if ! rustc --edition 2021 -C target-feature=+crt-static -C opt-level=2 -C strip=symbols "$repo/packaging/sandbox/v0.20.0/live-probe.rs" -o "$probe_path"; then
   add_blocked live_probe_build_failed
 fi
-trap 'rm -f -- "$result_path" "$log_path" "$projected_log_path"' EXIT
+trap 'rm -f -- "$result_path" "$projected_log_path"; rmdir -- "$projection_dir" 2>/dev/null || true' EXIT
 
 if ((${#blocked[@]} == 0)); then
   export ZEN_AGENT_M2_DOCKER_LIVE=1 ZEN_AGENT_M2_LIVE_RESULT="$result_path"
@@ -112,34 +134,19 @@ if ((${#blocked[@]} == 0)); then
     clean_environment+=( -u "$name" )
   done
   set +e
-  "${clean_environment[@]}" cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture 2>&1 | tee "$log_path"
-  cargo_status=${PIPESTATUS[0]}
+  "${clean_environment[@]}" cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture 2>&1 |
+    python3 "$repo/scripts/support/v0200_m2_streaming_redactor.py" --output "$projected_log_path" --max-bytes 1048576
+  pipeline_status=("${PIPESTATUS[0]}" "${PIPESTATUS[1]}")
+  cargo_status=${pipeline_status[0]}
+  redactor_status=${pipeline_status[1]}
   set -e
-  if ((cargo_status != 0)); then
+  if ((cargo_status != 0 || redactor_status != 0)); then
     add_blocked live_test_failed
   fi
 fi
-raw_log_size="$(wc -c < "$log_path" | tr -d '[:space:]')"
-if ((raw_log_size > raw_log_max_bytes)); then
-  add_blocked raw_log_too_large
-fi
-if ! python3 - "$log_path" "$projected_log_path" "$raw_log_max_bytes" <<'PY'
-import re, sys
-
-raw_path, projected_path, limit_text = sys.argv[1:]
-limit = int(limit_text)
-with open(raw_path, "rb") as source:
-    raw = source.read(limit + 1)[:limit]
-text = raw.decode("utf-8", errors="replace")
-text = re.sub(r"(?i)\b(token|secret|password|owner[_-]?token)(\s*[=:]\s*)\S+", r"\1\2[REDACTED]", text)
-text = re.sub(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@", r"\1[REDACTED]@", text)
-text = re.sub(r"(?i)\b[0-9a-f]{32}\b", "[REDACTED]", text)
-projection = text.encode("utf-8")[:limit]
-with open(projected_path, "wb") as target:
-    target.write(projection)
-PY
-then
-  add_blocked raw_log_projection_failed
+[[ -f "$projected_log_path" ]] || add_blocked projected_log_missing
+if [[ -f "$projected_log_path" ]] && (( $(wc -c < "$projected_log_path") > projected_log_max_bytes )); then
+  add_blocked projected_log_too_large
 fi
 run_log_hash="$(sha_file "$projected_log_path")"
 if grep -Eiq '(token|secret|password|owner[_-]?token)[[:space:]]*[=:][[:space:]]*[^[]|[a-z][a-z0-9+.-]*://[^/[:space:]:@]+:[^/[:space:]@]+@|(^|[^0-9a-fA-F])[0-9a-fA-F]{32}([^0-9a-fA-F]|$)' "$projected_log_path"; then

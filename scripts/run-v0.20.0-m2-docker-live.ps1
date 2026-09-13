@@ -1,20 +1,25 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Live')]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$CandidateSha,
-    [Parameter(Mandatory)][string]$DockerCliPath,
-    [Parameter(Mandatory)][string]$CliTrustRoot,
-    [Parameter(Mandatory)][string]$AllowedCliOwner,
-    [Parameter(Mandatory)][string]$AllowedCliWritePrincipal,
-    [Parameter(Mandatory)][string]$Endpoint,
-    [Parameter(Mandatory)][string]$AllowedEndpointOwner,
-    [Parameter(Mandatory)][string]$PipeServerPath,
-    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$PipeServerSha256,
-    [Parameter(Mandatory)][string]$ServiceRoot,
-    [Parameter(Mandatory)][string]$AllowedServiceRootPrincipal,
-    [Parameter(Mandatory)][ValidatePattern('^[^@\s]+@sha256:[0-9a-f]{64}$')][string]$ImageDigest,
-    [Parameter(Mandatory)][string]$ImageIdentityManifest,
-    [Parameter(Mandatory)][string]$OutputPath,
-    [string]$RunnerIdentity = 'unprotected-local-runner'
+    [Parameter(Mandatory, ParameterSetName = 'Live')][ValidatePattern('^[0-9a-f]{40}$')][string]$CandidateSha,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][string]$DockerCliPath,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][string]$CliTrustRoot,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][string]$AllowedCliOwner,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][string]$AllowedCliWritePrincipal,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][string]$Endpoint,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][string]$AllowedEndpointOwner,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][string]$PipeServerPath,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][ValidatePattern('^[0-9a-f]{64}$')][string]$PipeServerSha256,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][string]$ServiceRoot,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][string]$AllowedServiceRootPrincipal,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][ValidatePattern('^[^@\s]+@sha256:[0-9a-f]{64}$')][string]$ImageDigest,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][string]$ImageIdentityManifest,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][string]$OutputPath,
+    [Parameter(ParameterSetName = 'Live')][string]$RunnerIdentity = 'unprotected-local-runner',
+    [Parameter(Mandatory, ParameterSetName = 'Fixture')][string]$FixtureExecutable,
+    [Parameter(Mandatory, ParameterSetName = 'Fixture')][string]$FixtureArgumentsBase64,
+    [Parameter(Mandatory, ParameterSetName = 'Fixture')][string]$FixtureProjectedPath,
+    [Parameter(ParameterSetName = 'Fixture')][string]$FixtureCancelPath = '',
+    [Parameter(ParameterSetName = 'Fixture')][int]$FixtureMaxBytes = 1MB
 )
 
 Set-StrictMode -Version Latest
@@ -50,33 +55,130 @@ function Get-Sha256([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
-function Write-RedactedLogProjection([string]$RawPath, [string]$ProjectedPath, [int]$MaxBytes) {
-    $stream = [IO.File]::Open($RawPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-    try {
-        $length = [int][Math]::Min($stream.Length, $MaxBytes)
-        $bytes = [byte[]]::new($length)
-        $offset = 0
-        while ($offset -lt $length) {
-            $read = $stream.Read($bytes, $offset, $length - $offset)
-            if ($read -eq 0) { break }
-            $offset += $read
+function New-OwnerPrivateLogStream([string]$Path) {
+    $security = [Security.AccessControl.FileSecurity]::new()
+    $security.SetAccessRuleProtection($true, $false)
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+        $identity,
+        [Security.AccessControl.FileSystemRights]::FullControl,
+        [Security.AccessControl.AccessControlType]::Allow
+    )
+    [void]$security.AddAccessRule($rule)
+    $file = [IO.FileInfo]::new([IO.Path]::GetFullPath($Path))
+    return [IO.FileSystemAclExtensions]::Create(
+        $file,
+        [IO.FileMode]::CreateNew,
+        [Security.AccessControl.FileSystemRights]::Write,
+        [IO.FileShare]::None,
+        8192,
+        [IO.FileOptions]::Asynchronous,
+        $security
+    )
+}
+
+$script:LiveLogSecretPattern = [regex]::new('(?i)(?:([a-z][a-z0-9+.-]{0,31}://)[^/\s:@]+:[^/\s@]+@|(\b(?:token|secret|password|owner[_-]?token)(?:\s*[=:]\s*))\S+|\b[0-9a-f]{32}\b)')
+
+function Write-RedactedChunk([string]$Text, [hashtable]$State, [IO.FileStream]$Target, [hashtable]$Totals, [int]$MaxBytes, [bool]$Final) {
+    $candidate = $State.Carry + $Text
+    $cutoff = if ($Final) { $candidate.Length } else { [Math]::Max(0, $candidate.Length - 256) }
+    foreach ($match in $script:LiveLogSecretPattern.Matches($candidate)) {
+        if ($match.Index -lt $cutoff -and ($match.Index + $match.Length) -gt $cutoff) {
+            $cutoff = $match.Index
+            break
         }
-        if ($offset -lt $length) { [Array]::Resize([ref]$bytes, $offset) }
-    } finally {
-        $stream.Dispose()
     }
-    $redacted = [Text.UTF8Encoding]::new($false, $false).GetString($bytes)
+    if (-not $Final -and $cutoff -eq 0 -and [Text.Encoding]::UTF8.GetByteCount($candidate) -gt 8448) {
+        throw 'redaction token exceeds overlap'
+    }
+    $prefix = $candidate.Substring(0, $cutoff)
+    $redacted = $prefix -replace '(?i)([a-z][a-z0-9+.-]{0,31}://)[^/\s:@]+:[^/\s@]+@', '$1[REDACTED]@'
     $redacted = $redacted -replace '(?i)\b(token|secret|password|owner[_-]?token)(\s*[=:]\s*)\S+', '$1$2[REDACTED]'
-    $redacted = $redacted -replace '(?i)([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@', '$1[REDACTED]@'
     $redacted = $redacted -replace '(?i)\b[0-9a-f]{32}\b', '[REDACTED]'
-    $projected = [Text.UTF8Encoding]::new($false).GetBytes($redacted)
-    if ($projected.Length -gt $MaxBytes) {
-        $bounded = [byte[]]::new($MaxBytes)
-        [Array]::Copy($projected, $bounded, $MaxBytes)
-        $projected = $bounded
+    $bytes = [Text.UTF8Encoding]::new($false, $true).GetBytes($redacted)
+    $next = $Totals.OutputBytes + $bytes.Length
+    if ($next -gt $MaxBytes) { throw 'projected log output limit exceeded' }
+    if ($bytes.Length -ne 0) { $Target.Write($bytes, 0, $bytes.Length) }
+    $Totals.OutputBytes = $next
+    $State.Carry = $candidate.Substring($cutoff)
+}
+
+function Invoke-BoundedRedactedProcess([string]$ProjectedPath, [int]$MaxBytes, [string]$Executable, [string[]]$ArgumentList, [string]$CancellationPath) {
+    $start = [System.Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $Executable
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($argument in $ArgumentList) {
+        [void]$start.ArgumentList.Add($argument)
     }
-    [IO.File]::WriteAllBytes($ProjectedPath, $projected)
-    return $redacted
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    $target = New-OwnerPrivateLogStream $ProjectedPath
+    $failed = $false
+    $processStarted = $false
+    try {
+        if (-not $process.Start()) { throw 'cargo process did not start' }
+        $processStarted = $true
+        $streams = @($process.StandardOutput.BaseStream, $process.StandardError.BaseStream)
+        # One merge loop owns both 4 KiB pipe reads: at most 8 KiB of raw
+        # bytes can be in flight, with no queued unredacted backlog.
+        $buffers = @([byte[]]::new(4096), [byte[]]::new(4096))
+        $decoders = @([Text.UTF8Encoding]::new($false, $true).GetDecoder(), [Text.UTF8Encoding]::new($false, $true).GetDecoder())
+        $states = @(@{ Carry = '' }, @{ Carry = '' })
+        $open = @($true, $true)
+        $tasks = @($streams[0].ReadAsync($buffers[0], 0, 4096), $streams[1].ReadAsync($buffers[1], 0, 4096))
+        $inputBytes = 0
+        $totals = @{ OutputBytes = 0 }
+        while ($open[0] -or $open[1]) {
+            if ($CancellationPath -and (Test-Path -LiteralPath $CancellationPath)) { throw 'fixture cancellation requested' }
+            $activeIndices = @(0, 1 | Where-Object { $open[$_] })
+            $activeTasks = [Threading.Tasks.Task[]]@($activeIndices | ForEach-Object { $tasks[$_] })
+            $completed = [Threading.Tasks.Task]::WaitAny($activeTasks, 100)
+            if ($completed -lt 0) { continue }
+            $index = $activeIndices[$completed]
+            $count = $tasks[$index].GetAwaiter().GetResult()
+            if ($count -eq 0) {
+                $open[$index] = $false
+                $chars = [char[]]::new(4)
+                $decoded = $decoders[$index].GetChars([byte[]]::new(0), 0, 0, $chars, 0, $true)
+                if ($decoded -ne 0) { Write-RedactedChunk ([string]::new($chars, 0, $decoded)) $states[$index] $target $totals $MaxBytes $false }
+                Write-RedactedChunk '' $states[$index] $target $totals $MaxBytes $true
+                continue
+            }
+            $inputBytes += $count
+            if ($inputBytes -gt $MaxBytes) { throw 'live log input limit exceeded' }
+            $chars = [char[]]::new($count)
+            $decoded = $decoders[$index].GetChars($buffers[$index], 0, $count, $chars, 0, $false)
+            Write-RedactedChunk ([string]::new($chars, 0, $decoded)) $states[$index] $target $totals $MaxBytes $false
+            $tasks[$index] = $streams[$index].ReadAsync($buffers[$index], 0, 4096)
+        }
+        $process.WaitForExit()
+        $target.Flush($true)
+        return $process.ExitCode
+    } catch {
+        $failed = $true
+        if ($processStarted -and -not $process.HasExited) { $process.Kill($true) }
+        throw
+    } finally {
+        $target.Dispose()
+        $process.Dispose()
+        if ($failed -and (Test-Path -LiteralPath $ProjectedPath)) { Remove-Item -LiteralPath $ProjectedPath -Force }
+    }
+}
+
+if ($PSCmdlet.ParameterSetName -eq 'Fixture') {
+    try {
+        $fixtureArgumentsJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($FixtureArgumentsBase64))
+        $fixtureArguments = @($fixtureArgumentsJson | ConvertFrom-Json)
+        $fixtureExit = Invoke-BoundedRedactedProcess $FixtureProjectedPath $FixtureMaxBytes $FixtureExecutable $fixtureArguments $FixtureCancelPath
+        if ($fixtureExit -ne 0) { exit 2 }
+        exit 0
+    } catch {
+        [Console]::Error.WriteLine("fixture projection failed: $($_.Exception.Message)")
+        if (Test-Path -LiteralPath $FixtureProjectedPath) { Remove-Item -LiteralPath $FixtureProjectedPath -Force }
+        exit 2
+    }
 }
 
 function Write-Evidence([array]$ScenarioResults, [array]$Remaining, [hashtable]$Facts) {
@@ -111,7 +213,7 @@ $facts = @{
     identity_hash = ('0' * 64); test_source_hash = ('0' * 64); command_hash = ('0' * 64); test_binary_hash = ('0' * 64); run_log_hash = ('0' * 64)
 }
 $probePath = Join-Path $repo 'target/v0200-m2-live/zen-agent-live-probe'
-$raw_log_max_bytes = 1MB
+$projected_log_max_bytes = 1MB
 
 try {
     if (-not $IsWindows) { Add-Blocked 'host_not_windows' }
@@ -153,7 +255,6 @@ $scenarioResults = @($scenarios | ForEach-Object { [ordered]@{ id = $_; outcome 
 $remaining = @()
 if ($blocked.Count -eq 0) {
     $resultPath = Join-Path ([IO.Path]::GetTempPath()) ("zen-m2-live-{0}.json" -f [guid]::NewGuid().ToString('N'))
-    $rawLogPath = Join-Path ([IO.Path]::GetTempPath()) ("zen-m2-live-{0}.raw.log" -f [guid]::NewGuid().ToString('N'))
     $projectedLogPath = Join-Path ([IO.Path]::GetTempPath()) ("zen-m2-live-{0}.projected.log" -f [guid]::NewGuid().ToString('N'))
     $hostileEnvironmentNames = @(
         'DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','DOCKER_CERT_PATH','DOCKER_TLS_VERIFY',
@@ -180,15 +281,16 @@ if ($blocked.Count -eq 0) {
                 Remove-Item -LiteralPath "Env:$name"
             }
         }
-        & cargo test -j 1 -p zen-agent-adapters --test v0200_m2_docker_live docker_live_matrix --features full -- --ignored --exact --nocapture *> $rawLogPath
-        $cargoExitCode = $LASTEXITCODE
-        if (-not (Test-Path -LiteralPath $rawLogPath -PathType Leaf)) { Add-Blocked 'raw_log_missing' }
-        else {
-            if ((Get-Item -LiteralPath $rawLogPath).Length -gt $raw_log_max_bytes) { Add-Blocked 'raw_log_too_large' }
-            $redactedLog = Write-RedactedLogProjection $rawLogPath $projectedLogPath $raw_log_max_bytes
-            $facts.run_log_hash = Get-Sha256 $projectedLogPath
-            if ($redactedLog -match '(?i)(token|secret|password|owner[_-]?token)\s*[=:]\s*(?!\[REDACTED\])\S' -or $redactedLog -match '(?i)[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@') { Add-Blocked 'raw_log_secret_pattern' }
+        try {
+            $cargoArguments = @('test','-j','1','-p','zen-agent-adapters','--test','v0200_m2_docker_live','docker_live_matrix','--features','full','--','--ignored','--exact','--nocapture')
+            $cargoExitCode = Invoke-BoundedRedactedProcess $projectedLogPath $projected_log_max_bytes (Get-Command cargo -ErrorAction Stop).Source $cargoArguments ''
+        } catch {
+            Add-Blocked "live_log_projection_failed:$($_.Exception.Message)"
+            $cargoExitCode = 2
         }
+        if (-not (Test-Path -LiteralPath $projectedLogPath -PathType Leaf)) { Add-Blocked 'projected_log_missing' }
+        elseif ((Get-Item -LiteralPath $projectedLogPath).Length -gt $projected_log_max_bytes) { Add-Blocked 'projected_log_too_large' }
+        else { $facts.run_log_hash = Get-Sha256 $projectedLogPath }
         if ($cargoExitCode -ne 0 -or -not (Test-Path -LiteralPath $resultPath)) { Add-Blocked 'live_test_failed' }
         else {
             $live = Get-Content -Raw -LiteralPath $resultPath | ConvertFrom-Json
@@ -202,7 +304,6 @@ if ($blocked.Count -eq 0) {
         }
         Remove-Item Env:ZEN_AGENT_M2_DOCKER_LIVE,Env:ZEN_AGENT_M2_LIVE_RESULT,Env:ZEN_AGENT_M2_DOCKER_CLI,Env:ZEN_AGENT_M2_CLI_TRUST_ROOT,Env:ZEN_AGENT_M2_CLI_OWNER,Env:ZEN_AGENT_M2_CLI_WRITE_PRINCIPAL,Env:ZEN_AGENT_M2_ENDPOINT,Env:ZEN_AGENT_M2_PIPE_SERVER_PATH,Env:ZEN_AGENT_M2_PIPE_SERVER_SHA256,Env:ZEN_AGENT_M2_IMAGE_DIGEST,Env:ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST,Env:ZEN_AGENT_M2_SERVICE_ROOT,Env:ZEN_AGENT_M2_ENDPOINT_OWNER,Env:ZEN_AGENT_M2_SERVICE_OWNER,Env:ZEN_AGENT_M2_LIVE_PROBE -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $resultPath) { Remove-Item -LiteralPath $resultPath -Force }
-        if (Test-Path -LiteralPath $rawLogPath) { Remove-Item -LiteralPath $rawLogPath -Force }
         if (Test-Path -LiteralPath $projectedLogPath) { Remove-Item -LiteralPath $projectedLogPath -Force }
     }
 }

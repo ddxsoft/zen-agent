@@ -417,9 +417,8 @@ fn docker_image_and_live_runner_sources_are_fail_closed() {
         assert!(readme.contains(phrase), "README contract missing {phrase}");
     }
     for runner in [&windows, &linux] {
-        assert!(runner.contains("raw_log_max_bytes"));
-        assert!(runner.contains("raw_log_too_large"));
-        assert!(runner.contains("[REDACTED]"));
+        assert!(runner.contains("projected_log_max_bytes"));
+        assert!(runner.contains("projected_log_too_large"));
     }
     assert!(windows.contains("projectedLogPath"));
     assert!(windows.contains("Get-Sha256 $projectedLogPath"));
@@ -531,6 +530,59 @@ fn docker_image_and_live_runner_sources_are_fail_closed() {
             .contains(concat!("scenario_probe_", "not_implemented")),
         "every registered live scenario must have an implemented probe"
     );
+}
+
+#[test]
+fn runner_sources_pin_bounded_redacted_logs() {
+    let windows = source("scripts/run-v0.20.0-m2-docker-live.ps1");
+    let linux = source("scripts/run-v0.20.0-m2-docker-live.sh");
+    let filter = source("scripts/support/v0200_m2_streaming_redactor.py");
+
+    for (name, runner) in [("windows", &windows), ("linux", &linux)] {
+        for forbidden in [".raw.log", "$rawLogPath", "*>", "tee \"$log_path\""] {
+            assert!(
+                !runner.contains(forbidden),
+                "{name} persists raw output via {forbidden}"
+            );
+        }
+        assert!(runner.contains("projected"), "{name} lacks projected log");
+        assert!(runner.contains("1048576") || runner.contains("1MB"));
+    }
+
+    assert!(filter.contains("READ_BYTES = 8 * 1024"));
+    assert!(filter.contains("REDACTION_OVERLAP = 256"));
+    assert!(filter.contains("os.O_EXCL"));
+    assert!(filter.contains("0o600"));
+    assert!(filter.contains("input limit exceeded"));
+    assert!(filter.contains("output limit exceeded"));
+
+    assert!(linux.contains("scripts/support/v0200_m2_streaming_redactor.py"));
+    assert!(linux.contains("--output \"$projected_log_path\" --max-bytes 1048576"));
+    assert!(linux.contains("PIPESTATUS[0]"));
+    assert!(linux.contains("PIPESTATUS[1]"));
+    assert!(linux.contains("trap 'rm -f -- \"$result_path\" \"$projected_log_path\""));
+    assert!(linux.contains("--fixture-mode"));
+    assert!(linux.contains("fixture_complete == 0"));
+
+    for required in [
+        "System.Diagnostics.ProcessStartInfo",
+        "UseShellExecute = $false",
+        "RedirectStandardOutput = $true",
+        "RedirectStandardError = $true",
+        "BaseStream",
+        "[IO.FileStream]",
+        "FileShare]::None",
+        "SetAccessRuleProtection",
+        "finally",
+        "Remove-Item -LiteralPath $projectedLogPath",
+        "ParameterSetName = 'Fixture'",
+        "Remove-Item -LiteralPath $FixtureProjectedPath",
+    ] {
+        assert!(
+            windows.contains(required),
+            "Windows runner missing {required}"
+        );
+    }
 }
 
 #[test]
