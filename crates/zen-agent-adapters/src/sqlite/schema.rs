@@ -4032,7 +4032,7 @@ pub(crate) async fn apply_v0200_authority_schema(pool: &SqlitePool) -> Result<()
             singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
             schema_revision INTEGER NOT NULL CHECK(schema_revision = 1),
             runtime_epoch TEXT NOT NULL CHECK(runtime_epoch = 'v0.20.0-m3'),
-            migration_state TEXT NOT NULL CHECK(migration_state IN ('STAGED','ACTIVE')),
+            migration_state TEXT NOT NULL CHECK(migration_state IN ('STAGED','ACTIVE','COMPLETE')),
             upgraded_at TEXT NOT NULL
         );
 

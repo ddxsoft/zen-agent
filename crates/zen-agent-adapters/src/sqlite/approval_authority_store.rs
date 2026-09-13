@@ -36,7 +36,7 @@ const LOCAL_AUDIT_HEALTH_OPEN: u8 = 1;
 const LOCAL_AUDIT_HEALTH_CLOSED: u8 = 2;
 const TERMINAL_AUDIT_COMMIT_MARKER: &str = "approval.internal.terminal_audit_breaker_committed";
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct SqliteApprovalAuthorityStore {
     pub(crate) pool: SqlitePool,
     pub(crate) ttl_policy: ApprovalTtlPolicy,
@@ -47,6 +47,24 @@ pub struct SqliteApprovalAuthorityStore {
 }
 
 impl SqliteApprovalAuthorityStore {
+    pub async fn connect_v0200_fenced(
+        configured_path: &std::path::Path,
+        ttl_policy: ApprovalTtlPolicy,
+    ) -> Result<Self> {
+        super::approval_migration::connect_fenced_pool(configured_path, &ttl_policy).await
+    }
+
+    pub(crate) fn from_fenced_pool(pool: SqlitePool, ttl_policy: ApprovalTtlPolicy) -> Self {
+        Self {
+            pool,
+            ttl_policy,
+            local_audit_health: Arc::new(AtomicU8::new(LOCAL_AUDIT_HEALTH_UNKNOWN)),
+            intent_audit_fault: Arc::new(AtomicU8::new(0)),
+            terminal_audit_fault: Arc::new(AtomicU8::new(0)),
+            breaker_write_fault: Arc::new(AtomicU8::new(0)),
+        }
+    }
+
     #[doc(hidden)]
     pub async fn from_verified_pool_for_test(
         pool: SqlitePool,
