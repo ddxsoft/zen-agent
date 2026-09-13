@@ -1,0 +1,451 @@
+//! Persistable approval authority lifecycle contracts for v0.20.0 M3.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use anyhow::{bail, Result};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::{
+    ApprovalScope, ApprovalTtlPolicy, BackendKind, ExecutionIdentity, ExecutionOrigin, GrantScope,
+    LeaseNonce, LeaseOwnerToken, PreparedEvidenceRecord, RiskClass, SecurityDigest, SessionId,
+    TaskId,
+};
+
+pub const APPROVAL_AUTHORITY_SCHEMA_REVISION: u16 = 1;
+pub const APPROVAL_AUTHORITY_RUNTIME_EPOCH: &str = "v0.20.0-m3";
+pub const MAX_APPROVAL_SUMMARY_FIELD_BYTES: usize = 1024;
+pub const MAX_APPROVAL_ACTOR_BYTES: usize = 256;
+pub const MAX_APPROVAL_NOTE_BYTES: usize = 2048;
+pub const MAX_APPROVAL_REASON_CODE_BYTES: usize = 128;
+pub const MAX_APPROVAL_IDENTITY_BYTES: usize = 1024;
+pub const MAX_APPROVAL_TOOL_NAME_BYTES: usize = 128;
+pub const MAX_APPROVAL_REASON_CODES: usize = 32;
+
+macro_rules! stable_state {
+    ($name:ident { $($variant:ident),+ $(,)? }) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum $name { $($variant),+ }
+    };
+}
+
+stable_state!(ApprovalRequestLifecycle {
+    Pending,
+    Approved,
+    Denied,
+    Expired,
+    Stale,
+    Orphaned,
+    Consumed
+});
+stable_state!(ApprovalGrantState {
+    Active,
+    Revoked,
+    Expired
+});
+stable_state!(ExecutionAuditState {
+    Intent,
+    Prepared,
+    Starting,
+    Running,
+    Succeeded,
+    Failed,
+    Aborted,
+    StartAmbiguous
+});
+stable_state!(AuditBreakerHealth {
+    Unknown,
+    Open,
+    Closed
+});
+stable_state!(AuditIncidentState {
+    Unresolved,
+    Resolved
+});
+
+impl ApprovalRequestLifecycle {
+    pub const fn can_transition_to(self, next: Self) -> bool {
+        matches!(
+            (self, next),
+            (
+                Self::Pending,
+                Self::Approved | Self::Denied | Self::Expired | Self::Stale | Self::Orphaned
+            ) | (
+                Self::Approved,
+                Self::Consumed | Self::Expired | Self::Stale | Self::Orphaned
+            )
+        )
+    }
+}
+
+impl ApprovalGrantState {
+    pub const fn can_transition_to(self, next: Self) -> bool {
+        matches!((self, next), (Self::Active, Self::Revoked | Self::Expired))
+    }
+}
+
+impl ExecutionAuditState {
+    pub const fn can_transition_to(self, next: Self) -> bool {
+        matches!(
+            (self, next),
+            (Self::Intent, Self::Prepared | Self::Aborted)
+                | (Self::Prepared, Self::Starting | Self::Aborted)
+                | (
+                    Self::Starting,
+                    Self::Running | Self::Failed | Self::Aborted | Self::StartAmbiguous
+                )
+                | (
+                    Self::Running,
+                    Self::Succeeded | Self::Failed | Self::Aborted
+                )
+        )
+    }
+
+    pub const fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::Succeeded | Self::Failed | Self::Aborted | Self::StartAmbiguous
+        )
+    }
+}
+
+impl AuditIncidentState {
+    pub const fn can_transition_to(self, next: Self) -> bool {
+        matches!((self, next), (Self::Unresolved, Self::Resolved))
+    }
+}
+
+macro_rules! uuid_identity {
+    ($name:ident, $label:literal) => {
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(Uuid);
+
+        impl $name {
+            pub fn new() -> Self {
+                Self(Uuid::new_v4())
+            }
+
+            pub fn parse(value: &str) -> Result<Self> {
+                let parsed = Uuid::parse_str(value)?;
+                if parsed.hyphenated().to_string() != value {
+                    bail!(concat!($label, " must be a lowercase hyphenated UUID"));
+                }
+                Ok(Self(parsed))
+            }
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(formatter, "{}", self.0.hyphenated())
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+            where
+                S: Serializer,
+            {
+                serializer.serialize_str(&self.to_string())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+            where
+                D: Deserializer<'de>,
+            {
+                let value = String::deserialize(deserializer)?;
+                Self::parse(&value).map_err(serde::de::Error::custom)
+            }
+        }
+    };
+}
+
+uuid_identity!(ScopedApprovalRequestId, "scoped approval request identity");
+uuid_identity!(ApprovalGrantId, "approval grant identity");
+uuid_identity!(ApprovalAuditEventId, "approval audit event identity");
+uuid_identity!(ExecutionAuditEventId, "execution audit event identity");
+uuid_identity!(AuditBreakerIncidentId, "audit breaker incident identity");
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RedactedApprovalSummary {
+    pub safe_action: String,
+    pub argument_shape_json: String,
+    pub mount_summary_json: String,
+    pub network_summary_json: String,
+    pub resource_summary_json: String,
+    pub environment_names_json: String,
+}
+
+impl RedactedApprovalSummary {
+    pub fn new(
+        safe_action: impl Into<String>,
+        argument_shape_json: impl Into<String>,
+        mount_summary_json: impl Into<String>,
+        network_summary_json: impl Into<String>,
+        resource_summary_json: impl Into<String>,
+        environment_names_json: impl Into<String>,
+    ) -> Result<Self> {
+        let summary = Self {
+            safe_action: safe_action.into(),
+            argument_shape_json: argument_shape_json.into(),
+            mount_summary_json: mount_summary_json.into(),
+            network_summary_json: network_summary_json.into(),
+            resource_summary_json: resource_summary_json.into(),
+            environment_names_json: environment_names_json.into(),
+        };
+        for (label, value) in [
+            ("safe action", summary.safe_action.as_str()),
+            ("argument shape", summary.argument_shape_json.as_str()),
+            ("mount summary", summary.mount_summary_json.as_str()),
+            ("network summary", summary.network_summary_json.as_str()),
+            ("resource summary", summary.resource_summary_json.as_str()),
+            ("environment names", summary.environment_names_json.as_str()),
+        ] {
+            validate_text(label, value, MAX_APPROVAL_SUMMARY_FIELD_BYTES)?;
+        }
+        Ok(summary)
+    }
+}
+
+impl fmt::Debug for RedactedApprovalSummary {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RedactedApprovalSummary")
+            .field("safe_action", &"[REDACTED]")
+            .field("argument_shape_json", &"[REDACTED]")
+            .field("mount_summary_json", &"[REDACTED]")
+            .field("network_summary_json", &"[REDACTED]")
+            .field("resource_summary_json", &"[REDACTED]")
+            .field("environment_names_json", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ScopedApprovalRequestRecord {
+    pub request_id: ScopedApprovalRequestId,
+    pub requested_execution_id: ExecutionIdentity,
+    pub task_id: TaskId,
+    pub session_id: SessionId,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub origin: ExecutionOrigin,
+    pub operator_routing_identity: String,
+    pub tool_name: String,
+    pub tool_descriptor_digest: SecurityDigest,
+    pub risk_classes: BTreeSet<RiskClass>,
+    pub reason_codes: BTreeSet<String>,
+    pub summary: RedactedApprovalSummary,
+    pub backend: BackendKind,
+    pub execution_plan_digest: SecurityDigest,
+    pub candidate_grant_scope_digest: Option<SecurityDigest>,
+    pub candidate_grant_scope_json: Option<String>,
+    pub requested_scope: ApprovalScope,
+    pub legal_scopes: BTreeSet<ApprovalScope>,
+    pub effective_scope: Option<ApprovalScope>,
+    pub policy_revision: String,
+    pub state: ApprovalRequestLifecycle,
+    pub expires_at: OffsetDateTime,
+    pub decision_actor: Option<String>,
+    pub decision_note: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl ScopedApprovalRequestRecord {
+    pub fn validate(&self, ttl_policy: &ApprovalTtlPolicy) -> Result<()> {
+        for (label, value, max) in [
+            (
+                "turn identity",
+                self.turn_id.as_str(),
+                MAX_APPROVAL_IDENTITY_BYTES,
+            ),
+            (
+                "tool call identity",
+                self.tool_call_id.as_str(),
+                MAX_APPROVAL_IDENTITY_BYTES,
+            ),
+            (
+                "operator routing identity",
+                self.operator_routing_identity.as_str(),
+                MAX_APPROVAL_IDENTITY_BYTES,
+            ),
+            (
+                "tool name",
+                self.tool_name.as_str(),
+                MAX_APPROVAL_TOOL_NAME_BYTES,
+            ),
+            (
+                "policy revision",
+                self.policy_revision.as_str(),
+                MAX_APPROVAL_IDENTITY_BYTES,
+            ),
+        ] {
+            validate_text(label, value, max)?;
+        }
+        validate_reason_codes(&self.reason_codes)?;
+        validate_optional_text(
+            "decision actor",
+            self.decision_actor.as_deref(),
+            MAX_APPROVAL_ACTOR_BYTES,
+        )?;
+        validate_optional_text(
+            "decision note",
+            self.decision_note.as_deref(),
+            MAX_APPROVAL_NOTE_BYTES,
+        )?;
+        if self.risk_classes.is_empty() || self.legal_scopes.is_empty() {
+            bail!("request risk classes and legal scopes must not be empty");
+        }
+        if !self.legal_scopes.contains(&self.requested_scope) {
+            bail!("requested approval scope is not legal");
+        }
+        if self.created_at > self.updated_at || self.expires_at <= self.created_at {
+            bail!("request timestamps are invalid");
+        }
+        if self.expires_at
+            > self.created_at + time::Duration::seconds(ttl_policy.request_ttl_seconds() as i64)
+        {
+            bail!("request expiry exceeds current TTL");
+        }
+        match (
+            &self.candidate_grant_scope_json,
+            &self.candidate_grant_scope_digest,
+        ) {
+            (None, None) => {}
+            (Some(json), Some(expected)) => {
+                if self.requested_scope == ApprovalScope::Once {
+                    bail!("once-only requests cannot carry a reusable grant candidate");
+                }
+                let grant = GrantScope::from_persistence_json(json, self.created_at, ttl_policy)?;
+                if grant.grant_scope_digest() != expected {
+                    bail!("candidate grant scope digest mismatch");
+                }
+            }
+            _ => bail!("candidate grant JSON and digest must be present together"),
+        }
+        match self.state {
+            ApprovalRequestLifecycle::Pending if self.effective_scope.is_some() => {
+                bail!("pending request cannot have an effective scope")
+            }
+            ApprovalRequestLifecycle::Approved | ApprovalRequestLifecycle::Consumed
+                if self.effective_scope.is_none() =>
+            {
+                bail!("approved request requires an effective scope")
+            }
+            _ => {}
+        }
+        if let Some(scope) = self.effective_scope {
+            if !self.legal_scopes.contains(&scope) {
+                bail!("effective approval scope is not legal");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ApprovalGrantRecord {
+    pub grant_id: ApprovalGrantId,
+    pub source_request_id: ScopedApprovalRequestId,
+    pub scope: GrantScope,
+    pub state: ApprovalGrantState,
+    pub use_count: u64,
+    pub revoked_at: Option<OffsetDateTime>,
+    pub revocation_actor: Option<String>,
+    pub revocation_note: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Clone)]
+pub struct ExecutionIntentRecord {
+    pub execution_id: ExecutionIdentity,
+    pub request_id: ScopedApprovalRequestId,
+    pub grant_id: Option<ApprovalGrantId>,
+    pub execution_plan_digest: SecurityDigest,
+    pub grant_scope_digest: Option<SecurityDigest>,
+    pub state: ExecutionAuditState,
+    pub state_revision: u64,
+    pub lease_nonce: LeaseNonce,
+    pub owner_token: LeaseOwnerToken,
+    pub prepared_evidence: Option<PreparedEvidenceRecord>,
+    pub activation_attempted_at: Option<OffsetDateTime>,
+    pub final_reason_code: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl fmt::Debug for ExecutionIntentRecord {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ExecutionIntentRecord")
+            .field("execution_id", &self.execution_id)
+            .field("request_id", &self.request_id)
+            .field("grant_id", &self.grant_id)
+            .field("execution_plan_digest", &self.execution_plan_digest)
+            .field("grant_scope_digest", &self.grant_scope_digest)
+            .field("state", &self.state)
+            .field("state_revision", &self.state_revision)
+            .field("lease_nonce", &self.lease_nonce)
+            .field("owner_token", &"[REDACTED]")
+            .field("prepared_evidence", &self.prepared_evidence)
+            .field("activation_attempted_at", &self.activation_attempted_at)
+            .field("final_reason_code", &self.final_reason_code)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AuditBreakerIncidentRecord {
+    pub incident_id: AuditBreakerIncidentId,
+    pub execution_id: ExecutionIdentity,
+    pub attempted_terminal_state: ExecutionAuditState,
+    pub reason_code: String,
+    pub state: AuditIncidentState,
+    pub created_at: OffsetDateTime,
+    pub resolved_at: Option<OffsetDateTime>,
+    pub resolution_actor: Option<String>,
+    pub resolution_note: Option<String>,
+}
+
+fn validate_text(label: &str, value: &str, max_bytes: usize) -> Result<()> {
+    if value.is_empty()
+        || value.len() > max_bytes
+        || value.trim() != value
+        || value.chars().any(char::is_control)
+    {
+        bail!("{label} must be trimmed, control-free, and 1..={max_bytes} bytes");
+    }
+    Ok(())
+}
+
+fn validate_optional_text(label: &str, value: Option<&str>, max_bytes: usize) -> Result<()> {
+    if let Some(value) = value {
+        validate_text(label, value, max_bytes)?;
+    }
+    Ok(())
+}
+
+fn validate_reason_codes(reason_codes: &BTreeSet<String>) -> Result<()> {
+    if reason_codes.is_empty() || reason_codes.len() > MAX_APPROVAL_REASON_CODES {
+        bail!("approval reason codes must contain 1..={MAX_APPROVAL_REASON_CODES} entries");
+    }
+    for code in reason_codes {
+        validate_text("approval reason code", code, MAX_APPROVAL_REASON_CODE_BYTES)?;
+    }
+    Ok(())
+}

@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
 use crate::{
@@ -15,6 +16,7 @@ use crate::{
 pub const DEFAULT_APPROVAL_REQUEST_TTL_SECONDS: u64 = 600;
 pub const MAX_SESSION_GRANT_TTL_SECONDS: u64 = 28_800;
 pub const MAX_EXACT_RULE_GRANT_TTL_SECONDS: u64 = 86_400;
+const MAX_GRANT_PERSISTENCE_JSON_BYTES: usize = 65_536;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalTtlPolicy {
@@ -77,7 +79,7 @@ pub struct GrantScopeInput {
     pub expires_at: OffsetDateTime,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct GrantScope {
     input: GrantScopeInput,
     grant_scope_digest: SecurityDigest,
@@ -152,6 +154,28 @@ impl GrantScope {
         &self.grant_scope_digest
     }
 
+    pub fn to_persistence_json(&self) -> Result<String> {
+        Ok(serde_json::to_string(&GrantScopePersistenceWireV1 {
+            persistence_schema_revision: 1,
+            grant: GrantScopeInputWireV1::from(&self.input),
+        })?)
+    }
+
+    pub fn from_persistence_json(
+        json: &str,
+        grant_created_at: OffsetDateTime,
+        ttl_policy: &ApprovalTtlPolicy,
+    ) -> Result<Self> {
+        if json.len() > MAX_GRANT_PERSISTENCE_JSON_BYTES {
+            bail!("grant persistence JSON exceeds 65536 bytes");
+        }
+        let wire: GrantScopePersistenceWireV1 = serde_json::from_str(json)?;
+        if wire.persistence_schema_revision != 1 {
+            bail!("grant persistence schema revision must be 1");
+        }
+        Self::new(wire.grant.into(), grant_created_at, ttl_policy)
+    }
+
     pub fn expires_at(&self) -> OffsetDateTime {
         self.input.expires_at
     }
@@ -215,6 +239,98 @@ impl GrantScope {
             return GrantCoverage::AuthorityWidening;
         }
         GrantCoverage::Covered
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrantScopePersistenceWireV1 {
+    persistence_schema_revision: u16,
+    grant: GrantScopeInputWireV1,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrantScopeInputWireV1 {
+    schema_revision: u16,
+    policy_revision: String,
+    scope: ApprovalScope,
+    session_id: Option<String>,
+    workspace_id: String,
+    allowed_tool_family: String,
+    allowed_tool_family_digest: SecurityDigest,
+    process_operation: Option<ProcessOperationKind>,
+    process_executable: Option<ResourceBinding>,
+    process_contract_digest: Option<SecurityDigest>,
+    allowed_risk_classes: BTreeSet<RiskClass>,
+    approval_ceiling: ApprovalMode,
+    backend: BackendKind,
+    backend_trust_revision: String,
+    authorization_root: ResourceBinding,
+    mount_ceiling: Vec<MountRule>,
+    network_ceiling: NetworkMode,
+    environment_ceiling: EnvironmentPolicy,
+    resource_ceiling: ResourceLimits,
+    brokered_writeback: bool,
+    normalized_action_digest: Option<SecurityDigest>,
+    expires_at: OffsetDateTime,
+}
+
+impl From<&GrantScopeInput> for GrantScopeInputWireV1 {
+    fn from(input: &GrantScopeInput) -> Self {
+        Self {
+            schema_revision: input.schema_revision,
+            policy_revision: input.policy_revision.clone(),
+            scope: input.scope,
+            session_id: input.session_id.clone(),
+            workspace_id: input.workspace_id.clone(),
+            allowed_tool_family: input.allowed_tool_family.clone(),
+            allowed_tool_family_digest: input.allowed_tool_family_digest.clone(),
+            process_operation: input.process_operation,
+            process_executable: input.process_executable.clone(),
+            process_contract_digest: input.process_contract_digest.clone(),
+            allowed_risk_classes: input.allowed_risk_classes.clone(),
+            approval_ceiling: input.approval_ceiling,
+            backend: input.backend,
+            backend_trust_revision: input.backend_trust_revision.clone(),
+            authorization_root: input.authorization_root.clone(),
+            mount_ceiling: input.mount_ceiling.clone(),
+            network_ceiling: input.network_ceiling,
+            environment_ceiling: input.environment_ceiling.clone(),
+            resource_ceiling: input.resource_ceiling.clone(),
+            brokered_writeback: input.brokered_writeback,
+            normalized_action_digest: input.normalized_action_digest.clone(),
+            expires_at: input.expires_at,
+        }
+    }
+}
+
+impl From<GrantScopeInputWireV1> for GrantScopeInput {
+    fn from(input: GrantScopeInputWireV1) -> Self {
+        Self {
+            schema_revision: input.schema_revision,
+            policy_revision: input.policy_revision,
+            scope: input.scope,
+            session_id: input.session_id,
+            workspace_id: input.workspace_id,
+            allowed_tool_family: input.allowed_tool_family,
+            allowed_tool_family_digest: input.allowed_tool_family_digest,
+            process_operation: input.process_operation,
+            process_executable: input.process_executable,
+            process_contract_digest: input.process_contract_digest,
+            allowed_risk_classes: input.allowed_risk_classes,
+            approval_ceiling: input.approval_ceiling,
+            backend: input.backend,
+            backend_trust_revision: input.backend_trust_revision,
+            authorization_root: input.authorization_root,
+            mount_ceiling: input.mount_ceiling,
+            network_ceiling: input.network_ceiling,
+            environment_ceiling: input.environment_ceiling,
+            resource_ceiling: input.resource_ceiling,
+            brokered_writeback: input.brokered_writeback,
+            normalized_action_digest: input.normalized_action_digest,
+            expires_at: input.expires_at,
+        }
     }
 }
 

@@ -1,3 +1,4 @@
+mod approval_authority_store;
 mod approval_request_store;
 mod autonomy_store;
 mod background_job_store;
@@ -78,6 +79,15 @@ pub use knowledge_check_store::{
     KnowledgeCheckProbe, KnowledgeCheckState, KnowledgeCheckStorePort,
 };
 
+pub use approval_authority_store::{
+    validate_recovery_candidate_limit, AdvanceExecutionCommand, AdvanceExecutionOutcome,
+    ApprovalAuthorityStorePort, ApprovalDecision, BeginExecutionIntentCommand,
+    BeginExecutionIntentOutcome, BreakerMutationOutcome, CreateScopedApprovalOutcome,
+    DecideScopedApprovalCommand, DecideScopedApprovalOutcome, EffectAdmissionOutcome,
+    EffectAdmissionSnapshot, ExecutionAuthority, GrantRevocationOutcome, OpenAuditBreakerCommand,
+    RepairAuditBreakerCommand, ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand,
+    TransitionScopedRequestCommand, TransitionScopedRequestOutcome, MAX_RECOVERY_CANDIDATE_LIMIT,
+};
 pub use approval_request_store::{ApprovalRequestStorePort, ApprovalResolutionAttempt};
 pub use autonomy_store::AutonomyStorePort;
 pub use background_job_store::{

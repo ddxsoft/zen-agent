@@ -1,5 +1,6 @@
 mod approval;
 mod approval_authority;
+mod approval_lifecycle;
 mod autonomy;
 mod background_job;
 mod budget;
@@ -96,6 +97,16 @@ pub use approval_authority::{
     ApprovalTtlPolicy, GrantCoverage, GrantCoverageRequest, GrantScope, GrantScopeInput,
     DEFAULT_APPROVAL_REQUEST_TTL_SECONDS, MAX_EXACT_RULE_GRANT_TTL_SECONDS,
     MAX_SESSION_GRANT_TTL_SECONDS,
+};
+pub use approval_lifecycle::{
+    ApprovalAuditEventId, ApprovalGrantId, ApprovalGrantRecord, ApprovalGrantState,
+    ApprovalRequestLifecycle, AuditBreakerHealth, AuditBreakerIncidentId,
+    AuditBreakerIncidentRecord, AuditIncidentState, ExecutionAuditEventId, ExecutionAuditState,
+    ExecutionIntentRecord, RedactedApprovalSummary, ScopedApprovalRequestId,
+    ScopedApprovalRequestRecord, APPROVAL_AUTHORITY_RUNTIME_EPOCH,
+    APPROVAL_AUTHORITY_SCHEMA_REVISION, MAX_APPROVAL_ACTOR_BYTES, MAX_APPROVAL_IDENTITY_BYTES,
+    MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODES, MAX_APPROVAL_REASON_CODE_BYTES,
+    MAX_APPROVAL_SUMMARY_FIELD_BYTES, MAX_APPROVAL_TOOL_NAME_BYTES,
 };
 pub use autonomy::{
     AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventId, AutonomyAuditEventKind,

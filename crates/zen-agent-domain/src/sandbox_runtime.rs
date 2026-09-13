@@ -722,6 +722,21 @@ pub struct PreparedEvidenceRecord {
 }
 
 impl PreparedEvidenceRecord {
+    pub fn from_persisted_parts(
+        bytes: Vec<u8>,
+        expected_digest: &SecurityDigest,
+    ) -> Result<Self, SandboxRuntimeError> {
+        if bytes.len() > MAX_PERSISTED_JSON_BYTES || raw_digest(&bytes) != *expected_digest {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::LeaseStateInvalid,
+            ));
+        }
+        Ok(Self {
+            bytes,
+            persistence_digest: expected_digest.clone(),
+        })
+    }
+
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
