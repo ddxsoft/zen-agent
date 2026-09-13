@@ -353,7 +353,7 @@ fn deterministic_create_recovery_identity() {
     let expected_digest = format!(
         "{:x}",
         Sha256::digest(
-            b"prepared\0service-a\000000000-0000-4000-8000-000000000001\000000000-0000-4000-8000-000000000002\07"
+            b"prepared\x00service-a\x0000000000-0000-4000-8000-000000000001\x0000000000-0000-4000-8000-000000000002\x007"
         )
     );
     assert_eq!(first.name(), format!("zen-m2-{}", &expected_digest[..40]));
@@ -504,7 +504,8 @@ fn stopped_inspect_rejects_every_security_projection_widening() {
     )
     .unwrap();
 
-    let mutations: Vec<(&str, Box<dyn Fn(&mut serde_json::Value)>)> = vec![
+    type InspectMutation = (&'static str, Box<dyn Fn(&mut serde_json::Value)>);
+    let mutations: Vec<InspectMutation> = vec![
         (
             "running",
             Box::new(|v| v["State"]["Running"] = serde_json::json!(true)),
@@ -1394,7 +1395,16 @@ async fn prepare_retains_only_a_stopped_container_and_emits_restorable_evidence(
     *cleanup.absent.lock().unwrap() = true;
     let snapshot_entry = snapshot_root.join("src").join("tool");
     let mut permissions = std::fs::metadata(&snapshot_entry).unwrap().permissions();
-    permissions.set_readonly(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(permissions.mode() | 0o200);
+    }
+    #[cfg(windows)]
+    {
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+    }
     std::fs::set_permissions(&snapshot_entry, permissions).unwrap();
     std::fs::write(snapshot_entry, b"changed").unwrap();
     assert_eq!(

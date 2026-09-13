@@ -1769,6 +1769,7 @@ fn snapshot_swap_check() -> (bool, bool, String) {
     )
 }
 
+#[allow(clippy::too_many_arguments)] // Live probe inputs remain explicit for auditability.
 fn run_disposable_probe_checks(
     cli: &str,
     endpoint: &str,
@@ -3403,6 +3404,7 @@ fn failed_probe(reason: &str) -> ProbeResult {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // Retry preserves the complete immutable probe invocation.
 fn docker_probe_retry(
     cli: &str,
     endpoint: &str,
@@ -3615,6 +3617,7 @@ fn labeled_artifact_inventory(cli: &str, endpoint: &str, control_root: &Path) ->
     artifacts
 }
 
+#[allow(clippy::too_many_arguments)] // Fixture mirrors the complete Docker create boundary.
 fn create_probe_container(
     cli: &str,
     endpoint: &str,
@@ -3718,6 +3721,7 @@ fn docker_raw_allow_empty(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // Probe inputs remain explicit for evidence review.
 fn docker_probe(
     cli: &str,
     endpoint: &str,

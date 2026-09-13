@@ -116,7 +116,16 @@ fn seals_regular_inputs_and_empty_directories_without_writable_source_mounts() {
     sealed.revalidate().unwrap();
     let control = sealed.control_mounts()[0].host_path();
     let mut permissions = std::fs::metadata(control).unwrap().permissions();
-    permissions.set_readonly(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(permissions.mode() | 0o200);
+    }
+    #[cfg(windows)]
+    {
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+    }
     std::fs::set_permissions(control, permissions).unwrap();
     std::fs::write(control, b"changed").unwrap();
     assert!(sealed.revalidate().is_err());
@@ -175,21 +184,20 @@ fn rejects_links_traversal_collisions_and_exact_limit_overflow() {
     let store = DockerSnapshotStore::new(policy(service.path()), 4).unwrap();
     let execution = ExecutionIdentity::new();
 
-    for path in [outside.path().to_path_buf()] {
-        let approved = ResourceBinding::new(
-            display_path(&path),
-            ResourceIdentity::snapshot(digest(b"missing")).unwrap(),
+    let path = outside.path().to_path_buf();
+    let approved = ResourceBinding::new(
+        display_path(&path),
+        ResourceIdentity::snapshot(digest(b"missing")).unwrap(),
+    )
+    .unwrap();
+    assert!(store
+        .seal(
+            &execution,
+            source.path(),
+            &[DockerSnapshotRequest::new(approved, 8, 1).unwrap()],
+            8,
         )
-        .unwrap();
-        assert!(store
-            .seal(
-                &execution,
-                source.path(),
-                &[DockerSnapshotRequest::new(approved, 8, 1).unwrap()],
-                8,
-            )
-            .is_err());
-    }
+        .is_err());
 
     let approved = ResourceBinding::new(
         display_path(&source.path().join("a.txt")),

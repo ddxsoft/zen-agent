@@ -278,7 +278,7 @@ fn verify_static_dynamic_segment(
     const DT_AUDIT: i64 = 0x6fff_fefc;
     const DT_AUXILIARY: i64 = 0x7fff_fffd;
     const DT_FILTER: i64 = 0x7fff_ffff;
-    if size == 0 || size % 16 != 0 {
+    if size == 0 || !size.is_multiple_of(16) {
         return Err(InitError::Bundle);
     }
     let end = offset.checked_add(size).ok_or(InitError::Bundle)?;
@@ -378,7 +378,7 @@ where
                     .map_err(|_| InitError::Io)?;
                 child_stdin.shutdown().await.map_err(|_| InitError::Io)
             });
-            let frame_bytes = limits.max_frame_bytes().min(64 * 1024).max(1);
+            let frame_bytes = limits.max_frame_bytes().clamp(1, 64 * 1024);
             let output_limit =
                 usize::try_from(max_output_bytes).map_err(|_| InitError::OutputLimit)?;
             let mut stdout_buffer = vec![0_u8; frame_bytes];

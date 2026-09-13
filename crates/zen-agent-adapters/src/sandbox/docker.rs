@@ -352,6 +352,10 @@ pub struct DockerServiceRootPolicy {
     pub allowed_write_principals: BTreeSet<String>,
 }
 
+type PreparedLease = Arc<tokio::sync::Mutex<DockerPreparedLease>>;
+type PreparedLeaseRegistry = Arc<tokio::sync::Mutex<HashMap<String, Option<PreparedLease>>>>;
+type PendingPreparedActivation<T, E, C> = (DockerSandboxRuntime<T, E>, PreparedLease, Arc<C>);
+
 pub struct DockerSandboxRuntime<T, E> {
     config: DockerSandboxProfileConfig,
     service_root: DockerServiceRootPolicy,
@@ -359,9 +363,7 @@ pub struct DockerSandboxRuntime<T, E> {
     environment_provider_digest: SecurityDigest,
     transport: Arc<T>,
     environment_provider: Arc<E>,
-    prepared: Arc<
-        tokio::sync::Mutex<HashMap<String, Option<Arc<tokio::sync::Mutex<DockerPreparedLease>>>>>,
-    >,
+    prepared: PreparedLeaseRegistry,
     sessions: Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<RuntimeSession>>>>>,
     completed_sessions: Arc<tokio::sync::Mutex<HashMap<String, CompletedSession>>>,
     completed_leases: Arc<tokio::sync::Mutex<HashMap<String, SecurityDigest>>>,
@@ -386,11 +388,7 @@ where
     E: DockerActivationEnvironmentProvider + 'static,
     C: DockerRecoveryControl + 'static,
 {
-    pending: Option<(
-        DockerSandboxRuntime<T, E>,
-        Arc<tokio::sync::Mutex<DockerPreparedLease>>,
-        Arc<C>,
-    )>,
+    pending: Option<PendingPreparedActivation<T, E, C>>,
 }
 
 impl<T, E, C> PreparedActivationCancellationGuard<T, E, C>

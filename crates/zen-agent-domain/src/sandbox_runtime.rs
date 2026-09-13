@@ -1038,7 +1038,7 @@ impl PreparedSandboxEvidence {
 
 fn validate_prepared_resources(
     plan: &SandboxExecutionPlan,
-    prepared: &mut Vec<PreparedResourceBinding>,
+    prepared: &mut [PreparedResourceBinding],
 ) -> Result<(), SandboxRuntimeError> {
     let mut expected = plan
         .approved_resource_bindings()

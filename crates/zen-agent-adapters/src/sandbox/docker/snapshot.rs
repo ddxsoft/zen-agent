@@ -1348,10 +1348,11 @@ fn reject_hardlinks(metadata: &std::fs::Metadata, file: &File) -> Result<(), San
 }
 
 fn discard_directory(path: &Path, expected_parent: &Path) {
-    if path.is_absolute() && path.parent() == Some(expected_parent) {
-        if make_tree_removable(path).is_ok() {
-            let _ = std::fs::remove_dir_all(path);
-        }
+    if path.is_absolute()
+        && path.parent() == Some(expected_parent)
+        && make_tree_removable(path).is_ok()
+    {
+        let _ = std::fs::remove_dir_all(path);
     }
 }
 
@@ -1393,6 +1394,7 @@ fn set_owner_private(path: &Path, directory: bool) -> Result<(), SandboxRuntimeE
         let mut permissions = std::fs::metadata(path)
             .map_err(|_| backend_unavailable())?
             .permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
         std::fs::set_permissions(path, permissions).map_err(|_| backend_unavailable())
     }

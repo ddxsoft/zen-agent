@@ -672,12 +672,10 @@ pub async fn activate_prepared_docker_one_shot<
     };
     let max_frame_bytes = usize::try_from(profile.max_input_bytes)
         .unwrap_or(usize::MAX)
-        .min(1024 * 1024)
-        .max(1);
+        .clamp(1, 1024 * 1024);
     let max_reply_bytes = usize::try_from(request.max_output_bytes())
         .unwrap_or(usize::MAX)
-        .min(16 * 1024 * 1024)
-        .max(1);
+        .clamp(1, 16 * 1024 * 1024);
     let limits = ProtocolLimits::new(64 * 1024, max_frame_bytes, max_frame_bytes, max_reply_bytes)
         .map_err(|_| start_ambiguous())?;
     let result = receive_one_shot_terminal_barrier(
@@ -771,12 +769,10 @@ pub async fn activate_prepared_docker_process_session<
     };
     let max_frame_bytes = usize::try_from(prepared.max_input_bytes())
         .unwrap_or(usize::MAX)
-        .min(1024 * 1024)
-        .max(1);
+        .clamp(1, 1024 * 1024);
     let max_reply_bytes = usize::try_from(request.max_output_bytes())
         .unwrap_or(usize::MAX)
-        .min(16 * 1024 * 1024)
-        .max(1);
+        .clamp(1, 16 * 1024 * 1024);
     let limits = ProtocolLimits::new(64 * 1024, max_frame_bytes, max_frame_bytes, max_reply_bytes)
         .map_err(|_| start_ambiguous())?;
     let session = DockerAttachedSession::start_with_expected_identity(
@@ -1257,7 +1253,12 @@ const fn bridge_response_timeout_ms(exchange_timeout_ms: u64) -> u64 {
 }
 
 const fn request_delivery_timeout_ms(exchange_timeout_ms: u64) -> u64 {
-    exchange_timeout_ms / 4 + if exchange_timeout_ms % 4 == 0 { 0 } else { 1 }
+    exchange_timeout_ms / 4
+        + if exchange_timeout_ms.is_multiple_of(4) {
+            0
+        } else {
+            1
+        }
 }
 
 fn append_bounded(

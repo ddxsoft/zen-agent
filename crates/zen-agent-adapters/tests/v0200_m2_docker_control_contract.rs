@@ -606,7 +606,7 @@ async fn canary_cleanup_recovers_malformed_create_and_inspect_failure() {
         &std::env::current_exe().unwrap(),
         &root.path().join("identity.json"),
     );
-    for mut control in [
+    for control in [
         ScriptedCanaryControl::owned(CanaryCreateOutcome::Malformed),
         ScriptedCanaryControl {
             inspect_error: true,
@@ -615,7 +615,7 @@ async fn canary_cleanup_recovers_malformed_create_and_inspect_failure() {
         ScriptedCanaryControl::owned(CanaryCreateOutcome::TransportError),
     ] {
         let error =
-            create_verified_docker_canary(&profile, &canary_recovery_identity(), &mut control)
+            create_verified_docker_canary(&profile, &canary_recovery_identity(), &control)
                 .await
                 .unwrap_err();
         assert_eq!(error.code(), SandboxErrorCode::BackendUnavailable);
@@ -630,7 +630,7 @@ async fn canary_cleanup_uncertainty_takes_precedence() {
         &std::env::current_exe().unwrap(),
         &root.path().join("identity.json"),
     );
-    for mut control in [
+    for control in [
         ScriptedCanaryControl {
             remove_error: true,
             ..ScriptedCanaryControl::owned(CanaryCreateOutcome::Valid)
@@ -649,7 +649,7 @@ async fn canary_cleanup_uncertainty_takes_precedence() {
         },
     ] {
         let error =
-            create_verified_docker_canary(&profile, &canary_recovery_identity(), &mut control)
+            create_verified_docker_canary(&profile, &canary_recovery_identity(), &control)
                 .await
                 .unwrap_err();
         assert_eq!(error.code(), SandboxErrorCode::TerminationFailed);

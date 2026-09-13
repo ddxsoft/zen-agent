@@ -1216,7 +1216,7 @@ fn plan_canonical_value(input: &SandboxExecutionPlanInput) -> CanonicalJsonValue
         ("backend_version", string(&input.backend_version)),
         ("environment", input.environment.to_canonical_value()),
         ("executable", input.executable.to_canonical_value()),
-        ("execution_id", string(&input.execution_id.to_string())),
+        ("execution_id", string(input.execution_id.to_string())),
         (
             "inputs",
             CanonicalJsonValue::Array(
