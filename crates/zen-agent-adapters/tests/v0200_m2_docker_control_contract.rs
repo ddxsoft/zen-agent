@@ -614,10 +614,9 @@ async fn canary_cleanup_recovers_malformed_create_and_inspect_failure() {
         },
         ScriptedCanaryControl::owned(CanaryCreateOutcome::TransportError),
     ] {
-        let error =
-            create_verified_docker_canary(&profile, &canary_recovery_identity(), &control)
-                .await
-                .unwrap_err();
+        let error = create_verified_docker_canary(&profile, &canary_recovery_identity(), &control)
+            .await
+            .unwrap_err();
         assert_eq!(error.code(), SandboxErrorCode::BackendUnavailable);
         assert_eq!(*control.removed.lock().unwrap(), [CANARY_ID]);
     }
@@ -648,10 +647,9 @@ async fn canary_cleanup_uncertainty_takes_precedence() {
             ..ScriptedCanaryControl::owned(CanaryCreateOutcome::Valid)
         },
     ] {
-        let error =
-            create_verified_docker_canary(&profile, &canary_recovery_identity(), &control)
-                .await
-                .unwrap_err();
+        let error = create_verified_docker_canary(&profile, &canary_recovery_identity(), &control)
+            .await
+            .unwrap_err();
         assert_eq!(error.code(), SandboxErrorCode::TerminationFailed);
         if control.foreign {
             assert!(control.removed.lock().unwrap().is_empty());
