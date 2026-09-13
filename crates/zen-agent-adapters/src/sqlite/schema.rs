@@ -4025,6 +4025,157 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
+pub(crate) async fn apply_v0200_authority_schema(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS approval_authority_metadata_v1 (
+            singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+            schema_revision INTEGER NOT NULL CHECK(schema_revision = 1),
+            runtime_epoch TEXT NOT NULL CHECK(runtime_epoch = 'v0.20.0-m3'),
+            migration_state TEXT NOT NULL CHECK(migration_state IN ('STAGED','ACTIVE')),
+            upgraded_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS scoped_approval_requests_v1 (
+            request_id TEXT PRIMARY KEY,
+            requested_execution_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            turn_id TEXT NOT NULL,
+            tool_call_id TEXT NOT NULL,
+            origin TEXT NOT NULL CHECK(origin IN ('LOCAL_INTERACTIVE','ACP','CHANNEL','SCHEDULER','LOCAL_EXECUTABLE','MCP_STDIO','REMOTE_HTTP','REMOTE_SSE')),
+            operator_routing_identity TEXT NOT NULL,
+            tool_name TEXT NOT NULL,
+            tool_descriptor_digest TEXT NOT NULL CHECK(length(tool_descriptor_digest) = 71 AND substr(tool_descriptor_digest, 1, 7) = 'sha256:' AND substr(tool_descriptor_digest, 8) NOT GLOB '*[^0-9a-f]*'),
+            risk_classes_json TEXT NOT NULL,
+            reason_codes_json TEXT NOT NULL,
+            redacted_summary_json TEXT NOT NULL,
+            backend_kind TEXT NOT NULL CHECK(backend_kind IN ('BROKERED_IN_PROCESS','REMOTE_EGRESS','DOCKER','WINDOWS_NATIVE','LINUX_NATIVE','HOST_ELEVATED')),
+            execution_plan_digest TEXT NOT NULL CHECK(length(execution_plan_digest) = 71 AND substr(execution_plan_digest, 1, 7) = 'sha256:' AND substr(execution_plan_digest, 8) NOT GLOB '*[^0-9a-f]*'),
+            candidate_grant_scope_digest TEXT CHECK(candidate_grant_scope_digest IS NULL OR (length(candidate_grant_scope_digest) = 71 AND substr(candidate_grant_scope_digest, 1, 7) = 'sha256:' AND substr(candidate_grant_scope_digest, 8) NOT GLOB '*[^0-9a-f]*')),
+            candidate_grant_scope_json TEXT,
+            requested_scope TEXT NOT NULL CHECK(requested_scope IN ('ONCE','SESSION','EXACT_RULE')),
+            legal_scopes_json TEXT NOT NULL,
+            effective_scope TEXT CHECK(effective_scope IS NULL OR effective_scope IN ('ONCE','SESSION','EXACT_RULE')),
+            policy_revision TEXT NOT NULL,
+            lifecycle_state TEXT NOT NULL CHECK(lifecycle_state IN ('PENDING','APPROVED','DENIED','EXPIRED','STALE','ORPHANED','CONSUMED')),
+            expires_at TEXT NOT NULL,
+            decision_actor TEXT,
+            decision_note TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK((candidate_grant_scope_digest IS NULL) = (candidate_grant_scope_json IS NULL))
+        );
+
+        CREATE TABLE IF NOT EXISTS approval_grants_v1 (
+            grant_id TEXT PRIMARY KEY,
+            source_request_id TEXT NOT NULL UNIQUE,
+            grant_scope_digest TEXT NOT NULL CHECK(length(grant_scope_digest) = 71 AND substr(grant_scope_digest, 1, 7) = 'sha256:' AND substr(grant_scope_digest, 8) NOT GLOB '*[^0-9a-f]*'),
+            canonical_scope_json TEXT NOT NULL,
+            grant_state TEXT NOT NULL CHECK(grant_state IN ('ACTIVE','REVOKED','EXPIRED')),
+            use_count INTEGER NOT NULL CHECK(use_count >= 0),
+            expires_at TEXT NOT NULL,
+            revoked_at TEXT,
+            revocation_actor TEXT,
+            revocation_note TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(source_request_id) REFERENCES scoped_approval_requests_v1(request_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS approval_audit_events_v1 (
+            audit_event_id TEXT PRIMARY KEY,
+            request_id TEXT NOT NULL,
+            sequence_no INTEGER NOT NULL CHECK(sequence_no >= 0),
+            event_kind TEXT NOT NULL CHECK(event_kind IN ('REQUESTED','APPROVED','DENIED','EXPIRED','STALE','ORPHANED','CONSUMED','GRANT_REVOKED')),
+            redacted_payload_json TEXT NOT NULL,
+            recorded_at TEXT NOT NULL,
+            FOREIGN KEY(request_id) REFERENCES scoped_approval_requests_v1(request_id),
+            UNIQUE(request_id, sequence_no)
+        );
+
+        CREATE TABLE IF NOT EXISTS execution_intents_v1 (
+            execution_id TEXT PRIMARY KEY,
+            request_id TEXT NOT NULL,
+            grant_id TEXT,
+            execution_plan_digest TEXT NOT NULL CHECK(length(execution_plan_digest) = 71 AND substr(execution_plan_digest, 1, 7) = 'sha256:' AND substr(execution_plan_digest, 8) NOT GLOB '*[^0-9a-f]*'),
+            grant_scope_digest TEXT CHECK(grant_scope_digest IS NULL OR (length(grant_scope_digest) = 71 AND substr(grant_scope_digest, 1, 7) = 'sha256:' AND substr(grant_scope_digest, 8) NOT GLOB '*[^0-9a-f]*')),
+            lifecycle_state TEXT NOT NULL CHECK(lifecycle_state IN ('INTENT','PREPARED','STARTING','RUNNING','SUCCEEDED','FAILED','ABORTED','START_AMBIGUOUS')),
+            state_revision INTEGER NOT NULL CHECK(state_revision >= 0),
+            lease_nonce TEXT NOT NULL,
+            owner_token_secret TEXT NOT NULL,
+            prepared_evidence_bytes BLOB,
+            prepared_evidence_digest TEXT CHECK(prepared_evidence_digest IS NULL OR (length(prepared_evidence_digest) = 71 AND substr(prepared_evidence_digest, 1, 7) = 'sha256:' AND substr(prepared_evidence_digest, 8) NOT GLOB '*[^0-9a-f]*')),
+            activation_attempted_at TEXT,
+            final_reason_code TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK((grant_id IS NULL) = (grant_scope_digest IS NULL)),
+            CHECK((prepared_evidence_bytes IS NULL) = (prepared_evidence_digest IS NULL)),
+            FOREIGN KEY(request_id) REFERENCES scoped_approval_requests_v1(request_id),
+            FOREIGN KEY(grant_id) REFERENCES approval_grants_v1(grant_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS execution_audit_events_v1 (
+            audit_event_id TEXT PRIMARY KEY,
+            execution_id TEXT NOT NULL,
+            sequence_no INTEGER NOT NULL CHECK(sequence_no >= 0),
+            event_kind TEXT NOT NULL CHECK(event_kind IN ('INTENT_RECORDED','PREPARED_RECORDED','STARTING_RECORDED','RUNNING_RECORDED','SUCCEEDED','FAILED','ABORTED','START_AMBIGUOUS')),
+            redacted_payload_json TEXT NOT NULL,
+            recorded_at TEXT NOT NULL,
+            FOREIGN KEY(execution_id) REFERENCES execution_intents_v1(execution_id),
+            UNIQUE(execution_id, sequence_no)
+        );
+
+        CREATE TABLE IF NOT EXISTS effect_audit_breaker_v1 (
+            singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+            breaker_state TEXT NOT NULL CHECK(breaker_state IN ('UNKNOWN','OPEN','CLOSED')),
+            epoch INTEGER NOT NULL CHECK(epoch >= 0),
+            reason_code TEXT,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS audit_breaker_incidents_v1 (
+            incident_id TEXT PRIMARY KEY,
+            execution_id TEXT NOT NULL UNIQUE,
+            attempted_terminal_state TEXT NOT NULL CHECK(attempted_terminal_state IN ('SUCCEEDED','FAILED','ABORTED','START_AMBIGUOUS')),
+            reason_code TEXT NOT NULL,
+            incident_state TEXT NOT NULL CHECK(incident_state IN ('UNRESOLVED','RESOLVED')),
+            created_at TEXT NOT NULL,
+            resolved_at TEXT,
+            resolution_actor TEXT,
+            resolution_note TEXT,
+            FOREIGN KEY(execution_id) REFERENCES execution_intents_v1(execution_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS legacy_remembered_approval_audit_v1 (
+            legacy_record_id TEXT PRIMARY KEY,
+            profile_id TEXT,
+            source_identity_digest TEXT NOT NULL CHECK(length(source_identity_digest) = 71 AND substr(source_identity_digest, 1, 7) = 'sha256:' AND substr(source_identity_digest, 8) NOT GLOB '*[^0-9a-f]*'),
+            source_decision TEXT NOT NULL,
+            migration_state TEXT NOT NULL CHECK(migration_state = 'LEGACY_INACTIVE'),
+            source_created_at TEXT NOT NULL,
+            migrated_at TEXT NOT NULL
+        );
+
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_scoped_approval_requests_v1_call
+          ON scoped_approval_requests_v1(task_id, session_id, turn_id, tool_call_id);
+        CREATE INDEX IF NOT EXISTS ix_scoped_approval_requests_v1_state_expiry
+          ON scoped_approval_requests_v1(lifecycle_state, expires_at);
+        CREATE INDEX IF NOT EXISTS ix_approval_grants_v1_active_digest_expiry
+          ON approval_grants_v1(grant_scope_digest, expires_at) WHERE grant_state='ACTIVE';
+        CREATE INDEX IF NOT EXISTS ix_execution_intents_v1_recovery
+          ON execution_intents_v1(lifecycle_state, updated_at, execution_id)
+          WHERE lifecycle_state IN ('INTENT','PREPARED','STARTING','RUNNING');
+        CREATE INDEX IF NOT EXISTS ix_audit_breaker_incidents_v1_unresolved
+          ON audit_breaker_incidents_v1(created_at, execution_id) WHERE incident_state='UNRESOLVED';
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 async fn ensure_column(
     pool: &SqlitePool,
     table_name: &str,

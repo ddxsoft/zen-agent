@@ -163,7 +163,7 @@ pub use sandbox::docker::{
     DockerVersionIdentity, ProcessDockerCliTransport, ResolvedActivationEnvironment, INIT_PATH,
 };
 #[cfg(feature = "full")]
-pub use sqlite::{SqliteFrontierFaultPoint, SqliteRuntimeStateStore};
+pub use sqlite::{SqliteApprovalAuthorityStore, SqliteFrontierFaultPoint, SqliteRuntimeStateStore};
 #[cfg(feature = "full")]
 pub use tools::{
     apply_native_fs_edit, apply_native_fs_patch, bounded_sanitized_tool_output_projection,

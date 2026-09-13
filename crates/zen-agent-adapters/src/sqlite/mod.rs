@@ -1,4 +1,6 @@
+mod approval_authority_store;
 mod approval_request_store;
+pub use approval_authority_store::SqliteApprovalAuthorityStore;
 mod autonomy_store;
 mod background_job_store;
 mod budget_ledger;
