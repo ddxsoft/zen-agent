@@ -25,9 +25,8 @@ pub enum ApprovalMigrationKind {
     AlreadyFenced,
 }
 
-#[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ApprovalMigrationFaultPoint {
+enum ApprovalMigrationFaultPoint {
     AfterBackupVerified,
     AfterStagedComplete,
     AfterSourceRenamed,
@@ -103,19 +102,33 @@ impl Layout {
     }
 }
 
+/// Migrates an approval-authority database into the v0.20.0 fenced layout.
+///
+/// Migration fault injection is private test machinery and cannot be imported
+/// by downstream crates:
+///
+/// ```compile_fail
+/// use zen_agent_adapters::{
+///     ApprovalMigrationFaultPoint,
+///     migrate_approval_authority_v0200_with_fault_for_test,
+/// };
+/// ```
 pub async fn migrate_approval_authority_v0200(
     configured_path: &Path,
 ) -> Result<ApprovalMigrationOutcome> {
     migrate_approval_authority_v0200_inner(configured_path, None).await
 }
 
-#[doc(hidden)]
-pub async fn migrate_approval_authority_v0200_with_fault_for_test(
+#[cfg(test)]
+async fn migrate_approval_authority_v0200_with_fault(
     configured_path: &Path,
     fault: ApprovalMigrationFaultPoint,
 ) -> Result<ApprovalMigrationOutcome> {
     migrate_approval_authority_v0200_inner(configured_path, Some(fault)).await
 }
+
+#[cfg(test)]
+mod tests;
 
 async fn migrate_approval_authority_v0200_inner(
     configured_path: &Path,

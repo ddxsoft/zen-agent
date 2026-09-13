@@ -11,13 +11,12 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalAuditEventId, ApprovalGrantId, ApprovalGrantRecord, ApprovalGrantState,
     ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy, AuditBreakerHealth,
-    AuditBreakerIncidentId, AuditBreakerIncidentRecord, AuditIncidentState, BackendKind,
-    ExecutionAuditEventId, ExecutionAuditState, ExecutionIdentity, ExecutionIntentRecord,
-    ExecutionOrigin, GrantCoverage, GrantScope, LeaseNonce, LeaseOwnerToken,
-    PreparedEvidenceRecord, RedactedApprovalSummary, ScopedApprovalRequestId,
-    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId, MAX_APPROVAL_ACTOR_BYTES,
-    MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODE_BYTES, MAX_EXACT_RULE_GRANT_TTL_SECONDS,
-    MAX_SESSION_GRANT_TTL_SECONDS,
+    AuditBreakerIncidentId, BackendKind, ExecutionAuditEventId, ExecutionAuditState,
+    ExecutionIdentity, ExecutionIntentRecord, ExecutionOrigin, GrantCoverage, GrantScope,
+    LeaseNonce, LeaseOwnerToken, PreparedEvidenceRecord, RedactedApprovalSummary,
+    ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
+    MAX_APPROVAL_ACTOR_BYTES, MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODE_BYTES,
+    MAX_EXACT_RULE_GRANT_TTL_SECONDS, MAX_SESSION_GRANT_TTL_SECONDS,
 };
 use zen_agent_ports::{
     validate_recovery_candidate_limit, AdvanceExecutionCommand, AdvanceExecutionOutcome,
@@ -29,21 +28,30 @@ use zen_agent_ports::{
     TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
 };
 
-use super::schema;
-
 const LOCAL_AUDIT_HEALTH_UNKNOWN: u8 = 0;
 const LOCAL_AUDIT_HEALTH_OPEN: u8 = 1;
 const LOCAL_AUDIT_HEALTH_CLOSED: u8 = 2;
 const TERMINAL_AUDIT_COMMIT_MARKER: &str = "approval.internal.terminal_audit_breaker_committed";
 
+/// SQLite-backed approval authority storage.
+///
+/// Test-only construction and admission reset hooks must not be part of the
+/// production API:
+///
+/// ```compile_fail
+/// use zen_agent_adapters::SqliteApprovalAuthorityStore;
+/// let _ = SqliteApprovalAuthorityStore::from_verified_pool_for_test;
+/// ```
+///
+/// ```compile_fail
+/// use zen_agent_adapters::SqliteApprovalAuthorityStore;
+/// let _ = SqliteApprovalAuthorityStore::initialize_closed_admission_for_test;
+/// ```
 #[derive(Debug, Clone)]
 pub struct SqliteApprovalAuthorityStore {
     pub(crate) pool: SqlitePool,
     pub(crate) ttl_policy: ApprovalTtlPolicy,
     pub(crate) local_audit_health: Arc<AtomicU8>,
-    intent_audit_fault: Arc<AtomicU8>,
-    terminal_audit_fault: Arc<AtomicU8>,
-    breaker_write_fault: Arc<AtomicU8>,
 }
 
 impl SqliteApprovalAuthorityStore {
@@ -59,132 +67,7 @@ impl SqliteApprovalAuthorityStore {
             pool,
             ttl_policy,
             local_audit_health: Arc::new(AtomicU8::new(LOCAL_AUDIT_HEALTH_UNKNOWN)),
-            intent_audit_fault: Arc::new(AtomicU8::new(0)),
-            terminal_audit_fault: Arc::new(AtomicU8::new(0)),
-            breaker_write_fault: Arc::new(AtomicU8::new(0)),
         }
-    }
-
-    #[doc(hidden)]
-    pub async fn from_verified_pool_for_test(
-        pool: SqlitePool,
-        ttl_policy: ApprovalTtlPolicy,
-    ) -> Result<Self> {
-        let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
-            .fetch_one(&pool)
-            .await?;
-        if foreign_keys != 1 {
-            bail!("approval authority requires PRAGMA foreign_keys=1");
-        }
-        let journal_mode: String = sqlx::query_scalar("PRAGMA journal_mode")
-            .fetch_one(&pool)
-            .await?;
-        if !journal_mode.eq_ignore_ascii_case("wal") {
-            bail!("approval authority requires WAL journal mode");
-        }
-        schema::apply_v0200_authority_schema(&pool).await?;
-        Ok(Self {
-            pool,
-            ttl_policy,
-            local_audit_health: Arc::new(AtomicU8::new(LOCAL_AUDIT_HEALTH_UNKNOWN)),
-            intent_audit_fault: Arc::new(AtomicU8::new(0)),
-            terminal_audit_fault: Arc::new(AtomicU8::new(0)),
-            breaker_write_fault: Arc::new(AtomicU8::new(0)),
-        })
-    }
-
-    #[doc(hidden)]
-    pub async fn load_scoped_request_row_for_test(
-        &self,
-        request_id: &str,
-    ) -> Result<Option<ScopedApprovalRequestRecord>> {
-        let row = sqlx::query("SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ?")
-            .bind(request_id)
-            .fetch_optional(&self.pool)
-            .await?;
-        row.map(|row| map_scoped_request_row(row, &self.ttl_policy))
-            .transpose()
-    }
-
-    #[doc(hidden)]
-    pub async fn load_grant_row_for_test(
-        &self,
-        grant_id: &str,
-    ) -> Result<Option<ApprovalGrantRecord>> {
-        let row = sqlx::query("SELECT * FROM approval_grants_v1 WHERE grant_id = ?")
-            .bind(grant_id)
-            .fetch_optional(&self.pool)
-            .await?;
-        row.map(|row| map_grant_row(row, &self.ttl_policy))
-            .transpose()
-    }
-
-    #[doc(hidden)]
-    pub async fn load_execution_intent_row_for_test(
-        &self,
-        execution_id: &str,
-    ) -> Result<Option<ExecutionIntentRecord>> {
-        let row = sqlx::query("SELECT * FROM execution_intents_v1 WHERE execution_id = ?")
-            .bind(execution_id)
-            .fetch_optional(&self.pool)
-            .await?;
-        row.map(map_execution_intent_row).transpose()
-    }
-
-    #[doc(hidden)]
-    pub async fn load_incident_row_for_test(
-        &self,
-        incident_id: &str,
-    ) -> Result<Option<AuditBreakerIncidentRecord>> {
-        let row = sqlx::query("SELECT * FROM audit_breaker_incidents_v1 WHERE incident_id = ?")
-            .bind(incident_id)
-            .fetch_optional(&self.pool)
-            .await?;
-        row.map(map_incident_row).transpose()
-    }
-
-    #[doc(hidden)]
-    pub async fn load_effect_admission_row_for_test(
-        &self,
-    ) -> Result<Option<EffectAdmissionSnapshot>> {
-        let row = sqlx::query("SELECT * FROM effect_audit_breaker_v1 WHERE singleton = 1")
-            .fetch_optional(&self.pool)
-            .await?;
-        row.map(|row| map_effect_admission_row(row, 0)).transpose()
-    }
-
-    #[doc(hidden)]
-    pub fn local_audit_health_for_test(&self) -> u8 {
-        self.local_audit_health.load(Ordering::Acquire)
-    }
-
-    #[doc(hidden)]
-    pub async fn initialize_closed_admission_for_test(&self, now: OffsetDateTime) -> Result<()> {
-        sqlx::query("INSERT INTO effect_audit_breaker_v1(singleton, breaker_state, epoch, reason_code, updated_at) VALUES (1, 'CLOSED', 1, NULL, ?) ON CONFLICT(singleton) DO UPDATE SET breaker_state='CLOSED', epoch=1, reason_code=NULL, updated_at=excluded.updated_at")
-            .bind(format_timestamp(now)?)
-            .execute(&self.pool)
-            .await?;
-        self.local_audit_health
-            .store(LOCAL_AUDIT_HEALTH_CLOSED, Ordering::Release);
-        Ok(())
-    }
-
-    #[doc(hidden)]
-    pub fn set_intent_audit_fault_for_test(&self, enabled: bool) {
-        self.intent_audit_fault
-            .store(u8::from(enabled), Ordering::Release);
-    }
-
-    #[doc(hidden)]
-    pub fn set_terminal_audit_fault_for_test(&self, enabled: bool) {
-        self.terminal_audit_fault
-            .store(u8::from(enabled), Ordering::Release);
-    }
-
-    #[doc(hidden)]
-    pub fn set_breaker_write_fault_for_test(&self, enabled: bool) {
-        self.breaker_write_fault
-            .store(u8::from(enabled), Ordering::Release);
     }
 }
 
@@ -670,9 +553,6 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
             }
 
             insert_execution_intent(&mut connection, &command, request_id, grant_id).await?;
-            if self.intent_audit_fault.load(Ordering::Acquire) != 0 {
-                bail!("approval.test.intent_audit_fault");
-            }
             insert_execution_event(&mut connection, &command.execution_id, 0, "INTENT_RECORDED", command.now).await?;
             match &command.authority {
                 zen_agent_ports::ExecutionAuthority::Once { .. } => {
@@ -830,9 +710,19 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
             if changed.rows_affected() != 1 {
                 return Ok(AdvanceExecutionOutcome::Conflict);
             }
-            if command.next_state.is_terminal()
-                && self.terminal_audit_fault.load(Ordering::Acquire) != 0
-            {
+            let sequence = next_execution_sequence(&mut connection, &command.execution_id).await?;
+            let audit_result = insert_execution_event(
+                &mut connection,
+                &command.execution_id,
+                sequence,
+                execution_event_label(command.next_state)?,
+                command.now,
+            )
+            .await;
+            if let Err(error) = audit_result {
+                if !command.next_state.is_terminal() {
+                    return Err(error);
+                }
                 sqlx::query("ROLLBACK TO terminal_audit")
                     .execute(&mut *connection)
                     .await?;
@@ -841,9 +731,6 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                     .await?;
                 self.local_audit_health
                     .store(LOCAL_AUDIT_HEALTH_OPEN, Ordering::Release);
-                if self.breaker_write_fault.load(Ordering::Acquire) != 0 {
-                    bail!("approval.audit_breaker_persistence_failed");
-                }
                 insert_incident(
                     &mut connection,
                     &command.execution_id,
@@ -864,15 +751,6 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                 }
                 bail!(TERMINAL_AUDIT_COMMIT_MARKER);
             }
-            let sequence = next_execution_sequence(&mut connection, &command.execution_id).await?;
-            insert_execution_event(
-                &mut connection,
-                &command.execution_id,
-                sequence,
-                execution_event_label(command.next_state)?,
-                command.now,
-            )
-            .await?;
             if command.next_state.is_terminal() {
                 sqlx::query("UPDATE audit_breaker_incidents_v1 SET incident_state='RESOLVED', resolved_at=?, resolution_actor='runtime', resolution_note='terminal audit recovered' WHERE execution_id=? AND incident_state='UNRESOLVED'")
                     .bind(format_timestamp(command.now)?)
@@ -1726,50 +1604,6 @@ pub(crate) fn map_execution_intent_row(
     })
 }
 
-pub(crate) fn map_incident_row(row: sqlx::sqlite::SqliteRow) -> Result<AuditBreakerIncidentRecord> {
-    let attempted_terminal_state =
-        parse_execution_state(row.try_get::<&str, _>("attempted_terminal_state")?)?;
-    if !attempted_terminal_state.is_terminal() {
-        bail!("audit incident attempted state must be terminal");
-    }
-    let state = parse_incident_state(row.try_get::<&str, _>("incident_state")?)?;
-    let resolved_at = optional_timestamp(&row, "resolved_at")?;
-    let resolution_actor: Option<String> = row.try_get("resolution_actor")?;
-    let resolution_note: Option<String> = row.try_get("resolution_note")?;
-    let reason_code: String = row.try_get("reason_code")?;
-    validate_text(
-        "audit incident reason code",
-        &reason_code,
-        MAX_APPROVAL_REASON_CODE_BYTES,
-    )?;
-    validate_optional_text(
-        "resolution actor",
-        resolution_actor.as_deref(),
-        MAX_APPROVAL_ACTOR_BYTES,
-    )?;
-    validate_optional_text(
-        "resolution note",
-        resolution_note.as_deref(),
-        MAX_APPROVAL_NOTE_BYTES,
-    )?;
-    if (state == AuditIncidentState::Resolved)
-        != (resolved_at.is_some() && resolution_actor.is_some() && resolution_note.is_some())
-    {
-        bail!("audit incident resolution fields do not match state");
-    }
-    Ok(AuditBreakerIncidentRecord {
-        incident_id: AuditBreakerIncidentId::parse(row.try_get::<&str, _>("incident_id")?)?,
-        execution_id: ExecutionIdentity::parse(row.try_get::<&str, _>("execution_id")?)?,
-        attempted_terminal_state,
-        reason_code,
-        state,
-        created_at: parse_timestamp(row.try_get::<&str, _>("created_at")?)?,
-        resolved_at,
-        resolution_actor,
-        resolution_note,
-    })
-}
-
 pub(crate) fn map_effect_admission_row(
     row: sqlx::sqlite::SqliteRow,
     unresolved_incidents: u64,
@@ -1901,14 +1735,6 @@ fn parse_execution_state(value: &str) -> Result<ExecutionAuditState> {
         "ABORTED" => Ok(ExecutionAuditState::Aborted),
         "START_AMBIGUOUS" => Ok(ExecutionAuditState::StartAmbiguous),
         _ => bail!("unknown execution audit state: {value}"),
-    }
-}
-
-fn parse_incident_state(value: &str) -> Result<AuditIncidentState> {
-    match value {
-        "UNRESOLVED" => Ok(AuditIncidentState::Unresolved),
-        "RESOLVED" => Ok(AuditIncidentState::Resolved),
-        _ => bail!("unknown audit incident state: {value}"),
     }
 }
 

@@ -8,7 +8,6 @@ use sqlx::Row;
 use tempfile::TempDir;
 use zen_agent_adapters::{
     create_v0192_deauthorized_rollback_copy, migrate_approval_authority_v0200,
-    migrate_approval_authority_v0200_with_fault_for_test, ApprovalMigrationFaultPoint,
     ApprovalMigrationKind, SqliteApprovalAuthorityStore, SqliteRuntimeStateStore,
 };
 use zen_agent_domain::{ApprovalTtlPolicy, AuditBreakerHealth};
@@ -175,53 +174,5 @@ async fn rollback_copy_is_explicit_non_overwriting_and_deauthorized() -> Result<
             .await
             .is_err()
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn every_exact_marker_phase_resumes_without_changing_the_verified_backup() -> Result<()> {
-    for fault in [
-        ApprovalMigrationFaultPoint::AfterBackupVerified,
-        ApprovalMigrationFaultPoint::AfterStagedComplete,
-        ApprovalMigrationFaultPoint::AfterSourceRenamed,
-        ApprovalMigrationFaultPoint::AfterFenceInstalled,
-    ] {
-        let temp = TempDir::new()?;
-        let configured = temp.path().join(format!("resume-{fault:?}.sqlite3"));
-        write_fixture(&configured).await?;
-        let source_hash = file_hash(&configured)?;
-        assert!(
-            migrate_approval_authority_v0200_with_fault_for_test(&configured, fault)
-                .await
-                .is_err()
-        );
-
-        let outcome = migrate_approval_authority_v0200(&configured).await?;
-        assert_eq!(outcome.kind, ApprovalMigrationKind::MigratedLegacy);
-        assert_eq!(
-            file_hash(&sibling(&configured, ".v0192-backup"))?,
-            source_hash
-        );
-        SqliteApprovalAuthorityStore::connect_v0200_fenced(&configured, ttl_policy()?).await?;
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn resume_refuses_pending_backup_hash_mismatch_before_rename() -> Result<()> {
-    let temp = TempDir::new()?;
-    let configured = temp.path().join("resume-mismatch.sqlite3");
-    write_fixture(&configured).await?;
-    assert!(migrate_approval_authority_v0200_with_fault_for_test(
-        &configured,
-        ApprovalMigrationFaultPoint::AfterBackupVerified,
-    )
-    .await
-    .is_err());
-    std::fs::write(sibling(&configured, ".v0192-backup.pending"), b"tampered")?;
-
-    assert!(migrate_approval_authority_v0200(&configured).await.is_err());
-    assert!(configured.is_file());
-    assert!(!sibling(&configured, ".v0192-backup").exists());
     Ok(())
 }

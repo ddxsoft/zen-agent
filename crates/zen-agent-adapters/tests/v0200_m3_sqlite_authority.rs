@@ -1,10 +1,13 @@
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
-use zen_agent_adapters::{SqliteApprovalAuthorityStore, SqliteRuntimeStateStore};
+use zen_agent_adapters::{
+    migrate_approval_authority_v0200, SqliteApprovalAuthorityStore, SqliteRuntimeStateStore,
+};
 use zen_agent_domain::{
     ApprovalMode, ApprovalRequestId, ApprovalRequestLifecycle, ApprovalRequestRecord,
     ApprovalRequestState, ApprovalScope, ApprovalSource, ApprovalTtlPolicy, BackendKind,
@@ -24,7 +27,7 @@ use zen_agent_ports::{
     TransitionScopedRequestOutcome,
 };
 
-async fn authority_pool(database_url: &str) -> Result<SqlitePool> {
+async fn raw_pool(database_url: &str) -> Result<SqlitePool> {
     let options = SqliteConnectOptions::from_str(database_url)?
         .create_if_missing(true)
         .foreign_keys(true)
@@ -36,6 +39,76 @@ async fn authority_pool(database_url: &str) -> Result<SqlitePool> {
         .await?)
 }
 
+fn configured_path(database_url: &str) -> Result<PathBuf> {
+    Ok(Path::new(
+        database_url
+            .strip_prefix("sqlite://")
+            .ok_or_else(|| anyhow::anyhow!("expected sqlite URL"))?,
+    )
+    .to_path_buf())
+}
+
+async fn authority_pool(database_url: &str) -> Result<SqlitePool> {
+    let outcome = migrate_approval_authority_v0200(&configured_path(database_url)?).await?;
+    raw_pool(&format!("sqlite://{}", outcome.database_path.display())).await
+}
+
+async fn authority_store(database_url: &str) -> Result<SqliteApprovalAuthorityStore> {
+    SqliteApprovalAuthorityStore::connect_v0200_fenced(&configured_path(database_url)?, policy())
+        .await
+}
+
+async fn verify_closed_admission(
+    store: &SqliteApprovalAuthorityStore,
+    now: time::OffsetDateTime,
+) -> Result<()> {
+    assert!(matches!(
+        store.verify_startup_audit_health(0, now).await?,
+        BreakerMutationOutcome::AlreadyApplied(ref snapshot)
+            if snapshot.health == zen_agent_domain::AuditBreakerHealth::Closed
+                && snapshot.epoch == 0
+    ));
+    Ok(())
+}
+
+async fn install_intent_audit_failure(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        "CREATE TRIGGER fail_intent_audit BEFORE INSERT ON execution_audit_events_v1 \
+         WHEN NEW.event_kind='INTENT_RECORDED' BEGIN SELECT RAISE(ABORT, 'test intent audit failure'); END",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn install_terminal_audit_failure(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        "CREATE TRIGGER fail_terminal_audit BEFORE INSERT ON execution_audit_events_v1 \
+         WHEN NEW.event_kind IN ('SUCCEEDED','FAILED','ABORTED','START_AMBIGUOUS') \
+         BEGIN SELECT RAISE(ABORT, 'test terminal audit failure'); END",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn install_breaker_write_failure(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        "CREATE TRIGGER fail_breaker_write BEFORE UPDATE ON effect_audit_breaker_v1 \
+         WHEN NEW.breaker_state='OPEN' BEGIN SELECT RAISE(ABORT, 'test breaker write failure'); END",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn drop_trigger(pool: &SqlitePool, name: &str) -> Result<()> {
+    sqlx::query(&format!("DROP TRIGGER {name}"))
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn breaker_restart_requires_verification_and_epoch_changes_on_open_and_repair() -> Result<()>
 {
@@ -44,31 +117,27 @@ async fn breaker_restart_requires_verification_and_epoch_changes_on_open_and_rep
         "sqlite://{}",
         dir.path().join("breaker-restart.db").display()
     );
-    let pool = authority_pool(&url).await?;
-    let first =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
-    first
-        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
-        .await?;
-    let reopened =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let _pool = authority_pool(&url).await?;
+    let first = authority_store(&url).await?;
+    verify_closed_admission(&first, time::OffsetDateTime::UNIX_EPOCH).await?;
+    let reopened = authority_store(&url).await?;
     assert!(matches!(
         reopened
-            .check_effect_admission(1, time::OffsetDateTime::UNIX_EPOCH)
+            .check_effect_admission(0, time::OffsetDateTime::UNIX_EPOCH)
             .await?,
         EffectAdmissionOutcome::Unknown(_)
     ));
     assert!(matches!(
         reopened
-            .verify_startup_audit_health(1, time::OffsetDateTime::UNIX_EPOCH)
+            .verify_startup_audit_health(0, time::OffsetDateTime::UNIX_EPOCH)
             .await?,
-        BreakerMutationOutcome::AlreadyApplied(ref snapshot) if snapshot.epoch == 1
+        BreakerMutationOutcome::AlreadyApplied(ref snapshot) if snapshot.epoch == 0
     ));
     assert!(matches!(
         reopened
-            .check_effect_admission(1, time::OffsetDateTime::UNIX_EPOCH)
+            .check_effect_admission(0, time::OffsetDateTime::UNIX_EPOCH)
             .await?,
-        EffectAdmissionOutcome::Admitted { epoch: 1 }
+        EffectAdmissionOutcome::Admitted { epoch: 0 }
     ));
     assert!(matches!(
         reopened
@@ -76,47 +145,46 @@ async fn breaker_restart_requires_verification_and_epoch_changes_on_open_and_rep
                 execution_id: None,
                 attempted_terminal_state: None,
                 reason_code: "approval.audit_unavailable".to_owned(),
-                expected_epoch: 1,
+                expected_epoch: 0,
                 now: time::OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1),
             })
             .await?,
-        BreakerMutationOutcome::Updated(ref snapshot) if snapshot.epoch == 2
+        BreakerMutationOutcome::Updated(ref snapshot) if snapshot.epoch == 1
     ));
-    let after_open =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let after_open = authority_store(&url).await?;
     assert!(matches!(
         after_open
-            .check_effect_admission(2, time::OffsetDateTime::UNIX_EPOCH)
+            .check_effect_admission(1, time::OffsetDateTime::UNIX_EPOCH)
             .await?,
         EffectAdmissionOutcome::Unknown(_)
     ));
     assert!(matches!(
         after_open
-            .verify_startup_audit_health(2, time::OffsetDateTime::UNIX_EPOCH)
+            .verify_startup_audit_health(1, time::OffsetDateTime::UNIX_EPOCH)
             .await?,
         BreakerMutationOutcome::AlreadyApplied(ref snapshot)
             if snapshot.health == zen_agent_domain::AuditBreakerHealth::Open
     ));
     assert!(matches!(
         after_open
-            .check_effect_admission(2, time::OffsetDateTime::UNIX_EPOCH)
+            .check_effect_admission(1, time::OffsetDateTime::UNIX_EPOCH)
             .await?,
         EffectAdmissionOutcome::Open(_)
     ));
     assert!(matches!(
         after_open
             .repair_audit_breaker(RepairAuditBreakerCommand {
-                expected_epoch: 2,
+                expected_epoch: 1,
                 actor: "operator-a".to_owned(),
                 note: "audit store repaired".to_owned(),
                 now: time::OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(2),
             })
             .await?,
-        BreakerMutationOutcome::Updated(ref snapshot) if snapshot.epoch == 3
+        BreakerMutationOutcome::Updated(ref snapshot) if snapshot.epoch == 2
     ));
     assert!(matches!(
-        after_open.check_effect_admission(2, time::OffsetDateTime::UNIX_EPOCH).await?,
-        EffectAdmissionOutcome::EpochChanged(ref snapshot) if snapshot.epoch == 3
+        after_open.check_effect_admission(1, time::OffsetDateTime::UNIX_EPOCH).await?,
+        EffectAdmissionOutcome::EpochChanged(ref snapshot) if snapshot.epoch == 2
     ));
     Ok(())
 }
@@ -129,11 +197,8 @@ async fn terminal_audit_failure_opens_one_incident_then_success_resolves_it() ->
         dir.path().join("terminal-audit.db").display()
     );
     let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
-    store
-        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
-        .await?;
+    let store = authority_store(&url).await?;
+    verify_closed_admission(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
     let running = create_running_once(&store).await?;
     let terminal = AdvanceExecutionCommand {
         execution_id: running.execution_id.clone(),
@@ -144,7 +209,7 @@ async fn terminal_audit_failure_opens_one_incident_then_success_resolves_it() ->
         reason_code: None,
         now: running.updated_at + time::Duration::seconds(1),
     };
-    store.set_terminal_audit_fault_for_test(true);
+    install_terminal_audit_failure(&pool).await?;
     assert!(store.advance_execution(terminal.clone()).await.is_err());
     assert!(store.advance_execution(terminal.clone()).await.is_err());
     assert_eq!(
@@ -165,12 +230,12 @@ async fn terminal_audit_failure_opens_one_incident_then_success_resolves_it() ->
         sqlx::query_scalar::<_, i64>("SELECT epoch FROM effect_audit_breaker_v1")
             .fetch_one(&pool)
             .await?,
-        2
+        1
     );
     assert!(matches!(
         store
             .repair_audit_breaker(RepairAuditBreakerCommand {
-                expected_epoch: 2,
+                expected_epoch: 1,
                 actor: "operator-a".to_owned(),
                 note: "too early".to_owned(),
                 now: running.updated_at + time::Duration::seconds(1),
@@ -178,7 +243,7 @@ async fn terminal_audit_failure_opens_one_incident_then_success_resolves_it() ->
             .await?,
         BreakerMutationOutcome::UnresolvedIncidents(_)
     ));
-    store.set_terminal_audit_fault_for_test(false);
+    drop_trigger(&pool, "fail_terminal_audit").await?;
     assert!(matches!(
         store.advance_execution(terminal).await?,
         AdvanceExecutionOutcome::Advanced(_)
@@ -191,12 +256,12 @@ async fn terminal_audit_failure_opens_one_incident_then_success_resolves_it() ->
     );
     assert!(matches!(
         store.repair_audit_breaker(RepairAuditBreakerCommand {
-            expected_epoch: 2,
+            expected_epoch: 1,
             actor: "operator-a".to_owned(),
             note: "terminal audit recovered".to_owned(),
             now: running.updated_at + time::Duration::seconds(2),
         }).await?,
-        BreakerMutationOutcome::Updated(ref snapshot) if snapshot.epoch == 3
+        BreakerMutationOutcome::Updated(ref snapshot) if snapshot.epoch == 2
     ));
     Ok(())
 }
@@ -209,14 +274,11 @@ async fn terminal_audit_breaker_write_failure_keeps_local_latch_open() -> Result
         dir.path().join("terminal-breaker-fault.db").display()
     );
     let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
-    store
-        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
-        .await?;
+    let store = authority_store(&url).await?;
+    verify_closed_admission(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
     let running = create_running_once(&store).await?;
-    store.set_terminal_audit_fault_for_test(true);
-    store.set_breaker_write_fault_for_test(true);
+    install_terminal_audit_failure(&pool).await?;
+    install_breaker_write_failure(&pool).await?;
     assert!(store
         .advance_execution(AdvanceExecutionCommand {
             execution_id: running.execution_id.clone(),
@@ -245,17 +307,17 @@ async fn terminal_audit_breaker_write_failure_keeps_local_latch_open() -> Result
     );
     assert!(matches!(
         store
-            .check_effect_admission(1, time::OffsetDateTime::UNIX_EPOCH)
+            .check_effect_admission(0, time::OffsetDateTime::UNIX_EPOCH)
             .await?,
         EffectAdmissionOutcome::Open(_)
     ));
-    let reopened =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    drop_trigger(&pool, "fail_breaker_write").await?;
+    let reopened = authority_store(&url).await?;
     assert!(matches!(
         reopened
-            .verify_startup_audit_health(1, time::OffsetDateTime::UNIX_EPOCH)
+            .verify_startup_audit_health(0, time::OffsetDateTime::UNIX_EPOCH)
             .await?,
-        BreakerMutationOutcome::Updated(ref snapshot) if snapshot.epoch == 2
+        BreakerMutationOutcome::Updated(ref snapshot) if snapshot.epoch == 1
     ));
     Ok(())
 }
@@ -268,16 +330,13 @@ async fn terminal_audit_failures_for_distinct_executions_create_distinct_inciden
         dir.path().join("terminal-distinct.db").display()
     );
     let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
-    store
-        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
-        .await?;
+    let store = authority_store(&url).await?;
+    verify_closed_admission(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
     let running = [
         create_running_once(&store).await?,
         create_running_once(&store).await?,
     ];
-    store.set_terminal_audit_fault_for_test(true);
+    install_terminal_audit_failure(&pool).await?;
     for record in running {
         assert!(store
             .advance_execution(AdvanceExecutionCommand {
@@ -302,7 +361,7 @@ async fn terminal_audit_failures_for_distinct_executions_create_distinct_inciden
         sqlx::query_scalar::<_, i64>("SELECT epoch FROM effect_audit_breaker_v1")
             .fetch_one(&pool)
             .await?,
-        2
+        1
     );
     Ok(())
 }
@@ -415,8 +474,7 @@ async fn reusable_request_binding_rejects_read_presentation_for_write_authority(
         dir.path().join("request-binding.db").display()
     );
     let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let store = authority_store(&url).await?;
     let (mut request, _) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
     request.tool_name = "workspace.read".to_owned();
     request.risk_classes = [RiskClass::Read].into_iter().collect();
@@ -473,8 +531,7 @@ async fn request_create_is_exactly_idempotent_and_conflicts_on_changed_binding()
         dir.path().join("request-create.db").display()
     );
     let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let store = authority_store(&url).await?;
     let request = request_fixture(time::OffsetDateTime::UNIX_EPOCH);
 
     let (first, second) = tokio::join!(
@@ -514,8 +571,7 @@ async fn request_creation_rejects_illegal_or_substituted_reusable_scope() -> Res
     let dir = tempfile::tempdir()?;
     let url = format!("sqlite://{}", dir.path().join("request-scope.db").display());
     let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let store = authority_store(&url).await?;
     let (mut fallback, _) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
     fallback.legal_scopes = [ApprovalScope::Once].into_iter().collect();
     assert!(store.create_scoped_request(fallback).await.is_err());
@@ -542,8 +598,8 @@ async fn request_terminal_transition_is_cas_idempotent_and_consumption_stays_pri
         "sqlite://{}",
         dir.path().join("request-transition.db").display()
     );
-    let pool = authority_pool(&url).await?;
-    let store = SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool, policy()).await?;
+    let _pool = authority_pool(&url).await?;
+    let store = authority_store(&url).await?;
     let request = request_fixture(time::OffsetDateTime::UNIX_EPOCH);
     store.create_scoped_request(request.clone()).await?;
     let stale = TransitionScopedRequestCommand {
@@ -604,9 +660,8 @@ async fn request_approve_deny_race_resolves_once_and_expiry_boundary_fails_close
         "sqlite://{}",
         dir.path().join("request-decision.db").display()
     );
-    let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let _pool = authority_pool(&url).await?;
+    let store = authority_store(&url).await?;
     let request = request_fixture(time::OffsetDateTime::UNIX_EPOCH);
     store.create_scoped_request(request.clone()).await?;
     let approve = DecideScopedApprovalCommand {
@@ -668,8 +723,7 @@ async fn grant_lookup_enforces_structured_coverage_shortened_ttl_and_revocation(
     let dir = tempfile::tempdir()?;
     let url = format!("sqlite://{}", dir.path().join("grant-lookup.db").display());
     let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let store = authority_store(&url).await?;
     let (request, input) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
     store.create_scoped_request(request.clone()).await?;
     store
@@ -741,8 +795,7 @@ async fn grant_shortened_ttl_expires_previously_valid_row() -> Result<()> {
         dir.path().join("grant-short-ttl.db").display()
     );
     let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let store = authority_store(&url).await?;
     let (request, input) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
     store.create_scoped_request(request.clone()).await?;
     store
@@ -785,7 +838,7 @@ async fn legacy_authority_paths_fail_closed_when_v0200_epoch_is_active() -> Resu
     let dir = tempfile::tempdir()?;
     let url = format!("sqlite://{}", dir.path().join("legacy-fence.db").display());
     let legacy = SqliteRuntimeStateStore::connect(&url).await?;
-    let pool = authority_pool(&url).await?;
+    let pool = raw_pool(&url).await?;
     let session_id = SessionId(uuid::Uuid::new_v4());
     let task_id = TaskId(uuid::Uuid::new_v4());
     sqlx::query("INSERT INTO sessions(session_id, workspace_id, lifecycle_state, created_at, updated_at) VALUES (?, 'workspace-1', 'IDLE', ?, ?)")
@@ -832,10 +885,12 @@ async fn legacy_authority_paths_fail_closed_when_v0200_epoch_is_active() -> Resu
         .remember_approval_decision(remembered.clone())
         .await?;
 
-    SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
-    sqlx::query("INSERT INTO approval_authority_metadata_v1(singleton, schema_revision, runtime_epoch, migration_state, upgraded_at) VALUES (1, 1, 'v0.20.0-m3', 'ACTIVE', '1970-01-01T00:00:00Z')")
-        .execute(&pool)
-        .await?;
+    drop(legacy);
+    pool.close().await;
+    let outcome = migrate_approval_authority_v0200(&configured_path(&url)?).await?;
+    let legacy =
+        SqliteRuntimeStateStore::connect(&format!("sqlite://{}", outcome.database_path.display()))
+            .await?;
 
     assert!(legacy
         .get_approval_request(&approval.approval_request_id)
@@ -985,7 +1040,7 @@ fn begin_once_command(
             .unwrap(),
         owner_token: zen_agent_domain::LeaseOwnerToken::parse("abcdef0123456789abcdef0123456789")
             .unwrap(),
-        expected_breaker_epoch: 1,
+        expected_breaker_epoch: 0,
         ttl_policy: policy(),
         now: request.updated_at + time::Duration::seconds(1),
     }
@@ -1009,7 +1064,7 @@ fn begin_reusable_command(
         lease_nonce: zen_agent_domain::LeaseNonce::parse(nonce).unwrap(),
         owner_token: zen_agent_domain::LeaseOwnerToken::parse("22222222222222222222222222222222")
             .unwrap(),
-        expected_breaker_epoch: 1,
+        expected_breaker_epoch: 0,
         ttl_policy: policy(),
         now: request.updated_at + time::Duration::seconds(1),
     }
@@ -1085,11 +1140,8 @@ async fn intent_once_is_atomic_idempotent_and_rolls_back_before_audit_fault() ->
     let dir = tempfile::tempdir()?;
     let url = format!("sqlite://{}", dir.path().join("intent-once.db").display());
     let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
-    store
-        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
-        .await?;
+    let store = authority_store(&url).await?;
+    verify_closed_admission(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
     let approved = approve_once(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
     let command = begin_once_command(&approved, approved.execution_plan_digest.clone());
     assert!(matches!(
@@ -1120,7 +1172,7 @@ async fn intent_once_is_atomic_idempotent_and_rolls_back_before_audit_fault() ->
     );
 
     let second = approve_once(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
-    store.set_intent_audit_fault_for_test(true);
+    install_intent_audit_failure(&pool).await?;
     let fault = begin_once_command(&second, second.execution_plan_digest.clone());
     assert!(store.begin_execution_intent(fault).await.is_err());
     assert_eq!(
@@ -1148,8 +1200,7 @@ async fn intent_reusable_counts_only_distinct_execution_identities() -> Result<(
         dir.path().join("intent-reusable.db").display()
     );
     let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let store = authority_store(&url).await?;
     let (approved, grant_id, grant_digest) = approve_reusable(&store, &pool).await?;
     let command = begin_reusable_command(
         &approved,
@@ -1164,9 +1215,7 @@ async fn intent_reusable_counts_only_distinct_execution_identities() -> Result<(
         BeginExecutionIntentOutcome::AdmissionDenied(ref snapshot)
             if snapshot.health == zen_agent_domain::AuditBreakerHealth::Unknown
     ));
-    store
-        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
-        .await?;
+    verify_closed_admission(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
     assert!(matches!(
         store.begin_execution_intent(command.clone()).await?,
         BeginExecutionIntentOutcome::Created(_)
@@ -1214,20 +1263,13 @@ async fn intent_rechecks_revocation_and_expiry_before_insert() -> Result<()> {
         dir.path().join("intent-recheck.db").display()
     );
     let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
-    store
-        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
-        .await?;
+    let store = authority_store(&url).await?;
+    verify_closed_admission(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
     let (approved, grant_id, grant_digest) = approve_reusable(&store, &pool).await?;
-    let grant = store
-        .load_grant_row_for_test(&grant_id.to_string())
-        .await?
-        .unwrap();
     store
         .revoke_grant(RevokeGrantCommand {
             grant_id: grant_id.clone(),
-            expected_updated_at: grant.updated_at,
+            expected_updated_at: approved.updated_at,
             actor: "operator-a".to_owned(),
             note: "revoke before use".to_owned(),
             now: approved.updated_at + time::Duration::seconds(1),
@@ -1271,11 +1313,9 @@ async fn intent_rechecks_revocation_and_expiry_before_insert() -> Result<()> {
 async fn lifecycle_persists_prepared_starting_running_terminal_and_recovery_state() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let url = format!("sqlite://{}", dir.path().join("lifecycle.db").display());
-    let pool = authority_pool(&url).await?;
-    let store = SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool, policy()).await?;
-    store
-        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
-        .await?;
+    let _pool = authority_pool(&url).await?;
+    let store = authority_store(&url).await?;
+    verify_closed_admission(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
     let approved = approve_once(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
     let intent = match store
         .begin_execution_intent(begin_once_command(
@@ -1387,7 +1427,7 @@ async fn schema_is_separate_fenced_and_uses_exact_tables_and_pragmas() -> Result
     let legacy_dir = tempfile::tempdir()?;
     let legacy_url = format!("sqlite://{}", legacy_dir.path().join("legacy.db").display());
     let _legacy = SqliteRuntimeStateStore::connect(&legacy_url).await?;
-    let legacy_pool = authority_pool(&legacy_url).await?;
+    let legacy_pool = raw_pool(&legacy_url).await?;
     let absent: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='approval_authority_metadata_v1'",
     )
@@ -1398,8 +1438,7 @@ async fn schema_is_separate_fenced_and_uses_exact_tables_and_pragmas() -> Result
     let dir = tempfile::tempdir()?;
     let url = format!("sqlite://{}", dir.path().join("authority.db").display());
     let pool = authority_pool(&url).await?;
-    let _store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let _store = authority_store(&url).await?;
 
     let table_rows = sqlx::query(
         "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%_v1' ORDER BY name",
@@ -1549,8 +1588,7 @@ async fn schema_digest_and_prepared_pair_checks_fail_closed() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let url = format!("sqlite://{}", dir.path().join("checks.db").display());
     let pool = authority_pool(&url).await?;
-    let _store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let _store = authority_store(&url).await?;
 
     let bad_digest = sqlx::query(
         "INSERT INTO legacy_remembered_approval_audit_v1(legacy_record_id, source_identity_digest, source_decision, migration_state, source_created_at, migrated_at) VALUES ('legacy-1', 'sha256:abc', 'APPROVED', 'LEGACY_INACTIVE', '1970-01-01T00:00:00Z', '1970-01-01T00:00:00Z')",
@@ -1596,10 +1634,11 @@ async fn schema_digest_and_prepared_pair_checks_fail_closed() -> Result<()> {
     .execute(&pool)
     .await;
     assert!(digest_mismatch.is_ok());
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    let store = authority_store(&url).await?;
     assert!(store
-        .load_execution_intent_row_for_test("550e8400-e29b-41d4-a716-446655440021")
+        .get_execution_intent(&ExecutionIdentity::parse(
+            "550e8400-e29b-41d4-a716-446655440021",
+        )?)
         .await
         .is_err());
     Ok(())
@@ -1610,15 +1649,16 @@ async fn schema_row_mapper_rejects_noncanonical_uuid_unknown_enum_and_time() -> 
     let dir = tempfile::tempdir()?;
     let url = format!("sqlite://{}", dir.path().join("mapper.db").display());
     let pool = authority_pool(&url).await?;
-    let store =
-        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
-    assert_eq!(store.local_audit_health_for_test(), 0);
+    let store = authority_store(&url).await?;
+    assert!(matches!(
+        store
+            .check_effect_admission(0, time::OffsetDateTime::UNIX_EPOCH)
+            .await?,
+        EffectAdmissionOutcome::Unknown(_)
+    ));
     let request_id = "550E8400-E29B-41D4-A716-446655440001";
     insert_request(&pool, request_id).await?;
-    assert!(store
-        .load_scoped_request_row_for_test(request_id)
-        .await
-        .is_err());
+    assert!(ScopedApprovalRequestId::parse(request_id).is_err());
 
     sqlx::query("PRAGMA ignore_check_constraints=ON")
         .execute(&pool)
@@ -1630,8 +1670,10 @@ async fn schema_row_mapper_rejects_noncanonical_uuid_unknown_enum_and_time() -> 
     sqlx::query("PRAGMA ignore_check_constraints=OFF")
         .execute(&pool)
         .await?;
+    let canonical_request_id =
+        ScopedApprovalRequestId::parse("550e8400-e29b-41d4-a716-446655440001")?;
     assert!(store
-        .load_scoped_request_row_for_test("550e8400-e29b-41d4-a716-446655440001")
+        .get_scoped_request(&canonical_request_id)
         .await
         .is_err());
 
@@ -1641,7 +1683,7 @@ async fn schema_row_mapper_rejects_noncanonical_uuid_unknown_enum_and_time() -> 
     .execute(&pool)
     .await?;
     assert!(store
-        .load_scoped_request_row_for_test("550e8400-e29b-41d4-a716-446655440001")
+        .get_scoped_request(&canonical_request_id)
         .await
         .is_err());
 
@@ -1649,7 +1691,7 @@ async fn schema_row_mapper_rejects_noncanonical_uuid_unknown_enum_and_time() -> 
         .execute(&pool)
         .await?;
     assert!(store
-        .load_scoped_request_row_for_test("550e8400-e29b-41d4-a716-446655440001")
+        .get_scoped_request(&canonical_request_id)
         .await
         .is_err());
     Ok(())

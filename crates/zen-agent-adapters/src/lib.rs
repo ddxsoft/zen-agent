@@ -165,7 +165,6 @@ pub use sandbox::docker::{
 #[cfg(feature = "full")]
 pub use sqlite::{
     create_v0192_deauthorized_rollback_copy, migrate_approval_authority_v0200,
-    migrate_approval_authority_v0200_with_fault_for_test, ApprovalMigrationFaultPoint,
     ApprovalMigrationKind, ApprovalMigrationOutcome, SqliteApprovalAuthorityStore,
     SqliteFrontierFaultPoint, SqliteRuntimeStateStore,
 };
