@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$WindowsEvidence,
-    [Parameter(Mandatory)][ValidateSet('Development')][string]$Gate
+    [string]$LinuxEvidence = '',
+    [Parameter(Mandatory)][ValidateSet('Development','CrossPlatform')][string]$Gate
 )
 
 Set-StrictMode -Version Latest
@@ -112,6 +113,23 @@ function Read-Evidence([string]$Path, [string]$HostKind) {
 }
 
 $windows = Read-Evidence $WindowsEvidence 'windows_host'
-$decision = if ($windows.status -eq 'PASS') { 'DEV_PASS' } else { 'BLOCKED' }
+$decision = if ($Gate -eq 'Development') {
+    if ($windows.status -eq 'PASS') { 'DEV_PASS' } else { 'BLOCKED' }
+} else {
+    Assert-Evidence (-not [string]::IsNullOrWhiteSpace($LinuxEvidence)) 'file_missing:linux_host'
+    $linux = Read-Evidence $LinuxEvidence 'linux_host'
+    $pairDecision = if ($windows.status -eq 'PASS' -and $linux.status -eq 'PASS') { 'PAIR_PASS' } else { 'BLOCKED' }
+    if ($pairDecision -eq 'PAIR_PASS') {
+        Assert-Evidence ([string]$windows.candidate.sha -ceq [string]$linux.candidate.sha) 'mixed_candidate_sha'
+        Assert-Evidence ([string]$windows.candidate.tree -ceq [string]$linux.candidate.tree) 'mixed_candidate_tree'
+        foreach ($field in @('repo_digest','id','manifest_digest','config_digest','identity_manifest_sha256')) {
+            Assert-Evidence ([string]$windows.image.$field -ceq [string]$linux.image.$field) "mixed_image:$field"
+        }
+        foreach ($field in @('source_sha256','command_sha256')) {
+            Assert-Evidence ([string]$windows.test.$field -ceq [string]$linux.test.$field) "mixed_test:$field"
+        }
+    }
+    $pairDecision
+}
 Write-Output "v0.20.0 M2 Docker evidence decision=$decision gate=$Gate candidate_sha=$($windows.candidate.sha)"
-if ($decision -ne 'DEV_PASS') { exit 2 }
+if ($decision -notin @('DEV_PASS','PAIR_PASS')) { exit 2 }

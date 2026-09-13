@@ -40,13 +40,23 @@ function New-Evidence([string]$HostKind) {
         blocked_reason = $null; started_at = '2026-09-12T00:00:00Z'; finished_at = '2026-09-12T00:00:01Z'
     }
 }
-function Invoke-Validator([string]$Windows, [string]$Gate = 'Development') {
+function Invoke-Validator([string]$Windows, [string]$Gate = 'Development', [string]$Linux = '') {
     $previous = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        $lines = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $validator -WindowsEvidence $Windows -Gate $Gate 2>&1
+        $arguments = @('-NoProfile','-File',$validator,'-WindowsEvidence',$Windows,'-Gate',$Gate)
+        if (-not [string]::IsNullOrWhiteSpace($Linux)) { $arguments += @('-LinuxEvidence',$Linux) }
+        $lines = & (Join-Path $PSHOME 'pwsh.exe') @arguments 2>&1
         return [pscustomobject]@{ Code = $LASTEXITCODE; Text = ($lines -join "`n") }
     } finally { $ErrorActionPreference = $previous }
+}
+function Assert-PairRejected([string]$Name, [scriptblock]$Mutate) {
+    $windows = New-Evidence 'windows_host'; $linux = New-Evidence 'linux_host'
+    & $Mutate $windows $linux
+    $windowsPath = Join-Path $tempRoot 'pair-windows.json'; $linuxPath = Join-Path $tempRoot 'pair-linux.json'
+    Write-Json $windows $windowsPath; Write-Json $linux $linuxPath
+    $result = Invoke-Validator $windowsPath 'CrossPlatform' $linuxPath
+    Assert-True ($result.Code -ne 0 -and -not $result.Text.Contains('decision=PAIR_PASS')) "pair_mutation_accepted:$Name"
 }
 function Assert-Rejected([string]$Name, [scriptblock]$Mutate) {
     $windows = New-Evidence 'windows_host'
@@ -63,6 +73,14 @@ try {
     $valid = Invoke-Validator $windowsPath
     Assert-True ($valid.Code -eq 0 -and $valid.Text.Contains('decision=DEV_PASS')) "windows_evidence_rejected:$($valid.Text)"
     Assert-True (-not $valid.Text.Contains('QUALIFIED_PASS')) 'qualification_decision_emitted'
+
+    $linuxPath = Join-Path $tempRoot 'linux.json'
+    Write-Json (New-Evidence 'linux_host') $linuxPath
+    $pair = Invoke-Validator $windowsPath 'CrossPlatform' $linuxPath
+    Assert-True ($pair.Code -eq 0 -and $pair.Text.Contains('decision=PAIR_PASS')) "complete_pair_rejected:$($pair.Text)"
+    Assert-True (-not $pair.Text.Contains('QUALIFIED_PASS')) 'pair_claimed_qualification'
+    $missingLinux = Invoke-Validator $windowsPath 'CrossPlatform'
+    Assert-True ($missingLinux.Code -ne 0 -and -not $missingLinux.Text.Contains('decision=PAIR_PASS')) 'cross_platform_without_linux_accepted'
 
     Assert-Rejected dirty { param($w,$l) $w.candidate.dirty_paths = @('changed') }
     Assert-Rejected duplicate { param($w,$l) $w.scenarios += $w.scenarios[0] }
@@ -84,9 +102,16 @@ try {
     Assert-Rejected unknown_field { param($w,$l) $w | Add-Member injected $true }
     Assert-Rejected injected_decision { param($w,$l) $w | Add-Member decision 'QUALIFIED_PASS' }
 
+    Assert-PairRejected sha { param($w,$l) $l.candidate.sha = 'd' * 40 }
+    Assert-PairRejected tree { param($w,$l) $l.candidate.tree = 'd' * 40 }
+    Assert-PairRejected image { param($w,$l) $l.image.id = 'sha256:' + ('d' * 64) }
+    Assert-PairRejected manifest { param($w,$l) $l.image.identity_manifest_sha256 = 'd' * 64 }
+    Assert-PairRejected test_source { param($w,$l) $l.test.source_sha256 = 'd' * 64 }
+    Assert-PairRejected test_command { param($w,$l) $l.test.command_sha256 = 'd' * 64 }
+
     $unknownGate = Invoke-Validator $windowsPath 'Qualification'
     Assert-True ($unknownGate.Code -ne 0 -and -not $unknownGate.Text.Contains('QUALIFIED_PASS')) 'qualification_mode_accepted'
-    Write-Output 'v0.20.0 M2 Docker evidence validator tests status=PASS cases=21 gate=windows-only-development'
+    Write-Output 'v0.20.0 M2 Docker evidence validator tests status=PASS cases=30 gates=windows-development,cross-platform-pair'
 } finally {
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }
