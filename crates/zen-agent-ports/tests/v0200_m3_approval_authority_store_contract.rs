@@ -1,13 +1,16 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
-use zen_agent_domain::{ExecutionIdentity, ScopedApprovalRequestId, ScopedApprovalRequestRecord};
+use zen_agent_domain::{
+    ApprovalTtlPolicy, ExecutionAuditState, ExecutionIdentity, LeaseNonce, LeaseOwnerToken,
+    PreparedEvidenceRecord, ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest,
+};
 use zen_agent_ports::{
     validate_recovery_candidate_limit, AdvanceExecutionCommand, AdvanceExecutionOutcome,
     ApprovalAuthorityStorePort, BeginExecutionIntentCommand, BeginExecutionIntentOutcome,
     BreakerMutationOutcome, CreateScopedApprovalOutcome, DecideScopedApprovalCommand,
     DecideScopedApprovalOutcome, EffectAdmissionOutcome, EffectAdmissionSnapshot,
-    GrantRevocationOutcome, OpenAuditBreakerCommand, RepairAuditBreakerCommand,
+    ExecutionAuthority, GrantRevocationOutcome, OpenAuditBreakerCommand, RepairAuditBreakerCommand,
     ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
     TransitionScopedRequestOutcome, MAX_RECOVERY_CANDIDATE_LIMIT,
 };
@@ -131,4 +134,52 @@ fn recovery_query_limit_is_explicitly_bounded() {
     assert!(validate_recovery_candidate_limit(256).is_ok());
     assert!(validate_recovery_candidate_limit(0).is_err());
     assert!(validate_recovery_candidate_limit(257).is_err());
+}
+
+#[test]
+fn approval_commands_debug_redacts_owner_token_and_prepared_bytes() {
+    let owner_secret = "abcdef0123456789abcdef0123456789";
+    let owner_token = LeaseOwnerToken::parse(owner_secret).unwrap();
+    let request_id =
+        ScopedApprovalRequestId::parse("550e8400-e29b-41d4-a716-446655440001").unwrap();
+    let execution_id = ExecutionIdentity::parse("550e8400-e29b-41d4-a716-446655440000").unwrap();
+    let digest = SecurityDigest::parse(
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    )
+    .unwrap();
+    let begin = BeginExecutionIntentCommand {
+        authority: ExecutionAuthority::Once { request_id },
+        execution_id: execution_id.clone(),
+        execution_plan_digest: digest,
+        expected_grant_scope_digest: None,
+        lease_nonce: LeaseNonce::parse("0123456789abcdef0123456789abcdef").unwrap(),
+        owner_token,
+        expected_breaker_epoch: 1,
+        ttl_policy: ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap(),
+        now: OffsetDateTime::UNIX_EPOCH,
+    };
+    let prepared_bytes = b"EVIDENCE_SENTINEL".to_vec();
+    let prepared = PreparedEvidenceRecord::from_persisted_parts(
+        prepared_bytes.clone(),
+        &SecurityDigest::parse(
+            "sha256:dc981418d3227d6dfd1c5fbcd84a86b01f380b88959ddc5e8cfdde3e76c85331",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let advance = AdvanceExecutionCommand {
+        execution_id,
+        expected_state: ExecutionAuditState::Intent,
+        expected_revision: 0,
+        next_state: ExecutionAuditState::Prepared,
+        prepared_evidence: Some(prepared),
+        reason_code: None,
+        now: OffsetDateTime::UNIX_EPOCH,
+    };
+
+    let raw_bytes_debug = format!("{prepared_bytes:?}");
+    for debug in [format!("{begin:?}"), format!("{advance:?}")] {
+        assert!(!debug.contains(owner_secret));
+        assert!(!debug.contains(&raw_bytes_debug));
+    }
 }

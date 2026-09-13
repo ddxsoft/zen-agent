@@ -149,6 +149,21 @@ fn evidence(
     .unwrap()
 }
 
+#[test]
+fn prepared_sandbox_evidence_debug_redacts_owner_capability() {
+    let owner_secret = "fedcba9876543210fedcba9876543210";
+    let attestation = attestation(controls(), Vec::new());
+    let plan = build_plan(&attestation, ExecutionMode::OneShot);
+    let prepared = evidence(&plan, &attestation);
+    let record = prepared.persistence_record().unwrap();
+
+    let evidence_debug = format!("{prepared:?}");
+    let record_debug = format!("{record:?}");
+    assert!(!evidence_debug.contains(owner_secret));
+    assert!(!record_debug.contains(owner_secret));
+    assert!(!record_debug.contains(&format!("{:?}", record.bytes())));
+}
+
 #[derive(Deserialize)]
 struct ErrorFixture {
     schema_revision: String,

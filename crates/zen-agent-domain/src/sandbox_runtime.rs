@@ -1,7 +1,7 @@
 //! Backend-neutral sandbox runtime lifecycle and evidence contracts.
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::marker::PhantomData;
 
 use serde::de::{SeqAccess, Visitor};
@@ -348,11 +348,43 @@ validated_token!(
     valid_hex_token,
     SandboxErrorCode::LeaseStateInvalid
 );
-validated_token!(
-    LeaseOwnerToken,
-    valid_hex_token,
-    SandboxErrorCode::LeaseStateInvalid
-);
+
+#[derive(Clone, PartialEq, Eq, Hash, Serialize)]
+#[serde(transparent)]
+pub struct LeaseOwnerToken(String);
+
+impl LeaseOwnerToken {
+    pub fn parse(value: impl Into<String>) -> Result<Self, SandboxRuntimeError> {
+        let value = value.into();
+        if !valid_hex_token(&value) {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::LeaseStateInvalid,
+            ));
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for LeaseOwnerToken {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("LeaseOwnerToken([REDACTED])")
+    }
+}
+
+impl<'de> Deserialize<'de> for LeaseOwnerToken {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::parse(value).map_err(serde::de::Error::custom)
+    }
+}
+
 validated_token!(
     SandboxArtifactIdentity,
     |value: &str| valid_opaque(value, 256),
@@ -698,7 +730,7 @@ impl ActivationBinding {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct PreparedSandboxEvidence {
     schema_revision: u16,
     lease_id: SandboxLeaseId,
@@ -715,10 +747,41 @@ pub struct PreparedSandboxEvidence {
     prepared_resources: Vec<PreparedResourceBinding>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl fmt::Debug for PreparedSandboxEvidence {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PreparedSandboxEvidence")
+            .field("schema_revision", &self.schema_revision)
+            .field("lease_id", &self.lease_id)
+            .field("execution_id", &self.execution_id)
+            .field("backend", &self.backend)
+            .field("activation", &self.activation)
+            .field("execution_plan_digest", &self.execution_plan_digest)
+            .field("attestation_digest", &self.attestation_digest)
+            .field("backend_generation", &self.backend_generation)
+            .field("nonce", &self.nonce)
+            .field("owner_token", &"[REDACTED]")
+            .field("artifact_identity", &self.artifact_identity)
+            .field("backend_finding_count", &self.backend_findings.len())
+            .field("prepared_resource_count", &self.prepared_resources.len())
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct PreparedEvidenceRecord {
     bytes: Vec<u8>,
     persistence_digest: SecurityDigest,
+}
+
+impl fmt::Debug for PreparedEvidenceRecord {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PreparedEvidenceRecord")
+            .field("bytes_len", &self.bytes.len())
+            .field("persistence_digest", &self.persistence_digest)
+            .finish()
+    }
 }
 
 impl PreparedEvidenceRecord {

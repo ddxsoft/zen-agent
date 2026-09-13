@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
 use zen_agent_domain::{
     ApprovalGrantState, ApprovalMode, ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy,
@@ -13,6 +14,10 @@ use zen_agent_domain::{
 
 fn digest(fill: char) -> SecurityDigest {
     SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
+}
+
+fn bytes_digest(bytes: &[u8]) -> SecurityDigest {
+    SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(bytes))).unwrap()
 }
 
 fn workspace_grant(now: OffsetDateTime, expires_at: OffsetDateTime) -> GrantScope {
@@ -289,6 +294,13 @@ fn opaque_prepared_evidence_restore_checks_only_bound_and_digest() {
 #[test]
 fn execution_intent_debug_redacts_owner_token() {
     let owner_secret = "abcdef0123456789abcdef0123456789";
+    let owner_token = LeaseOwnerToken::parse(owner_secret).unwrap();
+    let prepared_bytes = owner_secret.as_bytes().to_vec();
+    let prepared_evidence = PreparedEvidenceRecord::from_persisted_parts(
+        prepared_bytes.clone(),
+        &bytes_digest(&prepared_bytes),
+    )
+    .unwrap();
     let record = ExecutionIntentRecord {
         execution_id: ExecutionIdentity::parse("550e8400-e29b-41d4-a716-446655440000").unwrap(),
         request_id: ScopedApprovalRequestId::parse("550e8400-e29b-41d4-a716-446655440001").unwrap(),
@@ -298,14 +310,20 @@ fn execution_intent_debug_redacts_owner_token() {
         state: ExecutionAuditState::Intent,
         state_revision: 1,
         lease_nonce: LeaseNonce::parse("0123456789abcdef0123456789abcdef").unwrap(),
-        owner_token: LeaseOwnerToken::parse(owner_secret).unwrap(),
-        prepared_evidence: None,
+        owner_token: owner_token.clone(),
+        prepared_evidence: Some(prepared_evidence.clone()),
         activation_attempted_at: None,
         final_reason_code: None,
         created_at: OffsetDateTime::UNIX_EPOCH,
         updated_at: OffsetDateTime::UNIX_EPOCH,
     };
-    let debug = format!("{record:?}");
-    assert!(!debug.contains(owner_secret));
-    assert!(debug.contains("[REDACTED]"));
+    let raw_bytes_debug = format!("{prepared_bytes:?}");
+    for debug in [
+        format!("{owner_token:?}"),
+        format!("{prepared_evidence:?}"),
+        format!("{record:?}"),
+    ] {
+        assert!(!debug.contains(owner_secret));
+        assert!(!debug.contains(&raw_bytes_debug));
+    }
 }
