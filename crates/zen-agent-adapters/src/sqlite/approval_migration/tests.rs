@@ -42,16 +42,16 @@ fn file_hash(path: &Path) -> Result<String> {
 #[tokio::test]
 async fn every_exact_marker_phase_resumes_without_changing_the_verified_backup() -> Result<()> {
     for fault in [
-        ApprovalMigrationFaultPoint::AfterBackupVerified,
-        ApprovalMigrationFaultPoint::AfterStagedComplete,
-        ApprovalMigrationFaultPoint::AfterSourceRenameBeforeMarker,
-        ApprovalMigrationFaultPoint::AfterSourceRenamed,
-        ApprovalMigrationFaultPoint::AfterFenceDirectoryCreated,
-        ApprovalMigrationFaultPoint::AfterDatabaseInstalled,
-        ApprovalMigrationFaultPoint::AfterEpochCreated,
-        ApprovalMigrationFaultPoint::AfterFenceInstalled,
-        ApprovalMigrationFaultPoint::AfterPendingRemoved,
-        ApprovalMigrationFaultPoint::AfterMarkerRemoved,
+        ApprovalMigrationFaultPoint::BackupVerified,
+        ApprovalMigrationFaultPoint::StagedComplete,
+        ApprovalMigrationFaultPoint::SourceRenameCommittedBeforeMarker,
+        ApprovalMigrationFaultPoint::SourceRenamed,
+        ApprovalMigrationFaultPoint::FenceDirectoryCreated,
+        ApprovalMigrationFaultPoint::DatabaseInstalled,
+        ApprovalMigrationFaultPoint::EpochCreated,
+        ApprovalMigrationFaultPoint::FenceInstalled,
+        ApprovalMigrationFaultPoint::PendingRemoved,
+        ApprovalMigrationFaultPoint::MarkerRemoved,
     ] {
         let temp = TempDir::new()?;
         let configured = temp.path().join(format!("resume-{fault:?}.sqlite3"));
@@ -87,7 +87,7 @@ async fn resume_refuses_pending_backup_hash_mismatch_before_rename() -> Result<(
     write_fixture(&configured).await?;
     assert!(migrate_approval_authority_v0200_with_fault(
         &configured,
-        ApprovalMigrationFaultPoint::AfterBackupVerified,
+        ApprovalMigrationFaultPoint::BackupVerified,
     )
     .await
     .is_err());
@@ -174,7 +174,7 @@ async fn resume_promotes_only_a_valid_temporary_marker() -> Result<()> {
     write_fixture(&configured).await?;
     assert!(migrate_approval_authority_v0200_with_fault(
         &configured,
-        ApprovalMigrationFaultPoint::AfterSourceRenameBeforeMarker,
+        ApprovalMigrationFaultPoint::SourceRenameCommittedBeforeMarker,
     )
     .await
     .is_err());
@@ -191,7 +191,7 @@ async fn resume_promotes_only_a_valid_temporary_marker() -> Result<()> {
     write_fixture(&configured).await?;
     assert!(migrate_approval_authority_v0200_with_fault(
         &configured,
-        ApprovalMigrationFaultPoint::AfterBackupVerified,
+        ApprovalMigrationFaultPoint::BackupVerified,
     )
     .await
     .is_err());

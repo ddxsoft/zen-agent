@@ -27,16 +27,16 @@ pub enum ApprovalMigrationKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ApprovalMigrationFaultPoint {
-    AfterBackupVerified,
-    AfterStagedComplete,
-    AfterSourceRenameBeforeMarker,
-    AfterSourceRenamed,
-    AfterFenceDirectoryCreated,
-    AfterDatabaseInstalled,
-    AfterEpochCreated,
-    AfterFenceInstalled,
-    AfterPendingRemoved,
-    AfterMarkerRemoved,
+    BackupVerified,
+    StagedComplete,
+    SourceRenameCommittedBeforeMarker,
+    SourceRenamed,
+    FenceDirectoryCreated,
+    DatabaseInstalled,
+    EpochCreated,
+    FenceInstalled,
+    PendingRemoved,
+    MarkerRemoved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,7 +172,7 @@ async fn migrate_approval_authority_v0200_inner(
     integrity_check(&layout.pending, true).await?;
     let mut marker = marker_for(&layout, MigrationPhase::BackupVerified, source_hash, None);
     write_marker(&layout.marker, &marker)?;
-    inject_fault(fault, ApprovalMigrationFaultPoint::AfterBackupVerified)?;
+    inject_fault(fault, ApprovalMigrationFaultPoint::BackupVerified)?;
     finish_legacy_migration(&layout, &mut marker, fault).await
 }
 
@@ -236,7 +236,7 @@ async fn finish_legacy_migration(
         marker.phase = MigrationPhase::StagedComplete;
         marker.staged_sha256 = Some(hash_file(&layout.stage)?);
         write_marker(&layout.marker, marker)?;
-        inject_fault(fault, ApprovalMigrationFaultPoint::AfterStagedComplete)?;
+        inject_fault(fault, ApprovalMigrationFaultPoint::StagedComplete)?;
     }
     if marker.phase == MigrationPhase::StagedComplete {
         require_hash(&layout.source, &marker.source_sha256)?;
@@ -253,14 +253,14 @@ async fn finish_legacy_migration(
         sync_parent_directory(&layout.source)?;
         inject_fault(
             fault,
-            ApprovalMigrationFaultPoint::AfterSourceRenameBeforeMarker,
+            ApprovalMigrationFaultPoint::SourceRenameCommittedBeforeMarker,
         )?;
         marker.phase = MigrationPhase::SourceRenamed;
         write_marker(&layout.marker, marker)?;
-        inject_fault(fault, ApprovalMigrationFaultPoint::AfterSourceRenamed)?;
+        inject_fault(fault, ApprovalMigrationFaultPoint::SourceRenamed)?;
     }
     install_staged_fence(layout, marker, fault).await?;
-    inject_fault(fault, ApprovalMigrationFaultPoint::AfterFenceInstalled)?;
+    inject_fault(fault, ApprovalMigrationFaultPoint::FenceInstalled)?;
     cleanup_completed_migration(layout, marker, fault)?;
     Ok(outcome(
         layout,
@@ -375,10 +375,7 @@ async fn install_staged_fence(
         require_hash(&layout.stage, expected_staged_hash)?;
         fs::create_dir(&layout.source).context("create fenced approval directory")?;
         sync_parent_directory(&layout.source)?;
-        inject_fault(
-            fault,
-            ApprovalMigrationFaultPoint::AfterFenceDirectoryCreated,
-        )?;
+        inject_fault(fault, ApprovalMigrationFaultPoint::FenceDirectoryCreated)?;
     } else {
         require_directory_no_follow(&layout.source)?;
     }
@@ -387,7 +384,7 @@ async fn install_staged_fence(
         require_hash(&layout.stage, expected_staged_hash)?;
         fs::rename(&layout.stage, &database).context("install staged v0.20 database")?;
         sync_parent_directory(&database)?;
-        inject_fault(fault, ApprovalMigrationFaultPoint::AfterDatabaseInstalled)?;
+        inject_fault(fault, ApprovalMigrationFaultPoint::DatabaseInstalled)?;
     } else {
         require_hash(&database, expected_staged_hash)?;
         require_absent_no_follow(&layout.stage)?;
@@ -395,7 +392,7 @@ async fn install_staged_fence(
     if !path_exists_no_follow(&epoch)? {
         write_epoch(&epoch)?;
         sync_parent_directory(&epoch)?;
-        inject_fault(fault, ApprovalMigrationFaultPoint::AfterEpochCreated)?;
+        inject_fault(fault, ApprovalMigrationFaultPoint::EpochCreated)?;
     } else {
         require_regular_file_no_follow(&epoch)?;
     }
@@ -412,13 +409,13 @@ fn cleanup_completed_migration(
         require_hash(&layout.pending, &marker.source_sha256)?;
         fs::remove_file(&layout.pending)?;
         sync_parent_directory(&layout.pending)?;
-        inject_fault(fault, ApprovalMigrationFaultPoint::AfterPendingRemoved)?;
+        inject_fault(fault, ApprovalMigrationFaultPoint::PendingRemoved)?;
     }
     if path_exists_no_follow(&layout.marker)? {
         require_regular_file_no_follow(&layout.marker)?;
         fs::remove_file(&layout.marker)?;
         sync_parent_directory(&layout.marker)?;
-        inject_fault(fault, ApprovalMigrationFaultPoint::AfterMarkerRemoved)?;
+        inject_fault(fault, ApprovalMigrationFaultPoint::MarkerRemoved)?;
     }
     Ok(())
 }
