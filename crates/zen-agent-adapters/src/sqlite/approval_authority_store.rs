@@ -32,7 +32,9 @@ use zen_agent_ports::{
 use super::schema;
 
 const LOCAL_AUDIT_HEALTH_UNKNOWN: u8 = 0;
+const LOCAL_AUDIT_HEALTH_OPEN: u8 = 1;
 const LOCAL_AUDIT_HEALTH_CLOSED: u8 = 2;
+const TERMINAL_AUDIT_COMMIT_MARKER: &str = "approval.internal.terminal_audit_breaker_committed";
 
 #[derive(Clone)]
 pub struct SqliteApprovalAuthorityStore {
@@ -40,6 +42,8 @@ pub struct SqliteApprovalAuthorityStore {
     pub(crate) ttl_policy: ApprovalTtlPolicy,
     pub(crate) local_audit_health: Arc<AtomicU8>,
     intent_audit_fault: Arc<AtomicU8>,
+    terminal_audit_fault: Arc<AtomicU8>,
+    breaker_write_fault: Arc<AtomicU8>,
 }
 
 impl SqliteApprovalAuthorityStore {
@@ -66,6 +70,8 @@ impl SqliteApprovalAuthorityStore {
             ttl_policy,
             local_audit_health: Arc::new(AtomicU8::new(LOCAL_AUDIT_HEALTH_UNKNOWN)),
             intent_audit_fault: Arc::new(AtomicU8::new(0)),
+            terminal_audit_fault: Arc::new(AtomicU8::new(0)),
+            breaker_write_fault: Arc::new(AtomicU8::new(0)),
         })
     }
 
@@ -148,6 +154,18 @@ impl SqliteApprovalAuthorityStore {
     #[doc(hidden)]
     pub fn set_intent_audit_fault_for_test(&self, enabled: bool) {
         self.intent_audit_fault
+            .store(u8::from(enabled), Ordering::Release);
+    }
+
+    #[doc(hidden)]
+    pub fn set_terminal_audit_fault_for_test(&self, enabled: bool) {
+        self.terminal_audit_fault
+            .store(u8::from(enabled), Ordering::Release);
+    }
+
+    #[doc(hidden)]
+    pub fn set_breaker_write_fault_for_test(&self, enabled: bool) {
+        self.breaker_write_fault
             .store(u8::from(enabled), Ordering::Release);
     }
 }
@@ -731,6 +749,12 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                 return Ok(AdvanceExecutionOutcome::IllegalTransition);
             }
 
+            if command.next_state.is_terminal() {
+                sqlx::query("SAVEPOINT terminal_audit")
+                    .execute(&mut *connection)
+                    .await?;
+            }
+
             let next_revision = current
                 .state_revision
                 .checked_add(1)
@@ -788,6 +812,40 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
             if changed.rows_affected() != 1 {
                 return Ok(AdvanceExecutionOutcome::Conflict);
             }
+            if command.next_state.is_terminal()
+                && self.terminal_audit_fault.load(Ordering::Acquire) != 0
+            {
+                sqlx::query("ROLLBACK TO terminal_audit")
+                    .execute(&mut *connection)
+                    .await?;
+                sqlx::query("RELEASE terminal_audit")
+                    .execute(&mut *connection)
+                    .await?;
+                self.local_audit_health
+                    .store(LOCAL_AUDIT_HEALTH_OPEN, Ordering::Release);
+                if self.breaker_write_fault.load(Ordering::Acquire) != 0 {
+                    bail!("approval.audit_breaker_persistence_failed");
+                }
+                insert_incident(
+                    &mut connection,
+                    &command.execution_id,
+                    command.next_state,
+                    "approval.terminal_audit_failed",
+                    command.now,
+                )
+                .await?;
+                let snapshot = load_effect_snapshot(&mut connection, command.now).await?;
+                if snapshot.health != AuditBreakerHealth::Open {
+                    persist_breaker_open(
+                        &mut connection,
+                        snapshot.epoch,
+                        "approval.terminal_audit_failed",
+                        command.now,
+                    )
+                    .await?;
+                }
+                bail!(TERMINAL_AUDIT_COMMIT_MARKER);
+            }
             let sequence = next_execution_sequence(&mut connection, &command.execution_id).await?;
             insert_execution_event(
                 &mut connection,
@@ -797,6 +855,16 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                 command.now,
             )
             .await?;
+            if command.next_state.is_terminal() {
+                sqlx::query("UPDATE audit_breaker_incidents_v1 SET incident_state='RESOLVED', resolved_at=?, resolution_actor='runtime', resolution_note='terminal audit recovered' WHERE execution_id=? AND incident_state='UNRESOLVED'")
+                    .bind(format_timestamp(command.now)?)
+                    .bind(command.execution_id.to_string())
+                    .execute(&mut *connection)
+                    .await?;
+                sqlx::query("RELEASE terminal_audit")
+                    .execute(&mut *connection)
+                    .await?;
+            }
             let row = sqlx::query("SELECT * FROM execution_intents_v1 WHERE execution_id=?")
                 .bind(command.execution_id.to_string())
                 .fetch_one(&mut *connection)
@@ -804,7 +872,13 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
             Ok(AdvanceExecutionOutcome::Advanced(map_execution_intent_row(row)?))
         }
         .await;
-        finish_transaction(&mut connection, result).await
+        match result {
+            Err(error) if error.to_string() == TERMINAL_AUDIT_COMMIT_MARKER => {
+                sqlx::query("COMMIT").execute(&mut *connection).await?;
+                bail!("approval.terminal_audit_failed")
+            }
+            other => finish_transaction(&mut connection, other).await,
+        }
     }
 
     async fn list_recovery_candidates(&self, limit: usize) -> Result<Vec<ExecutionIntentRecord>> {
@@ -817,37 +891,188 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
     }
 
     async fn load_effect_admission(&self) -> Result<EffectAdmissionSnapshot> {
-        bail!("approval audit breaker is not implemented")
+        let mut connection = self.pool.acquire().await?;
+        load_effect_snapshot(&mut connection, OffsetDateTime::now_utc()).await
     }
 
     async fn verify_startup_audit_health(
         &self,
-        _expected_epoch: u64,
-        _now: OffsetDateTime,
+        expected_epoch: u64,
+        now: OffsetDateTime,
     ) -> Result<BreakerMutationOutcome> {
-        bail!("approval audit breaker is not implemented")
+        let mut connection = self.pool.acquire().await?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *connection)
+            .await?;
+        let result = async {
+            let snapshot = load_effect_snapshot(&mut connection, now).await?;
+            if snapshot.epoch != expected_epoch {
+                return Ok((BreakerMutationOutcome::Conflict(snapshot), None));
+            }
+            let inconsistent = snapshot.unresolved_incidents > 0
+                || terminal_audit_gap_count(&mut connection).await? > 0
+                || activated_nonterminal_count(&mut connection).await? > 0;
+            if inconsistent {
+                if snapshot.health == AuditBreakerHealth::Open {
+                    return Ok((
+                        BreakerMutationOutcome::AlreadyApplied(snapshot),
+                        Some(LOCAL_AUDIT_HEALTH_OPEN),
+                    ));
+                }
+                let updated = persist_breaker_open(
+                    &mut connection,
+                    expected_epoch,
+                    "approval.audit_integrity_failed",
+                    now,
+                )
+                .await?;
+                return Ok((
+                    BreakerMutationOutcome::Updated(updated),
+                    Some(LOCAL_AUDIT_HEALTH_OPEN),
+                ));
+            }
+            match snapshot.health {
+                AuditBreakerHealth::Closed => Ok((
+                    BreakerMutationOutcome::AlreadyApplied(snapshot),
+                    Some(LOCAL_AUDIT_HEALTH_CLOSED),
+                )),
+                AuditBreakerHealth::Open => Ok((
+                    BreakerMutationOutcome::AlreadyApplied(snapshot),
+                    Some(LOCAL_AUDIT_HEALTH_OPEN),
+                )),
+                AuditBreakerHealth::Unknown => {
+                    Ok((BreakerMutationOutcome::Conflict(snapshot), None))
+                }
+            }
+        }
+        .await;
+        let (outcome, local_state) = finish_transaction(&mut connection, result).await?;
+        if let Some(local_state) = local_state {
+            self.local_audit_health
+                .store(local_state, Ordering::Release);
+        }
+        Ok(outcome)
     }
 
     async fn check_effect_admission(
         &self,
-        _expected_epoch: u64,
-        _now: OffsetDateTime,
+        expected_epoch: u64,
+        now: OffsetDateTime,
     ) -> Result<EffectAdmissionOutcome> {
-        bail!("approval audit breaker is not implemented")
+        let mut connection = self.pool.acquire().await?;
+        let snapshot = load_effect_snapshot(&mut connection, now).await?;
+        match self.local_audit_health.load(Ordering::Acquire) {
+            LOCAL_AUDIT_HEALTH_UNKNOWN => {
+                Ok(EffectAdmissionOutcome::Unknown(EffectAdmissionSnapshot {
+                    health: AuditBreakerHealth::Unknown,
+                    ..snapshot
+                }))
+            }
+            LOCAL_AUDIT_HEALTH_OPEN => Ok(EffectAdmissionOutcome::Open(snapshot)),
+            _ if snapshot.epoch != expected_epoch => {
+                Ok(EffectAdmissionOutcome::EpochChanged(snapshot))
+            }
+            _ if snapshot.health == AuditBreakerHealth::Closed => {
+                Ok(EffectAdmissionOutcome::Admitted {
+                    epoch: snapshot.epoch,
+                })
+            }
+            _ if snapshot.health == AuditBreakerHealth::Unknown => {
+                Ok(EffectAdmissionOutcome::Unknown(snapshot))
+            }
+            _ => Ok(EffectAdmissionOutcome::Open(snapshot)),
+        }
     }
 
     async fn open_audit_breaker(
         &self,
-        _command: OpenAuditBreakerCommand,
+        command: OpenAuditBreakerCommand,
     ) -> Result<BreakerMutationOutcome> {
-        bail!("approval audit breaker is not implemented")
+        command.validate()?;
+        self.local_audit_health
+            .store(LOCAL_AUDIT_HEALTH_OPEN, Ordering::Release);
+        let mut connection = self.pool.acquire().await?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *connection)
+            .await?;
+        let result = async {
+            let before = load_effect_snapshot(&mut connection, command.now).await?;
+            if before.epoch != command.expected_epoch {
+                return Ok(BreakerMutationOutcome::Conflict(before));
+            }
+            if let (Some(execution_id), Some(terminal_state)) =
+                (&command.execution_id, command.attempted_terminal_state)
+            {
+                insert_incident(
+                    &mut connection,
+                    execution_id,
+                    terminal_state,
+                    &command.reason_code,
+                    command.now,
+                )
+                .await?;
+            }
+            if before.health == AuditBreakerHealth::Open {
+                return Ok(BreakerMutationOutcome::AlreadyApplied(
+                    load_effect_snapshot(&mut connection, command.now).await?,
+                ));
+            }
+            Ok(BreakerMutationOutcome::Updated(
+                persist_breaker_open(
+                    &mut connection,
+                    command.expected_epoch,
+                    &command.reason_code,
+                    command.now,
+                )
+                .await?,
+            ))
+        }
+        .await;
+        finish_transaction(&mut connection, result).await
     }
 
     async fn repair_audit_breaker(
         &self,
-        _command: RepairAuditBreakerCommand,
+        command: RepairAuditBreakerCommand,
     ) -> Result<BreakerMutationOutcome> {
-        bail!("approval audit breaker is not implemented")
+        validate_operator_text("repair actor", &command.actor, MAX_APPROVAL_ACTOR_BYTES)?;
+        validate_operator_text("repair note", &command.note, MAX_APPROVAL_NOTE_BYTES)?;
+        let mut connection = self.pool.acquire().await?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *connection)
+            .await?;
+        let result = async {
+            let before = load_effect_snapshot(&mut connection, command.now).await?;
+            if before.epoch != command.expected_epoch {
+                return Ok((BreakerMutationOutcome::Conflict(before), false));
+            }
+            if before.unresolved_incidents != 0 {
+                return Ok((BreakerMutationOutcome::UnresolvedIncidents(before), false));
+            }
+            if activated_nonterminal_count(&mut connection).await? != 0
+                || terminal_audit_gap_count(&mut connection).await? != 0
+            {
+                return Ok((BreakerMutationOutcome::Conflict(before), false));
+            }
+            if before.health == AuditBreakerHealth::Closed {
+                return Ok((BreakerMutationOutcome::AlreadyApplied(before), true));
+            }
+            if before.health != AuditBreakerHealth::Open {
+                return Ok((BreakerMutationOutcome::Conflict(before), false));
+            }
+            sqlx::query("UPDATE effect_audit_breaker_v1 SET breaker_state='CLOSED', epoch=epoch+1, reason_code=NULL, updated_at=? WHERE singleton=1 AND breaker_state='OPEN' AND epoch=?")
+                .bind(format_timestamp(command.now)?)
+                .bind(i64::try_from(command.expected_epoch)?)
+                .execute(&mut *connection).await?;
+            let after = load_effect_snapshot(&mut connection, command.now).await?;
+            Ok((BreakerMutationOutcome::Updated(after), true))
+        }.await;
+        let (outcome, close_local) = finish_transaction(&mut connection, result).await?;
+        if close_local {
+            self.local_audit_health
+                .store(LOCAL_AUDIT_HEALTH_CLOSED, Ordering::Release);
+        }
+        Ok(outcome)
     }
 }
 
@@ -885,6 +1110,67 @@ async fn load_effect_snapshot(
         });
     };
     map_effect_admission_row(row, u64::try_from(unresolved)?)
+}
+
+async fn terminal_audit_gap_count(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM execution_intents_v1 i
+           WHERE i.lifecycle_state IN ('SUCCEEDED','FAILED','ABORTED','START_AMBIGUOUS')
+             AND NOT EXISTS (
+               SELECT 1 FROM execution_audit_events_v1 e
+               WHERE e.execution_id=i.execution_id AND e.event_kind=i.lifecycle_state
+             )"#,
+    )
+    .fetch_one(&mut **connection)
+    .await?)
+}
+
+async fn activated_nonterminal_count(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM execution_intents_v1 WHERE lifecycle_state IN ('STARTING','RUNNING')",
+    )
+    .fetch_one(&mut **connection)
+    .await?)
+}
+
+async fn persist_breaker_open(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    expected_epoch: u64,
+    reason_code: &str,
+    now: OffsetDateTime,
+) -> Result<EffectAdmissionSnapshot> {
+    let changed = sqlx::query("UPDATE effect_audit_breaker_v1 SET breaker_state='OPEN', epoch=epoch+1, reason_code=?, updated_at=? WHERE singleton=1 AND epoch=? AND breaker_state!='OPEN'")
+        .bind(reason_code)
+        .bind(format_timestamp(now)?)
+        .bind(i64::try_from(expected_epoch)?)
+        .execute(&mut **connection)
+        .await?;
+    if changed.rows_affected() != 1 {
+        bail!("audit breaker open CAS failed");
+    }
+    load_effect_snapshot(connection, now).await
+}
+
+async fn insert_incident(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    execution_id: &ExecutionIdentity,
+    attempted_terminal_state: ExecutionAuditState,
+    reason_code: &str,
+    now: OffsetDateTime,
+) -> Result<()> {
+    sqlx::query("INSERT INTO audit_breaker_incidents_v1(incident_id, execution_id, attempted_terminal_state, reason_code, incident_state, created_at, resolved_at, resolution_actor, resolution_note) VALUES (?, ?, ?, ?, 'UNRESOLVED', ?, NULL, NULL, NULL) ON CONFLICT(execution_id) DO NOTHING")
+        .bind(AuditBreakerIncidentId::new().to_string())
+        .bind(execution_id.to_string())
+        .bind(execution_state_label(attempted_terminal_state))
+        .bind(reason_code)
+        .bind(format_timestamp(now)?)
+        .execute(&mut **connection)
+        .await?;
+    Ok(())
 }
 
 async fn insert_execution_intent(

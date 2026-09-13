@@ -17,9 +17,11 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     AdvanceExecutionCommand, AdvanceExecutionOutcome, ApprovalAuthorityStorePort, ApprovalDecision,
     ApprovalRequestStorePort, BeginExecutionIntentCommand, BeginExecutionIntentOutcome,
-    CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
-    ExecutionAuthority, GrantRevocationOutcome, ReusableGrantOutcome, ReusableGrantQuery,
-    RevokeGrantCommand, TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
+    BreakerMutationOutcome, CreateScopedApprovalOutcome, DecideScopedApprovalCommand,
+    DecideScopedApprovalOutcome, EffectAdmissionOutcome, ExecutionAuthority,
+    GrantRevocationOutcome, OpenAuditBreakerCommand, RepairAuditBreakerCommand,
+    ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
+    TransitionScopedRequestOutcome,
 };
 
 async fn authority_pool(database_url: &str) -> Result<SqlitePool> {
@@ -32,6 +34,277 @@ async fn authority_pool(database_url: &str) -> Result<SqlitePool> {
         .max_connections(1)
         .connect_with(options)
         .await?)
+}
+
+#[tokio::test]
+async fn breaker_restart_requires_verification_and_epoch_changes_on_open_and_repair() -> Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        dir.path().join("breaker-restart.db").display()
+    );
+    let pool = authority_pool(&url).await?;
+    let first =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    first
+        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
+        .await?;
+    let reopened =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    assert!(matches!(
+        reopened
+            .check_effect_admission(1, time::OffsetDateTime::UNIX_EPOCH)
+            .await?,
+        EffectAdmissionOutcome::Unknown(_)
+    ));
+    assert!(matches!(
+        reopened
+            .verify_startup_audit_health(1, time::OffsetDateTime::UNIX_EPOCH)
+            .await?,
+        BreakerMutationOutcome::AlreadyApplied(ref snapshot) if snapshot.epoch == 1
+    ));
+    assert!(matches!(
+        reopened
+            .check_effect_admission(1, time::OffsetDateTime::UNIX_EPOCH)
+            .await?,
+        EffectAdmissionOutcome::Admitted { epoch: 1 }
+    ));
+    assert!(matches!(
+        reopened
+            .open_audit_breaker(OpenAuditBreakerCommand {
+                execution_id: None,
+                attempted_terminal_state: None,
+                reason_code: "approval.audit_unavailable".to_owned(),
+                expected_epoch: 1,
+                now: time::OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1),
+            })
+            .await?,
+        BreakerMutationOutcome::Updated(ref snapshot) if snapshot.epoch == 2
+    ));
+    let after_open =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    assert!(matches!(
+        after_open
+            .check_effect_admission(2, time::OffsetDateTime::UNIX_EPOCH)
+            .await?,
+        EffectAdmissionOutcome::Unknown(_)
+    ));
+    assert!(matches!(
+        after_open
+            .verify_startup_audit_health(2, time::OffsetDateTime::UNIX_EPOCH)
+            .await?,
+        BreakerMutationOutcome::AlreadyApplied(ref snapshot)
+            if snapshot.health == zen_agent_domain::AuditBreakerHealth::Open
+    ));
+    assert!(matches!(
+        after_open
+            .check_effect_admission(2, time::OffsetDateTime::UNIX_EPOCH)
+            .await?,
+        EffectAdmissionOutcome::Open(_)
+    ));
+    assert!(matches!(
+        after_open
+            .repair_audit_breaker(RepairAuditBreakerCommand {
+                expected_epoch: 2,
+                actor: "operator-a".to_owned(),
+                note: "audit store repaired".to_owned(),
+                now: time::OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(2),
+            })
+            .await?,
+        BreakerMutationOutcome::Updated(ref snapshot) if snapshot.epoch == 3
+    ));
+    assert!(matches!(
+        after_open.check_effect_admission(2, time::OffsetDateTime::UNIX_EPOCH).await?,
+        EffectAdmissionOutcome::EpochChanged(ref snapshot) if snapshot.epoch == 3
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn terminal_audit_failure_opens_one_incident_then_success_resolves_it() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        dir.path().join("terminal-audit.db").display()
+    );
+    let pool = authority_pool(&url).await?;
+    let store =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    store
+        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
+        .await?;
+    let running = create_running_once(&store).await?;
+    let terminal = AdvanceExecutionCommand {
+        execution_id: running.execution_id.clone(),
+        expected_state: running.state,
+        expected_revision: running.state_revision,
+        next_state: zen_agent_domain::ExecutionAuditState::Succeeded,
+        prepared_evidence: None,
+        reason_code: None,
+        now: running.updated_at + time::Duration::seconds(1),
+    };
+    store.set_terminal_audit_fault_for_test(true);
+    assert!(store.advance_execution(terminal.clone()).await.is_err());
+    assert!(store.advance_execution(terminal.clone()).await.is_err());
+    assert_eq!(
+        store
+            .get_execution_intent(&running.execution_id)
+            .await?
+            .unwrap()
+            .state,
+        zen_agent_domain::ExecutionAuditState::Running
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM audit_breaker_incidents_v1")
+            .fetch_one(&pool)
+            .await?,
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT epoch FROM effect_audit_breaker_v1")
+            .fetch_one(&pool)
+            .await?,
+        2
+    );
+    assert!(matches!(
+        store
+            .repair_audit_breaker(RepairAuditBreakerCommand {
+                expected_epoch: 2,
+                actor: "operator-a".to_owned(),
+                note: "too early".to_owned(),
+                now: running.updated_at + time::Duration::seconds(1),
+            })
+            .await?,
+        BreakerMutationOutcome::UnresolvedIncidents(_)
+    ));
+    store.set_terminal_audit_fault_for_test(false);
+    assert!(matches!(
+        store.advance_execution(terminal).await?,
+        AdvanceExecutionOutcome::Advanced(_)
+    ));
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT incident_state FROM audit_breaker_incidents_v1")
+            .fetch_one(&pool)
+            .await?,
+        "RESOLVED"
+    );
+    assert!(matches!(
+        store.repair_audit_breaker(RepairAuditBreakerCommand {
+            expected_epoch: 2,
+            actor: "operator-a".to_owned(),
+            note: "terminal audit recovered".to_owned(),
+            now: running.updated_at + time::Duration::seconds(2),
+        }).await?,
+        BreakerMutationOutcome::Updated(ref snapshot) if snapshot.epoch == 3
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn terminal_audit_breaker_write_failure_keeps_local_latch_open() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        dir.path().join("terminal-breaker-fault.db").display()
+    );
+    let pool = authority_pool(&url).await?;
+    let store =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    store
+        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
+        .await?;
+    let running = create_running_once(&store).await?;
+    store.set_terminal_audit_fault_for_test(true);
+    store.set_breaker_write_fault_for_test(true);
+    assert!(store
+        .advance_execution(AdvanceExecutionCommand {
+            execution_id: running.execution_id.clone(),
+            expected_state: running.state,
+            expected_revision: running.state_revision,
+            next_state: zen_agent_domain::ExecutionAuditState::Failed,
+            prepared_evidence: None,
+            reason_code: Some("execution.failed".to_owned()),
+            now: running.updated_at + time::Duration::seconds(1),
+        })
+        .await
+        .is_err());
+    assert_eq!(
+        store
+            .get_execution_intent(&running.execution_id)
+            .await?
+            .unwrap()
+            .state,
+        zen_agent_domain::ExecutionAuditState::Running
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM audit_breaker_incidents_v1")
+            .fetch_one(&pool)
+            .await?,
+        0
+    );
+    assert!(matches!(
+        store
+            .check_effect_admission(1, time::OffsetDateTime::UNIX_EPOCH)
+            .await?,
+        EffectAdmissionOutcome::Open(_)
+    ));
+    let reopened =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    assert!(matches!(
+        reopened
+            .verify_startup_audit_health(1, time::OffsetDateTime::UNIX_EPOCH)
+            .await?,
+        BreakerMutationOutcome::Updated(ref snapshot) if snapshot.epoch == 2
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn terminal_audit_failures_for_distinct_executions_create_distinct_incidents() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        dir.path().join("terminal-distinct.db").display()
+    );
+    let pool = authority_pool(&url).await?;
+    let store =
+        SqliteApprovalAuthorityStore::from_verified_pool_for_test(pool.clone(), policy()).await?;
+    store
+        .initialize_closed_admission_for_test(time::OffsetDateTime::UNIX_EPOCH)
+        .await?;
+    let running = [
+        create_running_once(&store).await?,
+        create_running_once(&store).await?,
+    ];
+    store.set_terminal_audit_fault_for_test(true);
+    for record in running {
+        assert!(store
+            .advance_execution(AdvanceExecutionCommand {
+                execution_id: record.execution_id,
+                expected_state: record.state,
+                expected_revision: record.state_revision,
+                next_state: zen_agent_domain::ExecutionAuditState::Failed,
+                prepared_evidence: None,
+                reason_code: Some("execution.failed".to_owned()),
+                now: record.updated_at + time::Duration::seconds(1),
+            })
+            .await
+            .is_err());
+    }
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM audit_breaker_incidents_v1")
+            .fetch_one(&pool)
+            .await?,
+        2
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT epoch FROM effect_audit_breaker_v1")
+            .fetch_one(&pool)
+            .await?,
+        2
+    );
+    Ok(())
 }
 
 fn policy() -> ApprovalTtlPolicy {
@@ -734,6 +1007,71 @@ fn begin_reusable_command(
         expected_breaker_epoch: 1,
         ttl_policy: policy(),
         now: request.updated_at + time::Duration::seconds(1),
+    }
+}
+
+async fn create_running_once(
+    store: &SqliteApprovalAuthorityStore,
+) -> Result<zen_agent_domain::ExecutionIntentRecord> {
+    let approved = approve_once(store, time::OffsetDateTime::UNIX_EPOCH).await?;
+    let intent = match store
+        .begin_execution_intent(begin_once_command(
+            &approved,
+            approved.execution_plan_digest.clone(),
+        ))
+        .await?
+    {
+        BeginExecutionIntentOutcome::Created(record) => record,
+        _ => anyhow::bail!("intent was not created"),
+    };
+    let digest = SecurityDigest::parse(
+        "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    )?;
+    let evidence =
+        zen_agent_domain::PreparedEvidenceRecord::from_persisted_parts(b"{}".to_vec(), &digest)?;
+    let prepared = advance_record(
+        store,
+        &intent,
+        zen_agent_domain::ExecutionAuditState::Prepared,
+        Some(evidence),
+    )
+    .await?;
+    let starting = advance_record(
+        store,
+        &prepared,
+        zen_agent_domain::ExecutionAuditState::Starting,
+        None,
+    )
+    .await?;
+    advance_record(
+        store,
+        &starting,
+        zen_agent_domain::ExecutionAuditState::Running,
+        None,
+    )
+    .await
+}
+
+async fn advance_record(
+    store: &SqliteApprovalAuthorityStore,
+    current: &zen_agent_domain::ExecutionIntentRecord,
+    next: zen_agent_domain::ExecutionAuditState,
+    prepared_evidence: Option<zen_agent_domain::PreparedEvidenceRecord>,
+) -> Result<zen_agent_domain::ExecutionIntentRecord> {
+    match store
+        .advance_execution(AdvanceExecutionCommand {
+            execution_id: current.execution_id.clone(),
+            expected_state: current.state,
+            expected_revision: current.state_revision,
+            next_state: next,
+            prepared_evidence,
+            reason_code: None,
+            now: current.updated_at + time::Duration::seconds(1),
+        })
+        .await?
+    {
+        AdvanceExecutionOutcome::Advanced(record) => Ok(record),
+        _ => anyhow::bail!("execution did not advance"),
     }
 }
 
