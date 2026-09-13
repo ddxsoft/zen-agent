@@ -2663,8 +2663,10 @@ mod cli_policy_digest_regression {
 
     #[test]
     fn cli_policy_digest_binds_every_cli_authority_input() {
+        type PolicyMutation = Box<dyn Fn(&mut DockerControlProfileConfig)>;
+
         let baseline = docker_cli_policy_digest(&policy()).unwrap();
-        let mutations: Vec<Box<dyn Fn(&mut DockerControlProfileConfig)>> = vec![
+        let mutations: Vec<PolicyMutation> = vec![
             Box::new(|value| value.cli_path.push_str("-other")),
             Box::new(|value| value.cli_trust_root.push_str("-other")),
             Box::new(|value| {

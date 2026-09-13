@@ -60,7 +60,7 @@ async fn policy_only_four_effect_corpus_requires_four_approval_decisions() -> an
         let request = ToolPolicyRequest::for_tool(
             "m0-workspace",
             "m0-session",
-            &format!("m0-task-{index}"),
+            format!("m0-task-{index}"),
             tool,
             1,
         );
