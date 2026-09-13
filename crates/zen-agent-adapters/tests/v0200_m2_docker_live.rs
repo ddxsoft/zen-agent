@@ -309,8 +309,13 @@ fn one_shot_live_quiescence_holds_the_export_barrier_and_checks_late_output() {
     assert!(staging.contains("\"bin/quiescence-tool\""));
     assert!(probe.contains("Some(\"child-output\")"));
     assert!(probe.contains("Some(\"late-output\")"));
+    assert!(probe.contains("Some(\"path-exists\")"));
+    assert!(probe.contains("Some(\"path-missing\")"));
     assert!(helper.contains("Frame::Exit"));
     assert!(helper.contains("late-output"));
+    assert!(helper.contains("docker_raw_allow_empty"));
+    assert!(helper.contains("path-exists"));
+    assert!(helper.contains("path-missing"));
     assert!(helper.contains("Frame::Terminate"));
     assert!(helper.contains("remove_and_verify_absent"));
 }
@@ -3852,20 +3857,47 @@ fn docker_workload_bundle_quiescence_probe(
                 .ok()?
                 .ok()?;
             let exit = matches!(exit, Frame::Exit { code: 0 });
-            let output_path = format!("{container_id}:/output");
-            let first = docker_raw(cli, endpoint, control_root, &["cp", &output_path, "-"]).ok()?;
-            let started = first
-                .windows(b"descendant-ready".len())
-                .any(|part| part == b"descendant-ready");
-            let initially_clean = !first
-                .windows(b"late-output".len())
-                .any(|part| part == b"late-output");
+            let executable = bundle.activation_argv.first()?;
+            let started = docker_raw_allow_empty(
+                cli,
+                endpoint,
+                control_root,
+                &[
+                    "exec",
+                    &container_id,
+                    executable,
+                    "path-exists",
+                    "/output/descendant-ready",
+                ],
+            )
+            .is_ok();
+            let initially_clean = docker_raw_allow_empty(
+                cli,
+                endpoint,
+                control_root,
+                &[
+                    "exec",
+                    &container_id,
+                    executable,
+                    "path-missing",
+                    "/output/late-output",
+                ],
+            )
+            .is_ok();
             tokio::time::sleep(Duration::from_millis(850)).await;
-            let second =
-                docker_raw(cli, endpoint, control_root, &["cp", &output_path, "-"]).ok()?;
-            let remains_clean = !second
-                .windows(b"late-output".len())
-                .any(|part| part == b"late-output");
+            let remains_clean = docker_raw_allow_empty(
+                cli,
+                endpoint,
+                control_root,
+                &[
+                    "exec",
+                    &container_id,
+                    executable,
+                    "path-missing",
+                    "/output/late-output",
+                ],
+            )
+            .is_ok();
             attached.write_frame(&Frame::Terminate, limits).await.ok()?;
             let bridge_exit = tokio::time::timeout(Duration::from_secs(5), attached.wait())
                 .await
@@ -3885,6 +3917,9 @@ fn docker_workload_bundle_quiescence_probe(
         let success = observation.is_some_and(|(ready, exit, started, initial, later, bridge)| {
             ready && exit && started && initial && later && bridge
         }) && removed;
+        if !success {
+            eprintln!("M2_QUIESCENCE_DIAGNOSTIC observation={observation:?} removed={removed}");
+        }
         ProbeResult {
             success,
             stdout: Vec::new(),

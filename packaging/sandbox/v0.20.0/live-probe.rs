@@ -160,13 +160,31 @@ fn main() {
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
-            Err(io::Error::new(io::ErrorKind::TimedOut, "descendant readiness"))
+            Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "descendant readiness",
+            ))
         })(),
         Some("late-output") => (|| -> io::Result<()> {
             ignore_normal_termination()?;
             fs::write("/output/descendant-ready", b"ready")?;
             std::thread::sleep(Duration::from_millis(700));
             fs::write("/output/late-output", b"sentinel")
+        })(),
+        Some("path-exists") => arguments
+            .get(1)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path"))
+            .and_then(fs::metadata)
+            .map(|_| ()),
+        Some("path-missing") => (|| -> io::Result<()> {
+            let path = arguments
+                .get(1)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path"))?;
+            match fs::metadata(path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                Ok(_) => Err(io::Error::new(io::ErrorKind::AlreadyExists, "path")),
+                Err(error) => Err(error),
+            }
         })(),
         Some("session") => (|| -> io::Result<()> {
             let mut bytes = Vec::new();
