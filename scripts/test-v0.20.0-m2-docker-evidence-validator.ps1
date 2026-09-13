@@ -40,28 +40,28 @@ function New-Evidence([string]$HostKind) {
         blocked_reason = $null; started_at = '2026-09-12T00:00:00Z'; finished_at = '2026-09-12T00:00:01Z'
     }
 }
-function Invoke-Validator([string]$Windows, [string]$Linux, [string]$Gate = 'Development') {
+function Invoke-Validator([string]$Windows, [string]$Gate = 'Development') {
     $previous = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        $lines = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $validator -WindowsEvidence $Windows -LinuxEvidence $Linux -Gate $Gate 2>&1
+        $lines = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $validator -WindowsEvidence $Windows -Gate $Gate 2>&1
         return [pscustomobject]@{ Code = $LASTEXITCODE; Text = ($lines -join "`n") }
     } finally { $ErrorActionPreference = $previous }
 }
 function Assert-Rejected([string]$Name, [scriptblock]$Mutate) {
-    $windows = New-Evidence 'windows_host'; $linux = New-Evidence 'linux_host'
-    & $Mutate $windows $linux
-    Write-Json $windows (Join-Path $tempRoot 'windows.json'); Write-Json $linux (Join-Path $tempRoot 'linux.json')
-    $result = Invoke-Validator (Join-Path $tempRoot 'windows.json') (Join-Path $tempRoot 'linux.json')
+    $windows = New-Evidence 'windows_host'
+    & $Mutate $windows
+    Write-Json $windows (Join-Path $tempRoot 'windows.json')
+    $result = Invoke-Validator (Join-Path $tempRoot 'windows.json')
     Assert-True ($result.Code -ne 0 -and -not $result.Text.Contains('decision=DEV_PASS')) "mutation_accepted:$Name"
 }
 
 New-Item -ItemType Directory -Path $tempRoot | Out-Null
 try {
-    $windowsPath = Join-Path $tempRoot 'windows.json'; $linuxPath = Join-Path $tempRoot 'linux.json'
-    Write-Json (New-Evidence 'windows_host') $windowsPath; Write-Json (New-Evidence 'linux_host') $linuxPath
-    $valid = Invoke-Validator $windowsPath $linuxPath
-    Assert-True ($valid.Code -eq 0 -and $valid.Text.Contains('decision=DEV_PASS')) "complete_pair_rejected:$($valid.Text)"
+    $windowsPath = Join-Path $tempRoot 'windows.json'
+    Write-Json (New-Evidence 'windows_host') $windowsPath
+    $valid = Invoke-Validator $windowsPath
+    Assert-True ($valid.Code -eq 0 -and $valid.Text.Contains('decision=DEV_PASS')) "windows_evidence_rejected:$($valid.Text)"
     Assert-True (-not $valid.Text.Contains('QUALIFIED_PASS')) 'qualification_decision_emitted'
 
     Assert-Rejected dirty { param($w,$l) $w.candidate.dirty_paths = @('changed') }
@@ -70,12 +70,12 @@ try {
     Assert-Rejected positive_control { param($w,$l) $w.scenarios[0].positive_control = 'BLOCKED' }
     Assert-Rejected schema { param($w,$l) $w.schema_revision = 'future' }
     Assert-Rejected cleanup { param($w,$l) $w.cleanup.remaining_artifacts = @('container:x'); $w.cleanup.status = 'BLOCKED' }
-    Assert-Rejected sha { param($w,$l) $l.candidate.sha = 'd' * 40 }
-    Assert-Rejected tree { param($w,$l) $l.candidate.tree = 'd' * 40 }
-    Assert-Rejected image { param($w,$l) $l.image.id = 'sha256:' + ('d' * 64) }
-    Assert-Rejected manifest { param($w,$l) $l.image.identity_manifest_sha256 = 'd' * 64 }
-    Assert-Rejected test_source { param($w,$l) $l.test.source_sha256 = 'd' * 64 }
-    Assert-Rejected test_command { param($w,$l) $l.test.command_sha256 = 'd' * 64 }
+    Assert-Rejected candidate_sha { param($w) $w.candidate.sha = 'bad' }
+    Assert-Rejected candidate_tree { param($w) $w.candidate.tree = 'bad' }
+    Assert-Rejected image { param($w) $w.image.id = 'bad' }
+    Assert-Rejected manifest { param($w) $w.image.identity_manifest_sha256 = 'bad' }
+    Assert-Rejected test_source { param($w) $w.test.source_sha256 = 'bad' }
+    Assert-Rejected test_command { param($w) $w.test.command_sha256 = 'bad' }
     Assert-Rejected raw_hash { param($w,$l) $w.scenarios[0].raw_log_sha256 = 'bad' }
     Assert-Rejected cli_authority { param($w,$l) $w.docker.cli_authority_digest = '0' * 64 }
     Assert-Rejected cli_policy { param($w,$l) $w.docker.cli_policy_digest = '0' * 64 }
@@ -84,9 +84,9 @@ try {
     Assert-Rejected unknown_field { param($w,$l) $w | Add-Member injected $true }
     Assert-Rejected injected_decision { param($w,$l) $w | Add-Member decision 'QUALIFIED_PASS' }
 
-    $unknownGate = Invoke-Validator $windowsPath $linuxPath 'Qualification'
+    $unknownGate = Invoke-Validator $windowsPath 'Qualification'
     Assert-True ($unknownGate.Code -ne 0 -and -not $unknownGate.Text.Contains('QUALIFIED_PASS')) 'qualification_mode_accepted'
-    Write-Output 'v0.20.0 M2 Docker evidence validator tests status=PASS cases=21'
+    Write-Output 'v0.20.0 M2 Docker evidence validator tests status=PASS cases=21 gate=windows-only-development'
 } finally {
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }

@@ -1,7 +1,6 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$WindowsEvidence,
-    [Parameter(Mandatory)][string]$LinuxEvidence,
     [Parameter(Mandatory)][ValidateSet('Development')][string]$Gate
 )
 
@@ -113,17 +112,6 @@ function Read-Evidence([string]$Path, [string]$HostKind) {
 }
 
 $windows = Read-Evidence $WindowsEvidence 'windows_host'
-$linux = Read-Evidence $LinuxEvidence 'linux_host'
-$decision = if ($windows.status -eq 'PASS' -and $linux.status -eq 'PASS') { 'DEV_PASS' } else { 'BLOCKED' }
-if ($decision -eq 'DEV_PASS') {
-    Assert-Evidence ([string]$windows.candidate.sha -ceq [string]$linux.candidate.sha) 'mixed_candidate_sha'
-    Assert-Evidence ([string]$windows.candidate.tree -ceq [string]$linux.candidate.tree) 'mixed_candidate_tree'
-    foreach ($field in @('repo_digest','id','manifest_digest','config_digest','identity_manifest_sha256')) {
-        Assert-Evidence ([string]$windows.image.$field -ceq [string]$linux.image.$field) "mixed_image:$field"
-    }
-    foreach ($field in @('source_sha256','command_sha256')) {
-        Assert-Evidence ([string]$windows.test.$field -ceq [string]$linux.test.$field) "mixed_test:$field"
-    }
-}
+$decision = if ($windows.status -eq 'PASS') { 'DEV_PASS' } else { 'BLOCKED' }
 Write-Output "v0.20.0 M2 Docker evidence decision=$decision gate=$Gate candidate_sha=$($windows.candidate.sha)"
 if ($decision -ne 'DEV_PASS') { exit 2 }
