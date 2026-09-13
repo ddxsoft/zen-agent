@@ -79,6 +79,9 @@ pub struct ReusableGrantQuery {
 }
 
 #[derive(Debug, Clone)]
+// The covered record remains inline to preserve the frozen M3 port shape; this
+// outcome crosses an async store boundary infrequently and is not a hot-path enum.
+#[allow(clippy::large_enum_variant)]
 pub enum ReusableGrantOutcome {
     Covered(ApprovalGrantRecord),
     NotFound,
