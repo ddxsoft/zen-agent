@@ -806,7 +806,7 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                 return Ok((BreakerMutationOutcome::Conflict(snapshot), None));
             }
             let inconsistent = snapshot.unresolved_incidents > 0
-                || terminal_audit_gap_count(&mut connection).await? > 0
+                || execution_audit_inconsistency_count(&mut connection).await? > 0
                 || activated_nonterminal_count(&mut connection).await? > 0;
             if inconsistent {
                 if snapshot.health == AuditBreakerHealth::Open {
@@ -946,7 +946,7 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                 return Ok((BreakerMutationOutcome::UnresolvedIncidents(before), false));
             }
             if activated_nonterminal_count(&mut connection).await? != 0
-                || terminal_audit_gap_count(&mut connection).await? != 0
+                || execution_audit_inconsistency_count(&mut connection).await? != 0
             {
                 return Ok((BreakerMutationOutcome::Conflict(before), false));
             }
@@ -1008,19 +1008,103 @@ async fn load_effect_snapshot(
     map_effect_admission_row(row, u64::try_from(unresolved)?)
 }
 
-async fn terminal_audit_gap_count(
+async fn execution_audit_inconsistency_count(
     connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
 ) -> Result<i64> {
-    Ok(sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM execution_intents_v1 i
-           WHERE i.lifecycle_state IN ('SUCCEEDED','FAILED','ABORTED','START_AMBIGUOUS')
-             AND NOT EXISTS (
-               SELECT 1 FROM execution_audit_events_v1 e
-               WHERE e.execution_id=i.execution_id AND e.event_kind=i.lifecycle_state
-             )"#,
-    )
-    .fetch_one(&mut **connection)
-    .await?)
+    let execution_rows = sqlx::query("SELECT * FROM execution_intents_v1 ORDER BY execution_id")
+        .fetch_all(&mut **connection)
+        .await?;
+    let mut inconsistent = 0_i64;
+    for row in execution_rows {
+        let raw_execution_id = row.try_get::<String, _>("execution_id");
+        let record = map_execution_intent_row(row);
+        let (Ok(raw_execution_id), Ok(record)) = (raw_execution_id, record) else {
+            inconsistent += 1;
+            continue;
+        };
+        let events = sqlx::query(
+            "SELECT sequence_no, event_kind, recorded_at FROM execution_audit_events_v1 \
+             WHERE execution_id=? ORDER BY sequence_no, recorded_at",
+        )
+        .bind(raw_execution_id)
+        .fetch_all(&mut **connection)
+        .await?;
+        if !execution_audit_prefix_is_consistent(&record, &events) {
+            inconsistent += 1;
+        }
+    }
+    Ok(inconsistent)
+}
+
+fn execution_audit_prefix_is_consistent(
+    record: &ExecutionIntentRecord,
+    events: &[sqlx::sqlite::SqliteRow],
+) -> bool {
+    let Some(expected_event_count) = record
+        .state_revision
+        .checked_add(1)
+        .and_then(|value| usize::try_from(value).ok())
+    else {
+        return false;
+    };
+    if events.len() != expected_event_count {
+        return false;
+    }
+
+    let mut previous_state: Option<ExecutionAuditState> = None;
+    let mut previous_timestamp: Option<OffsetDateTime> = None;
+    let mut passed_prepared = false;
+    let mut passed_starting = false;
+    for (index, event) in events.iter().enumerate() {
+        let Ok(sequence_no) = event.try_get::<i64, _>("sequence_no") else {
+            return false;
+        };
+        if sequence_no < 0 || usize::try_from(sequence_no).ok() != Some(index) {
+            return false;
+        }
+        let Ok(event_kind) = event.try_get::<&str, _>("event_kind") else {
+            return false;
+        };
+        let Ok(state) = execution_state_reached_by_event(event_kind) else {
+            return false;
+        };
+        let Ok(timestamp_text) = event.try_get::<&str, _>("recorded_at") else {
+            return false;
+        };
+        let Ok(timestamp) = parse_timestamp(timestamp_text) else {
+            return false;
+        };
+        if previous_timestamp.is_some_and(|previous| timestamp < previous) {
+            return false;
+        }
+        match previous_state {
+            None if index == 0 && state == ExecutionAuditState::Intent => {}
+            Some(previous) if previous.can_transition_to(state) => {}
+            _ => return false,
+        }
+        passed_prepared |= state == ExecutionAuditState::Prepared;
+        passed_starting |= state == ExecutionAuditState::Starting;
+        previous_state = Some(state);
+        previous_timestamp = Some(timestamp);
+    }
+
+    previous_state == Some(record.state)
+        && record.prepared_evidence.is_some() == passed_prepared
+        && record.activation_attempted_at.is_some() == passed_starting
+}
+
+fn execution_state_reached_by_event(event_kind: &str) -> Result<ExecutionAuditState> {
+    match event_kind {
+        "INTENT_RECORDED" => Ok(ExecutionAuditState::Intent),
+        "PREPARED_RECORDED" => Ok(ExecutionAuditState::Prepared),
+        "STARTING_RECORDED" => Ok(ExecutionAuditState::Starting),
+        "RUNNING_RECORDED" => Ok(ExecutionAuditState::Running),
+        "SUCCEEDED" => Ok(ExecutionAuditState::Succeeded),
+        "FAILED" => Ok(ExecutionAuditState::Failed),
+        "ABORTED" => Ok(ExecutionAuditState::Aborted),
+        "START_AMBIGUOUS" => Ok(ExecutionAuditState::StartAmbiguous),
+        _ => bail!("unknown execution audit event kind: {event_kind}"),
+    }
 }
 
 async fn activated_nonterminal_count(

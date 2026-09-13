@@ -1112,6 +1112,34 @@ async fn create_running_once(
     .await
 }
 
+async fn create_prepared_once(
+    store: &SqliteApprovalAuthorityStore,
+) -> Result<zen_agent_domain::ExecutionIntentRecord> {
+    let approved = approve_once(store, time::OffsetDateTime::UNIX_EPOCH).await?;
+    let intent = match store
+        .begin_execution_intent(begin_once_command(
+            &approved,
+            approved.execution_plan_digest.clone(),
+        ))
+        .await?
+    {
+        BeginExecutionIntentOutcome::Created(record) => record,
+        _ => anyhow::bail!("intent was not created"),
+    };
+    let digest = SecurityDigest::parse(
+        "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    )?;
+    let evidence =
+        zen_agent_domain::PreparedEvidenceRecord::from_persisted_parts(b"{}".to_vec(), &digest)?;
+    advance_record(
+        store,
+        &intent,
+        zen_agent_domain::ExecutionAuditState::Prepared,
+        Some(evidence),
+    )
+    .await
+}
+
 async fn advance_record(
     store: &SqliteApprovalAuthorityStore,
     current: &zen_agent_domain::ExecutionIntentRecord,
@@ -1133,6 +1161,141 @@ async fn advance_record(
         AdvanceExecutionOutcome::Advanced(record) => Ok(record),
         _ => anyhow::bail!("execution did not advance"),
     }
+}
+
+#[tokio::test]
+async fn startup_rejects_every_corrupt_execution_audit_prefix() -> Result<()> {
+    for corruption in [
+        "missing_intent",
+        "missing_prepared",
+        "sequence_gap",
+        "extra_event",
+        "illegal_transition",
+        "revision_ahead",
+        "timestamp_regression",
+        "missing_evidence",
+        "early_activation",
+    ] {
+        let dir = tempfile::tempdir()?;
+        let url = format!(
+            "sqlite://{}",
+            dir.path()
+                .join(format!("startup-{corruption}.db"))
+                .display()
+        );
+        let pool = authority_pool(&url).await?;
+        let store = authority_store(&url).await?;
+        verify_closed_admission(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
+        let prepared = create_prepared_once(&store).await?;
+
+        match corruption {
+            "missing_intent" => {
+                sqlx::query(
+                    "DELETE FROM execution_audit_events_v1 WHERE execution_id=? AND sequence_no=0",
+                )
+                .bind(prepared.execution_id.to_string())
+                .execute(&pool)
+                .await?;
+            }
+            "missing_prepared" => {
+                sqlx::query(
+                    "DELETE FROM execution_audit_events_v1 WHERE execution_id=? AND sequence_no=1",
+                )
+                .bind(prepared.execution_id.to_string())
+                .execute(&pool)
+                .await?;
+            }
+            "sequence_gap" => {
+                sqlx::query("UPDATE execution_audit_events_v1 SET sequence_no=2 WHERE execution_id=? AND sequence_no=1")
+                    .bind(prepared.execution_id.to_string())
+                    .execute(&pool)
+                    .await?;
+            }
+            "extra_event" => {
+                sqlx::query("INSERT INTO execution_audit_events_v1(audit_event_id, execution_id, sequence_no, event_kind, redacted_payload_json, recorded_at) VALUES (?, ?, 2, 'STARTING_RECORDED', '{}', '1970-01-01T00:00:04Z')")
+                    .bind(uuid::Uuid::new_v4().to_string())
+                    .bind(prepared.execution_id.to_string())
+                    .execute(&pool)
+                    .await?;
+            }
+            "illegal_transition" => {
+                sqlx::query("UPDATE execution_audit_events_v1 SET event_kind='SUCCEEDED' WHERE execution_id=? AND sequence_no=1")
+                    .bind(prepared.execution_id.to_string())
+                    .execute(&pool)
+                    .await?;
+            }
+            "revision_ahead" => {
+                sqlx::query(
+                    "UPDATE execution_intents_v1 SET state_revision=2 WHERE execution_id=?",
+                )
+                .bind(prepared.execution_id.to_string())
+                .execute(&pool)
+                .await?;
+            }
+            "timestamp_regression" => {
+                sqlx::query("UPDATE execution_audit_events_v1 SET recorded_at='1970-01-01T00:00:00Z' WHERE execution_id=? AND sequence_no=1")
+                    .bind(prepared.execution_id.to_string())
+                    .execute(&pool)
+                    .await?;
+            }
+            "missing_evidence" => {
+                sqlx::query("PRAGMA ignore_check_constraints=ON")
+                    .execute(&pool)
+                    .await?;
+                sqlx::query("UPDATE execution_intents_v1 SET prepared_evidence_bytes=NULL, prepared_evidence_digest=NULL WHERE execution_id=?")
+                    .bind(prepared.execution_id.to_string())
+                    .execute(&pool)
+                    .await?;
+                sqlx::query("PRAGMA ignore_check_constraints=OFF")
+                    .execute(&pool)
+                    .await?;
+            }
+            "early_activation" => {
+                sqlx::query("PRAGMA ignore_check_constraints=ON")
+                    .execute(&pool)
+                    .await?;
+                sqlx::query("UPDATE execution_intents_v1 SET activation_attempted_at='1970-01-01T00:00:04Z' WHERE execution_id=?")
+                    .bind(prepared.execution_id.to_string())
+                    .execute(&pool)
+                    .await?;
+                sqlx::query("PRAGMA ignore_check_constraints=OFF")
+                    .execute(&pool)
+                    .await?;
+            }
+            _ => unreachable!(),
+        }
+
+        let reopened = authority_store(&url).await?;
+        assert!(
+            matches!(
+                reopened
+                    .verify_startup_audit_health(0, time::OffsetDateTime::UNIX_EPOCH)
+                    .await?,
+                BreakerMutationOutcome::Updated(ref snapshot)
+                    | BreakerMutationOutcome::AlreadyApplied(ref snapshot)
+                    if snapshot.health == zen_agent_domain::AuditBreakerHealth::Open
+            ),
+            "startup admitted corruption: {corruption}"
+        );
+        assert!(!matches!(
+            reopened
+                .check_effect_admission(1, time::OffsetDateTime::UNIX_EPOCH)
+                .await?,
+            EffectAdmissionOutcome::Admitted { .. }
+        ));
+        assert!(matches!(
+            reopened
+                .repair_audit_breaker(RepairAuditBreakerCommand {
+                    expected_epoch: 1,
+                    actor: "operator-a".to_owned(),
+                    note: "must not close corrupt history".to_owned(),
+                    now: time::OffsetDateTime::UNIX_EPOCH,
+                })
+                .await?,
+            BreakerMutationOutcome::Conflict(_)
+        ));
+    }
+    Ok(())
 }
 
 #[tokio::test]
