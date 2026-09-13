@@ -11,6 +11,9 @@ use zen_agent_sandbox_protocol::{read_frame, write_frame, ActivationMode, Frame,
 
 const BUNDLE_MANIFEST_MAX_BYTES: usize = 64 * 1024;
 const OUTPUT_EXPORT_BARRIER_TIMEOUT: Duration = Duration::from_secs(30);
+const WORKLOAD_QUIESCE_TIMEOUT: Duration = Duration::from_secs(3);
+#[cfg(unix)]
+const WORKLOAD_TERM_GRACE: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -450,7 +453,18 @@ where
                     }
                     result = child.wait(), if status.is_none() => {
                         match result {
-                            Ok(value) => status = Some(value),
+                            Ok(value) => {
+                                if quiesce_workload_tree(
+                                    pid,
+                                    Instant::now() + WORKLOAD_QUIESCE_TIMEOUT,
+                                )
+                                .await
+                                .is_err()
+                                {
+                                    break Err(InitError::Io);
+                                }
+                                status = Some(value);
+                            }
                             Err(_) => break Err(InitError::Io),
                         }
                     }
@@ -468,10 +482,12 @@ where
                     stdin_writer.abort();
                     terminate_process_tree(&mut child, pid).await?;
                     let _ = child.wait().await;
-                    reap_adopted_descendants();
+                    quiesce_workload_tree(pid, Instant::now() + WORKLOAD_QUIESCE_TIMEOUT).await?;
                     return Err(error);
                 }
             };
+            // The workload tree is quiescent before Exit; the host may now
+            // export output while this bridge remains in its terminal barrier.
             write_frame(
                 &mut output,
                 &Frame::Exit {
@@ -491,7 +507,6 @@ where
                 Ok(Ok(_)) => return Err(InitError::Protocol),
                 Err(_) => return Err(InitError::Io),
             }
-            reap_adopted_descendants();
         }
         ActivationMode::ProcessSession => {
             child_stdin
@@ -528,7 +543,8 @@ where
                         if !matches!(delivery, Ok(Ok(()))) {
                             terminate_process_tree(&mut child, pid).await?;
                             let _ = child.wait().await;
-                            reap_adopted_descendants();
+                            quiesce_workload_tree(pid, Instant::now() + WORKLOAD_QUIESCE_TIMEOUT)
+                                .await?;
                             return Err(InitError::Io);
                         }
                         let mut total = 0usize;
@@ -585,7 +601,8 @@ where
                     Ok(Ok(Frame::Terminate)) | Ok(Err(_)) | Err(_) => {
                         terminate_process_tree(&mut child, pid).await?;
                         let _ = child.wait().await;
-                        reap_adopted_descendants();
+                        quiesce_workload_tree(pid, Instant::now() + WORKLOAD_QUIESCE_TIMEOUT)
+                            .await?;
                         return Ok(());
                     }
                     Ok(Ok(_)) => return Err(InitError::Protocol),
@@ -649,18 +666,166 @@ async fn terminate_process_tree(
 }
 
 #[cfg(unix)]
-fn reap_adopted_descendants() {
+async fn quiesce_workload_tree(primary_pgid: u32, deadline: Instant) -> Result<(), InitError> {
+    let pgid = i32::try_from(primary_pgid).map_err(|_| InitError::Io)?;
+    if pgid <= 0 {
+        return Err(InitError::Io);
+    }
+    signal_workload_group(pgid, libc::SIGTERM)?;
+    let escalation = Instant::now() + WORKLOAD_TERM_GRACE;
+    let mut escalated = false;
     loop {
         let mut status = 0;
         let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-        if pid <= 0 {
-            break;
+        if pid > 0 {
+            continue;
         }
+        if pid < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ECHILD) {
+                return Ok(());
+            }
+            if error.raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            return Err(InitError::Io);
+        }
+        if Instant::now() >= escalation && !escalated {
+            signal_workload_group(pgid, libc::SIGKILL)?;
+            escalated = true;
+        }
+        if Instant::now() >= deadline {
+            signal_workload_group(pgid, libc::SIGKILL)?;
+            return Err(InitError::Io);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
+#[cfg(unix)]
+fn signal_workload_group(pgid: i32, signal: i32) -> Result<(), InitError> {
+    if unsafe { libc::kill(-pgid, signal) } == 0 {
+        return Ok(());
+    }
+    if std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+        return Ok(());
+    }
+    Err(InitError::Io)
+}
+
 #[cfg(not(unix))]
-fn reap_adopted_descendants() {}
+async fn quiesce_workload_tree(_primary_pgid: u32, _deadline: Instant) -> Result<(), InitError> {
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod quiescence_tests {
+    use super::*;
+
+    const FIXTURE_MODE: &str = "ZEN_INIT_QUIESCE_FIXTURE_MODE";
+    const FIXTURE_ROOT: &str = "ZEN_INIT_QUIESCE_FIXTURE_ROOT";
+    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn descendant_fixture() {
+        let Ok(mode) = std::env::var(FIXTURE_MODE) else {
+            return;
+        };
+        let root = PathBuf::from(std::env::var_os(FIXTURE_ROOT).expect("fixture root"));
+        if mode.starts_with("parent") {
+            let descendant_mode = if mode == "parent-escaped" {
+                "escaped-descendant"
+            } else {
+                "descendant"
+            };
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "quiescence_tests::descendant_fixture"])
+                .env(FIXTURE_MODE, descendant_mode)
+                .env(FIXTURE_ROOT, &root)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            std::fs::write(root.join("descendant.pid"), child.id().to_string()).unwrap();
+            for _ in 0..100 {
+                if root.join("descendant.ready").exists() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("descendant did not become ready");
+        } else {
+            unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+            if mode == "escaped-descendant" {
+                assert!(unsafe { libc::setsid() } > 0);
+            }
+            std::fs::write(root.join("descendant.ready"), b"ready").unwrap();
+            std::thread::sleep(Duration::from_millis(700));
+            std::fs::write(root.join("late-output"), b"sentinel").unwrap();
+        }
+    }
+
+    async fn spawn_descendant(root: &Path, escaped: bool) -> (u32, i32) {
+        assert_eq!(
+            unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) },
+            0
+        );
+        let mut parent = Command::new(std::env::current_exe().unwrap());
+        parent
+            .args(["--exact", "quiescence_tests::descendant_fixture"])
+            .env(
+                FIXTURE_MODE,
+                if escaped { "parent-escaped" } else { "parent" },
+            )
+            .env(FIXTURE_ROOT, root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        let mut parent = parent.spawn().unwrap();
+        let pgid = parent.id().unwrap();
+        assert!(parent.wait().await.unwrap().success());
+        let descendant = std::fs::read_to_string(root.join("descendant.pid"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        (pgid, descendant)
+    }
+
+    #[tokio::test]
+    async fn one_shot_quiescence_reaps_termination_ignoring_descendant_before_export() {
+        let _serial = TEST_LOCK.lock().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let (pgid, descendant) = spawn_descendant(root.path(), false).await;
+        quiesce_workload_tree(pgid, Instant::now() + Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert_eq!(unsafe { libc::kill(descendant, 0) }, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+        tokio::time::sleep(Duration::from_millis(750)).await;
+        assert!(!root.path().join("late-output").exists());
+    }
+
+    #[tokio::test]
+    async fn quiescence_deadline_fails_when_an_adopted_child_escapes_the_process_group() {
+        let _serial = TEST_LOCK.lock().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let (pgid, descendant) = spawn_descendant(root.path(), true).await;
+        assert!(matches!(
+            quiesce_workload_tree(pgid, Instant::now() + Duration::from_millis(20)).await,
+            Err(InitError::Io)
+        ));
+        unsafe {
+            libc::kill(descendant, libc::SIGKILL);
+            libc::waitpid(descendant, std::ptr::null_mut(), 0);
+        }
+        assert!(!root.path().join("late-output").exists());
+    }
+}
 
 fn verify_file(root: &Path, relative: &str, expected: &str) -> Result<(), InitError> {
     let path = checked_bundle_path(root, relative)?;

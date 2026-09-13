@@ -167,7 +167,7 @@ fn live_workload_bundles_bind_the_payload_bytes_they_execute() {
     let bundles = stage_live_workload_bundles(fixture.path(), &probe, "linux/amd64")
         .expect("stage live workload bundles");
 
-    assert_eq!(bundles.len(), 4);
+    assert_eq!(bundles.len(), 5);
     for (kind, bundle) in &bundles {
         let manifest =
             WorkloadBundleManifest::load_and_verify_linux_abi(&bundle.root, "linux/amd64")
@@ -272,7 +272,6 @@ fn workload_bundle_live_scenarios_use_sandbox_init_framed_activation() {
         .map(|(helper, _)| helper)
         .expect("workload bundle live helper");
     let probe = source("packaging/sandbox/v0.20.0/live-probe.rs");
-
     assert!(helper.contains("/usr/local/bin/zen-agent-sandbox-init"));
     assert!(helper.contains("drive_one_shot_attached"));
     assert!(helper.contains("DockerAttachedSession::start_with_expected_identity"));
@@ -285,6 +284,35 @@ fn workload_bundle_live_scenarios_use_sandbox_init_framed_activation() {
     assert!(!helper.contains("\"run\".to_owned()"));
     assert!(!helper.contains("bundle.entrypoint.clone()"));
     assert!(probe.contains("Some(\"mcp-session\")"));
+}
+
+#[test]
+fn one_shot_live_quiescence_holds_the_export_barrier_and_checks_late_output() {
+    assert_eq!(SCENARIOS.len(), 50);
+    let live = source("crates/zen-agent-adapters/tests/v0200_m2_docker_live.rs");
+    let probe = source("packaging/sandbox/v0.20.0/live-probe.rs");
+    let staging = live
+        .split_once("\nfn stage_live_workload_bundles(")
+        .expect("workload bundle staging")
+        .1
+        .split_once("\nfn stage_windows_native_bundle_fixture(")
+        .expect("workload bundle staging boundary")
+        .0;
+    let helper = live
+        .rsplit_once("\nfn docker_workload_bundle_quiescence_probe(")
+        .expect("dedicated init-backed quiescence probe")
+        .1
+        .split_once("\nfn docker_workload_bundle_probe(")
+        .expect("quiescence probe boundary")
+        .0;
+    assert!(staging.contains("\"quiescence\""));
+    assert!(staging.contains("\"bin/quiescence-tool\""));
+    assert!(probe.contains("Some(\"child-output\")"));
+    assert!(probe.contains("Some(\"late-output\")"));
+    assert!(helper.contains("Frame::Exit"));
+    assert!(helper.contains("late-output"));
+    assert!(helper.contains("Frame::Terminate"));
+    assert!(helper.contains("remove_and_verify_absent"));
 }
 
 #[test]
@@ -605,6 +633,7 @@ struct LiveWorkloadBundle {
     mode: ActivationMode,
     entry_digest: String,
     manifest_digest: String,
+    needs_output_tmpfs: bool,
 }
 
 struct LiveEnvironmentProvider {
@@ -877,6 +906,11 @@ fn stage_live_workload_bundles(
         ("static", "bin/static-tool", vec!["success".to_owned()]),
         ("plugin", "bin/plugin", vec!["plugin".to_owned()]),
         ("mcp", "bin/mcp-server", vec!["mcp-session".to_owned()]),
+        (
+            "quiescence",
+            "bin/quiescence-tool",
+            vec!["child-output".to_owned()],
+        ),
     ] {
         let root = bundles_root.join(kind);
         let entry_path = root.join(entry);
@@ -908,6 +942,7 @@ fn stage_live_workload_bundles(
                 },
                 entry_digest: payload_digest.clone(),
                 manifest_digest: format!("{:x}", Sha256::digest(&manifest_bytes)),
+                needs_output_tmpfs: kind == "quiescence",
             },
         );
     }
@@ -942,6 +977,7 @@ fn stage_live_workload_bundles(
             mode: ActivationMode::OneShot,
             entry_digest: format!("sha256:{:x}", Sha256::digest(script)),
             manifest_digest: format!("{:x}", Sha256::digest(&manifest_bytes)),
+            needs_output_tmpfs: false,
         },
     );
     Ok(bundles)
@@ -2030,12 +2066,32 @@ fn run_disposable_probe_checks(
         control_root,
         baseline_ok,
     ));
+    let quiescence = bundles
+        .as_ref()
+        .and_then(|items| items.get("quiescence"))
+        .map(|bundle| {
+            docker_workload_bundle_quiescence_probe(cli, endpoint, image, bundle, control_root)
+        })
+        .unwrap_or_else(blocked_probe_result);
     let protocol_checks =
         run_attached_protocol_checks(cli, endpoint, image, probe, control_root, baseline_ok);
-    let protocol_positive = protocol_checks
+    checks.extend(protocol_checks);
+    for scenario in [
+        "docker_child_process_cleanup",
+        "docker_oneshot_ready_before_exit",
+    ] {
+        if let Some((passed, positive, digest)) = checks.get_mut(scenario) {
+            *passed &= quiescence.success;
+            *positive &= baseline_ok;
+            *digest = format!(
+                "{:x}",
+                Sha256::digest(format!("{digest};quiescence={}", quiescence.digest))
+            );
+        }
+    }
+    let protocol_positive = checks
         .get("docker_oneshot_ready_before_exit")
         .is_some_and(|value| value.0);
-    checks.extend(protocol_checks);
     checks.extend(run_start_ambiguity_check(
         cli,
         endpoint,
@@ -3686,6 +3742,104 @@ fn docker_probe(
     }
 }
 
+fn docker_workload_bundle_quiescence_probe(
+    cli: &str,
+    endpoint: &str,
+    image: &str,
+    bundle: &LiveWorkloadBundle,
+    control_root: &Path,
+) -> ProbeResult {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return blocked_probe_result();
+    };
+    runtime.block_on(async {
+        let name = format!("zen-m2-quiescence-{}", std::process::id());
+        let Ok(container_id) =
+            create_workload_bundle_container(cli, endpoint, image, bundle, control_root, &name)
+        else {
+            return blocked_probe_result();
+        };
+        let observation = async {
+            let limits =
+                ProtocolLimits::new(64 * 1024, 1024 * 1024, 1024 * 1024, 64 * 1024).ok()?;
+            let invocation =
+                attached_invocation(cli, endpoint, control_root, &container_id).ok()?;
+            let transport = ProcessDockerCliTransport;
+            let mut attached = transport.spawn_attached(invocation).await.ok()?;
+            let activation = Frame::Activate {
+                request_digest: activation_request_digest(&bundle.activation_argv, &[]).ok()?,
+                mode: ActivationMode::OneShot,
+                argv: bundle.activation_argv.clone(),
+                working_directory: "/".to_owned(),
+                environment: Default::default(),
+                max_output_bytes: 64 * 1024,
+                ttl_ms: None,
+                stdin: Vec::new(),
+            };
+            attached.write_frame(&activation, limits).await.ok()?;
+            let ready = tokio::time::timeout(Duration::from_secs(5), attached.read_frame(limits))
+                .await
+                .ok()?
+                .ok()?;
+            let ready = matches!(
+                ready,
+                Frame::Ready {
+                    pid,
+                    executable_identity,
+                } if pid != 0 && executable_identity == bundle.entry_digest
+            );
+            let exit = tokio::time::timeout(Duration::from_secs(5), attached.read_frame(limits))
+                .await
+                .ok()?
+                .ok()?;
+            let exit = matches!(exit, Frame::Exit { code: 0 });
+            let output_path = format!("{container_id}:/output");
+            let first = docker_raw(cli, endpoint, control_root, &["cp", &output_path, "-"]).ok()?;
+            let started = first
+                .windows(b"descendant-ready".len())
+                .any(|part| part == b"descendant-ready");
+            let initially_clean = !first
+                .windows(b"late-output".len())
+                .any(|part| part == b"late-output");
+            tokio::time::sleep(Duration::from_millis(850)).await;
+            let second =
+                docker_raw(cli, endpoint, control_root, &["cp", &output_path, "-"]).ok()?;
+            let remains_clean = !second
+                .windows(b"late-output".len())
+                .any(|part| part == b"late-output");
+            attached.write_frame(&Frame::Terminate, limits).await.ok()?;
+            let bridge_exit = tokio::time::timeout(Duration::from_secs(5), attached.wait())
+                .await
+                .ok()?
+                .ok()?;
+            Some((
+                ready,
+                exit,
+                started,
+                initially_clean,
+                remains_clean,
+                bridge_exit == 0,
+            ))
+        }
+        .await;
+        let removed = remove_and_verify_absent(cli, endpoint, control_root, &container_id);
+        let success = observation.is_some_and(|(ready, exit, started, initial, later, bridge)| {
+            ready && exit && started && initial && later && bridge
+        }) && removed;
+        ProbeResult {
+            success,
+            stdout: Vec::new(),
+            digest: format!(
+                "{:x}",
+                Sha256::digest(format!("{observation:?};removed={removed}"))
+            ),
+        }
+    })
+}
+
 fn docker_workload_bundle_probe(
     cli: &str,
     endpoint: &str,
@@ -3843,7 +3997,7 @@ fn create_workload_bundle_container(
     control_root: &Path,
     name: &str,
 ) -> Result<String, ()> {
-    let arguments = vec![
+    let mut arguments = vec![
         "create".to_owned(),
         "--interactive".to_owned(),
         "--name".to_owned(),
@@ -3879,6 +4033,19 @@ fn create_workload_bundle_container(
         "--protocol".to_owned(),
         "v1".to_owned(),
     ];
+    if bundle.needs_output_tmpfs {
+        let position = arguments
+            .iter()
+            .position(|argument| argument.starts_with("--entrypoint="))
+            .ok_or(())?;
+        arguments.splice(
+            position..position,
+            [
+                "--tmpfs".to_owned(),
+                "/output:rw,nosuid,nodev,noexec,size=1m,nr_inodes=32,mode=1777".to_owned(),
+            ],
+        );
+    }
     let refs = arguments.iter().map(String::as_str).collect::<Vec<_>>();
     let bytes = docker_raw(cli, endpoint, control_root, &refs)?;
     let id = String::from_utf8(bytes).map_err(|_| ())?.trim().to_owned();

@@ -299,6 +299,29 @@ fn init_source_contains_no_docker_or_shell_spawn() {
 }
 
 #[test]
+fn one_shot_quiesces_descendants_before_exit_and_keeps_export_barrier_afterward() {
+    let source = include_str!("../src/lib.rs");
+    let one_shot = source
+        .split_once("ActivationMode::OneShot => {")
+        .expect("one-shot branch")
+        .1
+        .split_once("ActivationMode::ProcessSession => {")
+        .expect("process-session branch")
+        .0;
+    let quiesce = one_shot
+        .find("quiesce_workload_tree(")
+        .expect("one-shot must quiesce the workload tree");
+    let exit = one_shot
+        .find("&Frame::Exit {")
+        .expect("one-shot Exit frame");
+    let export_barrier = one_shot
+        .find("OUTPUT_EXPORT_BARRIER_TIMEOUT")
+        .expect("output export barrier");
+    assert!(quiesce < exit, "Exit cannot precede descendant quiescence");
+    assert!(exit < export_barrier, "output export remains after Exit");
+}
+
+#[test]
 fn controlled_stdio_child_for_bridge_regression() {
     if std::env::var_os("ZEN_AGENT_INIT_STDIO_FIXTURE").is_none() {
         return;

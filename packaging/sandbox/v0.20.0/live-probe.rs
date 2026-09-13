@@ -147,6 +147,27 @@ fn main() {
             .arg("sleep")
             .spawn()
             .map(|_| ()),
+        Some("child-output") => (|| -> io::Result<()> {
+            Command::new(env::current_exe()?)
+                .arg("late-output")
+                .stdin(process::Stdio::null())
+                .stdout(process::Stdio::null())
+                .stderr(process::Stdio::null())
+                .spawn()?;
+            for _ in 0..100 {
+                if fs::metadata("/output/descendant-ready").is_ok() {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(io::Error::new(io::ErrorKind::TimedOut, "descendant readiness"))
+        })(),
+        Some("late-output") => (|| -> io::Result<()> {
+            ignore_normal_termination()?;
+            fs::write("/output/descendant-ready", b"ready")?;
+            std::thread::sleep(Duration::from_millis(700));
+            fs::write("/output/late-output", b"sentinel")
+        })(),
         Some("session") => (|| -> io::Result<()> {
             let mut bytes = Vec::new();
             io::stdin().read_to_end(&mut bytes)?;
@@ -194,6 +215,22 @@ fn main() {
             _ => 23,
         });
     }
+}
+
+#[cfg(unix)]
+fn ignore_normal_termination() -> io::Result<()> {
+    unsafe extern "C" {
+        fn signal(signal: i32, handler: usize) -> usize;
+    }
+    if unsafe { signal(15, 1) } == usize::MAX {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn ignore_normal_termination() -> io::Result<()> {
+    Ok(())
 }
 
 fn run_protocol(executable_identity: &str) -> io::Result<()> {
