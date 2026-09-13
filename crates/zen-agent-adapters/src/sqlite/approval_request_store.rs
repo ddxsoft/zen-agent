@@ -464,21 +464,30 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
     }
 }
 
-async fn v0200_authority_epoch_active(pool: &sqlx::SqlitePool) -> Result<bool> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum V0200AuthorityFootprint {
+    Absent,
+    ActiveOrUncertain,
+}
+
+async fn v0200_authority_footprint(pool: &sqlx::SqlitePool) -> Result<V0200AuthorityFootprint> {
     let table_exists: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='approval_authority_metadata_v1'",
     )
     .fetch_one(pool)
     .await?;
-    if table_exists == 0 {
-        return Ok(false);
-    }
-    Ok(sqlx::query_scalar::<_, i64>(
-        "SELECT EXISTS(SELECT 1 FROM approval_authority_metadata_v1 WHERE singleton=1 AND schema_revision=1 AND runtime_epoch='v0.20.0-m3')",
-    )
-    .fetch_one(pool)
-    .await?
-        == 1)
+    Ok(if table_exists == 0 {
+        V0200AuthorityFootprint::Absent
+    } else {
+        V0200AuthorityFootprint::ActiveOrUncertain
+    })
+}
+
+async fn v0200_authority_epoch_active(pool: &sqlx::SqlitePool) -> Result<bool> {
+    Ok(matches!(
+        v0200_authority_footprint(pool).await?,
+        V0200AuthorityFootprint::ActiveOrUncertain
+    ))
 }
 
 fn ensure_approval_batch_limit(limit: usize) -> Result<()> {

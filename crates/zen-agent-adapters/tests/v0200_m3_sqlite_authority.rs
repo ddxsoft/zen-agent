@@ -964,6 +964,116 @@ async fn legacy_authority_paths_fail_closed_when_v0200_epoch_is_active() -> Resu
     Ok(())
 }
 
+#[tokio::test]
+async fn legacy_metadata_footprints_never_reactivate_legacy_authority() -> Result<()> {
+    for (case, metadata_sql) in [
+        (
+            "empty",
+            "CREATE TABLE approval_authority_metadata_v1(singleton INTEGER, schema_revision INTEGER, runtime_epoch TEXT, migration_state TEXT)",
+        ),
+        (
+            "future_schema",
+            "CREATE TABLE approval_authority_metadata_v1(singleton INTEGER, schema_revision INTEGER, runtime_epoch TEXT, migration_state TEXT); INSERT INTO approval_authority_metadata_v1 VALUES (1, 2, 'v0.20.0-m3', 'ACTIVE')",
+        ),
+        (
+            "unknown_epoch",
+            "CREATE TABLE approval_authority_metadata_v1(singleton INTEGER, schema_revision INTEGER, runtime_epoch TEXT, migration_state TEXT); INSERT INTO approval_authority_metadata_v1 VALUES (1, 1, 'v0.20.0-unknown', 'ACTIVE')",
+        ),
+        (
+            "partial",
+            "CREATE TABLE approval_authority_metadata_v1(singleton INTEGER, schema_revision INTEGER, runtime_epoch TEXT, migration_state TEXT); INSERT INTO approval_authority_metadata_v1 VALUES (1, 1, 'v0.20.0-m3', 'PARTIAL')",
+        ),
+        (
+            "missing_columns",
+            "CREATE TABLE approval_authority_metadata_v1(singleton INTEGER)",
+        ),
+        (
+            "duplicate_invalid",
+            "CREATE TABLE approval_authority_metadata_v1(singleton INTEGER, schema_revision INTEGER, runtime_epoch TEXT, migration_state TEXT); INSERT INTO approval_authority_metadata_v1 VALUES (1, 2, 'future-a', 'PARTIAL'); INSERT INTO approval_authority_metadata_v1 VALUES (1, 3, 'future-b', 'PARTIAL')",
+        ),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let url = format!(
+            "sqlite://{}",
+            dir.path().join(format!("legacy-metadata-{case}.db")).display()
+        );
+        let legacy = SqliteRuntimeStateStore::connect(&url).await?;
+        let pool = raw_pool(&url).await?;
+        let session_id = SessionId(uuid::Uuid::new_v4());
+        let task_id = TaskId(uuid::Uuid::new_v4());
+        sqlx::query("INSERT INTO sessions(session_id, workspace_id, lifecycle_state, created_at, updated_at) VALUES (?, 'workspace-1', 'IDLE', '1970-01-01T00:00:00Z', '1970-01-01T00:00:00Z')")
+            .bind(session_id.0.to_string())
+            .execute(&pool)
+            .await?;
+        sqlx::query("INSERT INTO tasks(task_id, session_id, workspace_id, input_text, lifecycle_state, created_at, updated_at) VALUES (?, ?, 'workspace-1', 'test', 'WAITING_APPROVAL', '1970-01-01T00:00:00Z', '1970-01-01T00:00:00Z')")
+            .bind(task_id.0.to_string())
+            .bind(session_id.0.to_string())
+            .execute(&pool)
+            .await?;
+        let approval = ApprovalRequestRecord {
+            approval_request_id: ApprovalRequestId(uuid::Uuid::new_v4()),
+            task_id,
+            session_id,
+            tool_call_id: "legacy-call".to_owned(),
+            source: ApprovalSource::ExistingClient,
+            expires_at: None,
+            requested_action: "legacy mutation".to_owned(),
+            reason: "legacy reason".to_owned(),
+            safety_context: None,
+            approval_pattern_key: None,
+            operator_explanation: None,
+            approval_state: ApprovalRequestState::Approved,
+            resolution_note: Some("approved".to_owned()),
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+            updated_at: time::OffsetDateTime::UNIX_EPOCH,
+            resolved_at: Some(time::OffsetDateTime::UNIX_EPOCH),
+        };
+        legacy.create_approval_request(approval.clone()).await?;
+        let remembered = RememberedApprovalDecision {
+            remembered_approval_id: uuid::Uuid::new_v4().to_string(),
+            profile_id: "local".to_owned(),
+            pattern_key: "legacy-pattern".to_owned(),
+            decision: "APPROVED".to_owned(),
+            note: "legacy approval".to_owned(),
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+        };
+        legacy.remember_approval_decision(remembered).await?;
+        let binding = McpApprovalBindingDigest::parse(format!("sha256:{}", "e".repeat(64)))?;
+        sqlx::query("UPDATE approval_requests SET mcp_mutation=1, mcp_approval_binding_digest=?, mcp_approval_expires_at='2100-01-01T00:00:00Z' WHERE approval_request_id=?")
+            .bind(binding.as_str())
+            .bind(approval.approval_request_id.0.to_string())
+            .execute(&pool)
+            .await?;
+        for statement in metadata_sql.split(';').map(str::trim).filter(|sql| !sql.is_empty()) {
+            sqlx::query(statement).execute(&pool).await?;
+        }
+
+        match legacy
+            .find_remembered_approval_decision("local", "legacy-pattern")
+            .await
+        {
+            Ok(rows) => assert!(rows.is_empty(), "remembered authority active for {case}"),
+            Err(_) => {}
+        }
+        match legacy
+            .consume_mcp_approval_if_pending(
+                &approval.approval_request_id,
+                &binding,
+                time::OffsetDateTime::UNIX_EPOCH,
+            )
+            .await
+        {
+            Ok(outcome) => assert_eq!(
+                outcome,
+                McpApprovalConsumeOutcome::NotEligible,
+                "MCP authority active for {case}"
+            ),
+            Err(_) => {}
+        }
+    }
+    Ok(())
+}
+
 async fn approve_once(
     store: &SqliteApprovalAuthorityStore,
     now: time::OffsetDateTime,
