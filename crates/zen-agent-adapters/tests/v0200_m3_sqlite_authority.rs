@@ -1048,14 +1048,13 @@ async fn legacy_metadata_footprints_never_reactivate_legacy_authority() -> Resul
             sqlx::query(statement).execute(&pool).await?;
         }
 
-        match legacy
+        if let Ok(rows) = legacy
             .find_remembered_approval_decision("local", "legacy-pattern")
             .await
         {
-            Ok(rows) => assert!(rows.is_empty(), "remembered authority active for {case}"),
-            Err(_) => {}
+            assert!(rows.is_empty(), "remembered authority active for {case}");
         }
-        match legacy
+        if let Ok(outcome) = legacy
             .consume_mcp_approval_if_pending(
                 &approval.approval_request_id,
                 &binding,
@@ -1063,12 +1062,11 @@ async fn legacy_metadata_footprints_never_reactivate_legacy_authority() -> Resul
             )
             .await
         {
-            Ok(outcome) => assert_eq!(
+            assert_eq!(
                 outcome,
                 McpApprovalConsumeOutcome::NotEligible,
                 "MCP authority active for {case}"
-            ),
-            Err(_) => {}
+            );
         }
     }
     Ok(())
