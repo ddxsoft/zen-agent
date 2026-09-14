@@ -18,13 +18,13 @@ use zen_agent_core::{
 };
 use zen_agent_domain::{
     ApprovalMode, ApprovalScope, AuditBreakerHealth, BackendGeneration, BackendHealth, BackendKind,
-    BoundedStdioExchange, EnvironmentPolicy, ExecutionAuditState, ExecutionIdentity, ExecutionMode,
-    ExecutionOrigin, MountAccess, MountRule, NetworkMode, PreparedResourceBinding,
+    BoundedStdioExchange, CapabilitySet, EnvironmentPolicy, ExecutionAuditState, ExecutionIdentity,
+    ExecutionMode, ExecutionOrigin, MountAccess, MountRule, NetworkMode, PreparedResourceBinding,
     PreparedSandboxEvidence, ProcessOperationKind, ProcessPolicy, ResourceBinding,
     ResourceIdentity, ResourceLimits, RiskAssessment, RiskClass, SandboxArtifactIdentity,
     SandboxAttestation, SandboxErrorCode, SandboxExecRequest, SandboxExecutionPlan,
-    SandboxExecutionPlanInput, SandboxPrepareRequest, SandboxRequestIdentity, SandboxRuntimeError,
-    SecurityDigest,
+    SandboxExecutionPlanInput, SandboxPrepareRequest, SandboxProbeRequest, SandboxRequestIdentity,
+    SandboxRuntimeError, SecurityDigest,
 };
 use zen_agent_ports::{
     AdvanceExecutionOutcome, BeginExecutionIntentOutcome, BreakerMutationOutcome,
@@ -93,6 +93,20 @@ async fn docker_coordinator_live_matrix() {
         let case_root = evidence_root.join(case);
         std::fs::create_dir_all(&case_root).expect("isolated live case root");
         let runtime = Arc::new(live_runtime(&image, &case_root));
+        zen_agent_ports::SandboxRuntimePort::probe(
+            runtime.as_ref(),
+            SandboxProbeRequest {
+                backend: BackendKind::Docker,
+                required_controls: CapabilitySet::new([]),
+            },
+        )
+        .await
+        .expect("production Docker probe");
+        DockerSnapshotStore::new(
+            runtime.service_root().clone(),
+            runtime.config().snapshot_max_entries,
+        )
+        .expect("production Docker snapshot store construction");
         let report = zen_agent_ports::SandboxRuntimePort::reconcile_startup(
             runtime.as_ref(),
             zen_agent_domain::SandboxStartupReconcileRequest::new(Vec::new()).unwrap(),
