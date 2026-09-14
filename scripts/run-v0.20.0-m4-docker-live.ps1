@@ -31,6 +31,32 @@ function Get-Sha256([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+function Set-ProtectedServiceDirectoryAcl(
+    [string]$Path,
+    [Security.Principal.SecurityIdentifier]$Sid
+) {
+    # DirectorySecurity is stateful after it has been applied. Build a fresh descriptor for
+    # every service root so child roots cannot silently retain an inherited DACL.
+    $security = [Security.AccessControl.DirectorySecurity]::new()
+    $security.SetAccessRuleProtection($true, $false)
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+        $Sid,
+        [Security.AccessControl.FileSystemRights]::FullControl,
+        [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
+        [Security.AccessControl.PropagationFlags]::None,
+        [Security.AccessControl.AccessControlType]::Allow
+    )
+    [void]$security.AddAccessRule($rule)
+    $directory = [IO.DirectoryInfo]::new($Path)
+    [IO.FileSystemAclExtensions]::SetAccessControl($directory, $security)
+
+    $actual = [IO.FileSystemAclExtensions]::GetAccessControl($directory)
+    $actualOwner = $actual.GetOwner([Security.Principal.SecurityIdentifier])
+    if (-not $actual.AreAccessRulesProtected -or $actualOwner.Value -cne $Sid.Value) {
+        throw "service root authority verification failed: $Path"
+    }
+}
+
 New-Item -ItemType Directory -Force -Path $evidenceRoot | Out-Null
 $resultPath = Join-Path $evidenceRoot 'evidence.json'
 $rawLogPath = Join-Path $evidenceRoot 'raw.log'
@@ -94,22 +120,12 @@ try {
     }
 
     if ($blocked.Count -eq 0) {
-        $security = [Security.AccessControl.DirectorySecurity]::new()
-        $security.SetAccessRuleProtection($true, $false)
         $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-        $rule = [Security.AccessControl.FileSystemAccessRule]::new(
-            $sid,
-            [Security.AccessControl.FileSystemRights]::FullControl,
-            [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
-            [Security.AccessControl.PropagationFlags]::None,
-            [Security.AccessControl.AccessControlType]::Allow
-        )
-        [void]$security.AddAccessRule($rule)
-        [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($evidenceRoot), $security)
+        Set-ProtectedServiceDirectoryAcl -Path $evidenceRoot -Sid $sid
         foreach ($case in @('oneshot_exit_zero','oneshot_nonzero','process_session_lifecycle','snapshot_only_intent_cleanup','pre_prepared_container_cleanup','prepared_restart_cleanup','starting_ambiguity_cleanup','terminal_audit_failure_denies_admission')) {
             $caseRoot = Join-Path $evidenceRoot $case
             New-Item -ItemType Directory -Force -Path $caseRoot | Out-Null
-            [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($caseRoot), $security)
+            Set-ProtectedServiceDirectoryAcl -Path $caseRoot -Sid $sid
         }
 
         $env:ZEN_AGENT_M4_DOCKER_LIVE = '1'
