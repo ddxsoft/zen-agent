@@ -633,7 +633,11 @@ async fn reopened_sqlite_intent_is_aborted_only_after_startup_inventory_succeeds
             .unwrap(),
     );
     let runtime = ScriptedSandboxRuntime::new(Vec::new(), Vec::new(), Vec::new(), Vec::new())
-        .with_startup_reconcile(vec![Ok(complete_report(&[intent.clone()], 0, 1))]);
+        .with_startup_reconcile(vec![Ok(complete_report(
+            std::slice::from_ref(&intent),
+            0,
+            1,
+        ))]);
     let coordinator = CrashSafeExecutionCoordinator::new(
         reopened.clone(),
         runtime.clone(),

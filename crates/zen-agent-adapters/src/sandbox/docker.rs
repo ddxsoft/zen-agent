@@ -9,8 +9,8 @@ use sha2::{Digest, Sha256};
 use zen_agent_core::DockerSandboxProfileConfig;
 use zen_agent_domain::{
     BackendGeneration, BackendHealth, BackendKind, BoundedStdioExchange, BoundedStdioReply,
-    EnvironmentPolicy, ProcessSessionHandle, ProcessSessionId, ReconcileOutcome, ReconcileRequest,
-    SandboxAttestation, SandboxErrorCode, SandboxExecRequest, SandboxExecResult,
+    CapabilitySet, EnvironmentPolicy, ProcessSessionHandle, ProcessSessionId, ReconcileOutcome,
+    ReconcileRequest, SandboxAttestation, SandboxErrorCode, SandboxExecRequest, SandboxExecResult,
     SandboxExecutionPlan, SandboxLease, SandboxLeaseState, SandboxPrepareRequest,
     SandboxProbeRequest, SandboxRuntimeError, SandboxTermination, SecurityDigest,
 };
@@ -35,11 +35,11 @@ pub use lifecycle::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
     build_docker_start_invocation, collect_successful_docker_lease, drive_one_shot_attached,
     parse_docker_create_discovery_ids, parse_docker_discovery_ids,
-    parse_docker_reconcile_observation, reconcile_docker_artifact,
+    parse_docker_reconcile_observation, reconcile_docker_artifact, reconcile_docker_startup,
     terminate_attached_docker_session, terminate_prepared_docker_lease, DockerArtifactState,
     DockerAttachedSession, DockerLifecycleControl, DockerLocalBreaker, DockerOneShotProtocol,
     DockerProcessSessionProtocol, DockerReconcileObservation, DockerRecoveryControl,
-    DockerSuccessfulOutputControl,
+    DockerStartupReconcileResult, DockerSuccessfulOutputControl,
 };
 pub use prepare::{prepare_stopped_docker_container, DockerPrepareControl, DockerPreparedLease};
 pub use snapshot::{
@@ -560,6 +560,10 @@ where
         &self.service_root
     }
 
+    pub fn service_instance(&self) -> &str {
+        &self.service_instance
+    }
+
     pub fn health(&self) -> BackendHealth {
         self.breaker.health()
     }
@@ -649,11 +653,13 @@ where
             .into_iter()
             .cloned()
             .collect::<Vec<_>>();
-        let snapshot = snapshot_store.seal_plan_bindings(
+        let snapshot = snapshot_store.seal_plan_bindings_owned(
             plan.execution_id(),
             plan.authorization_root(),
             &approved,
             plan.resources().max_input_bytes(),
+            &self.service_instance,
+            self.generation,
         )?;
         let docker_config_root = self.service_root.root.join("docker-control-config");
         let result = prepare_stopped_docker_container(
@@ -1313,6 +1319,30 @@ where
             disposed_unclaimed,
         )
     }
+
+    fn complete_startup_reconciliation_with_filesystem(
+        &self,
+        attestation: SandboxAttestation,
+        result: &DockerStartupReconcileResult,
+    ) -> Result<(), SandboxRuntimeError> {
+        if attestation.backend() != zen_agent_domain::BackendKind::Docker
+            || attestation.generation() != self.generation
+        {
+            self.breaker.open("startup attestation identity mismatch");
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ReconcileFailed,
+            ));
+        }
+        self.breaker.complete_startup_with_filesystem(
+            attestation,
+            result.claimed_container_ids().clone(),
+            result.discovered_container_ids().clone(),
+            result.disposed_unclaimed_container_ids().clone(),
+            result.claimed_filesystem_execution_ids().clone(),
+            result.discovered_filesystem_execution_ids().clone(),
+            result.disposed_unclaimed_filesystem_ids().clone(),
+        )
+    }
 }
 
 #[async_trait]
@@ -1527,11 +1557,39 @@ where
 
     async fn reconcile_startup(
         &self,
-        _request: zen_agent_domain::SandboxStartupReconcileRequest,
+        request: zen_agent_domain::SandboxStartupReconcileRequest,
     ) -> Result<zen_agent_domain::SandboxStartupReconcileReport, SandboxRuntimeError> {
-        Err(SandboxRuntimeError::from_code(
-            SandboxErrorCode::BackendUnavailable,
-        ))
+        let control = DockerControlPlane::new(
+            self.config.clone(),
+            self.service_root.clone(),
+            self.service_instance.clone(),
+            self.generation,
+            self.environment_provider_digest.clone(),
+            Arc::clone(&self.transport),
+        );
+        let result: Result<zen_agent_domain::SandboxStartupReconcileReport, SandboxRuntimeError> =
+            async {
+                let attestation = control.probe(&CapabilitySet::new([])).await?;
+                let snapshots = DockerSnapshotStore::new(
+                    self.service_root.clone(),
+                    self.config.snapshot_max_entries,
+                )?;
+                let reconciliation = reconcile_docker_startup(
+                    &request,
+                    self.generation,
+                    &self.service_instance,
+                    &control,
+                    &snapshots,
+                )
+                .await?;
+                self.complete_startup_reconciliation_with_filesystem(attestation, &reconciliation)?;
+                Ok(reconciliation.into_report())
+            }
+            .await;
+        if let Err(error) = &result {
+            self.breaker.open(error.detail());
+        }
+        result
     }
 
     async fn health(&self) -> BackendHealth {

@@ -530,11 +530,13 @@ pub(super) mod test_support {
             .cloned()
             .collect::<Vec<_>>();
         let snapshot = store
-            .seal_plan_bindings(
+            .seal_plan_bindings_owned(
                 plan.execution_id(),
                 plan.authorization_root(),
                 &approved,
                 plan.resources().max_input_bytes(),
+                "service-a",
+                BackendGeneration::new(7).unwrap(),
             )
             .unwrap();
         let snapshot_root = snapshot.root().to_path_buf();

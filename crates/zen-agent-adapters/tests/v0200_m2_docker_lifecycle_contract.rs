@@ -6,11 +6,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use zen_agent_adapters::{
     build_docker_invocation, build_docker_start_invocation, drive_one_shot_attached,
-    parse_docker_discovery_ids, parse_docker_reconcile_observation, reconcile_docker_artifact,
+    inspect_docker_service_root_policy, parse_docker_discovery_ids,
+    parse_docker_reconcile_observation, reconcile_docker_artifact, reconcile_docker_startup,
     terminate_attached_docker_session, DockerArtifactState, DockerAttachedProcess,
     DockerAttachedSession, DockerLocalBreaker, DockerOneShotProtocol, DockerOperation,
     DockerProcessSessionProtocol, DockerReconcileObservation, DockerRecoveryControl,
-    DockerTransportError,
+    DockerSnapshotStore, DockerTransportError,
 };
 use zen_agent_core::{
     DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
@@ -18,8 +19,10 @@ use zen_agent_core::{
     DockerSandboxProfileConfig, NetworkProfile, WorkspaceMountProfile,
 };
 use zen_agent_domain::{
-    BackendGeneration, BackendHealth, BoundedStdioExchange, CapabilitySet, ReconcileOutcome,
-    ReconcileRequest, SandboxAttestation, SandboxErrorCode, SandboxRuntimeError,
+    BackendGeneration, BackendHealth, BoundedStdioExchange, CapabilitySet, ExecutionIdentity,
+    ReconcileOutcome, ReconcileRequest, ResourceBinding, ResourceIdentity, SandboxAttestation,
+    SandboxErrorCode, SandboxRuntimeError, SandboxStartupReconcileRequest, StartupClaimDisposition,
+    StartupRecoveryEntry,
 };
 use zen_agent_sandbox_protocol::{ActivationMode, Frame, ProtocolLimits};
 
@@ -79,9 +82,13 @@ fn profile(cli: &std::path::Path, metadata: &std::path::Path) -> DockerSandboxPr
 }
 
 fn reconcile_request(container_id: &str) -> ReconcileRequest {
+    reconcile_request_for(container_id, "00000000-0000-4000-8000-000000000001")
+}
+
+fn reconcile_request_for(container_id: &str, execution_id: &str) -> ReconcileRequest {
     serde_json::from_value(serde_json::json!({
         "schema_revision": 1,
-        "execution_id": "00000000-0000-4000-8000-000000000001",
+        "execution_id": execution_id,
         "lease_id": "00000000-0000-4000-8000-000000000002",
         "backend": "docker",
         "backend_generation": 7,
@@ -90,6 +97,39 @@ fn reconcile_request(container_id: &str) -> ReconcileRequest {
         "artifact_identity": format!("docker-container:v1:{container_id}")
     }))
     .unwrap()
+}
+
+fn create_owned_root(
+    snapshots: &DockerSnapshotStore,
+    execution_id: &ExecutionIdentity,
+    service_instance: &str,
+) {
+    use sha2::{Digest, Sha256};
+
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("input"), b"x").unwrap();
+    let digest =
+        zen_agent_domain::SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(b"x")))
+            .unwrap();
+    let binding = ResourceBinding::new(
+        source
+            .path()
+            .join("input")
+            .to_string_lossy()
+            .replace('\\', "/"),
+        ResourceIdentity::snapshot(digest).unwrap(),
+    )
+    .unwrap();
+    snapshots
+        .seal_owned(
+            execution_id,
+            source.path(),
+            &[zen_agent_adapters::DockerSnapshotRequest::new(binding, 1, 1).unwrap()],
+            1,
+            service_instance,
+            BackendGeneration::new(7).unwrap(),
+        )
+        .unwrap();
 }
 
 fn recovery_labels(request: &ReconcileRequest, service: &str) -> BTreeMap<String, String> {
@@ -126,6 +166,56 @@ struct RecoveryControl {
     events: Mutex<Vec<String>>,
     remove_fails: bool,
     absent: bool,
+}
+
+struct StartupControl {
+    discoveries: Mutex<VecDeque<Result<Vec<String>, SandboxRuntimeError>>>,
+    observations: BTreeMap<String, DockerReconcileObservation>,
+    removed: Mutex<BTreeSet<String>>,
+    fail_remove: Option<String>,
+    fail_verify: Option<String>,
+}
+
+#[async_trait]
+impl DockerRecoveryControl for StartupControl {
+    async fn observe(
+        &self,
+        container_id: &str,
+    ) -> Result<Option<DockerReconcileObservation>, SandboxRuntimeError> {
+        Ok(self.observations.get(container_id).cloned())
+    }
+
+    async fn remove(&self, container_id: &str) -> Result<(), SandboxRuntimeError> {
+        if self.fail_remove.as_deref() == Some(container_id) {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ReconcileFailed,
+            ));
+        }
+        self.removed.lock().unwrap().insert(container_id.to_owned());
+        Ok(())
+    }
+
+    async fn verify_absent(&self, container_id: &str) -> Result<bool, SandboxRuntimeError> {
+        if self.fail_verify.as_deref() == Some(container_id) {
+            return Ok(false);
+        }
+        Ok(self.removed.lock().unwrap().contains(container_id))
+    }
+
+    async fn discover(&self, _service: &str) -> Result<Vec<String>, SandboxRuntimeError> {
+        self.discoveries
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Ok(Vec::new()))
+    }
+
+    async fn cleanup_local_artifacts(
+        &self,
+        _request: &ReconcileRequest,
+    ) -> Result<(), SandboxRuntimeError> {
+        unreachable!()
+    }
 }
 
 struct SessionCleanupControl {
@@ -208,6 +298,251 @@ impl DockerRecoveryControl for RecoveryControl {
         self.events.lock().unwrap().push("cleanup-local".to_owned());
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn startup_reconcile_empty_inventory_returns_a_complete_empty_report() {
+    let service = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    protect_fixture_dacl(service.path());
+    let snapshots = DockerSnapshotStore::new(
+        inspect_docker_service_root_policy(service.path()).unwrap(),
+        16,
+    )
+    .unwrap();
+    let control = RecoveryControl {
+        observation: Mutex::new(Ok(None)),
+        events: Mutex::new(Vec::new()),
+        remove_fails: false,
+        absent: true,
+    };
+    let request = SandboxStartupReconcileRequest::new(Vec::new()).unwrap();
+
+    let result = reconcile_docker_startup(
+        &request,
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &control,
+        &snapshots,
+    )
+    .await
+    .unwrap();
+
+    assert!(result.report().claim_outcomes().is_empty());
+    assert_eq!(result.report().discovered_container_count(), 0);
+    assert_eq!(result.report().discovered_filesystem_count(), 0);
+    assert!(result.discovered_container_ids().is_empty());
+    assert!(result.discovered_filesystem_execution_ids().is_empty());
+}
+
+#[tokio::test]
+async fn startup_reconcile_partitions_claimed_and_unclaimed_container_and_filesystem_artifacts() {
+    let service = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    protect_fixture_dacl(service.path());
+    let snapshots = DockerSnapshotStore::new(
+        inspect_docker_service_root_policy(service.path()).unwrap(),
+        16,
+    )
+    .unwrap();
+    let claimed_id = "c".repeat(64);
+    let unclaimed_id = "d".repeat(64);
+    let claim = reconcile_request_for(&claimed_id, "00000000-0000-4000-8000-000000000011");
+    let unclaimed = reconcile_request_for(&unclaimed_id, "00000000-0000-4000-8000-000000000012");
+    create_owned_root(&snapshots, claim.execution_id(), "service-a");
+    create_owned_root(&snapshots, unclaimed.execution_id(), "service-a");
+    let control = StartupControl {
+        discoveries: Mutex::new(
+            vec![
+                Ok(vec![claimed_id.clone(), unclaimed_id.clone()]),
+                Ok(Vec::new()),
+            ]
+            .into(),
+        ),
+        observations: BTreeMap::from([
+            (
+                claimed_id.clone(),
+                DockerReconcileObservation::new(
+                    claimed_id.clone(),
+                    DockerArtifactState::Running,
+                    recovery_labels(&claim, "service-a"),
+                )
+                .unwrap(),
+            ),
+            (
+                unclaimed_id.clone(),
+                DockerReconcileObservation::new(
+                    unclaimed_id.clone(),
+                    DockerArtifactState::Prepared,
+                    recovery_labels(&unclaimed, "service-a"),
+                )
+                .unwrap(),
+            ),
+        ]),
+        removed: Mutex::new(BTreeSet::new()),
+        fail_remove: None,
+        fail_verify: None,
+    };
+    let request = SandboxStartupReconcileRequest::new(vec![
+        StartupRecoveryEntry::claimed(claim.clone()),
+        StartupRecoveryEntry::intent(unclaimed.execution_id().clone()),
+    ])
+    .unwrap();
+
+    let result = reconcile_docker_startup(
+        &request,
+        BackendGeneration::new(7).unwrap(),
+        "service-a",
+        &control,
+        &snapshots,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result.report().discovered_container_count(), 2);
+    assert_eq!(result.report().discovered_filesystem_count(), 2);
+    assert_eq!(result.report().disposed_unclaimed_container_count(), 1);
+    assert_eq!(result.report().disposed_unclaimed_filesystem_count(), 1);
+    assert_eq!(result.report().claim_outcomes().len(), 1);
+    assert_eq!(
+        result.report().claim_outcomes()[0].disposition(),
+        StartupClaimDisposition::Terminated
+    );
+    assert_eq!(
+        result.claimed_container_ids(),
+        &BTreeSet::from([claimed_id])
+    );
+    assert_eq!(
+        result.disposed_unclaimed_container_ids(),
+        &BTreeSet::from([unclaimed_id])
+    );
+    assert!(snapshots
+        .discover_owned_execution_roots("service-a", BackendGeneration::new(7).unwrap())
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn startup_reconcile_rejects_duplicate_identity_mismatch_and_cleanup_uncertainty() {
+    let service = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    protect_fixture_dacl(service.path());
+    let snapshots = DockerSnapshotStore::new(
+        inspect_docker_service_root_policy(service.path()).unwrap(),
+        16,
+    )
+    .unwrap();
+    let container_id = "e".repeat(64);
+    let claim = reconcile_request_for(&container_id, "00000000-0000-4000-8000-000000000021");
+    let request =
+        SandboxStartupReconcileRequest::new(vec![StartupRecoveryEntry::claimed(claim.clone())])
+            .unwrap();
+
+    for control in [
+        StartupControl {
+            discoveries: Mutex::new(
+                vec![Ok(vec![container_id.clone(), container_id.clone()])].into(),
+            ),
+            observations: BTreeMap::new(),
+            removed: Mutex::new(BTreeSet::new()),
+            fail_remove: None,
+            fail_verify: None,
+        },
+        StartupControl {
+            discoveries: Mutex::new(vec![Ok(vec![container_id.clone()])].into()),
+            observations: BTreeMap::from([(
+                container_id.clone(),
+                DockerReconcileObservation::new(
+                    container_id.clone(),
+                    DockerArtifactState::Running,
+                    recovery_labels(&claim, "other-service"),
+                )
+                .unwrap(),
+            )]),
+            removed: Mutex::new(BTreeSet::new()),
+            fail_remove: None,
+            fail_verify: None,
+        },
+        StartupControl {
+            discoveries: Mutex::new(vec![Ok(vec![container_id.clone()])].into()),
+            observations: BTreeMap::from([(
+                container_id.clone(),
+                DockerReconcileObservation::new(
+                    container_id.clone(),
+                    DockerArtifactState::Running,
+                    recovery_labels(&claim, "service-a"),
+                )
+                .unwrap(),
+            )]),
+            removed: Mutex::new(BTreeSet::new()),
+            fail_remove: Some(container_id.clone()),
+            fail_verify: None,
+        },
+        StartupControl {
+            discoveries: Mutex::new(vec![Ok(vec![container_id.clone()])].into()),
+            observations: BTreeMap::from([(
+                container_id.clone(),
+                DockerReconcileObservation::new(
+                    container_id.clone(),
+                    DockerArtifactState::Running,
+                    recovery_labels(&claim, "service-a"),
+                )
+                .unwrap(),
+            )]),
+            removed: Mutex::new(BTreeSet::new()),
+            fail_remove: None,
+            fail_verify: Some(container_id.clone()),
+        },
+    ] {
+        let error = reconcile_docker_startup(
+            &request,
+            BackendGeneration::new(7).unwrap(),
+            "service-a",
+            &control,
+            &snapshots,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code(), SandboxErrorCode::ReconcileFailed);
+    }
+}
+
+#[cfg(windows)]
+fn protect_fixture_dacl(root: &std::path::Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+    use windows_sys::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION};
+
+    let owner = inspect_docker_service_root_policy(root)
+        .unwrap()
+        .service_identity;
+    let sddl = format!("D:P(A;OICI;FA;;;{owner})")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    let mut descriptor = std::ptr::null_mut();
+    assert_ne!(
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        },
+        0
+    );
+    let path = root
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    assert_ne!(
+        unsafe { SetFileSecurityW(path.as_ptr(), DACL_SECURITY_INFORMATION, descriptor) },
+        0
+    );
+    unsafe { LocalFree(descriptor.cast()) };
 }
 
 #[tokio::test]
@@ -433,12 +768,37 @@ fn local_breaker_starts_unavailable_and_requires_complete_disposition() {
     assert!(!breaker.is_ready());
     assert!(breaker
         .complete_startup(
-            attestation,
+            attestation.clone(),
             BTreeSet::from(["short".to_owned()]),
             BTreeSet::new(),
             BTreeSet::new(),
         )
         .is_err());
+
+    let claimed_fs = ExecutionIdentity::new();
+    let orphan_fs = ExecutionIdentity::new();
+    assert!(breaker
+        .complete_startup_with_filesystem(
+            attestation.clone(),
+            BTreeSet::new(),
+            BTreeSet::new(),
+            BTreeSet::new(),
+            BTreeSet::from([claimed_fs.clone()]),
+            BTreeSet::from([claimed_fs.clone(), orphan_fs.clone()]),
+            BTreeSet::new(),
+        )
+        .is_err());
+    breaker
+        .complete_startup_with_filesystem(
+            attestation.clone(),
+            BTreeSet::new(),
+            BTreeSet::new(),
+            BTreeSet::new(),
+            BTreeSet::from([claimed_fs.clone()]),
+            BTreeSet::from([claimed_fs, orphan_fs.clone()]),
+            BTreeSet::from([orphan_fs]),
+        )
+        .unwrap();
 }
 
 #[test]
@@ -476,6 +836,10 @@ fn discovery_parser_accepts_only_bounded_unique_full_container_ids() {
     );
     assert!(parse_docker_discovery_ids(format!("{a}\n{a}\n").as_bytes()).is_err());
     assert!(parse_docker_discovery_ids(b"short\n").is_err());
+    let oversized = (0..=4096)
+        .map(|index| format!("{index:064x}\n"))
+        .collect::<String>();
+    assert!(parse_docker_discovery_ids(oversized.as_bytes()).is_err());
 }
 
 #[test]

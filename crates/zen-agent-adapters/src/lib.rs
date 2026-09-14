@@ -149,7 +149,7 @@ pub use sandbox::docker::{
     parse_docker_create_discovery_ids, parse_docker_discovery_ids, parse_docker_image_identity,
     parse_docker_info_storage_driver, parse_docker_reconcile_observation,
     parse_docker_version_identity, prepare_stopped_docker_container, reconcile_docker_artifact,
-    reject_hostile_docker_environment, terminate_attached_docker_session,
+    reconcile_docker_startup, reject_hostile_docker_environment, terminate_attached_docker_session,
     terminate_prepared_docker_lease, verify_cli_file_identity, verify_docker_prepared_inspect,
     verify_local_endpoint_identity, DockerActivationEnvironmentProvider, DockerArtifactState,
     DockerAttachedProcess, DockerAttachedSession, DockerCanaryControl, DockerCanaryIdentity,
@@ -159,8 +159,9 @@ pub use sandbox::docker::{
     DockerOutputLimits, DockerPrepareControl, DockerPreparedLease, DockerPreparedSpecInput,
     DockerProcessSessionProtocol, DockerReconcileObservation, DockerRecoveryControl,
     DockerSandboxRuntime, DockerSealedSnapshot, DockerServiceRootPolicy, DockerSnapshotRequest,
-    DockerSnapshotStore, DockerSuccessfulOutputControl, DockerTransportError,
-    DockerVersionIdentity, ProcessDockerCliTransport, ResolvedActivationEnvironment, INIT_PATH,
+    DockerSnapshotStore, DockerStartupReconcileResult, DockerSuccessfulOutputControl,
+    DockerTransportError, DockerVersionIdentity, ProcessDockerCliTransport,
+    ResolvedActivationEnvironment, INIT_PATH,
 };
 #[cfg(feature = "full")]
 pub use sqlite::{

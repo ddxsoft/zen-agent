@@ -1154,11 +1154,13 @@ fn stage_windows_native_bundle_fixture(
         .cloned()
         .collect::<Vec<_>>();
     let sealed = store
-        .seal_plan_bindings(
+        .seal_plan_bindings_owned(
             plan.execution_id(),
             plan.authorization_root(),
             &approved,
             plan.resources().max_input_bytes(),
+            "service-a",
+            BackendGeneration::new(7).map_err(|_| ())?,
         )
         .map_err(|_| ())?;
     let snapshot_root = sealed.root().to_path_buf();
@@ -1751,11 +1753,13 @@ fn snapshot_swap_check() -> (bool, bool, String) {
         16,
     )
     .and_then(|store| {
-        store.seal(
+        store.seal_owned(
             &ExecutionIdentity::new(),
             source.path(),
             &[DockerSnapshotRequest::new(binding, 7, 1)?],
             7,
+            "service-a",
+            BackendGeneration::new(7)?,
         )
     });
     let Ok(sealed) = result else {

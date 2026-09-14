@@ -6,7 +6,8 @@ use zen_agent_adapters::{
     DockerSnapshotRequest, DockerSnapshotStore,
 };
 use zen_agent_domain::{
-    ExecutionIdentity, PreparedResourceBinding, ResourceBinding, ResourceIdentity, SecurityDigest,
+    BackendGeneration, ExecutionIdentity, PreparedResourceBinding, ResourceBinding,
+    ResourceIdentity, SecurityDigest,
 };
 
 fn digest(bytes: &[u8]) -> SecurityDigest {
@@ -61,6 +62,115 @@ fn protect_fixture_dacl(root: &std::path::Path) {
 
 fn display_path(path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+#[test]
+fn startup_reconcile_discovers_only_exact_owned_execution_roots() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("tool.txt"), b"abc").unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(policy(service.path()), 16).unwrap();
+    let binding = ResourceBinding::new(
+        display_path(&source.path().join("tool.txt")),
+        ResourceIdentity::snapshot(digest(b"abc")).unwrap(),
+    )
+    .unwrap();
+    let owned = ExecutionIdentity::new();
+    let foreign = ExecutionIdentity::new();
+    store
+        .seal_owned(
+            &owned,
+            source.path(),
+            &[DockerSnapshotRequest::new(binding.clone(), 3, 1).unwrap()],
+            3,
+            "service-a",
+            BackendGeneration::new(7).unwrap(),
+        )
+        .unwrap();
+    store
+        .seal_owned(
+            &foreign,
+            source.path(),
+            &[DockerSnapshotRequest::new(binding, 3, 1).unwrap()],
+            3,
+            "service-b",
+            BackendGeneration::new(7).unwrap(),
+        )
+        .unwrap();
+
+    assert_eq!(
+        store
+            .discover_owned_execution_roots("service-a", BackendGeneration::new(7).unwrap())
+            .unwrap(),
+        std::collections::BTreeSet::from([owned])
+    );
+}
+
+#[test]
+fn startup_reconcile_fails_closed_on_same_service_stale_generation_root() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("tool.txt"), b"abc").unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(policy(service.path()), 16).unwrap();
+    let binding = ResourceBinding::new(
+        display_path(&source.path().join("tool.txt")),
+        ResourceIdentity::snapshot(digest(b"abc")).unwrap(),
+    )
+    .unwrap();
+    store
+        .seal_owned(
+            &ExecutionIdentity::new(),
+            source.path(),
+            &[DockerSnapshotRequest::new(binding, 3, 1).unwrap()],
+            3,
+            "service-a",
+            BackendGeneration::new(6).unwrap(),
+        )
+        .unwrap();
+
+    assert!(store
+        .discover_owned_execution_roots("service-a", BackendGeneration::new(7).unwrap())
+        .is_err());
+}
+
+#[test]
+fn startup_reconcile_rejects_unmarked_and_unbounded_execution_roots() {
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(policy(service.path()), 16).unwrap();
+    let docker_root = service.path().join("sandbox").join("docker");
+    std::fs::create_dir_all(&docker_root).unwrap();
+    std::fs::create_dir(docker_root.join(ExecutionIdentity::new().to_string())).unwrap();
+    assert!(store
+        .discover_owned_execution_roots("service-a", BackendGeneration::new(7).unwrap())
+        .is_err());
+
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(policy(service.path()), 16).unwrap();
+    let execution_root = service
+        .path()
+        .join("sandbox")
+        .join("docker")
+        .join(ExecutionIdentity::new().to_string());
+    std::fs::create_dir_all(&execution_root).unwrap();
+    std::fs::write(
+        execution_root.join(".zen-agent-execution-owner-v1.json"),
+        b"{not-json}",
+    )
+    .unwrap();
+    assert!(store
+        .discover_owned_execution_roots("service-a", BackendGeneration::new(7).unwrap())
+        .is_err());
+
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(policy(service.path()), 16).unwrap();
+    let docker_root = service.path().join("sandbox").join("docker");
+    std::fs::create_dir_all(&docker_root).unwrap();
+    for index in 0..=4096 {
+        std::fs::create_dir(docker_root.join(format!("entry-{index:04}"))).unwrap();
+    }
+    assert!(store
+        .discover_owned_execution_roots("service-a", BackendGeneration::new(7).unwrap())
+        .is_err());
 }
 
 #[test]
@@ -158,7 +268,14 @@ fn seals_overlapping_plan_bindings_from_one_authorization_root_snapshot() {
     let service = tempfile::tempdir().unwrap();
     let store = DockerSnapshotStore::new(policy(service.path()), 16).unwrap();
     let sealed = store
-        .seal_plan_bindings(&ExecutionIdentity::new(), &bindings[0], &bindings, 3)
+        .seal_plan_bindings_owned(
+            &ExecutionIdentity::new(),
+            &bindings[0],
+            &bindings,
+            3,
+            "service-a",
+            BackendGeneration::new(7).unwrap(),
+        )
         .unwrap();
 
     assert_eq!(sealed.bindings().len(), bindings.len());

@@ -9,14 +9,16 @@ use sha2::{Digest, Sha256};
 use zen_agent_core::DockerSandboxProfileConfig;
 use zen_agent_domain::{
     BackendGeneration, BackendHealth, BackendKind, BoundedStdioExchange, BoundedStdioReply,
-    ExecutionMode, ReconcileOutcome, ReconcileRequest, SandboxAttestation, SandboxErrorCode,
-    SandboxExecRequest, SandboxExecResult, SandboxRuntimeError, SandboxTermination,
+    ExecutionIdentity, ExecutionMode, ReconcileOutcome, ReconcileRequest, SandboxAttestation,
+    SandboxErrorCode, SandboxExecRequest, SandboxExecResult, SandboxLeaseId, SandboxRuntimeError,
+    SandboxStartupReconcileReport, SandboxStartupReconcileRequest, SandboxTermination,
+    SecurityDigest, StartupClaimDisposition, StartupClaimOutcome,
 };
 use zen_agent_sandbox_protocol::{ActivationMode, Frame, ProtocolLimits};
 
 use super::{
     control, DockerAttachedProcess, DockerInvocation, DockerOutputCandidate, DockerPreparedLease,
-    DockerTransportError,
+    DockerSnapshotStore, DockerTransportError,
 };
 
 #[async_trait]
@@ -246,6 +248,239 @@ pub async fn reconcile_docker_artifact<C: DockerRecoveryControl>(
     }
 }
 
+#[derive(Debug)]
+pub struct DockerStartupReconcileResult {
+    report: SandboxStartupReconcileReport,
+    claimed_container_ids: BTreeSet<String>,
+    discovered_container_ids: BTreeSet<String>,
+    disposed_unclaimed_container_ids: BTreeSet<String>,
+    claimed_filesystem_execution_ids: BTreeSet<ExecutionIdentity>,
+    discovered_filesystem_execution_ids: BTreeSet<ExecutionIdentity>,
+    disposed_unclaimed_filesystem_ids: BTreeSet<ExecutionIdentity>,
+}
+
+impl DockerStartupReconcileResult {
+    pub fn report(&self) -> &SandboxStartupReconcileReport {
+        &self.report
+    }
+
+    pub fn into_report(self) -> SandboxStartupReconcileReport {
+        self.report
+    }
+
+    pub fn claimed_container_ids(&self) -> &BTreeSet<String> {
+        &self.claimed_container_ids
+    }
+
+    pub fn discovered_container_ids(&self) -> &BTreeSet<String> {
+        &self.discovered_container_ids
+    }
+
+    pub fn disposed_unclaimed_container_ids(&self) -> &BTreeSet<String> {
+        &self.disposed_unclaimed_container_ids
+    }
+
+    pub fn claimed_filesystem_execution_ids(&self) -> &BTreeSet<ExecutionIdentity> {
+        &self.claimed_filesystem_execution_ids
+    }
+
+    pub fn discovered_filesystem_execution_ids(&self) -> &BTreeSet<ExecutionIdentity> {
+        &self.discovered_filesystem_execution_ids
+    }
+
+    pub fn disposed_unclaimed_filesystem_ids(&self) -> &BTreeSet<ExecutionIdentity> {
+        &self.disposed_unclaimed_filesystem_ids
+    }
+}
+
+pub async fn reconcile_docker_startup<C: DockerRecoveryControl>(
+    request: &SandboxStartupReconcileRequest,
+    expected_generation: BackendGeneration,
+    service_instance: &str,
+    control: &C,
+    snapshots: &DockerSnapshotStore,
+) -> Result<DockerStartupReconcileResult, SandboxRuntimeError> {
+    if !valid_service_instance(service_instance) {
+        return Err(reconcile_failed());
+    }
+    let discovered_list = control
+        .discover(service_instance)
+        .await
+        .map_err(|_| reconcile_failed())?;
+    let discovered_container_ids = discovered_list.iter().cloned().collect::<BTreeSet<_>>();
+    if discovered_list.len() > 4096
+        || discovered_container_ids.len() != discovered_list.len()
+        || discovered_container_ids
+            .iter()
+            .any(|id| !valid_container_id(id))
+    {
+        return Err(reconcile_failed());
+    }
+    let discovered_filesystem_execution_ids = snapshots
+        .discover_owned_execution_roots(service_instance, expected_generation)
+        .map_err(|_| reconcile_failed())?;
+
+    let mut claims_by_container = BTreeMap::new();
+    let mut claimed_executions = BTreeSet::new();
+    for entry in request.entries() {
+        if let Some(claim) = entry.claim() {
+            if claim.backend() != BackendKind::Docker
+                || claim.backend_generation() != expected_generation
+            {
+                return Err(reconcile_failed());
+            }
+            let container_id = claim
+                .artifact_identity()
+                .as_str()
+                .strip_prefix("docker-container:v1:")
+                .filter(|id| valid_container_id(id))
+                .ok_or_else(reconcile_failed)?;
+            if claims_by_container
+                .insert(container_id.to_owned(), claim)
+                .is_some()
+                || !claimed_executions.insert(claim.execution_id().clone())
+            {
+                return Err(reconcile_failed());
+            }
+        }
+    }
+
+    let mut removed_claims = BTreeSet::new();
+    let mut claimed_container_ids = BTreeSet::new();
+    let mut disposed_unclaimed_container_ids = BTreeSet::new();
+    for container_id in &discovered_container_ids {
+        let observation = control
+            .observe(container_id)
+            .await
+            .map_err(|_| reconcile_failed())?
+            .ok_or_else(reconcile_failed)?;
+        if let Some(claim) = claims_by_container.get(container_id) {
+            if !observation_matches(&observation, claim, service_instance, container_id) {
+                return Err(reconcile_failed());
+            }
+            claimed_container_ids.insert(container_id.clone());
+            removed_claims.insert(claim.execution_id().clone());
+        } else {
+            let observed_execution = unclaimed_observation_execution(
+                &observation,
+                service_instance,
+                expected_generation,
+                container_id,
+            )?;
+            if claimed_executions.contains(&observed_execution) {
+                return Err(reconcile_failed());
+            }
+            disposed_unclaimed_container_ids.insert(container_id.clone());
+        }
+        control
+            .remove(container_id)
+            .await
+            .map_err(|_| reconcile_failed())?;
+        if !control
+            .verify_absent(container_id)
+            .await
+            .map_err(|_| reconcile_failed())?
+        {
+            return Err(reconcile_failed());
+        }
+    }
+
+    let mut claimed_filesystem_execution_ids = BTreeSet::new();
+    let mut disposed_unclaimed_filesystem_ids = BTreeSet::new();
+    for execution_id in &discovered_filesystem_execution_ids {
+        if claimed_executions.contains(execution_id) {
+            claimed_filesystem_execution_ids.insert(execution_id.clone());
+            removed_claims.insert(execution_id.clone());
+        } else {
+            disposed_unclaimed_filesystem_ids.insert(execution_id.clone());
+        }
+        snapshots
+            .discard_reconciled_execution(execution_id)
+            .map_err(|_| reconcile_failed())?;
+    }
+
+    if !control
+        .discover(service_instance)
+        .await
+        .map_err(|_| reconcile_failed())?
+        .is_empty()
+        || !snapshots
+            .discover_owned_execution_roots(service_instance, expected_generation)
+            .map_err(|_| reconcile_failed())?
+            .is_empty()
+    {
+        return Err(reconcile_failed());
+    }
+
+    let outcomes = request
+        .entries()
+        .iter()
+        .filter(|entry| entry.claim().is_some())
+        .map(|entry| {
+            StartupClaimOutcome::new(
+                entry.execution_id().clone(),
+                if removed_claims.contains(entry.execution_id()) {
+                    StartupClaimDisposition::Terminated
+                } else {
+                    StartupClaimDisposition::NotFound
+                },
+            )
+        })
+        .collect();
+    let report = SandboxStartupReconcileReport::new(
+        request,
+        outcomes,
+        discovered_container_ids.len() as u64,
+        discovered_filesystem_execution_ids.len() as u64,
+        disposed_unclaimed_container_ids.len() as u64,
+        disposed_unclaimed_filesystem_ids.len() as u64,
+    )?;
+    Ok(DockerStartupReconcileResult {
+        report,
+        claimed_container_ids,
+        discovered_container_ids,
+        disposed_unclaimed_container_ids,
+        claimed_filesystem_execution_ids,
+        discovered_filesystem_execution_ids,
+        disposed_unclaimed_filesystem_ids,
+    })
+}
+
+fn unclaimed_observation_execution(
+    observation: &DockerReconcileObservation,
+    service_instance: &str,
+    expected_generation: BackendGeneration,
+    container_id: &str,
+) -> Result<ExecutionIdentity, SandboxRuntimeError> {
+    let labels = observation.labels();
+    let expected_generation = expected_generation.value().to_string();
+    let execution_id = labels
+        .get("io.zen-agent.execution")
+        .and_then(|value| ExecutionIdentity::parse(value).ok())
+        .ok_or_else(reconcile_failed)?;
+    let valid_lease = labels
+        .get("io.zen-agent.lease")
+        .is_some_and(|value| SandboxLeaseId::parse(value).is_ok());
+    let valid_owner = labels
+        .get("io.zen-agent.owner")
+        .is_some_and(|value| SecurityDigest::parse(value).is_ok());
+    let valid_nonce = labels
+        .get("io.zen-agent.nonce")
+        .is_some_and(|value| SecurityDigest::parse(value).is_ok());
+    if observation.container_id() != container_id
+        || !valid_lease
+        || !valid_owner
+        || !valid_nonce
+        || labels.get("io.zen-agent.schema").map(String::as_str) != Some("v0.20.0-m2")
+        || labels.get("io.zen-agent.service").map(String::as_str) != Some(service_instance)
+        || labels.get("io.zen-agent.generation").map(String::as_str)
+            != Some(expected_generation.as_str())
+    {
+        return Err(reconcile_failed());
+    }
+    Ok(execution_id)
+}
+
 pub async fn terminate_prepared_docker_lease<C: DockerRecoveryControl>(
     prepared: &mut DockerPreparedLease,
     control: &C,
@@ -428,9 +663,36 @@ impl DockerLocalBreaker {
         discovered: BTreeSet<String>,
         disposed_unclaimed: BTreeSet<String>,
     ) -> Result<(), SandboxRuntimeError> {
+        self.complete_startup_with_filesystem(
+            attestation,
+            reconciled_claims,
+            discovered,
+            disposed_unclaimed,
+            BTreeSet::new(),
+            BTreeSet::new(),
+            BTreeSet::new(),
+        )
+    }
+
+    // The six sets are the explicit two-inventory coverage proof; grouping them would make it
+    // easier to accidentally substitute or omit one side of either partition.
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_startup_with_filesystem(
+        &self,
+        attestation: SandboxAttestation,
+        reconciled_claims: BTreeSet<String>,
+        discovered: BTreeSet<String>,
+        disposed_unclaimed: BTreeSet<String>,
+        claimed_filesystem: BTreeSet<ExecutionIdentity>,
+        discovered_filesystem: BTreeSet<ExecutionIdentity>,
+        disposed_unclaimed_filesystem: BTreeSet<ExecutionIdentity>,
+    ) -> Result<(), SandboxRuntimeError> {
         if reconciled_claims.len() > 4096
             || discovered.len() > 4096
             || disposed_unclaimed.len() > 4096
+            || claimed_filesystem.len() > 4096
+            || discovered_filesystem.len() > 4096
+            || disposed_unclaimed_filesystem.len() > 4096
             || reconciled_claims
                 .iter()
                 .chain(&discovered)
@@ -441,6 +703,11 @@ impl DockerLocalBreaker {
             || !discovered
                 .iter()
                 .all(|id| reconciled_claims.contains(id) || disposed_unclaimed.contains(id))
+            || !disposed_unclaimed_filesystem.is_subset(&discovered_filesystem)
+            || !claimed_filesystem.is_disjoint(&disposed_unclaimed_filesystem)
+            || !discovered_filesystem.iter().all(|id| {
+                claimed_filesystem.contains(id) || disposed_unclaimed_filesystem.contains(id)
+            })
         {
             self.open("incomplete startup reconciliation");
             return Err(reconcile_failed());

@@ -11,11 +11,12 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zen_agent_domain::{
-    ExecutionIdentity, PreparedResourceBinding, ResourceBinding, SandboxErrorCode,
-    SandboxRuntimeError, SecurityDigest,
+    BackendGeneration, ExecutionIdentity, PreparedResourceBinding, ResourceBinding,
+    SandboxErrorCode, SandboxRuntimeError, SecurityDigest,
 };
 
 use super::{control, open_regular_file_no_follow, DockerServiceRootPolicy};
@@ -24,6 +25,18 @@ const SNAPSHOT_DOMAIN: &[u8] = b"zen-agent-docker-snapshot-v1\0";
 const CONTROL_HOSTS: &[u8] = b"127.0.0.1 localhost\n::1 localhost\n";
 const CONTROL_HOSTNAME: &[u8] = b"zen-sandbox\n";
 const CONTROL_FILE_ENTRIES: u64 = 3;
+const DOCKER_EXECUTION_OWNER_FILE: &str = ".zen-agent-execution-owner-v1.json";
+const MAX_STARTUP_FILESYSTEM_ARTIFACTS: usize = 4096;
+const MAX_EXECUTION_OWNER_BYTES: u64 = 4096;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DockerExecutionRootOwner {
+    schema_revision: u16,
+    service_instance: String,
+    backend_generation: BackendGeneration,
+    execution_id: ExecutionIdentity,
+}
 
 /// Inspects an existing service root so installer/bootstrap code can persist an explicit policy.
 /// Runtime code must load the pinned policy instead of rediscovering it on each start.
@@ -296,7 +309,7 @@ impl DockerSnapshotStore {
         }
         let metadata =
             std::fs::symlink_metadata(&policy.root).map_err(|_| backend_unavailable())?;
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        if !metadata.is_dir() || is_link_or_reparse(&metadata) {
             return Err(backend_unavailable());
         }
         policy.root = std::fs::canonicalize(&policy.root).map_err(|_| backend_unavailable())?;
@@ -323,15 +336,67 @@ impl DockerSnapshotStore {
         let docker_root = execution_root.parent().ok_or_else(backend_unavailable)?;
         let metadata =
             std::fs::symlink_metadata(&execution_root).map_err(|_| backend_unavailable())?;
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        if !metadata.is_dir() || is_link_or_reparse(&metadata) {
             return Err(backend_unavailable());
         }
-        verify_tree_authority(&execution_root, &self.policy)?;
+        capture_authority_manifest(&execution_root, &self.policy, self.max_entries)?;
         discard_directory(&execution_root, docker_root);
         if execution_root.exists() {
             return Err(backend_unavailable());
         }
         Ok(())
+    }
+
+    pub fn discover_owned_execution_roots(
+        &self,
+        service_instance: &str,
+        generation: BackendGeneration,
+    ) -> Result<BTreeSet<ExecutionIdentity>, SandboxRuntimeError> {
+        if !valid_service_instance(service_instance) {
+            return Err(backend_unavailable());
+        }
+        let docker_root = self.policy.root.join("sandbox").join("docker");
+        if !docker_root.exists() {
+            return Ok(BTreeSet::new());
+        }
+        let metadata =
+            std::fs::symlink_metadata(&docker_root).map_err(|_| backend_unavailable())?;
+        if !metadata.is_dir() || is_link_or_reparse(&metadata) {
+            return Err(backend_unavailable());
+        }
+        verify_path_authority(&docker_root, &self.policy)?;
+        let mut owned = BTreeSet::new();
+        let mut observed = 0_usize;
+        for entry in std::fs::read_dir(&docker_root).map_err(|_| backend_unavailable())? {
+            observed = observed.checked_add(1).ok_or_else(backend_unavailable)?;
+            if observed > MAX_STARTUP_FILESYSTEM_ARTIFACTS {
+                return Err(backend_unavailable());
+            }
+            let entry = entry.map_err(|_| backend_unavailable())?;
+            let path = entry.path();
+            let metadata = std::fs::symlink_metadata(&path).map_err(|_| backend_unavailable())?;
+            if !metadata.is_dir() || is_link_or_reparse(&metadata) {
+                return Err(backend_unavailable());
+            }
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| backend_unavailable())?;
+            let execution_id =
+                ExecutionIdentity::parse(&name).map_err(|_| backend_unavailable())?;
+            capture_authority_manifest(&path, &self.policy, self.max_entries)?;
+            let owner = read_execution_owner(&path.join(DOCKER_EXECUTION_OWNER_FILE))?;
+            if owner.schema_revision != 1 || owner.execution_id != execution_id {
+                return Err(backend_unavailable());
+            }
+            if owner.service_instance == service_instance {
+                if owner.backend_generation != generation {
+                    return Err(backend_unavailable());
+                }
+                owned.insert(execution_id);
+            }
+        }
+        Ok(owned)
     }
 
     pub fn seal(
@@ -341,12 +406,32 @@ impl DockerSnapshotStore {
         requests: &[DockerSnapshotRequest],
         max_input_bytes: u64,
     ) -> Result<DockerSealedSnapshot, SandboxRuntimeError> {
+        self.seal_owned(
+            execution,
+            authorization_root,
+            requests,
+            max_input_bytes,
+            "legacy-snapshot-api",
+            BackendGeneration::new(1).map_err(|_| backend_unavailable())?,
+        )
+    }
+
+    pub fn seal_owned(
+        &self,
+        execution: &ExecutionIdentity,
+        authorization_root: &Path,
+        requests: &[DockerSnapshotRequest],
+        max_input_bytes: u64,
+        service_instance: &str,
+        generation: BackendGeneration,
+    ) -> Result<DockerSealedSnapshot, SandboxRuntimeError> {
         if requests.is_empty() || max_input_bytes == 0 {
             return Err(resource_changed());
         }
         let authorization_root = canonical_directory(authorization_root)?;
         let execution_root = self.execution_root(execution)?;
         create_private_directory(&execution_root)?;
+        write_execution_owner(&execution_root, execution, service_instance, generation)?;
         verify_tree_authority(&execution_root, &self.policy)?;
         let staging = execution_root.join(format!("snapshot.staging-{}", Uuid::new_v4()));
         create_private_directory(&staging)?;
@@ -374,12 +459,32 @@ impl DockerSnapshotStore {
         approved_bindings: &[ResourceBinding],
         max_input_bytes: u64,
     ) -> Result<DockerSealedSnapshot, SandboxRuntimeError> {
+        self.seal_plan_bindings_owned(
+            execution,
+            authorization_root,
+            approved_bindings,
+            max_input_bytes,
+            "legacy-snapshot-api",
+            BackendGeneration::new(1).map_err(|_| backend_unavailable())?,
+        )
+    }
+
+    pub fn seal_plan_bindings_owned(
+        &self,
+        execution: &ExecutionIdentity,
+        authorization_root: &ResourceBinding,
+        approved_bindings: &[ResourceBinding],
+        max_input_bytes: u64,
+        service_instance: &str,
+        generation: BackendGeneration,
+    ) -> Result<DockerSealedSnapshot, SandboxRuntimeError> {
         if approved_bindings.is_empty() || max_input_bytes == 0 {
             return Err(resource_changed());
         }
         let authorization_path = canonical_directory(Path::new(authorization_root.display_path()))?;
         let execution_root = self.execution_root(execution)?;
         create_private_directory(&execution_root)?;
+        write_execution_owner(&execution_root, execution, service_instance, generation)?;
         verify_tree_authority(&execution_root, &self.policy)?;
         let staging = execution_root.join(format!("snapshot.staging-{}", Uuid::new_v4()));
         create_private_directory(&staging)?;
@@ -1186,6 +1291,81 @@ fn create_private_directory(path: &Path) -> Result<(), SandboxRuntimeError> {
     {
         std::fs::create_dir(path).map_err(|_| backend_unavailable())
     }
+}
+
+fn write_execution_owner(
+    execution_root: &Path,
+    execution_id: &ExecutionIdentity,
+    service_instance: &str,
+    backend_generation: BackendGeneration,
+) -> Result<(), SandboxRuntimeError> {
+    if !valid_service_instance(service_instance) {
+        return Err(backend_unavailable());
+    }
+    let bytes = serde_json::to_vec(&DockerExecutionRootOwner {
+        schema_revision: 1,
+        service_instance: service_instance.to_owned(),
+        backend_generation,
+        execution_id: execution_id.clone(),
+    })
+    .map_err(|_| backend_unavailable())?;
+    if bytes.len() as u64 > MAX_EXECUTION_OWNER_BYTES {
+        return Err(backend_unavailable());
+    }
+    let marker = execution_root.join(DOCKER_EXECUTION_OWNER_FILE);
+    let mut file = create_private_file(&marker)?;
+    if file.write_all(&bytes).is_err() || file.sync_all().is_err() {
+        drop(file);
+        let _ = std::fs::remove_file(marker);
+        return Err(backend_unavailable());
+    }
+    #[cfg(unix)]
+    sync_owner_directories(execution_root)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn sync_owner_directories(execution_root: &Path) -> Result<(), SandboxRuntimeError> {
+    let parent = execution_root.parent().ok_or_else(backend_unavailable)?;
+    for directory in [execution_root, parent] {
+        File::open(directory)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| backend_unavailable())?;
+    }
+    Ok(())
+}
+
+fn read_execution_owner(path: &Path) -> Result<DockerExecutionRootOwner, SandboxRuntimeError> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| backend_unavailable())?;
+    if !metadata.is_file()
+        || is_link_or_reparse(&metadata)
+        || metadata.len() == 0
+        || metadata.len() > MAX_EXECUTION_OWNER_BYTES
+    {
+        return Err(backend_unavailable());
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    open_regular_file_no_follow(path)
+        .map_err(|_| backend_unavailable())?
+        .take(MAX_EXECUTION_OWNER_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| backend_unavailable())?;
+    if bytes.len() as u64 != metadata.len() || bytes.len() as u64 > MAX_EXECUTION_OWNER_BYTES {
+        return Err(backend_unavailable());
+    }
+    let owner: DockerExecutionRootOwner =
+        serde_json::from_slice(&bytes).map_err(|_| backend_unavailable())?;
+    if !valid_service_instance(&owner.service_instance) {
+        return Err(backend_unavailable());
+    }
+    Ok(owner)
+}
+
+fn valid_service_instance(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 256
+        && value.trim() == value
+        && !value.chars().any(char::is_control)
 }
 
 fn is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
