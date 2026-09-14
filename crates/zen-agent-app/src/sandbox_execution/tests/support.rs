@@ -44,6 +44,7 @@ pub(crate) enum StoreCall {
 pub(crate) enum RuntimeCall {
     Prepare,
     Activate,
+    Exchange,
     Terminate,
     Reconcile,
 }
@@ -190,6 +191,8 @@ pub(crate) struct ScriptedSandboxRuntime {
     activate: Mutex<VecDeque<Result<SandboxExecResult, SandboxRuntimeError>>>,
     terminate: Mutex<VecDeque<Result<SandboxTermination, SandboxRuntimeError>>>,
     reconcile: Mutex<VecDeque<Result<ReconcileOutcome, SandboxRuntimeError>>>,
+    exchanges: Mutex<VecDeque<Result<BoundedStdioReply, SandboxRuntimeError>>>,
+    allow_process_session: bool,
     pub(crate) prepare_started: Notify,
     pub(crate) release_prepare: Notify,
     pub(crate) block_prepare: bool,
@@ -211,6 +214,8 @@ impl ScriptedSandboxRuntime {
             activate: Mutex::new(activate.into()),
             terminate: Mutex::new(terminate.into()),
             reconcile: Mutex::new(reconcile.into()),
+            exchanges: Mutex::new(VecDeque::new()),
+            allow_process_session: false,
             prepare_started: Notify::new(),
             release_prepare: Notify::new(),
             block_prepare: false,
@@ -231,6 +236,16 @@ impl ScriptedSandboxRuntime {
 
     pub(crate) fn with_blocked_activation(mut self: Arc<Self>) -> Arc<Self> {
         Arc::get_mut(&mut self).unwrap().block_activate = true;
+        self
+    }
+
+    pub(crate) fn with_process_session(
+        mut self: Arc<Self>,
+        exchanges: Vec<Result<BoundedStdioReply, SandboxRuntimeError>>,
+    ) -> Arc<Self> {
+        let runtime = Arc::get_mut(&mut self).unwrap();
+        runtime.allow_process_session = true;
+        runtime.exchanges = Mutex::new(exchanges.into());
         self
     }
 }
@@ -286,21 +301,33 @@ impl SandboxRuntimePort for ScriptedSandboxRuntime {
     }
     async fn activate_process_session(
         &self,
-        _: &mut SandboxLease,
-        _: SandboxExecRequest,
+        lease: &mut SandboxLease,
+        request: SandboxExecRequest,
     ) -> Result<ProcessSessionHandle, SandboxRuntimeError> {
-        Err(SandboxRuntimeError::from_code(
-            SandboxErrorCode::BackendUnavailable,
-        ))
+        self.calls.lock().unwrap().push(RuntimeCall::Activate);
+        if !self.allow_process_session {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ));
+        }
+        lease.authorize_activation(zen_agent_domain::ExecutionMode::ProcessSession, &request)?;
+        lease.mark_running()?;
+        ProcessSessionHandle::from_running_lease(
+            zen_agent_domain::ProcessSessionId::new(),
+            lease,
+            "scripted-session".to_owned(),
+            OffsetDateTime::now_utc(),
+            1_048_576,
+            65_536,
+        )
     }
     async fn exchange(
         &self,
         _: &ProcessSessionHandle,
         _: BoundedStdioExchange,
     ) -> Result<BoundedStdioReply, SandboxRuntimeError> {
-        Err(SandboxRuntimeError::from_code(
-            SandboxErrorCode::BackendUnavailable,
-        ))
+        self.calls.lock().unwrap().push(RuntimeCall::Exchange);
+        runtime_pop(&self.exchanges)
     }
     async fn terminate(
         &self,
@@ -350,11 +377,35 @@ pub(crate) struct Fixture {
 }
 
 pub(crate) fn fixture(cancellation: CancellationToken) -> Fixture {
-    fixture_with_execution(ExecutionIdentity::new(), cancellation)
+    fixture_with_execution_mode(
+        ExecutionIdentity::new(),
+        zen_agent_domain::ExecutionMode::OneShot,
+        cancellation,
+    )
 }
 
 pub(crate) fn fixture_with_execution(
     execution_id: ExecutionIdentity,
+    cancellation: CancellationToken,
+) -> Fixture {
+    fixture_with_execution_mode(
+        execution_id,
+        zen_agent_domain::ExecutionMode::OneShot,
+        cancellation,
+    )
+}
+
+pub(crate) fn process_fixture(cancellation: CancellationToken) -> Fixture {
+    fixture_with_execution_mode(
+        ExecutionIdentity::new(),
+        zen_agent_domain::ExecutionMode::ProcessSession,
+        cancellation,
+    )
+}
+
+fn fixture_with_execution_mode(
+    execution_id: ExecutionIdentity,
+    mode: zen_agent_domain::ExecutionMode,
     cancellation: CancellationToken,
 ) -> Fixture {
     let attestation = SandboxAttestation::new(
@@ -398,12 +449,17 @@ pub(crate) fn fixture_with_execution(
         environment: EnvironmentPolicy::empty(),
         resources: ResourceLimits::bounded_defaults(),
         process: ProcessPolicy {
-            operation: ProcessOperationKind::OpaqueShell,
-            mode: zen_agent_domain::ExecutionMode::OneShot,
+            operation: if mode == zen_agent_domain::ExecutionMode::ProcessSession {
+                ProcessOperationKind::McpStdioServer
+            } else {
+                ProcessOperationKind::OpaqueShell
+            },
+            mode,
             allow_children: true,
             kill_process_tree: true,
         },
-        process_session_ttl_seconds: None,
+        process_session_ttl_seconds: (mode == zen_agent_domain::ExecutionMode::ProcessSession)
+            .then_some(60),
         normalized_action_digest: digest('2'),
         risk: RiskAssessment::new([RiskClass::ProcessExecute], ["sandbox.process"]).unwrap(),
         approval_mode: ApprovalMode::ApproveOnce,

@@ -5,9 +5,9 @@ use std::sync::{
 
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    ExecutionAuditState, ExecutionIntentRecord, ExecutionMode, ReconcileOutcome, ReconcileRequest,
-    SandboxErrorCode, SandboxLease, SandboxLeaseId, SandboxPrepareRequest, SandboxRuntimeError,
-    SandboxTermination,
+    BoundedStdioExchange, BoundedStdioReply, ExecutionAuditState, ExecutionIntentRecord,
+    ExecutionMode, ReconcileOutcome, ReconcileRequest, SandboxErrorCode, SandboxLease,
+    SandboxLeaseId, SandboxPrepareRequest, SandboxRuntimeError, SandboxTermination,
 };
 use zen_agent_ports::{
     AdvanceExecutionCommand, AdvanceExecutionOutcome, ApprovalAuthorityStorePort,
@@ -16,10 +16,11 @@ use zen_agent_ports::{
 };
 
 use super::contracts::{
-    CoordinateExecutionRequest, CoordinatedOneShotResult, CoordinatorError, CoordinatorErrorCode,
-    REASON_ADMISSION_DENIED, REASON_AUDIT_UNAVAILABLE, REASON_CANCELLED, REASON_CLEANUP_FAILED,
-    REASON_NONZERO_EXIT, REASON_RECOVERY_REQUIRED, REASON_RUNTIME_FAILED, REASON_START_AMBIGUOUS,
-    REASON_STATE_CONFLICT, REASON_TERMINAL_AUDIT_FAILED,
+    CoordinateExecutionRequest, CoordinatedOneShotResult, CoordinatedProcessSession,
+    CoordinatorError, CoordinatorErrorCode, ProcessSessionDisposition, REASON_ADMISSION_DENIED,
+    REASON_AUDIT_UNAVAILABLE, REASON_CANCELLED, REASON_CLEANUP_FAILED, REASON_NONZERO_EXIT,
+    REASON_RECOVERY_REQUIRED, REASON_RUNTIME_FAILED, REASON_START_AMBIGUOUS, REASON_STATE_CONFLICT,
+    REASON_TERMINAL_AUDIT_FAILED,
 };
 
 pub(crate) struct EffectAdmissionGate {
@@ -333,6 +334,262 @@ impl CrashSafeExecutionCoordinator {
         }
     }
 
+    // M4 freezes session orchestration without wiring production MCP callers.
+    #[allow(dead_code)]
+    pub(crate) async fn start_process_session(
+        &self,
+        request: CoordinateExecutionRequest,
+    ) -> Result<CoordinatedProcessSession, CoordinatorError> {
+        validate_process_session_binding(&request)?;
+        if request.cancellation.is_cancelled() {
+            return Err(coordinator_error(
+                CoordinatorErrorCode::StateConflict,
+                REASON_CANCELLED,
+            ));
+        }
+        self.require_local_admission()?;
+        self.check_persistent_admission(request.expected_breaker_epoch)
+            .await?;
+        let intent = self
+            .authority
+            .begin_execution_intent(BeginExecutionIntentCommand {
+                authority: request.authority,
+                execution_id: request.plan.execution_id().clone(),
+                execution_plan_digest: request.plan.execution_plan_digest().clone(),
+                expected_grant_scope_digest: request.expected_grant_scope_digest,
+                lease_nonce: request.lease_nonce.clone(),
+                owner_token: request.owner_token.clone(),
+                expected_breaker_epoch: request.expected_breaker_epoch,
+                ttl_policy: request.ttl_policy,
+                now: OffsetDateTime::now_utc(),
+            })
+            .await
+            .map_err(|_| {
+                coordinator_error(
+                    CoordinatorErrorCode::AuthorityUnavailable,
+                    REASON_AUDIT_UNAVAILABLE,
+                )
+            })?;
+        let intent = match intent {
+            BeginExecutionIntentOutcome::Created(record) => record,
+            BeginExecutionIntentOutcome::Duplicate(record) if record.state.is_terminal() => {
+                return Err(coordinator_error(
+                    CoordinatorErrorCode::AlreadyRecorded,
+                    REASON_RECOVERY_REQUIRED,
+                ));
+            }
+            BeginExecutionIntentOutcome::Duplicate(_) => {
+                return Err(coordinator_error(
+                    CoordinatorErrorCode::RecoveryRequired,
+                    REASON_RECOVERY_REQUIRED,
+                ));
+            }
+            BeginExecutionIntentOutcome::AdmissionDenied(_) => {
+                return Err(coordinator_error(
+                    CoordinatorErrorCode::AdmissionDenied,
+                    REASON_ADMISSION_DENIED,
+                ));
+            }
+            BeginExecutionIntentOutcome::Conflict => {
+                return Err(coordinator_error(
+                    CoordinatorErrorCode::StateConflict,
+                    REASON_STATE_CONFLICT,
+                ));
+            }
+            _ => {
+                return Err(coordinator_error(
+                    CoordinatorErrorCode::AuthorityUnavailable,
+                    REASON_AUDIT_UNAVAILABLE,
+                ));
+            }
+        };
+        let cancellation = request.cancellation;
+        let prepare = self.runtime.prepare(
+            request.plan,
+            SandboxPrepareRequest::new(
+                SandboxLeaseId::new(),
+                request.lease_nonce,
+                request.owner_token,
+            ),
+        );
+        tokio::pin!(prepare);
+        let mut cancelled = false;
+        let prepared = tokio::select! {
+            result = &mut prepare => result,
+            _ = cancellation.cancelled() => {
+                cancelled = true;
+                prepare.await
+            }
+        };
+        let mut lease = match prepared {
+            Ok(lease) => lease,
+            Err(error) => {
+                self.record_terminal(
+                    &intent,
+                    ExecutionAuditState::Aborted,
+                    Some(REASON_RUNTIME_FAILED),
+                    request.expected_breaker_epoch,
+                )
+                .await?;
+                return Err(runtime_error(error));
+            }
+        };
+        if cancelled || cancellation.is_cancelled() {
+            self.terminate_proven(&mut lease)
+                .await
+                .map_err(runtime_error)?;
+            self.record_terminal(
+                &intent,
+                ExecutionAuditState::Aborted,
+                Some(REASON_CANCELLED),
+                request.expected_breaker_epoch,
+            )
+            .await?;
+            return Err(coordinator_error(
+                CoordinatorErrorCode::StateConflict,
+                REASON_CANCELLED,
+            ));
+        }
+        let prepared = match self.advance_prepared(&intent, &lease).await {
+            Ok(record) => record,
+            Err(_) => {
+                let _ = self.terminate_proven(&mut lease).await;
+                return Err(self
+                    .fail_closed(
+                        None,
+                        None,
+                        request.expected_breaker_epoch,
+                        REASON_AUDIT_UNAVAILABLE,
+                    )
+                    .await);
+            }
+        };
+        let starting = match self
+            .begin_starting(&prepared, request.expected_breaker_epoch)
+            .await
+        {
+            Ok(record) => record,
+            Err(error) => {
+                self.terminate_proven(&mut lease)
+                    .await
+                    .map_err(runtime_error)?;
+                if error.code() != CoordinatorErrorCode::RecoveryRequired {
+                    self.record_terminal(
+                        &prepared,
+                        ExecutionAuditState::Aborted,
+                        Some(REASON_STATE_CONFLICT),
+                        request.expected_breaker_epoch,
+                    )
+                    .await?;
+                }
+                return Err(error);
+            }
+        };
+        let handle = match self
+            .runtime
+            .activate_process_session(&mut lease, request.exec)
+            .await
+        {
+            Ok(handle) => handle,
+            Err(error) => {
+                self.terminate_proven(&mut lease)
+                    .await
+                    .map_err(runtime_error)?;
+                let terminal = if error.code() == SandboxErrorCode::StartAmbiguous {
+                    ExecutionAuditState::StartAmbiguous
+                } else {
+                    ExecutionAuditState::Failed
+                };
+                self.record_terminal(
+                    &starting,
+                    terminal,
+                    Some(if terminal == ExecutionAuditState::StartAmbiguous {
+                        REASON_START_AMBIGUOUS
+                    } else {
+                        REASON_RUNTIME_FAILED
+                    }),
+                    request.expected_breaker_epoch,
+                )
+                .await?;
+                return Err(runtime_error(error));
+            }
+        };
+        let execution = match self.record_running(&starting).await {
+            Ok(record) => record,
+            Err(_) => {
+                let _ = self.terminate_proven(&mut lease).await;
+                return Err(self
+                    .fail_closed(
+                        None,
+                        None,
+                        request.expected_breaker_epoch,
+                        REASON_AUDIT_UNAVAILABLE,
+                    )
+                    .await);
+            }
+        };
+        Ok(CoordinatedProcessSession {
+            execution,
+            lease,
+            handle,
+            admission_epoch: request.expected_breaker_epoch,
+        })
+    }
+
+    #[allow(dead_code)]
+    pub(crate) async fn exchange_process_session(
+        &self,
+        session: &CoordinatedProcessSession,
+        request: BoundedStdioExchange,
+    ) -> Result<BoundedStdioReply, CoordinatorError> {
+        self.require_local_admission()?;
+        self.check_persistent_admission(session.admission_epoch)
+            .await?;
+        session
+            .handle
+            .allows_exchange(&request, OffsetDateTime::now_utc())
+            .map_err(runtime_error)?;
+        self.runtime
+            .exchange(&session.handle, request)
+            .await
+            .map_err(runtime_error)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) async fn terminate_process_session(
+        &self,
+        session: &mut CoordinatedProcessSession,
+        disposition: ProcessSessionDisposition,
+    ) -> Result<ExecutionIntentRecord, CoordinatorError> {
+        if session.execution.state.is_terminal() {
+            return Ok(session.execution.clone());
+        }
+        if self.terminate_proven(&mut session.lease).await.is_err() {
+            return Err(self
+                .fail_closed(None, None, session.admission_epoch, REASON_CLEANUP_FAILED)
+                .await);
+        }
+        let (terminal, reason) = match disposition {
+            ProcessSessionDisposition::Succeeded => (ExecutionAuditState::Succeeded, None),
+            ProcessSessionDisposition::Failed => {
+                (ExecutionAuditState::Failed, Some(REASON_RUNTIME_FAILED))
+            }
+            ProcessSessionDisposition::Aborted => {
+                (ExecutionAuditState::Aborted, Some(REASON_CANCELLED))
+            }
+        };
+        let execution = self
+            .record_terminal(
+                &session.execution,
+                terminal,
+                reason,
+                session.admission_epoch,
+            )
+            .await?;
+        session.execution = execution.clone();
+        Ok(execution)
+    }
+
     fn require_local_admission(&self) -> Result<(), CoordinatorError> {
         if self.gate.effects_admitted() {
             Ok(())
@@ -527,6 +784,22 @@ impl CrashSafeExecutionCoordinator {
 
 fn validate_one_shot_binding(request: &CoordinateExecutionRequest) -> Result<(), CoordinatorError> {
     if request.plan.process().mode != ExecutionMode::OneShot
+        || request.plan.request_identity().request_digest() != request.exec.request_digest()
+        || request.exec.max_output_bytes() > request.plan.resources().max_output_bytes()
+    {
+        return Err(coordinator_error(
+            CoordinatorErrorCode::Runtime(SandboxErrorCode::ExecutionPlanStale),
+            REASON_STATE_CONFLICT,
+        ));
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn validate_process_session_binding(
+    request: &CoordinateExecutionRequest,
+) -> Result<(), CoordinatorError> {
+    if request.plan.process().mode != ExecutionMode::ProcessSession
         || request.plan.request_identity().request_digest() != request.exec.request_digest()
         || request.exec.max_output_bytes() > request.plan.resources().max_output_bytes()
     {

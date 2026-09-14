@@ -2,8 +2,9 @@ use std::fmt;
 
 use tokio_util::sync::CancellationToken;
 use zen_agent_domain::{
-    ApprovalTtlPolicy, ExecutionIntentRecord, LeaseNonce, LeaseOwnerToken, SandboxErrorCode,
-    SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan, SecurityDigest,
+    ApprovalTtlPolicy, ExecutionIntentRecord, LeaseNonce, LeaseOwnerToken, ProcessSessionHandle,
+    SandboxErrorCode, SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan, SandboxLease,
+    SecurityDigest,
 };
 use zen_agent_ports::ExecutionAuthority;
 
@@ -110,3 +111,49 @@ impl fmt::Display for CoordinatorError {
 }
 
 impl std::error::Error for CoordinatorError {}
+
+// Session ownership remains crate-internal until the M5 registry wires production callers.
+#[allow(dead_code)]
+pub struct CoordinatedProcessSession {
+    pub(crate) execution: ExecutionIntentRecord,
+    pub(crate) lease: SandboxLease,
+    pub(crate) handle: ProcessSessionHandle,
+    pub(crate) admission_epoch: u64,
+}
+
+impl CoordinatedProcessSession {
+    pub fn execution_id(&self) -> &zen_agent_domain::ExecutionIdentity {
+        &self.execution.execution_id
+    }
+
+    pub const fn execution_state(&self) -> zen_agent_domain::ExecutionAuditState {
+        self.execution.state
+    }
+
+    pub fn expires_at(&self) -> time::OffsetDateTime {
+        self.handle.expires_at()
+    }
+
+    pub fn backend_identity(&self) -> &str {
+        self.handle.backend_identity()
+    }
+}
+
+impl fmt::Debug for CoordinatedProcessSession {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CoordinatedProcessSession")
+            .field("execution_id", &self.execution.execution_id)
+            .field("state", &self.execution.state)
+            .field("expires_at", &self.handle.expires_at())
+            .field("backend_identity", &self.handle.backend_identity())
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessSessionDisposition {
+    Succeeded,
+    Failed,
+    Aborted,
+}
