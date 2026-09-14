@@ -5,13 +5,16 @@ use std::{
 };
 
 use zen_agent_adapters::{
-    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, EmptyKnowledgeBackendRegistry,
-    McpPkceLoopbackCallbackListenerFactory, NativeAndLegacyToolExecutor, SqliteRuntimeStateStore,
+    inspect_docker_service_root_policy, BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor,
+    DockerSandboxRuntime, EmptyKnowledgeBackendRegistry,
+    EmptyProductionDockerActivationEnvironmentProvider, McpPkceLoopbackCallbackListenerFactory,
+    NativeAndLegacyToolExecutor, ProcessDockerCliTransport, SqliteRuntimeStateStore,
     StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
     StaticToolRegistry, StubChatModel,
 };
+use zen_agent_core::{ApprovalProfileConfig, SandboxProfileConfig};
 use zen_agent_domain::{
-    CalibrationRolloutPolicy, ContextBudgetPolicy, ContextBudgetPolicyOverride,
+    BackendGeneration, CalibrationRolloutPolicy, ContextBudgetPolicy, ContextBudgetPolicyOverride,
     ContextReductionPolicy, FrontierRuntimeMode, KnowledgeBackendDescriptor, KnowledgeBackendId,
     KnowledgeBackendSourceScope, KnowledgeHit, KnowledgePromptRetrievalPolicy, KnowledgeReasonCode,
     KnowledgeStaticValidationError, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
@@ -19,15 +22,16 @@ use zen_agent_domain::{
     WorkspaceId, MAX_KNOWLEDGE_ALLOWED_BACKENDS,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    CalibrationStorePort, CanaryPromotionStorePort, ChannelDeliveryGovernanceStatePort,
-    ChannelPairingStorePort, ChannelStorePort, ChannelTraceStorePort, ChannelTransportRegistryPort,
-    ChatModelPort, ContextGuardStorePort, ContextProjectionStorePort, CredentialPoolPort,
-    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
-    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
-    HookRegistryPort, KnowledgeBackendCheckPort, KnowledgeBackendRegistryPort,
-    KnowledgeCheckStorePort, LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort,
-    McpConfigStorePort, McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
+    ApprovalAuthorityStorePort, ApprovalRequestStorePort, AutonomyStorePort,
+    BackgroundJobStorePort, BudgetLedgerPort, CalibrationStorePort, CanaryPromotionStorePort,
+    ChannelDeliveryGovernanceStatePort, ChannelPairingStorePort, ChannelStorePort,
+    ChannelTraceStorePort, ChannelTransportRegistryPort, ChatModelPort, ContextGuardStorePort,
+    ContextProjectionStorePort, CredentialPoolPort, ExecutableSourceLifecycleStorePort,
+    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
+    GatewayBindingStorePort, HookLifecycleObserverPort, HookRegistryPort,
+    KnowledgeBackendCheckPort, KnowledgeBackendRegistryPort, KnowledgeCheckStorePort,
+    LearningIntentStorePort, McpAuthorizationStorePort, McpClientPort, McpConfigStorePort,
+    McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthTokenStorePort, McpOperatorStorePort, McpRegistryStorePort, McpToolGrantStorePort,
     MemoryDepositionStorePort, MemoryEvidenceStorePort, MemoryStorePort, MemoryVectorIndexPort,
@@ -45,6 +49,9 @@ use zen_agent_ports::{
 use crate::{
     app::composition::{RuntimeArchitecture, RuntimeDependencyHandles, RuntimeOptions},
     app::runtime::ZenAgentApp,
+    app::sandbox_process_bootstrap::{
+        install_recovered_bridge, is_windows_reparse, load_or_create_service_identity,
+    },
     knowledge::{KnowledgeCoordinator, KnowledgeHitPolicy, KnowledgeHitPolicyDecision},
     session::workflow::skill_attachment::SkillAttachmentPolicySource,
     McpOperatorConfigCatalogInput,
@@ -84,6 +91,13 @@ pub struct RuntimeSessionSkillDeps {
     pub state_store: Arc<dyn SessionSkillStateStorePort>,
     pub confirmation_store: Arc<dyn SessionSkillConfirmationStorePort>,
     pub operations_store: Arc<dyn SessionSkillOperationsStorePort>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxRuntimeBootstrapConfig {
+    pub profile_dir: PathBuf,
+    pub sandbox: SandboxProfileConfig,
+    pub approval: ApprovalProfileConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,6 +263,7 @@ pub struct RuntimeDependencyConfig {
     knowledge: Option<RuntimeKnowledgeDeps>,
     session_skills: Option<RuntimeSessionSkillDeps>,
     sqlite_runtime_state_store: Option<SqliteRuntimeStateStore>,
+    sandbox_runtime_bootstrap: Option<SandboxRuntimeBootstrapConfig>,
 }
 
 #[derive(Clone, Default)]
@@ -275,6 +290,11 @@ impl RuntimeBuilder {
     /// concurrent writers do not open independent pools on one database file.
     pub fn with_sqlite_runtime_state_store(mut self, store: SqliteRuntimeStateStore) -> Self {
         self.config.sqlite_runtime_state_store = Some(store);
+        self
+    }
+
+    pub fn with_sandbox_runtime_bootstrap(mut self, config: SandboxRuntimeBootstrapConfig) -> Self {
+        self.config.sandbox_runtime_bootstrap = Some(config);
         self
     }
 
@@ -570,7 +590,7 @@ impl RuntimeBuilder {
     pub async fn build(self) -> anyhow::Result<ZenAgentApp> {
         self.validate_semantic_fold_config()?;
         let config = self.config.clone();
-        let runtime_options = self.runtime_options();
+        let runtime_options = self.runtime_options_with_sandbox().await?;
         let architecture = match (
             config.database_url,
             config.workspace_root,
@@ -650,7 +670,7 @@ impl RuntimeBuilder {
         M: ChatModelPort + Clone + 'static,
     {
         self.validate_semantic_fold_config()?;
-        let runtime_options = self.clone().runtime_options();
+        let runtime_options = self.runtime_options_with_sandbox().await?;
         let database_url = self.config.database_url.ok_or_else(|| {
             anyhow::anyhow!("RuntimeBuilder requires database_url for configured chat model")
         })?;
@@ -679,7 +699,7 @@ impl RuntimeBuilder {
         K: ExtensionCatalogPort + Clone + 'static,
     {
         self.validate_semantic_fold_config()?;
-        let runtime_options = self.clone().runtime_options();
+        let runtime_options = self.runtime_options_with_sandbox().await?;
         let database_url = self.config.database_url.clone().ok_or_else(|| {
             anyhow::anyhow!("RuntimeBuilder requires database_url for configured catalog")
         })?;
@@ -696,6 +716,100 @@ impl RuntimeBuilder {
         )
         .await?;
         Ok(ZenAgentApp::from_architecture(architecture))
+    }
+
+    async fn runtime_options_with_sandbox(&self) -> anyhow::Result<RuntimeOptions> {
+        let mut runtime_options = self.clone().runtime_options();
+        let Some(config) = &self.config.sandbox_runtime_bootstrap else {
+            return Ok(runtime_options);
+        };
+        if !config.sandbox.enabled || !config.approval.enabled {
+            return Ok(runtime_options);
+        }
+        if !config.approval.require_execution_audit {
+            anyhow::bail!("M5 sandbox bootstrap requires execution audit");
+        }
+        let ttl_policy = zen_agent_domain::ApprovalTtlPolicy::new(
+            config.approval.request_ttl_seconds,
+            config.approval.session_grant_ttl_seconds,
+            config.approval.exact_rule_grant_ttl_seconds,
+        )?;
+        let store = runtime_options
+            .sqlite_runtime_state_store
+            .as_ref()
+            .ok_or_else(|| {
+                anyhow::anyhow!("M5 sandbox bootstrap requires a fenced shared SQLite store")
+            })?;
+        let authority = store.v0200_approval_authority_store(ttl_policy).await?;
+        let pending_intents = !authority.list_recovery_candidates(1).await?.is_empty();
+        let service_root = config.profile_dir.join("sandbox-runtime");
+        match std::fs::symlink_metadata(&service_root) {
+            Ok(metadata)
+                if metadata.is_dir()
+                    && !metadata.file_type().is_symlink()
+                    && !is_windows_reparse(&metadata) => {}
+            Ok(_) => anyhow::bail!("sandbox service root is not a plain directory"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !pending_intents => {
+                std::fs::create_dir(&service_root)?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                anyhow::bail!("sandbox service root missing beside pending execution intents")
+            }
+            Err(error) => return Err(error.into()),
+        }
+        let mut root_policy = inspect_docker_service_root_policy(&service_root)?;
+        root_policy.allowed_write_principals =
+            BTreeSet::from([root_policy.service_identity.clone()]);
+        let docker_config = config
+            .sandbox
+            .docker
+            .clone()
+            .filter(|docker| docker.enabled)
+            .ok_or_else(|| anyhow::anyhow!("M5 sandbox bootstrap requires enabled Docker"))?;
+        let transport = Arc::new(ProcessDockerCliTransport);
+        let environment = Arc::new(EmptyProductionDockerActivationEnvironmentProvider::new());
+        let first_generation = BackendGeneration::new(1)?;
+        let first_runtime = match DockerSandboxRuntime::new(
+            docker_config.clone(),
+            root_policy.clone(),
+            first_generation,
+            transport.clone(),
+            environment.clone(),
+        ) {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                tracing::warn!(
+                    reason_code = error.code().as_str(),
+                    "Docker sandbox unavailable"
+                );
+                return Ok(runtime_options);
+            }
+        };
+        let generation = load_or_create_service_identity(
+            &service_root,
+            first_runtime.service_instance(),
+            pending_intents,
+        )?;
+        let runtime = if generation == first_generation {
+            first_runtime
+        } else {
+            DockerSandboxRuntime::new(
+                docker_config,
+                root_policy,
+                generation,
+                transport,
+                environment,
+            )?
+        };
+        let bridge = match install_recovered_bridge(Arc::new(authority), Arc::new(runtime)).await {
+            Ok(bridge) => bridge,
+            Err(error) => {
+                tracing::warn!(reason_code = %error, "sandbox startup recovery blocked admission");
+                return Ok(runtime_options);
+            }
+        };
+        runtime_options.sandbox_process_bridge = Some(bridge);
+        Ok(runtime_options)
     }
 
     fn runtime_options(self) -> RuntimeOptions {

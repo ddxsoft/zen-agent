@@ -15,6 +15,8 @@ async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
             database_url: temp_sqlite_database_url("stub-default"),
             profile_dir: std::env::temp_dir().join("zen-agent-openai-service-stub"),
             workspace_root: std::env::temp_dir().join("zen-agent-openai-service-stub-workspace"),
+            sandbox: None,
+            approval: None,
             scheduler: zen_agent_service::config::default_scheduler_config(),
             background_scheduler_enabled:
                 zen_agent_service::config::default_background_scheduler_enabled(),
@@ -104,6 +106,8 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
             database_url: temp_sqlite_database_url("openai-compatible"),
             profile_dir: std::env::temp_dir().join("zen-agent-openai-service-real"),
             workspace_root: std::env::temp_dir().join("zen-agent-openai-service-real-workspace"),
+            sandbox: None,
+            approval: None,
             scheduler: zen_agent_service::config::default_scheduler_config(),
             background_scheduler_enabled:
                 zen_agent_service::config::default_background_scheduler_enabled(),
@@ -215,6 +219,8 @@ async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
         database_url: temp_sqlite_database_url("missing-key"),
         profile_dir: std::env::temp_dir().join("zen-agent-openai-service-missing-key"),
         workspace_root: std::env::temp_dir().join("zen-agent-openai-service-missing-key-workspace"),
+        sandbox: None,
+        approval: None,
         scheduler: zen_agent_service::config::default_scheduler_config(),
         background_scheduler_enabled:
             zen_agent_service::config::default_background_scheduler_enabled(),

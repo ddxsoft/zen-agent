@@ -14,6 +14,7 @@ use crate::{
             RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionRecommendation,
             ToolTaskTransitionIntent,
         },
+        sandbox_process_bridge::SandboxProcessBridge,
         services::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
             channel::{
@@ -201,6 +202,7 @@ pub(crate) type McpPkceCallbackSessionStore =
 
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
+    pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
@@ -744,6 +746,7 @@ impl RuntimeServices {
             skill_proposal_creation_enabled: options.skill_proposal_creation_enabled,
             session_skill_prompt_inheritance_enabled: options
                 .session_skill_prompt_inheritance_enabled,
+            sandbox_process_bridge: options.sandbox_process_bridge.clone(),
         }));
         let learning = Arc::new(LearningService::new(LearningServiceDeps {
             experiences: handles.experiences.clone(),
@@ -784,6 +787,7 @@ impl RuntimeServices {
             diagnostics_evidence: extensions.clone(),
             mcp_catalog_registry: Some(extensions.clone()),
             side_effects: Some(side_effects.clone()),
+            sandbox_process_bridge: options.sandbox_process_bridge.clone(),
         }));
         let turn = Arc::new(TurnService::new(TurnServiceDeps {
             chat_model: handles.chat_model.clone(),

@@ -23,6 +23,8 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
         database_url: config::default_database_url(),
         profile_dir: config::default_profile_dir(),
         workspace_root: std::env::current_dir()?,
+        sandbox: None,
+        approval: None,
         scheduler: config::default_scheduler_config(),
         background_scheduler_enabled: config::default_background_scheduler_enabled(),
         background_scheduler_tick_interval_ms:
@@ -98,6 +100,8 @@ where
             database_url: config::default_database_url(),
             profile_dir: config::default_profile_dir(),
             workspace_root: std::env::current_dir()?,
+            sandbox: None,
+            approval: None,
             scheduler: config::default_scheduler_config(),
             background_scheduler_enabled: config::default_background_scheduler_enabled(),
             background_scheduler_tick_interval_ms:
@@ -171,6 +175,8 @@ where
             database_url,
             profile_dir: config::default_profile_dir(),
             workspace_root,
+            sandbox: None,
+            approval: None,
             scheduler: config::default_scheduler_config(),
             background_scheduler_enabled: config::default_background_scheduler_enabled(),
             background_scheduler_tick_interval_ms:

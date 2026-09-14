@@ -8,8 +8,7 @@ pub use contracts::{
     StartupRecoverySummary,
 };
 pub use coordinator::CrashSafeExecutionCoordinator;
-#[cfg(test)]
 pub(crate) use coordinator::EffectAdmissionGate;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

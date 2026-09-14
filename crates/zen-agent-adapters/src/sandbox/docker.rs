@@ -17,6 +17,7 @@ use zen_agent_domain::{
 use zen_agent_sandbox_protocol::{Frame, ProtocolLimits};
 
 pub mod control;
+pub mod environment;
 pub mod inspect;
 pub mod lifecycle;
 pub mod prepare;
@@ -30,6 +31,7 @@ pub use control::{
     DockerCanaryControl, DockerCanaryIdentity, DockerControlPlane, DockerImageIdentity,
     DockerOperation, DockerVersionIdentity, ProcessDockerCliTransport,
 };
+pub use environment::EmptyProductionDockerActivationEnvironmentProvider;
 pub use inspect::verify_docker_prepared_inspect;
 pub use lifecycle::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,

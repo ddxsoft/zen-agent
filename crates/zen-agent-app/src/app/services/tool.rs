@@ -13,7 +13,7 @@ use zen_agent_domain::{
     McpApprovalBindingInput, McpApprovalConsumeOutcome, McpServerId, McpToolRiskClass,
     ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecisionOutcome,
     PolicyDecisionRecordedPayload, RuntimeEventKind, SandboxProfileSelectedPayload, TaskId,
-    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+    ToolBackend, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
     ToolCallRequestedPayload, ToolCallStartedPayload, ToolPermissionLevel, ToolRuntimeContractKind,
     ToolRuntimeOutcome, ToolSource, ToolSpec, WorkspaceId, VISIBLE_TOOL_NAME_LIST_CAP,
 };
@@ -39,6 +39,7 @@ use crate::{
             TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolCallFailureOutcome,
             ToolTaskTransitionIntent,
         },
+        sandbox_process_bridge::SandboxProcessBridge,
     },
     autonomy::workflow::audit::{
         extract_mcp_mutation_scope_summary, mcp_mutation_risk_class,
@@ -107,6 +108,7 @@ pub(crate) struct ToolServiceDeps {
     pub diagnostics_evidence: Arc<dyn ToolDiagnosticsEvidenceReader>,
     pub mcp_catalog_registry: Option<Arc<dyn McpCatalogRegistryReader>>,
     pub side_effects: Option<Arc<dyn RuntimeSideEffects>>,
+    pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
 }
 
 #[derive(Clone)]
@@ -144,8 +146,9 @@ impl ToolService {
             &self.deps.diagnostics_evidence,
             &self.deps.mcp_catalog_registry,
             &self.deps.side_effects,
+            &self.deps.sandbox_process_bridge,
         );
-        19
+        20
     }
 
     async fn list_registry_tools_merged(&self) -> Result<Vec<zen_agent_domain::ToolSpec>> {
@@ -871,6 +874,12 @@ impl ToolService {
                 .execute_skill_preview_tool(&session.session_id, &tool_call.input_json)
                 .await;
             (Ok(result), evidence)
+        } else if process_origin_requires_v0200_authority(&tool_call.tool_name, &tool_spec.backend)
+        {
+            (
+                Err(anyhow!("approval.execution_admission_denied")),
+                Vec::new(),
+            )
         } else {
             let request = ToolExecutionRequest {
                 tool_name: tool_call.tool_name.clone(),
@@ -1629,6 +1638,16 @@ impl ToolService {
     }
 }
 
+fn process_origin_requires_v0200_authority(tool_name: &str, backend: &ToolBackend) -> bool {
+    tool_name == "native.shell.run"
+        || matches!(
+            backend,
+            ToolBackend::LocalSkillExecutable
+                | ToolBackend::LocalPluginExecutable
+                | ToolBackend::McpStdio
+        )
+}
+
 struct McpMutationApprovalMetadata {
     input_json: String,
     binding_digest: String,
@@ -1909,7 +1928,33 @@ fn merge_registry_tools_with_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zen_agent_domain::ToolInputSchema;
+    use zen_agent_domain::{ToolBackend, ToolInputSchema};
+
+    #[test]
+    fn m5_process_origins_require_typed_authority() {
+        assert!(process_origin_requires_v0200_authority(
+            "native.shell.run",
+            &ToolBackend::NativeBuiltin,
+        ));
+        for backend in [
+            ToolBackend::LocalSkillExecutable,
+            ToolBackend::LocalPluginExecutable,
+            ToolBackend::McpStdio,
+        ] {
+            assert!(process_origin_requires_v0200_authority(
+                "extension.run",
+                &backend
+            ));
+        }
+        assert!(!process_origin_requires_v0200_authority(
+            "mcp.remote.search",
+            &ToolBackend::Mcp,
+        ));
+        assert!(!process_origin_requires_v0200_authority(
+            "native.filesystem.read",
+            &ToolBackend::NativeBuiltin,
+        ));
+    }
 
     #[test]
     fn registry_and_snapshot_name_collision_hides_both_tools() {

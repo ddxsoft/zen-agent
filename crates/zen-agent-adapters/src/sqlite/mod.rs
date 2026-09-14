@@ -64,7 +64,7 @@ use std::str::FromStr;
 use std::sync::{atomic::AtomicU8, Arc};
 use std::time::Duration;
 use time::OffsetDateTime;
-use zen_agent_domain::{MaintenanceJobLifecycleState, MaintenanceJobRecord};
+use zen_agent_domain::{ApprovalTtlPolicy, MaintenanceJobLifecycleState, MaintenanceJobRecord};
 use zen_agent_ports::{MaintenanceJobStorePort, MemoryFtsMaintenancePort};
 
 #[derive(Debug, Clone)]
@@ -75,6 +75,44 @@ pub struct SqliteRuntimeStateStore {
 }
 
 impl SqliteRuntimeStateStore {
+    pub async fn connect_v0200_fenced(
+        configured_path: &std::path::Path,
+        ttl_policy: ApprovalTtlPolicy,
+    ) -> Result<Self> {
+        approval_migration::migrate_approval_authority_v0200(configured_path).await?;
+        let authority =
+            SqliteApprovalAuthorityStore::connect_v0200_fenced(configured_path, ttl_policy).await?;
+        schema::apply_schema(&authority.pool).await?;
+        let store = Self {
+            pool: authority.pool.clone(),
+            fts_recall_enabled: true,
+            frontier_fault: Arc::new(AtomicU8::new(0)),
+        };
+        store.ensure_memory_fts_backfill_scheduled().await?;
+        Ok(store)
+    }
+
+    pub async fn v0200_approval_authority_store(
+        &self,
+        ttl_policy: ApprovalTtlPolicy,
+    ) -> Result<SqliteApprovalAuthorityStore> {
+        let metadata = sqlx::query(
+            "SELECT schema_revision, runtime_epoch, migration_state FROM approval_authority_metadata_v1 WHERE singleton=1",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if metadata.get::<i64, _>("schema_revision") != 1
+            || metadata.get::<String, _>("runtime_epoch") != "v0.20.0-m3"
+            || metadata.get::<String, _>("migration_state") != "COMPLETE"
+        {
+            anyhow::bail!("fenced approval authority metadata mismatch");
+        }
+        Ok(SqliteApprovalAuthorityStore::from_fenced_pool(
+            self.pool.clone(),
+            ttl_policy,
+        ))
+    }
+
     pub async fn connect(database_url: &str) -> Result<Self> {
         Self::connect_with_fts_recall_enabled(database_url, true).await
     }

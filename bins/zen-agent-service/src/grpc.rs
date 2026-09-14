@@ -39,7 +39,8 @@ use zen_agent_app::{
     McpOperatorOAuthRegistrationSummary, ProviderCheckRequest as AppProviderCheckRequest,
     ProviderCheckRunInput, ProviderCheckRunOutput, ProviderCheckRunner,
     ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
-    SchedulerHealthState as AppSchedulerHealthState, SchedulerLeaseState as AppSchedulerLeaseState,
+    SandboxRuntimeBootstrapConfig, SchedulerHealthState as AppSchedulerHealthState,
+    SchedulerLeaseState as AppSchedulerLeaseState,
     SchedulerOperationSnapshot as AppSchedulerOperationSnapshot, SchedulerOperationsService,
     SchedulerQueueFilter, SchedulerQueueItemSnapshot as AppSchedulerQueueItemSnapshot,
     SchedulerRecoveryPreviewSnapshot as AppSchedulerRecoveryPreviewSnapshot, SchedulerRetryRequest,
@@ -49,11 +50,12 @@ use zen_agent_app::{
     SessionSkillMaintenancePolicy, SubmitChannelPairingRequest, ZenAgentApp,
 };
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, AssistantTurnFailedPayload, AssistantTurnInterruptedPayload,
-    ChatCompletionOutcome, ChatCompletionRequest, ContextPolicySource, CredentialKind,
-    CredentialReference, CredentialScope, DependencyManagerKind, DependencyPreparationDeclaration,
-    DependencyPreparationProposal, DependencyPreparationReviewDecision, EffectiveToolNamePolicy,
-    ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
+    ApprovalTtlPolicy, AssistantTurnCompletedPayload, AssistantTurnFailedPayload,
+    AssistantTurnInterruptedPayload, ChatCompletionOutcome, ChatCompletionRequest,
+    ContextPolicySource, CredentialKind, CredentialReference, CredentialScope,
+    DependencyManagerKind, DependencyPreparationDeclaration, DependencyPreparationProposal,
+    DependencyPreparationReviewDecision, EffectiveToolNamePolicy, ExternalSourceId,
+    ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
     ExternalSourceTrustReadinessState, ManagedRuntimeConfig, ManagedRuntimeKind,
     MemoryImportanceRecord, MemoryImportanceSignal, MemoryImportanceTag,
     MemoryRecallCitationPayload, ModelCallStartedPayload, ModelFallbackSelectedPayload,
@@ -319,6 +321,16 @@ use zen_agent_proto::control::{
     SchedulerWorkerState as ProtoSchedulerWorkerState,
     SchedulerWorkerStateValue as ProtoSchedulerWorkerStateValue,
 };
+
+fn sqlite_database_path(database_url: &str) -> Result<PathBuf> {
+    let path = database_url
+        .strip_prefix("sqlite://")
+        .ok_or_else(|| anyhow::anyhow!("M5 sandbox bootstrap requires a sqlite:// database URL"))?;
+    if path.is_empty() || path.contains(['?', '#']) {
+        anyhow::bail!("M5 sandbox bootstrap requires a plain SQLite filesystem path");
+    }
+    Ok(PathBuf::from(path))
+}
 
 #[derive(Debug, Clone)]
 pub enum ConfiguredChatModel {
@@ -698,7 +710,22 @@ impl ControlPlaneGrpc {
         feishu_transport_override: Option<Arc<dyn FeishuOutboundTransportPort + Send + Sync>>,
     ) -> Result<Self> {
         let initial_status = config.chat_model.provider_status();
-        let provider_profiles = SqliteRuntimeStateStore::connect(&config.database_url).await?;
+        let provider_profiles = match (&config.sandbox, &config.approval) {
+            (Some(_), Some(approval)) => {
+                let ttl_policy = ApprovalTtlPolicy::new(
+                    approval.request_ttl_seconds,
+                    approval.session_grant_ttl_seconds,
+                    approval.exact_rule_grant_ttl_seconds,
+                )?;
+                SqliteRuntimeStateStore::connect_v0200_fenced(
+                    &sqlite_database_path(&config.database_url)?,
+                    ttl_policy,
+                )
+                .await?
+            }
+            (None, None) => SqliteRuntimeStateStore::connect(&config.database_url).await?,
+            _ => anyhow::bail!("sandbox and approval profiles must be configured together"),
+        };
         let knowledge_deps = crate::config::load_service_knowledge_runtime(
             config,
             Arc::new(provider_profiles.clone()),
@@ -896,6 +923,14 @@ impl ControlPlaneGrpc {
             .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog))
             .with_remote_registry_evidence_store(Arc::new(provider_profiles.clone()))
             .with_remote_registry_review_store(Arc::new(provider_profiles.clone()));
+        if let (Some(sandbox), Some(approval)) = (&config.sandbox, &config.approval) {
+            app_builder =
+                app_builder.with_sandbox_runtime_bootstrap(SandboxRuntimeBootstrapConfig {
+                    profile_dir: config.profile_dir.clone(),
+                    sandbox: sandbox.clone(),
+                    approval: approval.clone(),
+                });
+        }
         if let Some(policy) = config.calibration_rollout_policy.clone() {
             app_builder = app_builder.with_calibration_rollout_policy(policy);
         }

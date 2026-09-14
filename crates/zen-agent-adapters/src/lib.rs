@@ -160,7 +160,8 @@ pub use sandbox::docker::{
     DockerProcessSessionProtocol, DockerReconcileObservation, DockerRecoveryControl,
     DockerSandboxRuntime, DockerSealedSnapshot, DockerServiceRootPolicy, DockerSnapshotRequest,
     DockerSnapshotStore, DockerStartupReconcileResult, DockerSuccessfulOutputControl,
-    DockerTransportError, DockerVersionIdentity, ProcessDockerCliTransport,
+    DockerTransportError, DockerVersionIdentity,
+    EmptyProductionDockerActivationEnvironmentProvider, ProcessDockerCliTransport,
     ResolvedActivationEnvironment, INIT_PATH,
 };
 #[cfg(feature = "full")]

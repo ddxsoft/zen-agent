@@ -11,13 +11,14 @@ use zen_agent_app::{
     RuntimeKnowledgeDeps, RuntimeKnowledgeOperatorDeps,
 };
 use zen_agent_core::{
-    load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
-    ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig, ChatModelProfileConfig,
-    ChatModelReliabilityProfileConfig, FallbackRouteProfileConfig,
+    load_service_profile_config, ApprovalProfileConfig, BackgroundSchedulerProfileConfig,
+    CapabilitySupportState, ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig,
+    ChatModelProfileConfig, ChatModelReliabilityProfileConfig, FallbackRouteProfileConfig,
     LlmCompactionBreakerProfileConfig, LlmCompactionProfileConfig, LocalProfileLayout,
     MemoryDepositionProfileConfig, ModelProfileEntry, ProviderCapabilityProfileConfig,
-    SchedulerProfileConfig, SchedulerRetryProfileConfig, SchedulerWorkerProfileConfig,
-    SemanticFoldProfileConfig, UnsupportedCapabilityReason, DEFAULT_PROFILE_MAX_CONTEXT_UNITS,
+    SandboxProfileConfig, SchedulerProfileConfig, SchedulerRetryProfileConfig,
+    SchedulerWorkerProfileConfig, SemanticFoldProfileConfig, UnsupportedCapabilityReason,
+    DEFAULT_PROFILE_MAX_CONTEXT_UNITS,
 };
 use zen_agent_domain::{
     summarize_channel_delivery_worker_holder, CalibrationRolloutPolicy, EffectiveToolNamePolicy,
@@ -36,6 +37,8 @@ pub struct ResolvedServiceConfig {
     pub database_url: String,
     pub profile_dir: PathBuf,
     pub workspace_root: PathBuf,
+    pub sandbox: Option<SandboxProfileConfig>,
+    pub approval: Option<ApprovalProfileConfig>,
     pub scheduler: ResolvedSchedulerConfig,
     // Compatibility aliases retained until the legacy service loop is removed in M4 Task 5.
     pub background_scheduler_enabled: bool,
@@ -615,6 +618,8 @@ pub fn resolve_service_config(
     let profile_dir = resolve_profile_dir(profile_dir)?;
     let layout = LocalProfileLayout::from_profile_dir(&profile_dir);
     let profile = load_service_profile_config(&layout.service_config_path)?;
+    let sandbox = profile.as_ref().and_then(|config| config.sandbox.clone());
+    let approval = profile.as_ref().and_then(|config| config.approval.clone());
 
     let bind_address = if let Some(bind_address) = explicit_bind_address {
         bind_address
@@ -790,6 +795,8 @@ pub fn resolve_service_config(
         database_url,
         profile_dir,
         workspace_root,
+        sandbox,
+        approval,
         scheduler,
         background_scheduler_enabled,
         background_scheduler_tick_interval_ms,

@@ -8,6 +8,10 @@ pub(crate) mod recall_rollout;
 pub mod runtime;
 pub mod runtime_builder;
 mod runtime_options;
+pub(crate) mod sandbox_process_bootstrap;
+pub(crate) mod sandbox_process_bridge;
+#[cfg(test)]
+mod sandbox_process_bridge_tests;
 pub(crate) mod services;
 pub mod test_builders;
 pub mod test_support;

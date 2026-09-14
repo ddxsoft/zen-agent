@@ -54,6 +54,7 @@ use crate::{
         McpCatalogRegistryReader, ReadinessExtensionReader, SessionRuntimeReader,
         SkillDiscoveryToolRuntime, ToolDiagnosticsEvidenceReader,
     },
+    app::sandbox_process_bridge::SandboxProcessBridge,
     build_bootstrap_workspace,
     extensions::{
         catalog_projection::{
@@ -289,6 +290,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub session_skill_state: Arc<SessionSkillStateService>,
     pub skill_proposal_creation_enabled: bool,
     pub session_skill_prompt_inheritance_enabled: bool,
+    pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
 }
 
 #[derive(Clone)]
@@ -337,6 +339,7 @@ impl ExtensionService {
             self.deps.remote_registry_evidence.is_some(),
             self.deps.remote_registry_review.is_some(),
             self.deps.executable_source_lifecycle.is_some(),
+            self.deps.sandbox_process_bridge.is_some(),
         ]
         .into_iter()
         .filter(|configured| *configured)
@@ -349,6 +352,7 @@ impl ExtensionService {
             &self.deps.workspace_root,
             &self.deps.sessions,
             &self.deps.session_skill_state,
+            &self.deps.sandbox_process_bridge,
         );
         7 + optional_count
     }
