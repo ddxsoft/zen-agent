@@ -221,6 +221,53 @@ async fn prepare_error_records_aborted_without_activation() {
 }
 
 #[tokio::test]
+async fn uncertain_prepare_cleanup_retains_intent_and_blocks_admission() {
+    let fixture = fixture(CancellationToken::new());
+    let mut aborted = fixture.intent.clone();
+    aborted.state = ExecutionAuditState::Aborted;
+    aborted.state_revision = 1;
+    let gate = ready_gate();
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![Script::Value(admitted())],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            fixture.intent.clone(),
+        ))],
+        vec![Script::Value(AdvanceExecutionOutcome::Advanced(aborted))],
+        vec![Script::Value(BreakerMutationOutcome::Updated(snapshot(
+            AuditBreakerHealth::Open,
+            1,
+        )))],
+    );
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Err(zen_agent_domain::SandboxRuntimeError::from_code(
+            SandboxErrorCode::ReconcileFailed,
+        ))],
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let coordinator =
+        CrashSafeExecutionCoordinator::new(store.clone(), runtime.clone(), gate.clone());
+
+    let error = coordinator
+        .execute_one_shot(fixture.request)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), CoordinatorErrorCode::AuditUnavailable);
+    assert!(!gate.effects_admitted());
+    assert_eq!(runtime.calls(), [RuntimeCall::Prepare]);
+    assert_eq!(
+        store.calls(),
+        [
+            StoreCall::Admission,
+            StoreCall::Begin,
+            StoreCall::OpenBreaker
+        ]
+    );
+}
+
+#[tokio::test]
 async fn cancellation_during_prepare_awaits_and_cleans_the_returned_lease() {
     let cancellation = CancellationToken::new();
     let fixture = fixture(cancellation.clone());

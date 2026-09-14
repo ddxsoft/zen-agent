@@ -18,6 +18,9 @@ pub trait SandboxRuntimePort: Send + Sync {
         request: SandboxProbeRequest,
     ) -> Result<SandboxAttestation, SandboxRuntimeError>;
 
+    /// An ordinary error must leave no owned runtime artifact. If cleanup or
+    /// absence cannot be proven, return `ReconcileFailed` or
+    /// `TerminationFailed` so the coordinator retains INTENT and fails closed.
     async fn prepare(
         &self,
         plan: SandboxExecutionPlan,

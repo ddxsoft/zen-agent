@@ -171,6 +171,19 @@ impl CrashSafeExecutionCoordinator {
         let mut lease = match prepared {
             Ok(lease) => lease,
             Err(error) => {
+                if matches!(
+                    error.code(),
+                    SandboxErrorCode::ReconcileFailed | SandboxErrorCode::TerminationFailed
+                ) {
+                    return Err(self
+                        .fail_closed(
+                            None,
+                            None,
+                            request.expected_breaker_epoch,
+                            REASON_CLEANUP_FAILED,
+                        )
+                        .await);
+                }
                 self.record_terminal(
                     &intent,
                     ExecutionAuditState::Aborted,
@@ -424,6 +437,19 @@ impl CrashSafeExecutionCoordinator {
         let mut lease = match prepared {
             Ok(lease) => lease,
             Err(error) => {
+                if matches!(
+                    error.code(),
+                    SandboxErrorCode::ReconcileFailed | SandboxErrorCode::TerminationFailed
+                ) {
+                    return Err(self
+                        .fail_closed(
+                            None,
+                            None,
+                            request.expected_breaker_epoch,
+                            REASON_CLEANUP_FAILED,
+                        )
+                        .await);
+                }
                 self.record_terminal(
                     &intent,
                     ExecutionAuditState::Aborted,
@@ -435,9 +461,16 @@ impl CrashSafeExecutionCoordinator {
             }
         };
         if cancelled || cancellation.is_cancelled() {
-            self.terminate_proven(&mut lease)
-                .await
-                .map_err(runtime_error)?;
+            if self.terminate_proven(&mut lease).await.is_err() {
+                return Err(self
+                    .fail_closed(
+                        None,
+                        None,
+                        request.expected_breaker_epoch,
+                        REASON_CLEANUP_FAILED,
+                    )
+                    .await);
+            }
             self.record_terminal(
                 &intent,
                 ExecutionAuditState::Aborted,
@@ -470,9 +503,16 @@ impl CrashSafeExecutionCoordinator {
         {
             Ok(record) => record,
             Err(error) => {
-                self.terminate_proven(&mut lease)
-                    .await
-                    .map_err(runtime_error)?;
+                if self.terminate_proven(&mut lease).await.is_err() {
+                    return Err(self
+                        .fail_closed(
+                            None,
+                            None,
+                            request.expected_breaker_epoch,
+                            REASON_CLEANUP_FAILED,
+                        )
+                        .await);
+                }
                 if error.code() != CoordinatorErrorCode::RecoveryRequired {
                     self.record_terminal(
                         &prepared,
@@ -485,16 +525,42 @@ impl CrashSafeExecutionCoordinator {
                 return Err(error);
             }
         };
-        let handle = match self
-            .runtime
-            .activate_process_session(&mut lease, request.exec)
-            .await
-        {
+        let activation = if cancellation.is_cancelled() {
+            Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::StartAmbiguous,
+            ))
+        } else {
+            let activation = self
+                .runtime
+                .activate_process_session(&mut lease, request.exec);
+            tokio::pin!(activation);
+            tokio::select! {
+                result = &mut activation => result,
+                _ = cancellation.cancelled() => {
+                    Err(SandboxRuntimeError::from_code(SandboxErrorCode::StartAmbiguous))
+                }
+            }
+        };
+        let activation = if cancellation.is_cancelled() {
+            Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::StartAmbiguous,
+            ))
+        } else {
+            activation
+        };
+        let handle = match activation {
             Ok(handle) => handle,
             Err(error) => {
-                self.terminate_proven(&mut lease)
-                    .await
-                    .map_err(runtime_error)?;
+                if self.terminate_proven(&mut lease).await.is_err() {
+                    return Err(self
+                        .fail_closed(
+                            None,
+                            None,
+                            request.expected_breaker_epoch,
+                            REASON_CLEANUP_FAILED,
+                        )
+                        .await);
+                }
                 let terminal = if error.code() == SandboxErrorCode::StartAmbiguous {
                     ExecutionAuditState::StartAmbiguous
                 } else {

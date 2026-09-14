@@ -376,6 +376,10 @@ impl SandboxRuntimePort for ScriptedSandboxRuntime {
             ));
         }
         lease.authorize_activation(zen_agent_domain::ExecutionMode::ProcessSession, &request)?;
+        self.activate_started.notify_one();
+        if self.block_activate {
+            self.release_activate.notified().await;
+        }
         lease.mark_running()?;
         ProcessSessionHandle::from_running_lease(
             zen_agent_domain::ProcessSessionId::new(),

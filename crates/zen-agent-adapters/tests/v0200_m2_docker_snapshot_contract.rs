@@ -7,7 +7,7 @@ use zen_agent_adapters::{
 };
 use zen_agent_domain::{
     BackendGeneration, ExecutionIdentity, PreparedResourceBinding, ResourceBinding,
-    ResourceIdentity, SecurityDigest,
+    ResourceIdentity, SandboxErrorCode, SecurityDigest,
 };
 
 fn digest(bytes: &[u8]) -> SecurityDigest {
@@ -290,6 +290,83 @@ fn seals_overlapping_plan_bindings_from_one_authorization_root_snapshot() {
             .any(|prepared| prepared.approved() == approved));
     }
     sealed.revalidate().unwrap();
+}
+
+#[test]
+fn failed_owned_plan_seal_removes_the_execution_root_before_returning() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("tool.txt"), b"actual").unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(policy(service.path()), 16).unwrap();
+    let execution = ExecutionIdentity::new();
+    let stale_root = ResourceBinding::new(
+        display_path(source.path()),
+        ResourceIdentity::snapshot(digest(b"stale")).unwrap(),
+    )
+    .unwrap();
+
+    assert!(store
+        .seal_plan_bindings_owned(
+            &execution,
+            &stale_root,
+            std::slice::from_ref(&stale_root),
+            64,
+            "service-a",
+            BackendGeneration::new(7).unwrap(),
+        )
+        .is_err());
+    assert!(
+        !service
+            .path()
+            .join("sandbox")
+            .join("docker")
+            .join(execution.to_string())
+            .exists(),
+        "failed preparation must leave no service-owned execution root"
+    );
+    assert!(store
+        .discover_owned_execution_roots("service-a", BackendGeneration::new(7).unwrap())
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn existing_execution_root_is_not_reused_or_deleted_by_a_new_seal() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("tool.txt"), b"actual").unwrap();
+    let service = tempfile::tempdir().unwrap();
+    let store = DockerSnapshotStore::new(policy(service.path()), 16).unwrap();
+    let execution = ExecutionIdentity::new();
+    let execution_root = service
+        .path()
+        .join("sandbox")
+        .join("docker")
+        .join(execution.to_string());
+    std::fs::create_dir_all(&execution_root).unwrap();
+    std::fs::write(execution_root.join("existing-artifact"), b"keep").unwrap();
+    let root = ResourceBinding::new(
+        display_path(source.path()),
+        ResourceIdentity::snapshot(directory_digest(source.path())).unwrap(),
+    )
+    .unwrap();
+
+    let error = store
+        .seal_plan_bindings_owned(
+            &execution,
+            &root,
+            std::slice::from_ref(&root),
+            64,
+            "service-a",
+            BackendGeneration::new(7).unwrap(),
+        )
+        .err()
+        .unwrap();
+
+    assert_eq!(error.code(), SandboxErrorCode::ReconcileFailed);
+    assert_eq!(
+        std::fs::read(execution_root.join("existing-artifact")).unwrap(),
+        b"keep"
+    );
 }
 
 #[test]

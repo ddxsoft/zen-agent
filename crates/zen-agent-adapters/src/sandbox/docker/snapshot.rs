@@ -429,23 +429,20 @@ impl DockerSnapshotStore {
             return Err(resource_changed());
         }
         let authorization_root = canonical_directory(authorization_root)?;
-        let execution_root = self.execution_root(execution)?;
-        create_private_directory(&execution_root)?;
-        write_execution_owner(&execution_root, execution, service_instance, generation)?;
-        verify_tree_authority(&execution_root, &self.policy)?;
-        let staging = execution_root.join(format!("snapshot.staging-{}", Uuid::new_v4()));
-        create_private_directory(&staging)?;
-        let result = self.seal_into(
-            &authorization_root,
-            requests,
-            max_input_bytes,
-            &execution_root,
-            &staging,
-        );
-        if result.is_err() {
-            discard_directory(&staging, &execution_root);
-        }
-        result
+        self.with_owned_staging(
+            execution,
+            service_instance,
+            generation,
+            |execution_root, staging| {
+                self.seal_into(
+                    &authorization_root,
+                    requests,
+                    max_input_bytes,
+                    execution_root,
+                    staging,
+                )
+            },
+        )
     }
 
     /// Copies the authorization root exactly once, then binds every approved plan resource to
@@ -482,22 +479,53 @@ impl DockerSnapshotStore {
             return Err(resource_changed());
         }
         let authorization_path = canonical_directory(Path::new(authorization_root.display_path()))?;
+        self.with_owned_staging(
+            execution,
+            service_instance,
+            generation,
+            |execution_root, staging| {
+                self.seal_plan_bindings_into(
+                    &authorization_path,
+                    authorization_root,
+                    approved_bindings,
+                    max_input_bytes,
+                    execution_root,
+                    staging,
+                )
+            },
+        )
+    }
+
+    fn with_owned_staging<F>(
+        &self,
+        execution: &ExecutionIdentity,
+        service_instance: &str,
+        generation: BackendGeneration,
+        seal: F,
+    ) -> Result<DockerSealedSnapshot, SandboxRuntimeError>
+    where
+        F: FnOnce(&Path, &Path) -> Result<DockerSealedSnapshot, SandboxRuntimeError>,
+    {
         let execution_root = self.execution_root(execution)?;
-        create_private_directory(&execution_root)?;
-        write_execution_owner(&execution_root, execution, service_instance, generation)?;
-        verify_tree_authority(&execution_root, &self.policy)?;
-        let staging = execution_root.join(format!("snapshot.staging-{}", Uuid::new_v4()));
-        create_private_directory(&staging)?;
-        let result = self.seal_plan_bindings_into(
-            &authorization_path,
-            authorization_root,
-            approved_bindings,
-            max_input_bytes,
-            &execution_root,
-            &staging,
-        );
+        create_new_private_directory(&execution_root)?;
+        let result = (|| {
+            write_execution_owner(&execution_root, execution, service_instance, generation)?;
+            verify_tree_authority(&execution_root, &self.policy)?;
+            let staging = execution_root.join(format!("snapshot.staging-{}", Uuid::new_v4()));
+            create_private_directory(&staging)?;
+            seal(&execution_root, &staging)
+        })();
         if result.is_err() {
-            discard_directory(&staging, &execution_root);
+            let docker_root = execution_root.parent().ok_or_else(backend_unavailable)?;
+            discard_directory(&execution_root, docker_root);
+            if !matches!(
+                std::fs::symlink_metadata(&execution_root),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            ) {
+                return Err(SandboxRuntimeError::from_code(
+                    SandboxErrorCode::ReconcileFailed,
+                ));
+            }
         }
         result
     }
@@ -1291,6 +1319,23 @@ fn create_private_directory(path: &Path) -> Result<(), SandboxRuntimeError> {
     {
         std::fs::create_dir(path).map_err(|_| backend_unavailable())
     }
+}
+
+fn create_new_private_directory(path: &Path) -> Result<(), SandboxRuntimeError> {
+    #[cfg(unix)]
+    let result = {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(path)
+    };
+    #[cfg(windows)]
+    let result = std::fs::create_dir(path);
+    result.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            SandboxRuntimeError::from_code(SandboxErrorCode::ReconcileFailed)
+        } else {
+            backend_unavailable()
+        }
+    })
 }
 
 fn write_execution_owner(
