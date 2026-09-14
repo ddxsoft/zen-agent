@@ -1,0 +1,112 @@
+use std::fmt;
+
+use tokio_util::sync::CancellationToken;
+use zen_agent_domain::{
+    ApprovalTtlPolicy, ExecutionIntentRecord, LeaseNonce, LeaseOwnerToken, SandboxErrorCode,
+    SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan, SecurityDigest,
+};
+use zen_agent_ports::ExecutionAuthority;
+
+pub const REASON_ADMISSION_DENIED: &str = "approval.execution_admission_denied";
+pub const REASON_AUDIT_UNAVAILABLE: &str = "approval.execution_audit_unavailable";
+pub const REASON_RECOVERY_REQUIRED: &str = "approval.execution_recovery_required";
+pub const REASON_STATE_CONFLICT: &str = "approval.execution_state_conflict";
+pub const REASON_CANCELLED: &str = "execution.cancelled";
+pub const REASON_CLEANUP_FAILED: &str = "approval.execution_cleanup_failed";
+pub const REASON_NONZERO_EXIT: &str = "execution.nonzero_exit";
+pub const REASON_RUNTIME_FAILED: &str = "execution.runtime_failed";
+pub const REASON_START_AMBIGUOUS: &str = "execution.start_ambiguous";
+pub const REASON_TERMINAL_AUDIT_FAILED: &str = "approval.execution_terminal_audit_failed";
+
+pub struct CoordinateExecutionRequest {
+    pub authority: ExecutionAuthority,
+    pub plan: SandboxExecutionPlan,
+    pub exec: SandboxExecRequest,
+    pub expected_grant_scope_digest: Option<SecurityDigest>,
+    pub lease_nonce: LeaseNonce,
+    pub owner_token: LeaseOwnerToken,
+    pub expected_breaker_epoch: u64,
+    pub ttl_policy: ApprovalTtlPolicy,
+    pub cancellation: CancellationToken,
+}
+
+impl fmt::Debug for CoordinateExecutionRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CoordinateExecutionRequest")
+            .field("execution_id", self.plan.execution_id())
+            .field("execution_plan_digest", self.plan.execution_plan_digest())
+            .field("expected_breaker_epoch", &self.expected_breaker_epoch)
+            .field("owner_token", &"[REDACTED]")
+            .field("cancellation_requested", &self.cancellation.is_cancelled())
+            .finish()
+    }
+}
+
+pub struct CoordinatedOneShotResult {
+    pub execution: ExecutionIntentRecord,
+    pub output: SandboxExecResult,
+}
+
+impl fmt::Debug for CoordinatedOneShotResult {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CoordinatedOneShotResult")
+            .field("execution", &self.execution)
+            .field("exit_code", &self.output.exit_code())
+            .field(
+                "output_bytes",
+                &(self.output.stdout().len() + self.output.stderr().len()),
+            )
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoordinatorErrorCode {
+    AdmissionDenied,
+    AuthorityUnavailable,
+    AlreadyRecorded,
+    StateConflict,
+    Runtime(SandboxErrorCode),
+    AuditUnavailable,
+    RecoveryRequired,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct CoordinatorError {
+    code: CoordinatorErrorCode,
+    reason_code: &'static str,
+}
+
+impl CoordinatorError {
+    pub(crate) const fn new(code: CoordinatorErrorCode, reason_code: &'static str) -> Self {
+        Self { code, reason_code }
+    }
+
+    pub const fn code(&self) -> CoordinatorErrorCode {
+        self.code
+    }
+
+    pub const fn reason_code(&self) -> &'static str {
+        self.reason_code
+    }
+}
+
+impl fmt::Debug for CoordinatorError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CoordinatorError")
+            .field("code", &self.code)
+            .field("reason_code", &self.reason_code)
+            .finish()
+    }
+}
+
+impl fmt::Display for CoordinatorError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.reason_code)
+    }
+}
+
+impl std::error::Error for CoordinatorError {}

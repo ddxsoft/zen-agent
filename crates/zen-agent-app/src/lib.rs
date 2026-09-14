@@ -13,6 +13,7 @@ mod memory;
 mod provider_check;
 mod provider_profile;
 pub mod readiness;
+pub mod sandbox_execution;
 mod scheduler;
 mod service_shell;
 mod session;
