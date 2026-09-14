@@ -10,7 +10,8 @@ use zen_agent_domain::{
     SandboxAttestation, SandboxControl, SandboxErrorCode, SandboxExecRequest, SandboxExecResult,
     SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxLease, SandboxLeaseId,
     SandboxPrepareRequest, SandboxProbeRequest, SandboxRequestIdentity, SandboxRuntimeError,
-    SandboxTermination, SecurityDigest,
+    SandboxStartupReconcileReport, SandboxStartupReconcileRequest, SandboxTermination,
+    SecurityDigest,
 };
 use zen_agent_ports::SandboxRuntimePort;
 
@@ -80,6 +81,15 @@ impl SandboxRuntimePort for UnavailableRuntime {
         _request: ReconcileRequest,
     ) -> Result<ReconcileOutcome, SandboxRuntimeError> {
         Ok(ReconcileOutcome::NotFound)
+    }
+
+    async fn reconcile_startup(
+        &self,
+        _request: SandboxStartupReconcileRequest,
+    ) -> Result<SandboxStartupReconcileReport, SandboxRuntimeError> {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::BackendUnavailable,
+        ))
     }
 
     async fn health(&self) -> BackendHealth {
@@ -226,6 +236,11 @@ async fn unavailable_runtime_is_explicit_object_safe_and_never_falls_back() {
         object.reconcile(reconcile).await.unwrap(),
         ReconcileOutcome::NotFound
     );
+    let error = object
+        .reconcile_startup(SandboxStartupReconcileRequest::new(Vec::new()).unwrap())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), SandboxErrorCode::BackendUnavailable);
     assert_eq!(
         object.terminate(&mut lease).await.unwrap(),
         SandboxTermination::Terminated

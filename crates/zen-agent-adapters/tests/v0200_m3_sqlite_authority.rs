@@ -207,6 +207,7 @@ async fn terminal_audit_failure_opens_one_incident_then_success_resolves_it() ->
         next_state: zen_agent_domain::ExecutionAuditState::Succeeded,
         prepared_evidence: None,
         reason_code: None,
+        activation_admission_epoch: None,
         now: running.updated_at + time::Duration::seconds(1),
     };
     install_terminal_audit_failure(&pool).await?;
@@ -287,6 +288,7 @@ async fn terminal_audit_breaker_write_failure_keeps_local_latch_open() -> Result
             next_state: zen_agent_domain::ExecutionAuditState::Failed,
             prepared_evidence: None,
             reason_code: Some("execution.failed".to_owned()),
+            activation_admission_epoch: None,
             now: running.updated_at + time::Duration::seconds(1),
         })
         .await
@@ -346,6 +348,7 @@ async fn terminal_audit_failures_for_distinct_executions_create_distinct_inciden
                 next_state: zen_agent_domain::ExecutionAuditState::Failed,
                 prepared_evidence: None,
                 reason_code: Some("execution.failed".to_owned()),
+                activation_admission_epoch: None,
                 now: record.updated_at + time::Duration::seconds(1),
             })
             .await
@@ -1262,6 +1265,8 @@ async fn advance_record(
             next_state: next,
             prepared_evidence,
             reason_code: None,
+            activation_admission_epoch: (next == zen_agent_domain::ExecutionAuditState::Starting)
+                .then_some(1),
             now: current.updated_at + time::Duration::seconds(1),
         })
         .await?
@@ -1613,6 +1618,7 @@ async fn lifecycle_persists_prepared_starting_running_terminal_and_recovery_stat
             next_state: zen_agent_domain::ExecutionAuditState::Prepared,
             prepared_evidence: Some(evidence),
             reason_code: None,
+            activation_admission_epoch: None,
             now: intent.updated_at + time::Duration::seconds(1),
         })
         .await?
@@ -1627,6 +1633,7 @@ async fn lifecycle_persists_prepared_starting_running_terminal_and_recovery_stat
         next_state: zen_agent_domain::ExecutionAuditState::Starting,
         prepared_evidence: None,
         reason_code: None,
+        activation_admission_epoch: Some(1),
         now: prepared.updated_at + time::Duration::seconds(1),
     };
     let starting = match store.advance_execution(starting_command.clone()).await? {
@@ -1651,6 +1658,7 @@ async fn lifecycle_persists_prepared_starting_running_terminal_and_recovery_stat
             next_state: zen_agent_domain::ExecutionAuditState::Running,
             prepared_evidence: None,
             reason_code: None,
+            activation_admission_epoch: None,
             now: starting.updated_at + time::Duration::seconds(1),
         })
         .await?
@@ -1665,6 +1673,7 @@ async fn lifecycle_persists_prepared_starting_running_terminal_and_recovery_stat
         next_state: zen_agent_domain::ExecutionAuditState::Succeeded,
         prepared_evidence: None,
         reason_code: None,
+        activation_admission_epoch: None,
         now: running.updated_at + time::Duration::seconds(1),
     };
     let succeeded = match store.advance_execution(terminal_command.clone()).await? {
@@ -1684,6 +1693,7 @@ async fn lifecycle_persists_prepared_starting_running_terminal_and_recovery_stat
                 next_state: zen_agent_domain::ExecutionAuditState::Failed,
                 prepared_evidence: None,
                 reason_code: Some("execution.late_failure".to_owned()),
+                activation_admission_epoch: None,
                 now: succeeded.updated_at + time::Duration::seconds(1),
             })
             .await?,

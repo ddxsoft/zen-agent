@@ -153,7 +153,19 @@ pub struct AdvanceExecutionCommand {
     pub next_state: ExecutionAuditState,
     pub prepared_evidence: Option<PreparedEvidenceRecord>,
     pub reason_code: Option<String>,
+    pub activation_admission_epoch: Option<u64>,
     pub now: OffsetDateTime,
+}
+
+impl AdvanceExecutionCommand {
+    pub fn validate_activation_admission(&self) -> Result<()> {
+        match (self.next_state, self.activation_admission_epoch) {
+            (ExecutionAuditState::Starting, Some(_)) => Ok(()),
+            (ExecutionAuditState::Starting, None) => bail!("STARTING requires admission epoch"),
+            (_, None) => Ok(()),
+            (_, Some(_)) => bail!("admission epoch is only valid for STARTING"),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

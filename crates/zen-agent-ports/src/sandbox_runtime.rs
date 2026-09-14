@@ -3,7 +3,8 @@ use zen_agent_domain::{
     BackendHealth, BoundedStdioExchange, BoundedStdioReply, ProcessSessionHandle, ReconcileOutcome,
     ReconcileRequest, SandboxAttestation, SandboxExecRequest, SandboxExecResult,
     SandboxExecutionPlan, SandboxLease, SandboxPrepareRequest, SandboxProbeRequest,
-    SandboxRuntimeError, SandboxTermination,
+    SandboxRuntimeError, SandboxStartupReconcileReport, SandboxStartupReconcileRequest,
+    SandboxTermination,
 };
 
 /// Runtime boundary for enforceable Docker/Windows/Linux sandbox adapters.
@@ -50,6 +51,11 @@ pub trait SandboxRuntimePort: Send + Sync {
         &self,
         request: ReconcileRequest,
     ) -> Result<ReconcileOutcome, SandboxRuntimeError>;
+
+    async fn reconcile_startup(
+        &self,
+        request: SandboxStartupReconcileRequest,
+    ) -> Result<SandboxStartupReconcileReport, SandboxRuntimeError>;
 
     async fn health(&self) -> BackendHealth;
 }

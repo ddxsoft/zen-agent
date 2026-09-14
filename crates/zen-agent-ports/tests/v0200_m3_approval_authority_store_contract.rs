@@ -174,6 +174,7 @@ fn approval_commands_debug_redacts_owner_token_and_prepared_bytes() {
         next_state: ExecutionAuditState::Prepared,
         prepared_evidence: Some(prepared),
         reason_code: None,
+        activation_admission_epoch: None,
         now: OffsetDateTime::UNIX_EPOCH,
     };
 

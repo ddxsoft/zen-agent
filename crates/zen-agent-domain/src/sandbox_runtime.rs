@@ -807,6 +807,50 @@ impl PreparedEvidenceRecord {
     pub fn persistence_digest(&self) -> &SecurityDigest {
         &self.persistence_digest
     }
+
+    pub fn restore_reconcile_request(
+        &self,
+        expected_execution_id: &ExecutionIdentity,
+        expected_execution_plan_digest: &SecurityDigest,
+        expected_nonce: &LeaseNonce,
+        expected_owner_token: &LeaseOwnerToken,
+    ) -> Result<ReconcileRequest, SandboxRuntimeError> {
+        if self.bytes.len() > MAX_PERSISTED_JSON_BYTES
+            || raw_digest(&self.bytes) != self.persistence_digest
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::LeaseStateInvalid,
+            ));
+        }
+        let wire = serde_json::from_slice::<PreparedSandboxEvidenceWire>(&self.bytes)
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::LeaseStateInvalid))?;
+        let mut evidence = PreparedSandboxEvidence {
+            schema_revision: wire.schema_revision,
+            lease_id: wire.lease_id,
+            execution_id: wire.execution_id,
+            backend: wire.backend,
+            activation: wire.activation,
+            execution_plan_digest: wire.execution_plan_digest,
+            attestation_digest: wire.attestation_digest,
+            backend_generation: wire.backend_generation,
+            nonce: wire.nonce,
+            owner_token: wire.owner_token,
+            artifact_identity: wire.artifact_identity,
+            backend_findings: wire.backend_findings.0,
+            prepared_resources: wire.prepared_resources.0,
+        };
+        evidence.validate_persisted()?;
+        if evidence.execution_id != *expected_execution_id
+            || evidence.execution_plan_digest != *expected_execution_plan_digest
+            || evidence.nonce != *expected_nonce
+            || evidence.owner_token != *expected_owner_token
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ExecutionPlanStale,
+            ));
+        }
+        Ok(ReconcileRequest::from_evidence(&evidence))
+    }
 }
 
 #[derive(Deserialize)]
@@ -1508,7 +1552,7 @@ pub enum SandboxTermination {
     AlreadyTerminated,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct ReconcileRequest {
     schema_revision: u16,
     execution_id: ExecutionIdentity,
@@ -1518,6 +1562,22 @@ pub struct ReconcileRequest {
     nonce: LeaseNonce,
     owner_token: LeaseOwnerToken,
     artifact_identity: SandboxArtifactIdentity,
+}
+
+impl fmt::Debug for ReconcileRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ReconcileRequest")
+            .field("schema_revision", &self.schema_revision)
+            .field("execution_id", &self.execution_id)
+            .field("lease_id", &self.lease_id)
+            .field("backend", &self.backend)
+            .field("backend_generation", &self.backend_generation)
+            .field("nonce", &self.nonce)
+            .field("owner_token", &"[REDACTED]")
+            .field("artifact_identity", &self.artifact_identity)
+            .finish()
+    }
 }
 
 #[derive(Deserialize)]
@@ -1594,6 +1654,197 @@ impl ReconcileRequest {
     pub fn artifact_identity(&self) -> &SandboxArtifactIdentity {
         &self.artifact_identity
     }
+}
+
+pub const MAX_STARTUP_RECONCILE_ENTRIES: usize = 256;
+
+#[derive(Clone)]
+pub struct StartupRecoveryEntry {
+    execution_id: ExecutionIdentity,
+    claim: Option<ReconcileRequest>,
+}
+
+impl fmt::Debug for StartupRecoveryEntry {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("StartupRecoveryEntry")
+            .field("execution_id", &self.execution_id)
+            .field("claim", &self.claim)
+            .finish()
+    }
+}
+
+impl StartupRecoveryEntry {
+    pub fn intent(execution_id: ExecutionIdentity) -> Self {
+        Self {
+            execution_id,
+            claim: None,
+        }
+    }
+
+    pub fn claimed(claim: ReconcileRequest) -> Self {
+        Self {
+            execution_id: claim.execution_id().clone(),
+            claim: Some(claim),
+        }
+    }
+
+    pub fn execution_id(&self) -> &ExecutionIdentity {
+        &self.execution_id
+    }
+
+    pub fn claim(&self) -> Option<&ReconcileRequest> {
+        self.claim.as_ref()
+    }
+}
+
+#[derive(Clone)]
+pub struct SandboxStartupReconcileRequest {
+    entries: Vec<StartupRecoveryEntry>,
+}
+
+impl fmt::Debug for SandboxStartupReconcileRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SandboxStartupReconcileRequest")
+            .field("entries", &self.entries)
+            .finish()
+    }
+}
+
+impl SandboxStartupReconcileRequest {
+    pub fn new(entries: Vec<StartupRecoveryEntry>) -> Result<Self, SandboxRuntimeError> {
+        if entries.len() > MAX_STARTUP_RECONCILE_ENTRIES {
+            return Err(reconcile_contract_error());
+        }
+        let mut execution_ids = BTreeSet::new();
+        let mut lease_ids = BTreeSet::new();
+        let mut artifact_identities = BTreeSet::new();
+        for entry in &entries {
+            if !execution_ids.insert(entry.execution_id.to_string()) {
+                return Err(reconcile_contract_error());
+            }
+            if let Some(claim) = &entry.claim {
+                if claim.execution_id != entry.execution_id
+                    || !lease_ids.insert(claim.lease_id.to_string())
+                    || !artifact_identities.insert(claim.artifact_identity.as_str().to_owned())
+                {
+                    return Err(reconcile_contract_error());
+                }
+            }
+        }
+        Ok(Self { entries })
+    }
+
+    pub fn entries(&self) -> &[StartupRecoveryEntry] {
+        &self.entries
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupClaimDisposition {
+    NotFound,
+    Terminated,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartupClaimOutcome {
+    execution_id: ExecutionIdentity,
+    disposition: StartupClaimDisposition,
+}
+
+impl StartupClaimOutcome {
+    pub fn new(execution_id: ExecutionIdentity, disposition: StartupClaimDisposition) -> Self {
+        Self {
+            execution_id,
+            disposition,
+        }
+    }
+
+    pub fn execution_id(&self) -> &ExecutionIdentity {
+        &self.execution_id
+    }
+
+    pub const fn disposition(&self) -> StartupClaimDisposition {
+        self.disposition
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxStartupReconcileReport {
+    claim_outcomes: Vec<StartupClaimOutcome>,
+    discovered_container_count: u64,
+    discovered_filesystem_count: u64,
+    disposed_unclaimed_container_count: u64,
+    disposed_unclaimed_filesystem_count: u64,
+}
+
+impl SandboxStartupReconcileReport {
+    pub fn new(
+        request: &SandboxStartupReconcileRequest,
+        claim_outcomes: Vec<StartupClaimOutcome>,
+        discovered_container_count: u64,
+        discovered_filesystem_count: u64,
+        disposed_unclaimed_container_count: u64,
+        disposed_unclaimed_filesystem_count: u64,
+    ) -> Result<Self, SandboxRuntimeError> {
+        let claimed_ids = request
+            .entries
+            .iter()
+            .filter(|entry| entry.claim.is_some())
+            .map(|entry| entry.execution_id.to_string())
+            .collect::<BTreeSet<_>>();
+        let outcome_ids = claim_outcomes
+            .iter()
+            .map(|outcome| outcome.execution_id.to_string())
+            .collect::<BTreeSet<_>>();
+        let total_discovered = discovered_container_count
+            .checked_add(discovered_filesystem_count)
+            .filter(|total| *total <= MAX_SAFE_COUNTER);
+        let total_disposed = disposed_unclaimed_container_count
+            .checked_add(disposed_unclaimed_filesystem_count)
+            .filter(|total| *total <= MAX_SAFE_COUNTER);
+        if claim_outcomes.len() != claimed_ids.len()
+            || outcome_ids != claimed_ids
+            || total_discovered.is_none()
+            || total_disposed.is_none()
+            || disposed_unclaimed_container_count > discovered_container_count
+            || disposed_unclaimed_filesystem_count > discovered_filesystem_count
+        {
+            return Err(reconcile_contract_error());
+        }
+        Ok(Self {
+            claim_outcomes,
+            discovered_container_count,
+            discovered_filesystem_count,
+            disposed_unclaimed_container_count,
+            disposed_unclaimed_filesystem_count,
+        })
+    }
+
+    pub fn claim_outcomes(&self) -> &[StartupClaimOutcome] {
+        &self.claim_outcomes
+    }
+
+    pub const fn discovered_container_count(&self) -> u64 {
+        self.discovered_container_count
+    }
+
+    pub const fn discovered_filesystem_count(&self) -> u64 {
+        self.discovered_filesystem_count
+    }
+
+    pub const fn disposed_unclaimed_container_count(&self) -> u64 {
+        self.disposed_unclaimed_container_count
+    }
+
+    pub const fn disposed_unclaimed_filesystem_count(&self) -> u64 {
+        self.disposed_unclaimed_filesystem_count
+    }
+}
+
+fn reconcile_contract_error() -> SandboxRuntimeError {
+    SandboxRuntimeError::from_code(SandboxErrorCode::ReconcileFailed)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

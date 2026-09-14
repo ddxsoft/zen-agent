@@ -416,7 +416,9 @@ pub use sandbox_runtime::{
     ReconcileOutcome, ReconcileRequest, SandboxArtifactIdentity, SandboxAttestation,
     SandboxErrorCode, SandboxExecRequest, SandboxExecResult, SandboxLease, SandboxLeaseId,
     SandboxLeaseState, SandboxPrepareRequest, SandboxProbeRequest, SandboxRuntimeError,
-    SandboxTermination,
+    SandboxStartupReconcileReport, SandboxStartupReconcileRequest, SandboxTermination,
+    StartupClaimDisposition, StartupClaimOutcome, StartupRecoveryEntry,
+    MAX_STARTUP_RECONCILE_ENTRIES,
 };
 pub use scheduler::{
     normalize_schedule_timezone, validate_five_field_cron, validate_schedule_timezone,

@@ -1525,6 +1525,15 @@ where
         self.reconcile_persisted(&request).await
     }
 
+    async fn reconcile_startup(
+        &self,
+        _request: zen_agent_domain::SandboxStartupReconcileRequest,
+    ) -> Result<zen_agent_domain::SandboxStartupReconcileReport, SandboxRuntimeError> {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
     async fn health(&self) -> BackendHealth {
         DockerSandboxRuntime::health(self)
     }
