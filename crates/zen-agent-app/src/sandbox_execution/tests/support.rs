@@ -34,6 +34,10 @@ use super::super::CoordinateExecutionRequest;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StoreCall {
+    LoadAdmission,
+    VerifyStartup,
+    ListRecovery(usize),
+    GetExecution,
     Admission,
     Begin,
     Advance(ExecutionAuditState),
@@ -47,6 +51,7 @@ pub(crate) enum RuntimeCall {
     Exchange,
     Terminate,
     Reconcile,
+    ReconcileStartup,
 }
 
 pub(crate) enum Script<T> {
@@ -56,10 +61,16 @@ pub(crate) enum Script<T> {
 
 pub(crate) struct RecordingApprovalAuthorityStore {
     calls: Mutex<Vec<StoreCall>>,
+    advance_commands: Mutex<Vec<AdvanceExecutionCommand>>,
+    breaker_commands: Mutex<Vec<OpenAuditBreakerCommand>>,
     admissions: Mutex<VecDeque<Script<EffectAdmissionOutcome>>>,
     begins: Mutex<VecDeque<Script<BeginExecutionIntentOutcome>>>,
     advances: Mutex<VecDeque<Script<AdvanceExecutionOutcome>>>,
     breaker: Mutex<VecDeque<Script<BreakerMutationOutcome>>>,
+    loaded_admission: Mutex<VecDeque<Script<EffectAdmissionSnapshot>>>,
+    startup_health: Mutex<VecDeque<Script<BreakerMutationOutcome>>>,
+    recovery_pages: Mutex<VecDeque<Script<Vec<zen_agent_domain::ExecutionIntentRecord>>>>,
+    executions: Mutex<VecDeque<Script<Option<zen_agent_domain::ExecutionIntentRecord>>>>,
 }
 
 impl RecordingApprovalAuthorityStore {
@@ -71,15 +82,44 @@ impl RecordingApprovalAuthorityStore {
     ) -> Arc<Self> {
         Arc::new(Self {
             calls: Mutex::new(Vec::new()),
+            advance_commands: Mutex::new(Vec::new()),
+            breaker_commands: Mutex::new(Vec::new()),
             admissions: Mutex::new(admissions.into()),
             begins: Mutex::new(begins.into()),
             advances: Mutex::new(advances.into()),
             breaker: Mutex::new(breaker.into()),
+            loaded_admission: Mutex::new(VecDeque::new()),
+            startup_health: Mutex::new(VecDeque::new()),
+            recovery_pages: Mutex::new(VecDeque::new()),
+            executions: Mutex::new(VecDeque::new()),
         })
+    }
+
+    pub(crate) fn with_startup_recovery(
+        mut self: Arc<Self>,
+        loaded_admission: Vec<Script<EffectAdmissionSnapshot>>,
+        startup_health: Vec<Script<BreakerMutationOutcome>>,
+        recovery_pages: Vec<Script<Vec<zen_agent_domain::ExecutionIntentRecord>>>,
+        executions: Vec<Script<Option<zen_agent_domain::ExecutionIntentRecord>>>,
+    ) -> Arc<Self> {
+        let store = Arc::get_mut(&mut self).unwrap();
+        store.loaded_admission = Mutex::new(loaded_admission.into());
+        store.startup_health = Mutex::new(startup_health.into());
+        store.recovery_pages = Mutex::new(recovery_pages.into());
+        store.executions = Mutex::new(executions.into());
+        self
     }
 
     pub(crate) fn calls(&self) -> Vec<StoreCall> {
         self.calls.lock().unwrap().clone()
+    }
+
+    pub(crate) fn advance_commands(&self) -> Vec<AdvanceExecutionCommand> {
+        self.advance_commands.lock().unwrap().clone()
+    }
+
+    pub(crate) fn breaker_commands(&self) -> Vec<OpenAuditBreakerCommand> {
+        self.breaker_commands.lock().unwrap().clone()
     }
 }
 
@@ -134,7 +174,8 @@ impl ApprovalAuthorityStorePort for RecordingApprovalAuthorityStore {
         &self,
         _: &ExecutionIdentity,
     ) -> Result<Option<zen_agent_domain::ExecutionIntentRecord>> {
-        Err(anyhow!("unexpected get_execution_intent call"))
+        self.calls.lock().unwrap().push(StoreCall::GetExecution);
+        pop(&self.executions, "get_execution_intent")
     }
     async fn advance_execution(
         &self,
@@ -144,23 +185,30 @@ impl ApprovalAuthorityStorePort for RecordingApprovalAuthorityStore {
             .lock()
             .unwrap()
             .push(StoreCall::Advance(command.next_state));
+        self.advance_commands.lock().unwrap().push(command);
         pop(&self.advances, "advance_execution")
     }
     async fn list_recovery_candidates(
         &self,
-        _: usize,
+        limit: usize,
     ) -> Result<Vec<zen_agent_domain::ExecutionIntentRecord>> {
-        Err(anyhow!("unexpected list_recovery_candidates call"))
+        self.calls
+            .lock()
+            .unwrap()
+            .push(StoreCall::ListRecovery(limit));
+        pop(&self.recovery_pages, "list_recovery_candidates")
     }
     async fn load_effect_admission(&self) -> Result<EffectAdmissionSnapshot> {
-        Err(anyhow!("unexpected load_effect_admission call"))
+        self.calls.lock().unwrap().push(StoreCall::LoadAdmission);
+        pop(&self.loaded_admission, "load_effect_admission")
     }
     async fn verify_startup_audit_health(
         &self,
         _: u64,
         _: OffsetDateTime,
     ) -> Result<BreakerMutationOutcome> {
-        Err(anyhow!("unexpected verify_startup_audit_health call"))
+        self.calls.lock().unwrap().push(StoreCall::VerifyStartup);
+        pop(&self.startup_health, "verify_startup_audit_health")
     }
     async fn check_effect_admission(
         &self,
@@ -172,9 +220,10 @@ impl ApprovalAuthorityStorePort for RecordingApprovalAuthorityStore {
     }
     async fn open_audit_breaker(
         &self,
-        _: OpenAuditBreakerCommand,
+        command: OpenAuditBreakerCommand,
     ) -> Result<BreakerMutationOutcome> {
         self.calls.lock().unwrap().push(StoreCall::OpenBreaker);
+        self.breaker_commands.lock().unwrap().push(command);
         pop(&self.breaker, "open_audit_breaker")
     }
     async fn repair_audit_breaker(
@@ -192,6 +241,8 @@ pub(crate) struct ScriptedSandboxRuntime {
     terminate: Mutex<VecDeque<Result<SandboxTermination, SandboxRuntimeError>>>,
     reconcile: Mutex<VecDeque<Result<ReconcileOutcome, SandboxRuntimeError>>>,
     exchanges: Mutex<VecDeque<Result<BoundedStdioReply, SandboxRuntimeError>>>,
+    startup_reconcile: Mutex<VecDeque<Result<SandboxStartupReconcileReport, SandboxRuntimeError>>>,
+    startup_requests: Mutex<Vec<SandboxStartupReconcileRequest>>,
     allow_process_session: bool,
     pub(crate) prepare_started: Notify,
     pub(crate) release_prepare: Notify,
@@ -215,6 +266,8 @@ impl ScriptedSandboxRuntime {
             terminate: Mutex::new(terminate.into()),
             reconcile: Mutex::new(reconcile.into()),
             exchanges: Mutex::new(VecDeque::new()),
+            startup_reconcile: Mutex::new(VecDeque::new()),
+            startup_requests: Mutex::new(Vec::new()),
             allow_process_session: false,
             prepare_started: Notify::new(),
             release_prepare: Notify::new(),
@@ -227,6 +280,10 @@ impl ScriptedSandboxRuntime {
 
     pub(crate) fn calls(&self) -> Vec<RuntimeCall> {
         self.calls.lock().unwrap().clone()
+    }
+
+    pub(crate) fn startup_requests(&self) -> Vec<SandboxStartupReconcileRequest> {
+        self.startup_requests.lock().unwrap().clone()
     }
 
     pub(crate) fn with_blocked_prepare(mut self: Arc<Self>) -> Arc<Self> {
@@ -246,6 +303,14 @@ impl ScriptedSandboxRuntime {
         let runtime = Arc::get_mut(&mut self).unwrap();
         runtime.allow_process_session = true;
         runtime.exchanges = Mutex::new(exchanges.into());
+        self
+    }
+
+    pub(crate) fn with_startup_reconcile(
+        mut self: Arc<Self>,
+        reports: Vec<Result<SandboxStartupReconcileReport, SandboxRuntimeError>>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self).unwrap().startup_reconcile = Mutex::new(reports.into());
         self
     }
 }
@@ -351,11 +416,14 @@ impl SandboxRuntimePort for ScriptedSandboxRuntime {
     }
     async fn reconcile_startup(
         &self,
-        _: SandboxStartupReconcileRequest,
+        request: SandboxStartupReconcileRequest,
     ) -> Result<SandboxStartupReconcileReport, SandboxRuntimeError> {
-        Err(SandboxRuntimeError::from_code(
-            SandboxErrorCode::BackendUnavailable,
-        ))
+        self.calls
+            .lock()
+            .unwrap()
+            .push(RuntimeCall::ReconcileStartup);
+        self.startup_requests.lock().unwrap().push(request);
+        runtime_pop(&self.startup_reconcile)
     }
     async fn health(&self) -> BackendHealth {
         BackendHealth::Unavailable(SandboxRuntimeError::from_code(

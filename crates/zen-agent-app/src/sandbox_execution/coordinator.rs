@@ -759,7 +759,7 @@ impl CrashSafeExecutionCoordinator {
         }
     }
 
-    async fn fail_closed(
+    pub(crate) async fn fail_closed(
         &self,
         execution_id: Option<zen_agent_domain::ExecutionIdentity>,
         attempted_terminal_state: Option<ExecutionAuditState>,

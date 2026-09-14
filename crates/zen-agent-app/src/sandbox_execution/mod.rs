@@ -1,9 +1,11 @@
 mod contracts;
 mod coordinator;
+mod recovery;
 
 pub use contracts::{
     CoordinateExecutionRequest, CoordinatedOneShotResult, CoordinatedProcessSession,
-    CoordinatorError, CoordinatorErrorCode, ProcessSessionDisposition,
+    CoordinatorError, CoordinatorErrorCode, ProcessSessionDisposition, StartupRecoveryFailure,
+    StartupRecoverySummary,
 };
 pub use coordinator::CrashSafeExecutionCoordinator;
 #[cfg(test)]

@@ -11,6 +11,8 @@ use zen_agent_ports::ExecutionAuthority;
 pub const REASON_ADMISSION_DENIED: &str = "approval.execution_admission_denied";
 pub const REASON_AUDIT_UNAVAILABLE: &str = "approval.execution_audit_unavailable";
 pub const REASON_RECOVERY_REQUIRED: &str = "approval.execution_recovery_required";
+pub const REASON_RECOVERY_FAILED: &str = "approval.execution_recovery_failed";
+pub const REASON_RECOVERED_ABORTED: &str = "approval.execution_recovered_aborted";
 pub const REASON_STATE_CONFLICT: &str = "approval.execution_state_conflict";
 pub const REASON_CANCELLED: &str = "execution.cancelled";
 pub const REASON_CLEANUP_FAILED: &str = "approval.execution_cleanup_failed";
@@ -111,6 +113,49 @@ impl fmt::Display for CoordinatorError {
 }
 
 impl std::error::Error for CoordinatorError {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StartupRecoverySummary {
+    pub scanned: u64,
+    pub recovered: u64,
+    pub retained: u64,
+    pub disposed_unclaimed: u64,
+    pub breaker_open: bool,
+    pub more_work: bool,
+    pub startup_complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartupRecoveryFailure {
+    summary: StartupRecoverySummary,
+    error: CoordinatorError,
+}
+
+impl StartupRecoveryFailure {
+    pub(crate) const fn new(summary: StartupRecoverySummary, error: CoordinatorError) -> Self {
+        Self { summary, error }
+    }
+
+    pub const fn summary(&self) -> &StartupRecoverySummary {
+        &self.summary
+    }
+
+    pub const fn error(&self) -> &CoordinatorError {
+        &self.error
+    }
+}
+
+impl fmt::Display for StartupRecoveryFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.error.fmt(formatter)
+    }
+}
+
+impl std::error::Error for StartupRecoveryFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
 
 // Session ownership remains crate-internal until the M5 registry wires production callers.
 #[allow(dead_code)]
