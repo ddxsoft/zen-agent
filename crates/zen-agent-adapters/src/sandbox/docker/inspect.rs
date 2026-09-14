@@ -4,7 +4,7 @@ use serde::Deserialize;
 use zen_agent_core::DockerSandboxProfileConfig;
 use zen_agent_domain::{CapabilitySet, SandboxControl, SandboxErrorCode, SandboxRuntimeError};
 
-use super::spec::{DockerPreparedSpecInput, INIT_PATH};
+use super::spec::{docker_bind_source, DockerPreparedSpecInput, INIT_PATH};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,35 +134,26 @@ pub fn verify_docker_prepared_inspect(
     let expected_mounts = BTreeMap::from([
         (
             "/workspace".to_owned(),
-            input.snapshot_root().to_string_lossy().into_owned(),
+            docker_bind_source(input.snapshot_root()).map_err(|_| capability_mismatch())?,
         ),
         (
             "/.zen-bundle".to_owned(),
-            input.bundle_root().to_string_lossy().into_owned(),
+            docker_bind_source(input.bundle_root()).map_err(|_| capability_mismatch())?,
         ),
         (
             "/etc/hosts".to_owned(),
-            input
-                .control_root()
-                .join("hosts")
-                .to_string_lossy()
-                .into_owned(),
+            docker_bind_source(&input.control_root().join("hosts"))
+                .map_err(|_| capability_mismatch())?,
         ),
         (
             "/etc/hostname".to_owned(),
-            input
-                .control_root()
-                .join("hostname")
-                .to_string_lossy()
-                .into_owned(),
+            docker_bind_source(&input.control_root().join("hostname"))
+                .map_err(|_| capability_mismatch())?,
         ),
         (
             "/etc/resolv.conf".to_owned(),
-            input
-                .control_root()
-                .join("resolv.conf")
-                .to_string_lossy()
-                .into_owned(),
+            docker_bind_source(&input.control_root().join("resolv.conf"))
+                .map_err(|_| capability_mismatch())?,
         ),
     ]);
     let mut mounts = BTreeMap::new();
@@ -184,7 +175,7 @@ pub fn verify_docker_prepared_inspect(
                 "{}:{}",
                 profile.container_identity.uid, profile.container_identity.gid
             )
-        || !wire.config.environment.is_empty()
+        || wire.config.environment != ["PATH="]
         || wire.config.entrypoint != [INIT_PATH]
         || !healthcheck_is_disabled(wire.config.healthcheck.as_ref())
         || wire.config.volumes.is_some()

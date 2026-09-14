@@ -262,6 +262,7 @@ fn create_argv_is_complete_deterministic_and_contains_no_raw_authority() {
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
         "--ipc=none",
+        "--env=PATH=",
         "--user=65532:65532",
         "--pids-limit=2",
         "--memory=536870912",
@@ -486,14 +487,14 @@ fn stopped_inspect_rejects_every_security_projection_widening() {
     let template = include_bytes!("fixtures/v0200-m2-docker-container-inspect-prepared.json");
     let mut value: serde_json::Value = serde_json::from_slice(template).unwrap();
     for mount in value["Mounts"].as_array_mut().unwrap() {
-        mount["Source"] = serde_json::json!(match mount["Destination"].as_str().unwrap() {
+        let source = match mount["Destination"].as_str().unwrap() {
             "/workspace" => snapshot.clone(),
             "/.zen-bundle" => snapshot.clone(),
             "/etc/hosts" => control.join("hosts"),
             "/etc/hostname" => control.join("hostname"),
             _ => control.join("resolv.conf"),
-        }
-        .to_string_lossy());
+        };
+        mount["Source"] = serde_json::json!(docker_inspect_source(&source));
     }
     let expected_id = "e".repeat(64);
     verify_docker_prepared_inspect(
@@ -699,14 +700,14 @@ impl ScriptedPrepareControl {
         ))
         .unwrap();
         for mount in inspect["Mounts"].as_array_mut().unwrap() {
-            mount["Source"] = serde_json::json!(match mount["Destination"].as_str().unwrap() {
+            let source = match mount["Destination"].as_str().unwrap() {
                 "/workspace" => snapshot.to_path_buf(),
                 "/.zen-bundle" => snapshot.join("src"),
                 "/etc/hosts" => control.join("hosts"),
                 "/etc/hostname" => control.join("hostname"),
                 _ => control.join("resolv.conf"),
-            }
-            .to_string_lossy());
+            };
+            mount["Source"] = serde_json::json!(docker_inspect_source(&source));
         }
         inspect["HostConfig"]["PidsLimit"] = serde_json::json!(32);
         Self {
@@ -2419,6 +2420,11 @@ fn snapshot_binding(path: &std::path::Path, digest: SecurityDigest) -> ResourceB
         ResourceIdentity::snapshot(digest).unwrap(),
     )
     .unwrap()
+}
+
+fn docker_inspect_source(path: &std::path::Path) -> String {
+    let path = path.to_string_lossy();
+    path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
 }
 
 fn directory_digest(path: &std::path::Path) -> SecurityDigest {

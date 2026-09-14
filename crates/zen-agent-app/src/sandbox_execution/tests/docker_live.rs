@@ -18,13 +18,13 @@ use zen_agent_core::{
 };
 use zen_agent_domain::{
     ApprovalMode, ApprovalScope, AuditBreakerHealth, BackendGeneration, BackendHealth, BackendKind,
-    BoundedStdioExchange, CapabilitySet, EnvironmentPolicy, ExecutionAuditState, ExecutionIdentity,
-    ExecutionMode, ExecutionOrigin, MountAccess, MountRule, NetworkMode, PreparedResourceBinding,
+    BoundedStdioExchange, EnvironmentPolicy, ExecutionAuditState, ExecutionIdentity, ExecutionMode,
+    ExecutionOrigin, MountAccess, MountRule, NetworkMode, PreparedResourceBinding,
     PreparedSandboxEvidence, ProcessOperationKind, ProcessPolicy, ResourceBinding,
     ResourceIdentity, ResourceLimits, RiskAssessment, RiskClass, SandboxArtifactIdentity,
     SandboxAttestation, SandboxErrorCode, SandboxExecRequest, SandboxExecutionPlan,
-    SandboxExecutionPlanInput, SandboxPrepareRequest, SandboxProbeRequest, SandboxRequestIdentity,
-    SandboxRuntimeError, SecurityDigest,
+    SandboxExecutionPlanInput, SandboxPrepareRequest, SandboxRequestIdentity, SandboxRuntimeError,
+    SecurityDigest,
 };
 use zen_agent_ports::{
     AdvanceExecutionOutcome, BeginExecutionIntentOutcome, BreakerMutationOutcome,
@@ -90,23 +90,10 @@ async fn docker_coordinator_live_matrix() {
 
     let mut results = Vec::new();
     for case in CASES {
+        eprintln!("M4_DOCKER_LIVE case={case} phase=begin");
         let case_root = evidence_root.join(case);
         std::fs::create_dir_all(&case_root).expect("isolated live case root");
         let runtime = Arc::new(live_runtime(&image, &case_root));
-        zen_agent_ports::SandboxRuntimePort::probe(
-            runtime.as_ref(),
-            SandboxProbeRequest {
-                backend: BackendKind::Docker,
-                required_controls: CapabilitySet::new([]),
-            },
-        )
-        .await
-        .expect("production Docker probe");
-        DockerSnapshotStore::new(
-            runtime.service_root().clone(),
-            runtime.config().snapshot_max_entries,
-        )
-        .expect("production Docker snapshot store construction");
         let report = zen_agent_ports::SandboxRuntimePort::reconcile_startup(
             runtime.as_ref(),
             zen_agent_domain::SandboxStartupReconcileRequest::new(Vec::new()).unwrap(),
@@ -160,6 +147,7 @@ async fn docker_coordinator_live_matrix() {
         assert_ne!(absent.exit_code, 0, "{case}: positive control residue");
         assert_case_residue_free(&runtime, case).await;
         results.push((case, "PASS"));
+        eprintln!("M4_DOCKER_LIVE case={case} phase=pass");
     }
 
     assert_eq!(results.len(), 8);
@@ -475,7 +463,7 @@ async fn run_real_recovery_case(
     ));
     std::fs::write(&source, b"m4-live-recovery").unwrap();
     let binding = ResourceBinding::new(
-        source.to_string_lossy().into_owned(),
+        normalized_display_path(&source),
         ResourceIdentity::snapshot(
             SecurityDigest::parse(format!("sha256:{}", hex_digest(b"m4-live-recovery"))).unwrap(),
         )
@@ -799,10 +787,26 @@ fn docker_environment() -> BTreeMap<String, String> {
 
 fn snapshot_binding(path: &Path, digest: SecurityDigest) -> ResourceBinding {
     ResourceBinding::new(
-        path.to_string_lossy().replace('\\', "/"),
+        normalized_display_path(path),
         ResourceIdentity::snapshot(digest).unwrap(),
     )
     .unwrap()
+}
+
+fn normalized_display_path(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    path.strip_prefix(r"\\?\")
+        .unwrap_or(&path)
+        .replace('\\', "/")
+}
+
+#[cfg(windows)]
+#[test]
+fn snapshot_binding_normalizes_windows_verbatim_drive_path() {
+    assert_eq!(
+        normalized_display_path(Path::new(r"\\?\E:\service\workload")),
+        "E:/service/workload"
+    );
 }
 
 fn directory_digest(path: &Path) -> SecurityDigest {

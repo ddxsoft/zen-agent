@@ -272,6 +272,7 @@ pub fn build_docker_create_invocation(
         "--cap-drop=ALL".to_owned(),
         "--security-opt=no-new-privileges".to_owned(),
         "--ipc=none".to_owned(),
+        "--env=PATH=".to_owned(),
         format!(
             "--user={}:{}",
             config.container_identity.uid, config.container_identity.gid
@@ -322,15 +323,35 @@ pub fn build_docker_create_invocation(
 }
 
 fn bind_mount(source: &Path, target: &str) -> Result<String, DockerTransportError> {
+    let source = docker_bind_source(source)?;
+    Ok(format!(
+        "--mount=type=bind,source={source},target={target},readonly"
+    ))
+}
+
+pub(crate) fn docker_bind_source(source: &Path) -> Result<String, DockerTransportError> {
     let source = source.to_string_lossy();
+    #[cfg(windows)]
+    let source = match source.strip_prefix(r"\\?\") {
+        Some(path)
+            if path.len() >= 3
+                && path.as_bytes()[0].is_ascii_alphabetic()
+                && path.as_bytes()[1] == b':'
+                && matches!(path.as_bytes()[2], b'\\' | b'/') =>
+        {
+            path
+        }
+        Some(_) => return Err(DockerTransportError::InvalidInvocation),
+        None => source.as_ref(),
+    };
+    #[cfg(not(windows))]
+    let source = source.as_ref();
     if source.contains([',', '\n', '\r'])
         || !source.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '\\')
     {
         return Err(DockerTransportError::InvalidInvocation);
     }
-    Ok(format!(
-        "--mount=type=bind,source={source},target={target},readonly"
-    ))
+    Ok(source.to_owned())
 }
 
 fn safe_mount_root(path: &Path) -> bool {
@@ -339,4 +360,17 @@ fn safe_mount_root(path: &Path) -> bool {
 
 fn capability_mismatch() -> SandboxRuntimeError {
     SandboxRuntimeError::from_code(SandboxErrorCode::CapabilityMismatch)
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn bind_mount_removes_windows_verbatim_drive_prefix() {
+        assert_eq!(
+            bind_mount(Path::new(r"\\?\E:\service\snapshot"), "/workspace").unwrap(),
+            r"--mount=type=bind,source=E:\service\snapshot,target=/workspace,readonly"
+        );
+    }
 }
