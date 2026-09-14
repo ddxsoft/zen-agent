@@ -599,6 +599,9 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         &self,
         command: AdvanceExecutionCommand,
     ) -> Result<AdvanceExecutionOutcome> {
+        if command.validate_activation_admission().is_err() {
+            return Ok(AdvanceExecutionOutcome::IllegalTransition);
+        }
         if command.next_state.is_terminal() {
             if let Some(reason) = command.reason_code.as_deref() {
                 validate_operator_text(
@@ -632,6 +635,14 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
             };
             let current = map_execution_intent_row(row)?;
             if current.state == command.next_state {
+                if command.next_state == ExecutionAuditState::Starting {
+                    let admission = load_effect_snapshot(&mut connection, command.now).await?;
+                    if admission.health != AuditBreakerHealth::Closed
+                        || Some(admission.epoch) != command.activation_admission_epoch
+                    {
+                        return Ok(AdvanceExecutionOutcome::Conflict);
+                    }
+                }
                 return Ok(if exact_execution_retry(&current, &command) {
                     AdvanceExecutionOutcome::AlreadyApplied(current)
                 } else {
@@ -674,6 +685,12 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                         .await?
                 }
                 ExecutionAuditState::Starting => {
+                    let admission = load_effect_snapshot(&mut connection, command.now).await?;
+                    if admission.health != AuditBreakerHealth::Closed
+                        || Some(admission.epoch) != command.activation_admission_epoch
+                    {
+                        return Ok(AdvanceExecutionOutcome::Conflict);
+                    }
                     sqlx::query("UPDATE execution_intents_v1 SET lifecycle_state='STARTING', state_revision=?, activation_attempted_at=?, updated_at=? WHERE execution_id=? AND lifecycle_state='PREPARED' AND state_revision=? AND activation_attempted_at IS NULL")
                         .bind(i64::try_from(next_revision)?)
                         .bind(format_timestamp(command.now)?)

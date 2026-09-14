@@ -1266,7 +1266,7 @@ async fn advance_record(
             prepared_evidence,
             reason_code: None,
             activation_admission_epoch: (next == zen_agent_domain::ExecutionAuditState::Starting)
-                .then_some(1),
+                .then_some(0),
             now: current.updated_at + time::Duration::seconds(1),
         })
         .await?
@@ -1633,7 +1633,7 @@ async fn lifecycle_persists_prepared_starting_running_terminal_and_recovery_stat
         next_state: zen_agent_domain::ExecutionAuditState::Starting,
         prepared_evidence: None,
         reason_code: None,
-        activation_admission_epoch: Some(1),
+        activation_admission_epoch: Some(0),
         now: prepared.updated_at + time::Duration::seconds(1),
     };
     let starting = match store.advance_execution(starting_command.clone()).await? {
