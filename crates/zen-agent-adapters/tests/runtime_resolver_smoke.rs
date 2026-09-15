@@ -30,7 +30,7 @@ async fn disabled_runtime_returns_disabled_without_side_effects() -> Result<()> 
 }
 
 #[tokio::test]
-async fn invalid_manual_path_is_redacted_and_does_not_fall_back() -> Result<()> {
+async fn manual_path_requires_verified_process_backend_without_path_probe() -> Result<()> {
     let mut config = ManagedRuntimeConfig::default();
     config.python.manual_path = Some("C:\\Users\\secret\\missing-python.exe".to_owned());
 
@@ -42,16 +42,17 @@ async fn invalid_manual_path_is_redacted_and_does_not_fall_back() -> Result<()> 
         .await?;
 
     assert_eq!(evidence.source, RuntimeResolutionSource::Unresolved);
-    assert_eq!(evidence.state, RuntimeResolutionState::PathInvalid);
-    assert_eq!(
-        evidence.reason_code,
-        ManagedRuntimeReasonCode::ManualPathInvalid
-    );
+    assert_eq!(evidence.state, RuntimeResolutionState::SetupNeeded);
+    assert_eq!(evidence.reason_code, ManagedRuntimeReasonCode::SetupNeeded);
     assert_eq!(
         evidence.path_label.as_deref(),
         Some("<redacted:absolute-path>")
     );
     assert!(!format!("{evidence:?}").contains("secret"));
+    assert!(evidence
+        .operator_hint
+        .as_deref()
+        .is_some_and(|hint| hint.contains("verified process backend is unavailable")));
     Ok(())
 }
 
@@ -106,7 +107,7 @@ async fn cache_manifest_hit_returns_managed_cache_without_network() -> Result<()
 }
 
 #[tokio::test]
-async fn unresolved_runtime_reports_download_disabled_by_default() -> Result<()> {
+async fn unresolved_system_probe_requires_verified_process_backend() -> Result<()> {
     let cache_root = TempDir::new()?;
     let config = ManagedRuntimeConfig {
         prefer_system: false,
@@ -114,30 +115,16 @@ async fn unresolved_runtime_reports_download_disabled_by_default() -> Result<()>
         ..ManagedRuntimeConfig::default()
     };
 
-    let original_path = std::env::var_os("PATH");
-    std::env::set_var("PATH", cache_root.path());
-
     let evidence = LocalRuntimeResolver::new()
         .resolve_runtime(RuntimeResolveRequest {
             kind: ManagedRuntimeKind::Python,
             config,
         })
-        .await;
-
-    if let Some(path) = original_path {
-        std::env::set_var("PATH", path);
-    } else {
-        std::env::remove_var("PATH");
-    }
-
-    let evidence = evidence?;
+        .await?;
 
     assert_eq!(evidence.source, RuntimeResolutionSource::Unresolved);
-    assert_eq!(evidence.state, RuntimeResolutionState::DownloadDisabled);
-    assert_eq!(
-        evidence.reason_code,
-        ManagedRuntimeReasonCode::DownloadDisabled
-    );
+    assert_eq!(evidence.state, RuntimeResolutionState::SetupNeeded);
+    assert_eq!(evidence.reason_code, ManagedRuntimeReasonCode::SetupNeeded);
     assert_eq!(evidence.side_effects.as_str(), "none");
     Ok(())
 }

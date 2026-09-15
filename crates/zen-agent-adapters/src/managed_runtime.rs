@@ -6,7 +6,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use tokio::process::Command;
 use zen_agent_domain::{
     evaluate_runtime_source_policy, ManagedRuntimeConfig, ManagedRuntimeKind,
     ManagedRuntimeKindConfig, ManagedRuntimeReasonCode, RuntimeBootstrapEvidence,
@@ -53,14 +52,12 @@ impl RuntimeResolverPort for LocalRuntimeResolver {
             ));
         }
 
-        if let Some(path) = &runtime_config.manual_path {
-            return resolve_manual_path(request.kind, runtime_config, path).await;
-        }
-
-        if request.config.prefer_system {
-            if let Some(system) = resolve_system_path(request.kind, runtime_config).await? {
-                return Ok(system);
-            }
+        if runtime_config.manual_path.is_some() {
+            return Ok(process_probe_unavailable_evidence(
+                request.kind,
+                runtime_config,
+                Some(REDACTED_ABSOLUTE_PATH.to_owned()),
+            ));
         }
 
         if let Some(cache_dir) = &request.config.cache_dir {
@@ -71,34 +68,10 @@ impl RuntimeResolverPort for LocalRuntimeResolver {
             }
         }
 
-        if !request.config.prefer_system {
-            if let Some(system) = resolve_system_path(request.kind, runtime_config).await? {
-                return Ok(system);
-            }
-        }
-
-        let (state, reason_code, hint) = if request.config.auto_download_fallback {
-            (
-                RuntimeResolutionState::SetupNeeded,
-                ManagedRuntimeReasonCode::SetupNeeded,
-                "Run the explicit managed runtime bootstrap workflow.".to_owned(),
-            )
-        } else {
-            (
-                RuntimeResolutionState::DownloadDisabled,
-                ManagedRuntimeReasonCode::DownloadDisabled,
-                "Enable auto_download_fallback or configure a manual runtime path.".to_owned(),
-            )
-        };
-
-        Ok(evidence(
+        Ok(process_probe_unavailable_evidence(
             request.kind,
             runtime_config,
             None,
-            RuntimeResolutionSource::Unresolved,
-            state,
-            reason_code,
-            Some(hint),
         ))
     }
 }
@@ -425,103 +398,23 @@ fn kind_config(
     }
 }
 
-fn executable_names(kind: ManagedRuntimeKind) -> &'static [&'static str] {
-    match kind {
-        ManagedRuntimeKind::Node => &["node"],
-        ManagedRuntimeKind::Python => &["python3.12", "python3", "python"],
-    }
-}
-
-async fn resolve_manual_path(
+fn process_probe_unavailable_evidence(
     kind: ManagedRuntimeKind,
     config: &ManagedRuntimeKindConfig,
-    path: &str,
-) -> Result<RuntimeResolutionEvidence> {
-    let path_buf = PathBuf::from(path);
-    if !path_buf.is_absolute() || !path_buf.exists() {
-        return Ok(evidence(
-            kind,
-            config,
-            Some(REDACTED_ABSOLUTE_PATH.to_owned()),
-            RuntimeResolutionSource::Unresolved,
-            RuntimeResolutionState::PathInvalid,
-            ManagedRuntimeReasonCode::ManualPathInvalid,
-            Some(format!(
-                "Configure a valid absolute {} interpreter path.",
-                kind.as_str()
-            )),
-        ));
-    }
-
-    match probe_version(kind, &path_buf).await {
-        Ok(version) if config.required_version.matches_version(&version) => {
-            Ok(RuntimeResolutionEvidence {
-                runtime_kind: kind,
-                required_version: config.required_version.as_str().to_owned(),
-                resolved_version: Some(version),
-                source: RuntimeResolutionSource::ManualPath,
-                state: RuntimeResolutionState::Ready,
-                path_label: Some(REDACTED_ABSOLUTE_PATH.to_owned()),
-                cache_key: None,
-                checksum_state: None,
-                download_source_label: None,
-                reason_code: ManagedRuntimeReasonCode::RuntimeReady,
-                operator_hint: None,
-                side_effects: RuntimeSideEffectMode::None,
-            })
-        }
-        _ => Ok(evidence(
-            kind,
-            config,
-            Some(REDACTED_ABSOLUTE_PATH.to_owned()),
-            RuntimeResolutionSource::Unresolved,
-            RuntimeResolutionState::VersionMismatch,
-            ManagedRuntimeReasonCode::VersionMismatch,
-            Some(format!(
-                "Configure a {} interpreter matching {}.",
-                kind.as_str(),
-                config.required_version.as_str()
-            )),
-        )),
-    }
-}
-
-async fn resolve_system_path(
-    kind: ManagedRuntimeKind,
-    config: &ManagedRuntimeKindConfig,
-) -> Result<Option<RuntimeResolutionEvidence>> {
-    for name in executable_names(kind) {
-        let path = PathBuf::from(name);
-        if let Ok(version) = probe_version(kind, &path).await {
-            if config.required_version.matches_version(&version) {
-                return Ok(Some(RuntimeResolutionEvidence {
-                    runtime_kind: kind,
-                    required_version: config.required_version.as_str().to_owned(),
-                    resolved_version: Some(version),
-                    source: RuntimeResolutionSource::SystemPath,
-                    state: RuntimeResolutionState::Ready,
-                    path_label: Some(format!("system:{name}")),
-                    cache_key: None,
-                    checksum_state: None,
-                    download_source_label: None,
-                    reason_code: ManagedRuntimeReasonCode::RuntimeReady,
-                    operator_hint: None,
-                    side_effects: RuntimeSideEffectMode::None,
-                }));
-            }
-        }
-    }
-    Ok(None)
-}
-
-async fn probe_version(kind: ManagedRuntimeKind, executable: &Path) -> Result<String> {
-    let version_arg = match kind {
-        ManagedRuntimeKind::Node | ManagedRuntimeKind::Python => "--version",
-    };
-    let output = Command::new(executable).arg(version_arg).output().await?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    Ok(if stdout.is_empty() { stderr } else { stdout })
+    path_label: Option<String>,
+) -> RuntimeResolutionEvidence {
+    evidence(
+        kind,
+        config,
+        path_label,
+        RuntimeResolutionSource::Unresolved,
+        RuntimeResolutionState::SetupNeeded,
+        ManagedRuntimeReasonCode::SetupNeeded,
+        Some(
+            "A verified process backend is unavailable; use a verified managed runtime cache."
+                .to_owned(),
+        ),
+    )
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

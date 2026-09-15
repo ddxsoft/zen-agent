@@ -1,8 +1,6 @@
 use anyhow::Result;
 use zen_agent_adapters::{BuiltinToolOutputCompactor, NativeToolExecutor};
-use zen_agent_domain::{
-    CoderMutationReasonCode, SandboxProfile, ToolBackend, ToolOutputCompactionRule,
-};
+use zen_agent_domain::{SandboxProfile, ToolBackend, ToolOutputCompactionRule};
 use zen_agent_ports::{
     ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
     ToolOutputCompactorPort,
@@ -380,33 +378,26 @@ async fn native_fs_patch_rejects_missing_filesystem_write_capability() -> Result
 }
 
 #[tokio::test]
-async fn native_git_status_returns_readonly_git_output() -> Result<()> {
+async fn native_git_status_fails_closed_without_verified_process_backend() -> Result<()> {
     let workspace = unique_workspace("git-status-executor")?;
-    init_git_workspace(&workspace)?;
-    std::fs::write(workspace.join("note.txt"), "hello\n")?;
 
-    let result = NativeToolExecutor::for_p4_m3()
+    let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
             tool_name: "native.git.status".to_owned(),
             input_json: serde_json::json!({}).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
             backend: Some(ToolBackend::NativeBuiltin),
         })
-        .await?;
+        .await
+        .unwrap_err();
 
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(output["contract_kind"], "readonly_git_output");
-    assert_eq!(output["tool_name"], "native.git.status");
-    assert_eq!(output["query_kind"], "status");
-    assert_eq!(output["state"], "ready");
-    assert!(output["stdout"].as_str().unwrap().contains("note.txt"));
+    assert_eq!(error.to_string(), "sandbox.backend_unavailable");
     Ok(())
 }
 
 #[tokio::test]
-async fn native_git_diff_rejects_invalid_pathspec() -> Result<()> {
+async fn native_git_diff_fails_closed_before_pathspec_validation() -> Result<()> {
     let workspace = unique_workspace("git-diff-invalid-executor")?;
-    init_git_workspace(&workspace)?;
 
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
@@ -422,41 +413,35 @@ async fn native_git_diff_rejects_invalid_pathspec() -> Result<()> {
         .await
         .expect_err("invalid pathspec should fail");
 
-    assert!(error
-        .to_string()
-        .contains(CoderMutationReasonCode::GitPathspecInvalid.as_str()));
+    assert_eq!(error.to_string(), "sandbox.backend_unavailable");
     Ok(())
 }
 
 #[tokio::test]
-async fn native_git_status_reports_repo_missing_without_error() -> Result<()> {
+async fn native_git_status_fails_closed_before_repository_discovery() -> Result<()> {
     let workspace = unique_workspace("git-missing-executor")?;
 
-    let result = NativeToolExecutor::for_p4_m3()
+    let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
             tool_name: "native.git.status".to_owned(),
             input_json: serde_json::json!({}).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
             backend: Some(ToolBackend::NativeBuiltin),
         })
-        .await?;
+        .await
+        .unwrap_err();
 
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(output["contract_kind"], "readonly_git_output");
-    assert_eq!(output["state"], "repo_missing");
-    assert_eq!(output["reason_code"], "coder.git.repo_missing");
+    assert_eq!(error.to_string(), "sandbox.backend_unavailable");
     Ok(())
 }
 
 #[tokio::test]
-async fn workspace_binding_native_git_discovers_repository_from_working_directory() -> Result<()> {
+async fn workspace_binding_native_git_still_fails_closed_without_process_backend() -> Result<()> {
     let authorization_root = unique_workspace("git-binding")?;
-    init_git_workspace(&authorization_root)?;
     let working_directory = authorization_root.join("nested");
     std::fs::create_dir_all(&working_directory)?;
-    std::fs::write(working_directory.join("note.txt"), "hello\n")?;
 
-    let result = NativeToolExecutor::for_p4_m3()
+    let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
             tool_name: "native.git.status".to_owned(),
             input_json: serde_json::json!({}).to_string(),
@@ -467,14 +452,10 @@ async fn workspace_binding_native_git_discovers_repository_from_working_director
             ),
             backend: Some(ToolBackend::NativeBuiltin),
         })
-        .await?;
+        .await
+        .unwrap_err();
 
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(output["state"], "ready");
-    assert_eq!(
-        std::fs::canonicalize(output["repo_root"].as_str().unwrap())?,
-        std::fs::canonicalize(&authorization_root)?
-    );
+    assert_eq!(error.to_string(), "sandbox.backend_unavailable");
     Ok(())
 }
 
@@ -556,24 +537,6 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
     Ok(root)
-}
-
-fn init_git_workspace(workspace: &std::path::Path) -> Result<()> {
-    run_git(workspace, &["init", "-q"])?;
-    run_git(workspace, &["config", "user.email", "test@example.com"])?;
-    run_git(workspace, &["config", "user.name", "Test User"])?;
-    Ok(())
-}
-
-fn run_git(workspace: &std::path::Path, args: &[&str]) -> Result<()> {
-    let status = std::process::Command::new("git")
-        .args(args)
-        .current_dir(workspace)
-        .status()?;
-    if !status.success() {
-        anyhow::bail!("git command failed: {:?}", args);
-    }
-    Ok(())
 }
 
 fn test_context_with_root(
