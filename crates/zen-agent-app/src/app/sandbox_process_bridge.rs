@@ -4,8 +4,8 @@ use std::{collections::BTreeMap, sync::Arc};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 use zen_agent_domain::{
-    BackendKind, BoundedStdioExchange, BoundedStdioReply, ExecutionIdentity, ExecutionMode,
-    ProcessOperationKind, SecurityDigest,
+    BackendHealth, BackendKind, BoundedStdioExchange, BoundedStdioReply, ExecutionIdentity,
+    ExecutionMode, ProcessOperationKind, SecurityDigest,
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ExecutionAuthority, SandboxRuntimePort, ToolExecutionResult,
@@ -65,7 +65,7 @@ pub(crate) struct McpProcessSessionBinding {
     execution_id: ExecutionIdentity,
     execution_plan_digest: SecurityDigest,
     authority_identity_digest: SecurityDigest,
-    lease_expires_at: time::OffsetDateTime,
+    pub(crate) lease_expires_at: time::OffsetDateTime,
     approved_backend: BackendKind,
 }
 
@@ -133,7 +133,6 @@ impl SandboxProcessBridge {
         self.coordinator.execute_one_shot(request).await
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn execute_shell_one_shot(
         &self,
         request: CoordinateExecutionRequest,
@@ -173,7 +172,6 @@ impl SandboxProcessBridge {
         ))
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn execute_extension_one_shot(
         &self,
         request: CoordinateExecutionRequest,
@@ -195,6 +193,19 @@ impl SandboxProcessBridge {
         self.coordinator.execute_one_shot(request).await
     }
 
+    pub(crate) async fn execute_constrained_one_shot(
+        &self,
+        request: CoordinateExecutionRequest,
+    ) -> Result<CoordinatedOneShotResult, CoordinatorError> {
+        if request.plan.backend() != BackendKind::Docker
+            || request.plan.process().mode != ExecutionMode::OneShot
+            || request.plan.process().operation != ProcessOperationKind::ConstrainedSnapshotTest
+        {
+            return Err(admission_denied());
+        }
+        self.coordinator.execute_one_shot(request).await
+    }
+
     #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn start_process_session(
         &self,
@@ -203,7 +214,6 @@ impl SandboxProcessBridge {
         self.coordinator.start_process_session(request).await
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn start_mcp_stdio_session(
         &self,
         context: McpProcessSessionContext,
@@ -326,6 +336,10 @@ impl SandboxProcessBridge {
 
     pub(crate) fn is_ready(&self) -> bool {
         self.coordinator.gate.effects_admitted()
+    }
+
+    pub(crate) async fn backend_health(&self) -> BackendHealth {
+        self.coordinator.runtime.health().await
     }
 }
 

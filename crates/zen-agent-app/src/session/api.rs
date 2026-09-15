@@ -83,6 +83,24 @@ impl TrustedIngressContext {
         self
     }
 
+    pub(crate) fn from_session_restriction(
+        restriction: zen_agent_domain::SessionAuthorityRestriction,
+    ) -> Self {
+        match restriction {
+            zen_agent_domain::SessionAuthorityRestriction::LocalCapable => Self {
+                origin: Some(zen_agent_domain::ExecutionOrigin::LocalInteractive),
+                local_reusable: true,
+                acp_ack: false,
+            },
+            zen_agent_domain::SessionAuthorityRestriction::Unclassified => {
+                Self::unclassified_control_plane()
+            }
+            zen_agent_domain::SessionAuthorityRestriction::Restricted(origin) => {
+                Self::restricted(origin)
+            }
+        }
+    }
+
     pub(crate) fn approval_source(&self) -> zen_agent_domain::ApprovalSource {
         if self
             .origin

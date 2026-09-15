@@ -267,6 +267,14 @@ pub fn estimate_messages_units_for_test(messages: &[zen_agent_domain::ModelMessa
 
 pub use app::composition::boundaries::model::load_model_loop_events_from_store_for_test;
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
+#[doc(hidden)]
+pub use app::constrained_process_descriptor::{
+    constrained_process_tool_spec_for_test,
+    ConstrainedProcessBuildContext as ConstrainedProcessBuildContextForTest,
+    ConstrainedProcessDescriptor as ConstrainedProcessDescriptorForTest,
+    ConstrainedProcessDescriptorRegistration as ConstrainedProcessDescriptorRegistrationForTest,
+    PreparedConstrainedProcess as PreparedConstrainedProcessForTest,
+};
 pub use app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 #[doc(hidden)]
 pub use app::core_types::{

@@ -179,6 +179,12 @@ fn product_stdio_sources_contain_no_host_process_or_session_map() {
         assert!(!client.contains(forbidden), "{forbidden}");
     }
     assert!(!client.contains("BTreeMap<String, McpStdioSession>"));
+
+    let tool = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/app/services/tool.rs"),
+    )
+    .unwrap();
+    assert!(tool.contains("start_mcp_stdio_session(context, request)"));
 }
 
 fn operator_config(server_id: &str, transport: &str) -> McpOperatorConfigInput {

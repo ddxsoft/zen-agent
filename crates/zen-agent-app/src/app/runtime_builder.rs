@@ -48,6 +48,9 @@ use zen_agent_ports::{
 
 use crate::{
     app::composition::{RuntimeArchitecture, RuntimeDependencyHandles, RuntimeOptions},
+    app::constrained_process_descriptor::{
+        ConstrainedProcessDescriptor, ConstrainedProcessDescriptorRegistration,
+    },
     app::runtime::ZenAgentApp,
     app::sandbox_process_bootstrap::{
         install_recovered_bridge, is_windows_reparse, load_or_create_service_identity,
@@ -265,6 +268,7 @@ pub struct RuntimeDependencyConfig {
     session_skills: Option<RuntimeSessionSkillDeps>,
     sqlite_runtime_state_store: Option<SqliteRuntimeStateStore>,
     sandbox_runtime_bootstrap: Option<SandboxRuntimeBootstrapConfig>,
+    constrained_process_descriptor_for_test: Option<ConstrainedProcessDescriptorRegistration>,
 }
 
 #[derive(Clone, Default)]
@@ -296,6 +300,16 @@ impl RuntimeBuilder {
 
     pub fn with_sandbox_runtime_bootstrap(mut self, config: SandboxRuntimeBootstrapConfig) -> Self {
         self.config.sandbox_runtime_bootstrap = Some(config);
+        self
+    }
+
+    #[doc(hidden)]
+    #[allow(dead_code)]
+    pub fn with_constrained_process_descriptor_for_test(
+        mut self,
+        registration: ConstrainedProcessDescriptorRegistration,
+    ) -> Self {
+        self.config.constrained_process_descriptor_for_test = Some(registration);
         self
     }
 
@@ -819,6 +833,11 @@ impl RuntimeBuilder {
                 return Ok(runtime_options);
             }
         };
+        if let Some(registration) = self.config.constrained_process_descriptor_for_test.clone() {
+            runtime_options.constrained_process_descriptor = Some(Arc::new(
+                ConstrainedProcessDescriptor::register(registration)?,
+            ));
+        }
         runtime_options.sandbox_process_bridge = Some(bridge);
         Ok(runtime_options)
     }

@@ -4,7 +4,11 @@
 //! to manufacture an origin, execution backend, risk assessment, plan digest,
 //! or reusable authority candidate.
 
-use std::{collections::BTreeSet, fmt, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    sync::{Arc, Mutex},
+};
 
 use anyhow::{anyhow, bail, ensure, Result};
 use time::{Duration, OffsetDateTime};
@@ -12,8 +16,9 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalMode, ApprovalPresentationV1, ApprovalRequestLifecycle, ApprovalRequiredPayload,
     ApprovalScope, ApprovalTtlPolicy, BackendKind, ExecutionOrigin, GrantCoverage,
-    GrantCoverageRequest, GrantScope, RiskClass, SandboxExecutionPlan, ScopedApprovalRequestId,
-    ScopedApprovalRequestRecord, SessionAuthorityRestriction, SessionId, TaskId,
+    GrantCoverageRequest, GrantScope, RiskClass, SandboxExecRequest, SandboxExecutionPlan,
+    ScopedApprovalRequestId, ScopedApprovalRequestRecord, SessionAuthorityRestriction, SessionId,
+    TaskId,
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalDecision, CreateScopedApprovalOutcome,
@@ -30,6 +35,7 @@ const REQUEST_ID_NAMESPACE: Uuid = Uuid::from_u128(0xb3290c8e_4dfa_5d33_9a93_26c
 pub(crate) struct ScopedApprovalHandoff {
     authority: Arc<dyn ApprovalAuthorityStorePort>,
     ttl_policy: ApprovalTtlPolicy,
+    pending: Arc<Mutex<BTreeMap<String, ScopedApprovalHandoffInput>>>,
 }
 
 impl fmt::Debug for ScopedApprovalHandoff {
@@ -42,11 +48,17 @@ impl fmt::Debug for ScopedApprovalHandoff {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct ScopedApprovalHandoffInput {
     pub ingress: TrustedIngressContext,
     pub plan: Arc<SandboxExecutionPlan>,
+    pub exec: SandboxExecRequest,
     pub turn_id: String,
     pub tool_call_id: String,
+    pub input_json: String,
+    pub completion_mode: String,
+    pub sandbox_profile_name: String,
+    pub estimated_tool_units: u32,
     pub reusable_candidate: Option<GrantScope>,
     pub reusable_coverage: Option<GrantCoverageRequest>,
     pub now: OffsetDateTime,
@@ -59,10 +71,16 @@ pub(crate) enum ScopedApprovalAdmission {
 
 /// Capability-bearing continuation. It deliberately has no serialization
 /// implementation and never exposes the plan or authority as protocol data.
+#[derive(Clone)]
 pub(crate) struct PreparedSandboxContinuation {
     plan: Arc<SandboxExecutionPlan>,
+    exec: SandboxExecRequest,
     authority: ExecutionAuthority,
     reusable_coverage: Option<GrantCoverageRequest>,
+    input_json: String,
+    completion_mode: String,
+    sandbox_profile_name: String,
+    estimated_tool_units: u32,
 }
 
 impl fmt::Debug for PreparedSandboxContinuation {
@@ -92,6 +110,26 @@ impl PreparedSandboxContinuation {
     pub(crate) fn reusable_coverage(&self) -> Option<&GrantCoverageRequest> {
         self.reusable_coverage.as_ref()
     }
+
+    pub(crate) fn exec(&self) -> &SandboxExecRequest {
+        &self.exec
+    }
+
+    pub(crate) fn input_json(&self) -> &str {
+        &self.input_json
+    }
+
+    pub(crate) fn completion_mode(&self) -> &str {
+        &self.completion_mode
+    }
+
+    pub(crate) fn sandbox_profile_name(&self) -> &str {
+        &self.sandbox_profile_name
+    }
+
+    pub(crate) const fn estimated_tool_units(&self) -> u32 {
+        self.estimated_tool_units
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,7 +155,12 @@ impl ScopedApprovalHandoff {
         Self {
             authority,
             ttl_policy,
+            pending: Arc::new(Mutex::new(BTreeMap::new())),
         }
+    }
+
+    pub(crate) fn ttl_policy(&self) -> &ApprovalTtlPolicy {
+        &self.ttl_policy
     }
 
     pub(crate) async fn admit(
@@ -126,6 +169,10 @@ impl ScopedApprovalHandoff {
     ) -> Result<ScopedApprovalAdmission> {
         let origin = validate_server_facts(&input)?;
         let request_id = deterministic_request_id(&input);
+        self.pending
+            .lock()
+            .map_err(|_| anyhow!("approval.continuation_registry_unavailable"))?
+            .insert(request_id.to_string(), input.clone());
 
         if let Some(existing) = self.authority.get_scoped_request(&request_id).await? {
             if !same_recomputed_binding(&existing, &input, origin)? {
@@ -151,11 +198,16 @@ impl ScopedApprovalHandoff {
                     return Ok(ScopedApprovalAdmission::Reusable(
                         PreparedSandboxContinuation {
                             plan: input.plan.clone(),
+                            exec: input.exec.clone(),
                             authority: ExecutionAuthority::Reusable {
                                 request_id: grant.source_request_id,
                                 grant_id: grant.grant_id,
                             },
                             reusable_coverage: Some((*coverage).clone()),
+                            input_json: input.input_json.clone(),
+                            completion_mode: input.completion_mode.clone(),
+                            sandbox_profile_name: input.sandbox_profile_name.clone(),
+                            estimated_tool_units: input.estimated_tool_units,
                         },
                     ));
                 }
@@ -222,6 +274,37 @@ impl ScopedApprovalHandoff {
         }
     }
 
+    pub(crate) async fn resume_registered(
+        &self,
+        request_id: &str,
+        now: OffsetDateTime,
+    ) -> Result<PreparedSandboxContinuation> {
+        let mut input = self
+            .pending
+            .lock()
+            .map_err(|_| anyhow!("approval.continuation_registry_unavailable"))?
+            .remove(request_id)
+            .ok_or_else(|| anyhow!("approval.continuation_orphaned"))?;
+        input.now = now;
+        let outcome = self.admit(input).await;
+        self.pending
+            .lock()
+            .map_err(|_| anyhow!("approval.continuation_registry_unavailable"))?
+            .remove(request_id);
+        match outcome? {
+            ScopedApprovalAdmission::Reusable(continuation) => Ok(continuation),
+            ScopedApprovalAdmission::Waiting(_) => bail!("approval.continuation_not_approved"),
+        }
+    }
+
+    pub(crate) fn discard_registered(&self, request_id: &str) -> Result<()> {
+        self.pending
+            .lock()
+            .map_err(|_| anyhow!("approval.continuation_registry_unavailable"))?
+            .remove(request_id);
+        Ok(())
+    }
+
     async fn resume_existing(
         &self,
         record: ScopedApprovalRequestRecord,
@@ -236,10 +319,15 @@ impl ScopedApprovalHandoff {
                     return Ok(ScopedApprovalAdmission::Reusable(
                         PreparedSandboxContinuation {
                             plan: input.plan.clone(),
+                            exec: input.exec.clone(),
                             authority: ExecutionAuthority::Once {
                                 request_id: record.request_id,
                             },
                             reusable_coverage: None,
+                            input_json: input.input_json.clone(),
+                            completion_mode: input.completion_mode.clone(),
+                            sandbox_profile_name: input.sandbox_profile_name.clone(),
+                            estimated_tool_units: input.estimated_tool_units,
                         },
                     ));
                 }
@@ -262,11 +350,16 @@ impl ScopedApprovalHandoff {
                     ReusableGrantOutcome::Covered(grant) => Ok(ScopedApprovalAdmission::Reusable(
                         PreparedSandboxContinuation {
                             plan: input.plan.clone(),
+                            exec: input.exec.clone(),
                             authority: ExecutionAuthority::Reusable {
                                 request_id: record.request_id,
                                 grant_id: grant.grant_id,
                             },
                             reusable_coverage: Some(coverage.clone()),
+                            input_json: input.input_json.clone(),
+                            completion_mode: input.completion_mode.clone(),
+                            sandbox_profile_name: input.sandbox_profile_name.clone(),
+                            estimated_tool_units: input.estimated_tool_units,
                         },
                     )),
                     _ => bail!("approval.request.reusable_authority_unavailable"),
@@ -714,6 +807,12 @@ mod tests {
     }
 
     fn input(plan: Arc<SandboxExecutionPlan>, now: OffsetDateTime) -> ScopedApprovalHandoffInput {
+        let exec = SandboxExecRequest::new(
+            vec!["/usr/bin/tool".to_owned(), "check".to_owned()],
+            Vec::new(),
+            65_536,
+        )
+        .unwrap();
         ScopedApprovalHandoffInput {
             ingress: TrustedIngressContext::local_loopback_control_plane(
                 "127.0.0.1:50051".parse().unwrap(),
@@ -721,8 +820,13 @@ mod tests {
             )
             .unwrap(),
             plan,
+            exec,
             turn_id: "turn-1".to_owned(),
             tool_call_id: "call-1".to_owned(),
+            input_json: "{}".to_owned(),
+            completion_mode: "tool_prompt".to_owned(),
+            sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
+            estimated_tool_units: 1,
             reusable_candidate: None,
             reusable_coverage: None,
             now,
@@ -817,10 +921,10 @@ mod tests {
             0
         );
         match handoff
-            .admit(input(exact, now + Duration::seconds(3)))
-            .await?
+            .resume_registered(&request_id, now + Duration::seconds(3))
+            .await
         {
-            ScopedApprovalAdmission::Reusable(continuation) => {
+            Ok(continuation) => {
                 assert!(matches!(
                     continuation.authority(),
                     ExecutionAuthority::Once { .. }
@@ -828,8 +932,12 @@ mod tests {
                 assert!(continuation.reusable_coverage().is_none());
                 assert_eq!(continuation.plan().execution_plan_digest(), &exact_digest);
             }
-            ScopedApprovalAdmission::Waiting(_) => bail!("approved once must resume opaquely"),
+            Err(error) => bail!("approved once must resume opaquely: {error}"),
         }
+        assert!(handoff
+            .resume_registered(&request_id, now + Duration::seconds(3))
+            .await
+            .is_err());
 
         let drifted = plan(
             execution_id,

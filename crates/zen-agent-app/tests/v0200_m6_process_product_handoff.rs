@@ -1,0 +1,81 @@
+use std::path::PathBuf;
+
+#[test]
+fn product_process_continuation_dispatches_only_to_typed_bridge_methods() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let source = std::fs::read_to_string(root.join("src/app/services/tool.rs")).unwrap();
+    let start = source
+        .find("async fn execute_scoped_process_continuation")
+        .expect("scoped process continuation");
+    let end = source[start..]
+        .find("async fn admit_constrained_process")
+        .map(|offset| start + offset)
+        .expect("continuation end");
+    let route = &source[start..end];
+
+    for required in [
+        "execute_shell_one_shot(request)",
+        "execute_extension_one_shot(request)",
+        "execute_constrained_one_shot(request)",
+        "start_mcp_stdio_session(context, request)",
+        "continuation.authority().clone()",
+        "continuation.reusable_coverage().cloned()",
+    ] {
+        assert!(route.contains(required), "missing {required}");
+    }
+    assert!(!route.contains("executor.execute_tool"));
+    assert!(!route.contains("tokio::process::Command"));
+}
+
+#[test]
+fn default_catalog_does_not_advertise_the_alpha_count_tool() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    for relative in [
+        "zen-agent-adapters/src/tools/static_tool_registry.rs",
+        "zen-agent-adapters/src/extensions/static_extension_catalog.rs",
+    ] {
+        let path = root.join(relative);
+        if path.exists() {
+            let source = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                !source.contains("constrained.snapshot.test"),
+                "{}",
+                path.display()
+            );
+        }
+    }
+    let builder = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/app/runtime_builder.rs"),
+    )
+    .unwrap();
+    assert!(builder.contains("with_constrained_process_descriptor_for_test"));
+    assert!(!builder.contains("ZEN_AGENT_M6_CONSTRAINED"));
+    let fixture = zen_agent_app::constrained_process_tool_spec_for_test();
+    assert_eq!(fixture.name, "constrained.snapshot.test");
+    assert_eq!(fixture.scope, zen_agent_domain::ToolScope::CliRpcOnly);
+    assert!(fixture.requires_approval_hint);
+}
+
+#[test]
+fn legacy_process_denials_remain_after_the_typed_continuation_branch() {
+    let source = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/app/services/tool.rs"),
+    )
+    .unwrap();
+    let typed = source
+        .find("else if let Some(continuation) = scoped_process_continuation")
+        .unwrap();
+    let shell = source[typed..]
+        .find("tool_call.tool_name == \"native.shell.run\"")
+        .map(|offset| typed + offset)
+        .unwrap();
+    let denial = source[shell..]
+        .find("approval.execution_admission_denied")
+        .map(|offset| shell + offset)
+        .unwrap();
+    let legacy = source[denial..]
+        .find("self.deps.executor.execute_tool(request)")
+        .map(|offset| denial + offset)
+        .unwrap();
+    assert!(typed < shell && shell < denial && denial < legacy);
+}

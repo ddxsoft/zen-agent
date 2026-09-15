@@ -19,13 +19,17 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BudgetLedgerPort, BudgetUsageQuery, ExecutionCancellationSafety,
-    McpToolGrantStorePort, PolicyEvaluatorPort, SandboxProfileCatalogPort, ToolCallStorePort,
-    ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
-    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
+    McpToolGrantStorePort, PolicyEvaluatorPort, SandboxProfileCatalogPort, SessionStorePort,
+    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult,
+    ToolExecutorPort, ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort,
+    ToolSpecQuery,
 };
 
 use crate::{
     app::{
+        constrained_process_descriptor::{
+            ConstrainedProcessBuildContext, ConstrainedProcessDescriptor,
+        },
         contracts::{
             ApprovalCommands, McpCatalogRegistryReader, MemoryRecallToolRuntime,
             ReadinessToolReader, RuntimeEventJournal, RuntimeSideEffects,
@@ -36,10 +40,11 @@ use crate::{
             ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
             PolicyToolApprovalRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
             RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
-            TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolCallFailureOutcome,
-            ToolTaskTransitionIntent,
+            ScopedProcessApprovalRequest, TaskTransitionRecommendation, ToolCallExecutionOutcome,
+            ToolCallFailureOutcome, ToolTaskTransitionIntent,
         },
         sandbox_process_bridge::{McpProcessSessionContext, SandboxProcessBridge},
+        scoped_approval_handoff::{PreparedSandboxContinuation, ScopedApprovalHandoff},
     },
     autonomy::workflow::audit::{
         extract_mcp_mutation_scope_summary, mcp_mutation_risk_class,
@@ -93,6 +98,7 @@ pub(crate) struct ToolServiceDeps {
     pub memory_recall: Arc<dyn MemoryRecallToolRuntime>,
     pub skill_discovery: Arc<dyn SkillDiscoveryToolRuntime>,
     pub tool_calls: Arc<dyn ToolCallStorePort>,
+    pub sessions: Arc<dyn SessionStorePort>,
     pub policy: Arc<dyn PolicyEvaluatorPort>,
     pub sandbox_profiles: Arc<dyn SandboxProfileCatalogPort>,
     pub budget: Arc<dyn BudgetLedgerPort>,
@@ -109,6 +115,8 @@ pub(crate) struct ToolServiceDeps {
     pub mcp_catalog_registry: Option<Arc<dyn McpCatalogRegistryReader>>,
     pub side_effects: Option<Arc<dyn RuntimeSideEffects>>,
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    pub scoped_approval_handoff: Option<Arc<ScopedApprovalHandoff>>,
+    pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,
 }
 
 #[derive(Clone)]
@@ -132,6 +140,7 @@ impl ToolService {
             &self.deps.memory_recall,
             &self.deps.skill_discovery,
             &self.deps.tool_calls,
+            &self.deps.sessions,
             &self.deps.policy,
             &self.deps.sandbox_profiles,
             &self.deps.budget,
@@ -147,8 +156,209 @@ impl ToolService {
             &self.deps.mcp_catalog_registry,
             &self.deps.side_effects,
             &self.deps.sandbox_process_bridge,
+            &self.deps.scoped_approval_handoff,
+            &self.deps.constrained_process_descriptor,
         );
-        20
+        22
+    }
+
+    async fn execute_scoped_process_continuation(
+        &self,
+        tool_spec: &ToolSpec,
+        continuation: PreparedSandboxContinuation,
+        turn_context: Option<&TurnExecutionContext>,
+    ) -> Result<ToolExecutionResult> {
+        use zen_agent_domain::{ExecutionMode, LeaseNonce, LeaseOwnerToken, ProcessOperationKind};
+
+        let bridge = self
+            .deps
+            .sandbox_process_bridge
+            .as_ref()
+            .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?;
+        let handoff = self
+            .deps
+            .scoped_approval_handoff
+            .as_ref()
+            .ok_or_else(|| anyhow!("approval.execution_admission_denied"))?;
+        let plan = continuation.plan();
+        if plan.tool_name() != tool_spec.name
+            || plan.backend() != zen_agent_domain::BackendKind::Docker
+        {
+            return Err(anyhow!("approval.execution_admission_denied"));
+        }
+        let reusable_coverage = continuation.reusable_coverage().cloned();
+        if plan.process().operation == ProcessOperationKind::ConstrainedSnapshotTest {
+            self.deps
+                .constrained_process_descriptor
+                .as_ref()
+                .ok_or_else(|| anyhow!("approval.execution_admission_denied"))?
+                .revalidate_plan(plan)?;
+        }
+        let request = crate::sandbox_execution::CoordinateExecutionRequest {
+            authority: continuation.authority().clone(),
+            plan: plan.as_ref().clone(),
+            exec: continuation.exec().clone(),
+            expected_grant_scope_digest: reusable_coverage
+                .as_ref()
+                .map(|coverage| coverage.presented_grant_scope_digest.clone()),
+            reusable_coverage,
+            lease_nonce: LeaseNonce::parse(Uuid::new_v4().simple().to_string())?,
+            owner_token: LeaseOwnerToken::parse(Uuid::new_v4().simple().to_string())?,
+            expected_breaker_epoch: 0,
+            ttl_policy: handoff.ttl_policy().clone(),
+            cancellation: turn_context
+                .map(TurnExecutionContext::cancellation_token)
+                .unwrap_or_default(),
+        };
+        match (plan.process().operation, plan.process().mode) {
+            (ProcessOperationKind::OpaqueShell, ExecutionMode::OneShot) => bridge
+                .execute_shell_one_shot(request)
+                .await
+                .map_err(anyhow::Error::from),
+            (
+                ProcessOperationKind::LocalSkillExecutable
+                | ProcessOperationKind::LocalPluginExecutable,
+                ExecutionMode::OneShot,
+            ) => {
+                let coordinated = bridge
+                    .execute_extension_one_shot(request)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
+                        "contract_kind": "sandboxed_local_executable_output",
+                        "exit_code": coordinated.output.exit_code(),
+                        "stdout": String::from_utf8_lossy(coordinated.output.stdout()),
+                        "stderr": String::from_utf8_lossy(coordinated.output.stderr()),
+                        "truncated": coordinated.output.truncated(),
+                    })
+                    .to_string(),
+                ))
+            }
+            (ProcessOperationKind::ConstrainedSnapshotTest, ExecutionMode::OneShot) => {
+                let coordinated = bridge
+                    .execute_constrained_one_shot(request)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
+                        "contract_kind": "constrained_snapshot_test_output",
+                        "exit_code": coordinated.output.exit_code(),
+                        "stdout": String::from_utf8_lossy(coordinated.output.stdout()),
+                        "stderr": String::from_utf8_lossy(coordinated.output.stderr()),
+                        "truncated": coordinated.output.truncated(),
+                    })
+                    .to_string(),
+                ))
+            }
+            (ProcessOperationKind::McpStdioServer, ExecutionMode::ProcessSession) => {
+                let context = trusted_mcp_process_session_context(
+                    plan.tool_name(),
+                    plan.workspace_id(),
+                    plan.session_id(),
+                )?;
+                let binding = bridge
+                    .start_mcp_stdio_session(context, request)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
+                        "contract_kind": "mcp_stdio_process_session_started",
+                        "lease_expires_at": binding.lease_expires_at
+                            .format(&time::format_description::well_known::Rfc3339)
+                            .ok(),
+                    })
+                    .to_string(),
+                ))
+            }
+            _ => Err(anyhow!("approval.execution_admission_denied")),
+        }
+    }
+
+    async fn admit_constrained_process(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        tool_prompt: &ParsedToolPrompt,
+        completion_mode: &str,
+        sandbox_profile_name: &str,
+        estimated_tool_units: u32,
+    ) -> Result<crate::app::scoped_approval_handoff::ScopedApprovalAdmission> {
+        let descriptor = self
+            .deps
+            .constrained_process_descriptor
+            .as_ref()
+            .ok_or_else(|| anyhow!("approval.execution_admission_denied"))?;
+        if tool_prompt.requested_tool_name != descriptor.tool_name() {
+            return Err(anyhow!("approval.execution_admission_denied"));
+        }
+        let bridge = self
+            .deps
+            .sandbox_process_bridge
+            .as_ref()
+            .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?;
+        let handoff = self
+            .deps
+            .scoped_approval_handoff
+            .as_ref()
+            .ok_or_else(|| anyhow!("approval.scoped_authority_unavailable"))?;
+        let attestation = match bridge.backend_health().await {
+            zen_agent_domain::BackendHealth::Ready(attestation) => attestation,
+            zen_agent_domain::BackendHealth::Unavailable(_) => {
+                return Err(anyhow!("sandbox.backend_unavailable"))
+            }
+        };
+        let restriction = self
+            .deps
+            .sessions
+            .session_authority_restriction(&session.session_id)
+            .await?;
+        let ingress =
+            crate::session::api::TrustedIngressContext::from_session_restriction(restriction);
+        let origin = ingress
+            .origin()
+            .ok_or_else(|| anyhow!("approval.ingress.unclassified"))?;
+        let prepared = descriptor.build(
+            &tool_prompt.input_json,
+            ConstrainedProcessBuildContext {
+                workspace_id: session.workspace_id.clone(),
+                session_id: session.session_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                origin,
+                attestation,
+                ttl_policy: handoff.ttl_policy().clone(),
+                now: OffsetDateTime::now_utc(),
+            },
+        )?;
+        let (reusable_candidate, reusable_coverage) = if ingress.allows_reusable() {
+            (
+                Some(prepared.reusable_candidate),
+                Some(prepared.reusable_coverage),
+            )
+        } else {
+            (None, None)
+        };
+        handoff
+            .admit(
+                crate::app::scoped_approval_handoff::ScopedApprovalHandoffInput {
+                    ingress,
+                    plan: prepared.plan,
+                    exec: prepared.exec,
+                    turn_id: task.turn_id.clone(),
+                    tool_call_id: tool_prompt
+                        .provider_tool_call_id
+                        .clone()
+                        .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                    input_json: tool_prompt.input_json.clone(),
+                    completion_mode: completion_mode.to_owned(),
+                    sandbox_profile_name: sandbox_profile_name.to_owned(),
+                    estimated_tool_units,
+                    reusable_candidate,
+                    reusable_coverage,
+                    now: OffsetDateTime::now_utc(),
+                },
+            )
+            .await
     }
 
     async fn list_registry_tools_merged(&self) -> Result<Vec<zen_agent_domain::ToolSpec>> {
@@ -566,6 +776,70 @@ impl ToolService {
             )));
         };
 
+        if self
+            .deps
+            .constrained_process_descriptor
+            .as_ref()
+            .is_some_and(|descriptor| descriptor.tool_name() == tool_prompt.requested_tool_name)
+        {
+            let admission = self
+                .admit_constrained_process(
+                    &session,
+                    &executing_task,
+                    &tool_prompt,
+                    &completion_mode,
+                    &policy_decision.sandbox_profile_name,
+                    policy_decision.estimated_tool_units,
+                )
+                .await?;
+            return match admission {
+                crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Reusable(
+                    continuation,
+                ) => {
+                    let outcome = self
+                        .execute_allowed_tool_request(
+                            turn_context,
+                            session,
+                            executing_task,
+                            tool_prompt,
+                            zen_agent_domain::PolicyDecision {
+                                outcome: PolicyDecisionOutcome::Allow,
+                                ..policy_decision
+                            },
+                            next_sequence_no,
+                            None,
+                            Some(continuation),
+                        )
+                        .await?;
+                    Ok(self.tool_execution_result_to_call_outcome(outcome))
+                }
+                crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Waiting(snapshot) => {
+                    let outcome = self
+                        .deps
+                        .approvals
+                        .request_scoped_process_approval(ScopedProcessApprovalRequest {
+                            session,
+                            task: executing_task,
+                            request_id: snapshot.request_id,
+                            tool_call_id: snapshot.tool_call_id,
+                            tool_name: tool_prompt.requested_tool_name,
+                            sequence_start: next_sequence_no,
+                        })
+                        .await?;
+                    match outcome {
+                        PolicyToolApprovalOutcome::WaitingApproval(approval) => {
+                            Ok(ToolCallExecutionOutcome::Completed(
+                                RegisteredToolCallAppOutcome::WaitingApproval(approval),
+                            ))
+                        }
+                        PolicyToolApprovalOutcome::RememberedApproved { .. } => {
+                            Err(anyhow!("approval.scoped_remembered_authority_forbidden"))
+                        }
+                    }
+                }
+            };
+        }
+
         if matches!(
             policy_decision.outcome,
             PolicyDecisionOutcome::RequireApproval
@@ -623,6 +897,7 @@ impl ToolService {
                             },
                             next_sequence_no,
                             None,
+                            None,
                         )
                         .await?;
                     Ok(self.tool_execution_result_to_call_outcome(outcome))
@@ -643,6 +918,7 @@ impl ToolService {
                 tool_prompt,
                 policy_decision,
                 next_sequence_no,
+                None,
                 None,
             )
             .await?;
@@ -701,6 +977,7 @@ impl ToolService {
         policy_decision: zen_agent_domain::PolicyDecision,
         sequence_start: i64,
         mcp_mutation_audit: Option<McpMutationExecutionAuditContext>,
+        scoped_process_continuation: Option<PreparedSandboxContinuation>,
     ) -> Result<RegisteredToolExecutionResult> {
         let _tool_phase = match &turn_context {
             Some(context) => Some(context.enter_phase(TurnPhase::Tool)?),
@@ -874,6 +1151,16 @@ impl ToolService {
                 .execute_skill_preview_tool(&session.session_id, &tool_call.input_json)
                 .await;
             (Ok(result), evidence)
+        } else if let Some(continuation) = scoped_process_continuation {
+            (
+                self.execute_scoped_process_continuation(
+                    &tool_spec,
+                    continuation,
+                    turn_context.as_ref(),
+                )
+                .await,
+                Vec::new(),
+            )
         } else if tool_call.tool_name == "native.shell.run" {
             // M5 accepts shell execution only through SandboxProcessBridge with a
             // typed M3 authority. The public ToolRuntime handoff arrives in M6.
@@ -2232,6 +2519,7 @@ impl ToolRuntime for ToolService {
             policy_decision,
             input.sequence_start,
             mcp_mutation_audit,
+            input.scoped_process_continuation,
         )
         .await
     }

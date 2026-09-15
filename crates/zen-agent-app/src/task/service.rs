@@ -518,7 +518,10 @@ where
             })
             .await?;
 
-        if resolution.approval_state == "APPROVED" && resolution.policy_tool_action.is_some() {
+        if resolution.approval_state == "APPROVED"
+            && (resolution.policy_tool_action.is_some()
+                || resolution.scoped_process_continuation.is_some())
+        {
             return self
                 .approved_tool_continuation_runner
                 .continue_approved_tool_response(resolution)

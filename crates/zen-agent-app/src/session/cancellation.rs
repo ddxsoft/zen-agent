@@ -143,6 +143,9 @@ impl TurnExecutionContext {
     pub(crate) async fn cancelled(&self) {
         self.entry.token.cancelled().await
     }
+    pub(crate) fn cancellation_token(&self) -> CancellationToken {
+        self.entry.token.clone()
+    }
     pub(crate) fn checkpoint(&self) -> Result<()> {
         if self.is_cancelled() {
             Err(anyhow!("turn.cancelled"))

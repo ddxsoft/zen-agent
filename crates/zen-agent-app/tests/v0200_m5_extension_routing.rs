@@ -26,6 +26,10 @@ fn tool_service_keeps_untyped_extensions_at_the_m6_admission_boundary() {
     let boundary = source
         .find("process_backend_requires_v0200_authority")
         .expect("typed process authority boundary");
+    let typed = source
+        .find("execute_scoped_process_continuation")
+        .expect("M6 typed continuation route");
+    assert!(source[typed..boundary].contains("execute_extension_one_shot(request)"));
     let legacy_call = source[boundary..]
         .find("self.deps.executor.execute_tool(request)")
         .expect("non-process legacy executor call");

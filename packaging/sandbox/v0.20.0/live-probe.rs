@@ -206,6 +206,22 @@ fn main() {
             }
             Ok(())
         })(),
+        Some("constrained-snapshot") => (|| -> io::Result<()> {
+            let case_id = arguments
+                .get(1)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "case"))?;
+            let payload = match case_id.as_str() {
+                "emit-alpha" => b"alpha\n".as_slice(),
+                "emit-beta" => b"beta\n".as_slice(),
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "unknown constrained case",
+                    ))
+                }
+            };
+            fs::write("/output/result.txt", payload)
+        })(),
         Some("protocol") => {
             run_protocol(arguments.get(1).map(String::as_str).unwrap_or("probe-live"))
         }

@@ -421,6 +421,8 @@ pub(crate) struct ApprovedToolContinuationInput {
     pub estimated_tool_units: u32,
     pub sequence_start: i64,
     pub mcp_approval_binding_digest: Option<String>,
+    pub scoped_process_continuation:
+        Option<crate::app::scoped_approval_handoff::PreparedSandboxContinuation>,
 }
 
 #[derive(Debug, Clone)]
@@ -463,6 +465,16 @@ pub(crate) struct ApprovalResponseResolutionInput {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct ScopedProcessApprovalRequest {
+    pub session: SessionRecord,
+    pub task: TaskRecord,
+    pub request_id: String,
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub sequence_start: i64,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct ApprovalResponseResolution {
     pub turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
     pub approval_request_id: String,
@@ -475,6 +487,8 @@ pub(crate) struct ApprovalResponseResolution {
     pub requested_action: String,
     pub resolution_note: String,
     pub policy_tool_action: Option<ApprovalPolicyToolAction>,
+    pub scoped_process_continuation:
+        Option<crate::app::scoped_approval_handoff::PreparedSandboxContinuation>,
     pub next_sequence_no: i64,
 }
 

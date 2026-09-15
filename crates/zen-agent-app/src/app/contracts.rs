@@ -949,6 +949,11 @@ pub(crate) trait ApprovalCommands: Send + Sync {
         &self,
         input: PolicyToolApprovalRequest,
     ) -> Result<PolicyToolApprovalOutcome>;
+
+    async fn request_scoped_process_approval(
+        &self,
+        input: crate::app::core_types::ScopedProcessApprovalRequest,
+    ) -> Result<PolicyToolApprovalOutcome>;
 }
 
 #[async_trait]

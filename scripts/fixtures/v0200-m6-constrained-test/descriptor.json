@@ -1,0 +1,18 @@
+{
+  "schema_revision": "v0.20.0-m6-constrained-descriptor-v1",
+  "descriptor_id": "m6-alpha-count-v1",
+  "tool_name": "constrained.snapshot.test",
+  "operation": "constrained_snapshot_test",
+  "argv_contract_revision": "constrained-snapshot-argv-v1",
+  "entry": "tool",
+  "allowed_case_ids": [
+    "emit-alpha",
+    "emit-beta"
+  ],
+  "max_input_bytes": 256,
+  "max_output_bytes": 65536,
+  "network": "none",
+  "environment": "empty",
+  "brokered_writeback": true,
+  "shipped_by_default": false
+}

@@ -36,6 +36,7 @@ zen-agent-channel-composition = { path = "../zen-agent-channel-composition" }
 zen-agent-core = { path = "../zen-agent-core" }
 zen-agent-domain = { path = "../zen-agent-domain" }
 zen-agent-ports = { path = "../zen-agent-ports" }
+zen-agent-sandbox-init = { path = "../../bins/zen-agent-sandbox-init" }
 
 [dev-dependencies]
 sqlx.workspace = true

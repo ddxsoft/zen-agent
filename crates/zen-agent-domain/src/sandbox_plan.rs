@@ -953,7 +953,7 @@ pub struct SandboxExecutionPlanInput {
     pub required_controls: CapabilitySet,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SandboxExecutionPlan {
     input: SandboxExecutionPlanInput,
     execution_plan_digest: SecurityDigest,

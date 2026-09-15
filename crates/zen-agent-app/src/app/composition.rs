@@ -1,5 +1,6 @@
 use crate::{
     app::{
+        constrained_process_descriptor::ConstrainedProcessDescriptor,
         contracts::{
             AggregatedDiagnosticsReader, ChannelDeliverySourceAuthorization,
             ChannelDeliverySourceAuthorizationPort, PromptSubmitExecutor, ReadinessSessionReader,
@@ -205,6 +206,7 @@ pub(crate) type McpPkceCallbackSessionStore =
 pub(crate) struct RuntimeOptions {
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
     pub scoped_approval_handoff: Option<Arc<ScopedApprovalHandoff>>,
+    pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
@@ -647,8 +649,8 @@ impl RuntimeServices {
             task_events: handles.task_events.clone(),
             approvals: handles.approvals.clone(),
             scoped_approvals: options.scoped_approval_handoff.clone(),
-            sessions: handles.sessions.clone(),
             tool_calls: handles.tool_calls.clone(),
+            sessions: handles.sessions.clone(),
             background_jobs: handles.background_jobs.clone(),
             journal: session.clone(),
             memories: handles.memories.clone(),
@@ -776,6 +778,7 @@ impl RuntimeServices {
             memory_recall: memory.clone(),
             skill_discovery: extensions.clone(),
             tool_calls: handles.tool_calls.clone(),
+            sessions: handles.sessions.clone(),
             policy: handles.policy.clone(),
             sandbox_profiles: handles.sandbox_profiles.clone(),
             budget: handles.budget.clone(),
@@ -792,6 +795,8 @@ impl RuntimeServices {
             mcp_catalog_registry: Some(extensions.clone()),
             side_effects: Some(side_effects.clone()),
             sandbox_process_bridge: options.sandbox_process_bridge.clone(),
+            scoped_approval_handoff: options.scoped_approval_handoff.clone(),
+            constrained_process_descriptor: options.constrained_process_descriptor.clone(),
         }));
         let turn = Arc::new(TurnService::new(TurnServiceDeps {
             chat_model: handles.chat_model.clone(),

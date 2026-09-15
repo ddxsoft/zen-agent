@@ -393,14 +393,23 @@ fn validate_workspace_projection(plan: &SandboxExecutionPlan) -> Result<(), Sand
         .map_err(|_| capability_mismatch())?;
     let mut exposes_authorization_root = false;
     for mount in plan.mounts() {
-        if mount.access() != MountAccess::ReadOnly {
-            return Err(capability_mismatch());
-        }
         let source = std::fs::canonicalize(mount.source().display_path())
             .map_err(|_| capability_mismatch())?;
         let relative = source
             .strip_prefix(&authorization_root)
             .map_err(|_| capability_mismatch())?;
+        if mount.access() == MountAccess::ReadWrite {
+            let bounded_runtime_root = matches!(mount.target(), "/scratch" | "/output")
+                && mount.max_bytes().is_some()
+                && mount.max_files().is_some();
+            if !bounded_runtime_root {
+                return Err(capability_mismatch());
+            }
+            // These are policy bindings for the adapter-owned tmpfs roots
+            // created by `build_docker_create_invocation`; they are never host
+            // bind mounts and must remain beneath the sealed source snapshot.
+            continue;
+        }
         let expected = if relative.as_os_str().is_empty() {
             exposes_authorization_root = true;
             "/workspace".to_owned()

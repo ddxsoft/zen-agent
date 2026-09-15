@@ -200,6 +200,51 @@ async fn typed_extension_one_shot_accepts_only_skill_or_plugin_operation() {
 }
 
 #[tokio::test]
+async fn constrained_snapshot_test_reaches_exactly_one_activation() {
+    let fixture = one_shot_fixture_for_operation(
+        zen_agent_domain::ProcessOperationKind::ConstrainedSnapshotTest,
+        CancellationToken::new(),
+    );
+    let output = SandboxExecResult::new(0, Vec::new(), Vec::new(), false, 1024).unwrap();
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![Script::Value(admitted()), Script::Value(admitted())],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            fixture.intent.clone(),
+        ))],
+        vec![
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.prepared.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.starting.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.running.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.succeeded.clone())),
+        ],
+        Vec::new(),
+    );
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Ok(fixture.lease)],
+        vec![Ok(output)],
+        vec![Ok(SandboxTermination::Terminated)],
+        Vec::new(),
+    );
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+
+    bridge
+        .execute_constrained_one_shot(fixture.request)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        runtime.calls(),
+        [
+            RuntimeCall::Prepare,
+            RuntimeCall::Activate,
+            RuntimeCall::Terminate,
+        ]
+    );
+}
+
+#[tokio::test]
 async fn extension_bridge_rejects_shell_before_any_port_call() {
     let fixture = fixture(CancellationToken::new());
     let store =

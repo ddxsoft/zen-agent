@@ -452,6 +452,7 @@ impl TaskService {
                     requested_action: approval.requested_action,
                     resolution_note: approval.resolution_note.unwrap_or_default(),
                     policy_tool_action,
+                    scoped_process_continuation: None,
                     next_sequence_no,
                 });
             }
@@ -543,6 +544,7 @@ impl TaskService {
             requested_action: approval.requested_action,
             resolution_note: approval.resolution_note.unwrap_or_default(),
             policy_tool_action,
+            scoped_process_continuation: None,
             next_sequence_no,
         })
     }
@@ -646,6 +648,17 @@ impl TaskService {
             .await?;
         }
         let projection = scoped_compatibility_projection(&resolved);
+        let scoped_process_continuation =
+            if resolved.state == zen_agent_domain::ApprovalRequestLifecycle::Approved {
+                Some(
+                    scoped
+                        .resume_registered(&resolved.request_id.to_string(), now)
+                        .await?,
+                )
+            } else {
+                scoped.discard_registered(&resolved.request_id.to_string())?;
+                None
+            };
         Ok(ApprovalResponseResolution {
             turn_context,
             approval_request_id: resolved.request_id.to_string(),
@@ -658,6 +671,7 @@ impl TaskService {
             requested_action: projection.requested_action,
             resolution_note: resolved.decision_note.unwrap_or_default(),
             policy_tool_action: None,
+            scoped_process_continuation,
             next_sequence_no,
         })
     }
@@ -725,6 +739,7 @@ impl TaskService {
             requested_action: approval.requested_action,
             resolution_note: approval.resolution_note.unwrap_or_default(),
             policy_tool_action,
+            scoped_process_continuation: None,
             next_sequence_no,
             task,
         })
@@ -903,7 +918,9 @@ impl TaskService {
         if resolution.approval_state != "APPROVED" {
             return Err(anyhow!("approval response is not approved"));
         }
-        if resolution.policy_tool_action.is_none() {
+        if resolution.policy_tool_action.is_none()
+            && resolution.scoped_process_continuation.is_none()
+        {
             return Err(anyhow!(
                 "approved response does not require tool continuation"
             ));
@@ -2878,6 +2895,65 @@ impl TaskCommands for TaskService {
 
 #[async_trait]
 impl ApprovalCommands for TaskService {
+    async fn request_scoped_process_approval(
+        &self,
+        input: crate::app::core_types::ScopedProcessApprovalRequest,
+    ) -> Result<PolicyToolApprovalOutcome> {
+        let scoped = self
+            .deps
+            .scoped_approvals
+            .as_ref()
+            .ok_or_else(|| anyhow!("approval.scoped_authority_unavailable"))?;
+        let projection = scoped
+            .get_projection(&input.request_id)
+            .await?
+            .ok_or_else(|| anyhow!("approval request not found"))?;
+        let event = scoped
+            .approval_required_projection(&input.request_id)
+            .await?
+            .ok_or_else(|| anyhow!("approval request not found"))?;
+        anyhow::ensure!(
+            projection.task_id == input.task.task_id.0.to_string()
+                && event.session_id == input.session.session_id.0.to_string()
+                && event.tool_call_id == input.tool_call_id,
+            "approval.correlation.mismatch"
+        );
+        let mut next_sequence_no = input.sequence_start;
+        self.deps
+            .journal
+            .append(
+                &input.session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ToolCallRequested,
+                serde_json::to_string(&ToolCallRequestedPayload {
+                    tool_call_id: input.tool_call_id,
+                    task_id: input.task.task_id.0.to_string(),
+                    turn_id: input.task.turn_id.clone(),
+                    tool_name: input.tool_name,
+                })?,
+            )
+            .await?;
+        let _waiting = self
+            .transition_record_and_runtime_event(
+                &input.session.session_id,
+                input.task,
+                TaskLifecycleState::WaitingApproval,
+                "scoped process approval requested",
+                &mut next_sequence_no,
+            )
+            .await?;
+        self.deps
+            .journal
+            .append(
+                &input.session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ApprovalRequired,
+                serde_json::to_string(&event)?,
+            )
+            .await?;
+        Ok(PolicyToolApprovalOutcome::WaitingApproval(projection))
+    }
+
     async fn request_policy_tool_approval(
         &self,
         input: PolicyToolApprovalRequest,

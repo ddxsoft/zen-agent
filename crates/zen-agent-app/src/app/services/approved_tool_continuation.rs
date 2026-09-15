@@ -151,11 +151,13 @@ impl ApprovedToolContinuationService {
             .ok_or_else(|| anyhow!("turn.terminal_lost"))?;
         turn_context.checkpoint()?;
         let _continuation_phase = turn_context.enter_phase(TurnPhase::Continuation)?;
-        let Some(action) = resolution.policy_tool_action.clone() else {
+        let action = resolution.policy_tool_action.clone();
+        let scoped = resolution.scoped_process_continuation.clone();
+        if action.is_none() && scoped.is_none() {
             return Err(anyhow!(
                 "approved response does not require tool continuation"
             ));
-        };
+        }
         if resolution.approval_state != "APPROVED" {
             return Err(anyhow!("approval response is not approved"));
         }
@@ -167,23 +169,73 @@ impl ApprovedToolContinuationService {
         let session_id = resolution.session_id.clone();
         let session = runtime.load_approved_tool_session(&session_id).await?;
         turn_context.checkpoint()?;
+        let tool_name = action
+            .as_ref()
+            .map(|action| action.tool_name.clone())
+            .or_else(|| {
+                scoped
+                    .as_ref()
+                    .map(|continuation| continuation.plan().tool_name().to_owned())
+            })
+            .expect("validated continuation");
+        let input_json = action
+            .as_ref()
+            .map(|action| action.input_json.clone())
+            .or_else(|| {
+                scoped
+                    .as_ref()
+                    .map(|continuation| continuation.input_json().to_owned())
+            })
+            .expect("validated continuation");
+        let provider_tool_call_id = action
+            .as_ref()
+            .and_then(|action| action.provider_tool_call_id.clone())
+            .unwrap_or_else(|| resolution.tool_call_id.clone());
+        let sandbox_profile_name = action
+            .as_ref()
+            .map(|action| action.sandbox_profile_name.clone())
+            .or_else(|| {
+                scoped
+                    .as_ref()
+                    .map(|continuation| continuation.sandbox_profile_name().to_owned())
+            })
+            .expect("validated continuation");
+        let estimated_tool_units = action
+            .as_ref()
+            .map(|action| action.estimated_tool_units)
+            .or_else(|| {
+                scoped
+                    .as_ref()
+                    .map(|continuation| continuation.estimated_tool_units())
+            })
+            .expect("validated continuation");
+        let completion_mode = action
+            .as_ref()
+            .map(|action| action.completion_mode.as_str())
+            .or_else(|| {
+                scoped
+                    .as_ref()
+                    .map(|continuation| continuation.completion_mode())
+            })
+            .expect("validated continuation")
+            .to_owned();
+        let mcp_approval_binding_digest = action
+            .as_ref()
+            .and_then(|action| action.mcp_approval_binding_digest.clone());
         let mut outcome = runtime
             .execute_approved_tool_call(ApprovedToolContinuationInput {
                 turn_context: turn_context.clone(),
                 approval_request_id: Some(resolution.approval_request_id.clone()),
                 session: session.clone(),
                 task: preparation.task,
-                tool_name: action.tool_name,
-                input_json: action.input_json,
-                provider_tool_call_id: Some(
-                    action
-                        .provider_tool_call_id
-                        .unwrap_or_else(|| resolution.tool_call_id.clone()),
-                ),
-                sandbox_profile_name: action.sandbox_profile_name,
-                estimated_tool_units: action.estimated_tool_units,
+                tool_name,
+                input_json,
+                provider_tool_call_id: Some(provider_tool_call_id),
+                sandbox_profile_name,
+                estimated_tool_units,
                 sequence_start: next_sequence_no,
-                mcp_approval_binding_digest: action.mcp_approval_binding_digest,
+                mcp_approval_binding_digest,
+                scoped_process_continuation: scoped,
             })
             .await?;
         runtime
@@ -196,7 +248,7 @@ impl ApprovedToolContinuationService {
             .list_approved_tool_task_events(&outcome.task)
             .await?;
 
-        let task = if action.completion_mode == "model_turn_loop" {
+        let task = if completion_mode == "model_turn_loop" {
             turn_context.checkpoint()?;
             next_sequence_no = outcome.next_sequence_no;
             let session = runtime.load_approved_tool_session(&session_id).await?;
