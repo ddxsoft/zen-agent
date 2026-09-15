@@ -64,6 +64,21 @@ impl ContextProjectionStorePort for NoopProjectionStore {
 
 #[async_trait]
 impl SessionStorePort for NoopStore {
+    async fn session_authority_restriction(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<zen_agent_domain::SessionAuthorityRestriction> {
+        anyhow::bail!("authority not implemented by NoopStore")
+    }
+
+    async fn restrict_session_ingress(
+        &self,
+        _session_id: &SessionId,
+        _origin: Option<zen_agent_domain::ExecutionOrigin>,
+    ) -> Result<zen_agent_domain::SessionAuthorityRestriction> {
+        anyhow::bail!("authority not implemented by NoopStore")
+    }
+
     async fn create_session(&self, session: SessionRecord) -> Result<SessionRecord> {
         Ok(session)
     }

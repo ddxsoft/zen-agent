@@ -52,6 +52,7 @@ use crate::{
     app::sandbox_process_bootstrap::{
         install_recovered_bridge, is_windows_reparse, load_or_create_service_identity,
     },
+    app::scoped_approval_handoff::ScopedApprovalHandoff,
     knowledge::{KnowledgeCoordinator, KnowledgeHitPolicy, KnowledgeHitPolicyDecision},
     session::workflow::skill_attachment::SkillAttachmentPolicySource,
     McpOperatorConfigCatalogInput,
@@ -740,7 +741,17 @@ impl RuntimeBuilder {
             .ok_or_else(|| {
                 anyhow::anyhow!("M5 sandbox bootstrap requires a fenced shared SQLite store")
             })?;
-        let authority = store.v0200_approval_authority_store(ttl_policy).await?;
+        let authority: Arc<dyn ApprovalAuthorityStorePort> = Arc::new(
+            store
+                .v0200_approval_authority_store(ttl_policy.clone())
+                .await?,
+        );
+        // Approval truth remains available even when Docker bootstrap later
+        // fails. The process bridge is an executor; it is not the authority.
+        runtime_options.scoped_approval_handoff = Some(Arc::new(ScopedApprovalHandoff::new(
+            authority.clone(),
+            ttl_policy,
+        )));
         let pending_intents = !authority.list_recovery_candidates(1).await?.is_empty();
         let service_root = config.profile_dir.join("sandbox-runtime");
         match std::fs::symlink_metadata(&service_root) {
@@ -801,7 +812,7 @@ impl RuntimeBuilder {
                 environment,
             )?
         };
-        let bridge = match install_recovered_bridge(Arc::new(authority), Arc::new(runtime)).await {
+        let bridge = match install_recovered_bridge(authority, Arc::new(runtime)).await {
             Ok(bridge) => bridge,
             Err(error) => {
                 tracing::warn!(reason_code = %error, "sandbox startup recovery blocked admission");

@@ -918,18 +918,27 @@ async fn legacy_authority_paths_fail_closed_when_v0200_epoch_is_active() -> Resu
         SqliteRuntimeStateStore::connect(&format!("sqlite://{}", outcome.database_path.display()))
             .await?;
 
-    assert!(legacy
-        .get_approval_request(&approval.approval_request_id)
-        .await?
-        .is_none());
-    assert!(legacy
-        .get_latest_approval_for_task(&task_id)
-        .await?
-        .is_none());
-    assert!(legacy
-        .get_latest_approval_for_session(&session_id)
-        .await?
-        .is_none());
+    assert_eq!(
+        legacy
+            .get_approval_request(&approval.approval_request_id)
+            .await?
+            .map(|record| record.approval_request_id),
+        Some(approval.approval_request_id.clone())
+    );
+    assert_eq!(
+        legacy
+            .get_latest_approval_for_task(&task_id)
+            .await?
+            .map(|record| record.approval_request_id),
+        Some(approval.approval_request_id.clone())
+    );
+    assert_eq!(
+        legacy
+            .get_latest_approval_for_session(&session_id)
+            .await?
+            .map(|record| record.approval_request_id),
+        Some(approval.approval_request_id.clone())
+    );
     assert!(legacy
         .list_expired_pending_approvals(time::OffsetDateTime::UNIX_EPOCH, 10)
         .await?

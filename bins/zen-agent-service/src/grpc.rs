@@ -625,6 +625,7 @@ impl ChatModelPort for SwitchableChatModel {
 
 #[derive(Clone)]
 pub struct ControlPlaneGrpc {
+    control_plane_listener: std::net::SocketAddr,
     shell: ServiceShellAppService,
     app: ZenAgentApp,
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
@@ -951,6 +952,7 @@ impl ControlPlaneGrpc {
 
         Ok(Self {
             shell: ServiceShellAppService::for_phase4_ready(),
+            control_plane_listener: config.bind_address,
             app,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
             provider_state,
@@ -4252,11 +4254,20 @@ impl ApprovalControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<RespondApprovalRequest>,
     ) -> Result<tonic::Response<RespondApprovalReply>, tonic::Status> {
+        let observed_peer = request
+            .extensions()
+            .get::<tonic::transport::server::TcpConnectInfo>()
+            .and_then(|info| info.remote_addr);
+        let ingress = zen_agent_app::TrustedIngressContext::local_loopback_control_plane(
+            self.control_plane_listener,
+            observed_peer,
+        )
+        .unwrap_or_else(|_| zen_agent_app::TrustedIngressContext::unclassified_control_plane());
         let request = request.into_inner();
         let reply = self
             .app
             .task()
-            .respond_approval_with_options(
+            .respond_approval_from_ingress(
                 request.approval_request_id,
                 request.decision,
                 request.note,
@@ -4267,6 +4278,7 @@ impl ApprovalControl for ControlPlaneGrpc {
                     tool_call_id: optional_non_blank(request.tool_call_id),
                     request_id: optional_non_blank(request.request_id),
                 },
+                ingress,
             )
             .await
             .map_err(map_approval_error)?;
@@ -4862,6 +4874,15 @@ impl SessionControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<SubmitPromptRequest>,
     ) -> Result<tonic::Response<SubmitPromptReply>, tonic::Status> {
+        let observed_peer = request
+            .extensions()
+            .get::<tonic::transport::server::TcpConnectInfo>()
+            .and_then(|info| info.remote_addr);
+        let ingress = zen_agent_app::TrustedIngressContext::local_loopback_control_plane(
+            self.control_plane_listener,
+            observed_peer,
+        )
+        .unwrap_or_else(|_| zen_agent_app::TrustedIngressContext::unclassified_control_plane());
         let request = request.into_inner();
         let turn_id = if request.turn_id.is_empty() {
             None
@@ -4871,12 +4892,15 @@ impl SessionControl for ControlPlaneGrpc {
         let reply = self
             .app
             .session()
-            .submit_prompt_with_input(zen_agent_app::SubmitPromptInput {
-                session_id: request.session_id,
-                turn_id,
-                prompt_text: request.prompt_text,
-                skill_names: request.skill_names.clone(),
-            })
+            .submit_prompt_from_ingress(
+                zen_agent_app::SubmitPromptInput {
+                    session_id: request.session_id,
+                    turn_id,
+                    prompt_text: request.prompt_text,
+                    skill_names: request.skill_names.clone(),
+                },
+                ingress,
+            )
             .await
             .map_err(map_submit_prompt_error)?;
 
@@ -7103,9 +7127,10 @@ async fn serve_with_listener_shutdown_config_and_feishu_transport_override<F>(
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    let grpc =
+    let mut grpc =
         ControlPlaneGrpc::new_with_feishu_transport_override(&config, feishu_transport_override)
             .await?;
+    grpc.control_plane_listener = listener.local_addr()?;
     let approval_expiry = ApprovalExpirySupervisor::start(grpc.app.clone()).await?;
     let approval_expiry_stop_for_shutdown = approval_expiry.stop_signal();
     let scheduler_runtime = SchedulerRuntimeConfig::try_from(&config.scheduler)?;

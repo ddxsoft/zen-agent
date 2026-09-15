@@ -82,6 +82,15 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         RuntimeArchitecture::admit_submit_prompt_for_test(self, executor, input).await
     }
 
+    async fn submit_prompt_from_ingress(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: SubmitPromptInput,
+        ingress: crate::session::api::TrustedIngressContext,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        RuntimeArchitecture::submit_prompt_from_ingress(self, executor, input, ingress).await
+    }
+
     async fn interrupt_session(
         &self,
         session_id: String,

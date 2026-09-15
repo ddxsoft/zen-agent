@@ -57,12 +57,15 @@ async fn event_chain_correlates_approval_required_and_resolved_evidence() -> Res
     let turn_id = Uuid::new_v4().to_string();
     let ack = service
         .session()
-        .submit_prompt_with_input(SubmitPromptInput {
-            session_id: started.session_id.clone(),
-            turn_id: Some(turn_id.clone()),
-            prompt_text: "approval:deploy prod".to_owned(),
-            skill_names: Vec::new(),
-        })
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: started.session_id.clone(),
+                turn_id: Some(turn_id.clone()),
+                prompt_text: "approval:deploy prod".to_owned(),
+                skill_names: Vec::new(),
+            },
+            zen_agent_app::TrustedIngressContext::acp_bridge(),
+        )
         .await?;
     assert_eq!(ack.task_lifecycle_state, "PLANNED");
     assert!(ack.approval_request_id.is_none());

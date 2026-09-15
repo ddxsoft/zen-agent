@@ -35,12 +35,15 @@ async fn explicit_turn_id_submit_returns_ack_before_terminal_event() -> Result<(
 
     let reply = service
         .session()
-        .submit_prompt_with_input(SubmitPromptInput {
-            session_id: started.session_id.clone(),
-            turn_id: Some(turn_id.clone()),
-            prompt_text: "hello early runtime".to_owned(),
-            skill_names: Vec::new(),
-        })
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: started.session_id.clone(),
+                turn_id: Some(turn_id.clone()),
+                prompt_text: "hello early runtime".to_owned(),
+                skill_names: Vec::new(),
+            },
+            zen_agent_app::TrustedIngressContext::acp_bridge(),
+        )
         .await?;
 
     assert_eq!(reply.turn_id, turn_id);
@@ -58,12 +61,15 @@ async fn continuation_error_emits_failed_terminal_and_releases_session() -> Resu
     let started = service.session().start_session().await?;
     let ack = service
         .session()
-        .submit_prompt_with_input(SubmitPromptInput {
-            session_id: started.session_id.clone(),
-            turn_id: Some(Uuid::new_v4().to_string()),
-            prompt_text: "tool:echo obsolete".to_owned(),
-            skill_names: Vec::new(),
-        })
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: started.session_id.clone(),
+                turn_id: Some(Uuid::new_v4().to_string()),
+                prompt_text: "tool:echo obsolete".to_owned(),
+                skill_names: Vec::new(),
+            },
+            zen_agent_app::TrustedIngressContext::acp_bridge(),
+        )
         .await?;
     assert_eq!(ack.task_lifecycle_state, "PLANNED");
 
@@ -104,12 +110,15 @@ async fn ack_on_accept_second_submit_is_turn_busy_while_approval_parked() -> Res
 
     let ack = service
         .session()
-        .submit_prompt_with_input(SubmitPromptInput {
-            session_id: started.session_id.clone(),
-            turn_id: Some(turn_id),
-            prompt_text: "approval:deploy prod".to_owned(),
-            skill_names: Vec::new(),
-        })
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: started.session_id.clone(),
+                turn_id: Some(turn_id),
+                prompt_text: "approval:deploy prod".to_owned(),
+                skill_names: Vec::new(),
+            },
+            zen_agent_app::TrustedIngressContext::acp_bridge(),
+        )
         .await?;
     assert_eq!(ack.task_lifecycle_state, "PLANNED");
     wait_for_event_kind(&service, &started.session_id, "ApprovalRequired").await?;
@@ -120,12 +129,15 @@ async fn ack_on_accept_second_submit_is_turn_busy_while_approval_parked() -> Res
         .await?;
     let busy = service
         .session()
-        .submit_prompt_with_input(SubmitPromptInput {
-            session_id: started.session_id.clone(),
-            turn_id: Some(Uuid::new_v4().to_string()),
-            prompt_text: "should be busy".to_owned(),
-            skill_names: Vec::new(),
-        })
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: started.session_id.clone(),
+                turn_id: Some(Uuid::new_v4().to_string()),
+                prompt_text: "should be busy".to_owned(),
+                skill_names: Vec::new(),
+            },
+            zen_agent_app::TrustedIngressContext::acp_bridge(),
+        )
         .await
         .expect_err("active turn must reject concurrent submit");
     assert!(busy.to_string().contains("prompt.turn_busy"), "got {busy}");
@@ -157,12 +169,15 @@ async fn cancel_after_early_ack_emits_turn_cancelled_and_allows_next_submit() ->
 
     let ack = service
         .session()
-        .submit_prompt_with_input(SubmitPromptInput {
-            session_id: started.session_id.clone(),
-            turn_id: Some(turn_id.clone()),
-            prompt_text: "approval:deploy prod".to_owned(),
-            skill_names: Vec::new(),
-        })
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: started.session_id.clone(),
+                turn_id: Some(turn_id.clone()),
+                prompt_text: "approval:deploy prod".to_owned(),
+                skill_names: Vec::new(),
+            },
+            zen_agent_app::TrustedIngressContext::acp_bridge(),
+        )
         .await?;
     assert_eq!(ack.task_lifecycle_state, "PLANNED");
     assert!(ack.approval_request_id.is_none());
@@ -189,12 +204,15 @@ async fn cancel_after_early_ack_emits_turn_cancelled_and_allows_next_submit() ->
 
     let next = service
         .session()
-        .submit_prompt_with_input(SubmitPromptInput {
-            session_id: started.session_id,
-            turn_id: Some(Uuid::new_v4().to_string()),
-            prompt_text: "after cancel".to_owned(),
-            skill_names: Vec::new(),
-        })
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: started.session_id,
+                turn_id: Some(Uuid::new_v4().to_string()),
+                prompt_text: "after cancel".to_owned(),
+                skill_names: Vec::new(),
+            },
+            zen_agent_app::TrustedIngressContext::acp_bridge(),
+        )
         .await?;
     assert_eq!(next.task_lifecycle_state, "PLANNED");
     Ok(())
@@ -208,12 +226,15 @@ async fn explicit_turn_id_approval_is_event_path_not_unary_waiting() -> Result<(
 
     let ack = service
         .session()
-        .submit_prompt_with_input(SubmitPromptInput {
-            session_id: started.session_id.clone(),
-            turn_id: Some(turn_id.clone()),
-            prompt_text: "approval:deploy prod".to_owned(),
-            skill_names: Vec::new(),
-        })
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: started.session_id.clone(),
+                turn_id: Some(turn_id.clone()),
+                prompt_text: "approval:deploy prod".to_owned(),
+                skill_names: Vec::new(),
+            },
+            zen_agent_app::TrustedIngressContext::acp_bridge(),
+        )
         .await?;
     assert_eq!(ack.task_lifecycle_state, "PLANNED");
     assert!(ack.approval_request_id.is_none());

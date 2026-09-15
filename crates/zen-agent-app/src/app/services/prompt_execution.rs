@@ -45,6 +45,7 @@ pub(crate) enum AdmitSubmitOutcome {
 
 fn resolve_submit_dispatch_mode(
     client_turn_id: &Option<String>,
+    ingress: &crate::session::api::TrustedIngressContext,
 ) -> Result<(
     String,
     ApprovalSource,
@@ -58,14 +59,14 @@ fn resolve_submit_dispatch_mode(
             }
             Ok((
                 parsed.to_string(),
-                ApprovalSource::AcpV0150FailClosed,
-                crate::session::api::SubmitPromptDispatchMode::AckOnAccept,
+                ingress.approval_source(),
+                ingress.dispatch_mode(),
             ))
         }
         None => Ok((
             Uuid::new_v4().to_string(),
-            ApprovalSource::ExistingClient,
-            crate::session::api::SubmitPromptDispatchMode::SyncQuiescent,
+            ingress.approval_source(),
+            ingress.dispatch_mode(),
         )),
     }
 }
@@ -153,16 +154,34 @@ impl PromptExecutionEngine {
         executor: &dyn PromptSubmitExecutor,
         input: crate::session::api::SubmitPromptInput,
     ) -> Result<AdmitSubmitOutcome> {
+        self.admit_submit_from_ingress(
+            executor,
+            input,
+            crate::session::api::TrustedIngressContext::unclassified(),
+        )
+        .await
+    }
+
+    pub(crate) async fn admit_submit_from_ingress(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: crate::session::api::SubmitPromptInput,
+        ingress: crate::session::api::TrustedIngressContext,
+    ) -> Result<AdmitSubmitOutcome> {
         let crate::session::api::SubmitPromptInput {
             session_id,
             turn_id,
             prompt_text,
             skill_names,
         } = input;
-        let (turn_id, approval_source, mode) = resolve_submit_dispatch_mode(&turn_id)?;
+        let (turn_id, _, mode) = resolve_submit_dispatch_mode(&turn_id, &ingress)?;
         let prepared_session = executor
-            .prepare_submit_session(PreparedSubmitSessionInput { session_id })
+            .prepare_submit_session(PreparedSubmitSessionInput {
+                session_id,
+                ingress,
+            })
             .await?;
+        let approval_source = prepared_session.ingress.approval_source();
         let session = prepared_session.session;
         let branch = self.resolve_prepared_submit_branch(&prompt_text, PromptExecutionMode::Normal);
         let reserved_foreground = if matches!(branch, PreparedTaskSubmitBranch::Background { .. }) {

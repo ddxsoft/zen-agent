@@ -60,6 +60,13 @@ pub(crate) trait SessionAppRuntimeBoundary: Send + Sync {
         input: SubmitPromptInput,
     ) -> Result<AdmitSubmitPromptProbe>;
 
+    async fn submit_prompt_from_ingress(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        input: SubmitPromptInput,
+        ingress: crate::session::api::TrustedIngressContext,
+    ) -> Result<SubmitPromptResult>;
+
     async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult>;
 
     async fn cancel_turn(&self, input: CancelTurnInput) -> Result<CancelTurnResult>;
@@ -244,6 +251,17 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
     ) -> Result<AdmitSubmitPromptProbe> {
         self.runtime
             .admit_submit_prompt_for_test(self.executor, input)
+            .await
+    }
+
+    /// Server composition only; no wire-origin or actor arguments are accepted.
+    pub async fn submit_prompt_from_ingress(
+        &self,
+        input: SubmitPromptInput,
+        ingress: crate::session::api::TrustedIngressContext,
+    ) -> Result<SubmitPromptResult> {
+        self.runtime
+            .submit_prompt_from_ingress(self.executor, input, ingress)
             .await
     }
 

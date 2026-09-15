@@ -383,6 +383,13 @@ impl ServiceProfileConfig {
 }
 
 fn validate_sandbox_profile(profile: &SandboxProfileConfig) -> Result<()> {
+    if profile
+        .host_elevation
+        .as_ref()
+        .is_some_and(|elevation| elevation.enabled)
+    {
+        anyhow::bail!("sandbox.host_elevation.unavailable_v0200");
+    }
     if !profile.enabled {
         return Ok(());
     }
@@ -433,24 +440,6 @@ fn validate_sandbox_profile(profile: &SandboxProfileConfig) -> Result<()> {
                 linux.max_input_bytes,
                 linux.max_output_bytes,
             )?;
-        }
-    }
-    if let Some(elevation) = &profile.host_elevation {
-        if elevation.enabled {
-            if !elevation.interactive_only
-                || elevation.approval_scope != ApprovalScope::Once
-                || elevation.allowed_operations.is_empty()
-            {
-                anyhow::bail!("host elevation must be interactive, once-only and allowlisted");
-            }
-            let unique = elevation
-                .allowed_operations
-                .iter()
-                .copied()
-                .collect::<BTreeSet<_>>();
-            if unique.len() != elevation.allowed_operations.len() {
-                anyhow::bail!("host elevation operation allowlist contains duplicates");
-            }
         }
     }
     Ok(())

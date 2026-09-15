@@ -5,7 +5,7 @@ use zen_agent_app::{
 };
 
 #[tokio::test]
-async fn explicit_turn_id_admit_probe_returns_ack_before_any_model_call() -> Result<()> {
+async fn explicit_turn_id_admit_probe_is_correlation_only_before_any_model_call() -> Result<()> {
     let ctx = RuntimeTestBuilder::sqlite().build_memory_aware().await?;
     let started = ctx.session().start_session().await?;
     let turn_id = Uuid::new_v4().to_string();
@@ -20,8 +20,8 @@ async fn explicit_turn_id_admit_probe_returns_ack_before_any_model_call() -> Res
         })
         .await?;
 
-    assert_eq!(probe.mode, SubmitPromptDispatchMode::AckOnAccept);
-    assert!(probe.continuation_pending);
+    assert_eq!(probe.mode, SubmitPromptDispatchMode::SyncQuiescent);
+    assert!(!probe.continuation_pending);
     assert_eq!(probe.ack.turn_id, turn_id);
     assert_eq!(probe.ack.assistant_text, "");
     assert!(probe.ack.approval_request_id.is_none());
@@ -96,18 +96,21 @@ async fn invalid_turn_id_fails_without_model_side_effects() -> Result<()> {
 }
 
 #[tokio::test]
-async fn m2_production_explicit_turn_id_returns_planned_ack() -> Result<()> {
+async fn explicit_acp_ingress_returns_planned_ack() -> Result<()> {
     let ctx = RuntimeTestBuilder::sqlite().build_app().await?;
     let started = ctx.session().start_session().await?;
     let turn_id = Uuid::new_v4().to_string();
     let reply = ctx
         .session()
-        .submit_prompt_with_input(SubmitPromptInput {
-            session_id: started.session_id,
-            turn_id: Some(turn_id.clone()),
-            prompt_text: "hello still early".to_owned(),
-            skill_names: Vec::new(),
-        })
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: started.session_id,
+                turn_id: Some(turn_id.clone()),
+                prompt_text: "hello still early".to_owned(),
+                skill_names: Vec::new(),
+            },
+            zen_agent_app::TrustedIngressContext::acp_bridge(),
+        )
         .await?;
     assert_eq!(reply.turn_id, turn_id);
     assert_eq!(reply.task_lifecycle_state, "PLANNED");

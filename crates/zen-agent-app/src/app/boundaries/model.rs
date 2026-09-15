@@ -978,7 +978,10 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         &self,
         input: PreparedSubmitSessionInput,
     ) -> anyhow::Result<PreparedSubmitSessionOutcome> {
-        let PreparedSubmitSessionInput { session_id } = input;
+        let PreparedSubmitSessionInput {
+            session_id,
+            ingress,
+        } = input;
         self.turn_cancellations
             .ensure_session_available(&session_id)?;
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
@@ -988,7 +991,12 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         if session.lifecycle_state == SessionLifecycleState::Interrupted {
             return Err(anyhow!("session interrupted"));
         }
-        Ok(PreparedSubmitSessionOutcome { session })
+        let ingress = self
+            .services
+            .session
+            .bind_ingress(&session_id, ingress)
+            .await?;
+        Ok(PreparedSubmitSessionOutcome { session, ingress })
     }
 
     async fn resolve_submit_skill_attachments(

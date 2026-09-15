@@ -171,11 +171,13 @@ pub(crate) struct TaskExecutionState {
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedSubmitSessionInput {
     pub session_id: String,
+    pub ingress: crate::session::api::TrustedIngressContext,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedSubmitSessionOutcome {
     pub session: SessionRecord,
+    pub ingress: crate::session::api::TrustedIngressContext,
 }
 
 #[derive(Debug, Clone)]
@@ -457,6 +459,7 @@ pub(crate) struct ApprovalResponseResolutionInput {
     pub turn_id: Option<String>,
     pub tool_call_id: Option<String>,
     pub request_id: Option<String>,
+    pub ingress: crate::session::api::TrustedIngressContext,
 }
 
 #[derive(Debug, Clone)]

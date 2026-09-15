@@ -10,8 +10,12 @@ pub mod runtime_builder;
 mod runtime_options;
 pub(crate) mod sandbox_process_bootstrap;
 pub(crate) mod sandbox_process_bridge;
+// Task 2 establishes the authority handoff; Task 3 consumes its admission and
+// opaque continuation from the process product routes.
 #[cfg(test)]
 mod sandbox_process_bridge_tests;
+#[allow(dead_code)]
+pub(crate) mod scoped_approval_handoff;
 pub(crate) mod services;
 pub mod test_builders;
 pub mod test_support;

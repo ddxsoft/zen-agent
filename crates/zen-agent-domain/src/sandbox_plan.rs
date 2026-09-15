@@ -974,6 +974,30 @@ impl SandboxExecutionPlan {
     pub fn execution_id(&self) -> &ExecutionIdentity {
         &self.input.execution_id
     }
+    pub const fn schema_revision(&self) -> u16 {
+        self.input.schema_revision
+    }
+    pub fn policy_revision(&self) -> &str {
+        &self.input.policy_revision
+    }
+    pub fn workspace_id(&self) -> &str {
+        &self.input.workspace_id
+    }
+    pub fn session_id(&self) -> &str {
+        &self.input.session_id
+    }
+    pub fn task_id(&self) -> &str {
+        &self.input.task_id
+    }
+    pub const fn origin(&self) -> ExecutionOrigin {
+        self.input.origin
+    }
+    pub fn tool_name(&self) -> &str {
+        &self.input.tool_name
+    }
+    pub fn tool_descriptor_digest(&self) -> &SecurityDigest {
+        &self.input.tool_descriptor_digest
+    }
     pub fn request_identity(&self) -> &SandboxRequestIdentity {
         &self.input.request_identity
     }
@@ -1021,6 +1045,18 @@ impl SandboxExecutionPlan {
     }
     pub fn mounts(&self) -> &[MountRule] {
         &self.input.mounts
+    }
+    pub fn normalized_action_digest(&self) -> &SecurityDigest {
+        &self.input.normalized_action_digest
+    }
+    pub fn risk(&self) -> &RiskAssessment {
+        &self.input.risk
+    }
+    pub const fn approval_mode(&self) -> ApprovalMode {
+        self.input.approval_mode
+    }
+    pub fn legal_approval_scopes(&self) -> &BTreeSet<ApprovalScope> {
+        &self.input.legal_approval_scopes
     }
     pub fn to_canonical_value(&self) -> CanonicalJsonValue {
         plan_canonical_value(&self.input)

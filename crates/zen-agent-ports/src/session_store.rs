@@ -1,6 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{SessionId, SessionLifecycleState, SessionRecord};
+use zen_agent_domain::{
+    ExecutionOrigin, SessionAuthorityRestriction, SessionId, SessionLifecycleState, SessionRecord,
+};
 
 pub const SESSION_LIST_LIMIT_MAX: usize = 100;
 
@@ -25,4 +27,16 @@ pub trait SessionStorePort: Send + Sync {
     async fn update_session(&self, session: SessionRecord) -> Result<SessionRecord>;
 
     async fn list_sessions(&self, query: SessionListQuery) -> Result<Vec<SessionRecord>>;
+
+    async fn session_authority_restriction(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<SessionAuthorityRestriction>;
+
+    /// Atomic first restrictive ingress wins; no API to promote back to local.
+    async fn restrict_session_ingress(
+        &self,
+        session_id: &SessionId,
+        origin: Option<ExecutionOrigin>,
+    ) -> Result<SessionAuthorityRestriction>;
 }

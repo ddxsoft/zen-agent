@@ -449,7 +449,7 @@ pub use semantic_fold::{
     SemanticRenderOutput, SemanticRouteAllowlistEntry, SemanticRouteIdentity,
     SEMANTIC_RENDER_SCHEMA_REVISION,
 };
-pub use session::{SessionId, SessionLifecycleState, SessionRecord};
+pub use session::{SessionAuthorityRestriction, SessionId, SessionLifecycleState, SessionRecord};
 pub use skill_candidate::{
     SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateReviewDecision,
     SkillCandidateRiskLabel, SkillCandidateSourceKind, SkillCandidateSourceLink,

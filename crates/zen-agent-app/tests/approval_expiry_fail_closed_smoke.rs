@@ -4,7 +4,7 @@ use anyhow::Result;
 use time::{Duration as TimeDuration, OffsetDateTime};
 use tokio::time::timeout;
 use uuid::Uuid;
-use zen_agent_app::{ExpirePendingApprovalsInput, SubmitPromptInput};
+use zen_agent_app::{ExpirePendingApprovalsInput, SubmitPromptInput, TrustedIngressContext};
 use zen_agent_domain::ApprovalRequiredPayload;
 
 async fn wait_for_approval_required(
@@ -40,12 +40,15 @@ async fn expiry_denies_only_acp_approvals_and_is_idempotent() -> Result<()> {
 
     let acp = app
         .session()
-        .submit_prompt_with_input(SubmitPromptInput {
-            session_id: acp_session.session_id.clone(),
-            turn_id: Some(Uuid::new_v4().to_string()),
-            prompt_text: "approval:deploy prod".to_owned(),
-            skill_names: Vec::new(),
-        })
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: acp_session.session_id.clone(),
+                turn_id: Some(Uuid::new_v4().to_string()),
+                prompt_text: "approval:deploy prod".to_owned(),
+                skill_names: Vec::new(),
+            },
+            TrustedIngressContext::acp_bridge(),
+        )
         .await?;
     app.session()
         .submit_prompt(
@@ -133,12 +136,15 @@ async fn expiry_rejects_unbounded_scans_and_late_approval() -> Result<()> {
     let session = app.session().start_session().await?;
     let session_id = session.session_id.clone();
     app.session()
-        .submit_prompt_with_input(SubmitPromptInput {
-            session_id: session.session_id,
-            turn_id: Some(Uuid::new_v4().to_string()),
-            prompt_text: "approval:deploy prod".to_owned(),
-            skill_names: Vec::new(),
-        })
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: session.session_id,
+                turn_id: Some(Uuid::new_v4().to_string()),
+                prompt_text: "approval:deploy prod".to_owned(),
+                skill_names: Vec::new(),
+            },
+            TrustedIngressContext::acp_bridge(),
+        )
         .await?;
     let required = wait_for_approval_required(&app, &session_id).await?;
     let approval_id = required.approval_request_id;

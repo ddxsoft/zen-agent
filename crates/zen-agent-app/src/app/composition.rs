@@ -15,6 +15,7 @@ use crate::{
             ToolTaskTransitionIntent,
         },
         sandbox_process_bridge::SandboxProcessBridge,
+        scoped_approval_handoff::ScopedApprovalHandoff,
         services::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
             channel::{
@@ -203,6 +204,7 @@ pub(crate) type McpPkceCallbackSessionStore =
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    pub scoped_approval_handoff: Option<Arc<ScopedApprovalHandoff>>,
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
@@ -644,6 +646,8 @@ impl RuntimeServices {
             tasks: handles.tasks.clone(),
             task_events: handles.task_events.clone(),
             approvals: handles.approvals.clone(),
+            scoped_approvals: options.scoped_approval_handoff.clone(),
+            sessions: handles.sessions.clone(),
             tool_calls: handles.tool_calls.clone(),
             background_jobs: handles.background_jobs.clone(),
             journal: session.clone(),

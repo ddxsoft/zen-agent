@@ -4,11 +4,28 @@ impl RuntimeArchitecture {
         _executor: &dyn PromptSubmitExecutor,
         input: crate::session::api::SubmitPromptInput,
     ) -> anyhow::Result<SubmitPromptResult> {
+        self.submit_prompt_from_ingress(
+            _executor,
+            input,
+            crate::session::api::TrustedIngressContext::unclassified(),
+        )
+        .await
+    }
+
+    pub(crate) async fn submit_prompt_from_ingress(
+        &self,
+        _executor: &dyn PromptSubmitExecutor,
+        input: crate::session::api::SubmitPromptInput,
+        ingress: crate::session::api::TrustedIngressContext,
+    ) -> anyhow::Result<SubmitPromptResult> {
         use crate::app::services::prompt_continuation::ModeAwarePromptContinuationScheduler;
         use crate::app::services::prompt_execution::AdmitSubmitOutcome;
 
         let engine = self.services.prompt_execution.clone();
-        match engine.admit_submit_through_skills(self, input).await? {
+        match engine
+            .admit_submit_from_ingress(self, input, ingress)
+            .await?
+        {
             AdmitSubmitOutcome::Background(result) => Ok(result),
             AdmitSubmitOutcome::Foreground(admitted) => {
                 ModeAwarePromptContinuationScheduler

@@ -265,6 +265,34 @@ impl SessionService {
         self.deps.sessions.get_session(session_id).await
     }
 
+    pub(crate) async fn bind_ingress(
+        &self,
+        session_id: &SessionId,
+        ingress: crate::session::api::TrustedIngressContext,
+    ) -> Result<crate::session::api::TrustedIngressContext> {
+        let restriction = match ingress.origin() {
+            Some(origin) if origin != zen_agent_domain::ExecutionOrigin::LocalInteractive => {
+                self.deps
+                    .sessions
+                    .restrict_session_ingress(session_id, Some(origin))
+                    .await?
+            }
+            Some(_) => {
+                self.deps
+                    .sessions
+                    .session_authority_restriction(session_id)
+                    .await?
+            }
+            None => {
+                self.deps
+                    .sessions
+                    .restrict_session_ingress(session_id, None)
+                    .await?
+            }
+        };
+        Ok(ingress.with_session_restriction(restriction))
+    }
+
     pub(crate) async fn get_session(
         &self,
         session_id: String,

@@ -627,7 +627,7 @@ pub use service_shell::{
 pub use session::api::{
     AdmitSubmitPromptProbe, CancelTurnInput, CancelTurnOutcome, CancelTurnResult,
     InterruptSessionResult, ResumeSessionResult, StartSessionInput, SubmitPromptDispatchMode,
-    SubmitPromptInput, SubmitPromptResult,
+    SubmitPromptInput, SubmitPromptResult, TrustedIngressContext,
 };
 #[doc(hidden)]
 pub use session::context_evidence::semantic_fold_evaluation_from_execution_result as semantic_fold_evaluation_from_execution_result_for_test;

@@ -21,6 +21,14 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     ensure_column(pool, "sessions", "authorization_root", "TEXT").await?;
     ensure_column(pool, "sessions", "working_directory", "TEXT").await?;
+    // Existing sessions lack trustworthy historical ingress evidence: once-only.
+    ensure_column(
+        pool,
+        "sessions",
+        "ingress_authority_restriction",
+        "TEXT NOT NULL DEFAULT 'unclassified'",
+    )
+    .await?;
 
     sqlx::query(
         r#"

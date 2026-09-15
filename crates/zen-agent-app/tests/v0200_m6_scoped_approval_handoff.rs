@@ -1,0 +1,107 @@
+use std::{fs, path::PathBuf};
+
+fn app_source(relative: &str) -> String {
+    fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(relative)).unwrap()
+}
+
+#[test]
+fn handoff_has_two_outcomes_and_never_dual_writes_legacy_authority() {
+    let source = app_source("src/app/scoped_approval_handoff.rs");
+    let outcomes = source
+        .split("pub(crate) enum ScopedApprovalAdmission")
+        .nth(1)
+        .unwrap()
+        .split('}')
+        .next()
+        .unwrap();
+    assert!(outcomes.contains("Reusable(PreparedSandboxContinuation)"));
+    assert!(outcomes.contains("Waiting(ScopedApprovalRequestSnapshot)"));
+    assert_eq!(outcomes.matches('(').count(), 2);
+    assert!(source.contains(".create_scoped_request(request)"));
+    assert!(!source.contains("create_approval_request"));
+    assert!(!source.contains("pub requested_action"));
+    assert!(!source.contains("input_json"));
+    assert!(!source.contains("raw_authority"));
+}
+
+#[test]
+fn handoff_is_idempotent_recomputes_drift_and_denies_elevation_before_insert() {
+    let source = app_source("src/app/scoped_approval_handoff.rs");
+    let admit = source
+        .split("pub(crate) async fn admit")
+        .nth(1)
+        .unwrap()
+        .split("async fn resume_existing")
+        .next()
+        .unwrap();
+    assert!(admit.contains("validate_server_facts(&input)?"));
+    assert!(admit.contains("deterministic_request_id(&input)"));
+    assert!(
+        admit.find("get_scoped_request").unwrap() < admit.find("create_scoped_request").unwrap()
+    );
+    assert!(admit.contains("mark_stale_if_possible"));
+
+    let validation = source
+        .split("fn validate_server_facts")
+        .nth(1)
+        .unwrap()
+        .split("fn effective_reusable_candidate")
+        .next()
+        .unwrap();
+    assert!(validation.contains("BackendKind::HostElevated"));
+    assert!(validation.contains("RiskClass::HostElevation"));
+    assert!(validation.contains("sandbox.host_elevation.unavailable_v0200"));
+    assert!(validation.contains("origin != ExecutionOrigin::LocalInteractive"));
+    assert!(validation.contains("BackendKind::Docker"));
+}
+
+#[test]
+fn compatibility_projection_is_safe_and_legacy_resolution_is_read_only() {
+    let handoff = app_source("src/app/scoped_approval_handoff.rs");
+    let projection = handoff
+        .split("pub(crate) fn scoped_compatibility_projection")
+        .nth(1)
+        .unwrap()
+        .split("pub(crate) const fn lifecycle_label")
+        .next()
+        .unwrap();
+    assert!(projection.contains("scoped_sandbox_approval"));
+    assert!(projection.contains("safety_context: None"));
+    assert!(projection.contains("approval_pattern_key: None"));
+    assert!(!projection.contains("candidate_grant_scope_json"));
+    assert!(!projection.contains("authorization_root"));
+    assert!(!projection.contains("environment_names_json"));
+    let event_projection = handoff
+        .split("pub(crate) fn scoped_approval_required_projection")
+        .nth(1)
+        .unwrap()
+        .split("pub(crate) const fn lifecycle_label")
+        .next()
+        .unwrap();
+    assert!(event_projection.contains("command: None"));
+    assert!(event_projection.contains("path: None"));
+    assert!(event_projection.contains("workspace_root: None"));
+
+    let task = app_source("src/app/services/task.rs");
+    assert!(task.contains("scoped.get_projection(&approval_request_id)"));
+    assert!(task.contains("latest_projection_for_task(&task.task_id)"));
+    assert!(task.contains("approval.legacy_authority_read_only_v0200"));
+    assert!(task.contains(".decide_once("));
+    assert!(!task.contains("selected_scope: ApprovalScope::Session"));
+}
+
+#[test]
+fn one_handoff_arc_is_threaded_independently_of_executor_readiness() {
+    let composition = app_source("src/app/composition.rs");
+    let builder = app_source("src/app/runtime_builder.rs");
+    assert!(composition.contains("scoped_approval_handoff: Option<Arc<ScopedApprovalHandoff>>"));
+    assert!(composition.contains("scoped_approvals: options.scoped_approval_handoff.clone()"));
+    let install = builder
+        .find("runtime_options.scoped_approval_handoff = Some")
+        .unwrap();
+    let docker = builder.find("let first_runtime = match").unwrap();
+    assert!(
+        install < docker,
+        "authority handoff must survive Docker bootstrap failure"
+    );
+}

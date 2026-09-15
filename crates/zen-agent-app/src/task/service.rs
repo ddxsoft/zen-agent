@@ -485,6 +485,24 @@ where
         note: String,
         options: RespondApprovalOptions,
     ) -> Result<ApprovalResponseResult> {
+        self.respond_approval_from_ingress(
+            approval_request_id,
+            decision,
+            note,
+            options,
+            crate::TrustedIngressContext::unclassified_control_plane(),
+        )
+        .await
+    }
+
+    pub async fn respond_approval_from_ingress(
+        &self,
+        approval_request_id: String,
+        decision: String,
+        note: String,
+        options: RespondApprovalOptions,
+        ingress: crate::TrustedIngressContext,
+    ) -> Result<ApprovalResponseResult> {
         let resolution = self
             .runtime
             .resolve_approval_response(ApprovalResponseResolutionInput {
@@ -496,6 +514,7 @@ where
                 turn_id: options.turn_id,
                 tool_call_id: options.tool_call_id,
                 request_id: options.request_id,
+                ingress,
             })
             .await?;
 

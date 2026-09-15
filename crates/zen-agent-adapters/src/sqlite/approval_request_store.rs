@@ -88,9 +88,8 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         &self,
         approval_request_id: &ApprovalRequestId,
     ) -> Result<Option<ApprovalRequestRecord>> {
-        if v0200_authority_epoch_active(&self.pool).await? {
-            return Ok(None);
-        }
+        // v0.20 keeps legacy rows visible as read-only history. All mutation
+        // methods remain fenced by the authority epoch below.
         let row = sqlx::query(
             r#"
             SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at
@@ -267,9 +266,6 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         &self,
         task_id: &TaskId,
     ) -> Result<Option<ApprovalRequestRecord>> {
-        if v0200_authority_epoch_active(&self.pool).await? {
-            return Ok(None);
-        }
         let row = sqlx::query(
             r#"
             SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at
@@ -290,9 +286,6 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<ApprovalRequestRecord>> {
-        if v0200_authority_epoch_active(&self.pool).await? {
-            return Ok(None);
-        }
         let row = sqlx::query(
             r#"
             SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(NULLIF(approval_source, ''), 'EXISTING_CLIENT') AS approval_source, expires_at

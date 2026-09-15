@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use serde_json::json;
 use time::OffsetDateTime;
@@ -20,15 +20,17 @@ use zen_agent_domain::{
     MemoryDepositionPolicy, MemoryDepositionRunSummary, MemoryDepositionSkipReason,
     MemoryDepositionState, MemoryRecord, MemoryScope, RememberedApprovalDecision, RuntimeEventKind,
     RuntimeEventRecord, SchedulerFailureClass, SchedulerMutationOutcome, SchedulerRetryDisposition,
-    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
-    TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
-    ToolCallLifecycleState, ToolCallRequestedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
+    ScopedApprovalRequestRecord, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord,
+    TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
+    ToolCallCompletedPayload, ToolCallLifecycleState, ToolCallRequestedPayload,
+    ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, ApprovalResolutionAttempt, BackgroundJobClaimRequest,
-    BackgroundJobCompletionRequest, BackgroundJobFailureRequest, BackgroundJobLeaseRenewRequest,
-    BackgroundJobRecoveryRequest, BackgroundJobStorePort, ClaimedBackgroundJob,
-    LearningIntentStorePort, MemoryDepositionStorePort, MemoryStorePort, TaskEventStorePort,
+    ApprovalDecision, ApprovalRequestStorePort, ApprovalResolutionAttempt,
+    BackgroundJobClaimRequest, BackgroundJobCompletionRequest, BackgroundJobFailureRequest,
+    BackgroundJobLeaseRenewRequest, BackgroundJobRecoveryRequest, BackgroundJobStorePort,
+    ClaimedBackgroundJob, DecideScopedApprovalOutcome, LearningIntentStorePort,
+    MemoryDepositionStorePort, MemoryStorePort, SessionStorePort, TaskEventStorePort,
     TaskStorePort, ToolCallStorePort,
 };
 
@@ -43,6 +45,10 @@ use crate::{
             ApprovedToolContinuationPreparation, PolicyToolApprovalOutcome,
             PolicyToolApprovalRequest, RuntimeTaskTransitionOutcome, TaskExecutionState,
             TaskTransitionInput,
+        },
+        scoped_approval_handoff::{
+            lifecycle_label as scoped_lifecycle_label, scoped_compatibility_projection,
+            ScopedApprovalHandoff,
         },
     },
     memory::workflow::{
@@ -88,6 +94,8 @@ pub(crate) struct TaskServiceDeps {
     pub tasks: Arc<dyn TaskStorePort>,
     pub task_events: Arc<dyn TaskEventStorePort>,
     pub approvals: Arc<dyn ApprovalRequestStorePort>,
+    pub scoped_approvals: Option<Arc<ScopedApprovalHandoff>>,
+    pub sessions: Arc<dyn SessionStorePort>,
     pub tool_calls: Arc<dyn ToolCallStorePort>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
     pub journal: Arc<dyn RuntimeEventJournal>,
@@ -154,6 +162,11 @@ impl TaskService {
         &self,
         approval_request_id: &str,
     ) -> Result<(zen_agent_domain::SessionId, String)> {
+        if let Some(scoped) = &self.deps.scoped_approvals {
+            if let Some(record) = scoped.get_scoped_request(approval_request_id).await? {
+                return Ok((record.session_id, record.turn_id));
+            }
+        }
         let approval_request_id = ApprovalRequestId(Uuid::parse_str(approval_request_id)?);
         let approval = self
             .deps
@@ -186,6 +199,8 @@ impl TaskService {
             &self.deps.tasks,
             &self.deps.task_events,
             &self.deps.approvals,
+            &self.deps.scoped_approvals,
+            &self.deps.sessions,
             &self.deps.background_jobs,
             &self.deps.journal,
             &self.deps.memories,
@@ -195,7 +210,7 @@ impl TaskService {
             &self.deps.workspace_root,
             &self.deps.local_approval_profile_id,
         );
-        11
+        13
     }
 
     pub(crate) async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
@@ -263,6 +278,11 @@ impl TaskService {
         &self,
         approval_request_id: String,
     ) -> Result<Option<ApprovalRequestSnapshot>> {
+        if let Some(scoped) = &self.deps.scoped_approvals {
+            if let Some(projection) = scoped.get_projection(&approval_request_id).await? {
+                return Ok(Some(projection));
+            }
+        }
         let approval_request_id = ApprovalRequestId(Uuid::parse_str(&approval_request_id)?);
         let approval = self
             .deps
@@ -332,6 +352,19 @@ impl TaskService {
         input: ApprovalResponseResolutionInput,
         turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
     ) -> Result<ApprovalResponseResolution> {
+        if let Some(scoped) = &self.deps.scoped_approvals {
+            if let Some(record) = scoped
+                .get_scoped_request(&input.approval_request_id)
+                .await?
+            {
+                return self
+                    .resolve_scoped_approval_response(scoped, record, input, turn_context)
+                    .await;
+            }
+            // Once the v0.20 authority is installed, legacy approvals are
+            // historical projections only and cannot authorize new effects.
+            bail!("approval.legacy_authority_read_only_v0200");
+        }
         let approval_request_id = ApprovalRequestId(Uuid::parse_str(&input.approval_request_id)?);
         let Some(approval) = self
             .deps
@@ -512,6 +545,155 @@ impl TaskService {
             policy_tool_action,
             next_sequence_no,
         })
+    }
+
+    async fn resolve_scoped_approval_response(
+        &self,
+        scoped: &ScopedApprovalHandoff,
+        record: ScopedApprovalRequestRecord,
+        input: ApprovalResponseResolutionInput,
+        turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
+    ) -> Result<ApprovalResponseResolution> {
+        let task = self
+            .deps
+            .tasks
+            .get_task(&record.task_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found for approval request"))?;
+        let correlations = [
+            input.session_id.as_deref(),
+            input.turn_id.as_deref(),
+            input.tool_call_id.as_deref(),
+            input.request_id.as_deref(),
+        ];
+        let present = correlations.iter().filter(|value| value.is_some()).count();
+        if present != 0 {
+            anyhow::ensure!(
+                present == correlations.len(),
+                "approval.correlation.partial"
+            );
+            anyhow::ensure!(
+                input.session_id.as_deref() == Some(record.session_id.0.to_string().as_str())
+                    && input.turn_id.as_deref() == Some(record.turn_id.as_str())
+                    && input.tool_call_id.as_deref() == Some(record.tool_call_id.as_str()),
+                "approval.correlation.mismatch"
+            );
+        }
+        let normalized = input.decision.to_ascii_lowercase();
+        let decision = match normalized.as_str() {
+            "approve" => ApprovalDecision::Approve,
+            "deny" => ApprovalDecision::Deny,
+            _ => bail!("unsupported approval decision"),
+        };
+        if decision == ApprovalDecision::Approve
+            && turn_context
+                .as_ref()
+                .is_some_and(|context| context.has_terminal_winner())
+        {
+            bail!("turn.terminal_lost");
+        }
+        let _approval_phase = if record.state == zen_agent_domain::ApprovalRequestLifecycle::Pending
+        {
+            let context = turn_context
+                .as_ref()
+                .ok_or_else(|| anyhow!("turn.terminal_lost"))?;
+            context.checkpoint()?;
+            Some(context.enter_phase(crate::session::cancellation::TurnPhase::Approval)?)
+        } else {
+            None
+        };
+        let restriction = self
+            .deps
+            .sessions
+            .session_authority_restriction(&record.session_id)
+            .await?;
+        let approval_source = input.ingress.approval_source();
+        let now = OffsetDateTime::now_utc();
+        let (resolved, newly_resolved) = match scoped
+            .decide_once(
+                &record,
+                decision,
+                input.ingress,
+                restriction,
+                input.note.clone(),
+                now,
+            )
+            .await?
+        {
+            DecideScopedApprovalOutcome::Resolved(record) => (record, true),
+            DecideScopedApprovalOutcome::AlreadyResolved(record)
+                if (decision == ApprovalDecision::Approve
+                    && record.state == zen_agent_domain::ApprovalRequestLifecycle::Approved)
+                    || (decision == ApprovalDecision::Deny
+                        && record.state == zen_agent_domain::ApprovalRequestLifecycle::Denied) =>
+            {
+                (record, false)
+            }
+            DecideScopedApprovalOutcome::Expired(_)
+            | DecideScopedApprovalOutcome::AlreadyResolved(_)
+            | DecideScopedApprovalOutcome::ScopeUnavailable
+            | DecideScopedApprovalOutcome::Conflict => bail!("approval.request.conflict"),
+        };
+        let session_id = resolved.session_id.clone();
+        let mut next_sequence_no = self.deps.journal.list(&session_id).await?.len() as i64 + 1;
+        if newly_resolved {
+            self.append_scoped_approval_resolved_event(
+                &resolved,
+                &task,
+                &mut next_sequence_no,
+                input.note.clone(),
+            )
+            .await?;
+        }
+        let projection = scoped_compatibility_projection(&resolved);
+        Ok(ApprovalResponseResolution {
+            turn_context,
+            approval_request_id: resolved.request_id.to_string(),
+            tool_call_id: resolved.tool_call_id,
+            request_id: input.request_id.unwrap_or_default(),
+            approval_source,
+            approval_state: scoped_lifecycle_label(resolved.state).to_owned(),
+            task,
+            session_id,
+            requested_action: projection.requested_action,
+            resolution_note: resolved.decision_note.unwrap_or_default(),
+            policy_tool_action: None,
+            next_sequence_no,
+        })
+    }
+
+    async fn append_scoped_approval_resolved_event(
+        &self,
+        approval: &ScopedApprovalRequestRecord,
+        task: &TaskRecord,
+        next_sequence_no: &mut i64,
+        note: String,
+    ) -> Result<()> {
+        self.deps
+            .journal
+            .append(
+                &approval.session_id,
+                next_sequence_no,
+                RuntimeEventKind::ApprovalResolved,
+                serde_json::to_string(&ApprovalResolvedPayload {
+                    approval_request_id: approval.request_id.to_string(),
+                    task_id: task.task_id.0.to_string(),
+                    session_id: approval.session_id.0.to_string(),
+                    turn_id: approval.turn_id.clone(),
+                    tool_call_id: approval.tool_call_id.clone(),
+                    approval_state: scoped_lifecycle_label(approval.state).to_owned(),
+                    expires_at: Some(
+                        approval
+                            .expires_at
+                            .format(&time::format_description::well_known::Rfc3339)?,
+                    ),
+                    decision: scoped_lifecycle_label(approval.state).to_owned(),
+                    note,
+                })?,
+            )
+            .await?;
+        *next_sequence_no += 1;
+        Ok(())
     }
 
     fn approval_resolution_from_record(
@@ -2436,12 +2618,19 @@ impl TaskService {
             .await?
             .into_iter()
             .last();
-        Ok(build_task_snapshot(
+        let mut snapshot = build_task_snapshot(
             &task,
             &events,
             latest_approval.as_ref(),
             latest_background_job.as_ref(),
-        ))
+        );
+        if let Some(scoped) = &self.deps.scoped_approvals {
+            if let Some(approval) = scoped.latest_projection_for_task(&task.task_id).await? {
+                snapshot.latest_approval_request_id = Some(approval.approval_request_id);
+                snapshot.latest_approval_request_state = Some(approval.approval_state);
+            }
+        }
+        Ok(snapshot)
     }
 
     async fn transition_record_and_runtime_event(

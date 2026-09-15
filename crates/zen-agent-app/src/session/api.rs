@@ -1,3 +1,108 @@
+/// Opaque, in-process server-composition context. Never deserialize this from a
+/// protocol request or infer it from metadata/turn ids. Loopback is deployment
+/// provenance, not user authentication.
+#[derive(Debug, Clone)]
+pub struct TrustedIngressContext {
+    origin: Option<zen_agent_domain::ExecutionOrigin>,
+    local_reusable: bool,
+    acp_ack: bool,
+}
+
+impl TrustedIngressContext {
+    pub fn local_loopback_control_plane(
+        listener: std::net::SocketAddr,
+        observed_peer: Option<std::net::SocketAddr>,
+    ) -> anyhow::Result<Self> {
+        if !listener.ip().is_loopback()
+            || !observed_peer.is_some_and(|peer| peer.ip().is_loopback())
+        {
+            anyhow::bail!("approval.ingress.local_provenance_required");
+        }
+        Ok(Self {
+            origin: Some(zen_agent_domain::ExecutionOrigin::LocalInteractive),
+            local_reusable: true,
+            acp_ack: false,
+        })
+    }
+
+    pub fn acp_bridge() -> Self {
+        Self::restricted(zen_agent_domain::ExecutionOrigin::Acp)
+    }
+    pub fn channel() -> Self {
+        Self::restricted(zen_agent_domain::ExecutionOrigin::Channel)
+    }
+    pub fn scheduler() -> Self {
+        Self::restricted(zen_agent_domain::ExecutionOrigin::Scheduler)
+    }
+    pub fn remote_http() -> Self {
+        Self::restricted(zen_agent_domain::ExecutionOrigin::RemoteHttp)
+    }
+    pub fn remote_sse() -> Self {
+        Self::restricted(zen_agent_domain::ExecutionOrigin::RemoteSse)
+    }
+
+    fn restricted(origin: zen_agent_domain::ExecutionOrigin) -> Self {
+        Self {
+            origin: Some(origin),
+            local_reusable: false,
+            acp_ack: origin == zen_agent_domain::ExecutionOrigin::Acp,
+        }
+    }
+
+    pub(crate) fn unclassified() -> Self {
+        Self::unclassified_control_plane()
+    }
+    pub fn unclassified_control_plane() -> Self {
+        Self {
+            origin: None,
+            local_reusable: false,
+            acp_ack: false,
+        }
+    }
+    pub fn origin(&self) -> Option<zen_agent_domain::ExecutionOrigin> {
+        self.origin
+    }
+    pub fn allows_reusable(&self) -> bool {
+        self.local_reusable
+    }
+
+    pub(crate) fn with_session_restriction(
+        mut self,
+        restriction: zen_agent_domain::SessionAuthorityRestriction,
+    ) -> Self {
+        match restriction {
+            zen_agent_domain::SessionAuthorityRestriction::LocalCapable => {}
+            zen_agent_domain::SessionAuthorityRestriction::Unclassified => {
+                self.local_reusable = false
+            }
+            zen_agent_domain::SessionAuthorityRestriction::Restricted(origin) => {
+                self.origin = Some(origin);
+                self.local_reusable = false;
+            }
+        }
+        self
+    }
+
+    pub(crate) fn approval_source(&self) -> zen_agent_domain::ApprovalSource {
+        if self
+            .origin
+            .is_some_and(|origin| origin != zen_agent_domain::ExecutionOrigin::LocalInteractive)
+        {
+            zen_agent_domain::ApprovalSource::AcpV0150FailClosed
+        } else {
+            zen_agent_domain::ApprovalSource::ExistingClient
+        }
+    }
+
+    pub(crate) fn dispatch_mode(&self) -> SubmitPromptDispatchMode {
+        if self.acp_ack {
+            SubmitPromptDispatchMode::AckOnAccept
+        } else {
+            SubmitPromptDispatchMode::SyncQuiescent
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubmitPromptInput {
     pub session_id: String,

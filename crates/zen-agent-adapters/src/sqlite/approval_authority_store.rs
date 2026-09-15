@@ -136,6 +136,20 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
             .transpose()
     }
 
+    async fn get_latest_scoped_request_for_task(
+        &self,
+        task_id: &TaskId,
+    ) -> Result<Option<ScopedApprovalRequestRecord>> {
+        let row = sqlx::query(
+            "SELECT * FROM scoped_approval_requests_v1 WHERE task_id = ? ORDER BY created_at DESC, request_id DESC LIMIT 1",
+        )
+        .bind(task_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(|row| map_scoped_request_row(row, &self.ttl_policy))
+            .transpose()
+    }
+
     async fn decide_scoped_request(
         &self,
         command: DecideScopedApprovalCommand,

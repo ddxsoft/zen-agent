@@ -8,6 +8,7 @@ use zen_agent_domain::{
     ApprovalTtlPolicy, AuditBreakerHealth, ExecutionAuditState, ExecutionIdentity,
     ExecutionIntentRecord, GrantCoverageRequest, LeaseNonce, LeaseOwnerToken,
     PreparedEvidenceRecord, ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest,
+    TaskId,
 };
 
 pub const MAX_RECOVERY_CANDIDATE_LIMIT: usize = 256;
@@ -248,6 +249,12 @@ pub trait ApprovalAuthorityStorePort: Send + Sync {
         &self,
         request_id: &ScopedApprovalRequestId,
     ) -> Result<Option<ScopedApprovalRequestRecord>>;
+    async fn get_latest_scoped_request_for_task(
+        &self,
+        _task_id: &TaskId,
+    ) -> Result<Option<ScopedApprovalRequestRecord>> {
+        Ok(None)
+    }
     async fn decide_scoped_request(
         &self,
         command: DecideScopedApprovalCommand,

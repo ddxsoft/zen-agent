@@ -4,21 +4,50 @@ use sqlx::Row;
 use std::path::{Path, PathBuf};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
-use zen_agent_domain::{SessionId, SessionLifecycleState, SessionRecord};
+use zen_agent_domain::{
+    ExecutionOrigin, SessionAuthorityRestriction, SessionId, SessionLifecycleState, SessionRecord,
+};
 use zen_agent_ports::{SessionListQuery, SessionStorePort};
 
 use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl SessionStorePort for SqliteRuntimeStateStore {
+    async fn session_authority_restriction(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<SessionAuthorityRestriction> {
+        let value: String = sqlx::query_scalar(
+            "SELECT ingress_authority_restriction FROM sessions WHERE session_id=?",
+        )
+        .bind(session_id.0.to_string())
+        .fetch_one(&self.pool)
+        .await?;
+        SessionAuthorityRestriction::from_persistence(&value)
+    }
+
+    async fn restrict_session_ingress(
+        &self,
+        session_id: &SessionId,
+        origin: Option<ExecutionOrigin>,
+    ) -> Result<SessionAuthorityRestriction> {
+        if origin == Some(ExecutionOrigin::LocalInteractive) {
+            anyhow::bail!("session.ingress_restriction.promotion_denied");
+        }
+        // RETURNING observes the winner of this write, not a racy later lookup.
+        let value: String = sqlx::query_scalar("UPDATE sessions SET ingress_authority_restriction=CASE WHEN ingress_authority_restriction IN ('local_capable','unclassified') THEN ? ELSE ingress_authority_restriction END WHERE session_id=? RETURNING ingress_authority_restriction")
+            .bind(origin.map(ExecutionOrigin::as_str).unwrap_or("unclassified")).bind(session_id.0.to_string()).fetch_one(&self.pool).await?;
+        SessionAuthorityRestriction::from_persistence(&value)
+    }
+
     async fn create_session(&self, session: SessionRecord) -> Result<SessionRecord> {
         sqlx::query(
             r#"
             INSERT INTO sessions (
                 session_id, workspace_id, lifecycle_state, created_at, updated_at,
-                authorization_root, working_directory
+                authorization_root, working_directory, ingress_authority_restriction
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'local_capable')
             "#,
         )
         .bind(session.session_id.0.to_string())

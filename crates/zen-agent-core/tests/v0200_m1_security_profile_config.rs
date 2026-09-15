@@ -467,6 +467,34 @@ fn routing_native_controls_and_host_elevation_fail_closed() {
 }
 
 #[test]
+fn v0200_rejects_even_fully_allowlisted_host_elevation() {
+    for sandbox_enabled in [true, false] {
+        let mut value = valid_value();
+        value["sandbox"]["enabled"] = json!(sandbox_enabled);
+        value["sandbox"]["host_elevation"] = json!({
+            "enabled":true,"interactive_only":true,"approval_scope":"once",
+            "allowed_operations":["prepull_sandbox_image"]
+        });
+        let error = parse(value).expect_err("v0.20.0 must not enable host elevation");
+        assert!(error
+            .to_string()
+            .contains("sandbox.host_elevation.unavailable_v0200"));
+    }
+}
+
+#[test]
+fn v0200_preserves_disabled_host_elevation_configuration() -> anyhow::Result<()> {
+    let mut value = valid_value();
+    value["sandbox"]["host_elevation"] = json!({
+        "enabled":false,"interactive_only":true,"approval_scope":"once",
+        "allowed_operations":["prepull_sandbox_image"]
+    });
+    let config = parse(value)?;
+    assert!(!config.sandbox.unwrap().host_elevation.unwrap().enabled);
+    Ok(())
+}
+
+#[test]
 fn profile_loader_runs_security_validation_before_returning_config() -> anyhow::Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("service.json");
