@@ -10,11 +10,10 @@ use zen_agent_domain::{
     BackendKind, BrokeredOutputApplyPlan, BrokeredOutputApplyPlanInput,
     BrokeredOutputCandidateEvidence, BrokeredOutputMutation, BrokeredOutputPreview,
     BrokeredOutputStartupReconcileReport, BrokeredOutputStartupReconcileRequest,
-    ExecutionAuditState, ExecutionEffectKind, ExecutionIdentity, ExecutionOrigin,
-    RedactedApprovalSummary, ResourceBinding, ResourceIdentity, RiskClass, SandboxArtifactIdentity,
-    SandboxErrorCode, SandboxRuntimeError, ScopedApprovalRequestId, ScopedApprovalRequestRecord,
-    SecurityDigest, SessionId, TaskId, WorkspaceOutputApplyResult,
-    WorkspaceOutputApplyRuntimeRequest,
+    ExecutionAuditState, ExecutionEffectKind, ExecutionIdentity, ExecutionOrigin, ResourceBinding,
+    ResourceIdentity, RiskClass, SandboxArtifactIdentity, SandboxErrorCode, SandboxRuntimeError,
+    ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
+    WorkspaceOutputApplyResult, WorkspaceOutputApplyRuntimeRequest,
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalDecision, BreakerMutationOutcome,
@@ -69,6 +68,7 @@ pub(crate) fn fixture() -> BrokeredOutputApplyRequest {
         execution_id: ExecutionIdentity::new(),
         plan,
         candidate,
+        reusable_coverage: None,
         expected_breaker_epoch: 0,
         ttl_policy: ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap(),
         cancellation: CancellationToken::new(),
@@ -140,8 +140,12 @@ async fn approved_store(
         tool_descriptor_digest: digest('e'),
         risk_classes: [risk].into_iter().collect(),
         reason_codes: ["approval.required".to_owned()].into_iter().collect(),
-        summary: RedactedApprovalSummary::new("apply sandbox output", "{}", "{}", "{}", "{}", "[]")
-            .unwrap(),
+        summary: zen_agent_domain::ApprovalPresentationV1::from_exact_binding(
+            "brokered.output.apply",
+            request.plan.execution_plan_digest(),
+            None,
+        )
+        .unwrap(),
         backend,
         execution_plan_digest: request.plan.execution_plan_digest().clone(),
         candidate_grant_scope_digest: None,
@@ -167,6 +171,7 @@ async fn approved_store(
                 request_id: request_id.clone(),
                 expected_updated_at: approval.updated_at,
                 decision: ApprovalDecision::Approve,
+                selected_scope: approval.requested_scope,
                 actor: "operator-a".to_owned(),
                 note: "approve once".to_owned(),
                 ttl_policy: request.ttl_policy.clone(),

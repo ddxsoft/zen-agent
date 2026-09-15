@@ -13,10 +13,10 @@ use zen_agent_domain::{
     ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy, AuditBreakerHealth,
     AuditBreakerIncidentId, BackendKind, ExecutionAuditEventId, ExecutionAuditState,
     ExecutionIdentity, ExecutionIntentRecord, ExecutionOrigin, GrantCoverage, GrantScope,
-    LeaseNonce, LeaseOwnerToken, PreparedEvidenceRecord, RedactedApprovalSummary,
-    ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
-    MAX_APPROVAL_ACTOR_BYTES, MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODE_BYTES,
-    MAX_EXACT_RULE_GRANT_TTL_SECONDS, MAX_SESSION_GRANT_TTL_SECONDS,
+    LeaseNonce, LeaseOwnerToken, PreparedEvidenceRecord, ScopedApprovalRequestId,
+    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId, MAX_APPROVAL_ACTOR_BYTES,
+    MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODE_BYTES, MAX_EXACT_RULE_GRANT_TTL_SECONDS,
+    MAX_SESSION_GRANT_TTL_SECONDS,
 };
 use zen_agent_ports::{
     validate_recovery_candidate_limit, AdvanceExecutionCommand, AdvanceExecutionOutcome,
@@ -197,16 +197,10 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                     event_kind = "DENIED";
                 }
                 ApprovalDecision::Approve => {
-                    let selected = if current.legal_scopes.contains(&current.requested_scope) {
-                        Some(current.requested_scope)
-                    } else if current.legal_scopes.contains(&ApprovalScope::Once) {
-                        Some(ApprovalScope::Once)
-                    } else {
-                        None
-                    };
-                    let Some(selected) = selected else {
+                    let selected = command.selected_scope;
+                    if !current.legal_scopes.contains(&selected) {
                         return Ok(DecideScopedApprovalOutcome::ScopeUnavailable);
-                    };
+                    }
                     if selected != ApprovalScope::Once {
                         let json = current
                             .candidate_grant_scope_json
@@ -453,11 +447,28 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         &self,
         command: BeginExecutionIntentCommand,
     ) -> Result<BeginExecutionIntentOutcome> {
+        match (&command.authority, &command.reusable_coverage) {
+            (zen_agent_ports::ExecutionAuthority::Once { .. }, None) => {}
+            (zen_agent_ports::ExecutionAuthority::Reusable { .. }, Some(coverage))
+                if command.expected_grant_scope_digest.as_ref()
+                    == Some(&coverage.presented_grant_scope_digest) => {}
+            _ => return Ok(BeginExecutionIntentOutcome::AuthorityUnavailable),
+        }
         let mut connection = self.pool.acquire().await?;
         sqlx::query("BEGIN IMMEDIATE")
             .execute(&mut *connection)
             .await?;
         let result = async {
+            let metadata = sqlx::query("SELECT schema_revision, runtime_epoch, migration_state FROM approval_authority_metadata_v1 WHERE singleton=1")
+                .fetch_optional(&mut *connection).await?;
+            let Some(metadata) = metadata else {
+                return Ok(BeginExecutionIntentOutcome::AuthorityUnavailable);
+            };
+            if metadata.get::<i64, _>("schema_revision") != 1
+                || metadata.get::<String, _>("runtime_epoch") != zen_agent_domain::APPROVAL_AUTHORITY_RUNTIME_EPOCH
+                || metadata.get::<String, _>("migration_state") != "COMPLETE" {
+                return Ok(BeginExecutionIntentOutcome::AuthorityUnavailable);
+            }
             if let Some(row) = sqlx::query("SELECT * FROM execution_intents_v1 WHERE execution_id=?")
                 .bind(command.execution_id.to_string())
                 .fetch_optional(&mut *connection)
@@ -548,6 +559,12 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                     }
                     if command.expected_grant_scope_digest.as_ref() != Some(grant.scope.grant_scope_digest()) {
                         return Ok(BeginExecutionIntentOutcome::DigestMismatch);
+                    }
+                    let coverage = command.reusable_coverage.as_ref()
+                        .context("reusable coverage required")?;
+                    if grant.scope.covers(coverage, command.now, false)
+                        != zen_agent_domain::GrantCoverage::Covered {
+                        return Ok(BeginExecutionIntentOutcome::AuthorityUnavailable);
                     }
                 }
                 _ => return Ok(BeginExecutionIntentOutcome::Conflict),
@@ -1537,15 +1554,12 @@ pub(crate) fn map_scoped_request_row(
     ttl_policy: &ApprovalTtlPolicy,
 ) -> Result<ScopedApprovalRequestRecord> {
     let summary_json = row.try_get::<String, _>("redacted_summary_json")?;
-    let summary_wire: RedactedApprovalSummary = canonical_json(&summary_json, "approval summary")?;
-    let summary = RedactedApprovalSummary::new(
-        summary_wire.safe_action,
-        summary_wire.argument_shape_json,
-        summary_wire.mount_summary_json,
-        summary_wire.network_summary_json,
-        summary_wire.resource_summary_json,
-        summary_wire.environment_names_json,
-    )?;
+    if summary_json.len() > zen_agent_domain::MAX_APPROVAL_PRESENTATION_BYTES {
+        bail!("approval presentation exceeds aggregate ceiling");
+    }
+    let summary: zen_agent_domain::ApprovalPresentationV1 =
+        canonical_json(&summary_json, "approval presentation")?;
+    summary.validate()?;
     let record = ScopedApprovalRequestRecord {
         request_id: ScopedApprovalRequestId::parse(row.try_get::<&str, _>("request_id")?)?,
         requested_execution_id: ExecutionIdentity::parse(

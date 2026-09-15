@@ -131,7 +131,11 @@ impl CrashSafeExecutionCoordinator {
                 execution_id: request.execution_id.clone(),
                 effect_kind: ExecutionEffectKind::BrokeredOutputApply,
                 execution_plan_digest: request.plan.execution_plan_digest().clone(),
-                expected_grant_scope_digest: None,
+                expected_grant_scope_digest: request
+                    .reusable_coverage
+                    .as_ref()
+                    .map(|c| c.presented_grant_scope_digest.clone()),
+                reusable_coverage: request.reusable_coverage.clone(),
                 lease_nonce: lease_nonce.clone(),
                 owner_token: owner_token.clone(),
                 expected_breaker_epoch: request.expected_breaker_epoch,
@@ -385,6 +389,7 @@ impl CrashSafeExecutionCoordinator {
                 effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
                 execution_plan_digest,
                 expected_grant_scope_digest: request.expected_grant_scope_digest,
+                reusable_coverage: request.reusable_coverage.clone(),
                 lease_nonce: request.lease_nonce.clone(),
                 owner_token: request.owner_token.clone(),
                 expected_breaker_epoch: request.expected_breaker_epoch,
@@ -656,6 +661,7 @@ impl CrashSafeExecutionCoordinator {
                 effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
                 execution_plan_digest: request.plan.execution_plan_digest().clone(),
                 expected_grant_scope_digest: request.expected_grant_scope_digest,
+                reusable_coverage: request.reusable_coverage.clone(),
                 lease_nonce: request.lease_nonce.clone(),
                 owner_token: request.owner_token.clone(),
                 expected_breaker_epoch: request.expected_breaker_epoch,

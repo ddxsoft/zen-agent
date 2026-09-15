@@ -4,10 +4,10 @@ use anyhow::{bail, Result};
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    ApprovalGrantId, ApprovalGrantRecord, ApprovalRequestLifecycle, ApprovalTtlPolicy,
-    AuditBreakerHealth, ExecutionAuditState, ExecutionIdentity, ExecutionIntentRecord,
-    GrantCoverageRequest, LeaseNonce, LeaseOwnerToken, PreparedEvidenceRecord,
-    ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest,
+    ApprovalGrantId, ApprovalGrantRecord, ApprovalRequestLifecycle, ApprovalScope,
+    ApprovalTtlPolicy, AuditBreakerHealth, ExecutionAuditState, ExecutionIdentity,
+    ExecutionIntentRecord, GrantCoverageRequest, LeaseNonce, LeaseOwnerToken,
+    PreparedEvidenceRecord, ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest,
 };
 
 pub const MAX_RECOVERY_CANDIDATE_LIMIT: usize = 256;
@@ -37,6 +37,7 @@ pub struct DecideScopedApprovalCommand {
     pub request_id: ScopedApprovalRequestId,
     pub expected_updated_at: OffsetDateTime,
     pub decision: ApprovalDecision,
+    pub selected_scope: ApprovalScope,
     pub actor: String,
     pub note: String,
     pub ttl_policy: ApprovalTtlPolicy,
@@ -127,6 +128,7 @@ pub struct BeginExecutionIntentCommand {
     pub effect_kind: zen_agent_domain::ExecutionEffectKind,
     pub execution_plan_digest: SecurityDigest,
     pub expected_grant_scope_digest: Option<SecurityDigest>,
+    pub reusable_coverage: Option<GrantCoverageRequest>,
     pub lease_nonce: LeaseNonce,
     pub owner_token: LeaseOwnerToken,
     pub expected_breaker_epoch: u64,

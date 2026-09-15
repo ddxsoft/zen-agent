@@ -153,6 +153,7 @@ fn approval_commands_debug_redacts_owner_token_and_prepared_bytes() {
         effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
         execution_plan_digest: digest,
         expected_grant_scope_digest: None,
+        reusable_coverage: None,
         lease_nonce: LeaseNonce::parse("0123456789abcdef0123456789abcdef").unwrap(),
         owner_token,
         expected_breaker_epoch: 1,

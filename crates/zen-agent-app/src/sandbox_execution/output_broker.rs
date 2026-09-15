@@ -17,6 +17,7 @@ pub struct BrokeredOutputApplyRequest {
     pub execution_id: ExecutionIdentity,
     pub plan: BrokeredOutputApplyPlan,
     pub candidate: BrokeredOutputCandidateEvidence,
+    pub reusable_coverage: Option<zen_agent_domain::GrantCoverageRequest>,
     pub expected_breaker_epoch: u64,
     pub ttl_policy: ApprovalTtlPolicy,
     pub cancellation: CancellationToken,
@@ -25,6 +26,7 @@ pub struct BrokeredOutputApplyRequest {
 impl BrokeredOutputApplyRequest {
     pub fn validate_before_intent(&self) -> Result<(), CoordinatorError> {
         if !matches!(self.authority, ExecutionAuthority::Once { .. })
+            || self.reusable_coverage.is_some()
             || self.plan.source_execution_id() != self.candidate.source_execution_id()
             || self.plan.candidate_digest() != self.candidate.candidate_digest()
             || self.plan.candidate_evidence_digest() != self.candidate.evidence_digest()

@@ -722,8 +722,8 @@ async fn startup_recovery_rejects_limits_outside_the_contract_without_port_calls
 async fn reopened_sqlite_intent_is_aborted_only_after_startup_inventory_succeeds() {
     use zen_agent_adapters::{migrate_approval_authority_v0200, SqliteApprovalAuthorityStore};
     use zen_agent_domain::{
-        ApprovalRequestLifecycle, ApprovalScope, BackendKind, ExecutionOrigin,
-        RedactedApprovalSummary, RiskClass, ScopedApprovalRequestRecord, SessionId, TaskId,
+        ApprovalRequestLifecycle, ApprovalScope, BackendKind, ExecutionOrigin, RiskClass,
+        ScopedApprovalRequestRecord, SessionId, TaskId,
     };
     use zen_agent_ports::{
         ApprovalAuthorityStorePort, ApprovalDecision, BeginExecutionIntentCommand,
@@ -768,13 +768,10 @@ async fn reopened_sqlite_intent_is_aborted_only_after_startup_inventory_succeeds
         .unwrap(),
         risk_classes: [RiskClass::ProcessExecute].into_iter().collect(),
         reason_codes: ["approval.required".to_owned()].into_iter().collect(),
-        summary: RedactedApprovalSummary::new(
-            "execute sandboxed command",
-            "{}",
-            "{}",
-            "{}",
-            "{}",
-            "[]",
+        summary: zen_agent_domain::ApprovalPresentationV1::from_exact_binding(
+            "native.shell.run",
+            &fixture.request.plan.execution_plan_digest().clone(),
+            None,
         )
         .unwrap(),
         backend: BackendKind::Docker,
@@ -802,6 +799,7 @@ async fn reopened_sqlite_intent_is_aborted_only_after_startup_inventory_succeeds
                 request_id,
                 expected_updated_at: approval.updated_at,
                 decision: ApprovalDecision::Approve,
+                selected_scope: approval.requested_scope,
                 actor: "operator-a".to_owned(),
                 note: "approve once".to_owned(),
                 ttl_policy: policy.clone(),
@@ -818,6 +816,7 @@ async fn reopened_sqlite_intent_is_aborted_only_after_startup_inventory_succeeds
             effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
             execution_plan_digest: fixture.request.plan.execution_plan_digest().clone(),
             expected_grant_scope_digest: None,
+            reusable_coverage: None,
             lease_nonce: fixture.request.lease_nonce,
             owner_token: fixture.request.owner_token,
             expected_breaker_epoch: 0,

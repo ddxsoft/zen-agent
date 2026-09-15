@@ -13,9 +13,9 @@ use zen_agent_domain::{
     ApprovalRequestState, ApprovalScope, ApprovalSource, ApprovalTtlPolicy, BackendKind,
     EnvironmentPolicy, ExecutionEffectKind, ExecutionIdentity, ExecutionOrigin,
     GrantCoverageRequest, GrantScope, GrantScopeInput, McpApprovalBindingDigest,
-    McpApprovalConsumeOutcome, MountAccess, MountRule, NetworkMode, RedactedApprovalSummary,
-    RememberedApprovalDecision, ResourceBinding, ResourceIdentity, ResourceLimits, RiskClass,
-    ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
+    McpApprovalConsumeOutcome, MountAccess, MountRule, NetworkMode, RememberedApprovalDecision,
+    ResourceBinding, ResourceIdentity, ResourceLimits, RiskClass, ScopedApprovalRequestId,
+    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
 };
 use zen_agent_ports::{
     AdvanceExecutionCommand, AdvanceExecutionOutcome, ApprovalAuthorityStorePort, ApprovalDecision,
@@ -392,8 +392,12 @@ fn request_fixture(now: time::OffsetDateTime) -> ScopedApprovalRequestRecord {
         tool_descriptor_digest: security_digest('a'),
         risk_classes: [RiskClass::Read].into_iter().collect(),
         reason_codes: ["approval.required".to_owned()].into_iter().collect(),
-        summary: RedactedApprovalSummary::new("read workspace", "{}", "{}", "{}", "{}", "[]")
-            .unwrap(),
+        summary: zen_agent_domain::ApprovalPresentationV1::from_exact_binding(
+            "workspace.read",
+            &security_digest('b'),
+            None,
+        )
+        .unwrap(),
         backend: BackendKind::BrokeredInProcess,
         execution_plan_digest: security_digest('b'),
         candidate_grant_scope_digest: None,
@@ -465,7 +469,12 @@ fn reusable_request_fixture(
         .collect();
     request.candidate_grant_scope_digest = Some(grant.grant_scope_digest().clone());
     request.candidate_grant_scope_json = Some(grant.to_persistence_json().unwrap());
-    request.summary = RedactedApprovalSummary::from_reusable_grant(&grant).unwrap();
+    request.summary = zen_agent_domain::ApprovalPresentationV1::from_exact_binding(
+        &request.tool_name,
+        &request.execution_plan_digest,
+        Some(&grant),
+    )
+    .unwrap();
     (request, input)
 }
 
@@ -481,7 +490,11 @@ async fn reusable_request_binding_rejects_read_presentation_for_write_authority(
     let (mut request, _) = reusable_request_fixture(time::OffsetDateTime::UNIX_EPOCH);
     request.tool_name = "workspace.read".to_owned();
     request.risk_classes = [RiskClass::Read].into_iter().collect();
-    request.summary = RedactedApprovalSummary::new("workspace.read", "{}", "[]", "{}", "{}", "{}")?;
+    request.summary = zen_agent_domain::ApprovalPresentationV1::from_exact_binding(
+        &request.tool_name,
+        &request.execution_plan_digest,
+        None,
+    )?;
 
     assert!(store.create_scoped_request(request).await.is_err());
     assert_eq!(
@@ -558,6 +571,11 @@ async fn request_create_is_exactly_idempotent_and_conflicts_on_changed_binding()
     );
     let mut changed = request;
     changed.tool_name = "workspace.write".to_owned();
+    changed.summary = zen_agent_domain::ApprovalPresentationV1::from_exact_binding(
+        &changed.tool_name,
+        &changed.execution_plan_digest,
+        None,
+    )?;
     assert!(matches!(
         store.create_scoped_request(changed).await?,
         CreateScopedApprovalOutcome::Conflict
@@ -631,6 +649,7 @@ async fn request_terminal_transition_is_cas_idempotent_and_consumption_stays_pri
             request_id: approved.request_id.clone(),
             expected_updated_at: approved.updated_at,
             decision: ApprovalDecision::Approve,
+            selected_scope: approved.requested_scope,
             actor: "operator-a".to_owned(),
             note: "approved once".to_owned(),
             ttl_policy: policy(),
@@ -671,6 +690,7 @@ async fn request_approve_deny_race_resolves_once_and_expiry_boundary_fails_close
         request_id: request.request_id.clone(),
         expected_updated_at: request.updated_at,
         decision: ApprovalDecision::Approve,
+        selected_scope: request.requested_scope,
         actor: "operator-a".to_owned(),
         note: "approved".to_owned(),
         ttl_policy: policy(),
@@ -711,6 +731,7 @@ async fn request_approve_deny_race_resolves_once_and_expiry_boundary_fails_close
             request_id: expiring.request_id,
             expected_updated_at: expiring.updated_at,
             decision: ApprovalDecision::Approve,
+            selected_scope: expiring.requested_scope,
             actor: "operator-a".to_owned(),
             note: "too late".to_owned(),
             ttl_policy: policy(),
@@ -734,6 +755,7 @@ async fn grant_lookup_enforces_structured_coverage_shortened_ttl_and_revocation(
             request_id: request.request_id,
             expected_updated_at: request.updated_at,
             decision: ApprovalDecision::Approve,
+            selected_scope: request.requested_scope,
             actor: "operator-a".to_owned(),
             note: "approve safe edits".to_owned(),
             ttl_policy: policy(),
@@ -806,6 +828,7 @@ async fn grant_shortened_ttl_expires_previously_valid_row() -> Result<()> {
             request_id: request.request_id,
             expected_updated_at: request.updated_at,
             decision: ApprovalDecision::Approve,
+            selected_scope: request.requested_scope,
             actor: "operator-a".to_owned(),
             note: "approve safe edits".to_owned(),
             ttl_policy: policy(),
@@ -1086,6 +1109,7 @@ async fn approve_once(
             request_id: request.request_id.clone(),
             expected_updated_at: request.updated_at,
             decision: ApprovalDecision::Approve,
+            selected_scope: request.requested_scope,
             actor: "operator-a".to_owned(),
             note: "approve once".to_owned(),
             ttl_policy: policy(),
@@ -1113,6 +1137,7 @@ async fn approve_reusable(
             request_id: request.request_id,
             expected_updated_at: request.updated_at,
             decision: ApprovalDecision::Approve,
+            selected_scope: request.requested_scope,
             actor: "operator-a".to_owned(),
             note: "approve reusable".to_owned(),
             ttl_policy: policy(),
@@ -1148,6 +1173,7 @@ fn begin_once_command(
         effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
         execution_plan_digest: plan_digest,
         expected_grant_scope_digest: None,
+        reusable_coverage: None,
         lease_nonce: zen_agent_domain::LeaseNonce::parse("0123456789abcdef0123456789abcdef")
             .unwrap(),
         owner_token: zen_agent_domain::LeaseOwnerToken::parse("abcdef0123456789abcdef0123456789")
@@ -1173,7 +1199,12 @@ fn begin_reusable_command(
         execution_id,
         effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
         execution_plan_digest: request.execution_plan_digest.clone(),
-        expected_grant_scope_digest: Some(grant_digest),
+        expected_grant_scope_digest: Some(grant_digest.clone()),
+        reusable_coverage: Some({
+            let (_, mut input) = reusable_request_fixture(request.created_at);
+            input.session_id = Some(request.session_id.0.to_string());
+            coverage(&input, grant_digest)
+        }),
         lease_nonce: zen_agent_domain::LeaseNonce::parse(nonce).unwrap(),
         owner_token: zen_agent_domain::LeaseOwnerToken::parse("22222222222222222222222222222222")
             .unwrap(),
@@ -1886,7 +1917,11 @@ async fn schema_is_separate_fenced_and_uses_exact_tables_and_pragmas() -> Result
 }
 
 async fn insert_request(pool: &SqlitePool, request_id: &str) -> Result<()> {
-    let summary = RedactedApprovalSummary::new("read workspace", "{}", "{}", "{}", "{}", "[]")?;
+    let summary = zen_agent_domain::ApprovalPresentationV1::from_exact_binding(
+        "workspace.read",
+        &security_digest('b'),
+        None,
+    )?;
     sqlx::query(
         r#"INSERT INTO scoped_approval_requests_v1(
             request_id, requested_execution_id, task_id, session_id, turn_id, tool_call_id,
@@ -2000,6 +2035,12 @@ async fn schema_row_mapper_rejects_noncanonical_uuid_unknown_enum_and_time() -> 
     let request_id = "550E8400-E29B-41D4-A716-446655440001";
     insert_request(&pool, request_id).await?;
     assert!(ScopedApprovalRequestId::parse(request_id).is_err());
+    let positive_id = ScopedApprovalRequestId::parse("550e8400-e29b-41d4-a716-446655440001")?;
+    sqlx::query("UPDATE scoped_approval_requests_v1 SET request_id=?")
+        .bind(positive_id.to_string())
+        .execute(&pool)
+        .await?;
+    assert!(store.get_scoped_request(&positive_id).await?.is_some());
 
     sqlx::query("PRAGMA ignore_check_constraints=ON")
         .execute(&pool)

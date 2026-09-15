@@ -102,7 +102,8 @@ impl SqliteRuntimeStateStore {
         .fetch_one(&self.pool)
         .await?;
         if metadata.get::<i64, _>("schema_revision") != 1
-            || metadata.get::<String, _>("runtime_epoch") != "v0.20.0-m3"
+            || metadata.get::<String, _>("runtime_epoch")
+                != zen_agent_domain::APPROVAL_AUTHORITY_RUNTIME_EPOCH
             || metadata.get::<String, _>("migration_state") != "COMPLETE"
         {
             anyhow::bail!("fenced approval authority metadata mismatch");

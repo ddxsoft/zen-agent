@@ -101,13 +101,13 @@ pub use approval_authority::{
 };
 pub use approval_lifecycle::{
     ApprovalAuditEventId, ApprovalGrantId, ApprovalGrantRecord, ApprovalGrantState,
-    ApprovalRequestLifecycle, AuditBreakerHealth, AuditBreakerIncidentId,
+    ApprovalPresentationV1, ApprovalRequestLifecycle, AuditBreakerHealth, AuditBreakerIncidentId,
     AuditBreakerIncidentRecord, AuditIncidentState, ExecutionAuditEventId, ExecutionAuditState,
     ExecutionEffectKind, ExecutionIntentRecord, RedactedApprovalSummary, ScopedApprovalRequestId,
     ScopedApprovalRequestRecord, APPROVAL_AUTHORITY_RUNTIME_EPOCH,
     APPROVAL_AUTHORITY_SCHEMA_REVISION, MAX_APPROVAL_ACTOR_BYTES, MAX_APPROVAL_IDENTITY_BYTES,
-    MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODES, MAX_APPROVAL_REASON_CODE_BYTES,
-    MAX_APPROVAL_SUMMARY_FIELD_BYTES, MAX_APPROVAL_TOOL_NAME_BYTES,
+    MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_PRESENTATION_BYTES, MAX_APPROVAL_REASON_CODES,
+    MAX_APPROVAL_REASON_CODE_BYTES, MAX_APPROVAL_SUMMARY_FIELD_BYTES, MAX_APPROVAL_TOOL_NAME_BYTES,
 };
 pub use autonomy::{
     AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventId, AutonomyAuditEventKind,

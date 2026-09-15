@@ -8,8 +8,8 @@ use sqlx::SqlitePool;
 use zen_agent_adapters::{migrate_approval_authority_v0200, SqliteApprovalAuthorityStore};
 use zen_agent_domain::{
     ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy, BackendKind, ExecutionAuditState,
-    ExecutionIdentity, ExecutionOrigin, PreparedEvidenceRecord, RedactedApprovalSummary, RiskClass,
-    ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
+    ExecutionIdentity, ExecutionOrigin, PreparedEvidenceRecord, RiskClass, ScopedApprovalRequestId,
+    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
 };
 use zen_agent_ports::{
     AdvanceExecutionCommand, AdvanceExecutionOutcome, ApprovalAuthorityStorePort, ApprovalDecision,
@@ -79,8 +79,12 @@ fn request_fixture(now: time::OffsetDateTime) -> ScopedApprovalRequestRecord {
         tool_descriptor_digest: digest('a'),
         risk_classes: [RiskClass::Read].into_iter().collect(),
         reason_codes: ["approval.required".to_owned()].into_iter().collect(),
-        summary: RedactedApprovalSummary::new("read workspace", "{}", "{}", "{}", "{}", "[]")
-            .unwrap(),
+        summary: zen_agent_domain::ApprovalPresentationV1::from_exact_binding(
+            "workspace.read",
+            &digest('b'),
+            None,
+        )
+        .unwrap(),
         backend: BackendKind::BrokeredInProcess,
         execution_plan_digest: digest('b'),
         candidate_grant_scope_digest: None,
@@ -112,6 +116,7 @@ async fn create_prepared_once(
             request_id: request.request_id.clone(),
             expected_updated_at: request.updated_at,
             decision: ApprovalDecision::Approve,
+            selected_scope: request.requested_scope,
             actor: "operator-a".to_owned(),
             note: "approve once".to_owned(),
             ttl_policy: policy(),
@@ -131,6 +136,7 @@ async fn create_prepared_once(
             effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
             execution_plan_digest: approved.execution_plan_digest.clone(),
             expected_grant_scope_digest: None,
+            reusable_coverage: None,
             lease_nonce: zen_agent_domain::LeaseNonce::parse("0123456789abcdef0123456789abcdef")
                 .unwrap(),
             owner_token: zen_agent_domain::LeaseOwnerToken::parse(

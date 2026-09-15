@@ -654,6 +654,7 @@ fn fixture_with_execution_mode_and_operation(
             plan,
             exec,
             expected_grant_scope_digest: None,
+            reusable_coverage: None,
             lease_nonce,
             owner_token,
             expected_breaker_epoch: 0,

@@ -15,8 +15,9 @@ use crate::{
 };
 
 pub const APPROVAL_AUTHORITY_SCHEMA_REVISION: u16 = 1;
-pub const APPROVAL_AUTHORITY_RUNTIME_EPOCH: &str = "v0.20.0-m3";
+pub const APPROVAL_AUTHORITY_RUNTIME_EPOCH: &str = "v0.20.0-m6";
 pub const MAX_APPROVAL_SUMMARY_FIELD_BYTES: usize = 1024;
+pub const MAX_APPROVAL_PRESENTATION_BYTES: usize = 16_384;
 pub const MAX_APPROVAL_ACTOR_BYTES: usize = 256;
 pub const MAX_APPROVAL_NOTE_BYTES: usize = 2048;
 pub const MAX_APPROVAL_REASON_CODE_BYTES: usize = 128;
@@ -361,6 +362,79 @@ impl fmt::Debug for RedactedApprovalSummary {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalPresentationV1 {
+    pub schema_revision: u16,
+    pub execution_summary: RedactedApprovalSummary,
+    pub reusable_scope_summary: Option<RedactedApprovalSummary>,
+}
+
+impl ApprovalPresentationV1 {
+    pub fn from_exact_binding(
+        tool_name: &str,
+        execution_plan_digest: &SecurityDigest,
+        reusable: Option<&GrantScope>,
+    ) -> Result<Self> {
+        let presentation = Self {
+            schema_revision: 1,
+            execution_summary: RedactedApprovalSummary::new(
+                tool_name,
+                canonical_text(&CanonicalJsonValue::Object(vec![(
+                    "execution_plan_digest".to_owned(),
+                    canonical_string(execution_plan_digest.as_str()),
+                )]))?,
+                "[]",
+                "{}",
+                "{}",
+                "{}",
+            )?,
+            reusable_scope_summary: reusable
+                .map(RedactedApprovalSummary::from_reusable_grant)
+                .transpose()?,
+        };
+        presentation.validate()?;
+        Ok(presentation)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.schema_revision != 1 {
+            bail!("approval presentation revision or aggregate size is invalid");
+        }
+        for summary in
+            std::iter::once(&self.execution_summary).chain(self.reusable_scope_summary.iter())
+        {
+            RedactedApprovalSummary::new(
+                &summary.safe_action,
+                &summary.argument_shape_json,
+                &summary.mount_summary_json,
+                &summary.network_summary_json,
+                &summary.resource_summary_json,
+                &summary.environment_names_json,
+            )?;
+        }
+        if serde_json::to_vec(self)?.len() > MAX_APPROVAL_PRESENTATION_BYTES {
+            bail!("approval presentation exceeds aggregate ceiling");
+        }
+        Ok(())
+    }
+
+    pub fn validate_exact_binding(&self, tool_name: &str, digest: &SecurityDigest) -> Result<()> {
+        self.validate()?;
+        let shape: serde_json::Value =
+            serde_json::from_str(&self.execution_summary.argument_shape_json)?;
+        if self.execution_summary.safe_action != tool_name
+            || shape
+                .get("execution_plan_digest")
+                .and_then(serde_json::Value::as_str)
+                != Some(digest.as_str())
+        {
+            bail!("exact approval presentation does not match execution binding");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ScopedApprovalRequestRecord {
     pub request_id: ScopedApprovalRequestId,
@@ -375,7 +449,7 @@ pub struct ScopedApprovalRequestRecord {
     pub tool_descriptor_digest: SecurityDigest,
     pub risk_classes: BTreeSet<RiskClass>,
     pub reason_codes: BTreeSet<String>,
-    pub summary: RedactedApprovalSummary,
+    pub summary: ApprovalPresentationV1,
     pub backend: BackendKind,
     pub execution_plan_digest: SecurityDigest,
     pub candidate_grant_scope_digest: Option<SecurityDigest>,
@@ -424,6 +498,8 @@ impl ScopedApprovalRequestRecord {
             validate_text(label, value, max)?;
         }
         validate_reason_codes(&self.reason_codes)?;
+        self.summary
+            .validate_exact_binding(&self.tool_name, &self.execution_plan_digest)?;
         validate_optional_text(
             "decision actor",
             self.decision_actor.as_deref(),
@@ -449,24 +525,29 @@ impl ScopedApprovalRequestRecord {
             &self.candidate_grant_scope_json,
             &self.candidate_grant_scope_digest,
         ) {
-            (None, None) => {}
-            (Some(json), Some(expected)) => {
-                if self.requested_scope == ApprovalScope::Once {
-                    bail!("once-only requests cannot carry a reusable grant candidate");
+            (None, None) => {
+                if self.summary.reusable_scope_summary.is_some()
+                    || self.legal_scopes != BTreeSet::from([ApprovalScope::Once])
+                {
+                    bail!("presentation cannot advertise an absent reusable candidate");
                 }
+            }
+            (Some(json), Some(expected)) => {
                 let grant = GrantScope::from_persistence_json(json, self.created_at, ttl_policy)?;
                 let input = grant.input();
                 let session_id = self.session_id.0.to_string();
                 if grant.grant_scope_digest() != expected
-                    || grant.scope() != self.requested_scope
-                    || !self.legal_scopes.contains(&grant.scope())
+                    || (self.requested_scope != ApprovalScope::Once
+                        && grant.scope() != self.requested_scope)
+                    || self.legal_scopes != BTreeSet::from([ApprovalScope::Once, grant.scope()])
                     || input.policy_revision != self.policy_revision
                     || input.session_id.as_deref() != Some(session_id.as_str())
                     || input.allowed_tool_family != self.tool_name
                     || input.allowed_tool_family_digest != self.tool_descriptor_digest
                     || input.allowed_risk_classes != self.risk_classes
                     || input.backend != self.backend
-                    || RedactedApprovalSummary::from_reusable_grant(&grant)? != self.summary
+                    || Some(RedactedApprovalSummary::from_reusable_grant(&grant)?)
+                        != self.summary.reusable_scope_summary
                 {
                     bail!("reusable grant candidate does not match approval presentation");
                 }

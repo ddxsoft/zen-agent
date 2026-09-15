@@ -151,6 +151,7 @@ async fn migrate_approval_authority_v0200_inner(
     if path_exists_no_follow(&layout.source)? && require_directory_no_follow(&layout.source).is_ok()
     {
         validate_fenced_layout(&layout.source).await?;
+        upgrade_m3_presentation_epoch(&layout.source).await?;
         return Ok(outcome(&layout, ApprovalMigrationKind::AlreadyFenced, None));
     }
 
@@ -324,7 +325,7 @@ async fn initialize_authority_epoch(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     now: &str,
 ) -> Result<()> {
-    sqlx::query("INSERT OR REPLACE INTO approval_authority_metadata_v1(singleton, schema_revision, runtime_epoch, migration_state, upgraded_at) VALUES (1, 1, 'v0.20.0-m3', 'COMPLETE', ?)")
+    sqlx::query("INSERT OR REPLACE INTO approval_authority_metadata_v1(singleton, schema_revision, runtime_epoch, migration_state, upgraded_at) VALUES (1, 1, 'v0.20.0-m6', 'COMPLETE', ?)")
         .bind(now).execute(&mut **transaction).await?;
     sqlx::query("INSERT OR REPLACE INTO effect_audit_breaker_v1(singleton, breaker_state, epoch, reason_code, updated_at) VALUES (1, 'CLOSED', 0, NULL, ?)")
         .bind(now).execute(&mut **transaction).await?;
@@ -449,18 +450,124 @@ pub async fn create_v0192_deauthorized_rollback_copy(
     result
 }
 
+/// No admission is opened until both the database and durable epoch file agree.
+/// An interruption between their commits remains fenced and requires operator
+/// recovery; neither a pre-M6 binary nor this binary may authorize that layout.
+async fn upgrade_m3_presentation_epoch(directory: &Path) -> Result<()> {
+    use zen_agent_domain::{
+        ApprovalPresentationV1, GrantScope, RedactedApprovalSummary, SecurityDigest,
+    };
+
+    let epoch_path = directory.join(EPOCH_FILE);
+    let epoch: EpochFile = read_bounded_json(&epoch_path, MAX_MARKER_BYTES)?;
+    let pool = writable_pool(&directory.join(DATABASE_FILE)).await?;
+    let mut connection = pool.acquire().await?;
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *connection)
+        .await?;
+    let result: Result<bool> = async {
+        let metadata = sqlx::query("SELECT singleton, schema_revision, runtime_epoch, migration_state FROM approval_authority_metadata_v1")
+            .fetch_all(&mut *connection).await?;
+        if metadata.len() != 1 || metadata[0].get::<i64, _>("singleton") != 1
+            || metadata[0].get::<i64, _>("schema_revision") != 1
+            || metadata[0].get::<String, _>("runtime_epoch") != epoch.runtime_epoch
+            || metadata[0].get::<String, _>("migration_state") != "COMPLETE" {
+            bail!("partial or inconsistent approval presentation epoch");
+        }
+        if epoch.runtime_epoch == zen_agent_domain::APPROVAL_AUTHORITY_RUNTIME_EPOCH {
+            return Ok(false);
+        }
+        if epoch.runtime_epoch != "v0.20.0-m3" {
+            bail!("unknown approval presentation epoch");
+        }
+        let now = OffsetDateTime::now_utc().format(&Rfc3339)?;
+        let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let mut cursor = String::new();
+        loop {
+            let rows = sqlx::query("SELECT request_id, tool_name, execution_plan_digest, redacted_summary_json, candidate_grant_scope_json, created_at, lifecycle_state FROM scoped_approval_requests_v1 WHERE request_id > ? ORDER BY request_id LIMIT 256")
+                .bind(&cursor).fetch_all(&mut *connection).await?;
+            if rows.is_empty() { break; }
+            for row in rows {
+                let request_id: String = row.get("request_id");
+                let raw: String = row.get("redacted_summary_json");
+                if raw.len() > zen_agent_domain::MAX_APPROVAL_PRESENTATION_BYTES {
+                    bail!("legacy approval presentation exceeds aggregate ceiling");
+                }
+                if let Ok(presentation) = serde_json::from_str::<ApprovalPresentationV1>(&raw) {
+                    presentation.validate()?;
+                    cursor = request_id;
+                    continue;
+                }
+                let _: RedactedApprovalSummary = serde_json::from_str(&raw)
+                    .context("invalid legacy approval presentation")?;
+                let created = OffsetDateTime::parse(row.get::<&str, _>("created_at"), &Rfc3339)?;
+                let candidate = row.get::<Option<String>, _>("candidate_grant_scope_json")
+                    .map(|json| GrantScope::from_persistence_json(&json, created, &ttl)).transpose()?;
+                let digest = SecurityDigest::parse(row.get::<String, _>("execution_plan_digest"))?;
+                let presentation = ApprovalPresentationV1::from_exact_binding(
+                    row.get::<&str, _>("tool_name"), &digest, candidate.as_ref(),
+                )?;
+                sqlx::query("UPDATE scoped_approval_requests_v1 SET redacted_summary_json=? WHERE request_id=?")
+                    .bind(serde_json::to_string(&presentation)?).bind(&request_id).execute(&mut *connection).await?;
+                let state: String = row.get("lifecycle_state");
+                if matches!(state.as_str(), "PENDING" | "APPROVED") {
+                    sqlx::query("UPDATE scoped_approval_requests_v1 SET lifecycle_state='STALE', effective_scope=NULL, reason_codes_json='[\"approval.presentation_revision_stale\"]', updated_at=? WHERE request_id=?")
+                        .bind(&now).bind(&request_id).execute(&mut *connection).await?;
+                    sqlx::query("INSERT INTO approval_audit_events_v1(audit_event_id,request_id,sequence_no,event_kind,redacted_payload_json,recorded_at) SELECT ?,?,COALESCE(MAX(sequence_no),-1)+1,'STALE','{\"reason_code\":\"approval.presentation_revision_stale\"}',? FROM approval_audit_events_v1 WHERE request_id=?")
+                        .bind(uuid::Uuid::new_v4().to_string()).bind(&request_id).bind(&now).bind(&request_id).execute(&mut *connection).await?;
+                }
+                let revoked = sqlx::query("UPDATE approval_grants_v1 SET grant_state='REVOKED',revoked_at=?,revocation_actor='system.migration',revocation_note='approval.presentation_revision_stale',updated_at=? WHERE source_request_id=? AND grant_state='ACTIVE'")
+                    .bind(&now).bind(&now).bind(&request_id).execute(&mut *connection).await?;
+                if revoked.rows_affected() > 0 {
+                    sqlx::query("INSERT INTO approval_audit_events_v1(audit_event_id,request_id,sequence_no,event_kind,redacted_payload_json,recorded_at) SELECT ?,?,COALESCE(MAX(sequence_no),-1)+1,'GRANT_REVOKED','{\"reason_code\":\"approval.presentation_revision_stale\"}',? FROM approval_audit_events_v1 WHERE request_id=?")
+                        .bind(uuid::Uuid::new_v4().to_string()).bind(&request_id).bind(&now).bind(&request_id).execute(&mut *connection).await?;
+                }
+                cursor = request_id;
+            }
+        }
+        sqlx::query("CREATE TABLE approval_authority_metadata_m6(singleton INTEGER PRIMARY KEY CHECK(singleton=1),schema_revision INTEGER NOT NULL CHECK(schema_revision=1),runtime_epoch TEXT NOT NULL CHECK(runtime_epoch='v0.20.0-m6'),migration_state TEXT NOT NULL CHECK(migration_state IN ('STAGED','ACTIVE','COMPLETE')),upgraded_at TEXT NOT NULL); INSERT INTO approval_authority_metadata_m6 SELECT singleton,schema_revision,'v0.20.0-m6',migration_state,upgraded_at FROM approval_authority_metadata_v1; DROP TABLE approval_authority_metadata_v1; ALTER TABLE approval_authority_metadata_m6 RENAME TO approval_authority_metadata_v1;")
+            .execute(&mut *connection).await?;
+        Ok(true)
+    }.await;
+    match result {
+        Ok(changed) => {
+            sqlx::query("COMMIT").execute(&mut *connection).await?;
+            drop(connection);
+            pool.close().await;
+            if changed {
+                let temporary = directory.join("epoch-v0200.json.m6-upgrade.tmp");
+                write_epoch(&temporary)?;
+                replace_file(&temporary, &epoch_path)?;
+                sync_parent_directory(&epoch_path)?;
+            }
+            Ok(())
+        }
+        Err(error) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *connection).await;
+            drop(connection);
+            pool.close().await;
+            Err(error)
+        }
+    }
+}
+
 pub(crate) async fn connect_fenced_pool(
     configured_path: &Path,
     ttl_policy: &ApprovalTtlPolicy,
 ) -> Result<SqliteApprovalAuthorityStore> {
     let directory = absolute_normalized(configured_path)?;
     validate_fenced_layout(&directory).await?;
+    let epoch: EpochFile = read_bounded_json(&directory.join(EPOCH_FILE), MAX_MARKER_BYTES)?;
+    if epoch.runtime_epoch != zen_agent_domain::APPROVAL_AUTHORITY_RUNTIME_EPOCH {
+        bail!("approval presentation migration required before admission");
+    }
     let database = directory.join(DATABASE_FILE);
     let pool = writable_pool(&database).await?;
     let metadata = sqlx::query("SELECT schema_revision, runtime_epoch, migration_state FROM approval_authority_metadata_v1 WHERE singleton=1")
         .fetch_one(&pool).await?;
     if metadata.get::<i64, _>("schema_revision") != 1
-        || metadata.get::<String, _>("runtime_epoch") != "v0.20.0-m3"
+        || metadata.get::<String, _>("runtime_epoch")
+            != zen_agent_domain::APPROVAL_AUTHORITY_RUNTIME_EPOCH
         || metadata.get::<String, _>("migration_state") != "COMPLETE"
     {
         pool.close().await;
@@ -499,12 +606,14 @@ async fn validate_fenced_layout(directory: &Path) -> Result<()> {
     require_regular_file_no_follow(&epoch_path).context("incomplete fenced approval directory")?;
     let epoch: EpochFile = read_bounded_json(&epoch_path, MAX_MARKER_BYTES)?;
     if epoch.schema_revision != 1
-        || epoch.runtime_epoch != "v0.20.0-m3"
+        || !matches!(epoch.runtime_epoch.as_str(), "v0.20.0-m3" | "v0.20.0-m6")
         || epoch.database_file != DATABASE_FILE
     {
         bail!("fenced approval epoch file mismatch");
     }
-    integrity_check(&database, true).await
+    // Fenced databases may have live WAL sidecars. Immutable reads ignore WAL
+    // and locking, so they can inspect an obsolete/inconsistent database image.
+    integrity_check_with_options(&database, true, false).await
 }
 
 fn outcome(
@@ -550,10 +659,14 @@ async fn checkpoint_closed_database(path: &Path) -> Result<()> {
 }
 
 async fn integrity_check(path: &Path, read_only: bool) -> Result<()> {
+    integrity_check_with_options(path, read_only, read_only).await
+}
+
+async fn integrity_check_with_options(path: &Path, read_only: bool, immutable: bool) -> Result<()> {
     let options = SqliteConnectOptions::from_str(&sqlite_url(path))?
         .create_if_missing(false)
         .read_only(read_only)
-        .immutable(read_only);
+        .immutable(immutable);
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(options)
@@ -640,7 +753,7 @@ fn read_bounded_json<T: for<'de> Deserialize<'de>>(path: &Path, max: u64) -> Res
 fn write_epoch(path: &Path) -> Result<()> {
     let bytes = serde_json::to_vec(&EpochFile {
         schema_revision: 1,
-        runtime_epoch: "v0.20.0-m3".to_owned(),
+        runtime_epoch: zen_agent_domain::APPROVAL_AUTHORITY_RUNTIME_EPOCH.to_owned(),
         database_file: DATABASE_FILE.to_owned(),
     })?;
     require_absent_no_follow(path)?;

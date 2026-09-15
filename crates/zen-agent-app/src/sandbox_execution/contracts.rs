@@ -27,6 +27,7 @@ pub struct CoordinateExecutionRequest {
     pub plan: SandboxExecutionPlan,
     pub exec: SandboxExecRequest,
     pub expected_grant_scope_digest: Option<SecurityDigest>,
+    pub reusable_coverage: Option<zen_agent_domain::GrantCoverageRequest>,
     pub lease_nonce: LeaseNonce,
     pub owner_token: LeaseOwnerToken,
     pub expected_breaker_epoch: u64,

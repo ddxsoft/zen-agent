@@ -82,7 +82,12 @@ fn reusable_request(now: OffsetDateTime) -> ScopedApprovalRequestRecord {
         tool_descriptor_digest: digest('b'),
         risk_classes: BTreeSet::from([RiskClass::Read, RiskClass::WorkspaceWrite]),
         reason_codes: BTreeSet::from(["approval.required".to_owned()]),
-        summary: RedactedApprovalSummary::from_reusable_grant(&grant).unwrap(),
+        summary: zen_agent_domain::ApprovalPresentationV1::from_exact_binding(
+            "workspace.edit",
+            &digest('c'),
+            Some(&grant),
+        )
+        .unwrap(),
         backend: BackendKind::BrokeredInProcess,
         execution_plan_digest: digest('c'),
         candidate_grant_scope_digest: Some(grant.grant_scope_digest().clone()),
@@ -131,18 +136,23 @@ fn reusable_request_binding_rejects_every_presentation_substitution() {
     assert!(changed.validate(&policy).is_err());
 
     let mut changed = reusable_request(now);
-    changed.summary.safe_action = "read workspace".to_owned();
+    changed.summary.execution_summary.safe_action = "read workspace".to_owned();
     assert!(changed.validate(&policy).is_err());
 
     let mut changed = reusable_request(now);
-    changed.summary.mount_summary_json = "[]".to_owned();
+    changed
+        .summary
+        .reusable_scope_summary
+        .as_mut()
+        .unwrap()
+        .mount_summary_json = "[]".to_owned();
     assert!(changed.validate(&policy).is_err());
 }
 
 #[test]
 fn authority_version_and_stable_serde_labels_are_frozen() {
     assert_eq!(APPROVAL_AUTHORITY_SCHEMA_REVISION, 1);
-    assert_eq!(APPROVAL_AUTHORITY_RUNTIME_EPOCH, "v0.20.0-m3");
+    assert_eq!(APPROVAL_AUTHORITY_RUNTIME_EPOCH, "v0.20.0-m6");
     assert_eq!(
         serde_json::to_string(&ExecutionAuditState::StartAmbiguous).unwrap(),
         "\"start_ambiguous\""
