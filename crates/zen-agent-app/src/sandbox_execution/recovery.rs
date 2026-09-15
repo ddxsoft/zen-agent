@@ -2,8 +2,10 @@ use std::collections::BTreeSet;
 
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    AuditBreakerHealth, ExecutionAuditState, ExecutionIntentRecord, SandboxStartupReconcileRequest,
-    StartupRecoveryEntry, MAX_STARTUP_RECONCILE_ENTRIES,
+    AuditBreakerHealth, BrokeredOutputCandidateEvidence, BrokeredOutputStartupCandidate,
+    BrokeredOutputStartupReconcileRequest, ExecutionAuditState, ExecutionEffectKind,
+    ExecutionIntentRecord, SandboxStartupReconcileRequest, StartupRecoveryEntry,
+    MAX_STARTUP_RECONCILE_ENTRIES,
 };
 use zen_agent_ports::{AdvanceExecutionCommand, AdvanceExecutionOutcome, BreakerMutationOutcome};
 
@@ -61,7 +63,21 @@ impl CrashSafeExecutionCoordinator {
             summary.retained = summary.scanned;
             return Err(self.recovery_failure(summary, verified.epoch).await);
         }
-        let request = match recovery_request(&candidates) {
+        let process_candidates = candidates
+            .iter()
+            .filter(|candidate| candidate.effect_kind == ExecutionEffectKind::SandboxProcess)
+            .cloned()
+            .collect::<Vec<_>>();
+        let output_candidates = candidates
+            .iter()
+            .filter(|candidate| candidate.effect_kind == ExecutionEffectKind::BrokeredOutputApply)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !output_candidates.is_empty() && self.output.is_none() {
+            summary.retained = summary.scanned;
+            return Err(self.recovery_failure(summary, verified.epoch).await);
+        }
+        let request = match recovery_request(&process_candidates) {
             Ok(request) => request,
             Err(()) => {
                 summary.retained = summary.scanned;
@@ -91,8 +107,54 @@ impl CrashSafeExecutionCoordinator {
             .disposed_unclaimed_container_count()
             .saturating_add(report.disposed_unclaimed_filesystem_count());
 
+        if let Some(output) = self.output.as_ref() {
+            let output_request = match output_recovery_request(&output_candidates) {
+                Ok(request) => request,
+                Err(()) => {
+                    summary.retained = summary.scanned;
+                    return Err(self.recovery_failure(summary, verified.epoch).await);
+                }
+            };
+            let expected_ambiguous = output_candidates
+                .iter()
+                .filter(|candidate| {
+                    matches!(
+                        candidate.state,
+                        ExecutionAuditState::Starting | ExecutionAuditState::Running
+                    )
+                })
+                .count() as u64;
+            let expected_discarded = output_candidates
+                .iter()
+                .filter(|candidate| {
+                    candidate.state == ExecutionAuditState::Prepared
+                        && candidate.prepared_evidence.is_some()
+                })
+                .count() as u64;
+            let output_report = match output.reconcile_startup(output_request).await {
+                Ok(report)
+                    if report.inspected() == output_candidates.len() as u64
+                        && report.ambiguous() == expected_ambiguous
+                        && report.discarded() == expected_discarded =>
+                {
+                    report
+                }
+                _ => {
+                    summary.retained = summary.scanned;
+                    return Err(self.recovery_failure(summary, verified.epoch).await);
+                }
+            };
+            summary.disposed_unclaimed = summary
+                .disposed_unclaimed
+                .saturating_add(output_report.discarded())
+                .saturating_add(output_report.disposed_unclaimed());
+        }
+
+        let mut output_ambiguity = false;
         for candidate in &candidates {
-            let Some((next_state, reason)) = recovery_disposition(candidate.state) else {
+            let Some((next_state, reason)) =
+                recovery_disposition(candidate.effect_kind, candidate.state)
+            else {
                 summary.retained = summary.scanned.saturating_sub(summary.recovered);
                 return Err(self.recovery_failure(summary, verified.epoch).await);
             };
@@ -129,6 +191,16 @@ impl CrashSafeExecutionCoordinator {
                 return Err(self.recovery_failure(summary, verified.epoch).await);
             }
             summary.recovered += 1;
+            output_ambiguity |= candidate.effect_kind == ExecutionEffectKind::BrokeredOutputApply
+                && matches!(
+                    candidate.state,
+                    ExecutionAuditState::Starting | ExecutionAuditState::Running
+                );
+        }
+
+        if output_ambiguity {
+            summary.retained = summary.scanned.saturating_sub(summary.recovered);
+            return Err(self.recovery_failure(summary, verified.epoch).await);
         }
 
         let remaining = match self.authority.list_recovery_candidates(1).await {
@@ -157,6 +229,39 @@ impl CrashSafeExecutionCoordinator {
             .await;
         StartupRecoveryFailure::new(summary, error)
     }
+}
+
+fn output_recovery_request(
+    candidates: &[ExecutionIntentRecord],
+) -> Result<BrokeredOutputStartupReconcileRequest, ()> {
+    let entries = candidates
+        .iter()
+        .map(|candidate| {
+            let evidence = match candidate.state {
+                ExecutionAuditState::Intent => None,
+                ExecutionAuditState::Prepared
+                | ExecutionAuditState::Starting
+                | ExecutionAuditState::Running => Some(
+                    BrokeredOutputCandidateEvidence::restore_persistence_record(
+                        candidate.prepared_evidence.as_ref().ok_or(())?,
+                        &candidate.execution_id,
+                        &candidate.execution_plan_digest,
+                        &candidate.lease_nonce,
+                        &candidate.owner_token,
+                    )
+                    .map_err(|_| ())?,
+                ),
+                _ => return Err(()),
+            };
+            BrokeredOutputStartupCandidate::new(
+                candidate.execution_id.clone(),
+                candidate.state,
+                evidence,
+            )
+            .map_err(|_| ())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    BrokeredOutputStartupReconcileRequest::new(entries).map_err(|_| ())
 }
 
 fn recovery_request(
@@ -197,17 +302,26 @@ fn claimed_execution_ids(request: &SandboxStartupReconcileRequest) -> BTreeSet<S
         .collect()
 }
 
-fn recovery_disposition(state: ExecutionAuditState) -> Option<(ExecutionAuditState, &'static str)> {
-    match state {
-        ExecutionAuditState::Intent
-        | ExecutionAuditState::Prepared
-        | ExecutionAuditState::Running => {
-            Some((ExecutionAuditState::Aborted, REASON_RECOVERED_ABORTED))
-        }
-        ExecutionAuditState::Starting => {
-            Some((ExecutionAuditState::StartAmbiguous, REASON_START_AMBIGUOUS))
-        }
-        _ => None,
+fn recovery_disposition(
+    effect_kind: ExecutionEffectKind,
+    state: ExecutionAuditState,
+) -> Option<(ExecutionAuditState, &'static str)> {
+    match (effect_kind, state) {
+        (
+            ExecutionEffectKind::BrokeredOutputApply,
+            ExecutionAuditState::Starting | ExecutionAuditState::Running,
+        ) => Some((ExecutionAuditState::StartAmbiguous, REASON_START_AMBIGUOUS)),
+        (_, state) => match state {
+            ExecutionAuditState::Intent
+            | ExecutionAuditState::Prepared
+            | ExecutionAuditState::Running => {
+                Some((ExecutionAuditState::Aborted, REASON_RECOVERED_ABORTED))
+            }
+            ExecutionAuditState::Starting => {
+                Some((ExecutionAuditState::StartAmbiguous, REASON_START_AMBIGUOUS))
+            }
+            _ => None,
+        },
     }
 }
 

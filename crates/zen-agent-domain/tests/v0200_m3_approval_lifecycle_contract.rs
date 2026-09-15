@@ -303,6 +303,7 @@ fn execution_intent_debug_redacts_owner_token() {
     .unwrap();
     let record = ExecutionIntentRecord {
         execution_id: ExecutionIdentity::parse("550e8400-e29b-41d4-a716-446655440000").unwrap(),
+        effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
         request_id: ScopedApprovalRequestId::parse("550e8400-e29b-41d4-a716-446655440001").unwrap(),
         grant_id: None,
         execution_plan_digest: digest('a'),

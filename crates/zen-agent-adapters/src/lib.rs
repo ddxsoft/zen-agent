@@ -9,6 +9,8 @@ mod dependency_preparation;
 #[cfg(feature = "full")]
 mod extensions;
 #[cfg(feature = "full")]
+mod filesystem_broker;
+#[cfg(feature = "full")]
 mod knowledge;
 #[cfg(feature = "full")]
 mod llm;
@@ -79,6 +81,8 @@ pub use extensions::{
     NormalizedRemoteRegistryIndex, StaticExtensionCatalog, WorkspaceSkillTargetPlan,
     WorkspaceSkillTargetPolicy, WorkspaceSkillTargetPolicyError,
 };
+#[cfg(feature = "full")]
+pub use filesystem_broker::FilesystemWorkspaceOutputBroker;
 #[cfg(feature = "full")]
 pub use knowledge::{
     filesystem_knowledge_capabilities, filesystem_knowledge_registration,

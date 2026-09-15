@@ -11,6 +11,8 @@
     "sandbox.image_unavailable",
     "sandbox.lease_state_invalid",
     "sandbox.network_denied",
+    "sandbox.output_apply_ambiguous",
+    "sandbox.output_apply_conflict",
     "sandbox.output_limit_exceeded",
     "sandbox.reconcile_failed",
     "sandbox.resource_identity_changed",

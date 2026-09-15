@@ -1,0 +1,528 @@
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use time::OffsetDateTime;
+use tokio_util::sync::CancellationToken;
+use zen_agent_adapters::{migrate_approval_authority_v0200, SqliteApprovalAuthorityStore};
+use zen_agent_domain::{
+    ApprovalGrantId, ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy, BackendGeneration,
+    BackendKind, BrokeredOutputApplyPlan, BrokeredOutputApplyPlanInput,
+    BrokeredOutputCandidateEvidence, BrokeredOutputMutation, BrokeredOutputPreview,
+    BrokeredOutputStartupReconcileReport, BrokeredOutputStartupReconcileRequest,
+    ExecutionAuditState, ExecutionEffectKind, ExecutionIdentity, ExecutionOrigin,
+    RedactedApprovalSummary, ResourceBinding, ResourceIdentity, RiskClass, SandboxArtifactIdentity,
+    SandboxErrorCode, SandboxRuntimeError, ScopedApprovalRequestId, ScopedApprovalRequestRecord,
+    SecurityDigest, SessionId, TaskId, WorkspaceOutputApplyResult,
+    WorkspaceOutputApplyRuntimeRequest,
+};
+use zen_agent_ports::{
+    ApprovalAuthorityStorePort, ApprovalDecision, BreakerMutationOutcome,
+    CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
+    ExecutionAuthority, WorkspaceOutputApplyPort,
+};
+
+use crate::sandbox_execution::{BrokeredOutputApplyRequest, CrashSafeExecutionCoordinator};
+
+use super::support::ScriptedSandboxRuntime;
+use crate::sandbox_execution::coordinator::EffectAdmissionGate;
+
+fn digest(character: char) -> SecurityDigest {
+    SecurityDigest::parse(format!("sha256:{}", character.to_string().repeat(64))).unwrap()
+}
+
+pub(crate) fn fixture() -> BrokeredOutputApplyRequest {
+    let source_execution_id = ExecutionIdentity::new();
+    let candidate = BrokeredOutputCandidateEvidence::new(
+        source_execution_id.clone(),
+        digest('a'),
+        SandboxArtifactIdentity::parse(format!("docker-output-v1:{source_execution_id}")).unwrap(),
+        digest('b'),
+        BackendGeneration::new(1).unwrap(),
+        2,
+        1024,
+    )
+    .unwrap();
+    let plan = BrokeredOutputApplyPlan::new(BrokeredOutputApplyPlanInput {
+        source_execution_id,
+        candidate_digest: candidate.candidate_digest().clone(),
+        candidate_evidence_digest: candidate.evidence_digest().clone(),
+        workspace_id: "workspace-a".to_owned(),
+        workspace_root: ResourceBinding::new(
+            "/workspace",
+            ResourceIdentity::linux(1, 1, 1, 1, None).unwrap(),
+        )
+        .unwrap(),
+        mutations: vec![BrokeredOutputMutation::Create {
+            relative_path: "result.txt".to_owned(),
+            source_digest: digest('c'),
+            max_bytes: 64,
+        }],
+        max_files: 1,
+        max_total_bytes: 1024,
+    })
+    .unwrap();
+    BrokeredOutputApplyRequest {
+        authority: ExecutionAuthority::Once {
+            request_id: ScopedApprovalRequestId::new(),
+        },
+        execution_id: ExecutionIdentity::new(),
+        plan,
+        candidate,
+        expected_breaker_epoch: 0,
+        ttl_policy: ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap(),
+        cancellation: CancellationToken::new(),
+    }
+}
+
+#[test]
+fn output_request_accepts_only_matching_once_authority_before_intent() {
+    let mut request = fixture();
+    assert!(request.validate_before_intent().is_ok());
+
+    request.authority = ExecutionAuthority::Reusable {
+        request_id: ScopedApprovalRequestId::new(),
+        grant_id: ApprovalGrantId::new(),
+    };
+    assert!(request.validate_before_intent().is_err());
+}
+
+#[test]
+fn output_request_rejects_candidate_substitution_before_intent() {
+    let mut request = fixture();
+    request.candidate = BrokeredOutputCandidateEvidence::new(
+        request.candidate.source_execution_id().clone(),
+        digest('d'),
+        request.candidate.opaque_locator().clone(),
+        request.candidate.service_root_authority_digest().clone(),
+        request.candidate.backend_generation(),
+        request.candidate.max_entries(),
+        request.candidate.max_total_bytes(),
+    )
+    .unwrap();
+    assert!(request.validate_before_intent().is_err());
+}
+
+async fn approved_store(
+    request: &BrokeredOutputApplyRequest,
+    risk: RiskClass,
+    backend: BackendKind,
+) -> (tempfile::TempDir, Arc<SqliteApprovalAuthorityStore>) {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("m5-output-approval.db");
+    migrate_approval_authority_v0200(&database).await.unwrap();
+    let store = Arc::new(
+        SqliteApprovalAuthorityStore::connect_v0200_fenced(&database, request.ttl_policy.clone())
+            .await
+            .unwrap(),
+    );
+    assert!(matches!(
+        store
+            .verify_startup_audit_health(0, OffsetDateTime::now_utc())
+            .await
+            .unwrap(),
+        BreakerMutationOutcome::AlreadyApplied(_)
+    ));
+    let ExecutionAuthority::Once { request_id } = &request.authority else {
+        panic!("fixture uses once authority");
+    };
+    let now = OffsetDateTime::now_utc();
+    let approval = ScopedApprovalRequestRecord {
+        request_id: request_id.clone(),
+        requested_execution_id: request.execution_id.clone(),
+        task_id: TaskId(uuid::Uuid::new_v4()),
+        session_id: SessionId(uuid::Uuid::new_v4()),
+        turn_id: format!("turn-{}", uuid::Uuid::new_v4()),
+        tool_call_id: format!("call-{}", uuid::Uuid::new_v4()),
+        origin: ExecutionOrigin::LocalInteractive,
+        operator_routing_identity: "local-user".to_owned(),
+        tool_name: "brokered.output.apply".to_owned(),
+        tool_descriptor_digest: digest('e'),
+        risk_classes: [risk].into_iter().collect(),
+        reason_codes: ["approval.required".to_owned()].into_iter().collect(),
+        summary: RedactedApprovalSummary::new("apply sandbox output", "{}", "{}", "{}", "{}", "[]")
+            .unwrap(),
+        backend,
+        execution_plan_digest: request.plan.execution_plan_digest().clone(),
+        candidate_grant_scope_digest: None,
+        candidate_grant_scope_json: None,
+        requested_scope: ApprovalScope::Once,
+        legal_scopes: [ApprovalScope::Once].into_iter().collect(),
+        effective_scope: None,
+        policy_revision: "policy-v1".to_owned(),
+        state: ApprovalRequestLifecycle::Pending,
+        expires_at: now + time::Duration::minutes(10),
+        decision_actor: None,
+        decision_note: None,
+        created_at: now,
+        updated_at: now,
+    };
+    assert!(matches!(
+        store.create_scoped_request(approval.clone()).await.unwrap(),
+        CreateScopedApprovalOutcome::Created(_)
+    ));
+    assert!(matches!(
+        store
+            .decide_scoped_request(DecideScopedApprovalCommand {
+                request_id: request_id.clone(),
+                expected_updated_at: approval.updated_at,
+                decision: ApprovalDecision::Approve,
+                actor: "operator-a".to_owned(),
+                note: "approve once".to_owned(),
+                ttl_policy: request.ttl_policy.clone(),
+                now: now + time::Duration::seconds(1),
+            })
+            .await
+            .unwrap(),
+        DecideScopedApprovalOutcome::Resolved(_)
+    ));
+    (directory, store)
+}
+
+#[tokio::test]
+async fn output_preflight_requires_matching_real_m3_workspace_write_approval() {
+    let request = fixture();
+    let (_directory, store) = approved_store(
+        &request,
+        RiskClass::WorkspaceWrite,
+        BackendKind::BrokeredInProcess,
+    )
+    .await;
+    let now = OffsetDateTime::now_utc();
+
+    assert!(request
+        .validate_approved_once(store.as_ref(), now)
+        .await
+        .is_ok());
+    assert!(store.list_recovery_candidates(1).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn process_risk_approval_cannot_be_substituted_for_output_apply() {
+    let request = fixture();
+    let (_directory, store) =
+        approved_store(&request, RiskClass::ProcessExecute, BackendKind::Docker).await;
+
+    assert!(request
+        .validate_approved_once(store.as_ref(), OffsetDateTime::now_utc())
+        .await
+        .is_err());
+    assert!(store.list_recovery_candidates(1).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn approved_output_execution_and_plan_cannot_be_substituted() {
+    let mut changed_execution = fixture();
+    let (_directory, store) = approved_store(
+        &changed_execution,
+        RiskClass::WorkspaceWrite,
+        BackendKind::BrokeredInProcess,
+    )
+    .await;
+    changed_execution.execution_id = ExecutionIdentity::new();
+    assert!(changed_execution
+        .validate_approved_once(store.as_ref(), OffsetDateTime::now_utc())
+        .await
+        .is_err());
+    assert!(store.list_recovery_candidates(1).await.unwrap().is_empty());
+
+    let mut changed_plan = fixture();
+    let (_directory, store) = approved_store(
+        &changed_plan,
+        RiskClass::WorkspaceWrite,
+        BackendKind::BrokeredInProcess,
+    )
+    .await;
+    changed_plan.plan = BrokeredOutputApplyPlan::new(BrokeredOutputApplyPlanInput {
+        source_execution_id: changed_plan.candidate.source_execution_id().clone(),
+        candidate_digest: changed_plan.candidate.candidate_digest().clone(),
+        candidate_evidence_digest: changed_plan.candidate.evidence_digest().clone(),
+        workspace_id: "workspace-a".to_owned(),
+        workspace_root: ResourceBinding::new(
+            "/workspace",
+            ResourceIdentity::linux(1, 1, 1, 1, None).unwrap(),
+        )
+        .unwrap(),
+        mutations: vec![BrokeredOutputMutation::Create {
+            relative_path: "different.txt".to_owned(),
+            source_digest: digest('c'),
+            max_bytes: 64,
+        }],
+        max_files: 1,
+        max_total_bytes: 1024,
+    })
+    .unwrap();
+    assert!(changed_plan
+        .validate_approved_once(store.as_ref(), OffsetDateTime::now_utc())
+        .await
+        .is_err());
+    assert!(store.list_recovery_candidates(1).await.unwrap().is_empty());
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputCall {
+    Apply,
+    Discard,
+    Reconcile,
+}
+
+pub(crate) struct ScriptedOutputBroker {
+    calls: Mutex<Vec<OutputCall>>,
+    apply: Mutex<VecDeque<Result<WorkspaceOutputApplyResult, SandboxRuntimeError>>>,
+    reconcile: Mutex<VecDeque<Result<BrokeredOutputStartupReconcileReport, SandboxRuntimeError>>>,
+}
+
+impl ScriptedOutputBroker {
+    pub(crate) fn new(
+        apply: Vec<Result<WorkspaceOutputApplyResult, SandboxRuntimeError>>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            calls: Mutex::new(Vec::new()),
+            apply: Mutex::new(apply.into()),
+            reconcile: Mutex::new(VecDeque::new()),
+        })
+    }
+
+    pub(crate) fn with_reconcile(
+        mut self: Arc<Self>,
+        reconcile: Vec<Result<BrokeredOutputStartupReconcileReport, SandboxRuntimeError>>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self).unwrap().reconcile = Mutex::new(reconcile.into());
+        self
+    }
+
+    pub(crate) fn calls(&self) -> Vec<OutputCall> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl WorkspaceOutputApplyPort for ScriptedOutputBroker {
+    async fn preview(
+        &self,
+        candidate: &BrokeredOutputCandidateEvidence,
+    ) -> Result<BrokeredOutputPreview, SandboxRuntimeError> {
+        Ok(BrokeredOutputPreview::from_candidate(candidate))
+    }
+
+    async fn apply_once(
+        &self,
+        _: WorkspaceOutputApplyRuntimeRequest,
+    ) -> Result<WorkspaceOutputApplyResult, SandboxRuntimeError> {
+        self.calls.lock().unwrap().push(OutputCall::Apply);
+        self.apply.lock().unwrap().pop_front().unwrap_or_else(|| {
+            Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ))
+        })
+    }
+
+    async fn discard(
+        &self,
+        _: &BrokeredOutputCandidateEvidence,
+    ) -> Result<(), SandboxRuntimeError> {
+        self.calls.lock().unwrap().push(OutputCall::Discard);
+        Ok(())
+    }
+
+    async fn reconcile_startup(
+        &self,
+        _: BrokeredOutputStartupReconcileRequest,
+    ) -> Result<BrokeredOutputStartupReconcileReport, SandboxRuntimeError> {
+        self.calls.lock().unwrap().push(OutputCall::Reconcile);
+        self.reconcile
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| {
+                BrokeredOutputStartupReconcileReport::new(0, 0, 0, 0).map_err(|_| {
+                    SandboxRuntimeError::from_code(SandboxErrorCode::ResourceIdentityChanged)
+                })
+            })
+    }
+}
+
+fn coordinator(
+    store: Arc<SqliteApprovalAuthorityStore>,
+    output: Arc<ScriptedOutputBroker>,
+) -> CrashSafeExecutionCoordinator {
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    CrashSafeExecutionCoordinator::new(
+        store,
+        ScriptedSandboxRuntime::new(vec![], vec![], vec![], vec![]),
+        gate,
+    )
+    .with_output_broker(output)
+}
+
+#[tokio::test]
+async fn output_apply_records_independent_once_lifecycle_and_calls_broker_once() {
+    let request = fixture();
+    let execution_id = request.execution_id.clone();
+    let (_directory, store) = approved_store(
+        &request,
+        RiskClass::WorkspaceWrite,
+        BackendKind::BrokeredInProcess,
+    )
+    .await;
+    let output = ScriptedOutputBroker::new(vec![Ok(WorkspaceOutputApplyResult::new(vec![
+        "result.txt".to_owned(),
+    ])
+    .unwrap())]);
+
+    let result = coordinator(store.clone(), output.clone())
+        .apply_brokered_output(request)
+        .await
+        .unwrap();
+
+    assert_eq!(output.calls(), [OutputCall::Apply]);
+    assert_eq!(result.execution.state, ExecutionAuditState::Succeeded);
+    assert_eq!(
+        result.execution.effect_kind,
+        ExecutionEffectKind::BrokeredOutputApply
+    );
+    let persisted = store
+        .get_execution_intent(&execution_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted.state, ExecutionAuditState::Succeeded);
+    assert_eq!(
+        persisted.effect_kind,
+        ExecutionEffectKind::BrokeredOutputApply
+    );
+}
+
+#[tokio::test]
+async fn output_conflict_is_failed_without_retry_and_candidate_is_discarded() {
+    let request = fixture();
+    let execution_id = request.execution_id.clone();
+    let (_directory, store) = approved_store(
+        &request,
+        RiskClass::WorkspaceWrite,
+        BackendKind::BrokeredInProcess,
+    )
+    .await;
+    let output = ScriptedOutputBroker::new(vec![Err(SandboxRuntimeError::from_code(
+        SandboxErrorCode::OutputApplyConflict,
+    ))]);
+
+    let error = coordinator(store.clone(), output.clone())
+        .apply_brokered_output(request)
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.code(),
+        crate::sandbox_execution::CoordinatorErrorCode::Runtime(
+            SandboxErrorCode::OutputApplyConflict
+        )
+    );
+    assert_eq!(output.calls(), [OutputCall::Apply, OutputCall::Discard]);
+    assert_eq!(
+        store
+            .get_execution_intent(&execution_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        ExecutionAuditState::Failed
+    );
+}
+
+#[tokio::test]
+async fn output_ambiguity_is_never_retried_and_opens_breaker() {
+    let request = fixture();
+    let execution_id = request.execution_id.clone();
+    let (_directory, store) = approved_store(
+        &request,
+        RiskClass::WorkspaceWrite,
+        BackendKind::BrokeredInProcess,
+    )
+    .await;
+    let output = ScriptedOutputBroker::new(vec![Err(SandboxRuntimeError::from_code(
+        SandboxErrorCode::OutputApplyAmbiguous,
+    ))]);
+
+    assert!(coordinator(store.clone(), output.clone())
+        .apply_brokered_output(request)
+        .await
+        .is_err());
+
+    assert_eq!(output.calls(), [OutputCall::Apply]);
+    assert_eq!(
+        store
+            .get_execution_intent(&execution_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        ExecutionAuditState::StartAmbiguous
+    );
+    assert_eq!(
+        store.load_effect_admission().await.unwrap().health,
+        zen_agent_domain::AuditBreakerHealth::Open
+    );
+}
+
+#[tokio::test]
+async fn mismatched_applied_paths_are_ambiguous_and_open_breaker() {
+    let request = fixture();
+    let execution_id = request.execution_id.clone();
+    let (_directory, store) = approved_store(
+        &request,
+        RiskClass::WorkspaceWrite,
+        BackendKind::BrokeredInProcess,
+    )
+    .await;
+    let output = ScriptedOutputBroker::new(vec![Ok(WorkspaceOutputApplyResult::new(vec![
+        "other.txt".to_owned(),
+    ])
+    .unwrap())]);
+
+    assert!(coordinator(store.clone(), output.clone())
+        .apply_brokered_output(request)
+        .await
+        .is_err());
+
+    assert_eq!(output.calls(), [OutputCall::Apply]);
+    assert_eq!(
+        store
+            .get_execution_intent(&execution_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        ExecutionAuditState::StartAmbiguous
+    );
+    assert_eq!(
+        store.load_effect_admission().await.unwrap().health,
+        zen_agent_domain::AuditBreakerHealth::Open
+    );
+}
+
+#[tokio::test]
+async fn stale_breaker_epoch_rejects_output_before_intent_or_broker_call() {
+    let mut request = fixture();
+    let (_directory, store) = approved_store(
+        &request,
+        RiskClass::WorkspaceWrite,
+        BackendKind::BrokeredInProcess,
+    )
+    .await;
+    request.expected_breaker_epoch = 1;
+    let output = ScriptedOutputBroker::new(Vec::new());
+
+    let error = coordinator(store.clone(), output.clone())
+        .apply_brokered_output(request)
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.code(),
+        crate::sandbox_execution::CoordinatorErrorCode::AdmissionDenied
+    );
+    assert!(output.calls().is_empty());
+    assert!(store.list_recovery_candidates(1).await.unwrap().is_empty());
+}

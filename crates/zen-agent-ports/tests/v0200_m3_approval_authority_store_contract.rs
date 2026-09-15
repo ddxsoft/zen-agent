@@ -150,6 +150,7 @@ fn approval_commands_debug_redacts_owner_token_and_prepared_bytes() {
     let begin = BeginExecutionIntentCommand {
         authority: ExecutionAuthority::Once { request_id },
         execution_id: execution_id.clone(),
+        effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
         execution_plan_digest: digest,
         expected_grant_scope_digest: None,
         lease_nonce: LeaseNonce::parse("0123456789abcdef0123456789abcdef").unwrap(),

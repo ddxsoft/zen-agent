@@ -128,6 +128,7 @@ async fn create_prepared_once(
                 request_id: approved.request_id.clone(),
             },
             execution_id: approved.requested_execution_id.clone(),
+            effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
             execution_plan_digest: approved.execution_plan_digest.clone(),
             expected_grant_scope_digest: None,
             lease_nonce: zen_agent_domain::LeaseNonce::parse("0123456789abcdef0123456789abcdef")

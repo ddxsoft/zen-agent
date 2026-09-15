@@ -11,11 +11,11 @@ use zen_agent_adapters::{
 use zen_agent_domain::{
     ApprovalMode, ApprovalRequestId, ApprovalRequestLifecycle, ApprovalRequestRecord,
     ApprovalRequestState, ApprovalScope, ApprovalSource, ApprovalTtlPolicy, BackendKind,
-    EnvironmentPolicy, ExecutionIdentity, ExecutionOrigin, GrantCoverageRequest, GrantScope,
-    GrantScopeInput, McpApprovalBindingDigest, McpApprovalConsumeOutcome, MountAccess, MountRule,
-    NetworkMode, RedactedApprovalSummary, RememberedApprovalDecision, ResourceBinding,
-    ResourceIdentity, ResourceLimits, RiskClass, ScopedApprovalRequestId,
-    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
+    EnvironmentPolicy, ExecutionEffectKind, ExecutionIdentity, ExecutionOrigin,
+    GrantCoverageRequest, GrantScope, GrantScopeInput, McpApprovalBindingDigest,
+    McpApprovalConsumeOutcome, MountAccess, MountRule, NetworkMode, RedactedApprovalSummary,
+    RememberedApprovalDecision, ResourceBinding, ResourceIdentity, ResourceLimits, RiskClass,
+    ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
 };
 use zen_agent_ports::{
     AdvanceExecutionCommand, AdvanceExecutionOutcome, ApprovalAuthorityStorePort, ApprovalDecision,
@@ -1145,6 +1145,7 @@ fn begin_once_command(
             request_id: request.request_id.clone(),
         },
         execution_id: request.requested_execution_id.clone(),
+        effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
         execution_plan_digest: plan_digest,
         expected_grant_scope_digest: None,
         lease_nonce: zen_agent_domain::LeaseNonce::parse("0123456789abcdef0123456789abcdef")
@@ -1170,6 +1171,7 @@ fn begin_reusable_command(
             grant_id,
         },
         execution_id,
+        effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
         execution_plan_digest: request.execution_plan_digest.clone(),
         expected_grant_scope_digest: Some(grant_digest),
         lease_nonce: zen_agent_domain::LeaseNonce::parse(nonce).unwrap(),
@@ -1469,6 +1471,64 @@ async fn intent_once_is_atomic_idempotent_and_rolls_back_before_audit_fault() ->
 }
 
 #[tokio::test]
+async fn m5_effect_kind_round_trips_and_upgrades_existing_dev_rows() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!("sqlite://{}", dir.path().join("effect-kind.db").display());
+    let pool = authority_pool(&url).await?;
+    let store = authority_store(&url).await?;
+    verify_closed_admission(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
+    let approved = approve_once(&store, time::OffsetDateTime::UNIX_EPOCH).await?;
+    let command = begin_once_command(&approved, approved.execution_plan_digest.clone());
+    let execution_id = command.execution_id.clone();
+    assert!(matches!(
+        store.begin_execution_intent(command).await?,
+        BeginExecutionIntentOutcome::Created(ref record)
+            if record.effect_kind == ExecutionEffectKind::SandboxProcess
+    ));
+
+    drop(store);
+    pool.close().await;
+    let outcome = migrate_approval_authority_v0200(&configured_path(&url)?).await?;
+    let old_pool = raw_pool(&format!("sqlite://{}", outcome.database_path.display())).await?;
+    sqlx::query("ALTER TABLE execution_intents_v1 DROP COLUMN effect_kind")
+        .execute(&old_pool)
+        .await?;
+    old_pool.close().await;
+    let upgraded = authority_store(&url).await?;
+    assert_eq!(
+        upgraded
+            .get_execution_intent(&execution_id)
+            .await?
+            .unwrap()
+            .effect_kind,
+        ExecutionEffectKind::SandboxProcess,
+        "pre-M5 dev rows migrate explicitly to the process effect kind",
+    );
+    verify_closed_admission(&upgraded, time::OffsetDateTime::UNIX_EPOCH).await?;
+    let output_approval = approve_once(&upgraded, time::OffsetDateTime::UNIX_EPOCH).await?;
+    let mut output = begin_once_command(
+        &output_approval,
+        output_approval.execution_plan_digest.clone(),
+    );
+    output.effect_kind = ExecutionEffectKind::BrokeredOutputApply;
+    let output_execution_id = output.execution_id.clone();
+    assert!(matches!(
+        upgraded.begin_execution_intent(output).await?,
+        BeginExecutionIntentOutcome::Created(ref record)
+            if record.effect_kind == ExecutionEffectKind::BrokeredOutputApply
+    ));
+    assert_eq!(
+        upgraded
+            .get_execution_intent(&output_execution_id)
+            .await?
+            .unwrap()
+            .effect_kind,
+        ExecutionEffectKind::BrokeredOutputApply
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn intent_reusable_counts_only_distinct_execution_identities() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let url = format!(
@@ -1763,7 +1823,7 @@ async fn schema_is_separate_fenced_and_uses_exact_tables_and_pragmas() -> Result
         ),
         (
             "execution_intents_v1",
-            "execution_id request_id grant_id execution_plan_digest grant_scope_digest lifecycle_state state_revision lease_nonce owner_token_secret prepared_evidence_bytes prepared_evidence_digest activation_attempted_at final_reason_code created_at updated_at",
+            "execution_id effect_kind request_id grant_id execution_plan_digest grant_scope_digest lifecycle_state state_revision lease_nonce owner_token_secret prepared_evidence_bytes prepared_evidence_digest activation_attempted_at final_reason_code created_at updated_at",
         ),
         (
             "execution_audit_events_v1",

@@ -66,6 +66,7 @@ mod task_store;
 mod tool_call_store;
 mod tool_executor;
 mod tool_registry;
+mod workspace_output_apply;
 mod workspace_reduction_policy_store;
 
 use zen_agent_domain::WorkspaceId;
@@ -293,6 +294,7 @@ pub use tool_executor::{
     ToolOutputCompactorPort,
 };
 pub use tool_registry::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
+pub use workspace_output_apply::WorkspaceOutputApplyPort;
 pub use workspace_reduction_policy_store::{
     WorkspaceReductionPolicyOverrideRecord, WorkspaceReductionPolicyStorePort,
 };

@@ -4096,6 +4096,7 @@ pub(crate) async fn apply_v0200_authority_schema(pool: &SqlitePool) -> Result<()
 
         CREATE TABLE IF NOT EXISTS execution_intents_v1 (
             execution_id TEXT PRIMARY KEY,
+            effect_kind TEXT NOT NULL DEFAULT 'SANDBOX_PROCESS' CHECK(effect_kind IN ('SANDBOX_PROCESS','BROKERED_OUTPUT_APPLY')),
             request_id TEXT NOT NULL,
             grant_id TEXT,
             execution_plan_digest TEXT NOT NULL CHECK(length(execution_plan_digest) = 71 AND substr(execution_plan_digest, 1, 7) = 'sha256:' AND substr(execution_plan_digest, 8) NOT GLOB '*[^0-9a-f]*'),
@@ -4172,6 +4173,13 @@ pub(crate) async fn apply_v0200_authority_schema(pool: &SqlitePool) -> Result<()
         "#,
     )
     .execute(pool)
+    .await?;
+    ensure_column(
+        pool,
+        "execution_intents_v1",
+        "effect_kind",
+        "TEXT NOT NULL DEFAULT 'SANDBOX_PROCESS' CHECK(effect_kind IN ('SANDBOX_PROCESS','BROKERED_OUTPUT_APPLY'))",
+    )
     .await?;
     Ok(())
 }

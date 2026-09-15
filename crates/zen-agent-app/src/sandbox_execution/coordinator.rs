@@ -5,23 +5,26 @@ use std::sync::{
 
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    BoundedStdioExchange, BoundedStdioReply, ExecutionAuditState, ExecutionIntentRecord,
-    ExecutionMode, ReconcileOutcome, ReconcileRequest, SandboxErrorCode, SandboxLease,
-    SandboxLeaseId, SandboxPrepareRequest, SandboxRuntimeError, SandboxTermination,
+    BoundedStdioExchange, BoundedStdioReply, ExecutionAuditState, ExecutionEffectKind,
+    ExecutionIntentRecord, ExecutionMode, LeaseNonce, LeaseOwnerToken, ReconcileOutcome,
+    ReconcileRequest, SandboxErrorCode, SandboxLease, SandboxLeaseId, SandboxPrepareRequest,
+    SandboxRuntimeError, SandboxTermination, WorkspaceOutputApplyRuntimeRequest,
 };
 use zen_agent_ports::{
     AdvanceExecutionCommand, AdvanceExecutionOutcome, ApprovalAuthorityStorePort,
     BeginExecutionIntentCommand, BeginExecutionIntentOutcome, EffectAdmissionOutcome,
-    OpenAuditBreakerCommand, SandboxRuntimePort,
+    OpenAuditBreakerCommand, SandboxRuntimePort, WorkspaceOutputApplyPort,
 };
 
 use super::contracts::{
-    CoordinateExecutionRequest, CoordinatedOneShotResult, CoordinatedProcessSession,
-    CoordinatorError, CoordinatorErrorCode, ProcessSessionDisposition, REASON_ADMISSION_DENIED,
-    REASON_AUDIT_UNAVAILABLE, REASON_CANCELLED, REASON_CLEANUP_FAILED, REASON_NONZERO_EXIT,
-    REASON_RECOVERY_REQUIRED, REASON_RUNTIME_FAILED, REASON_START_AMBIGUOUS, REASON_STATE_CONFLICT,
+    CoordinateExecutionRequest, CoordinatedOneShotResult, CoordinatedOutputApplyResult,
+    CoordinatedProcessSession, CoordinatorError, CoordinatorErrorCode, ProcessSessionDisposition,
+    REASON_ADMISSION_DENIED, REASON_AUDIT_UNAVAILABLE, REASON_CANCELLED, REASON_CLEANUP_FAILED,
+    REASON_NONZERO_EXIT, REASON_OUTPUT_APPLY_CONFLICT, REASON_RECOVERY_REQUIRED,
+    REASON_RUNTIME_FAILED, REASON_START_AMBIGUOUS, REASON_STATE_CONFLICT,
     REASON_TERMINAL_AUDIT_FAILED,
 };
+use super::output_broker::BrokeredOutputApplyRequest;
 
 pub(crate) struct EffectAdmissionGate {
     startup_complete: AtomicBool,
@@ -58,6 +61,7 @@ impl EffectAdmissionGate {
 pub struct CrashSafeExecutionCoordinator {
     pub(crate) authority: Arc<dyn ApprovalAuthorityStorePort>,
     pub(crate) runtime: Arc<dyn SandboxRuntimePort>,
+    pub(crate) output: Option<Arc<dyn WorkspaceOutputApplyPort>>,
     pub(crate) gate: Arc<EffectAdmissionGate>,
 }
 
@@ -72,7 +76,285 @@ impl CrashSafeExecutionCoordinator {
         Self {
             authority,
             runtime,
+            output: None,
             gate,
+        }
+    }
+
+    pub(crate) fn with_output_broker(mut self, output: Arc<dyn WorkspaceOutputApplyPort>) -> Self {
+        self.output = Some(output);
+        self
+    }
+
+    pub async fn apply_brokered_output(
+        &self,
+        request: BrokeredOutputApplyRequest,
+    ) -> Result<CoordinatedOutputApplyResult, CoordinatorError> {
+        request
+            .validate_approved_once(self.authority.as_ref(), OffsetDateTime::now_utc())
+            .await?;
+        self.require_local_admission()?;
+        self.check_persistent_admission(request.expected_breaker_epoch)
+            .await?;
+        let output = self.output.clone().ok_or_else(|| {
+            coordinator_error(
+                CoordinatorErrorCode::Runtime(SandboxErrorCode::BackendUnavailable),
+                REASON_RUNTIME_FAILED,
+            )
+        })?;
+        let lease_nonce =
+            LeaseNonce::parse(uuid::Uuid::new_v4().simple().to_string()).map_err(runtime_error)?;
+        let owner_token = LeaseOwnerToken::parse(uuid::Uuid::new_v4().simple().to_string())
+            .map_err(runtime_error)?;
+        let runtime_request = WorkspaceOutputApplyRuntimeRequest::new(
+            request.candidate.clone(),
+            request.plan.clone(),
+        )
+        .map_err(|_| {
+            coordinator_error(CoordinatorErrorCode::StateConflict, REASON_STATE_CONFLICT)
+        })?;
+        let evidence = request
+            .candidate
+            .persistence_record(
+                &request.execution_id,
+                request.plan.execution_plan_digest(),
+                &lease_nonce,
+                &owner_token,
+            )
+            .map_err(runtime_error)?;
+        let intent = self
+            .authority
+            .begin_execution_intent(BeginExecutionIntentCommand {
+                authority: request.authority.clone(),
+                execution_id: request.execution_id.clone(),
+                effect_kind: ExecutionEffectKind::BrokeredOutputApply,
+                execution_plan_digest: request.plan.execution_plan_digest().clone(),
+                expected_grant_scope_digest: None,
+                lease_nonce: lease_nonce.clone(),
+                owner_token: owner_token.clone(),
+                expected_breaker_epoch: request.expected_breaker_epoch,
+                ttl_policy: request.ttl_policy.clone(),
+                now: OffsetDateTime::now_utc(),
+            })
+            .await
+            .map_err(|_| {
+                coordinator_error(
+                    CoordinatorErrorCode::AuthorityUnavailable,
+                    REASON_AUDIT_UNAVAILABLE,
+                )
+            })?;
+        let intent = match intent {
+            BeginExecutionIntentOutcome::Created(record) => record,
+            BeginExecutionIntentOutcome::Duplicate(record) if record.state.is_terminal() => {
+                return Err(coordinator_error(
+                    CoordinatorErrorCode::AlreadyRecorded,
+                    REASON_RECOVERY_REQUIRED,
+                ));
+            }
+            BeginExecutionIntentOutcome::Duplicate(_) => {
+                return Err(coordinator_error(
+                    CoordinatorErrorCode::RecoveryRequired,
+                    REASON_RECOVERY_REQUIRED,
+                ));
+            }
+            BeginExecutionIntentOutcome::AdmissionDenied(_) => {
+                return Err(coordinator_error(
+                    CoordinatorErrorCode::AdmissionDenied,
+                    REASON_ADMISSION_DENIED,
+                ));
+            }
+            BeginExecutionIntentOutcome::AuthorityUnavailable
+            | BeginExecutionIntentOutcome::Expired
+            | BeginExecutionIntentOutcome::Revoked
+            | BeginExecutionIntentOutcome::DigestMismatch => {
+                return Err(coordinator_error(
+                    CoordinatorErrorCode::AuthorityUnavailable,
+                    REASON_AUDIT_UNAVAILABLE,
+                ));
+            }
+            BeginExecutionIntentOutcome::Conflict => {
+                return Err(coordinator_error(
+                    CoordinatorErrorCode::StateConflict,
+                    REASON_STATE_CONFLICT,
+                ));
+            }
+        };
+        let prepared = match self
+            .advance(
+                &intent,
+                ExecutionAuditState::Prepared,
+                Some(evidence),
+                None,
+                None,
+            )
+            .await
+        {
+            Ok(record) => record,
+            Err(_) => {
+                if output.discard(&request.candidate).await.is_err() {
+                    return Err(self
+                        .fail_closed(
+                            Some(intent.execution_id.clone()),
+                            None,
+                            request.expected_breaker_epoch,
+                            REASON_CLEANUP_FAILED,
+                        )
+                        .await);
+                }
+                return Err(coordinator_error(
+                    CoordinatorErrorCode::AuditUnavailable,
+                    REASON_AUDIT_UNAVAILABLE,
+                ));
+            }
+        };
+        if request.cancellation.is_cancelled() {
+            if output.discard(&request.candidate).await.is_err() {
+                return Err(self
+                    .fail_closed(
+                        Some(prepared.execution_id.clone()),
+                        None,
+                        request.expected_breaker_epoch,
+                        REASON_CLEANUP_FAILED,
+                    )
+                    .await);
+            }
+            self.record_terminal(
+                &prepared,
+                ExecutionAuditState::Aborted,
+                Some(REASON_CANCELLED),
+                request.expected_breaker_epoch,
+            )
+            .await?;
+            return Err(coordinator_error(
+                CoordinatorErrorCode::StateConflict,
+                REASON_CANCELLED,
+            ));
+        }
+        let starting = match self
+            .begin_starting(&prepared, request.expected_breaker_epoch)
+            .await
+        {
+            Ok(record) => record,
+            Err(error) if error.code() == CoordinatorErrorCode::RecoveryRequired => {
+                return Err(error);
+            }
+            Err(error) => {
+                if output.discard(&request.candidate).await.is_err() {
+                    return Err(self
+                        .fail_closed(
+                            Some(prepared.execution_id.clone()),
+                            None,
+                            request.expected_breaker_epoch,
+                            REASON_CLEANUP_FAILED,
+                        )
+                        .await);
+                }
+                self.record_terminal(
+                    &prepared,
+                    ExecutionAuditState::Aborted,
+                    Some(REASON_STATE_CONFLICT),
+                    request.expected_breaker_epoch,
+                )
+                .await?;
+                return Err(error);
+            }
+        };
+        match output.apply_once(runtime_request).await {
+            Ok(result) => {
+                let applied_paths_match = result.applied_paths().len()
+                    == request.plan.mutations().len()
+                    && result
+                        .applied_paths()
+                        .iter()
+                        .zip(request.plan.mutations())
+                        .all(|(applied, mutation)| applied == mutation.relative_path());
+                if !applied_paths_match {
+                    let ambiguous = self
+                        .record_terminal(
+                            &starting,
+                            ExecutionAuditState::StartAmbiguous,
+                            Some(REASON_START_AMBIGUOUS),
+                            request.expected_breaker_epoch,
+                        )
+                        .await?;
+                    return Err(self
+                        .fail_closed(
+                            Some(ambiguous.execution_id),
+                            Some(ExecutionAuditState::StartAmbiguous),
+                            request.expected_breaker_epoch,
+                            REASON_START_AMBIGUOUS,
+                        )
+                        .await);
+                }
+                let running = match self.record_running(&starting).await {
+                    Ok(record) => record,
+                    Err(_) => {
+                        return Err(self
+                            .fail_closed(
+                                Some(starting.execution_id.clone()),
+                                Some(ExecutionAuditState::Running),
+                                request.expected_breaker_epoch,
+                                REASON_TERMINAL_AUDIT_FAILED,
+                            )
+                            .await);
+                    }
+                };
+                let execution = self
+                    .record_terminal(
+                        &running,
+                        ExecutionAuditState::Succeeded,
+                        None,
+                        request.expected_breaker_epoch,
+                    )
+                    .await?;
+                Ok(CoordinatedOutputApplyResult {
+                    execution,
+                    output: result,
+                })
+            }
+            Err(error) if error.code() == SandboxErrorCode::OutputApplyAmbiguous => {
+                let ambiguous = self
+                    .record_terminal(
+                        &starting,
+                        ExecutionAuditState::StartAmbiguous,
+                        Some(REASON_START_AMBIGUOUS),
+                        request.expected_breaker_epoch,
+                    )
+                    .await?;
+                return Err(self
+                    .fail_closed(
+                        Some(ambiguous.execution_id),
+                        Some(ExecutionAuditState::StartAmbiguous),
+                        request.expected_breaker_epoch,
+                        REASON_START_AMBIGUOUS,
+                    )
+                    .await);
+            }
+            Err(error) => {
+                if output.discard(&request.candidate).await.is_err() {
+                    return Err(self
+                        .fail_closed(
+                            Some(starting.execution_id.clone()),
+                            Some(ExecutionAuditState::Failed),
+                            request.expected_breaker_epoch,
+                            REASON_CLEANUP_FAILED,
+                        )
+                        .await);
+                }
+                let reason = if error.code() == SandboxErrorCode::OutputApplyConflict {
+                    REASON_OUTPUT_APPLY_CONFLICT
+                } else {
+                    REASON_RUNTIME_FAILED
+                };
+                self.record_terminal(
+                    &starting,
+                    ExecutionAuditState::Failed,
+                    Some(reason),
+                    request.expected_breaker_epoch,
+                )
+                .await?;
+                Err(runtime_error(error))
+            }
         }
     }
 
@@ -98,6 +380,7 @@ impl CrashSafeExecutionCoordinator {
             .begin_execution_intent(BeginExecutionIntentCommand {
                 authority: request.authority,
                 execution_id: execution_id.clone(),
+                effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
                 execution_plan_digest,
                 expected_grant_scope_digest: request.expected_grant_scope_digest,
                 lease_nonce: request.lease_nonce.clone(),
@@ -368,6 +651,7 @@ impl CrashSafeExecutionCoordinator {
             .begin_execution_intent(BeginExecutionIntentCommand {
                 authority: request.authority,
                 execution_id: request.plan.execution_id().clone(),
+                effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
                 execution_plan_digest: request.plan.execution_plan_digest().clone(),
                 expected_grant_scope_digest: request.expected_grant_scope_digest,
                 lease_nonce: request.lease_nonce.clone(),

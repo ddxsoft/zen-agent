@@ -124,6 +124,7 @@ pub enum ExecutionAuthority {
 pub struct BeginExecutionIntentCommand {
     pub authority: ExecutionAuthority,
     pub execution_id: ExecutionIdentity,
+    pub effect_kind: zen_agent_domain::ExecutionEffectKind,
     pub execution_plan_digest: SecurityDigest,
     pub expected_grant_scope_digest: Option<SecurityDigest>,
     pub lease_nonce: LeaseNonce,

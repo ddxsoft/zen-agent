@@ -2,12 +2,14 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 use zen_agent_domain::{
-    AuditBreakerHealth, ExecutionAuditState, ExecutionIdentity, SandboxErrorCode,
-    SandboxRuntimeError, SandboxStartupReconcileReport, SandboxStartupReconcileRequest,
-    StartupClaimDisposition, StartupClaimOutcome, StartupRecoveryEntry,
+    AuditBreakerHealth, BrokeredOutputStartupReconcileReport, ExecutionAuditState,
+    ExecutionEffectKind, ExecutionIdentity, SandboxErrorCode, SandboxRuntimeError,
+    SandboxStartupReconcileReport, SandboxStartupReconcileRequest, StartupClaimDisposition,
+    StartupClaimOutcome, StartupRecoveryEntry,
 };
 use zen_agent_ports::{AdvanceExecutionOutcome, BreakerMutationOutcome};
 
+use super::output_broker::{fixture as output_fixture, OutputCall, ScriptedOutputBroker};
 use super::support::{
     fixture, fixture_with_execution, snapshot, RecordingApprovalAuthorityStore, RuntimeCall,
     Script, ScriptedSandboxRuntime, StoreCall,
@@ -17,6 +19,208 @@ use crate::sandbox_execution::{
 };
 
 const RECOVERY_FAILED: &str = "approval.execution_recovery_failed";
+
+#[tokio::test]
+async fn process_recovery_never_receives_output_apply_evidence() {
+    let mut candidate = fixture(CancellationToken::new()).intent;
+    candidate.effect_kind = ExecutionEffectKind::BrokeredOutputApply;
+    let store = RecordingApprovalAuthorityStore::new(
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        vec![Script::Value(BreakerMutationOutcome::Updated(snapshot(
+            AuditBreakerHealth::Open,
+            1,
+        )))],
+    )
+    .with_startup_recovery(
+        vec![Script::Value(snapshot(AuditBreakerHealth::Closed, 0))],
+        vec![Script::Value(BreakerMutationOutcome::AlreadyApplied(
+            snapshot(AuditBreakerHealth::Closed, 0),
+        ))],
+        vec![Script::Value(vec![candidate])],
+        Vec::new(),
+    );
+    let runtime = ScriptedSandboxRuntime::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let gate = Arc::new(EffectAdmissionGate::new());
+    let coordinator = CrashSafeExecutionCoordinator::new(store.clone(), runtime.clone(), gate);
+
+    let failure = coordinator.recover_startup(256).await.unwrap_err();
+
+    assert_eq!(failure.summary().retained, 1);
+    assert!(runtime.calls().is_empty());
+    assert!(store.calls().contains(&StoreCall::OpenBreaker));
+}
+
+#[tokio::test]
+async fn output_recovery_is_dispatched_only_to_output_broker_and_never_replays_apply() {
+    let output_request = output_fixture();
+    let mut candidate = fixture(CancellationToken::new()).prepared;
+    candidate.execution_id = output_request.execution_id.clone();
+    candidate.effect_kind = ExecutionEffectKind::BrokeredOutputApply;
+    candidate.execution_plan_digest = output_request.plan.execution_plan_digest().clone();
+    candidate.prepared_evidence = Some(
+        output_request
+            .candidate
+            .persistence_record(
+                &candidate.execution_id,
+                &candidate.execution_plan_digest,
+                &candidate.lease_nonce,
+                &candidate.owner_token,
+            )
+            .unwrap(),
+    );
+    let store = RecordingApprovalAuthorityStore::new(
+        Vec::new(),
+        Vec::new(),
+        vec![Script::Value(AdvanceExecutionOutcome::Advanced(terminal(
+            candidate.clone(),
+            ExecutionAuditState::Aborted,
+        )))],
+        Vec::new(),
+    )
+    .with_startup_recovery(
+        vec![Script::Value(snapshot(AuditBreakerHealth::Closed, 0))],
+        vec![Script::Value(BreakerMutationOutcome::AlreadyApplied(
+            snapshot(AuditBreakerHealth::Closed, 0),
+        ))],
+        vec![Script::Value(vec![candidate]), Script::Value(Vec::new())],
+        Vec::new(),
+    );
+    let runtime = ScriptedSandboxRuntime::new(Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        .with_startup_reconcile(vec![Ok(complete_report(&[], 0, 0))]);
+    let output = ScriptedOutputBroker::new(Vec::new()).with_reconcile(vec![Ok(
+        BrokeredOutputStartupReconcileReport::new(1, 1, 0, 0).unwrap(),
+    )]);
+    let coordinator = CrashSafeExecutionCoordinator::new(
+        store,
+        runtime.clone(),
+        Arc::new(EffectAdmissionGate::new()),
+    )
+    .with_output_broker(output.clone());
+
+    let summary = coordinator.recover_startup(256).await.unwrap();
+
+    assert_eq!(summary.recovered, 1);
+    assert_eq!(summary.disposed_unclaimed, 1);
+    assert_eq!(output.calls(), [OutputCall::Reconcile]);
+    assert_eq!(runtime.calls(), [RuntimeCall::ReconcileStartup]);
+    assert!(runtime.startup_requests()[0].entries().is_empty());
+}
+
+#[tokio::test]
+async fn output_starting_recovery_is_ambiguous_opens_breaker_and_never_replays_apply() {
+    let output_request = output_fixture();
+    let mut candidate = fixture(CancellationToken::new()).starting;
+    candidate.execution_id = output_request.execution_id.clone();
+    candidate.effect_kind = ExecutionEffectKind::BrokeredOutputApply;
+    candidate.execution_plan_digest = output_request.plan.execution_plan_digest().clone();
+    candidate.prepared_evidence = Some(
+        output_request
+            .candidate
+            .persistence_record(
+                &candidate.execution_id,
+                &candidate.execution_plan_digest,
+                &candidate.lease_nonce,
+                &candidate.owner_token,
+            )
+            .unwrap(),
+    );
+    let store = RecordingApprovalAuthorityStore::new(
+        Vec::new(),
+        Vec::new(),
+        vec![Script::Value(AdvanceExecutionOutcome::Advanced(terminal(
+            candidate.clone(),
+            ExecutionAuditState::StartAmbiguous,
+        )))],
+        vec![Script::Value(BreakerMutationOutcome::Updated(snapshot(
+            AuditBreakerHealth::Open,
+            1,
+        )))],
+    )
+    .with_startup_recovery(
+        vec![Script::Value(snapshot(AuditBreakerHealth::Closed, 0))],
+        vec![Script::Value(BreakerMutationOutcome::AlreadyApplied(
+            snapshot(AuditBreakerHealth::Closed, 0),
+        ))],
+        vec![Script::Value(vec![candidate])],
+        Vec::new(),
+    );
+    let runtime = ScriptedSandboxRuntime::new(Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        .with_startup_reconcile(vec![Ok(complete_report(&[], 0, 0))]);
+    let output = ScriptedOutputBroker::new(Vec::new()).with_reconcile(vec![Ok(
+        BrokeredOutputStartupReconcileReport::new(1, 0, 1, 0).unwrap(),
+    )]);
+    let coordinator = CrashSafeExecutionCoordinator::new(
+        store.clone(),
+        runtime,
+        Arc::new(EffectAdmissionGate::new()),
+    )
+    .with_output_broker(output.clone());
+
+    let failure = coordinator.recover_startup(256).await.unwrap_err();
+
+    assert_eq!(failure.summary().recovered, 1);
+    assert!(failure.summary().breaker_open);
+    assert_eq!(output.calls(), [OutputCall::Reconcile]);
+    assert!(store.calls().contains(&StoreCall::OpenBreaker));
+}
+
+#[tokio::test]
+async fn output_recovery_rejects_report_that_did_not_discard_prepared_candidate() {
+    let output_request = output_fixture();
+    let mut candidate = fixture(CancellationToken::new()).prepared;
+    candidate.execution_id = output_request.execution_id.clone();
+    candidate.effect_kind = ExecutionEffectKind::BrokeredOutputApply;
+    candidate.execution_plan_digest = output_request.plan.execution_plan_digest().clone();
+    candidate.prepared_evidence = Some(
+        output_request
+            .candidate
+            .persistence_record(
+                &candidate.execution_id,
+                &candidate.execution_plan_digest,
+                &candidate.lease_nonce,
+                &candidate.owner_token,
+            )
+            .unwrap(),
+    );
+    let store = RecordingApprovalAuthorityStore::new(
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        vec![Script::Value(BreakerMutationOutcome::Updated(snapshot(
+            AuditBreakerHealth::Open,
+            1,
+        )))],
+    )
+    .with_startup_recovery(
+        vec![Script::Value(snapshot(AuditBreakerHealth::Closed, 0))],
+        vec![Script::Value(BreakerMutationOutcome::AlreadyApplied(
+            snapshot(AuditBreakerHealth::Closed, 0),
+        ))],
+        vec![Script::Value(vec![candidate])],
+        Vec::new(),
+    );
+    let runtime = ScriptedSandboxRuntime::new(Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        .with_startup_reconcile(vec![Ok(complete_report(&[], 0, 0))]);
+    let output = ScriptedOutputBroker::new(Vec::new()).with_reconcile(vec![Ok(
+        BrokeredOutputStartupReconcileReport::new(1, 0, 0, 0).unwrap(),
+    )]);
+    let coordinator = CrashSafeExecutionCoordinator::new(
+        store.clone(),
+        runtime,
+        Arc::new(EffectAdmissionGate::new()),
+    )
+    .with_output_broker(output.clone());
+
+    let failure = coordinator.recover_startup(256).await.unwrap_err();
+
+    assert_eq!(failure.summary().recovered, 0);
+    assert_eq!(failure.summary().retained, 1);
+    assert_eq!(output.calls(), [OutputCall::Reconcile]);
+    assert!(store.advance_commands().is_empty());
+    assert!(store.calls().contains(&StoreCall::OpenBreaker));
+}
 
 fn startup_request(
     records: &[zen_agent_domain::ExecutionIntentRecord],
@@ -611,6 +815,7 @@ async fn reopened_sqlite_intent_is_aborted_only_after_startup_inventory_succeeds
         .begin_execution_intent(BeginExecutionIntentCommand {
             authority: fixture.request.authority,
             execution_id: fixture.request.plan.execution_id().clone(),
+            effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
             execution_plan_digest: fixture.request.plan.execution_plan_digest().clone(),
             expected_grant_scope_digest: None,
             lease_nonce: fixture.request.lease_nonce,

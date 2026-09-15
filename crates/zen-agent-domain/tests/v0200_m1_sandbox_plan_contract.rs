@@ -676,6 +676,13 @@ fn platform_resource_identity_vectors_are_stable_and_path_is_not_identity() {
 }
 
 #[test]
+fn linux_identity_accepts_real_device_numbers_with_one_zero_component() {
+    assert!(ResourceIdentity::linux(42, 0, 1, 100, None).is_ok());
+    assert!(ResourceIdentity::linux(42, 8, 0, 100, None).is_ok());
+    assert!(ResourceIdentity::linux(42, 0, 0, 100, None).is_err());
+}
+
+#[test]
 fn mount_targets_and_persisted_plan_values_cannot_bypass_validation() {
     let source = snapshot_binding("/workspace", digest('a'));
     assert!(MountRule::new(

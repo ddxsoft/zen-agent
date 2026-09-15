@@ -77,6 +77,8 @@ pub enum SandboxErrorCode {
     ImageUnavailable,
     LeaseStateInvalid,
     NetworkDenied,
+    OutputApplyAmbiguous,
+    OutputApplyConflict,
     OutputLimitExceeded,
     ReconcileFailed,
     ResourceIdentityChanged,
@@ -86,7 +88,7 @@ pub enum SandboxErrorCode {
 }
 
 impl SandboxErrorCode {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 18] = [
         Self::ApprovalExpired,
         Self::AuditUnavailable,
         Self::BackendUnavailable,
@@ -97,6 +99,8 @@ impl SandboxErrorCode {
         Self::ImageUnavailable,
         Self::LeaseStateInvalid,
         Self::NetworkDenied,
+        Self::OutputApplyAmbiguous,
+        Self::OutputApplyConflict,
         Self::OutputLimitExceeded,
         Self::ReconcileFailed,
         Self::ResourceIdentityChanged,
@@ -121,6 +125,8 @@ impl SandboxErrorCode {
             Self::ImageUnavailable => "sandbox.image_unavailable",
             Self::LeaseStateInvalid => "sandbox.lease_state_invalid",
             Self::NetworkDenied => "sandbox.network_denied",
+            Self::OutputApplyAmbiguous => "sandbox.output_apply_ambiguous",
+            Self::OutputApplyConflict => "sandbox.output_apply_conflict",
             Self::OutputLimitExceeded => "sandbox.output_limit_exceeded",
             Self::ReconcileFailed => "sandbox.reconcile_failed",
             Self::ResourceIdentityChanged => "sandbox.resource_identity_changed",
@@ -785,6 +791,24 @@ impl fmt::Debug for PreparedEvidenceRecord {
 }
 
 impl PreparedEvidenceRecord {
+    pub(crate) fn from_opaque_json_bytes(bytes: Vec<u8>) -> Result<Self, SandboxRuntimeError> {
+        if bytes.len() > MAX_PERSISTED_JSON_BYTES
+            || !matches!(
+                serde_json::from_slice::<serde_json::Value>(&bytes),
+                Ok(serde_json::Value::Object(_))
+            )
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::LeaseStateInvalid,
+            ));
+        }
+        let persistence_digest = raw_digest(&bytes);
+        Ok(Self {
+            bytes,
+            persistence_digest,
+        })
+    }
+
     pub fn from_persisted_parts(
         bytes: Vec<u8>,
         expected_digest: &SecurityDigest,

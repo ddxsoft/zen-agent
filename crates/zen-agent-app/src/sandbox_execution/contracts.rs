@@ -4,7 +4,7 @@ use tokio_util::sync::CancellationToken;
 use zen_agent_domain::{
     ApprovalTtlPolicy, ExecutionIntentRecord, LeaseNonce, LeaseOwnerToken, ProcessSessionHandle,
     SandboxErrorCode, SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan, SandboxLease,
-    SecurityDigest,
+    SecurityDigest, WorkspaceOutputApplyResult,
 };
 use zen_agent_ports::ExecutionAuthority;
 
@@ -20,6 +20,7 @@ pub const REASON_NONZERO_EXIT: &str = "execution.nonzero_exit";
 pub const REASON_RUNTIME_FAILED: &str = "execution.runtime_failed";
 pub const REASON_START_AMBIGUOUS: &str = "execution.start_ambiguous";
 pub const REASON_TERMINAL_AUDIT_FAILED: &str = "approval.execution_terminal_audit_failed";
+pub const REASON_OUTPUT_APPLY_CONFLICT: &str = "output.apply_conflict";
 
 pub struct CoordinateExecutionRequest {
     pub authority: ExecutionAuthority,
@@ -49,6 +50,12 @@ impl fmt::Debug for CoordinateExecutionRequest {
 pub struct CoordinatedOneShotResult {
     pub execution: ExecutionIntentRecord,
     pub output: SandboxExecResult,
+}
+
+#[derive(Debug, Clone)]
+pub struct CoordinatedOutputApplyResult {
+    pub execution: ExecutionIntentRecord,
+    pub output: WorkspaceOutputApplyResult,
 }
 
 impl fmt::Debug for CoordinatedOneShotResult {

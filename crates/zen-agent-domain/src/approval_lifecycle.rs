@@ -56,6 +56,29 @@ stable_state!(ExecutionAuditState {
     Aborted,
     StartAmbiguous
 });
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionEffectKind {
+    SandboxProcess,
+    BrokeredOutputApply,
+}
+
+impl ExecutionEffectKind {
+    pub const fn as_sql_label(self) -> &'static str {
+        match self {
+            Self::SandboxProcess => "SANDBOX_PROCESS",
+            Self::BrokeredOutputApply => "BROKERED_OUTPUT_APPLY",
+        }
+    }
+
+    pub fn parse_sql_label(value: &str) -> Result<Self> {
+        match value {
+            "SANDBOX_PROCESS" => Ok(Self::SandboxProcess),
+            "BROKERED_OUTPUT_APPLY" => Ok(Self::BrokeredOutputApply),
+            _ => bail!("invalid execution effect kind"),
+        }
+    }
+}
 stable_state!(AuditBreakerHealth {
     Unknown,
     Open,
@@ -499,6 +522,7 @@ pub struct ApprovalGrantRecord {
 #[derive(Clone)]
 pub struct ExecutionIntentRecord {
     pub execution_id: ExecutionIdentity,
+    pub effect_kind: ExecutionEffectKind,
     pub request_id: ScopedApprovalRequestId,
     pub grant_id: Option<ApprovalGrantId>,
     pub execution_plan_digest: SecurityDigest,
@@ -519,6 +543,7 @@ impl fmt::Debug for ExecutionIntentRecord {
         formatter
             .debug_struct("ExecutionIntentRecord")
             .field("execution_id", &self.execution_id)
+            .field("effect_kind", &self.effect_kind)
             .field("request_id", &self.request_id)
             .field("grant_id", &self.grant_id)
             .field("execution_plan_digest", &self.execution_plan_digest)

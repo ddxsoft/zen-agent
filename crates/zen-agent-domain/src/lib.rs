@@ -3,6 +3,7 @@ mod approval_authority;
 mod approval_lifecycle;
 mod autonomy;
 mod background_job;
+mod brokered_output;
 mod budget;
 mod calibration;
 mod canonical;
@@ -102,7 +103,7 @@ pub use approval_lifecycle::{
     ApprovalAuditEventId, ApprovalGrantId, ApprovalGrantRecord, ApprovalGrantState,
     ApprovalRequestLifecycle, AuditBreakerHealth, AuditBreakerIncidentId,
     AuditBreakerIncidentRecord, AuditIncidentState, ExecutionAuditEventId, ExecutionAuditState,
-    ExecutionIntentRecord, RedactedApprovalSummary, ScopedApprovalRequestId,
+    ExecutionEffectKind, ExecutionIntentRecord, RedactedApprovalSummary, ScopedApprovalRequestId,
     ScopedApprovalRequestRecord, APPROVAL_AUTHORITY_RUNTIME_EPOCH,
     APPROVAL_AUTHORITY_SCHEMA_REVISION, MAX_APPROVAL_ACTOR_BYTES, MAX_APPROVAL_IDENTITY_BYTES,
     MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODES, MAX_APPROVAL_REASON_CODE_BYTES,
@@ -114,6 +115,13 @@ pub use autonomy::{
     DelegationScopeState,
 };
 pub use background_job::{BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord};
+pub use brokered_output::{
+    BrokeredOutputApplyPlan, BrokeredOutputApplyPlanInput, BrokeredOutputCandidateEvidence,
+    BrokeredOutputMutation, BrokeredOutputPreview, BrokeredOutputPreviewEntry,
+    BrokeredOutputStartupCandidate, BrokeredOutputStartupReconcileReport,
+    BrokeredOutputStartupReconcileRequest, WorkspaceOutputApplyResult,
+    WorkspaceOutputApplyRuntimeRequest,
+};
 pub use budget::{
     BudgetChargeId, BudgetChargeRecord, BudgetScope, BudgetUsageSnapshot, PersonalBudgetLimit,
 };

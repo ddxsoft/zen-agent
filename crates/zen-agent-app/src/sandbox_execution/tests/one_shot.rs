@@ -888,6 +888,7 @@ async fn reconstructed_coordinator_with_real_sqlite_duplicate_start_never_activa
         .begin_execution_intent(BeginExecutionIntentCommand {
             authority: fixture.request.authority.clone(),
             execution_id: fixture.request.plan.execution_id().clone(),
+            effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
             execution_plan_digest: fixture.request.plan.execution_plan_digest().clone(),
             expected_grant_scope_digest: None,
             lease_nonce: fixture.request.lease_nonce.clone(),

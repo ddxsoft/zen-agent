@@ -466,6 +466,7 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                 let existing = map_execution_intent_row(row)?;
                 if existing.execution_plan_digest != command.execution_plan_digest
                     || existing.grant_scope_digest != command.expected_grant_scope_digest
+                    || existing.effect_kind != command.effect_kind
                 {
                     return Ok(BeginExecutionIntentOutcome::DigestMismatch);
                 }
@@ -1178,13 +1179,14 @@ async fn insert_execution_intent(
 ) -> Result<()> {
     sqlx::query(
         r#"INSERT INTO execution_intents_v1(
-            execution_id, request_id, grant_id, execution_plan_digest, grant_scope_digest,
+            execution_id, effect_kind, request_id, grant_id, execution_plan_digest, grant_scope_digest,
             lifecycle_state, state_revision, lease_nonce, owner_token_secret,
             prepared_evidence_bytes, prepared_evidence_digest, activation_attempted_at,
             final_reason_code, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 'INTENT', 0, ?, ?, NULL, NULL, NULL, NULL, ?, ?)"#,
+        ) VALUES (?, ?, ?, ?, ?, ?, 'INTENT', 0, ?, ?, NULL, NULL, NULL, NULL, ?, ?)"#,
     )
     .bind(command.execution_id.to_string())
+    .bind(command.effect_kind.as_sql_label())
     .bind(request_id.to_string())
     .bind(grant_id.map(ToString::to_string))
     .bind(command.execution_plan_digest.as_str())
@@ -1689,6 +1691,9 @@ pub(crate) fn map_execution_intent_row(
     }
     Ok(ExecutionIntentRecord {
         execution_id: ExecutionIdentity::parse(row.try_get::<&str, _>("execution_id")?)?,
+        effect_kind: zen_agent_domain::ExecutionEffectKind::parse_sql_label(
+            row.try_get::<&str, _>("effect_kind")?,
+        )?,
         request_id: ScopedApprovalRequestId::parse(row.try_get::<&str, _>("request_id")?)?,
         grant_id,
         execution_plan_digest: parse_digest(&row, "execution_plan_digest")?,

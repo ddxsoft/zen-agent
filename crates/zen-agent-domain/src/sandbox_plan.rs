@@ -325,8 +325,8 @@ impl ResourceIdentity {
         inode: u64,
         content_digest: Option<SecurityDigest>,
     ) -> Result<Self> {
-        if mount_id == 0 || device_major == 0 || device_minor == 0 || inode == 0 {
-            bail!("Linux mount, device and inode identity values must be nonzero");
+        if mount_id == 0 || (device_major == 0 && device_minor == 0) || inode == 0 {
+            bail!("Linux mount and inode must be nonzero and the device number must be valid");
         }
         Ok(Self {
             platform: PlatformResourceIdentity::Linux {

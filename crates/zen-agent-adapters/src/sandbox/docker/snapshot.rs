@@ -262,15 +262,20 @@ impl DockerSealedSnapshot {
 }
 
 pub struct DockerOutputCandidate {
+    source_execution_id: ExecutionIdentity,
     root: PathBuf,
     digest: SecurityDigest,
     handle_token: String,
     policy: DockerServiceRootPolicy,
     authority_manifest: BTreeMap<PathBuf, SecurityDigest>,
     max_entries: u64,
+    max_total_bytes: u64,
 }
 
 impl DockerOutputCandidate {
+    pub fn source_execution_id(&self) -> &ExecutionIdentity {
+        &self.source_execution_id
+    }
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -279,6 +284,12 @@ impl DockerOutputCandidate {
     }
     pub fn handle_token(&self) -> &str {
         &self.handle_token
+    }
+    pub const fn max_entries(&self) -> u64 {
+        self.max_entries
+    }
+    pub const fn max_total_bytes(&self) -> u64 {
+        self.max_total_bytes
     }
     pub fn revalidate(&self) -> Result<(), SandboxRuntimeError> {
         if capture_authority_manifest(&self.root, &self.policy, self.max_entries)?
@@ -754,6 +765,7 @@ impl DockerSnapshotStore {
             let authority_manifest =
                 capture_authority_manifest(&published, &self.policy, limits.max_entries)?;
             Ok(DockerOutputCandidate {
+                source_execution_id: execution.clone(),
                 root: published,
                 handle_token: format!(
                     "docker-output:v1:{}:{}",
@@ -764,6 +776,7 @@ impl DockerSnapshotStore {
                 policy: self.policy.clone(),
                 authority_manifest,
                 max_entries: limits.max_entries,
+                max_total_bytes: limits.max_bytes,
             })
         });
         if result.is_err() {
@@ -1033,12 +1046,30 @@ fn digest_records(records: &[TreeRecord]) -> Result<SecurityDigest, SandboxRunti
     security_digest_bytes(hasher.finalize().as_slice())
 }
 
-fn digest_tree(
+pub(crate) fn digest_tree(
     root: &Path,
     max_entries: u64,
 ) -> Result<(SecurityDigest, u64, u64), SandboxRuntimeError> {
     let stats = copy_directory_digest_only(root, max_entries)?;
     Ok((digest_records(&stats.0)?, stats.1, stats.2))
+}
+
+pub(crate) fn preview_tree_files(
+    root: &Path,
+    max_entries: u64,
+) -> Result<Vec<(String, SecurityDigest, u64)>, SandboxRuntimeError> {
+    let (records, _, _) = copy_directory_digest_only(root, max_entries)?;
+    records
+        .into_iter()
+        .filter_map(|record| match record {
+            TreeRecord::Directory(_) => None,
+            TreeRecord::File(path, size, digest) => Some(
+                path.to_str()
+                    .map(|path| (path.replace('\\', "/"), digest, size))
+                    .ok_or_else(resource_changed),
+            ),
+        })
+        .collect()
 }
 
 fn copy_directory_digest_only(
@@ -1086,6 +1117,7 @@ fn digest_file(path: &Path, max_bytes: u64) -> Result<(SecurityDigest, u64), San
     if !metadata.is_file() || metadata.len() > max_bytes {
         return Err(resource_changed());
     }
+    reject_hardlinks(&metadata, &file)?;
     let mut hasher = Sha256::new();
     let mut bytes = 0_u64;
     let mut buffer = [0_u8; 64 * 1024];

@@ -466,6 +466,7 @@ pub(crate) async fn connect_fenced_pool(
         pool.close().await;
         bail!("fenced approval authority metadata mismatch");
     }
+    schema::apply_v0200_authority_schema(&pool).await?;
     Ok(SqliteApprovalAuthorityStore::from_fenced_pool(
         pool,
         ttl_policy.clone(),

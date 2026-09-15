@@ -572,6 +572,7 @@ fn fixture_with_execution_mode(
     let record = |state, revision, prepared_evidence, final_reason_code| {
         zen_agent_domain::ExecutionIntentRecord {
             execution_id: execution_id.clone(),
+            effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
             request_id: request_id.clone(),
             grant_id: None,
             execution_plan_digest: plan_digest.clone(),
