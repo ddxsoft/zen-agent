@@ -216,7 +216,7 @@ pub(super) fn create_no_replace(
     )?;
     let source = nt_open_relative_with_share(
         source_parent.0,
-        leaf.as_ref(),
+        leaf,
         FILE_OPEN,
         FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT_NT | FILE_SYNCHRONOUS_IO_NONALERT,
         GENERIC_READ | SYNCHRONIZE,
@@ -285,7 +285,7 @@ pub(super) fn create_no_replace(
     if let Err(status) = rename_handle_no_replace(
         staging_file.as_raw_handle() as HANDLE,
         target_parent.0,
-        leaf.as_ref(),
+        leaf,
     ) {
         if mark_delete_on_close(staging_file.as_raw_handle() as HANDLE).is_err() {
             return Err(error(SandboxErrorCode::OutputApplyAmbiguous));

@@ -81,6 +81,8 @@ impl CrashSafeExecutionCoordinator {
         }
     }
 
+    // M5 tests the exact-plan broker; M6 owns its production approval handoff.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn with_output_broker(mut self, output: Arc<dyn WorkspaceOutputApplyPort>) -> Self {
         self.output = Some(output);
         self

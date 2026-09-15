@@ -18,6 +18,9 @@ use crate::sandbox_execution::{
     REASON_ADMISSION_DENIED,
 };
 
+// M5 freezes and tests typed-authority execution APIs; M6 owns their production
+// approval-protocol handoff. Keep the exceptions item-local and production-only:
+// `expect` must be removed when M6 callers make an item live.
 const REASON_MCP_SESSION_NOT_FOUND: &str = "mcp.stdio_session_not_found";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -122,6 +125,7 @@ impl SandboxProcessBridge {
         }
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn execute_one_shot(
         &self,
         request: CoordinateExecutionRequest,
@@ -129,6 +133,7 @@ impl SandboxProcessBridge {
         self.coordinator.execute_one_shot(request).await
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn execute_shell_one_shot(
         &self,
         request: CoordinateExecutionRequest,
@@ -168,6 +173,7 @@ impl SandboxProcessBridge {
         ))
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn execute_extension_one_shot(
         &self,
         request: CoordinateExecutionRequest,
@@ -189,6 +195,7 @@ impl SandboxProcessBridge {
         self.coordinator.execute_one_shot(request).await
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn start_process_session(
         &self,
         request: CoordinateExecutionRequest,
@@ -196,6 +203,7 @@ impl SandboxProcessBridge {
         self.coordinator.start_process_session(request).await
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn start_mcp_stdio_session(
         &self,
         context: McpProcessSessionContext,
@@ -247,6 +255,7 @@ impl SandboxProcessBridge {
         Ok(binding)
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn exchange_mcp_stdio_session(
         &self,
         context: &McpProcessSessionContext,
@@ -272,6 +281,7 @@ impl SandboxProcessBridge {
             .await
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn close_mcp_stdio_session(
         &self,
         context: &McpProcessSessionContext,

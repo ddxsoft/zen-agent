@@ -18,8 +18,10 @@ async fn manual_and_system_runtime_probes_fail_closed_without_a_host_process() -
     let resolver = LocalRuntimeResolver::new();
     let mut manual = ManagedRuntimeConfig::default();
     manual.node.manual_path = Some(std::env::current_exe()?.to_string_lossy().to_string());
-    let mut system = ManagedRuntimeConfig::default();
-    system.prefer_system = true;
+    let system = ManagedRuntimeConfig {
+        prefer_system: true,
+        ..Default::default()
+    };
 
     for config in [manual, system] {
         let evidence = resolver
@@ -49,9 +51,11 @@ async fn cache_manifest_resolution_remains_process_free_and_available() -> Resul
         manifest,
         r#"{"runtime_kind":"node","version":"v22.11.0","platform":"test-platform","checksum":"sha256:test","source_label":"fixture","executable_relative_path":"bin/node"}"#,
     )?;
-    let mut config = ManagedRuntimeConfig::default();
-    config.prefer_system = false;
-    config.cache_dir = Some(cache.path().to_string_lossy().to_string());
+    let config = ManagedRuntimeConfig {
+        prefer_system: false,
+        cache_dir: Some(cache.path().to_string_lossy().to_string()),
+        ..Default::default()
+    };
 
     let evidence = LocalRuntimeResolver::new()
         .resolve_runtime(RuntimeResolveRequest {

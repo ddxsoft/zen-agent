@@ -3539,7 +3539,7 @@ async fn diagnostics_reports_mcp_runtime_surface() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn local_ecosystem_includes_latest_mcp_check_evidence() -> anyhow::Result<()> {
+async fn local_ecosystem_includes_latest_blocked_stdio_check_evidence() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(unique_workspace("mcp-operator-ecosystem-evidence")?)
         .build_mcp_operator()
@@ -3559,13 +3559,14 @@ async fn local_ecosystem_includes_latest_mcp_check_evidence() -> anyhow::Result<
 
     assert_eq!(
         docs.latest_check_reason_code.as_deref(),
-        Some("mcp.operator.check.succeeded")
+        Some("mcp.stdio_session_context_required")
     );
     assert_eq!(
         docs.latest_check_checked_at.as_deref(),
         Some(evidence.checked_at.as_str())
     );
-    assert_eq!(docs.connection_state, "ready");
+    assert_eq!(evidence.runtime_state, "blocked");
+    assert_eq!(docs.connection_state, "blocked");
     Ok(())
 }
 
