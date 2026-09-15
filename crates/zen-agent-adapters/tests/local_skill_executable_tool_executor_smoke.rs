@@ -1,183 +1,142 @@
 use anyhow::Result;
-use zen_agent_adapters::LocalSkillExecutableToolExecutor;
+use zen_agent_adapters::{LocalSkillExecutableToolExecutor, NativeAndLegacyToolExecutor};
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
     LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
     LocalExecutableToolManifestSnapshot, ManagedRuntimeKind, ManagedRuntimeReasonCode,
     RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
-    RuntimeSideEffectMode, SandboxProfile, ToolBackend, ToolPermissionLevel, ToolSource,
+    RuntimeSideEffectMode, SandboxExecResult, SandboxProfile, ToolBackend, ToolPermissionLevel,
+    ToolSource,
 };
 use zen_agent_ports::{ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort};
 
 #[tokio::test]
-async fn output_capture_drains_both_large_streams_and_preserves_exit_status() -> Result<()> {
-    for exit_code in [0, 7] {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        std::fs::create_dir_all(root.join("bin"))?;
-        std::fs::write(root.join("bin/echo.js"), "unused fixture")?;
-        let stdout = vec![b'o'; 256 * 1024];
-        let stderr = vec![b'e'; 256 * 1024];
-        std::fs::write(root.join("stdout.txt"), &stdout)?;
-        std::fs::write(root.join("stderr.txt"), &stderr)?;
-        let runtime_path = root.join(if cfg!(windows) {
-            "output.cmd"
-        } else {
-            "output.sh"
-        });
-        let body = if cfg!(windows) {
-            format!("type stderr.txt 1>&2\r\ntype stdout.txt\r\nexit /b {exit_code}")
-        } else {
-            format!("cat stderr.txt >&2\ncat stdout.txt\nexit {exit_code}")
-        };
-        write_runtime_command(&runtime_path, &body)?;
-        let executor =
-            LocalSkillExecutableToolExecutor::new(vec![runtime_skill_source(&runtime_path)]);
-        let result = executor
-            .execute_tool(ToolExecutionRequest {
-                tool_name: "skill.runtime.echo".to_owned(),
-                input_json: "{}".to_owned(),
-                context: test_context_with_root(root, SandboxProfile::local_process()),
-                backend: Some(ToolBackend::LocalSkillExecutable),
-            })
-            .await?;
-        let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-        assert_eq!(result.is_failed(), exit_code != 0);
-        assert_eq!(output["exit_status"], exit_code);
-        assert_eq!(output["original_bytes"], stdout.len() + stderr.len());
-        assert_eq!(output["returned_bytes"], 8192);
-        assert_eq!(output["stdout"], "o".repeat(8192));
-        assert_eq!(output["stderr"], "");
-        assert_eq!(output["truncated"], true);
-        assert_eq!(
-            output["reason_code"],
-            if exit_code == 0 {
-                "executable_source.output.truncated"
-            } else {
-                "executable_source.execution.failed"
-            }
-        );
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn output_capture_timeout_still_bounds_a_continuous_writer() -> Result<()> {
-    let temp = tempfile::tempdir()?;
-    let root = temp.path();
-    std::fs::create_dir_all(root.join("bin"))?;
-    std::fs::write(root.join("bin/echo.js"), "unused fixture")?;
-    let runtime_path = root.join(if cfg!(windows) {
-        "output.cmd"
-    } else {
-        "output.sh"
-    });
-    write_runtime_command(
-        &runtime_path,
-        if cfg!(windows) {
-            ":loop\r\necho output\r\ngoto loop"
-        } else {
-            "while :; do printf output; done"
-        },
-    )?;
-    let mut source = runtime_skill_source(&runtime_path);
-    source.tools[0].timeout_ms = 100;
-    let executor = LocalSkillExecutableToolExecutor::new(vec![source]);
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        executor.execute_tool(ToolExecutionRequest {
-            tool_name: "skill.runtime.echo".to_owned(),
-            input_json: "{}".to_owned(),
-            context: test_context_with_root(root, SandboxProfile::local_process()),
-            backend: Some(ToolBackend::LocalSkillExecutable),
-        }),
-    )
-    .await??;
-    assert!(result.is_failed());
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(output["failure_chain"], "local executable timed out");
-    Ok(())
-}
-
-#[tokio::test]
-async fn runtime_declared_skill_tool_executes_through_resolved_interpreter_without_path_leakage(
-) -> Result<()> {
-    let workspace = unique_workspace("skill-runtime-exec")?;
+async fn legacy_local_skill_executor_denies_before_host_side_effect() -> Result<()> {
+    let workspace = unique_workspace("skill-m5-denied")?;
     let script_path = workspace.join("bin").join("echo.js");
     std::fs::create_dir_all(script_path.parent().expect("script parent"))?;
-    std::fs::write(
-        &script_path,
-        "console.log('script body should not run directly');",
-    )?;
-
-    let runtime_name = if cfg!(windows) {
-        "runtime.cmd"
+    std::fs::write(&script_path, "unused fixture")?;
+    let marker = workspace.join("host-child-must-not-run.txt");
+    let runtime_path = workspace.join(if cfg!(windows) {
+        "denied.cmd"
     } else {
-        "runtime.sh"
+        "denied.sh"
+    });
+    let body = if cfg!(windows) {
+        "echo unexpected>host-child-must-not-run.txt"
+    } else {
+        "printf unexpected > host-child-must-not-run.txt"
     };
-    let runtime_path = workspace.join(runtime_name);
-    write_runtime_command(&runtime_path, "echo runtime interpreter ok")?;
-
+    write_runtime_command(&runtime_path, body)?;
     let executor = LocalSkillExecutableToolExecutor::new(vec![runtime_skill_source(&runtime_path)]);
-    let result = executor
+
+    let error = executor
         .execute_tool(ToolExecutionRequest {
             tool_name: "skill.runtime.echo".to_owned(),
             input_json: "{}".to_owned(),
             context: test_context_with_root(&workspace, SandboxProfile::local_process()),
             backend: Some(ToolBackend::LocalSkillExecutable),
         })
-        .await?;
+        .await
+        .expect_err("legacy skill executable path must be unavailable");
 
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert!(!result.is_failed());
-    assert_eq!(output["contract_kind"], "local_executable_tool_output");
-    assert_eq!(
-        output["reason_code"],
-        "executable_source.execution.succeeded"
-    );
-    assert!(output["stdout"]
-        .as_str()
-        .unwrap_or_default()
-        .contains("runtime interpreter ok"));
-    assert_eq!(output["runtime_kind"], "node");
-    assert_eq!(output["runtime_source"], "managed_cache");
-    assert_eq!(output["runtime_version"], "v22.11.0");
-    assert_eq!(output["runtime_path_label"], "managed-cache:node-v22.11.0");
-    assert!(!result
-        .output_json
-        .contains(&runtime_path.to_string_lossy().to_string()));
-    assert!(!result
-        .output_json
-        .contains(&script_path.to_string_lossy().to_string()));
+    assert_eq!(error.to_string(), "sandbox.backend_unavailable");
+    assert!(!marker.exists());
     Ok(())
 }
 
 #[tokio::test]
-async fn workspace_binding_local_skill_process_uses_working_directory() -> Result<()> {
-    let root = unique_workspace("skill-cwd")?;
-    let cwd = root.join("nested");
-    std::fs::create_dir_all(&cwd)?;
-    std::fs::create_dir_all(root.join("bin"))?;
-    std::fs::write(root.join("bin").join("echo.js"), "console.log('ok');")?;
-    let runtime_path = root.join(if cfg!(windows) { "cwd.cmd" } else { "cwd.sh" });
-    write_runtime_command(
-        &runtime_path,
-        if cfg!(windows) { "echo %CD%" } else { "pwd" },
-    )?;
-    let executor = LocalSkillExecutableToolExecutor::new(vec![runtime_skill_source(&runtime_path)]);
-    let result = executor
+async fn native_and_legacy_executor_denies_local_skill_backend() -> Result<()> {
+    let workspace = unique_workspace("skill-composite-route")?;
+    let script_path = workspace.join("bin").join("echo.js");
+    std::fs::create_dir_all(script_path.parent().expect("script parent"))?;
+    std::fs::write(&script_path, "unused fixture")?;
+    let runtime_path = workspace.join(if cfg!(windows) {
+        "runtime.cmd"
+    } else {
+        "runtime.sh"
+    });
+    write_runtime_command(&runtime_path, "echo must-not-run")?;
+
+    let local_skill =
+        LocalSkillExecutableToolExecutor::new(vec![runtime_skill_source(&runtime_path)]);
+    let executor = NativeAndLegacyToolExecutor::for_p4_m3_with_local_skill_executor(local_skill);
+    let error = executor
         .execute_tool(ToolExecutionRequest {
             tool_name: "skill.runtime.echo".to_owned(),
             input_json: "{}".to_owned(),
-            context: test_context_with_binding(&root, &cwd, SandboxProfile::local_process()),
+            context: test_context_with_root(&workspace, SandboxProfile::local_process()),
             backend: Some(ToolBackend::LocalSkillExecutable),
         })
-        .await?;
+        .await
+        .expect_err("composite legacy skill route must be unavailable");
+
+    assert_eq!(error.to_string(), "sandbox.backend_unavailable");
+    Ok(())
+}
+
+#[test]
+fn catalog_preflight_accepts_ready_skill_entrypoint_without_executing() -> Result<()> {
+    let workspace = unique_workspace("skill-preflight-ready")?;
+    let script_path = workspace.join("bin").join("echo.js");
+    std::fs::create_dir_all(script_path.parent().expect("script parent"))?;
+    std::fs::write(&script_path, "unused fixture")?;
+    let runtime_path = workspace.join(if cfg!(windows) {
+        "ready.cmd"
+    } else {
+        "ready.sh"
+    });
+    write_runtime_command(
+        &runtime_path,
+        if cfg!(windows) {
+            "echo unexpected>must-not-exist.txt"
+        } else {
+            "printf unexpected > must-not-exist.txt"
+        },
+    )?;
+    let executor = LocalSkillExecutableToolExecutor::new(vec![runtime_skill_source(&runtime_path)]);
+    executor.validate_catalog_entrypoint("skill.runtime.echo", &workspace)?;
+    assert!(!workspace.join("must-not-exist.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn catalog_preflight_rejects_skill_runtime_that_is_not_ready() -> Result<()> {
+    let workspace = unique_workspace("skill-preflight-denied")?;
+    std::fs::create_dir_all(workspace.join("bin"))?;
+    std::fs::write(workspace.join("bin/echo.js"), "unused fixture")?;
+    let mut source = runtime_skill_source(&workspace.join("missing-runtime"));
+    source.tools[0].runtime_resolution.as_mut().unwrap().state =
+        RuntimeResolutionState::SetupNeeded;
+    let executor = LocalSkillExecutableToolExecutor::new(vec![source]);
+
+    let error = executor
+        .validate_catalog_entrypoint("skill.runtime.echo", &workspace)
+        .expect_err("setup-needed runtime must fail catalog preflight");
+    assert!(error
+        .to_string()
+        .contains("runtime-declared local executable runtime is not ready"));
+    Ok(())
+}
+
+#[test]
+fn sandbox_result_maps_to_existing_skill_output_contract() -> Result<()> {
+    let workspace = unique_workspace("skill-output-contract")?;
+    let runtime_path = workspace.join("runtime");
+    let executor = LocalSkillExecutableToolExecutor::new(vec![runtime_skill_source(&runtime_path)]);
+    let sandbox_output =
+        SandboxExecResult::new(0, b"skill output".to_vec(), Vec::new(), true, 8192)?;
+
+    let result = executor.map_sandbox_output("skill.runtime.echo", &sandbox_output)?;
     let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert!(output["stdout"]
-        .as_str()
-        .unwrap()
-        .contains(&cwd.to_string_lossy().to_string()));
+
+    assert!(!result.is_failed());
+    assert_eq!(output["contract_kind"], "local_executable_tool_output");
+    assert_eq!(output["source_kind"], "skill_package.local");
+    assert_eq!(output["tool_name"], "skill.runtime.echo");
+    assert_eq!(output["stdout"], "skill output");
+    assert_eq!(output["truncated"], true);
+    assert_eq!(output["reason_code"], "executable_source.output.truncated");
     Ok(())
 }
 
@@ -260,19 +219,6 @@ fn test_context_with_root(
     ToolExecutionContext {
         authorization_root: workspace_root.to_path_buf(),
         working_directory: workspace_root.to_path_buf(),
-        sandbox_profile,
-        ..ToolExecutionContext::test_default()
-    }
-}
-
-fn test_context_with_binding(
-    authorization_root: &std::path::Path,
-    working_directory: &std::path::Path,
-    sandbox_profile: SandboxProfile,
-) -> ToolExecutionContext {
-    ToolExecutionContext {
-        authorization_root: authorization_root.to_path_buf(),
-        working_directory: working_directory.to_path_buf(),
         sandbox_profile,
         ..ToolExecutionContext::test_default()
     }

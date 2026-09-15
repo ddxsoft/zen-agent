@@ -449,9 +449,22 @@ pub(crate) struct Fixture {
 }
 
 pub(crate) fn fixture(cancellation: CancellationToken) -> Fixture {
-    fixture_with_execution_mode(
+    fixture_with_execution_mode_and_operation(
         ExecutionIdentity::new(),
         zen_agent_domain::ExecutionMode::OneShot,
+        ProcessOperationKind::OpaqueShell,
+        cancellation,
+    )
+}
+
+pub(crate) fn one_shot_fixture_for_operation(
+    operation: ProcessOperationKind,
+    cancellation: CancellationToken,
+) -> Fixture {
+    fixture_with_execution_mode_and_operation(
+        ExecutionIdentity::new(),
+        zen_agent_domain::ExecutionMode::OneShot,
+        operation,
         cancellation,
     )
 }
@@ -460,26 +473,38 @@ pub(crate) fn fixture_with_execution(
     execution_id: ExecutionIdentity,
     cancellation: CancellationToken,
 ) -> Fixture {
-    fixture_with_execution_mode(
+    fixture_with_execution_mode_and_operation(
         execution_id,
         zen_agent_domain::ExecutionMode::OneShot,
+        ProcessOperationKind::OpaqueShell,
         cancellation,
     )
 }
 
 pub(crate) fn process_fixture(cancellation: CancellationToken) -> Fixture {
-    fixture_with_execution_mode(
+    fixture_with_execution_mode_and_operation(
         ExecutionIdentity::new(),
         zen_agent_domain::ExecutionMode::ProcessSession,
+        ProcessOperationKind::McpStdioServer,
         cancellation,
     )
 }
 
-fn fixture_with_execution_mode(
+fn fixture_with_execution_mode_and_operation(
     execution_id: ExecutionIdentity,
     mode: zen_agent_domain::ExecutionMode,
+    operation: ProcessOperationKind,
     cancellation: CancellationToken,
 ) -> Fixture {
+    let (origin, tool_name) = match operation {
+        ProcessOperationKind::LocalSkillExecutable => {
+            (ExecutionOrigin::LocalExecutable, "skill.fixture.run")
+        }
+        ProcessOperationKind::LocalPluginExecutable => {
+            (ExecutionOrigin::LocalExecutable, "plugin.fixture.run")
+        }
+        _ => (ExecutionOrigin::LocalInteractive, "native.shell.run"),
+    };
     let attestation = SandboxAttestation::new(
         BackendKind::Docker,
         "docker-27.3.1".to_owned(),
@@ -497,8 +522,8 @@ fn fixture_with_execution_mode(
         workspace_id: "workspace-1".to_owned(),
         session_id: "session-1".to_owned(),
         task_id: "task-1".to_owned(),
-        origin: ExecutionOrigin::LocalInteractive,
-        tool_name: "native.shell.run".to_owned(),
+        origin,
+        tool_name: tool_name.to_owned(),
         tool_descriptor_digest: digest('1'),
         backend: BackendKind::Docker,
         backend_version: "docker-27.3.1".to_owned(),
@@ -521,11 +546,7 @@ fn fixture_with_execution_mode(
         environment: EnvironmentPolicy::empty(),
         resources: ResourceLimits::bounded_defaults(),
         process: ProcessPolicy {
-            operation: if mode == zen_agent_domain::ExecutionMode::ProcessSession {
-                ProcessOperationKind::McpStdioServer
-            } else {
-                ProcessOperationKind::OpaqueShell
-            },
+            operation,
             mode,
             allow_children: true,
             kill_process_tree: true,

@@ -168,19 +168,8 @@ impl ToolExecutorPort for NativeAndLegacyToolExecutor {
                     .execute_tool(request)
                     .await
             }
-            ToolBackend::LocalPluginExecutable => {
-                self.local_plugin
-                    .as_ref()
-                    .ok_or_else(|| anyhow!("local plugin executable backend is not configured"))?
-                    .execute_tool(request)
-                    .await
-            }
-            ToolBackend::LocalSkillExecutable => {
-                self.local_skill
-                    .as_ref()
-                    .ok_or_else(|| anyhow!("local skill executable backend is not configured"))?
-                    .execute_tool(request)
-                    .await
+            ToolBackend::LocalPluginExecutable | ToolBackend::LocalSkillExecutable => {
+                Err(anyhow!("sandbox.backend_unavailable"))
             }
         }
     }

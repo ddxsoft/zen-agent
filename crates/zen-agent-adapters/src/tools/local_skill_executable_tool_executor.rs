@@ -1,14 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde_json::json;
-use tokio::io::{AsyncRead, AsyncReadExt};
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, LocalExecutableToolManifestSnapshot,
-    RuntimeResolutionState, SandboxCapability,
+    RuntimeResolutionState, SandboxExecResult,
 };
 use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
 
@@ -31,6 +29,79 @@ impl LocalSkillExecutableToolExecutor {
 
     pub fn is_configured(&self) -> bool {
         !self.manifests.is_empty()
+    }
+
+    pub fn validate_catalog_entrypoint(&self, tool_name: &str, root: &Path) -> Result<()> {
+        let manifest = self
+            .manifests
+            .get(tool_name)
+            .ok_or_else(|| anyhow!("unsupported local skill executable tool: {tool_name}"))?;
+        command_plan(root, manifest).map(|_| ())
+    }
+
+    pub fn map_sandbox_output(
+        &self,
+        tool_name: &str,
+        output: &SandboxExecResult,
+    ) -> Result<ToolExecutionResult> {
+        let manifest = self
+            .manifests
+            .get(tool_name)
+            .ok_or_else(|| anyhow!("unsupported local skill executable tool: {tool_name}"))?;
+        Ok(map_sandbox_output(manifest, output))
+    }
+}
+
+fn map_sandbox_output(
+    manifest: &LocalExecutableToolManifestSnapshot,
+    output: &SandboxExecResult,
+) -> ToolExecutionResult {
+    let returned_bytes = output.stdout().len() + output.stderr().len();
+    let reason_code = if output.exit_code() != 0 {
+        ExecutableSourceReasonCode::ExecutionFailed
+    } else if output.truncated() {
+        ExecutableSourceReasonCode::OutputTruncated
+    } else {
+        ExecutableSourceReasonCode::ExecutionSucceeded
+    };
+    let failed = output.exit_code() != 0;
+    let mut output_json = json!({
+        "contract_kind": "local_executable_tool_output",
+        "source_kind": manifest.source_kind.as_str(),
+        "source_id": manifest.source_id,
+        "source_version": manifest.source_version,
+        "tool_name": manifest.normalized_tool_name,
+        "exit_status": output.exit_code(),
+        "stdout": String::from_utf8_lossy(output.stdout()),
+        "stderr": String::from_utf8_lossy(output.stderr()),
+        "original_bytes": returned_bytes,
+        "returned_bytes": returned_bytes,
+        "max_result_bytes": manifest.max_result_bytes.unwrap_or(8192),
+        "truncated": output.truncated(),
+        "reason_code": reason_code.as_str(),
+        "redaction_marker": manifest.redaction_marker,
+        "failure_chain": if failed { "local executable returned non-zero status" } else { "" },
+        "recovery_hint": if failed { "Inspect stderr and executable arguments." } else { "" },
+        "default_compaction_rule": manifest.default_compaction_rule,
+        "required_env_names": manifest.required_env_names,
+        "required_config_keys": manifest.required_config_keys,
+    });
+    if let Some(runtime) = &manifest.runtime_resolution {
+        output_json["runtime_kind"] = json!(runtime.runtime_kind.as_str());
+        output_json["runtime_source"] = json!(runtime.source.as_str());
+        output_json["runtime_state"] = json!(runtime.state.as_str());
+        output_json["runtime_version"] = json!(runtime.resolved_version);
+        output_json["runtime_path_label"] = json!(runtime.path_label);
+    }
+    let output_json = output_json.to_string();
+
+    if failed {
+        ToolExecutionResult::failed_with_evidence(
+            "local executable returned non-zero status",
+            output_json,
+        )
+    } else {
+        ToolExecutionResult::succeeded(output_json)
     }
 }
 
@@ -120,106 +191,6 @@ fn command_plan(
     Ok((resolve_runtime_executable_path(manifest)?, args))
 }
 
-fn sensitive_env_name(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    upper.contains("API_KEY")
-        || upper.contains("ACCESS_TOKEN")
-        || upper.ends_with("_TOKEN")
-        || upper.contains("SECRET")
-        || upper.contains("PRIVATE_KEY")
-        || upper.contains("AUTHORIZATION")
-        || upper.contains("BEARER")
-}
-
-#[allow(clippy::too_many_arguments)] // Serializes the fixed executable evidence envelope.
-fn local_executable_output_json(
-    manifest: &LocalExecutableToolManifestSnapshot,
-    exit_status: i32,
-    stdout: String,
-    stderr: String,
-    original_bytes: usize,
-    max_result_bytes: usize,
-    truncated: bool,
-    reason_code: ExecutableSourceReasonCode,
-    failure_chain: &str,
-    recovery_hint: &str,
-) -> String {
-    let mut output = json!({
-        "contract_kind": "local_executable_tool_output",
-        "source_kind": manifest.source_kind.as_str(),
-        "source_id": manifest.source_id,
-        "source_version": manifest.source_version,
-        "tool_name": manifest.normalized_tool_name,
-        "exit_status": exit_status,
-        "stdout": stdout,
-        "stderr": stderr,
-        "original_bytes": original_bytes,
-        "returned_bytes": stdout.len() + stderr.len(),
-        "max_result_bytes": max_result_bytes,
-        "truncated": truncated,
-        "reason_code": reason_code.as_str(),
-        "redaction_marker": manifest.redaction_marker,
-        "failure_chain": failure_chain,
-        "recovery_hint": recovery_hint,
-        "default_compaction_rule": manifest.default_compaction_rule,
-        "required_env_names": manifest.required_env_names,
-        "required_config_keys": manifest.required_config_keys,
-    });
-    if let Some(runtime_resolution) = &manifest.runtime_resolution {
-        output["runtime_kind"] = json!(runtime_resolution.runtime_kind.as_str());
-        output["runtime_source"] = json!(runtime_resolution.source.as_str());
-        output["runtime_state"] = json!(runtime_resolution.state.as_str());
-        output["runtime_version"] = json!(runtime_resolution.resolved_version);
-        output["runtime_path_label"] = json!(runtime_resolution.path_label);
-    }
-    output.to_string()
-}
-
-struct CapturedOutput {
-    bytes: Vec<u8>,
-    total_bytes: usize,
-}
-
-async fn capture_output(
-    mut stream: impl AsyncRead + Unpin,
-    limit: usize,
-) -> std::io::Result<CapturedOutput> {
-    let mut captured = CapturedOutput {
-        bytes: Vec::new(),
-        total_bytes: 0,
-    };
-    let mut buffer = [0_u8; 8 * 1024];
-    loop {
-        let count = stream.read(&mut buffer).await?;
-        if count == 0 {
-            return Ok(captured);
-        }
-        captured.total_bytes = captured.total_bytes.saturating_add(count);
-        let retained = count.min(limit.saturating_sub(captured.bytes.len()));
-        captured.bytes.extend_from_slice(&buffer[..retained]);
-    }
-}
-
-fn bounded_streams(
-    stdout: &[u8],
-    stderr: &[u8],
-    max_result_bytes: usize,
-) -> (String, String, bool) {
-    let decode = |bytes: &[u8], limit: usize| {
-        let mut text = String::from_utf8_lossy(&bytes[..bytes.len().min(limit)]).into_owned();
-        let truncated = bytes.len() > limit || text.len() > limit;
-        let mut end = text.len().min(limit);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-        (text, truncated)
-    };
-    let (stdout, stdout_truncated) = decode(stdout, max_result_bytes);
-    let (stderr, stderr_truncated) = decode(stderr, max_result_bytes.saturating_sub(stdout.len()));
-    (stdout, stderr, stdout_truncated || stderr_truncated)
-}
-
 #[async_trait]
 impl ToolExecutorPort for LocalSkillExecutableToolExecutor {
     fn cancellation_safety(
@@ -229,168 +200,7 @@ impl ToolExecutorPort for LocalSkillExecutableToolExecutor {
         zen_agent_ports::ExecutionCancellationSafety::Cooperative
     }
 
-    async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
-        let manifest = self.manifests.get(&request.tool_name).ok_or_else(|| {
-            anyhow!(
-                "unsupported local skill executable tool: {}",
-                request.tool_name
-            )
-        })?;
-        if !request
-            .context
-            .sandbox_profile
-            .allows(SandboxCapability::LocalProcess)
-        {
-            let max_result_bytes = manifest.max_result_bytes.unwrap_or(8192);
-            let output_json = local_executable_output_json(
-                manifest,
-                -1,
-                String::new(),
-                String::new(),
-                0,
-                max_result_bytes,
-                false,
-                ExecutableSourceReasonCode::SandboxMissingCapability,
-                "sandbox missing LocalProcess",
-                "Select a sandbox profile with local process capability.",
-            );
-            return Ok(ToolExecutionResult::failed_with_evidence(
-                "sandbox missing LocalProcess",
-                output_json,
-            ));
-        }
-
-        let (command_path, args) = command_plan(&request.context.authorization_root, manifest)?;
-        let max_result_bytes = manifest.max_result_bytes.unwrap_or(8192);
-        let timeout = std::time::Duration::from_millis(manifest.timeout_ms);
-        let mut command = tokio::process::Command::new(command_path);
-        command.args(&args);
-        command.current_dir(&request.context.working_directory);
-        command.kill_on_drop(true);
-        command.stdout(Stdio::piped());
-        command.stderr(Stdio::piped());
-        for (name, _) in std::env::vars() {
-            if sensitive_env_name(&name) {
-                command.env_remove(name);
-            }
-        }
-
-        let mut child = command.spawn()?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| anyhow!("missing skill stdout pipe"))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| anyhow!("missing skill stderr pipe"))?;
-        // Drain both pipes concurrently so a full stderr pipe cannot block stdout.
-        // Each stream retains at most the result budget; excess bytes are counted and discarded.
-        let capture = async {
-            tokio::try_join!(
-                child.wait(),
-                capture_output(stdout, max_result_bytes),
-                capture_output(stderr, max_result_bytes),
-            )
-        };
-        let (status, stdout, stderr) = match tokio::time::timeout(timeout, capture).await {
-            Ok(output) => output?,
-            Err(_) => {
-                let output_json = local_executable_output_json(
-                    manifest,
-                    -1,
-                    String::new(),
-                    String::new(),
-                    0,
-                    max_result_bytes,
-                    false,
-                    ExecutableSourceReasonCode::ExecutionFailed,
-                    "local executable timed out",
-                    "Increase timeout_ms or make the executable bounded.",
-                );
-                return Ok(ToolExecutionResult::failed_with_evidence(
-                    "local executable timed out",
-                    output_json,
-                ));
-            }
-        };
-
-        let original_bytes = stdout.total_bytes.saturating_add(stderr.total_bytes);
-        let (stdout, stderr, truncated) =
-            bounded_streams(&stdout.bytes, &stderr.bytes, max_result_bytes);
-        let truncated = truncated || original_bytes > max_result_bytes;
-        let exit_status = status.code().unwrap_or(-1);
-        let reason_code = if exit_status == 0 {
-            if truncated {
-                ExecutableSourceReasonCode::OutputTruncated
-            } else {
-                ExecutableSourceReasonCode::ExecutionSucceeded
-            }
-        } else {
-            ExecutableSourceReasonCode::ExecutionFailed
-        };
-        let output_json = local_executable_output_json(
-            manifest,
-            exit_status,
-            stdout,
-            stderr,
-            original_bytes,
-            max_result_bytes,
-            truncated,
-            reason_code,
-            if exit_status == 0 {
-                ""
-            } else {
-                "local executable returned non-zero status"
-            },
-            if exit_status == 0 {
-                ""
-            } else {
-                "Inspect stderr and executable arguments."
-            },
-        );
-
-        if exit_status == 0 {
-            Ok(ToolExecutionResult::succeeded(output_json))
-        } else {
-            Ok(ToolExecutionResult::failed_with_evidence(
-                "local executable returned non-zero status",
-                output_json,
-            ))
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{bounded_streams, capture_output};
-
-    #[tokio::test]
-    async fn capture_retains_only_budget_and_drains_remaining_bytes() -> std::io::Result<()> {
-        for limit in [0, 17, 8_192] {
-            let input = vec![b'x'; 1024 * 1024];
-            let captured = capture_output(input.as_slice(), limit).await?;
-            assert_eq!(captured.bytes.len(), limit);
-            assert!(captured.bytes.iter().all(|byte| *byte == b'x'));
-            assert_eq!(captured.total_bytes, input.len());
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn decoded_output_respects_byte_limit() {
-        for (stdout, stderr, limit) in [
-            (vec![0xff; 16], vec![], 4),
-            (vec![], vec![0xff; 16], 4),
-            ("你好".as_bytes().to_vec(), b"error".to_vec(), 4),
-            (vec![0xff], vec![0xff], 0),
-        ] {
-            let (out, err, truncated) = bounded_streams(&stdout, &stderr, limit);
-            assert!(
-                out.len() + err.len() <= limit,
-                "decoded bytes exceed {limit}"
-            );
-            assert!(truncated);
-        }
+    async fn execute_tool(&self, _request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
+        Err(anyhow!("sandbox.backend_unavailable"))
     }
 }

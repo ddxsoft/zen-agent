@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 use zen_agent_domain::{
-    AuditBreakerHealth, ExecutionAuditState, SandboxExecResult, SandboxStartupReconcileReport,
-    SandboxStartupReconcileRequest, SandboxTermination,
+    AuditBreakerHealth, BackendKind, ExecutionAuditState, ExecutionMode, SandboxExecResult,
+    SandboxStartupReconcileReport, SandboxStartupReconcileRequest, SandboxTermination,
 };
 use zen_agent_ports::{
     AdvanceExecutionOutcome, BeginExecutionIntentOutcome, BreakerMutationOutcome,
@@ -14,8 +14,8 @@ use super::sandbox_process_bootstrap::{install_recovered_bridge, load_or_create_
 use super::sandbox_process_bridge::SandboxProcessBridge;
 use crate::sandbox_execution::{
     tests::support::{
-        admitted, fixture, process_fixture, snapshot, RecordingApprovalAuthorityStore, RuntimeCall,
-        Script, ScriptedSandboxRuntime,
+        admitted, fixture, one_shot_fixture_for_operation, process_fixture, snapshot,
+        RecordingApprovalAuthorityStore, RuntimeCall, Script, ScriptedSandboxRuntime,
     },
     EffectAdmissionGate,
 };
@@ -138,6 +138,78 @@ async fn shell_bridge_rejects_non_shell_session_before_any_port_call() {
 
     let error = bridge
         .execute_shell_one_shot(fixture.request)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.reason_code(), "approval.execution_admission_denied");
+    assert!(runtime.calls().is_empty());
+}
+
+#[tokio::test]
+async fn typed_extension_one_shot_accepts_only_skill_or_plugin_operation() {
+    for operation in [
+        zen_agent_domain::ProcessOperationKind::LocalSkillExecutable,
+        zen_agent_domain::ProcessOperationKind::LocalPluginExecutable,
+    ] {
+        let fixture = one_shot_fixture_for_operation(operation, CancellationToken::new());
+        assert_eq!(fixture.request.plan.backend(), BackendKind::Docker);
+        assert_eq!(fixture.request.plan.process().mode, ExecutionMode::OneShot);
+        assert_eq!(fixture.request.plan.process().operation, operation);
+        let output =
+            SandboxExecResult::new(0, b"extension output".to_vec(), Vec::new(), false, 1024)
+                .unwrap();
+        let store = RecordingApprovalAuthorityStore::new(
+            vec![Script::Value(admitted()), Script::Value(admitted())],
+            vec![Script::Value(BeginExecutionIntentOutcome::Created(
+                fixture.intent.clone(),
+            ))],
+            vec![
+                Script::Value(AdvanceExecutionOutcome::Advanced(fixture.prepared.clone())),
+                Script::Value(AdvanceExecutionOutcome::Advanced(fixture.starting.clone())),
+                Script::Value(AdvanceExecutionOutcome::Advanced(fixture.running.clone())),
+                Script::Value(AdvanceExecutionOutcome::Advanced(fixture.succeeded.clone())),
+            ],
+            Vec::new(),
+        );
+        let runtime = ScriptedSandboxRuntime::new(
+            vec![Ok(fixture.lease)],
+            vec![Ok(output.clone())],
+            vec![Ok(SandboxTermination::Terminated)],
+            Vec::new(),
+        );
+        let gate = Arc::new(EffectAdmissionGate::new());
+        gate.mark_startup_complete_after_empty_recovery();
+        let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+
+        let result = bridge
+            .execute_extension_one_shot(fixture.request)
+            .await
+            .unwrap();
+
+        assert_eq!(result.output, output);
+        assert_eq!(
+            runtime.calls(),
+            [
+                RuntimeCall::Prepare,
+                RuntimeCall::Activate,
+                RuntimeCall::Terminate,
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn extension_bridge_rejects_shell_before_any_port_call() {
+    let fixture = fixture(CancellationToken::new());
+    let store =
+        RecordingApprovalAuthorityStore::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let runtime = ScriptedSandboxRuntime::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+
+    let error = bridge
+        .execute_extension_one_shot(fixture.request)
         .await
         .unwrap_err();
 

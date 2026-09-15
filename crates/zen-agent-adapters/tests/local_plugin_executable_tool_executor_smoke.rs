@@ -5,97 +5,68 @@ use zen_agent_domain::{
     LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
     LocalExecutableToolManifestSnapshot, ManagedRuntimeKind, ManagedRuntimeReasonCode,
     RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
-    RuntimeSideEffectMode, SandboxProfile, ToolBackend, ToolPermissionLevel, ToolSource,
+    RuntimeSideEffectMode, SandboxExecResult, SandboxProfile, ToolBackend, ToolPermissionLevel,
+    ToolSource,
 };
 use zen_agent_ports::{ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort};
 
 #[tokio::test]
-async fn runtime_declared_plugin_tool_executes_through_resolved_interpreter_without_path_leakage(
-) -> Result<()> {
-    let workspace = unique_workspace("plugin-runtime-exec")?;
+async fn legacy_local_plugin_executor_denies_before_host_side_effect() -> Result<()> {
+    let workspace = unique_workspace("plugin-m5-denied")?;
     let script_path = workspace.join("bin").join("echo.js");
     std::fs::create_dir_all(script_path.parent().expect("script parent"))?;
-    std::fs::write(
-        &script_path,
-        "console.log('script body should not run directly');",
-    )?;
-
-    let runtime_name = if cfg!(windows) {
-        "runtime.cmd"
+    std::fs::write(&script_path, "unused fixture")?;
+    let marker = workspace.join("host-child-must-not-run.txt");
+    let runtime_path = workspace.join(if cfg!(windows) {
+        "denied.cmd"
     } else {
-        "runtime.sh"
+        "denied.sh"
+    });
+    let body = if cfg!(windows) {
+        "echo unexpected>host-child-must-not-run.txt"
+    } else {
+        "printf unexpected > host-child-must-not-run.txt"
     };
-    let runtime_path = workspace.join(runtime_name);
-    write_runtime_command(&runtime_path, "echo plugin runtime interpreter ok")?;
-
+    write_runtime_command(&runtime_path, body)?;
     let executor =
         LocalPluginExecutableToolExecutor::new(vec![runtime_plugin_source(&runtime_path)]);
-    let result = executor
+
+    let error = executor
         .execute_tool(ToolExecutionRequest {
             tool_name: "plugin.runtime.echo.run".to_owned(),
             input_json: "{}".to_owned(),
             context: test_context_with_root(&workspace, SandboxProfile::local_process()),
             backend: Some(ToolBackend::LocalPluginExecutable),
         })
-        .await?;
+        .await
+        .expect_err("legacy plugin executable path must be unavailable");
 
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert!(!result.is_failed());
-    assert_eq!(output["contract_kind"], "local_executable_tool_output");
-    assert_eq!(output["source_kind"], "plugin.local");
-    assert_eq!(
-        output["reason_code"],
-        "executable_source.execution.succeeded"
-    );
-    assert!(output["stdout"]
-        .as_str()
-        .unwrap_or_default()
-        .contains("plugin runtime interpreter ok"));
-    assert_eq!(output["runtime_kind"], "node");
-    assert_eq!(output["runtime_source"], "managed_cache");
-    assert_eq!(output["runtime_version"], "v22.11.0");
-    assert_eq!(output["runtime_path_label"], "managed-cache:node-v22.11.0");
-    assert!(!result
-        .output_json
-        .contains(&runtime_path.to_string_lossy().to_string()));
-    assert!(!result
-        .output_json
-        .contains(&script_path.to_string_lossy().to_string()));
+    assert_eq!(error.to_string(), "sandbox.backend_unavailable");
+    assert!(!marker.exists());
     Ok(())
 }
 
-#[tokio::test]
-async fn workspace_binding_local_plugin_process_uses_working_directory() -> Result<()> {
-    let root = unique_workspace("plugin-cwd")?;
-    let cwd = root.join("nested");
-    std::fs::create_dir_all(&cwd)?;
-    std::fs::create_dir_all(root.join("bin"))?;
-    std::fs::write(root.join("bin").join("echo.js"), "console.log('ok');")?;
-    let runtime_path = root.join(if cfg!(windows) { "cwd.cmd" } else { "cwd.sh" });
-    write_runtime_command(
-        &runtime_path,
-        if cfg!(windows) { "echo %CD%" } else { "pwd" },
-    )?;
+#[test]
+fn catalog_preflight_accepts_ready_plugin_entrypoint_without_executing() -> Result<()> {
+    let workspace = unique_workspace("plugin-preflight-ready")?;
+    let script_path = workspace.join("bin").join("echo.js");
+    std::fs::create_dir_all(script_path.parent().expect("script parent"))?;
+    std::fs::write(&script_path, "unused fixture")?;
+    let runtime_path = workspace.join(if cfg!(windows) {
+        "ready.cmd"
+    } else {
+        "ready.sh"
+    });
+    write_runtime_command(&runtime_path, "echo must-not-run")?;
     let executor =
         LocalPluginExecutableToolExecutor::new(vec![runtime_plugin_source(&runtime_path)]);
-    let result = executor
-        .execute_tool(ToolExecutionRequest {
-            tool_name: "plugin.runtime.echo.run".to_owned(),
-            input_json: "{}".to_owned(),
-            context: test_context_with_binding(&root, &cwd, SandboxProfile::local_process()),
-            backend: Some(ToolBackend::LocalPluginExecutable),
-        })
-        .await?;
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert!(output["stdout"]
-        .as_str()
-        .unwrap()
-        .contains(&cwd.to_string_lossy().to_string()));
+
+    executor.validate_catalog_entrypoint("plugin.runtime.echo.run", &workspace)?;
     Ok(())
 }
 
-#[tokio::test]
-async fn runtime_declared_plugin_tool_fails_closed_when_runtime_is_not_ready() -> Result<()> {
+#[test]
+fn catalog_preflight_rejects_plugin_runtime_that_is_not_ready() -> Result<()> {
     let workspace = unique_workspace("plugin-runtime-not-ready")?;
     std::fs::create_dir_all(workspace.join("bin"))?;
     std::fs::write(workspace.join("bin").join("echo.js"), "console.log('ok');")?;
@@ -120,14 +91,8 @@ async fn runtime_declared_plugin_tool_fails_closed_when_runtime_is_not_ready() -
 
     let executor = LocalPluginExecutableToolExecutor::new(vec![source]);
     let err = executor
-        .execute_tool(ToolExecutionRequest {
-            tool_name: "plugin.runtime.echo.run".to_owned(),
-            input_json: "{}".to_owned(),
-            context: test_context_with_root(&workspace, SandboxProfile::local_process()),
-            backend: Some(ToolBackend::LocalPluginExecutable),
-        })
-        .await
-        .expect_err("runtime setup-needed should fail before spawn");
+        .validate_catalog_entrypoint("plugin.runtime.echo.run", &workspace)
+        .expect_err("runtime setup-needed should fail catalog preflight");
 
     assert!(err
         .to_string()
@@ -135,8 +100,30 @@ async fn runtime_declared_plugin_tool_fails_closed_when_runtime_is_not_ready() -
     Ok(())
 }
 
+#[test]
+fn sandbox_result_maps_to_existing_plugin_output_contract() -> Result<()> {
+    let workspace = unique_workspace("plugin-output-contract")?;
+    let runtime_path = workspace.join("runtime");
+    let executor =
+        LocalPluginExecutableToolExecutor::new(vec![runtime_plugin_source(&runtime_path)]);
+    let sandbox_output =
+        SandboxExecResult::new(7, Vec::new(), b"plugin failed".to_vec(), false, 8192)?;
+
+    let result = executor.map_sandbox_output("plugin.runtime.echo.run", &sandbox_output)?;
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+
+    assert!(result.is_failed());
+    assert_eq!(output["contract_kind"], "local_executable_tool_output");
+    assert_eq!(output["source_kind"], "plugin.local");
+    assert_eq!(output["tool_name"], "plugin.runtime.echo.run");
+    assert_eq!(output["stderr"], "plugin failed");
+    assert_eq!(output["exit_status"], 7);
+    assert_eq!(output["reason_code"], "executable_source.execution.failed");
+    Ok(())
+}
+
 #[tokio::test]
-async fn native_and_legacy_executor_routes_local_plugin_backend() -> Result<()> {
+async fn native_and_legacy_executor_denies_local_plugin_backend() -> Result<()> {
     let workspace = unique_workspace("plugin-composite-route")?;
     let script_path = workspace.join("bin").join("echo.js");
     std::fs::create_dir_all(script_path.parent().expect("script parent"))?;
@@ -151,20 +138,17 @@ async fn native_and_legacy_executor_routes_local_plugin_backend() -> Result<()> 
     let local_plugin =
         LocalPluginExecutableToolExecutor::new(vec![runtime_plugin_source(&runtime_path)]);
     let executor = NativeAndLegacyToolExecutor::for_p4_m3_with_local_plugin_executor(local_plugin);
-    let result = executor
+    let error = executor
         .execute_tool(ToolExecutionRequest {
             tool_name: "plugin.runtime.echo.run".to_owned(),
             input_json: "{}".to_owned(),
             context: test_context_with_root(&workspace, SandboxProfile::local_process()),
             backend: Some(ToolBackend::LocalPluginExecutable),
         })
-        .await?;
+        .await
+        .expect_err("composite legacy plugin route must be unavailable");
 
-    assert!(!result.is_failed());
-    assert!(result.output_json.contains("routed plugin runtime ok"));
-    assert!(result
-        .output_json
-        .contains("\"source_kind\":\"plugin.local\""));
+    assert_eq!(error.to_string(), "sandbox.backend_unavailable");
     Ok(())
 }
 
@@ -247,19 +231,6 @@ fn test_context_with_root(
     ToolExecutionContext {
         authorization_root: workspace_root.to_path_buf(),
         working_directory: workspace_root.to_path_buf(),
-        sandbox_profile,
-        ..ToolExecutionContext::test_default()
-    }
-}
-
-fn test_context_with_binding(
-    authorization_root: &std::path::Path,
-    working_directory: &std::path::Path,
-    sandbox_profile: SandboxProfile,
-) -> ToolExecutionContext {
-    ToolExecutionContext {
-        authorization_root: authorization_root.to_path_buf(),
-        working_directory: working_directory.to_path_buf(),
         sandbox_profile,
         ..ToolExecutionContext::test_default()
     }

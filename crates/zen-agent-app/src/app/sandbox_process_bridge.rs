@@ -71,6 +71,27 @@ impl SandboxProcessBridge {
         ))
     }
 
+    pub(crate) async fn execute_extension_one_shot(
+        &self,
+        request: CoordinateExecutionRequest,
+    ) -> Result<CoordinatedOneShotResult, CoordinatorError> {
+        if request.plan.backend() != zen_agent_domain::BackendKind::Docker
+            || request.plan.process().mode != ExecutionMode::OneShot
+            || !matches!(
+                request.plan.process().operation,
+                ProcessOperationKind::LocalSkillExecutable
+                    | ProcessOperationKind::LocalPluginExecutable
+            )
+        {
+            return Err(CoordinatorError::new(
+                CoordinatorErrorCode::AdmissionDenied,
+                REASON_ADMISSION_DENIED,
+            ));
+        }
+
+        self.coordinator.execute_one_shot(request).await
+    }
+
     pub(crate) async fn start_process_session(
         &self,
         request: CoordinateExecutionRequest,
