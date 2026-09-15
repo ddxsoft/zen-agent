@@ -5,7 +5,7 @@ use zen_agent_ports::{
 };
 
 #[tokio::test]
-async fn workspace_shell_label_does_not_prevent_sibling_write_yet() -> anyhow::Result<()> {
+async fn workspace_shell_legacy_executor_is_disabled_before_sibling_write() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("workspace");
     let outside = temp.path().join("outside.txt");
@@ -20,7 +20,7 @@ async fn workspace_shell_label_does_not_prevent_sibling_write_yet() -> anyhow::R
         format!("printf m0 > '{quoted}'")
     };
 
-    let result = NativeToolExecutor::for_p4_m3()
+    let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
             tool_name: "native.shell.run".to_owned(),
             input_json: serde_json::json!({"command": command}).to_string(),
@@ -34,15 +34,11 @@ async fn workspace_shell_label_does_not_prevent_sibling_write_yet() -> anyhow::R
             },
             backend: Some(ToolBackend::NativeBuiltin),
         })
-        .await?;
+        .await
+        .expect_err("M5 must disable the legacy host shell executor");
 
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(output["exit_code"], 0);
-    assert!(output["elapsed_ms"].as_u64().is_some());
-    assert!(
-        outside.is_file(),
-        "characterization only: WORKSPACE_SHELL is still a capability label and host writes can escape the authorization root"
-    );
+    assert_eq!(error.to_string(), "sandbox.backend_unavailable");
+    assert!(!outside.exists());
     Ok(())
 }
 

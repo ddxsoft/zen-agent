@@ -154,7 +154,7 @@ async fn mcp_tool_execution_has_hard_thirty_second_ceiling() -> Result<()> {
 }
 
 #[tokio::test]
-async fn dropping_native_shell_future_kills_child_before_delayed_side_effect() -> Result<()> {
+async fn legacy_native_shell_denies_before_delayed_side_effect() -> Result<()> {
     let workspace = tempfile::tempdir()?;
     let marker = workspace.path().join("should-not-exist.txt");
     let command = if cfg!(windows) {
@@ -176,15 +176,14 @@ async fn dropping_native_shell_future_kills_child_before_delayed_side_effect() -
         },
         backend: Some(ToolBackend::NativeBuiltin),
     };
-    let execution =
-        tokio::spawn(async move { NativeToolExecutor::for_p4_m3().execute_tool(request).await });
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    execution.abort();
-    let _ = execution.await;
-    tokio::time::sleep(Duration::from_millis(1400)).await;
+    let error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(request)
+        .await
+        .expect_err("legacy native shell path must remain unavailable");
+    assert_eq!(error.to_string(), "sandbox.backend_unavailable");
     assert!(
         !marker.exists(),
-        "dropped shell future left its child running"
+        "denied shell request started a host child"
     );
     Ok(())
 }

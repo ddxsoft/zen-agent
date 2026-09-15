@@ -62,6 +62,90 @@ async fn internal_bridge_with_typed_authority_reaches_one_activation() {
 }
 
 #[tokio::test]
+async fn typed_shell_one_shot_maps_coordinator_output_to_tool_result() {
+    let fixture = fixture(CancellationToken::new());
+    assert_eq!(
+        fixture.request.plan.process().operation,
+        zen_agent_domain::ProcessOperationKind::OpaqueShell
+    );
+    assert_eq!(
+        fixture.request.plan.process().mode,
+        zen_agent_domain::ExecutionMode::OneShot
+    );
+    let output = SandboxExecResult::new(
+        0,
+        b"shell stdout".to_vec(),
+        b"shell stderr".to_vec(),
+        false,
+        1024,
+    )
+    .unwrap();
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![Script::Value(admitted()), Script::Value(admitted())],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            fixture.intent.clone(),
+        ))],
+        vec![
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.prepared.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.starting.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.running.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.succeeded.clone())),
+        ],
+        Vec::new(),
+    );
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Ok(fixture.lease)],
+        vec![Ok(output)],
+        vec![Ok(SandboxTermination::Terminated)],
+        Vec::new(),
+    );
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+
+    let result = bridge
+        .execute_shell_one_shot(fixture.request)
+        .await
+        .unwrap();
+    let output: serde_json::Value = serde_json::from_str(&result.output_json).unwrap();
+
+    assert_eq!(output["exit_code"], 0);
+    assert_eq!(output["stdout"], "shell stdout");
+    assert_eq!(output["stderr"], "shell stderr");
+    assert_eq!(output["stdout_truncated"], false);
+    assert_eq!(output["stderr_truncated"], false);
+    assert_eq!(output["shell_host"], "docker");
+    assert_eq!(output["shell_classification"], "sandboxed_opaque");
+    assert_eq!(
+        runtime.calls(),
+        [
+            RuntimeCall::Prepare,
+            RuntimeCall::Activate,
+            RuntimeCall::Terminate,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn shell_bridge_rejects_non_shell_session_before_any_port_call() {
+    let fixture = process_fixture(CancellationToken::new());
+    let store =
+        RecordingApprovalAuthorityStore::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let runtime = ScriptedSandboxRuntime::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+
+    let error = bridge
+        .execute_shell_one_shot(fixture.request)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.reason_code(), "approval.execution_admission_denied");
+    assert!(runtime.calls().is_empty());
+}
+
+#[tokio::test]
 async fn breaker_epoch_change_prevents_starting() {
     let fixture = fixture(CancellationToken::new());
     let store = RecordingApprovalAuthorityStore::new(

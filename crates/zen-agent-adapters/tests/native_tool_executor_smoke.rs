@@ -26,15 +26,6 @@ fn native_shell_classifier_detects_interactive_and_long_running_commands() {
 }
 
 #[test]
-fn windows_native_shell_run_program_is_pwsh() {
-    assert_eq!(
-        zen_agent_adapters::windows_native_shell_program(),
-        "pwsh",
-        "native.shell.run must fix Windows host to PowerShell 7+ (pwsh), not Windows PowerShell 5.1"
-    );
-}
-
-#[test]
 fn native_shell_classifier_detects_destructive_and_network_commands() {
     assert_eq!(
         zen_agent_adapters::classify_shell_command_for_test("rm -rf target").classification,
@@ -550,215 +541,19 @@ async fn native_fs_read_truncates_large_file() -> Result<()> {
 }
 
 #[tokio::test]
-async fn native_shell_run_executes_from_workspace_root() -> Result<()> {
-    let workspace = unique_workspace("shell-root")?;
-    let command = if cfg!(windows) {
-        "Get-Location | Select-Object -ExpandProperty Path"
-    } else {
-        "pwd"
-    };
-
-    let result = NativeToolExecutor::for_p4_m3()
-        .execute_tool(ToolExecutionRequest {
-            tool_name: "native.shell.run".to_owned(),
-            input_json: serde_json::json!({ "command": command }).to_string(),
-            context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
-            backend: Some(ToolBackend::NativeBuiltin),
-        })
-        .await?;
-
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(output["exit_code"], 0);
-    assert!(output["stdout"]
-        .as_str()
-        .expect("stdout")
-        .trim()
-        .contains(&workspace.to_string_lossy().to_string()));
-    Ok(())
-}
-
-#[tokio::test]
-#[cfg(windows)]
-async fn native_shell_run_on_windows_uses_powershell_7_and_supports_and_operator() -> Result<()> {
-    let workspace = unique_workspace("shell-pwsh7")?;
-    // PS 7+ language: `&&` short-circuit. Windows PowerShell 5.1 rejects this.
-    let command = "$PSVersionTable.PSVersion.Major -ge 7; 'ok' && 'chained'";
-
-    let result = NativeToolExecutor::for_p4_m3()
-        .execute_tool(ToolExecutionRequest {
-            tool_name: "native.shell.run".to_owned(),
-            input_json: serde_json::json!({ "command": command }).to_string(),
-            context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
-            backend: Some(ToolBackend::NativeBuiltin),
-        })
-        .await?;
-
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(
-        output["exit_code"],
-        0,
-        "stderr={}",
-        output["stderr"].as_str().unwrap_or("")
-    );
-    let stdout = output["stdout"].as_str().expect("stdout");
-    assert!(
-        stdout.contains("True") || stdout.contains("true"),
-        "expected PS major >= 7 indicator in stdout: {stdout}"
-    );
-    assert!(
-        stdout.contains("chained"),
-        "expected PowerShell 7 && chain to run, stdout={stdout}"
-    );
-    assert_eq!(output["shell_host"], "pwsh");
-    Ok(())
-}
-
-#[tokio::test]
-async fn workspace_binding_native_shell_executes_from_working_directory() -> Result<()> {
-    let authorization_root = unique_workspace("shell-binding")?;
-    let working_directory = authorization_root.join("nested");
-    std::fs::create_dir_all(&working_directory)?;
-    let command = if cfg!(windows) {
-        "Get-Location | Select-Object -ExpandProperty Path"
-    } else {
-        "pwd"
-    };
-
-    let result = NativeToolExecutor::for_p4_m3()
-        .execute_tool(ToolExecutionRequest {
-            tool_name: "native.shell.run".to_owned(),
-            input_json: serde_json::json!({ "command": command }).to_string(),
-            context: test_context_with_binding(
-                &authorization_root,
-                &working_directory,
-                SandboxProfile::workspace_shell(),
-            ),
-            backend: Some(ToolBackend::NativeBuiltin),
-        })
-        .await?;
-
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(output["exit_code"], 0);
-    assert!(output["stdout"]
-        .as_str()
-        .unwrap()
-        .trim()
-        .contains(&working_directory.to_string_lossy().to_string()));
-    Ok(())
-}
-
-#[tokio::test]
-async fn native_shell_run_captures_stdout_stderr_and_non_zero_exit() -> Result<()> {
-    let workspace = unique_workspace("shell-output")?;
-    let command = if cfg!(windows) {
-        "[Console]::Out.WriteLine('hello'); [Console]::Error.WriteLine('warn'); exit 7"
-    } else {
-        "printf 'hello\\n'; printf 'warn\\n' >&2; exit 7"
-    };
-
-    let result = NativeToolExecutor::for_p4_m3()
-        .execute_tool(ToolExecutionRequest {
-            tool_name: "native.shell.run".to_owned(),
-            input_json: serde_json::json!({ "command": command }).to_string(),
-            context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
-            backend: Some(ToolBackend::NativeBuiltin),
-        })
-        .await?;
-
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(output["exit_code"], 7);
-    assert!(output["stdout"].as_str().expect("stdout").contains("hello"));
-    assert!(output["stderr"].as_str().expect("stderr").contains("warn"));
-    assert_eq!(output["stdout_truncated"], false);
-    assert_eq!(output["stderr_truncated"], false);
-    Ok(())
-}
-
-#[tokio::test]
-async fn native_shell_run_times_out_with_bounded_error() -> Result<()> {
-    let workspace = unique_workspace("shell-timeout")?;
-    let command = if cfg!(windows) {
-        "Start-Sleep -Seconds 10"
-    } else {
-        "sleep 10"
-    };
-
-    let result = NativeToolExecutor::for_p4_m3()
-        .execute_tool(ToolExecutionRequest {
-            tool_name: "native.shell.run".to_owned(),
-            input_json: serde_json::json!({ "command": command }).to_string(),
-            context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
-            backend: Some(ToolBackend::NativeBuiltin),
-        })
-        .await?;
-
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(output["exit_code"], -1);
-    assert_eq!(output["timed_out"], true);
-    assert_eq!(output["timeout_secs"], 8);
-    assert!(output["elapsed_ms"].as_u64().unwrap() >= 1);
-    assert!(output["stdout"].as_str().unwrap().len() <= 65_536);
-    assert!(output["stderr"].as_str().unwrap().len() <= 65_536);
-    assert_eq!(output["kill_status"], "killed_after_timeout");
-    assert_eq!(output["shell_classification"], "long_running_suspected");
-    assert_eq!(
-        output["shell_reason_code"],
-        "readiness.shell.long_running_suspected"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn native_shell_run_rejects_missing_shell_capability() -> Result<()> {
-    let workspace = unique_workspace("shell-cap")?;
+async fn native_shell_run_is_unavailable_without_typed_bridge() -> Result<()> {
+    let workspace = unique_workspace("shell-denied")?;
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
             tool_name: "native.shell.run".to_owned(),
-            input_json: serde_json::json!({ "command": "echo hello" }).to_string(),
-            context: test_context_with_root(&workspace, SandboxProfile::filesystem_write()),
-            backend: Some(ToolBackend::NativeBuiltin),
-        })
-        .await
-        .expect_err("missing shell capability should fail");
-
-    assert!(error.to_string().contains("missing Shell"));
-    Ok(())
-}
-
-#[tokio::test]
-async fn native_shell_run_redacts_provider_and_api_secret_environment() -> Result<()> {
-    unsafe {
-        std::env::set_var("OPENAI_API_KEY", "should-not-leak");
-        std::env::set_var("ZEN_AGENT_TEST_TOKEN", "should-not-leak");
-        std::env::set_var("ZEN_AGENT_TEST_SAFE_VALUE", "visible");
-    }
-    let workspace = unique_workspace("shell-redaction")?;
-    let command = if cfg!(windows) {
-        "[Console]::Out.WriteLine($env:OPENAI_API_KEY); [Console]::Out.WriteLine($env:ZEN_AGENT_TEST_TOKEN); [Console]::Out.WriteLine($env:ZEN_AGENT_TEST_SAFE_VALUE)"
-    } else {
-        "printf '%s\\n' \"$OPENAI_API_KEY\" \"$ZEN_AGENT_TEST_TOKEN\" \"$ZEN_AGENT_TEST_SAFE_VALUE\""
-    };
-
-    let result = NativeToolExecutor::for_p4_m3()
-        .execute_tool(ToolExecutionRequest {
-            tool_name: "native.shell.run".to_owned(),
-            input_json: serde_json::json!({ "command": command }).to_string(),
+            input_json: serde_json::json!({ "command": "echo must-not-run" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
             backend: Some(ToolBackend::NativeBuiltin),
         })
-        .await?;
+        .await
+        .expect_err("legacy native shell path must remain unavailable");
 
-    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
-    let stdout = output["stdout"].as_str().expect("stdout");
-    assert!(!stdout.contains("should-not-leak"));
-    assert!(stdout.contains("visible"));
-    assert!(output["redacted_env_count"].as_u64().unwrap_or(0) >= 2);
-
-    unsafe {
-        std::env::remove_var("OPENAI_API_KEY");
-        std::env::remove_var("ZEN_AGENT_TEST_TOKEN");
-        std::env::remove_var("ZEN_AGENT_TEST_SAFE_VALUE");
-    }
+    assert_eq!(error.to_string(), "sandbox.backend_unavailable");
     Ok(())
 }
 

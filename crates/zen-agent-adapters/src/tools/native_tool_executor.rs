@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use zen_agent_domain::{CoderMutationReasonCode, SandboxCapability};
 use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
 
@@ -33,13 +32,6 @@ pub struct ShellCommandClassification {
     pub hint: String,
 }
 
-/// Windows host for `native.shell.run`: always PowerShell 7+ (`pwsh`).
-/// Windows PowerShell 5.1 (`powershell.exe`) is intentionally not used — it
-/// lacks modern syntax (e.g. pipeline `&&`) expected by model-authored commands.
-pub fn windows_native_shell_program() -> &'static str {
-    "pwsh"
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PathSafetyClassification {
     pub state: String,
@@ -49,8 +41,6 @@ pub struct PathSafetyClassification {
 
 const MAX_FILE_READ_BYTES: usize = 65_536;
 const MAX_FILE_WRITE_BYTES: usize = 65_536;
-const MAX_SHELL_OUTPUT_BYTES: usize = 65_536;
-const MAX_SHELL_EXECUTION_SECS: u64 = 8;
 const MAX_FS_LIST_ENTRIES: usize = 200;
 const MAX_FS_GLOB_MATCHES: usize = 200;
 const MAX_FS_GREP_MATCHES: usize = 200;
@@ -269,11 +259,6 @@ struct FsWriteInput {
     content: String,
     #[serde(default)]
     create_dirs: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct ShellRunInput {
-    command: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -807,27 +792,6 @@ fn match_segment(pattern: &str, text: &str) -> bool {
     )
 }
 
-fn truncate_output(bytes: &[u8]) -> (String, bool) {
-    let truncated = bytes.len() > MAX_SHELL_OUTPUT_BYTES;
-    let bounded = if truncated {
-        &bytes[..MAX_SHELL_OUTPUT_BYTES]
-    } else {
-        bytes
-    };
-    (String::from_utf8_lossy(bounded).to_string(), truncated)
-}
-
-fn should_redact_env_var(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    upper.contains("API_KEY")
-        || upper.contains("ACCESS_TOKEN")
-        || upper.ends_with("_TOKEN")
-        || upper.contains("SECRET")
-        || upper.contains("PRIVATE_KEY")
-        || upper.contains("AUTHORIZATION")
-        || upper.contains("BEARER")
-}
-
 fn coder_edit_reason_from_error(message: &str) -> CoderMutationReasonCode {
     for reason_code in [
         CoderMutationReasonCode::FsEditInvalidRequest,
@@ -1340,106 +1304,7 @@ impl ToolExecutorPort for NativeToolExecutor {
 
                 Ok(ToolExecutionResult::succeeded(output.to_string()))
             }
-            "native.shell.run" => {
-                if !request
-                    .context
-                    .sandbox_profile
-                    .allows(SandboxCapability::Shell)
-                {
-                    return Err(anyhow!("sandbox missing Shell"));
-                }
-                let input: ShellRunInput = serde_json::from_str(&request.input_json)?;
-                let command_text = input.command.trim();
-                if command_text.is_empty() {
-                    return Err(anyhow!("command is required"));
-                }
-                let shell_classification = classify_shell_command(command_text);
-
-                let (mut command, shell_host) = if cfg!(windows) {
-                    let shell_host = windows_native_shell_program();
-                    let mut command = tokio::process::Command::new(shell_host);
-                    command.args(["-NoProfile", "-NonInteractive", "-Command", command_text]);
-                    (command, shell_host)
-                } else {
-                    let mut command = tokio::process::Command::new("/bin/sh");
-                    command.args(["-c", command_text]);
-                    (command, "sh")
-                };
-                command.current_dir(&request.context.working_directory);
-                command.kill_on_drop(true);
-                command.stdout(Stdio::piped());
-                command.stderr(Stdio::piped());
-                let mut redacted_env_count = 0_u32;
-                for (name, _) in std::env::vars() {
-                    if should_redact_env_var(&name) {
-                        command.env_remove(name);
-                        redacted_env_count += 1;
-                    }
-                }
-
-                let started_at = std::time::Instant::now();
-                let child = command.spawn().map_err(|error| {
-                    if cfg!(windows) && error.kind() == std::io::ErrorKind::NotFound {
-                        anyhow!(
-                            "native.shell.run requires PowerShell 7+ (`pwsh` on PATH); \
-                             Windows PowerShell 5.1 is not used. Install: \
-                             https://aka.ms/powershell  (error: {error})"
-                        )
-                    } else {
-                        anyhow!("failed to spawn shell host `{shell_host}`: {error}")
-                    }
-                })?;
-                let output = match tokio::time::timeout(
-                    std::time::Duration::from_secs(MAX_SHELL_EXECUTION_SECS),
-                    child.wait_with_output(),
-                )
-                .await
-                {
-                    Ok(output) => output?,
-                    Err(_) => {
-                        return Ok(ToolExecutionResult::succeeded(
-                            serde_json::json!({
-                                "exit_code": -1,
-                                "stdout": "",
-                                "stderr": "",
-                                "stdout_truncated": false,
-                                "stderr_truncated": false,
-                                "redacted_env_count": redacted_env_count,
-                                "timed_out": true,
-                                "timeout_secs": MAX_SHELL_EXECUTION_SECS,
-                                "elapsed_ms": started_at.elapsed().as_millis() as u64,
-                                "kill_status": "killed_after_timeout",
-                                "shell_host": shell_host,
-                                "shell_classification": shell_classification.classification,
-                                "shell_reason_code": shell_classification.reason_code,
-                            })
-                            .to_string(),
-                        ));
-                    }
-                };
-
-                let (stdout, stdout_truncated) = truncate_output(&output.stdout);
-                let (stderr, stderr_truncated) = truncate_output(&output.stderr);
-
-                Ok(ToolExecutionResult::succeeded(
-                    serde_json::json!({
-                        "exit_code": output.status.code().unwrap_or(-1),
-                        "stdout": stdout,
-                        "stderr": stderr,
-                        "stdout_truncated": stdout_truncated,
-                        "stderr_truncated": stderr_truncated,
-                        "redacted_env_count": redacted_env_count,
-                        "timed_out": false,
-                        "timeout_secs": MAX_SHELL_EXECUTION_SECS,
-                        "elapsed_ms": started_at.elapsed().as_millis() as u64,
-                        "kill_status": "not_needed",
-                        "shell_host": shell_host,
-                        "shell_classification": shell_classification.classification,
-                        "shell_reason_code": shell_classification.reason_code,
-                    })
-                    .to_string(),
-                ))
-            }
+            "native.shell.run" => Err(anyhow!("sandbox.backend_unavailable")),
             other => Err(anyhow!("unsupported native tool: {other}")),
         }
     }

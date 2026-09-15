@@ -1,11 +1,13 @@
 use std::sync::Arc;
+use std::time::Instant;
 
-use zen_agent_ports::{ApprovalAuthorityStorePort, SandboxRuntimePort};
+use zen_agent_domain::{ExecutionMode, ProcessOperationKind};
+use zen_agent_ports::{ApprovalAuthorityStorePort, SandboxRuntimePort, ToolExecutionResult};
 
 use crate::sandbox_execution::{
     CoordinateExecutionRequest, CoordinatedOneShotResult, CoordinatedProcessSession,
-    CoordinatorError, CrashSafeExecutionCoordinator, EffectAdmissionGate, StartupRecoveryFailure,
-    StartupRecoverySummary,
+    CoordinatorError, CoordinatorErrorCode, CrashSafeExecutionCoordinator, EffectAdmissionGate,
+    StartupRecoveryFailure, StartupRecoverySummary, REASON_ADMISSION_DENIED,
 };
 
 pub(crate) struct SandboxProcessBridge {
@@ -28,6 +30,45 @@ impl SandboxProcessBridge {
         request: CoordinateExecutionRequest,
     ) -> Result<CoordinatedOneShotResult, CoordinatorError> {
         self.coordinator.execute_one_shot(request).await
+    }
+
+    pub(crate) async fn execute_shell_one_shot(
+        &self,
+        request: CoordinateExecutionRequest,
+    ) -> Result<ToolExecutionResult, CoordinatorError> {
+        if request.plan.process().operation != ProcessOperationKind::OpaqueShell
+            || request.plan.process().mode != ExecutionMode::OneShot
+        {
+            return Err(CoordinatorError::new(
+                CoordinatorErrorCode::AdmissionDenied,
+                REASON_ADMISSION_DENIED,
+            ));
+        }
+
+        let backend = request.plan.backend();
+        let timeout_secs = request.plan.resources().wall_clock_ms().div_ceil(1_000);
+        let started_at = Instant::now();
+        let coordinated = self.coordinator.execute_one_shot(request).await?;
+        let output = coordinated.output;
+
+        Ok(ToolExecutionResult::succeeded(
+            serde_json::json!({
+                "exit_code": output.exit_code(),
+                "stdout": String::from_utf8_lossy(output.stdout()),
+                "stderr": String::from_utf8_lossy(output.stderr()),
+                "stdout_truncated": output.truncated(),
+                "stderr_truncated": output.truncated(),
+                "redacted_env_count": 0,
+                "timed_out": false,
+                "timeout_secs": timeout_secs,
+                "elapsed_ms": started_at.elapsed().as_millis() as u64,
+                "kill_status": "not_needed",
+                "shell_host": backend.as_str(),
+                "shell_classification": "sandboxed_opaque",
+                "shell_reason_code": "sandbox.opaque_shell",
+            })
+            .to_string(),
+        ))
     }
 
     pub(crate) async fn start_process_session(

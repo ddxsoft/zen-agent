@@ -874,8 +874,14 @@ impl ToolService {
                 .execute_skill_preview_tool(&session.session_id, &tool_call.input_json)
                 .await;
             (Ok(result), evidence)
-        } else if process_origin_requires_v0200_authority(&tool_call.tool_name, &tool_spec.backend)
-        {
+        } else if tool_call.tool_name == "native.shell.run" {
+            // M5 accepts shell execution only through SandboxProcessBridge with a
+            // typed M3 authority. The public ToolRuntime handoff arrives in M6.
+            (
+                Err(anyhow!("approval.execution_admission_denied")),
+                Vec::new(),
+            )
+        } else if process_backend_requires_v0200_authority(&tool_spec.backend) {
             (
                 Err(anyhow!("approval.execution_admission_denied")),
                 Vec::new(),
@@ -1638,14 +1644,13 @@ impl ToolService {
     }
 }
 
-fn process_origin_requires_v0200_authority(tool_name: &str, backend: &ToolBackend) -> bool {
-    tool_name == "native.shell.run"
-        || matches!(
-            backend,
-            ToolBackend::LocalSkillExecutable
-                | ToolBackend::LocalPluginExecutable
-                | ToolBackend::McpStdio
-        )
+fn process_backend_requires_v0200_authority(backend: &ToolBackend) -> bool {
+    matches!(
+        backend,
+        ToolBackend::LocalSkillExecutable
+            | ToolBackend::LocalPluginExecutable
+            | ToolBackend::McpStdio
+    )
 }
 
 struct McpMutationApprovalMetadata {
@@ -1932,26 +1937,15 @@ mod tests {
 
     #[test]
     fn m5_process_origins_require_typed_authority() {
-        assert!(process_origin_requires_v0200_authority(
-            "native.shell.run",
-            &ToolBackend::NativeBuiltin,
-        ));
         for backend in [
             ToolBackend::LocalSkillExecutable,
             ToolBackend::LocalPluginExecutable,
             ToolBackend::McpStdio,
         ] {
-            assert!(process_origin_requires_v0200_authority(
-                "extension.run",
-                &backend
-            ));
+            assert!(process_backend_requires_v0200_authority(&backend));
         }
-        assert!(!process_origin_requires_v0200_authority(
-            "mcp.remote.search",
-            &ToolBackend::Mcp,
-        ));
-        assert!(!process_origin_requires_v0200_authority(
-            "native.filesystem.read",
+        assert!(!process_backend_requires_v0200_authority(&ToolBackend::Mcp));
+        assert!(!process_backend_requires_v0200_authority(
             &ToolBackend::NativeBuiltin,
         ));
     }
