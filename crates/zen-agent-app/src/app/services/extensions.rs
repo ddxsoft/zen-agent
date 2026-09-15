@@ -47,6 +47,7 @@ use zen_agent_ports::{
     RuntimeCacheLifecyclePort, RuntimeCacheLifecycleVerifyRequest,
     RuntimeCachePruneProposalRequest, RuntimeResolveRequest, RuntimeResolverPort,
     SkillPackageStateStorePort, SkillRegistryStorePort, ToolRegistryPort, ToolSpecQuery,
+    MCP_STDIO_SESSION_CONTEXT_REQUIRED,
 };
 
 use crate::{
@@ -2135,6 +2136,28 @@ impl ExtensionService {
             }
         }
 
+        if config.transport == "stdio" {
+            let evidence = self
+                .build_mcp_check_evidence(
+                    &config,
+                    McpOperatorServerRuntimeState::Blocked,
+                    MCP_STDIO_SESSION_CONTEXT_REQUIRED.to_owned(),
+                    "MCP stdio requires a contextful approved process session".to_owned(),
+                    "session_context_required".to_owned(),
+                    config.timeout_secs.saturating_mul(1000),
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                )
+                .await?;
+            store
+                .record_mcp_server_check_evidence(evidence.clone())
+                .await?;
+            return Ok(evidence);
+        }
+
         let mcp_client = self
             .deps
             .mcp_client
@@ -2281,6 +2304,9 @@ impl ExtensionService {
         let config = self
             .mcp_operator_config(server_id)
             .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))?;
+        if config.transport == "stdio" {
+            return Err(anyhow!(MCP_STDIO_SESSION_CONTEXT_REQUIRED));
+        }
         let store = self.mcp_operator_store()?;
         let workspace_id = build_bootstrap_workspace();
         let trust_policy = self.mcp_trust_policy_for_config(&config).await?;
@@ -2303,6 +2329,9 @@ impl ExtensionService {
         let mut owners_by_tool = BTreeMap::<String, Vec<String>>::new();
 
         for config in &self.mcp_operator_config_catalog().configs {
+            if config.transport == "stdio" {
+                continue;
+            }
             if !self
                 .mcp_server_effective_enabled(&workspace_id, config)
                 .await?
@@ -2311,15 +2340,6 @@ impl ExtensionService {
             }
             if self.mcp_check_trust_block_reason(config).await?.is_some() {
                 continue;
-            }
-            if config.transport == "stdio" && config.runtime_kind.is_some() {
-                let ready = config
-                    .runtime_resolution
-                    .as_ref()
-                    .is_some_and(|evidence| evidence.state == RuntimeResolutionState::Ready);
-                if !ready {
-                    continue;
-                }
             }
             let trust_policy = self.mcp_trust_policy_for_config(config).await?;
             let query =
@@ -2924,6 +2944,12 @@ impl ExtensionService {
         &self,
         request: ReadMcpResourceRequest,
     ) -> Result<McpResourceReadSnapshot> {
+        if self
+            .mcp_operator_config(&request.server_id)
+            .is_some_and(|config| config.transport == "stdio")
+        {
+            return Err(anyhow!(MCP_STDIO_SESSION_CONTEXT_REQUIRED));
+        }
         let mcp_client = self
             .deps
             .mcp_client

@@ -39,7 +39,7 @@ use crate::{
             TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolCallFailureOutcome,
             ToolTaskTransitionIntent,
         },
-        sandbox_process_bridge::SandboxProcessBridge,
+        sandbox_process_bridge::{McpProcessSessionContext, SandboxProcessBridge},
     },
     autonomy::workflow::audit::{
         extract_mcp_mutation_scope_summary, mcp_mutation_risk_class,
@@ -881,6 +881,19 @@ impl ToolService {
                 Err(anyhow!("approval.execution_admission_denied")),
                 Vec::new(),
             )
+        } else if tool_spec.backend == ToolBackend::McpStdio {
+            // M5 establishes the contextful registry and derives its key only from
+            // persisted runtime records. The typed execution-authority handoff is
+            // intentionally fail-closed until M6.
+            (
+                trusted_mcp_process_session_context(
+                    &tool_call.tool_name,
+                    &session.workspace_id,
+                    &session.session_id.0.to_string(),
+                )
+                .and_then(|_| Err(anyhow!("approval.execution_admission_denied"))),
+                Vec::new(),
+            )
         } else if process_backend_requires_v0200_authority(&tool_spec.backend) {
             (
                 Err(anyhow!("approval.execution_admission_denied")),
@@ -1653,6 +1666,16 @@ fn process_backend_requires_v0200_authority(backend: &ToolBackend) -> bool {
     )
 }
 
+fn trusted_mcp_process_session_context(
+    normalized_tool_name: &str,
+    workspace_id: &str,
+    application_session_id: &str,
+) -> Result<McpProcessSessionContext> {
+    let (server_id, _) = parse_normalized_mcp_tool_name(normalized_tool_name)?;
+    McpProcessSessionContext::new(server_id, workspace_id, application_session_id)
+        .map_err(|error| anyhow!(error.reason_code().to_owned()))
+}
+
 struct McpMutationApprovalMetadata {
     input_json: String,
     binding_digest: String,
@@ -1948,6 +1971,20 @@ mod tests {
         assert!(!process_backend_requires_v0200_authority(
             &ToolBackend::NativeBuiltin,
         ));
+    }
+
+    #[test]
+    fn mcp_process_session_context_uses_trusted_workspace_and_application_session() {
+        let context = trusted_mcp_process_session_context(
+            "mcp.docs.search_docs",
+            "workspace-trusted",
+            "session-trusted",
+        )
+        .unwrap();
+
+        assert_eq!(context.server_id, "docs");
+        assert_eq!(context.workspace_id, "workspace-trusted");
+        assert_eq!(context.application_session_id, "session-trusted");
     }
 
     #[test]

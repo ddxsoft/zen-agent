@@ -6,6 +6,7 @@ use zen_agent_ports::{
     McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
     McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
     McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
+    MCP_STDIO_SESSION_CONTEXT_REQUIRED,
 };
 
 #[derive(Clone)]
@@ -38,6 +39,9 @@ impl McpClientRouter {
     pub fn new(routes: Vec<McpRoute>) -> Result<Self> {
         let mut mapped = BTreeMap::new();
         for route in routes {
+            if route.transport.eq_ignore_ascii_case("stdio") {
+                return Err(anyhow!(MCP_STDIO_SESSION_CONTEXT_REQUIRED));
+            }
             if mapped.insert(route.server_id.clone(), route).is_some() {
                 return Err(anyhow!("duplicate MCP server route"));
             }

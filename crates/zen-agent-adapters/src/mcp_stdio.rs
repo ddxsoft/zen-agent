@@ -13,10 +13,10 @@ use zen_agent_ports::{
     McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
     McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
     McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
+    MCP_STDIO_SESSION_CONTEXT_REQUIRED,
 };
 
 use crate::mcp_protocol::bound_mcp_json_output;
-use crate::mcp_stdio_session::McpStdioSession;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpStdioServerConfig {
@@ -36,7 +36,6 @@ pub struct McpStdioClient {
     configs: Arc<BTreeMap<String, McpStdioServerConfig>>,
     statuses: Arc<Mutex<BTreeMap<String, McpConnectionStatus>>>,
     mode: Arc<McpClientMode>,
-    sessions: Arc<tokio::sync::Mutex<BTreeMap<String, McpStdioSession>>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -76,7 +75,6 @@ impl McpStdioClient {
             ),
             statuses: Arc::new(Mutex::new(BTreeMap::new())),
             mode: Arc::new(McpClientMode::Stdio),
-            sessions: Arc::new(tokio::sync::Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -121,7 +119,6 @@ impl McpStdioClient {
             configs: Arc::new([(config.server_id.clone(), config)].into_iter().collect()),
             statuses: Arc::new(Mutex::new(BTreeMap::new())),
             mode: Arc::new(McpClientMode::Fake(catalogs)),
-            sessions: Arc::new(tokio::sync::Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -148,26 +145,6 @@ impl McpStdioClient {
             .expect("mcp status mutex")
             .insert(status.server_id.clone(), status);
     }
-
-    async fn invalidate_session(&self, server_id: String) {
-        if let Some(mut session) = self.sessions.lock().await.remove(&server_id) {
-            session.close().await;
-        }
-        self.set_status(McpConnectionStatus {
-            server_id,
-            state: McpConnectionState::Degraded.as_str().to_owned(),
-            message: "MCP stdio protocol_invalid".to_owned(),
-        });
-    }
-}
-
-fn bounded_message(message: impl AsRef<str>) -> String {
-    let message = message.as_ref();
-    if message.len() > 2048 {
-        format!("{}...[truncated]", &message[..2048])
-    } else {
-        message.to_owned()
-    }
 }
 
 #[async_trait]
@@ -184,83 +161,7 @@ impl McpClientPort for McpStdioClient {
             return Ok(status);
         }
 
-        let config = self
-            .configs
-            .get(&request.server_id)
-            .ok_or_else(|| anyhow!("unknown MCP server: {}", request.server_id))?;
-        let resolved_env = match config
-            .env_keys
-            .iter()
-            .map(|key| {
-                std::env::var(key)
-                    .map(|value| (key.clone(), value))
-                    .map_err(|_| anyhow!("mcp.operator.credential.missing: {key}"))
-            })
-            .collect::<Result<BTreeMap<_, _>>>()
-        {
-            Ok(value) => value,
-            Err(error) => {
-                let status = McpConnectionStatus {
-                    server_id: request.server_id.clone(),
-                    state: McpConnectionState::Degraded.as_str().to_owned(),
-                    message: "mcp.operator.credential.missing".to_owned(),
-                };
-                self.set_status(status);
-                return Err(error);
-            }
-        };
-        match McpStdioSession::spawn(
-            &config.command,
-            &command_args(config)?,
-            config.working_dir.as_deref(),
-            config.timeout_secs,
-            &resolved_env,
-        )
-        .await
-        {
-            Ok(mut session) => match session.initialize().await {
-                Ok(()) => {
-                    self.sessions
-                        .lock()
-                        .await
-                        .insert(request.server_id.clone(), session);
-                    let status = McpConnectionStatus {
-                        server_id: request.server_id,
-                        state: McpConnectionState::Ready.as_str().to_owned(),
-                        message: "MCP stdio server initialized".to_owned(),
-                    };
-                    self.set_status(status.clone());
-                    Ok(status)
-                }
-                Err(error) => {
-                    session.close().await;
-                    let status = McpConnectionStatus {
-                        server_id: request.server_id,
-                        state: McpConnectionState::Degraded.as_str().to_owned(),
-                        message: "MCP stdio protocol_invalid".to_owned(),
-                    };
-                    self.set_status(status.clone());
-                    Err(anyhow!(
-                        "{}: {}",
-                        status.message,
-                        bounded_message(error.to_string())
-                    ))
-                }
-            },
-            Err(error) => {
-                let message = bounded_message(format!(
-                    "failed to start MCP stdio server {}: {error}",
-                    request.server_id
-                ));
-                let status = McpConnectionStatus {
-                    server_id: request.server_id,
-                    state: McpConnectionState::Degraded.as_str().to_owned(),
-                    message: message.clone(),
-                };
-                self.set_status(status);
-                Err(anyhow!(message))
-            }
-        }
+        Err(anyhow!(MCP_STDIO_SESSION_CONTEXT_REQUIRED))
     }
 
     async fn list_tools(&self, request: McpListToolsRequest) -> Result<Vec<McpToolDescriptor>> {
@@ -274,20 +175,7 @@ impl McpClientPort for McpStdioClient {
                 .map(|catalog| catalog.tools.clone())
                 .unwrap_or_default());
         }
-        let result = {
-            let mut sessions = self.sessions.lock().await;
-            let session = sessions
-                .get_mut(&request.server_id)
-                .ok_or_else(|| anyhow!("MCP server is not initialized"))?;
-            session.request("tools/list", serde_json::json!({})).await
-        };
-        match result {
-            Ok(value) => crate::mcp_protocol::map_mcp_tools_list_result(value),
-            Err(error) => {
-                self.invalidate_session(request.server_id).await;
-                Err(error)
-            }
-        }
+        Err(anyhow!(MCP_STDIO_SESSION_CONTEXT_REQUIRED))
     }
 
     async fn list_resources(
@@ -304,28 +192,7 @@ impl McpClientPort for McpStdioClient {
                 .map(|catalog| catalog.resources.clone())
                 .unwrap_or_default());
         }
-        let result = {
-            let mut sessions = self.sessions.lock().await;
-            sessions
-                .get_mut(&request.server_id)
-                .ok_or_else(|| anyhow!("MCP server is not initialized"))?
-                .request("resources/list", serde_json::json!({}))
-                .await
-        };
-        match result {
-            Ok(value) => crate::mcp_protocol::map_mcp_resources_list_result(value),
-            Err(error)
-                if error
-                    .to_string()
-                    .contains("mcp.operator.transport.method_not_found") =>
-            {
-                Ok(Vec::new())
-            }
-            Err(error) => {
-                self.invalidate_session(request.server_id).await;
-                Err(error)
-            }
-        }
+        Err(anyhow!(MCP_STDIO_SESSION_CONTEXT_REQUIRED))
     }
 
     async fn read_resource(
@@ -357,24 +224,7 @@ impl McpClientPort for McpStdioClient {
             });
         }
 
-        let result = {
-            let mut sessions = self.sessions.lock().await;
-            sessions
-                .get_mut(&request.server_id)
-                .ok_or_else(|| anyhow!("MCP server is not initialized"))?
-                .request(
-                    "resources/read",
-                    serde_json::json!({"uri": request.resource_uri}),
-                )
-                .await
-        };
-        match result {
-            Ok(value) => crate::mcp_protocol::map_mcp_resource_read_result(value, &request),
-            Err(error) => {
-                self.invalidate_session(request.server_id.clone()).await;
-                Err(error)
-            }
-        }
+        Err(anyhow!(MCP_STDIO_SESSION_CONTEXT_REQUIRED))
     }
 
     async fn invoke_tool(&self, request: McpInvokeToolRequest) -> Result<McpInvokeToolResult> {
@@ -403,25 +253,7 @@ impl McpClientPort for McpStdioClient {
             });
         }
 
-        let input_json: serde_json::Value = serde_json::from_str(&request.input_json)?;
-        let result = {
-            let mut sessions = self.sessions.lock().await;
-            sessions
-                .get_mut(&request.server_id)
-                .ok_or_else(|| anyhow!("MCP server is not initialized"))?
-                .request(
-                    "tools/call",
-                    serde_json::json!({"name": request.raw_tool_name, "arguments": input_json}),
-                )
-                .await
-        };
-        match result {
-            Ok(value) => crate::mcp_protocol::map_mcp_tool_call_result(value, &request),
-            Err(error) => {
-                self.invalidate_session(request.server_id.clone()).await;
-                Err(error)
-            }
-        }
+        Err(anyhow!(MCP_STDIO_SESSION_CONTEXT_REQUIRED))
     }
 
     async fn connection_status(&self, server_id: &str) -> Result<McpConnectionStatus> {
@@ -430,8 +262,8 @@ impl McpClientPort for McpStdioClient {
 
     async fn close(&self, server_id: &str) -> Result<()> {
         let _ = self.configured_status(server_id)?;
-        if let Some(mut session) = self.sessions.lock().await.remove(server_id) {
-            session.close().await;
+        if matches!(self.mode.as_ref(), McpClientMode::Stdio) {
+            return Err(anyhow!(MCP_STDIO_SESSION_CONTEXT_REQUIRED));
         }
         self.statuses
             .lock()

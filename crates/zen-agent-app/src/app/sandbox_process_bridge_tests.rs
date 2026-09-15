@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 use zen_agent_domain::{
-    AuditBreakerHealth, BackendKind, ExecutionAuditState, ExecutionMode, SandboxExecResult,
-    SandboxStartupReconcileReport, SandboxStartupReconcileRequest, SandboxTermination,
+    AuditBreakerHealth, BackendKind, BoundedStdioExchange, BoundedStdioReply, ExecutionAuditState,
+    ExecutionMode, SandboxExecResult, SandboxStartupReconcileReport,
+    SandboxStartupReconcileRequest, SandboxTermination,
 };
 use zen_agent_ports::{
     AdvanceExecutionOutcome, BeginExecutionIntentOutcome, BreakerMutationOutcome,
@@ -11,13 +12,13 @@ use zen_agent_ports::{
 };
 
 use super::sandbox_process_bootstrap::{install_recovered_bridge, load_or_create_service_identity};
-use super::sandbox_process_bridge::SandboxProcessBridge;
+use super::sandbox_process_bridge::{McpProcessSessionContext, SandboxProcessBridge};
 use crate::sandbox_execution::{
     tests::support::{
         admitted, fixture, one_shot_fixture_for_operation, process_fixture, snapshot,
         RecordingApprovalAuthorityStore, RuntimeCall, Script, ScriptedSandboxRuntime,
     },
-    EffectAdmissionGate,
+    EffectAdmissionGate, ProcessSessionDisposition,
 };
 
 #[tokio::test]
@@ -215,6 +216,267 @@ async fn extension_bridge_rejects_shell_before_any_port_call() {
 
     assert_eq!(error.reason_code(), "approval.execution_admission_denied");
     assert!(runtime.calls().is_empty());
+}
+
+#[tokio::test]
+async fn mcp_registry_starts_once_exchanges_twice_and_closes_idempotently() {
+    let fixture = process_fixture(CancellationToken::new());
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![
+            Script::Value(admitted()),
+            Script::Value(admitted()),
+            Script::Value(admitted()),
+            Script::Value(admitted()),
+        ],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            fixture.intent.clone(),
+        ))],
+        vec![
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.prepared.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.starting.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.running.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.succeeded.clone())),
+        ],
+        Vec::new(),
+    );
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Ok(fixture.lease)],
+        Vec::new(),
+        vec![Ok(SandboxTermination::Terminated)],
+        Vec::new(),
+    )
+    .with_process_session(vec![
+        Ok(BoundedStdioReply::new(b"one".to_vec(), false, 1024).unwrap()),
+        Ok(BoundedStdioReply::new(b"two".to_vec(), false, 1024).unwrap()),
+    ]);
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+    let context = McpProcessSessionContext::new("docs", "workspace-1", "session-1").unwrap();
+
+    let binding = bridge
+        .start_mcp_stdio_session(context.clone(), fixture.request)
+        .await
+        .unwrap();
+    for expected in [b"one".as_slice(), b"two".as_slice()] {
+        let reply = bridge
+            .exchange_mcp_stdio_session(
+                &context,
+                &binding,
+                BoundedStdioExchange::new(Vec::new(), 100, 1024).unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reply.payload(), expected);
+    }
+    bridge
+        .close_mcp_stdio_session(&context, &binding, ProcessSessionDisposition::Succeeded)
+        .await
+        .unwrap();
+    bridge
+        .close_mcp_stdio_session(&context, &binding, ProcessSessionDisposition::Succeeded)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        runtime.calls(),
+        [
+            RuntimeCall::Prepare,
+            RuntimeCall::Activate,
+            RuntimeCall::Exchange,
+            RuntimeCall::Exchange,
+            RuntimeCall::Terminate,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn mcp_registry_rejects_cross_workspace_reuse_before_exchange() {
+    let fixture = process_fixture(CancellationToken::new());
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![Script::Value(admitted()), Script::Value(admitted())],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            fixture.intent.clone(),
+        ))],
+        vec![
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.prepared.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.starting.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.running.clone())),
+        ],
+        Vec::new(),
+    );
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Ok(fixture.lease)],
+        Vec::new(),
+        vec![Ok(SandboxTermination::Terminated)],
+        Vec::new(),
+    )
+    .with_process_session(Vec::new());
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+    let context = McpProcessSessionContext::new("docs", "workspace-1", "session-1").unwrap();
+    let binding = bridge
+        .start_mcp_stdio_session(context.clone(), fixture.request)
+        .await
+        .unwrap();
+    let other = McpProcessSessionContext::new("docs", "workspace-2", "session-1").unwrap();
+
+    let error = bridge
+        .exchange_mcp_stdio_session(
+            &other,
+            &binding,
+            BoundedStdioExchange::new(Vec::new(), 100, 1024).unwrap(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.reason_code(), "approval.execution_admission_denied");
+    assert_eq!(
+        runtime.calls(),
+        [RuntimeCall::Prepare, RuntimeCall::Activate]
+    );
+}
+
+#[tokio::test]
+async fn mcp_registry_rejects_cross_application_session_reuse_before_exchange() {
+    let fixture = process_fixture(CancellationToken::new());
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![Script::Value(admitted()), Script::Value(admitted())],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            fixture.intent.clone(),
+        ))],
+        vec![
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.prepared.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.starting.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.running.clone())),
+        ],
+        Vec::new(),
+    );
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Ok(fixture.lease)],
+        Vec::new(),
+        vec![Ok(SandboxTermination::Terminated)],
+        Vec::new(),
+    )
+    .with_process_session(Vec::new());
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+    let context = McpProcessSessionContext::new("docs", "workspace-1", "session-1").unwrap();
+    let binding = bridge
+        .start_mcp_stdio_session(context, fixture.request)
+        .await
+        .unwrap();
+    let other = McpProcessSessionContext::new("docs", "workspace-1", "session-2").unwrap();
+
+    let error = bridge
+        .exchange_mcp_stdio_session(
+            &other,
+            &binding,
+            BoundedStdioExchange::new(Vec::new(), 100, 1024).unwrap(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.reason_code(), "approval.execution_admission_denied");
+    assert_eq!(
+        runtime.calls(),
+        [RuntimeCall::Prepare, RuntimeCall::Activate]
+    );
+}
+
+#[tokio::test]
+async fn mcp_registry_rejects_mismatched_execution_plan_without_second_activation() {
+    let first = process_fixture(CancellationToken::new());
+    let second = process_fixture(CancellationToken::new());
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![Script::Value(admitted()), Script::Value(admitted())],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            first.intent.clone(),
+        ))],
+        vec![
+            Script::Value(AdvanceExecutionOutcome::Advanced(first.prepared.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(first.starting.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(first.running.clone())),
+        ],
+        Vec::new(),
+    );
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Ok(first.lease)],
+        Vec::new(),
+        vec![Ok(SandboxTermination::Terminated)],
+        Vec::new(),
+    )
+    .with_process_session(Vec::new());
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+    let context = McpProcessSessionContext::new("docs", "workspace-1", "session-1").unwrap();
+    bridge
+        .start_mcp_stdio_session(context.clone(), first.request)
+        .await
+        .unwrap();
+
+    let error = bridge
+        .start_mcp_stdio_session(context, second.request)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.reason_code(), "approval.execution_admission_denied");
+    assert_eq!(
+        runtime.calls(),
+        [RuntimeCall::Prepare, RuntimeCall::Activate]
+    );
+}
+
+#[tokio::test]
+async fn mcp_registry_concurrent_close_terminates_once() {
+    let fixture = process_fixture(CancellationToken::new());
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![Script::Value(admitted()), Script::Value(admitted())],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            fixture.intent.clone(),
+        ))],
+        vec![
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.prepared.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.starting.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.running.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.succeeded.clone())),
+        ],
+        Vec::new(),
+    );
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Ok(fixture.lease)],
+        Vec::new(),
+        vec![Ok(SandboxTermination::Terminated)],
+        Vec::new(),
+    )
+    .with_process_session(Vec::new());
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    let bridge = Arc::new(SandboxProcessBridge::new(store, runtime.clone(), gate));
+    let context = McpProcessSessionContext::new("docs", "workspace-1", "session-1").unwrap();
+    let binding = bridge
+        .start_mcp_stdio_session(context.clone(), fixture.request)
+        .await
+        .unwrap();
+
+    let (left, right) = tokio::join!(
+        bridge.close_mcp_stdio_session(&context, &binding, ProcessSessionDisposition::Succeeded),
+        bridge.close_mcp_stdio_session(&context, &binding, ProcessSessionDisposition::Succeeded)
+    );
+
+    left.unwrap();
+    right.unwrap();
+    assert_eq!(
+        runtime
+            .calls()
+            .iter()
+            .filter(|call| **call == RuntimeCall::Terminate)
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]

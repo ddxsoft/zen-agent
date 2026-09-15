@@ -139,6 +139,7 @@ pub use mcp_stdio::{
     mcp_stdio_command_args_for_test, FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient,
     McpStdioServerConfig,
 };
+pub use mcp_stdio_session::{McpStdioFramedRequest, McpStdioFraming};
 #[cfg(feature = "full")]
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,

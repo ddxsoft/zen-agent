@@ -9,9 +9,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
 use time::OffsetDateTime;
-use zen_agent_adapters::{
-    FakeMcpToolOutput, McpClientRouter, McpRoute, McpStdioClient, SqliteRuntimeStateStore,
-};
+use zen_agent_adapters::{FakeMcpToolOutput, McpStdioClient, SqliteRuntimeStateStore};
 use zen_agent_app::{
     http_mcp_trust_policy_for_test, sse_mcp_trust_policy_for_test, stdio_mcp_trust_policy_for_test,
     McpOperatorConfigCatalogInput, McpOperatorConfigInput, RuntimeBuilder, RuntimeTestBuilder,
@@ -185,7 +183,7 @@ async fn mcp_registry_apply_requires_matching_draft_and_config_revision() -> Res
 }
 
 #[tokio::test]
-async fn mcp_registry_e2e_approved_pinned_candidate_reaches_current_catalog_only_after_check(
+async fn mcp_registry_e2e_approved_pinned_stdio_candidate_waits_for_contextful_session(
 ) -> Result<()> {
     let client: Arc<dyn McpClientPort> = Arc::new(McpStdioClient::fake_for_test_with_runtime(
         "github",
@@ -241,34 +239,23 @@ async fn mcp_registry_e2e_approved_pinned_candidate_reaches_current_catalog_only
         .diagnostics()
         .check_mcp_server_for_operator("github")
         .await?;
-    assert_eq!(check.reason_code, "mcp.operator.check.succeeded");
-    let snapshot = service
-        .extensions()
-        .current_mcp_catalog_snapshot_for_operator("github".to_owned())
-        .await?
-        .expect("current catalog after explicit check");
-    assert_eq!(snapshot.server_id, "github");
-    assert_eq!(snapshot.tools.len(), 1);
-    assert_eq!(snapshot.tools[0].name, "search");
-    let visible = service.list_visible_tools_for_model().await?;
-    assert!(visible.iter().any(|tool| tool.name == "mcp.github.search"));
+    assert_eq!(check.runtime_state, "blocked");
+    assert_eq!(check.reason_code, "mcp.stdio_session_context_required");
+    assert_eq!(check.tool_count, 0);
+    assert_eq!(check.resource_count, 0);
     assert_eq!(
-        visible
-            .iter()
-            .filter(|tool| tool.name.starts_with("mcp.github."))
-            .count(),
-        1
+        service
+            .extensions()
+            .current_mcp_catalog_snapshot_for_operator("github".to_owned())
+            .await
+            .unwrap_err()
+            .to_string(),
+        "mcp.stdio_session_context_required"
     );
-
-    let session = service.session().start_session().await?;
-    let completed = service
-        .session()
-        .submit_prompt(
-            session.session_id,
-            "tool:mcp.github.search {\"query\":\"governed expansion\"}".to_owned(),
-        )
-        .await?;
-    assert_eq!(completed.task_lifecycle_state, "COMPLETED");
+    let visible = service.list_visible_tools_for_model().await?;
+    assert!(visible
+        .iter()
+        .all(|tool| !tool.name.starts_with("mcp.github.")));
     Ok(())
 }
 
@@ -396,8 +383,7 @@ use zen_agent_ports::{
 };
 
 #[tokio::test]
-async fn mcp_operator_lists_toggles_and_checks_server_without_eager_startup() -> anyhow::Result<()>
-{
+async fn mcp_operator_lists_toggles_and_blocks_context_free_stdio_startup() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(
             std::env::temp_dir().join(format!("zen-agent-mcp-operator-{}", uuid::Uuid::new_v4())),
@@ -438,10 +424,10 @@ async fn mcp_operator_lists_toggles_and_checks_server_without_eager_startup() ->
         .diagnostics()
         .check_mcp_server_for_operator("docs")
         .await?;
-    assert_eq!(evidence.runtime_state, "ready");
-    assert_eq!(evidence.reason_code, "mcp.operator.check.succeeded");
-    assert_eq!(evidence.tool_count, 1);
-    assert_eq!(evidence.resource_count, 1);
+    assert_eq!(evidence.runtime_state, "blocked");
+    assert_eq!(evidence.reason_code, "mcp.stdio_session_context_required");
+    assert_eq!(evidence.tool_count, 0);
+    assert_eq!(evidence.resource_count, 0);
     assert_eq!(evidence.redaction_marker, "credential_refs_only");
     assert!(evidence.config_digest.starts_with("sha256:"));
 
@@ -456,39 +442,20 @@ async fn mcp_operator_lists_toggles_and_checks_server_without_eager_startup() ->
             .map(|check| check.evidence_id.as_str()),
         Some(evidence.evidence_id.as_str())
     );
-    assert_eq!(inspected.runtime_state, "ready");
+    assert_eq!(inspected.runtime_state, "blocked");
+    assert_eq!(inspected.reason_code, "mcp.stdio_session_context_required");
 
     Ok(())
 }
 
 #[tokio::test]
-async fn tavily_and_brave_pilot_flow_projects_checked_tools_and_invalidates_on_trust_change(
-) -> Result<()> {
-    let tavily_client: Arc<dyn McpClientPort> =
-        Arc::new(McpStdioClient::fake_for_test_with_runtime(
-            "tavily",
-            vec![pilot_tool("tavily-search")],
-            Vec::new(),
-            Vec::new(),
-            vec![pilot_output("tavily-search")],
-        ));
-    let brave_client: Arc<dyn McpClientPort> =
-        Arc::new(McpStdioClient::fake_for_test_with_runtime(
-            "brave_search",
-            vec![pilot_tool("brave_web_search")],
-            Vec::new(),
-            Vec::new(),
-            vec![pilot_output("brave_web_search")],
-        ));
-    let client: Arc<dyn McpClientPort> = Arc::new(McpClientRouter::new(vec![
-        McpRoute::new("tavily", "stdio", tavily_client),
-        McpRoute::new("brave_search", "stdio", brave_client),
-    ])?);
+async fn tavily_and_brave_stdio_pilots_remain_hidden_without_contextful_sessions() -> Result<()> {
+    let client = CountingMcpClient::ready("tavily");
 
     let (service, trust_store) = RuntimeTestBuilder::sqlite()
         .with_workspace_root(unique_workspace("mcp-tavily-brave-pilot")?)
         .build_mcp_operator_with_config_and_store(
-            client,
+            client.clone(),
             McpOperatorConfigCatalogInput {
                 configs: vec![
                     pilot_config("tavily", "tavily-search"),
@@ -514,46 +481,15 @@ async fn tavily_and_brave_pilot_flow_projects_checked_tools_and_invalidates_on_t
             .diagnostics()
             .check_mcp_server_for_operator(server_id)
             .await?;
-        assert_eq!(evidence.reason_code, "mcp.operator.check.succeeded");
+        assert_eq!(evidence.runtime_state, "blocked");
+        assert_eq!(evidence.reason_code, "mcp.stdio_session_context_required");
     }
 
     let visible = service.list_visible_tools_for_model().await?;
-    assert!(visible
-        .iter()
-        .any(|tool| tool.name == "mcp.tavily.tavily-search"));
-    assert!(visible
-        .iter()
-        .any(|tool| tool.name == "mcp.brave_search.brave_web_search"));
-
-    let session = service.session().start_session().await?;
-    let reply = service
-        .session()
-        .submit_prompt(
-            session.session_id,
-            "tool:mcp.brave_search.brave_web_search {\"query\":\"zen agent\"}".to_owned(),
-        )
-        .await?;
-    let calls = service
-        .task()
-        .list_task_tool_calls(reply.task_id.clone())
-        .await?;
-    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
-    let output: serde_json::Value = serde_json::from_str(
-        calls[0]
-            .output_json
-            .as_deref()
-            .expect("bounded pilot output"),
-    )?;
-    assert!(output["truncated"].as_bool().expect("truncation flag"));
-    let bounded: serde_json::Value =
-        serde_json::from_str(output["output_json"].as_str().expect("bounded MCP output"))?;
-    assert!(
-        bounded["content_prefix"]
-            .as_str()
-            .expect("bounded content prefix")
-            .len()
-            <= 32
-    );
+    assert!(visible.iter().all(|tool| {
+        tool.name != "mcp.tavily.tavily-search" && tool.name != "mcp.brave_search.brave_web_search"
+    }));
+    assert_eq!(client.initialize_count(), 0);
 
     trust_store
         .upsert_trust_policy(stdio_mcp_trust_policy_for_test(
@@ -1926,34 +1862,37 @@ async fn runtime_declared_stdio_setup_needed_records_runtime_evidence_without_st
 }
 
 #[tokio::test]
-async fn catalog_snapshot_persists_after_successful_check() -> Result<()> {
+async fn stdio_catalog_snapshot_is_not_created_without_contextful_session() -> Result<()> {
     let service = RuntimeTestBuilder::sqlite()
         .with_workspace_root(unique_workspace("mcp-catalog-snapshot-check")?)
         .build_mcp_operator()
         .await?;
 
-    assert!(service
-        .extensions()
-        .current_mcp_catalog_snapshot_for_operator("docs".to_owned())
-        .await?
-        .is_none());
+    assert_eq!(
+        service
+            .extensions()
+            .current_mcp_catalog_snapshot_for_operator("docs".to_owned())
+            .await
+            .unwrap_err()
+            .to_string(),
+        "mcp.stdio_session_context_required"
+    );
 
     let evidence = service
         .diagnostics()
         .check_mcp_server_for_operator("docs")
         .await?;
-    assert_eq!(evidence.reason_code, "mcp.operator.check.succeeded");
-
-    let snapshot = service
-        .extensions()
-        .current_mcp_catalog_snapshot_for_operator("docs".to_owned())
-        .await?
-        .expect("catalog snapshot");
-    assert_eq!(snapshot.server_id, "docs");
-    assert_eq!(snapshot.tool_count, 1);
-    assert_eq!(snapshot.tools[0].name, "search_docs");
-    assert!(snapshot.tools[0].read_only);
-    assert_eq!(snapshot.resources.len(), 1);
+    assert_eq!(evidence.runtime_state, "blocked");
+    assert_eq!(evidence.reason_code, "mcp.stdio_session_context_required");
+    assert_eq!(
+        service
+            .extensions()
+            .current_mcp_catalog_snapshot_for_operator("docs".to_owned())
+            .await
+            .unwrap_err()
+            .to_string(),
+        "mcp.stdio_session_context_required"
+    );
     Ok(())
 }
 

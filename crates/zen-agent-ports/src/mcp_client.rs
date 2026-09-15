@@ -1,6 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 
+pub const MCP_STDIO_SESSION_CONTEXT_REQUIRED: &str = "mcp.stdio_session_context_required";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpInitializeRequest {
     pub server_id: String,

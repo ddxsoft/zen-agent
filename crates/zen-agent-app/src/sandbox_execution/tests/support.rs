@@ -503,6 +503,7 @@ fn fixture_with_execution_mode_and_operation(
         ProcessOperationKind::LocalPluginExecutable => {
             (ExecutionOrigin::LocalExecutable, "plugin.fixture.run")
         }
+        ProcessOperationKind::McpStdioServer => (ExecutionOrigin::McpStdio, "mcp.fixture.server"),
         _ => (ExecutionOrigin::LocalInteractive, "native.shell.run"),
     };
     let attestation = SandboxAttestation::new(
