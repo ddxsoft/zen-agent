@@ -73,7 +73,7 @@ impl DockerActivationEnvironmentProvider for LiveEnvironmentProvider {
 
 #[tokio::test]
 #[ignore = "requires the explicitly provisioned M4 Docker live environment"]
-async fn docker_coordinator_live_matrix() {
+pub(super) async fn docker_coordinator_live_matrix() {
     assert_eq!(
         std::env::var("ZEN_AGENT_M4_DOCKER_LIVE").as_deref(),
         Ok("1"),
@@ -218,6 +218,7 @@ async fn run_real_process_session(runtime: &Arc<LiveDockerRuntime>) {
             Script::Value(admitted()),
             Script::Value(admitted()),
             Script::Value(admitted()),
+            Script::Value(admitted()),
         ],
         vec![Script::Value(BeginExecutionIntentOutcome::Created(
             flow.intent.clone(),
@@ -249,6 +250,19 @@ async fn run_real_process_session(runtime: &Arc<LiveDockerRuntime>) {
         .await
         .unwrap();
     assert!(reply.payload().starts_with(b"{\"jsonrpc\":\"2.0\""));
+    let second_reply = coordinator
+        .exchange_process_session(
+            &session,
+            BoundedStdioExchange::new(
+                b"{\"jsonrpc\":\"2.0\",\"id\":2}\n".to_vec(),
+                2_000,
+                64 * 1024,
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(second_reply.payload().starts_with(b"{\"jsonrpc\":\"2.0\""));
     let terminal = coordinator
         .terminate_process_session(&mut session, ProcessSessionDisposition::Succeeded)
         .await

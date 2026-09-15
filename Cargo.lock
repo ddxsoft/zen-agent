@@ -5341,6 +5341,7 @@ dependencies = [
  "serde_yaml",
  "sha2",
  "sqlx",
+ "syn",
  "tar",
  "tempfile",
  "time",

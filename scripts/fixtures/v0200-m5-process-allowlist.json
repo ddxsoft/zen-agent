@@ -1,0 +1,77 @@
+{
+  "schema_revision": "v0.20.0-m5-process-allowlist-v1",
+  "entries": [
+    {
+      "path": "crates/zen-agent-adapters/src/sandbox/docker/control.rs",
+      "owner_type": "ProcessDockerCliTransport",
+      "enclosing_function": "DockerCliTransport::output",
+      "constructor": "tokio::process::Command",
+      "callsite_anchor": "DockerCliTransport::output::tokio::process::Command::new#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "docker_control",
+      "operation_or_control_kind": "docker_closed_operation",
+      "contract_revision": "v0.20.0-m2-docker-control-v1",
+      "dynamic_test": "v0200_m2_docker_control_contract"
+    },
+    {
+      "path": "crates/zen-agent-adapters/src/sandbox/docker/control.rs",
+      "owner_type": "ProcessDockerCliTransport",
+      "enclosing_function": "DockerCliTransport::output",
+      "constructor": "tokio::process::Command::spawn",
+      "callsite_anchor": "DockerCliTransport::output::tokio::process::Command::spawn#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "docker_control",
+      "operation_or_control_kind": "docker_closed_operation",
+      "contract_revision": "v0.20.0-m2-docker-control-v1",
+      "dynamic_test": "v0200_m2_docker_control_contract"
+    },
+    {
+      "path": "crates/zen-agent-adapters/src/sandbox/docker/control.rs",
+      "owner_type": "ProcessDockerCliTransport",
+      "enclosing_function": "DockerCliTransport::spawn_attached",
+      "constructor": "tokio::process::Command",
+      "callsite_anchor": "DockerCliTransport::spawn_attached::tokio::process::Command::new#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "docker_control",
+      "operation_or_control_kind": "docker_attached_activation",
+      "contract_revision": "v0.20.0-m2-docker-control-v1",
+      "dynamic_test": "v0200_m2_docker_control_contract"
+    },
+    {
+      "path": "crates/zen-agent-adapters/src/sandbox/docker/control.rs",
+      "owner_type": "ProcessDockerCliTransport",
+      "enclosing_function": "DockerCliTransport::spawn_attached",
+      "constructor": "tokio::process::Command::spawn",
+      "callsite_anchor": "DockerCliTransport::spawn_attached::tokio::process::Command::spawn#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "docker_control",
+      "operation_or_control_kind": "docker_attached_activation",
+      "contract_revision": "v0.20.0-m2-docker-control-v1",
+      "dynamic_test": "v0200_m2_docker_control_contract"
+    },
+    {
+      "path": "bins/zen-agent-sandbox-init/src/lib.rs",
+      "owner_type": "WorkloadBundleManifest",
+      "enclosing_function": "WorkloadBundleManifest::command",
+      "constructor": "tokio::process::Command",
+      "callsite_anchor": "WorkloadBundleManifest::command::tokio::process::Command::new#1",
+      "expected_cardinality": 2,
+      "boundary_kind": "container_init",
+      "operation_or_control_kind": "verified_bundle_workload",
+      "contract_revision": "v0.20.0-m2-init-bundle-v1",
+      "dynamic_test": "v0200_m2_init_contract"
+    },
+    {
+      "path": "bins/zen-agent-sandbox-init/src/lib.rs",
+      "owner_type": "module",
+      "enclosing_function": "run_bridge",
+      "constructor": "tokio::process::Command::spawn",
+      "callsite_anchor": "run_bridge::tokio::process::Command::spawn#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "container_init",
+      "operation_or_control_kind": "verified_bundle_workload",
+      "contract_revision": "v0.20.0-m2-init-bundle-v1",
+      "dynamic_test": "v0200_m2_init_contract"
+    }
+  ]
+}

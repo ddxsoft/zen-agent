@@ -63,6 +63,7 @@ zen-agent-sandbox-protocol = { path = "../zen-agent-sandbox-protocol" }
 zen-agent-sandbox-init = { path = "../../bins/zen-agent-sandbox-init", optional = true }
 
 [dev-dependencies]
+syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]

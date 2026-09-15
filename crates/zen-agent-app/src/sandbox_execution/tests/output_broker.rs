@@ -357,7 +357,7 @@ fn coordinator(
 }
 
 #[tokio::test]
-async fn output_apply_records_independent_once_lifecycle_and_calls_broker_once() {
+pub(super) async fn output_apply_records_independent_once_lifecycle_and_calls_broker_once() {
     let request = fixture();
     let execution_id = request.execution_id.clone();
     let (_directory, store) = approved_store(
