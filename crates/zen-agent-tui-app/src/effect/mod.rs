@@ -8,6 +8,7 @@ use crate::app::{
     ApprovalDecision, ChannelsViewData, ConversationBlock, DiagnosticsViewData, McpViewData,
     OperatorMutation, PendingOperatorMutation, SessionSummary, SkillsViewData, SubmitDisposition,
 };
+use zen_agent_client::ApprovalScopeSnapshot;
 use zen_agent_presentation::StatusBlock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +59,7 @@ pub enum EffectKind {
         session_id: String,
         approval_request_id: String,
         decision: ApprovalDecision,
+        approval_scope: ApprovalScopeSnapshot,
     },
     FetchStatusSnapshot,
     FetchStatusSkillCatalog,
@@ -132,6 +134,7 @@ pub enum EffectResult {
         session_id: String,
         approval_request_id: String,
         decision: ApprovalDecision,
+        effective_scope: ApprovalScopeSnapshot,
         blocks: Vec<ConversationBlock>,
         applied_sequence: u64,
     },
@@ -159,6 +162,8 @@ impl EffectResult {
 pub struct LoadedApproval {
     pub approval_request_id: String,
     pub block: zen_agent_presentation::ApprovalBlock,
+    pub legal_scopes: Vec<ApprovalScopeSnapshot>,
+    pub reusable_approval_allowed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

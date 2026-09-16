@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 use zen_agent_client::{
-    ApprovalResponseSnapshot, CancelTurnRequestSnapshot, CancelTurnSnapshot, ChatEventLoopConfig,
-    ChatEventWatcher, ChatSessionDriver, ClientError, RuntimeEventSnapshot, SessionSnapshot,
-    SubmitPromptSnapshot,
+    ApprovalResponseSnapshot, ApprovalScopeSnapshot, CancelTurnRequestSnapshot, CancelTurnSnapshot,
+    ChatEventLoopConfig, ChatEventWatcher, ChatSessionDriver, ClientError, RuntimeEventSnapshot,
+    ScopedApprovalResponseRequest, SessionSnapshot, SubmitPromptSnapshot,
 };
 
 use crate::{
@@ -133,7 +133,7 @@ impl ZenTurnPort for ZenGrpcTurnClient {
         turn_id: &str,
         prompt_text: String,
     ) -> Result<SubmitPromptSnapshot, BridgeError> {
-        zen_agent_client::submit_prompt_with_turn(
+        zen_agent_client::submit_acp_prompt(
             self.endpoint.clone(),
             zen_session_id.to_owned(),
             turn_id.to_owned(),
@@ -148,9 +148,9 @@ impl ZenTurnPort for ZenGrpcTurnClient {
         &self,
         input: ApprovalDecisionInput,
     ) -> Result<ApprovalResponseSnapshot, BridgeError> {
-        zen_agent_client::respond_approval_correlated(
+        zen_agent_client::respond_approval_scoped(
             self.endpoint.clone(),
-            zen_agent_client::CorrelatedApprovalResponseRequest {
+            ScopedApprovalResponseRequest {
                 approval_request_id: input.approval_request_id,
                 session_id: input.zen_session_id,
                 turn_id: input.turn_id,
@@ -158,7 +158,7 @@ impl ZenTurnPort for ZenGrpcTurnClient {
                 request_id: input.request_id,
                 decision: input.decision,
                 note: input.note,
-                remember_for_profile: false,
+                approval_scope: ApprovalScopeSnapshot::Once,
             },
         )
         .await

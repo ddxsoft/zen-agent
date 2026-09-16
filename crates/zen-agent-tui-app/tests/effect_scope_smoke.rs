@@ -51,6 +51,7 @@ fn approval_effect_carries_exact_scope_session_request_and_decision() {
             session_id: "session-7".to_owned(),
             approval_request_id: "approval-7".to_owned(),
             decision: ApprovalDecision::Deny,
+            approval_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
         },
     );
 
@@ -61,6 +62,7 @@ fn approval_effect_carries_exact_scope_session_request_and_decision() {
             session_id,
             approval_request_id,
             decision: ApprovalDecision::Deny,
+            ..
         } if session_id == "session-7" && approval_request_id == "approval-7"
     ));
 }

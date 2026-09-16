@@ -167,6 +167,8 @@ fn approval_ui_requires_same_session_correlation_and_active_submit_effect() {
     missing.approval = Some(ApprovalUiState {
         block: approval_block(),
         selected: ApprovalChoice::Approve,
+        legal_scopes: vec![zen_agent_client::ApprovalScopeSnapshot::Once],
+        selected_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
         posture: ApprovalPosture::AwaitingDecision,
     });
     assert_eq!(

@@ -7,8 +7,10 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use tokio::time::Instant;
 use zen_agent_acp::permission::{
     build_permission_request, decode_permission_response, effective_permission_deadline,
-    PermissionDecision, PermissionIdentity, ALLOW_ONCE_OPTION_ID, REJECT_ONCE_OPTION_ID,
+    validate_acp_effective_scope, PermissionDecision, PermissionIdentity, ALLOW_ONCE_OPTION_ID,
+    REJECT_ONCE_OPTION_ID,
 };
+use zen_agent_client::ApprovalScopeSnapshot;
 
 fn identity() -> PermissionIdentity {
     PermissionIdentity {
@@ -36,6 +38,34 @@ fn mapping_publishes_only_one_shot_options_and_exact_tool_identity() {
         request.options[1].option_id.0.as_ref(),
         REJECT_ONCE_OPTION_ID
     );
+}
+
+#[test]
+fn grpc_adapter_uses_dedicated_acp_ingress_and_explicit_once_approval() {
+    let source = include_str!("../src/zen_client.rs");
+    assert!(source.contains("zen_agent_client::submit_acp_prompt("));
+    assert!(source.contains("zen_agent_client::respond_approval_scoped("));
+    assert!(source.contains("ApprovalScopeSnapshot::Once"));
+    assert!(!source.contains("zen_agent_client::submit_prompt_with_turn("));
+    assert!(!source.contains("zen_agent_client::respond_approval_correlated("));
+}
+
+#[test]
+fn acp_rejects_reusable_or_unknown_effective_scope() {
+    validate_acp_effective_scope(ApprovalScopeSnapshot::Once).unwrap();
+    for scope in [
+        ApprovalScopeSnapshot::Session,
+        ApprovalScopeSnapshot::ExactRule,
+        ApprovalScopeSnapshot::Unspecified,
+        ApprovalScopeSnapshot::Unknown(99),
+    ] {
+        assert_eq!(
+            validate_acp_effective_scope(scope)
+                .unwrap_err()
+                .public_code(),
+            "acp.permission.scope_not_once"
+        );
+    }
 }
 
 #[test]

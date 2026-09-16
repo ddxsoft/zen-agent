@@ -10,13 +10,13 @@ use zen_agent_client::snapshots::RuntimeEventSnapshot;
 use zen_agent_proto::control::{
     approval_control_server::{ApprovalControl, ApprovalControlServer},
     session_control_server::{SessionControl, SessionControlServer},
-    CancelTurnReply, CancelTurnRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
-    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
-    InterruptSessionReply, InterruptSessionRequest, ListRememberedApprovalsReply,
-    ListRememberedApprovalsRequest, ListSessionsReply, ListSessionsRequest, RespondApprovalReply,
-    RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
-    RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest, StartSessionReply,
-    StartSessionRequest, SubmitPromptReply, SubmitPromptRequest, TranscriptItem,
+    ApprovalScopeValue, CancelTurnReply, CancelTurnRequest, GetSessionReply, GetSessionRequest,
+    GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
+    GetSessionTranscriptRequest, InterruptSessionReply, InterruptSessionRequest,
+    ListRememberedApprovalsReply, ListRememberedApprovalsRequest, ListSessionsReply,
+    ListSessionsRequest, RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply,
+    ResumeSessionRequest, RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
+    StartSessionReply, StartSessionRequest, SubmitPromptReply, SubmitPromptRequest, TranscriptItem,
     ValidateSessionResourcePathReply, ValidateSessionResourcePathRequest, WatchSessionEventsReply,
     WatchSessionEventsRequest,
 };
@@ -52,6 +52,7 @@ impl ApprovalControl for ApprovalGrpcService {
             approval_request_id: request.approval_request_id,
             approval_state: request.decision,
             session_id: SESSION_ID.to_owned(),
+            effective_scope: request.approval_scope,
             ..Default::default()
         }))
     }
@@ -102,6 +103,12 @@ impl SessionControl for ApprovalGrpcService {
     }
 
     async fn submit_prompt(
+        &self,
+        _: Request<SubmitPromptRequest>,
+    ) -> Result<Response<SubmitPromptReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn submit_acp_prompt(
         &self,
         _: Request<SubmitPromptRequest>,
     ) -> Result<Response<SubmitPromptReply>, Status> {
@@ -195,6 +202,7 @@ impl GrpcFixture {
                         session_id: SESSION_ID.to_owned(),
                         approval_request_id: REQUEST_ID.to_owned(),
                         decision,
+                        approval_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
                     },
                 ),
                 service_tx,
@@ -279,6 +287,7 @@ async fn approve_and_deny_call_real_grpc_once_with_typed_decision() -> Result<()
         let request = captured.last().expect("captured approval");
         assert_eq!(request.approval_request_id, REQUEST_ID);
         assert_eq!(request.decision, expected);
+        assert_eq!(request.approval_scope, ApprovalScopeValue::Once as i32);
         assert!(request.note.is_empty());
         assert_eq!(captured.len(), id as usize);
     }
@@ -313,6 +322,7 @@ fn stale_or_wrong_request_completion_is_exact_noop() {
                 session_id: SESSION_ID.to_owned(),
                 approval_request_id: REQUEST_ID.to_owned(),
                 decision: ApprovalDecision::Approve,
+                effective_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
                 blocks: Vec::new(),
                 applied_sequence: 7,
             },
@@ -329,6 +339,7 @@ fn stale_or_wrong_request_completion_is_exact_noop() {
                 session_id: SESSION_ID.to_owned(),
                 approval_request_id: "wrong-request".to_owned(),
                 decision: ApprovalDecision::Approve,
+                effective_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
                 blocks: Vec::new(),
                 applied_sequence: 7,
             },
@@ -377,6 +388,7 @@ fn success_reconciles_projection_and_closes_overlay() {
                 session_id: SESSION_ID.to_owned(),
                 approval_request_id: REQUEST_ID.to_owned(),
                 decision: ApprovalDecision::Approve,
+                effective_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
                 blocks: Vec::new(),
                 applied_sequence: 7,
             },

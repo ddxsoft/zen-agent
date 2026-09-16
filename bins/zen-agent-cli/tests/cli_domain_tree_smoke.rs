@@ -600,6 +600,7 @@ fn canonical_ops_and_config_domains() {
                     approval_request_id,
                     note,
                     remember: true,
+                    ..
                 }
             }
         } if approval_request_id == "approval-1" && note == "ok"

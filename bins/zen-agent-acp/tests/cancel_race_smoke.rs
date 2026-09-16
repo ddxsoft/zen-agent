@@ -193,6 +193,7 @@ impl ZenTurnPort for RacePorts {
             turn_id: input.turn_id,
             tool_call_id: input.tool_call_id,
             request_id: input.request_id,
+            effective_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
         })
     }
 

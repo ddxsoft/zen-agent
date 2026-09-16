@@ -6,7 +6,8 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use zen_agent_client::{
     fetch_session_transcript, get_session_diagnostics, interrupt_session, list_sessions,
-    start_session, ChatEventLoopConfig, ChatEventMode, ChatSessionDriver, ZenAgentClient,
+    start_session, ApprovalScopeSnapshot, ChatEventLoopConfig, ChatEventMode, ChatSessionDriver,
+    ScopedApprovalResponseRequest, ZenAgentClient,
 };
 use zen_agent_presentation::{
     project_approval, project_control_plane_status, project_operator_channels,
@@ -446,11 +447,53 @@ impl TypedClientEffectHandler {
                 PresentationBlock::Approval(block) => Some(block),
                 _ => None,
             })?;
+        let (legal_scopes, reusable_approval_allowed) = snapshot
+            .sandbox_approval
+            .as_ref()
+            .map(|protocol| {
+                (
+                    protocol.legal_scopes.clone(),
+                    block.meta.sensitivity == zen_agent_presentation::Sensitivity::OperatorSafe
+                        && reusable_approval_is_safe(protocol),
+                )
+            })
+            .unwrap_or_else(|| (vec![ApprovalScopeSnapshot::Once], false));
         Some(LoadedApproval {
             approval_request_id: snapshot.approval_request_id.clone(),
             block,
+            legal_scopes,
+            reusable_approval_allowed,
         })
     }
+}
+
+fn reusable_approval_is_safe(protocol: &zen_agent_client::SandboxApprovalProtocolSnapshot) -> bool {
+    const HIGH_RISK_MARKERS: &[&str] = &[
+        "network",
+        "install",
+        "destructive",
+        "credential_access",
+        "host_elevation",
+    ];
+    let (Some(execution), Some(reusable)) = (
+        protocol.execution_summary.as_ref(),
+        protocol.reusable_scope_summary.as_ref(),
+    ) else {
+        return false;
+    };
+    protocol.origin == "local_interactive"
+        && protocol.legal_scopes.iter().all(|scope| {
+            matches!(
+                scope,
+                ApprovalScopeSnapshot::Once
+                    | ApprovalScopeSnapshot::Session
+                    | ApprovalScopeSnapshot::ExactRule
+            )
+        })
+        && execution.risks.iter().chain(&reusable.risks).all(|risk| {
+            let risk = risk.to_ascii_lowercase();
+            !HIGH_RISK_MARKERS.iter().any(|marker| risk.contains(marker))
+        })
 }
 
 #[async_trait::async_trait]
@@ -695,29 +738,39 @@ impl EffectHandler for TypedClientEffectHandler {
                 session_id,
                 approval_request_id,
                 decision,
-            } => match zen_agent_client::tui::respond_approval(
+                approval_scope,
+            } => match zen_agent_client::respond_approval_scoped(
                 self.endpoint.clone(),
-                approval_request_id.clone(),
-                service_decision(decision).to_owned(),
-                String::new(),
+                ScopedApprovalResponseRequest {
+                    approval_request_id: approval_request_id.clone(),
+                    session_id: session_id.clone(),
+                    turn_id: String::new(),
+                    tool_call_id: String::new(),
+                    request_id: String::new(),
+                    decision: service_decision(decision).to_owned(),
+                    note: String::new(),
+                    approval_scope,
+                },
             )
             .await
             {
-                Ok(_) => match fetch_session_transcript(self.endpoint.clone(), session_id.clone())
-                    .await
-                {
-                    Ok(snapshot) => {
-                        let projected = Self::project_transcript(scope.clone(), &snapshot);
-                        Ok(EffectResult::ApprovalResponded {
-                            session_id,
-                            approval_request_id,
-                            decision,
-                            blocks: projected.conversation,
-                            applied_sequence: projected.through_sequence,
-                        })
+                Ok(response) => {
+                    match fetch_session_transcript(self.endpoint.clone(), session_id.clone()).await
+                    {
+                        Ok(snapshot) => {
+                            let projected = Self::project_transcript(scope.clone(), &snapshot);
+                            Ok(EffectResult::ApprovalResponded {
+                                session_id,
+                                approval_request_id,
+                                decision,
+                                effective_scope: response.effective_scope,
+                                blocks: projected.conversation,
+                                applied_sequence: projected.through_sequence,
+                            })
+                        }
+                        Err(error) => Err(error),
                     }
-                    Err(error) => Err(error),
-                },
+                }
                 Err(error) => Err(error),
             },
             EffectKind::FetchStatusSnapshot => {
@@ -1272,5 +1325,83 @@ impl EffectHandler for TypedClientEffectHandler {
             scope,
             result: result.unwrap_or(EffectResult::Failed(failure)),
         })
+    }
+}
+
+#[cfg(test)]
+mod approval_safety_tests {
+    use super::reusable_approval_is_safe;
+    use zen_agent_client::{
+        ApprovalEnvironmentPolicySnapshot, ApprovalMountSnapshot, ApprovalResourceCeilingsSnapshot,
+        ApprovalScopeSnapshot, SandboxApprovalProtocolSnapshot, TypedApprovalSummarySnapshot,
+    };
+
+    fn summary(risks: Vec<String>) -> TypedApprovalSummarySnapshot {
+        TypedApprovalSummarySnapshot {
+            safe_action: "brokered.output.apply".to_owned(),
+            target: "workspace/output.txt".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+            operation_family: "brokered_write".to_owned(),
+            risks,
+            policy_revision: "policy-1".to_owned(),
+            backend: "docker".to_owned(),
+            bounded_attestation: "sha256:attestation".to_owned(),
+            resource_identity_changed: false,
+            mounts: vec![ApprovalMountSnapshot {
+                target: "workspace/output.txt".to_owned(),
+                access: "write".to_owned(),
+            }],
+            network_mode: "none".to_owned(),
+            environment_policy: Some(ApprovalEnvironmentPolicySnapshot {
+                name: "empty".to_owned(),
+                digest: "sha256:environment".to_owned(),
+            }),
+            resource_ceilings: Some(ApprovalResourceCeilingsSnapshot {
+                memory_bytes: 1024,
+                cpu_millis: 100,
+                process_count: 1,
+                timeout_millis: 1_000,
+            }),
+            expires_at: "2026-09-16T12:00:00Z".to_owned(),
+            execution_state: "pending".to_owned(),
+            breaker_state: "closed".to_owned(),
+        }
+    }
+
+    fn protocol(origin: &str, risks: Vec<String>) -> SandboxApprovalProtocolSnapshot {
+        let execution = summary(risks);
+        SandboxApprovalProtocolSnapshot {
+            execution_summary: Some(execution.clone()),
+            reusable_scope_summary: Some(execution),
+            legal_scopes: vec![
+                ApprovalScopeSnapshot::Once,
+                ApprovalScopeSnapshot::ExactRule,
+            ],
+            requested_scope: ApprovalScopeSnapshot::Once,
+            effective_scope: ApprovalScopeSnapshot::Unspecified,
+            origin: origin.to_owned(),
+            sandbox_readiness: None,
+        }
+    }
+
+    #[test]
+    fn approval_reuse_requires_local_known_low_risk_metadata() {
+        assert!(reusable_approval_is_safe(&protocol(
+            "local_interactive",
+            vec!["workspace_write".to_owned()],
+        )));
+        assert!(!reusable_approval_is_safe(&protocol(
+            "remote",
+            vec!["workspace_write".to_owned()],
+        )));
+        assert!(!reusable_approval_is_safe(&protocol(
+            "local_interactive",
+            vec!["network_egress".to_owned()],
+        )));
+        let mut unknown = protocol("local_interactive", vec!["workspace_write".to_owned()]);
+        unknown
+            .legal_scopes
+            .push(ApprovalScopeSnapshot::Unknown(91));
+        assert!(!reusable_approval_is_safe(&unknown));
     }
 }

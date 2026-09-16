@@ -363,6 +363,8 @@ pub(crate) struct ApprovalCorrelation {
 pub struct ApprovalUiState {
     pub block: ApprovalBlock,
     pub selected: ApprovalChoice,
+    pub legal_scopes: Vec<zen_agent_client::ApprovalScopeSnapshot>,
+    pub selected_scope: zen_agent_client::ApprovalScopeSnapshot,
     pub posture: ApprovalPosture,
 }
 
@@ -376,6 +378,39 @@ pub(crate) fn approval_block_is_informed(block: &ApprovalBlock) -> bool {
 impl ApprovalUiState {
     pub(crate) fn can_approve(&self) -> bool {
         approval_block_is_informed(&self.block)
+    }
+
+    pub fn selected_scope_label(&self) -> &'static str {
+        approval_scope_label(self.selected_scope)
+    }
+
+    pub fn legal_scope_labels(&self) -> String {
+        self.legal_scopes
+            .iter()
+            .copied()
+            .map(approval_scope_label)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    pub(crate) fn once_only(block: ApprovalBlock, selected: ApprovalChoice) -> Self {
+        Self {
+            block,
+            selected,
+            legal_scopes: vec![zen_agent_client::ApprovalScopeSnapshot::Once],
+            selected_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
+            posture: ApprovalPosture::AwaitingDecision,
+        }
+    }
+}
+
+fn approval_scope_label(scope: zen_agent_client::ApprovalScopeSnapshot) -> &'static str {
+    match scope {
+        zen_agent_client::ApprovalScopeSnapshot::Once => "once",
+        zen_agent_client::ApprovalScopeSnapshot::Session => "session",
+        zen_agent_client::ApprovalScopeSnapshot::ExactRule => "exact_rule",
+        zen_agent_client::ApprovalScopeSnapshot::Unspecified
+        | zen_agent_client::ApprovalScopeSnapshot::Unknown(_) => "unknown",
     }
 }
 
@@ -512,6 +547,10 @@ pub enum AppNoticeCode {
     WatchDegraded,
     ReconnectExhausted,
     ApprovalRequiresLegacy,
+    ApprovalOnceApplied,
+    ApprovalSessionApplied,
+    ApprovalExactRuleApplied,
+    ApprovalScopeUnknown,
     UseCtrlQToQuit,
 }
 

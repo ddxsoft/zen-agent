@@ -1,7 +1,9 @@
 use zen_agent_client::snapshots::{
-    ApprovalRequestSnapshot, ControlPlaneStatusSnapshot, ReadinessSnapshot,
-    RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
-    SessionDiagnosticsSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot, ToolCallSnapshot,
+    ApprovalEnvironmentPolicySnapshot, ApprovalMountSnapshot, ApprovalRequestSnapshot,
+    ApprovalResourceCeilingsSnapshot, ApprovalScopeSnapshot, ControlPlaneStatusSnapshot,
+    ReadinessSnapshot, RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
+    SandboxApprovalProtocolSnapshot, SessionDiagnosticsSnapshot, TaskDiagnosticsSnapshot,
+    TaskSnapshot, ToolCallSnapshot, TypedApprovalSummarySnapshot,
 };
 use zen_agent_presentation::{
     project_approval, project_approval_event, project_control_plane_status, project_readiness,
@@ -281,7 +283,144 @@ fn approval_snapshot() -> ApprovalRequestSnapshot {
         pattern_key: "native.fs.write".to_owned(),
         operator_explanation: "file write requires approval".to_owned(),
         remembered_decision_state: String::new(),
+        sandbox_approval: None,
     }
+}
+
+fn typed_summary(
+    action: &str,
+    expires_at: &str,
+    memory_bytes: u64,
+) -> TypedApprovalSummarySnapshot {
+    TypedApprovalSummarySnapshot {
+        safe_action: action.to_owned(),
+        target: "sandbox-workspace".to_owned(),
+        workspace_id: "workspace-1".to_owned(),
+        operation_family: "snapshot-test".to_owned(),
+        risks: vec!["process_execute".to_owned()],
+        policy_revision: "policy-v1".to_owned(),
+        backend: "docker".to_owned(),
+        bounded_attestation: "sha256:aaaaaaaa".to_owned(),
+        resource_identity_changed: false,
+        mounts: vec![ApprovalMountSnapshot {
+            target: "workspace".to_owned(),
+            access: "read_only".to_owned(),
+        }],
+        network_mode: "none".to_owned(),
+        environment_policy: Some(ApprovalEnvironmentPolicySnapshot {
+            name: "empty".to_owned(),
+            digest: "sha256:bbbbbbbb".to_owned(),
+        }),
+        resource_ceilings: Some(ApprovalResourceCeilingsSnapshot {
+            memory_bytes,
+            cpu_millis: 500,
+            process_count: 8,
+            timeout_millis: 30_000,
+        }),
+        expires_at: expires_at.to_owned(),
+        execution_state: "pending".to_owned(),
+        breaker_state: "closed".to_owned(),
+    }
+}
+
+#[test]
+fn typed_approval_projection_orders_exact_and_reusable_safe_fields_without_raw_payloads() {
+    let mut snapshot = approval_snapshot();
+    snapshot.requested_action = r#"{"input_json":{"token":"secret-sentinel"}}"#.to_owned();
+    snapshot.command = Some("C:/host/private/tool.exe --token secret-sentinel".to_owned());
+    snapshot.path = Some("C:/host/private/output.txt".to_owned());
+    snapshot.sandbox_approval = Some(SandboxApprovalProtocolSnapshot {
+        execution_summary: Some(typed_summary(
+            "run constrained snapshot test",
+            "2026-09-16T10:00:00Z",
+            67_108_864,
+        )),
+        reusable_scope_summary: Some(typed_summary(
+            "reuse constrained snapshot test envelope",
+            "2026-09-16T18:00:00Z",
+            134_217_728,
+        )),
+        legal_scopes: vec![
+            ApprovalScopeSnapshot::Once,
+            ApprovalScopeSnapshot::ExactRule,
+        ],
+        requested_scope: ApprovalScopeSnapshot::Once,
+        effective_scope: ApprovalScopeSnapshot::Unspecified,
+        origin: "local_interactive".to_owned(),
+        sandbox_readiness: None,
+    });
+
+    let mut session = ProjectionSession::new("typed-approval");
+    let document = project_approval(&snapshot, &mut session);
+    let PresentationBlock::Approval(block) = &document.blocks[0] else {
+        panic!("expected approval block");
+    };
+    let keys = block
+        .fields
+        .iter()
+        .map(|field| field.key)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        vec![
+            "action",
+            "target",
+            "workspace",
+            "operation_family",
+            "risks",
+            "policy_revision",
+            "expires_at",
+            "backend",
+            "attestation",
+            "resource_identity_changed",
+            "mounts",
+            "network",
+            "environment_policy",
+            "resource_ceilings",
+            "requested_scope",
+            "legal_scopes",
+            "reusable_scope",
+            "reusable_expires_at",
+            "reusable_resource_ceilings",
+        ]
+    );
+    assert!(block.summary.contains("run constrained snapshot test"));
+    assert!(block
+        .fields
+        .iter()
+        .any(|field| field.key == "reusable_scope" && field.value.contains("envelope")));
+    let debug = format!("{document:?}");
+    assert!(!debug.contains("secret-sentinel"));
+    assert!(!debug.contains("C:/host/private"));
+}
+
+#[test]
+fn absent_or_unknown_typed_scope_is_restricted_and_does_not_offer_reuse() {
+    let mut snapshot = approval_snapshot();
+    snapshot.requested_action.clear();
+    snapshot.command = None;
+    snapshot.path = None;
+    snapshot.sandbox_approval = Some(SandboxApprovalProtocolSnapshot {
+        execution_summary: None,
+        reusable_scope_summary: None,
+        legal_scopes: vec![ApprovalScopeSnapshot::Unknown(77)],
+        requested_scope: ApprovalScopeSnapshot::Unknown(78),
+        effective_scope: ApprovalScopeSnapshot::Unspecified,
+        origin: "unknown".to_owned(),
+        sandbox_readiness: None,
+    });
+
+    let mut session = ProjectionSession::new("unknown-approval");
+    let document = project_approval(&snapshot, &mut session);
+    let PresentationBlock::Approval(block) = &document.blocks[0] else {
+        panic!("expected approval block");
+    };
+    assert!(block.summary.contains("restricted/unknown"));
+    assert!(!block
+        .fields
+        .iter()
+        .any(|field| field.key == "reusable_scope"));
+    assert!(!document.warnings.is_empty());
 }
 
 #[test]

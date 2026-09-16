@@ -11054,6 +11054,35 @@ fn map_typed_approval_summary(
                     .unwrap_or_default(),
             },
         );
+    let environment_policy =
+        serde_json::from_str::<serde_json::Value>(&summary.environment_names_json)
+            .ok()
+            .and_then(|value| {
+                let variables = value.get("variable_names")?.as_array()?;
+                let secrets = value.get("secret_references")?.as_array()?;
+                if !variables
+                    .iter()
+                    .chain(secrets)
+                    .all(serde_json::Value::is_string)
+                {
+                    return None;
+                }
+                use sha2::Digest;
+                Some(
+                    zen_agent_proto::control::ApprovalEnvironmentPolicySnapshot {
+                        name: if variables.is_empty() && secrets.is_empty() {
+                            "empty"
+                        } else {
+                            "names_only"
+                        }
+                        .to_owned(),
+                        digest: format!(
+                            "sha256:{:x}",
+                            sha2::Sha256::digest(summary.environment_names_json.as_bytes())
+                        ),
+                    },
+                )
+            });
     let operation_family = if summary.safe_action.contains("output")
         || protocol.risks.iter().any(|risk| risk.contains("write"))
     {
@@ -11074,7 +11103,7 @@ fn map_typed_approval_summary(
         resource_identity_changed: false,
         mounts,
         network_mode,
-        environment_policy: None,
+        environment_policy,
         resource_ceilings,
         expires_at: protocol.expires_at.clone(),
         execution_state: protocol.execution_state.clone(),
@@ -11133,6 +11162,13 @@ mod approval_protocol_projection_tests {
         assert!(mapped.reusable_scope_summary.is_some());
         assert_eq!(mapped.requested_action, "");
         assert_eq!(mapped.legal_scopes.len(), 2);
+        let environment = mapped
+            .execution_summary
+            .as_ref()
+            .and_then(|summary| summary.environment_policy.as_ref())
+            .expect("bounded environment policy");
+        assert_eq!(environment.name, "names_only");
+        assert!(environment.digest.starts_with("sha256:"));
         let rendered = format!("{mapped:?}");
         assert!(!rendered.contains("SECRET_VALUE"));
         assert!(!rendered.contains("C:\\secret"));

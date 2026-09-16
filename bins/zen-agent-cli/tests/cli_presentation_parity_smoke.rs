@@ -191,6 +191,7 @@ fn approval_cli_adapter_renders_only_digest_state_and_safe_summary() {
         pattern_key: "native.fs.write".to_owned(),
         operator_explanation: "file write".to_owned(),
         remembered_decision_state: String::new(),
+        sandbox_approval: None,
     };
     let mut session = zen_agent_presentation::ProjectionSession::new("cli-approval");
     let document = zen_agent_presentation::project_approval(&snapshot, &mut session);

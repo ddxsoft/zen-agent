@@ -9,6 +9,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use tokio::time::Instant;
 
 use crate::error::{BridgeError, BridgeErrorKind};
+use zen_agent_client::ApprovalScopeSnapshot;
 
 pub const ALLOW_ONCE_OPTION_ID: &str = "allow_once";
 pub const REJECT_ONCE_OPTION_ID: &str = "reject_once";
@@ -62,6 +63,17 @@ pub enum PermissionSelection {
     Won,
     Duplicate,
     Conflict,
+}
+
+pub fn validate_acp_effective_scope(scope: ApprovalScopeSnapshot) -> Result<(), BridgeError> {
+    if scope == ApprovalScopeSnapshot::Once {
+        Ok(())
+    } else {
+        Err(BridgeError::new(
+            BridgeErrorKind::Internal,
+            "acp.permission.scope_not_once",
+        ))
+    }
 }
 
 #[async_trait]

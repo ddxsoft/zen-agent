@@ -112,6 +112,7 @@ fn approval_snapshot(command: &str) -> ApprovalRequestSnapshot {
         pattern_key: String::new(),
         operator_explanation: String::new(),
         remembered_decision_state: String::new(),
+        sandbox_approval: None,
     }
 }
 
@@ -187,6 +188,8 @@ fn table_driven_sentinels_are_omitted_from_state_frame_and_copy_export() {
     state.approval = Some(ApprovalUiState {
         block: approval_typed.clone(),
         selected: ApprovalChoice::Deny,
+        legal_scopes: vec![zen_agent_client::ApprovalScopeSnapshot::Once],
+        selected_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
         posture: ApprovalPosture::AwaitingDecision,
     });
 

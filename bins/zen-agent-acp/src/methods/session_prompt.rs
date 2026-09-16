@@ -822,6 +822,7 @@ fn validate_decision_reply(
     input: &ApprovalDecisionInput,
     reply: &zen_agent_client::ApprovalResponseSnapshot,
 ) -> Result<(), BridgeError> {
+    crate::permission::validate_acp_effective_scope(reply.effective_scope)?;
     let expected_state = if input.decision == "approve" {
         "approved"
     } else {

@@ -218,6 +218,8 @@ pub enum ApprovalAction {
     Open,
     MovePrevious,
     MoveNext,
+    MoveScopePrevious,
+    MoveScopeNext,
     Submit,
     Retry,
     Cancel,

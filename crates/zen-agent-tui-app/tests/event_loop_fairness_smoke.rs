@@ -735,6 +735,7 @@ fn watch_approval_required(sequence_no: u64) -> ChatEventInput {
             pattern_key: String::new(),
             operator_explanation: String::new(),
             remembered_decision_state: String::new(),
+            sandbox_approval: None,
         }),
     }
 }
@@ -775,6 +776,8 @@ async fn waiting_approval_completion_before_watch_keeps_submit_overlay() {
                 pending_approval: Some(LoadedApproval {
                     approval_request_id: "approval-1".to_owned(),
                     block: submit_approval_block(),
+                    legal_scopes: vec![zen_agent_client::ApprovalScopeSnapshot::Once],
+                    reusable_approval_allowed: false,
                 }),
             },
         })
@@ -867,6 +870,8 @@ async fn waiting_approval_completion_before_watch_disables_uninformed_approve() 
                             },
                         ],
                     },
+                    legal_scopes: vec![zen_agent_client::ApprovalScopeSnapshot::Once],
+                    reusable_approval_allowed: false,
                 }),
             },
         })

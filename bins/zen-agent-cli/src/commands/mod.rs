@@ -1793,7 +1793,36 @@ pub async fn run_approve_command(
     approval_request_id: String,
     note: String,
 ) -> Result<String> {
-    run_approve_command_with_remember(endpoint, approval_request_id, note, false).await
+    run_approve_command_with_scope(
+        endpoint,
+        approval_request_id,
+        note,
+        client::ApprovalScopeSnapshot::Once,
+    )
+    .await
+}
+
+pub async fn run_approve_command_with_scope(
+    endpoint: String,
+    approval_request_id: String,
+    note: String,
+    approval_scope: client::ApprovalScopeSnapshot,
+) -> Result<String> {
+    let snapshot = client::respond_approval_scoped(
+        endpoint.clone(),
+        client::ScopedApprovalResponseRequest {
+            approval_request_id,
+            session_id: String::new(),
+            turn_id: String::new(),
+            tool_call_id: String::new(),
+            request_id: String::new(),
+            decision: "approve".to_owned(),
+            note,
+            approval_scope,
+        },
+    )
+    .await?;
+    format_approval_response(endpoint, snapshot).await
 }
 
 pub async fn run_approve_command_with_remember(
@@ -3058,6 +3087,13 @@ pub(crate) async fn run_approval_command(
     )
     .await?;
 
+    format_approval_response(endpoint, snapshot).await
+}
+
+async fn format_approval_response(
+    endpoint: String,
+    snapshot: client::ApprovalResponseSnapshot,
+) -> Result<String> {
     let next_pending = if snapshot
         .task_lifecycle_state
         .eq_ignore_ascii_case("WAITING_APPROVAL")

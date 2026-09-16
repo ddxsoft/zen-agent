@@ -27,7 +27,7 @@ use zen_agent_acp::{
         ZenTurnPort,
     },
 };
-use zen_agent_client::{ApprovalResponseSnapshot, SubmitPromptSnapshot};
+use zen_agent_client::{ApprovalResponseSnapshot, ApprovalScopeSnapshot, SubmitPromptSnapshot};
 
 #[derive(Default)]
 struct RecordingUpdates(Mutex<Vec<SessionUpdate>>);
@@ -205,6 +205,10 @@ async fn real_grpc_allow_preserves_identity_and_continues_to_end_turn() -> Resul
     assert!(!first.turn_id.is_empty());
     assert_eq!(first.approval_reply.turn_id, first.turn_id);
     assert_eq!(
+        first.approval_reply.effective_scope,
+        ApprovalScopeSnapshot::Once
+    );
+    assert_eq!(
         first.approval_reply.tool_call_id,
         permissions.requests()[0].tool_call.tool_call_id.0.as_ref()
     );
@@ -221,6 +225,10 @@ async fn real_grpc_reject_preserves_identity_and_returns_refusal_after_tool_fail
         .run_prompt("request approval to echo hello", &permissions)
         .await?;
     assert_eq!(first.response.stop_reason, StopReason::Refusal);
+    assert_eq!(
+        first.approval_reply.effective_scope,
+        ApprovalScopeSnapshot::Once
+    );
     assert!(first
         .updates
         .iter()

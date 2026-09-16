@@ -500,6 +500,7 @@ impl ZenTurnPort for InteractivePorts {
             } else {
                 input.request_id
             },
+            effective_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
         })
     }
 

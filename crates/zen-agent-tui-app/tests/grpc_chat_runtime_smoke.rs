@@ -124,6 +124,13 @@ impl SessionControl for RuntimeCaptureService {
         }))
     }
 
+    async fn submit_acp_prompt(
+        &self,
+        _: Request<SubmitPromptRequest>,
+    ) -> Result<Response<SubmitPromptReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+
     async fn get_session_transcript(
         &self,
         _: Request<GetSessionTranscriptRequest>,

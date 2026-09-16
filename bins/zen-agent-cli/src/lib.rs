@@ -20,6 +20,7 @@ pub use commands::fetch_channel_delivery_worker_status;
 pub use commands::run_aggregated_diagnostics_command;
 pub use commands::run_approve_command;
 pub use commands::run_approve_command_with_remember;
+pub use commands::run_approve_command_with_scope;
 pub use commands::run_autonomy_audit_list_command;
 pub use commands::run_autonomy_decide_command;
 pub use commands::run_autonomy_level_get_command;

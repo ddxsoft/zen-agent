@@ -28,7 +28,7 @@ mod task;
 pub use call::CallArgs;
 pub use chat::{AskArgs, ChatArgs};
 pub use config::{ConfigCommand, ConfigModelCommand, ProviderCommand};
-pub use ops::{ApprovalCommand, OpsCommand};
+pub use ops::{ApprovalCommand, ApprovalScopeArg, OpsCommand};
 pub use root::{into_canonical, CanonicalCommand, SessionCommand, TaskCommand};
 pub use skills::SkillCommand;
 

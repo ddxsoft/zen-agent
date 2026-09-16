@@ -11,10 +11,21 @@ pub(crate) async fn dispatch_typed(
         ApprovalCommand::Approve {
             approval_request_id,
             note,
+            scope,
             remember,
         } => {
-            crate::run_approve_command_with_remember(endpoint, approval_request_id, note, remember)
+            if remember {
+                crate::run_approve_command_with_remember(endpoint, approval_request_id, note, true)
+                    .await
+            } else {
+                crate::run_approve_command_with_scope(
+                    endpoint,
+                    approval_request_id,
+                    note,
+                    scope.into(),
+                )
                 .await
+            }
         }
         ApprovalCommand::Deny {
             approval_request_id,

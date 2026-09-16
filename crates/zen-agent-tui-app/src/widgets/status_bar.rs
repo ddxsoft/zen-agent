@@ -92,6 +92,10 @@ fn notice_label(code: AppNoticeCode) -> &'static str {
         AppNoticeCode::WatchDegraded => "watch_degraded",
         AppNoticeCode::ReconnectExhausted => "reconnect_exhausted",
         AppNoticeCode::ApprovalRequiresLegacy => "approval_requires_legacy",
+        AppNoticeCode::ApprovalOnceApplied => "approval_once_applied",
+        AppNoticeCode::ApprovalSessionApplied => "approval_session_applied",
+        AppNoticeCode::ApprovalExactRuleApplied => "approval_exact_rule_applied",
+        AppNoticeCode::ApprovalScopeUnknown => "approval_scope_unknown",
         AppNoticeCode::UseCtrlQToQuit => "use_ctrl_q_to_quit",
     }
 }

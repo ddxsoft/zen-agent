@@ -4,13 +4,34 @@ use clap::Subcommand;
 
 use super::{DiagnosticsCommand, OperatorMemoryCommand, StewardshipCommand};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+pub enum ApprovalScopeArg {
+    #[default]
+    Once,
+    Session,
+    #[value(name = "exact-rule")]
+    ExactRule,
+}
+
+impl From<ApprovalScopeArg> for zen_agent_client::ApprovalScopeSnapshot {
+    fn from(value: ApprovalScopeArg) -> Self {
+        match value {
+            ApprovalScopeArg::Once => Self::Once,
+            ApprovalScopeArg::Session => Self::Session,
+            ApprovalScopeArg::ExactRule => Self::ExactRule,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub enum ApprovalCommand {
     Approve {
         approval_request_id: String,
         #[arg(long, default_value = "approved from cli")]
         note: String,
-        #[arg(long)]
+        #[arg(long, value_enum, default_value_t, conflicts_with = "remember")]
+        scope: ApprovalScopeArg,
+        #[arg(long, help = "Deprecated: use --scope exact-rule instead")]
         remember: bool,
     },
     Deny {

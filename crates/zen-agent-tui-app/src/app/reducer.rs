@@ -173,12 +173,24 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
         match update.kind {
             ApprovalEventKind::Required => {
                 if let Some(block) = approval_block {
-                    install_pending_approval(
-                        state,
-                        batch.session_id.clone(),
-                        update.request_id,
-                        block,
-                    );
+                    let already_showing =
+                        state
+                            .approval_correlation
+                            .as_ref()
+                            .is_some_and(|correlation| {
+                                correlation.request_id == update.request_id
+                                    && correlation.session_id == batch.session_id
+                            });
+                    if !already_showing {
+                        install_pending_approval(
+                            state,
+                            batch.session_id.clone(),
+                            update.request_id,
+                            block,
+                            vec![zen_agent_client::ApprovalScopeSnapshot::Once],
+                            false,
+                        );
+                    }
                 }
             }
             ApprovalEventKind::Resolved => clear_resolved_approval(state, &update.request_id),
@@ -472,6 +484,8 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                     session_id.clone(),
                     pending.approval_request_id,
                     pending.block,
+                    pending.legal_scopes,
+                    pending.reusable_approval_allowed,
                 );
             }
             effects.push(state.issue_effect(EffectKind::WatchEvents {
@@ -571,8 +585,26 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
         EffectResult::ApprovalResponded {
             blocks,
             applied_sequence,
+            effective_scope,
             ..
         } => {
+            state.notifications.push(AppNotice {
+                code: match effective_scope {
+                    zen_agent_client::ApprovalScopeSnapshot::Once => {
+                        AppNoticeCode::ApprovalOnceApplied
+                    }
+                    zen_agent_client::ApprovalScopeSnapshot::Session => {
+                        AppNoticeCode::ApprovalSessionApplied
+                    }
+                    zen_agent_client::ApprovalScopeSnapshot::ExactRule => {
+                        AppNoticeCode::ApprovalExactRuleApplied
+                    }
+                    zen_agent_client::ApprovalScopeSnapshot::Unspecified
+                    | zen_agent_client::ApprovalScopeSnapshot::Unknown(_) => {
+                        AppNoticeCode::ApprovalScopeUnknown
+                    }
+                },
+            });
             replace_session_projection(
                 state,
                 blocks,
@@ -727,7 +759,20 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                         session_id.clone(),
                         pending.approval_request_id,
                         pending.block,
+                        pending.legal_scopes,
+                        pending.reusable_approval_allowed,
                     );
+                } else if let Some(approval) = state.approval.as_mut() {
+                    if approval.posture == ApprovalPosture::AwaitingDecision {
+                        approval.legal_scopes = normalized_approval_scopes(
+                            pending.legal_scopes,
+                            pending.reusable_approval_allowed,
+                        );
+                        if !approval.legal_scopes.contains(&approval.selected_scope) {
+                            approval.selected_scope = zen_agent_client::ApprovalScopeSnapshot::Once;
+                        }
+                        state.dirty.overlay = true;
+                    }
                 }
             } else if disposition == SubmitDisposition::WaitingApproval && state.approval.is_none()
             {
@@ -2482,6 +2527,12 @@ fn reduce_modal_input(state: &mut AppState, action: &Action) -> Option<Reduction
             Action::Navigation(NavigationAction::MoveNext) => {
                 Some(reduce_approval(state, ApprovalAction::MoveNext))
             }
+            Action::Composer(ComposerAction::MoveLeft) => {
+                Some(reduce_approval(state, ApprovalAction::MoveScopePrevious))
+            }
+            Action::Composer(ComposerAction::MoveRight) => {
+                Some(reduce_approval(state, ApprovalAction::MoveScopeNext))
+            }
             Action::Navigation(NavigationAction::Activate) => {
                 Some(reduce_approval(state, ApprovalAction::Submit))
             }
@@ -2525,6 +2576,8 @@ fn install_pending_approval(
     session_id: String,
     request_id: String,
     block: ApprovalBlock,
+    legal_scopes: Vec<zen_agent_client::ApprovalScopeSnapshot>,
+    reusable_approval_allowed: bool,
 ) {
     state.approval_correlation = Some(ApprovalCorrelation {
         request_id,
@@ -2535,9 +2588,12 @@ fn install_pending_approval(
     } else {
         ApprovalChoice::Deny
     };
+    let legal_scopes = normalized_approval_scopes(legal_scopes, reusable_approval_allowed);
     state.approval = Some(ApprovalUiState {
         block,
         selected,
+        legal_scopes,
+        selected_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
         posture: ApprovalPosture::AwaitingDecision,
     });
     state.confirmation = None;
@@ -2545,6 +2601,56 @@ fn install_pending_approval(
     state.dirty.overlay = true;
     state.dirty.context = true;
     state.dirty.status_bar = true;
+}
+
+fn normalized_approval_scopes(
+    scopes: Vec<zen_agent_client::ApprovalScopeSnapshot>,
+    reusable_approval_allowed: bool,
+) -> Vec<zen_agent_client::ApprovalScopeSnapshot> {
+    let mut normalized = vec![zen_agent_client::ApprovalScopeSnapshot::Once];
+    if !reusable_approval_allowed {
+        return normalized;
+    }
+    for scope in scopes {
+        if matches!(
+            scope,
+            zen_agent_client::ApprovalScopeSnapshot::Session
+                | zen_agent_client::ApprovalScopeSnapshot::ExactRule
+        ) && !normalized.contains(&scope)
+        {
+            normalized.push(scope);
+        }
+    }
+    normalized
+}
+
+#[cfg(test)]
+mod approval_scope_tests {
+    use super::normalized_approval_scopes;
+    use zen_agent_client::ApprovalScopeSnapshot;
+
+    #[test]
+    fn approval_scopes_are_once_first_and_unknown_values_are_removed() {
+        assert_eq!(
+            normalized_approval_scopes(
+                vec![
+                    ApprovalScopeSnapshot::ExactRule,
+                    ApprovalScopeSnapshot::Unknown(77),
+                    ApprovalScopeSnapshot::Session,
+                ],
+                true,
+            ),
+            vec![
+                ApprovalScopeSnapshot::Once,
+                ApprovalScopeSnapshot::ExactRule,
+                ApprovalScopeSnapshot::Session,
+            ]
+        );
+        assert_eq!(
+            normalized_approval_scopes(vec![ApprovalScopeSnapshot::ExactRule], false),
+            vec![ApprovalScopeSnapshot::Once]
+        );
+    }
 }
 
 fn clear_resolved_approval(state: &mut AppState, request_id: &str) {
@@ -2579,15 +2685,12 @@ fn reduce_approval(state: &mut AppState, action: ApprovalAction) -> Reduction {
         ) else {
             return Reduction::unchanged();
         };
-        state.approval = Some(ApprovalUiState {
-            block: block.clone(),
-            selected: if approval_block_is_informed(&block) {
-                ApprovalChoice::Approve
-            } else {
-                ApprovalChoice::Deny
-            },
-            posture: ApprovalPosture::AwaitingDecision,
-        });
+        let selected = if approval_block_is_informed(&block) {
+            ApprovalChoice::Approve
+        } else {
+            ApprovalChoice::Deny
+        };
+        state.approval = Some(ApprovalUiState::once_only(block, selected));
         state.overlay = Some(Overlay::new(OverlayKind::Approval, state.focus));
         state.dirty.overlay = true;
         return Reduction::changed(Vec::new());
@@ -2616,6 +2719,27 @@ fn reduce_approval(state: &mut AppState, action: ApprovalAction) -> Reduction {
             state.dirty.overlay = true;
             Reduction::changed(Vec::new())
         }
+        ApprovalAction::MoveScopePrevious if ui.posture == ApprovalPosture::AwaitingDecision => {
+            let selected = ui
+                .legal_scopes
+                .iter()
+                .position(|scope| *scope == ui.selected_scope)
+                .unwrap_or(0);
+            ui.selected_scope = ui.legal_scopes[selected.saturating_sub(1)];
+            state.dirty.overlay = true;
+            Reduction::changed(Vec::new())
+        }
+        ApprovalAction::MoveScopeNext if ui.posture == ApprovalPosture::AwaitingDecision => {
+            let selected = ui
+                .legal_scopes
+                .iter()
+                .position(|scope| *scope == ui.selected_scope)
+                .unwrap_or(0);
+            let next = (selected + 1).min(ui.legal_scopes.len().saturating_sub(1));
+            ui.selected_scope = ui.legal_scopes[next];
+            state.dirty.overlay = true;
+            Reduction::changed(Vec::new())
+        }
         ApprovalAction::Submit if ui.posture == ApprovalPosture::AwaitingDecision => {
             match ui.selected {
                 ApprovalChoice::Approve if ui.can_approve() => {
@@ -2637,9 +2761,11 @@ fn reduce_approval(state: &mut AppState, action: ApprovalAction) -> Reduction {
             submit_approval_decision(state, decision)
         }
         ApprovalAction::Cancel => close_approval_locally(state),
-        ApprovalAction::MovePrevious | ApprovalAction::MoveNext | ApprovalAction::Submit => {
-            Reduction::unchanged()
-        }
+        ApprovalAction::MovePrevious
+        | ApprovalAction::MoveNext
+        | ApprovalAction::MoveScopePrevious
+        | ApprovalAction::MoveScopeNext
+        | ApprovalAction::Submit => Reduction::unchanged(),
     }
 }
 
@@ -2650,10 +2776,17 @@ fn submit_approval_decision(state: &mut AppState, decision: ApprovalDecision) ->
     if !state.can_issue_effects(1) {
         return invalid_action(state);
     }
+    let approval_scope = state
+        .approval
+        .as_ref()
+        .map(|ui| ui.selected_scope)
+        .filter(|_| decision == ApprovalDecision::Approve)
+        .unwrap_or(zen_agent_client::ApprovalScopeSnapshot::Once);
     let effect = state.issue_effect(EffectKind::RespondApproval {
         session_id: correlation.session_id,
         approval_request_id: correlation.request_id,
         decision,
+        approval_scope,
     });
     let Some(ui) = state.approval.as_mut() else {
         state.retire_effect(effect.id);
@@ -2736,15 +2869,12 @@ fn reduce_confirmation(state: &mut AppState, action: ConfirmationAction) -> Redu
         ConfirmationAction::Cancel => {
             if state.approval.is_none() {
                 if let Some(block) = state.context.approval.clone() {
-                    state.approval = Some(ApprovalUiState {
-                        block: block.clone(),
-                        selected: if approval_block_is_informed(&block) {
-                            ApprovalChoice::Approve
-                        } else {
-                            ApprovalChoice::Deny
-                        },
-                        posture: ApprovalPosture::AwaitingDecision,
-                    });
+                    let selected = if approval_block_is_informed(&block) {
+                        ApprovalChoice::Approve
+                    } else {
+                        ApprovalChoice::Deny
+                    };
+                    state.approval = Some(ApprovalUiState::once_only(block, selected));
                 }
             }
             state.overlay = Some(Overlay::new(OverlayKind::Approval, state.focus));

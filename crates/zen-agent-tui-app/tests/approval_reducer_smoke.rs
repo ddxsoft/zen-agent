@@ -2,6 +2,7 @@ use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
 use ratatui::Terminal;
 use zen_agent_client::snapshots::RuntimeEventSnapshot;
+use zen_agent_client::ApprovalScopeSnapshot;
 use zen_agent_presentation::{
     ApprovalBlock, BlockId, BlockMeta, CollapsePosture, PresentationField, Sensitivity,
 };
@@ -192,6 +193,8 @@ fn loaded_pending_approval_restores_typed_overlay() {
                 pending_approval: Some(LoadedApproval {
                     approval_request_id: REQUEST_ID.to_owned(),
                     block: safe_approval(),
+                    legal_scopes: vec![ApprovalScopeSnapshot::Once],
+                    reusable_approval_allowed: false,
                 }),
             },
         }),
@@ -205,6 +208,158 @@ fn loaded_pending_approval_restores_typed_overlay() {
         state.approval.as_ref().map(|ui| &ui.block),
         Some(&safe_approval())
     );
+}
+
+#[test]
+fn scoped_approval_starts_once_navigates_only_legal_reuse_and_submits_selected_scope() {
+    let mut state = AppState::default();
+    let selected = reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    let load = selected
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::LoadSession { .. }))
+        .expect("load effect");
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: load.id,
+            scope: load.scope,
+            result: EffectResult::SessionLoaded {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 0,
+                pending_approval: Some(LoadedApproval {
+                    approval_request_id: REQUEST_ID.to_owned(),
+                    block: safe_approval(),
+                    legal_scopes: vec![
+                        ApprovalScopeSnapshot::Once,
+                        ApprovalScopeSnapshot::ExactRule,
+                        ApprovalScopeSnapshot::Unknown(91),
+                    ],
+                    reusable_approval_allowed: true,
+                }),
+            },
+        }),
+    );
+
+    let approval = state.approval.as_ref().expect("approval overlay");
+    assert_eq!(approval.selected_scope, ApprovalScopeSnapshot::Once);
+    assert_eq!(
+        approval.legal_scopes,
+        vec![
+            ApprovalScopeSnapshot::Once,
+            ApprovalScopeSnapshot::ExactRule
+        ]
+    );
+
+    let duplicate_watch = ProjectedServiceBatch {
+        scope: state.effect_scope(),
+        session_id: "session-1".to_owned(),
+        through_sequence: 1,
+        conversation: Vec::new(),
+        stream_postures: Vec::new(),
+        task: None,
+        tool: None,
+        approval: Some(safe_approval()),
+        error: None,
+        approval_event: Some(ApprovalEventUpdate {
+            request_id: REQUEST_ID.to_owned(),
+            kind: ApprovalEventKind::Required,
+        }),
+    };
+    reduce(
+        &mut state,
+        Action::Service(ServiceAction::EventsApplied(duplicate_watch)),
+    );
+    assert_eq!(
+        state.approval.as_ref().unwrap().legal_scopes,
+        vec![
+            ApprovalScopeSnapshot::Once,
+            ApprovalScopeSnapshot::ExactRule
+        ]
+    );
+
+    reduce(&mut state, Action::Approval(ApprovalAction::MoveScopeNext));
+    assert_eq!(
+        state.approval.as_ref().unwrap().selected_scope,
+        ApprovalScopeSnapshot::ExactRule
+    );
+    let submitted = reduce(&mut state, Action::Approval(ApprovalAction::Submit));
+    assert!(matches!(
+        &submitted.effects[0].kind,
+        EffectKind::RespondApproval {
+            approval_scope: ApprovalScopeSnapshot::ExactRule,
+            ..
+        }
+    ));
+    let frame = rendered_text(&state);
+    assert!(frame.contains("scope: exact_rule"));
+    assert!(!frame.contains("unknown(91)"));
+
+    let effect = submitted.effects.into_iter().next().unwrap();
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: effect.id,
+            scope: effect.scope,
+            result: EffectResult::ApprovalResponded {
+                session_id: "session-1".to_owned(),
+                approval_request_id: REQUEST_ID.to_owned(),
+                decision: ApprovalDecision::Approve,
+                effective_scope: ApprovalScopeSnapshot::ExactRule,
+                blocks: Vec::new(),
+                applied_sequence: 1,
+            },
+        }),
+    );
+    assert_eq!(
+        state.notifications.back().map(|notice| notice.code),
+        Some(AppNoticeCode::ApprovalExactRuleApplied)
+    );
+}
+
+#[test]
+fn remote_high_risk_or_unknown_metadata_keeps_tui_once_only() {
+    let mut state = AppState::default();
+    let selected = reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    let load = selected
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::LoadSession { .. }))
+        .expect("load effect");
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: load.id,
+            scope: load.scope,
+            result: EffectResult::SessionLoaded {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 0,
+                pending_approval: Some(LoadedApproval {
+                    approval_request_id: REQUEST_ID.to_owned(),
+                    block: safe_approval(),
+                    legal_scopes: vec![
+                        ApprovalScopeSnapshot::Once,
+                        ApprovalScopeSnapshot::Session,
+                        ApprovalScopeSnapshot::Unknown(92),
+                    ],
+                    reusable_approval_allowed: false,
+                }),
+            },
+        }),
+    );
+
+    reduce(&mut state, Action::Approval(ApprovalAction::MoveScopeNext));
+    let approval = state.approval.as_ref().unwrap();
+    assert_eq!(approval.legal_scopes, vec![ApprovalScopeSnapshot::Once]);
+    assert_eq!(approval.selected_scope, ApprovalScopeSnapshot::Once);
 }
 
 #[test]
@@ -389,6 +544,8 @@ fn waiting_approval_reconcile_installs_live_approval_overlay() {
                 pending_approval: Some(LoadedApproval {
                     approval_request_id: REQUEST_ID.to_owned(),
                     block: safe_approval(),
+                    legal_scopes: vec![ApprovalScopeSnapshot::Once],
+                    reusable_approval_allowed: false,
                 }),
             },
         }),
@@ -448,6 +605,8 @@ fn uninformed_waiting_approval_defaults_to_deny_and_rejects_approve() {
                 pending_approval: Some(LoadedApproval {
                     approval_request_id: REQUEST_ID.to_owned(),
                     block: thin_approval(),
+                    legal_scopes: vec![ApprovalScopeSnapshot::Once],
+                    reusable_approval_allowed: false,
                 }),
             },
         }),
@@ -511,6 +670,8 @@ fn waiting_approval_reconcile_keeps_watch_overlay_for_same_request() {
                 pending_approval: Some(LoadedApproval {
                     approval_request_id: REQUEST_ID.to_owned(),
                     block: thin,
+                    legal_scopes: vec![ApprovalScopeSnapshot::Once, ApprovalScopeSnapshot::Session],
+                    reusable_approval_allowed: true,
                 }),
             },
         }),
@@ -521,6 +682,10 @@ fn waiting_approval_reconcile_keeps_watch_overlay_for_same_request() {
     assert_eq!(approval.block.summary, watch_summary);
     assert_ne!(approval.block.request_digest, "thin-submit-digest");
     assert_eq!(approval.selected, ApprovalChoice::Deny);
+    assert_eq!(
+        approval.legal_scopes,
+        vec![ApprovalScopeSnapshot::Once, ApprovalScopeSnapshot::Session]
+    );
     assert_eq!(
         state.overlay.map(|overlay| overlay.kind),
         Some(OverlayKind::Approval)

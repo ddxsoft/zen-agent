@@ -248,6 +248,7 @@ fn denied() -> ApprovalResponseSnapshot {
         turn_id: String::new(),
         tool_call_id: String::new(),
         request_id: String::new(),
+        effective_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
     }
 }
 

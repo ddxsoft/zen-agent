@@ -267,11 +267,13 @@ pub fn format_approval_command_output(
         concat!(
             "approval_request_id: {approval_request_id}\n",
             "approval_state: {approval_state}\n",
+            "effective_scope: {effective_scope}\n",
             "task_id: {task_id}\n",
             "task_state: {task_state}\n"
         ),
         approval_request_id = snapshot.approval_request_id,
         approval_state = snapshot.approval_state,
+        effective_scope = approval_scope_label(snapshot.effective_scope),
         task_id = snapshot.task_id,
         task_state = snapshot.task_lifecycle_state,
     );
@@ -285,6 +287,17 @@ pub fn format_approval_command_output(
         );
     }
     out
+}
+
+fn approval_scope_label(scope: client::ApprovalScopeSnapshot) -> &'static str {
+    match scope {
+        client::ApprovalScopeSnapshot::Once => "once",
+        client::ApprovalScopeSnapshot::Session => "session",
+        client::ApprovalScopeSnapshot::ExactRule => "exact-rule",
+        client::ApprovalScopeSnapshot::Unspecified | client::ApprovalScopeSnapshot::Unknown(_) => {
+            "unknown"
+        }
+    }
 }
 
 pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> String {

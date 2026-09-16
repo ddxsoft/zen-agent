@@ -43,6 +43,8 @@ pub(crate) fn render(
         }
     } else if let Some(approval) = &state.approval {
         let mut rows = vec![approval.block.summary.clone()];
+        rows.push(format!("scope: {}", approval.selected_scope_label()));
+        rows.push(format!("legal scopes: {}", approval.legal_scope_labels()));
         if let Some(reason) = &approval.block.reason_code {
             rows.push(format!("reason: {reason}"));
         }

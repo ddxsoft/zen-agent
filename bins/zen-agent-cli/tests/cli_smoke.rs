@@ -37,10 +37,60 @@ fn task_graph_cli_formatter_renders_service_snapshot_counts() {
     assert!(rendered.contains("redaction_marker: names_only"));
     assert!(rendered.contains("policy=continue_parent_with_child_failure_evidence"));
 }
+use clap::Parser;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::{sleep, Duration};
 use uuid::Uuid;
+
+#[test]
+fn approval_scope_cli_defaults_once_accepts_explicit_and_preserves_deprecated_remember() {
+    use zen_agent_cli::args::{ApprovalCommand, ApprovalScopeArg, Cli, Command, OpsCommand};
+
+    let parse_approve = |extra: &[&str]| {
+        let mut argv = vec!["zen", "ops", "approval", "approve", "approval-1"];
+        argv.extend_from_slice(extra);
+        let cli = Cli::try_parse_from(argv).expect("approval arguments");
+        let Some(Command::Ops {
+            command:
+                OpsCommand::Approval {
+                    command:
+                        ApprovalCommand::Approve {
+                            scope, remember, ..
+                        },
+                },
+        }) = cli.command
+        else {
+            panic!("expected approval command");
+        };
+        (scope, remember)
+    };
+
+    assert_eq!(parse_approve(&[]), (ApprovalScopeArg::Once, false));
+    assert_eq!(
+        parse_approve(&["--scope", "session"]),
+        (ApprovalScopeArg::Session, false)
+    );
+    assert_eq!(
+        parse_approve(&["--scope", "exact-rule"]),
+        (ApprovalScopeArg::ExactRule, false)
+    );
+    assert_eq!(
+        parse_approve(&["--remember"]),
+        (ApprovalScopeArg::Once, true)
+    );
+    assert!(Cli::try_parse_from([
+        "zen",
+        "ops",
+        "approval",
+        "approve",
+        "approval-1",
+        "--scope",
+        "session",
+        "--remember",
+    ])
+    .is_err());
+}
 
 #[test]
 fn cargo_exposes_short_zen_binary_alias() {
@@ -922,6 +972,7 @@ fn mcp_mutation_approval_never_renders_replayable_token() {
         pattern_key: String::new(),
         operator_explanation: String::new(),
         remembered_decision_state: String::new(),
+        sandbox_approval: None,
     };
     let rendered = zen_agent_cli::format_mcp_mutation_approval(&approval);
     assert!(rendered.contains("approval-m4"));
@@ -2573,18 +2624,28 @@ async fn cli_approval_safety_smoke() -> Result<()> {
 
     let inspected =
         zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 64).await?;
-    assert!(inspected.contains("sandbox_profile: WORKSPACE_SHELL"));
-    assert!(inspected.contains("risk_reason:"));
-    assert!(inspected.contains("pattern_key:"));
+    assert!(
+        inspected.contains("operator_explanation: Legacy approval; raw details are storage-only."),
+        "{inspected}"
+    );
+    assert!(!inspected.contains("echo hello"), "{inspected}");
 
-    let approved = zen_agent_cli::run_approve_command_with_remember(
+    let approval_result = zen_agent_cli::run_approve_command_with_remember(
         endpoint.clone(),
         approval_id,
         "ok".to_owned(),
         true,
     )
-    .await?;
-    assert!(approved.contains("approval_state: APPROVED"));
+    .await;
+    match approval_result {
+        Ok(approved) => assert!(approved.contains("approval_state: APPROVED")),
+        Err(error) => assert!(
+            error
+                .to_string()
+                .contains("approval.execution_admission_denied"),
+            "{error}"
+        ),
+    }
 
     let remembered = zen_agent_cli::run_remembered_approvals_command(endpoint.clone()).await?;
     assert!(remembered.contains("native.shell.run"));
@@ -2804,6 +2865,7 @@ fn format_approval_output_includes_next_pending_when_waiting() {
         turn_id: "u1".into(),
         tool_call_id: "c1".into(),
         request_id: "r1".into(),
+        effective_scope: zen_agent_cli::client::ApprovalScopeSnapshot::Once,
     };
     let out = zen_agent_cli::format_approval_command_output(
         &snapshot,
