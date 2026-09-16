@@ -41,7 +41,7 @@ use zen_agent_proto::control::{
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     task_control_client::TaskControlClient, ActivateSkillVersionRequest,
-    ApplyMcpRegistryDraftRequest, ApplyRecoverStaleSchedulerWorkRequest,
+    ApplyMcpRegistryDraftRequest, ApplyRecoverStaleSchedulerWorkRequest, ApprovalScopeValue,
     BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskRequest,
     CancelTurnOutcome as ProtoCancelTurnOutcome, CancelTurnRequest, CheckKnowledgeBackendRequest,
     CommitMemoryImportanceRequest, CompleteMcpPkceAuthorizationRequest,
@@ -225,7 +225,7 @@ async fn grpc_cancel_turn_resolves_waiting_approval_and_maps_typed_outcomes() ->
         .into_inner();
     let turn_id = Uuid::new_v4().to_string();
     let submitted = client
-        .submit_prompt(SubmitPromptRequest {
+        .submit_acp_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: Vec::new(),
@@ -4638,7 +4638,7 @@ async fn grpc_submit_prompt_returns_completed_task_snapshot() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn grpc_submit_prompt_explicit_turn_id_acks_before_completion() -> Result<()> {
+async fn grpc_submit_acp_prompt_explicit_turn_id_acks_before_completion() -> Result<()> {
     use tokio::time::{sleep, timeout, Duration};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -4653,7 +4653,7 @@ async fn grpc_submit_prompt_explicit_turn_id_acks_before_completion() -> Result<
     let turn_id = Uuid::new_v4().to_string();
     let reply = timeout(
         Duration::from_secs(3),
-        client.submit_prompt(SubmitPromptRequest {
+        client.submit_acp_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
             prompt_text: "hello early grpc".to_owned(),
             skill_names: vec![],
@@ -4750,7 +4750,7 @@ async fn grpc_submit_prompt_turn_correlation_validates_echoes_and_conflicts() ->
         .await?
         .into_inner();
     assert_eq!(explicit.turn_id, requested);
-    assert_eq!(explicit.task_lifecycle_state, "PLANNED");
+    assert_eq!(explicit.task_lifecycle_state, "COMPLETED");
     {
         let mut saw_completed = false;
         let mut stable_count = None;
@@ -4862,11 +4862,11 @@ async fn grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts()
         })
         .await?
         .into_inner();
-    // Explicit UUID → AckOnAccept / ACP_V0150_FAIL_CLOSED (required for expiry sweep).
+    // The dedicated ACP route owns AckOnAccept / ACP_V0150_FAIL_CLOSED.
     // Unary early-acks PLANNED; approval id comes from session snapshot after park.
     // Second approval uses another session because the parked turn stays busy.
     let waiting_ack = sessions
-        .submit_prompt(SubmitPromptRequest {
+        .submit_acp_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: Vec::new(),
@@ -4883,7 +4883,7 @@ async fn grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts()
         .await?
         .into_inner();
     let crash_ack = sessions
-        .submit_prompt(SubmitPromptRequest {
+        .submit_acp_prompt(SubmitPromptRequest {
             session_id: crash_session.session_id.clone(),
             prompt_text: "approval:restart recovery".to_owned(),
             skill_names: Vec::new(),
@@ -5058,6 +5058,18 @@ async fn grpc_approval_correlation_rejects_partial_and_mismatch_then_accepts_mat
     );
     assert_eq!(fetched.latest_approval_request_state, "PENDING");
 
+    let unknown_scope = approval_client
+        .respond_approval(RespondApprovalRequest {
+            approval_request_id: waiting.approval_request_id.clone(),
+            decision: "deny".to_owned(),
+            note: "unknown scope".to_owned(),
+            approval_scope: 99,
+            ..Default::default()
+        })
+        .await
+        .expect_err("unknown approval scope must fail closed");
+    assert_eq!(unknown_scope.code(), tonic::Code::InvalidArgument);
+
     let partial = approval_client
         .respond_approval(RespondApprovalRequest {
             approval_request_id: waiting.approval_request_id.clone(),
@@ -5068,6 +5080,7 @@ async fn grpc_approval_correlation_rejects_partial_and_mismatch_then_accepts_mat
             turn_id: String::new(),
             tool_call_id: String::new(),
             request_id: String::new(),
+            approval_scope: ApprovalScopeValue::Once as i32,
         })
         .await
         .expect_err("partial correlation must fail");
@@ -5084,6 +5097,7 @@ async fn grpc_approval_correlation_rejects_partial_and_mismatch_then_accepts_mat
             turn_id: "wrong-turn".to_owned(),
             tool_call_id: tool_call_id.clone(),
             request_id: Uuid::new_v4().to_string(),
+            approval_scope: 0,
         })
         .await
         .expect_err("mismatched correlation must fail");
@@ -5109,6 +5123,7 @@ async fn grpc_approval_correlation_rejects_partial_and_mismatch_then_accepts_mat
             turn_id: waiting.turn_id.clone(),
             tool_call_id: tool_call_id.clone(),
             request_id: request_id.clone(),
+            approval_scope: 0,
         })
         .await?
         .into_inner();
@@ -5119,6 +5134,7 @@ async fn grpc_approval_correlation_rejects_partial_and_mismatch_then_accepts_mat
     assert_eq!(resolved.turn_id, waiting.turn_id);
     assert_eq!(resolved.tool_call_id, tool_call_id);
     assert_eq!(resolved.request_id, request_id);
+    assert_eq!(resolved.effective_scope, ApprovalScopeValue::Once as i32);
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -5994,18 +6010,20 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
         .await?
         .into_inner();
     let latest_approval = diagnostics.latest_approval.expect("latest approval");
-    assert_eq!(latest_approval.sandbox_profile_name, "WORKSPACE_SHELL");
-    assert_eq!(latest_approval.command.as_deref(), Some("echo hello"));
-    assert!(!latest_approval
-        .workspace_root
-        .as_deref()
-        .unwrap_or("")
-        .is_empty());
-    assert!(latest_approval.risk_reason.contains("shell"));
-    assert!(latest_approval.pattern_key.contains("native.shell.run"));
+    assert_eq!(latest_approval.requested_action, "legacy approval");
+    assert_eq!(
+        latest_approval.reason,
+        "legacy approval details unavailable"
+    );
+    assert!(latest_approval.command.is_none());
+    assert!(latest_approval.path.is_none());
+    assert!(latest_approval.workspace_root.is_none());
+    assert!(latest_approval.authorization_root.is_none());
+    assert!(latest_approval.working_directory.is_none());
+    assert!(latest_approval.pattern_key.is_empty());
     assert_eq!(latest_approval.remembered_decision_state, "NONE");
 
-    let approved = approval_client
+    let denied_admission = approval_client
         .respond_approval(RespondApprovalRequest {
             approval_request_id: waiting.approval_request_id,
             decision: "approve".to_owned(),
@@ -6013,9 +6031,13 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
             remember_for_profile: true,
             ..Default::default()
         })
-        .await?
-        .into_inner();
-    assert_eq!(approved.approval_state, "APPROVED");
+        .await
+        .expect_err("legacy process approval cannot synthesize scoped execution authority");
+    assert_eq!(denied_admission.code(), tonic::Code::Internal);
+    assert_eq!(
+        denied_admission.message(),
+        "approval.execution_admission_denied"
+    );
 
     let remembered = approval_client
         .list_remembered_approvals(ListRememberedApprovalsRequest {})

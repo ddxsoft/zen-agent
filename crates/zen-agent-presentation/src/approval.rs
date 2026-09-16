@@ -168,6 +168,7 @@ pub fn project_approval_event(
         pattern_key: string("pattern_key"),
         operator_explanation: String::new(),
         remembered_decision_state: String::new(),
+        sandbox_approval: None,
     };
     project_approval(&snapshot, session)
 }

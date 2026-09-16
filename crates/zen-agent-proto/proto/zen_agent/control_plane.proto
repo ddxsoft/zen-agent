@@ -166,6 +166,13 @@ message SubmitPromptReply {
   string turn_id = 14;
 }
 
+enum ApprovalScopeValue {
+  APPROVAL_SCOPE_VALUE_UNSPECIFIED = 0;
+  APPROVAL_SCOPE_VALUE_ONCE = 1;
+  APPROVAL_SCOPE_VALUE_SESSION = 2;
+  APPROVAL_SCOPE_VALUE_EXACT_RULE = 3;
+}
+
 message RespondApprovalRequest {
   string approval_request_id = 1;
   string decision = 2;
@@ -175,6 +182,7 @@ message RespondApprovalRequest {
   string turn_id = 6;
   string tool_call_id = 7;
   string request_id = 8;
+  ApprovalScopeValue approval_scope = 9;
 }
 
 message RespondApprovalReply {
@@ -186,6 +194,7 @@ message RespondApprovalReply {
   string turn_id = 6;
   string tool_call_id = 7;
   string request_id = 8;
+  ApprovalScopeValue effective_scope = 9;
 }
 
 message GetSessionTranscriptRequest {
@@ -2138,6 +2147,51 @@ message LocalEcosystemSnapshot {
   repeated EcosystemToolSnapshot tools = 16;
 }
 
+message ApprovalMountSnapshot {
+  string target = 1;
+  string access = 2;
+}
+
+message ApprovalEnvironmentPolicySnapshot {
+  string name = 1;
+  string digest = 2;
+}
+
+message ApprovalResourceCeilingsSnapshot {
+  uint64 memory_bytes = 1;
+  uint32 cpu_millis = 2;
+  uint32 process_count = 3;
+  uint64 timeout_millis = 4;
+}
+
+message TypedApprovalSummarySnapshot {
+  string safe_action = 1;
+  string target = 2;
+  string workspace_id = 3;
+  string operation_family = 4;
+  repeated string risks = 5;
+  string policy_revision = 6;
+  string backend = 7;
+  string bounded_attestation = 8;
+  bool resource_identity_changed = 9;
+  repeated ApprovalMountSnapshot mounts = 10;
+  string network_mode = 11;
+  optional ApprovalEnvironmentPolicySnapshot environment_policy = 12;
+  optional ApprovalResourceCeilingsSnapshot resource_ceilings = 13;
+  string expires_at = 14;
+  string execution_state = 15;
+  string breaker_state = 16;
+}
+
+message SandboxReadinessSnapshot {
+  string state = 1;
+  repeated string blocking_reasons = 2;
+  string backend = 3;
+  string attestation = 4;
+  string authority_store_state = 5;
+  string audit_breaker_state = 6;
+}
+
 message ApprovalRequestSnapshot {
   string approval_request_id = 1;
   string task_id = 2;
@@ -2156,6 +2210,13 @@ message ApprovalRequestSnapshot {
   string remembered_decision_state = 15;
   optional string authorization_root = 16;
   optional string working_directory = 17;
+  optional TypedApprovalSummarySnapshot execution_summary = 18;
+  optional TypedApprovalSummarySnapshot reusable_scope_summary = 19;
+  repeated ApprovalScopeValue legal_scopes = 20;
+  ApprovalScopeValue requested_scope = 21;
+  ApprovalScopeValue effective_scope = 22;
+  string origin = 23;
+  optional SandboxReadinessSnapshot sandbox_readiness = 24;
 }
 
 message RememberedApprovalDecisionSnapshot {
@@ -4765,6 +4826,7 @@ service SessionControl {
   rpc CancelTurn(CancelTurnRequest) returns (CancelTurnReply);
   rpc ResumeSession(ResumeSessionRequest) returns (ResumeSessionReply);
   rpc SubmitPrompt(SubmitPromptRequest) returns (SubmitPromptReply);
+  rpc SubmitAcpPrompt(SubmitPromptRequest) returns (SubmitPromptReply);
   rpc GetSessionTranscript(GetSessionTranscriptRequest) returns (GetSessionTranscriptReply);
   rpc WatchSessionEvents(WatchSessionEventsRequest) returns (stream WatchSessionEventsReply);
 }

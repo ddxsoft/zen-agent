@@ -8,11 +8,13 @@ pub struct ApprovalResponseResult {
     pub turn_id: String,
     pub tool_call_id: String,
     pub request_id: String,
+    pub effective_scope: zen_agent_domain::ApprovalScope,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RespondApprovalOptions {
     pub remember_for_profile: bool,
+    pub requested_scope: Option<zen_agent_domain::ApprovalScope>,
     pub session_id: Option<String>,
     pub turn_id: Option<String>,
     pub tool_call_id: Option<String>,

@@ -1,11 +1,12 @@
 use crate::error::ClientError;
 use crate::mapping::map_remembered_approval_snapshot;
 use crate::snapshots::{
-    ApprovalResponseSnapshot, CorrelatedApprovalResponseRequest, RememberedApprovalDecisionSnapshot,
+    ApprovalResponseSnapshot, ApprovalScopeSnapshot, CorrelatedApprovalResponseRequest,
+    RememberedApprovalDecisionSnapshot, ScopedApprovalResponseRequest,
 };
 use zen_agent_proto::control::{
-    approval_control_client::ApprovalControlClient, ListRememberedApprovalsRequest,
-    RespondApprovalRequest, RevokeRememberedApprovalRequest,
+    approval_control_client::ApprovalControlClient, ApprovalScopeValue,
+    ListRememberedApprovalsRequest, RespondApprovalRequest, RevokeRememberedApprovalRequest,
 };
 
 pub async fn respond_approval(
@@ -43,6 +44,29 @@ pub async fn respond_approval_correlated(
             turn_id: input.turn_id,
             tool_call_id: input.tool_call_id,
             request_id: input.request_id,
+            approval_scope: ApprovalScopeValue::Unspecified as i32,
+        },
+    )
+    .await
+}
+
+pub async fn respond_approval_scoped(
+    endpoint: String,
+    input: ScopedApprovalResponseRequest,
+) -> Result<ApprovalResponseSnapshot, ClientError> {
+    let approval_scope = approval_scope_to_proto(input.approval_scope)?;
+    respond_approval_request(
+        endpoint,
+        RespondApprovalRequest {
+            approval_request_id: input.approval_request_id,
+            decision: input.decision,
+            note: input.note,
+            remember_for_profile: false,
+            session_id: input.session_id,
+            turn_id: input.turn_id,
+            tool_call_id: input.tool_call_id,
+            request_id: input.request_id,
+            approval_scope,
         },
     )
     .await
@@ -69,7 +93,33 @@ async fn respond_approval_request(
         turn_id: reply.turn_id,
         tool_call_id: reply.tool_call_id,
         request_id: reply.request_id,
+        effective_scope: approval_scope_from_proto(reply.effective_scope),
     })
+}
+
+fn approval_scope_to_proto(scope: ApprovalScopeSnapshot) -> Result<i32, ClientError> {
+    let scope = match scope {
+        ApprovalScopeSnapshot::Unspecified => ApprovalScopeValue::Unspecified,
+        ApprovalScopeSnapshot::Once => ApprovalScopeValue::Once,
+        ApprovalScopeSnapshot::Session => ApprovalScopeValue::Session,
+        ApprovalScopeSnapshot::ExactRule => ApprovalScopeValue::ExactRule,
+        ApprovalScopeSnapshot::Unknown(_) => {
+            return Err(ClientError::InvalidResponse {
+                message: "unknown approval scope cannot be submitted".to_owned(),
+            })
+        }
+    };
+    Ok(scope as i32)
+}
+
+pub(crate) fn approval_scope_from_proto(value: i32) -> ApprovalScopeSnapshot {
+    match ApprovalScopeValue::try_from(value) {
+        Ok(ApprovalScopeValue::Unspecified) => ApprovalScopeSnapshot::Unspecified,
+        Ok(ApprovalScopeValue::Once) => ApprovalScopeSnapshot::Once,
+        Ok(ApprovalScopeValue::Session) => ApprovalScopeSnapshot::Session,
+        Ok(ApprovalScopeValue::ExactRule) => ApprovalScopeSnapshot::ExactRule,
+        Err(_) => ApprovalScopeSnapshot::Unknown(value),
+    }
 }
 
 pub async fn list_remembered_approvals(

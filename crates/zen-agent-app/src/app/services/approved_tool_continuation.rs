@@ -284,6 +284,7 @@ impl ApprovedToolContinuationService {
             turn_id: resolution.task.turn_id,
             tool_call_id: resolution.tool_call_id,
             request_id: resolution.request_id,
+            effective_scope: resolution.effective_scope,
         })
     }
 

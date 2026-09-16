@@ -4,7 +4,8 @@ use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{transport::Server, Request, Response, Status};
 use zen_agent_client::{
-    respond_approval, respond_approval_correlated, CorrelatedApprovalResponseRequest,
+    respond_approval, respond_approval_correlated, respond_approval_scoped, ApprovalScopeSnapshot,
+    CorrelatedApprovalResponseRequest, ScopedApprovalResponseRequest,
 };
 use zen_agent_proto::control::{
     approval_control_server::{ApprovalControl, ApprovalControlServer},
@@ -25,6 +26,11 @@ impl ApprovalControl for ApprovalCaptureService {
     ) -> Result<Response<RespondApprovalReply>, Status> {
         let request = request.into_inner();
         self.requests.lock().unwrap().push(request.clone());
+        let effective_scope = if request.approval_request_id == "approval-2" {
+            99
+        } else {
+            request.approval_scope
+        };
         Ok(Response::new(RespondApprovalReply {
             approval_request_id: request.approval_request_id,
             approval_state: "DENIED".to_owned(),
@@ -34,6 +40,7 @@ impl ApprovalControl for ApprovalCaptureService {
             turn_id: request.turn_id,
             tool_call_id: request.tool_call_id,
             request_id: request.request_id,
+            effective_scope,
         }))
     }
 
@@ -81,7 +88,7 @@ async fn client_approval_correlation_preserves_strict_and_legacy_contracts(
     )
     .await?;
     let legacy = respond_approval(
-        endpoint,
+        endpoint.clone(),
         "approval-2".to_owned(),
         "deny".to_owned(),
         "legacy".to_owned(),
@@ -89,8 +96,23 @@ async fn client_approval_correlation_preserves_strict_and_legacy_contracts(
     )
     .await?;
 
+    let scoped = respond_approval_scoped(
+        endpoint.clone(),
+        ScopedApprovalResponseRequest {
+            approval_request_id: "approval-3".to_owned(),
+            session_id: "session-3".to_owned(),
+            turn_id: "turn-3".to_owned(),
+            tool_call_id: "tool-3".to_owned(),
+            request_id: "request-3".to_owned(),
+            decision: "approve".to_owned(),
+            note: "bounded".to_owned(),
+            approval_scope: ApprovalScopeSnapshot::Session,
+        },
+    )
+    .await?;
+
     let captured = requests.lock().unwrap();
-    assert_eq!(captured.len(), 2);
+    assert_eq!(captured.len(), 3);
     assert_eq!(captured[0].session_id, "session-1");
     assert_eq!(captured[0].turn_id, "turn-1");
     assert_eq!(captured[0].tool_call_id, "tool-1");
@@ -99,6 +121,10 @@ async fn client_approval_correlation_preserves_strict_and_legacy_contracts(
     assert!(captured[1].turn_id.is_empty());
     assert!(captured[1].tool_call_id.is_empty());
     assert!(captured[1].request_id.is_empty());
+    assert_eq!(
+        captured[2].approval_scope,
+        zen_agent_proto::control::ApprovalScopeValue::Session as i32
+    );
 
     assert_eq!(correlated.session_id, "session-1");
     assert_eq!(correlated.turn_id, "turn-1");
@@ -108,6 +134,8 @@ async fn client_approval_correlation_preserves_strict_and_legacy_contracts(
     assert!(legacy.turn_id.is_empty());
     assert!(legacy.tool_call_id.is_empty());
     assert!(legacy.request_id.is_empty());
+    assert_eq!(legacy.effective_scope, ApprovalScopeSnapshot::Unknown(99));
+    assert_eq!(scoped.effective_scope, ApprovalScopeSnapshot::Session);
     drop(captured);
     server.abort();
     Ok(())

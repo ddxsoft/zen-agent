@@ -258,6 +258,7 @@ impl RuntimeEventSnapshot {
                 pattern_key: optional_string("pattern_key").unwrap_or_default(),
                 operator_explanation: String::new(),
                 remembered_decision_state: String::new(),
+                sandbox_approval: None,
             },
         ))
     }
@@ -393,6 +394,16 @@ pub struct ApprovalResponseSnapshot {
     pub turn_id: String,
     pub tool_call_id: String,
     pub request_id: String,
+    pub effective_scope: ApprovalScopeSnapshot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalScopeSnapshot {
+    Unspecified,
+    Once,
+    Session,
+    ExactRule,
+    Unknown(i32),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -405,6 +416,18 @@ pub struct CorrelatedApprovalResponseRequest {
     pub decision: String,
     pub note: String,
     pub remember_for_profile: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopedApprovalResponseRequest {
+    pub approval_request_id: String,
+    pub session_id: String,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub request_id: String,
+    pub decision: String,
+    pub note: String,
+    pub approval_scope: ApprovalScopeSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -576,6 +599,68 @@ pub struct ApprovalRequestSnapshot {
     pub pattern_key: String,
     pub operator_explanation: String,
     pub remembered_decision_state: String,
+    pub sandbox_approval: Option<SandboxApprovalProtocolSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalMountSnapshot {
+    pub target: String,
+    pub access: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalEnvironmentPolicySnapshot {
+    pub name: String,
+    pub digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalResourceCeilingsSnapshot {
+    pub memory_bytes: u64,
+    pub cpu_millis: u32,
+    pub process_count: u32,
+    pub timeout_millis: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypedApprovalSummarySnapshot {
+    pub safe_action: String,
+    pub target: String,
+    pub workspace_id: String,
+    pub operation_family: String,
+    pub risks: Vec<String>,
+    pub policy_revision: String,
+    pub backend: String,
+    pub bounded_attestation: String,
+    pub resource_identity_changed: bool,
+    pub mounts: Vec<ApprovalMountSnapshot>,
+    pub network_mode: String,
+    pub environment_policy: Option<ApprovalEnvironmentPolicySnapshot>,
+    pub resource_ceilings: Option<ApprovalResourceCeilingsSnapshot>,
+    pub expires_at: String,
+    pub execution_state: String,
+    pub breaker_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxReadinessSnapshot {
+    pub state: String,
+    pub blocking_reasons: Vec<String>,
+    pub backend: String,
+    pub attestation: String,
+    pub authority_store_state: String,
+    pub audit_breaker_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxApprovalProtocolSnapshot {
+    pub execution_summary: Option<TypedApprovalSummarySnapshot>,
+    pub reusable_scope_summary: Option<TypedApprovalSummarySnapshot>,
+    pub legal_scopes: Vec<ApprovalScopeSnapshot>,
+    pub requested_scope: ApprovalScopeSnapshot,
+    pub effective_scope: ApprovalScopeSnapshot,
+    pub origin: String,
+    pub sandbox_readiness: Option<SandboxReadinessSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

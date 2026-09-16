@@ -22,13 +22,14 @@ pub(crate) fn build_approval_request_snapshot(
         approval_request_id: approval.approval_request_id.0.to_string(),
         task_id: approval.task_id.0.to_string(),
         approval_state: approval.approval_state.as_str().to_owned(),
-        requested_action: approval.requested_action.clone(),
-        reason: approval.reason.clone(),
+        requested_action: "legacy approval".to_owned(),
+        reason: "legacy approval details unavailable".to_owned(),
         resolution_note: approval.resolution_note.clone(),
-        safety_context: approval.safety_context.clone(),
-        approval_pattern_key: approval.approval_pattern_key.clone(),
-        operator_explanation: approval.operator_explanation.clone(),
+        safety_context: None,
+        approval_pattern_key: None,
+        operator_explanation: Some("Legacy approval; raw details are storage-only.".to_owned()),
         remembered_decision_state: "NONE".to_owned(),
+        sandbox_approval: None,
     }
 }
 

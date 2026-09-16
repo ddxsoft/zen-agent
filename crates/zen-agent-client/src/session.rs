@@ -153,6 +153,24 @@ pub async fn submit_prompt_with_turn(
     submit_prompt_request(endpoint, session_id, turn_id, prompt_text, skill_names).await
 }
 
+pub async fn submit_acp_prompt(
+    endpoint: String,
+    session_id: String,
+    turn_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+) -> Result<SubmitPromptSnapshot, ClientError> {
+    submit_prompt_rpc(
+        endpoint,
+        session_id,
+        turn_id,
+        prompt_text,
+        skill_names,
+        true,
+    )
+    .await
+}
+
 async fn submit_prompt_request(
     endpoint: String,
     session_id: String,
@@ -160,18 +178,40 @@ async fn submit_prompt_request(
     prompt_text: String,
     skill_names: Vec<String>,
 ) -> Result<SubmitPromptSnapshot, ClientError> {
+    submit_prompt_rpc(
+        endpoint,
+        session_id,
+        turn_id,
+        prompt_text,
+        skill_names,
+        false,
+    )
+    .await
+}
+
+async fn submit_prompt_rpc(
+    endpoint: String,
+    session_id: String,
+    turn_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+    acp: bool,
+) -> Result<SubmitPromptSnapshot, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut session = SessionControlClient::new(channel);
-    let reply = session
-        .submit_prompt(SubmitPromptRequest {
-            session_id,
-            prompt_text,
-            skill_names,
-            turn_id,
-        })
-        .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
+    let request = SubmitPromptRequest {
+        session_id,
+        prompt_text,
+        skill_names,
+        turn_id,
+    };
+    let reply = if acp {
+        session.submit_acp_prompt(request).await
+    } else {
+        session.submit_prompt(request).await
+    }
+    .map_err(crate::connect::map_status)?
+    .into_inner();
 
     Ok(SubmitPromptSnapshot {
         session_id: reply.session_id,

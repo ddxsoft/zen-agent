@@ -853,10 +853,10 @@ pub use task::api::{
 pub use task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, DelegatedTaskPlanSnapshot,
     ExecutableSourceDiagnosticsSnapshot, RememberedApprovalDecisionSnapshot,
-    TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskGraphChildDiagnosticsSnapshot,
-    TaskGraphDiagnosticsSnapshot, TaskGraphResumeProjectionSnapshot, TaskRuntimeSnapshot,
-    ToolCallSnapshot, ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot,
-    ToolRegistryConflictSnapshot,
+    SandboxApprovalProtocolSnapshot, TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot,
+    TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
+    TaskGraphResumeProjectionSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+    ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot,
 };
 
 fn unique_temp_workspace_root(prefix: &str) -> PathBuf {

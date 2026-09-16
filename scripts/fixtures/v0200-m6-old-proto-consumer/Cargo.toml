@@ -1,0 +1,9 @@
+[package]
+name = "v0200-m6-old-proto-consumer"
+version = "0.19.2"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]

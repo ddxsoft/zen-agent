@@ -55,6 +55,8 @@ fn session_module_reexports_session_rpc_functions() {
     let _: fn(String, String, String) -> _ = zen_agent_client::submit_prompt;
     let _: fn(String, String, String, Vec<String>) -> _ =
         zen_agent_client::submit_prompt_with_skills;
+    let _: fn(String, String, String, String, Vec<String>) -> _ =
+        zen_agent_client::submit_acp_prompt;
     let _: fn(String, String) -> _ = zen_agent_client::fetch_session_transcript;
     let _: fn(String, String) -> _ = zen_agent_client::fetch_session_snapshot;
     let _: fn(String, String, u64, u32) -> _ = zen_agent_client::get_session_diagnostics;
@@ -94,8 +96,46 @@ fn events_module_reexports_watch_task_events_until() {
 #[test]
 fn approval_module_reexports_approval_rpc_functions() {
     let _: fn(String, String, String, String, bool) -> _ = zen_agent_client::respond_approval;
+    let _: fn(String, zen_agent_client::ScopedApprovalResponseRequest) -> _ =
+        zen_agent_client::respond_approval_scoped;
     let _: fn(String) -> _ = zen_agent_client::list_remembered_approvals;
     let _: fn(String, String) -> _ = zen_agent_client::revoke_remembered_approval;
+}
+
+#[test]
+fn typed_approval_snapshots_keep_unknown_scope_safe_and_summaries_separate() {
+    let snapshot = zen_agent_client::SandboxApprovalProtocolSnapshot {
+        execution_summary: Some(zen_agent_client::TypedApprovalSummarySnapshot {
+            safe_action: "native.shell.run".to_owned(),
+            target: "bound sandbox operation".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+            operation_family: "process".to_owned(),
+            risks: vec!["process_execute".to_owned()],
+            policy_revision: "policy-v1".to_owned(),
+            backend: "docker".to_owned(),
+            bounded_attestation: "sha256:bounded".to_owned(),
+            resource_identity_changed: false,
+            mounts: Vec::new(),
+            network_mode: "none".to_owned(),
+            environment_policy: None,
+            resource_ceilings: None,
+            expires_at: "2030-01-01T00:00:00Z".to_owned(),
+            execution_state: "pending".to_owned(),
+            breaker_state: "unknown".to_owned(),
+        }),
+        reusable_scope_summary: None,
+        legal_scopes: vec![zen_agent_client::ApprovalScopeSnapshot::Once],
+        requested_scope: zen_agent_client::ApprovalScopeSnapshot::Unknown(99),
+        effective_scope: zen_agent_client::ApprovalScopeSnapshot::Unspecified,
+        origin: "local_interactive".to_owned(),
+        sandbox_readiness: None,
+    };
+
+    assert_eq!(
+        snapshot.requested_scope,
+        zen_agent_client::ApprovalScopeSnapshot::Unknown(99)
+    );
+    assert!(snapshot.reusable_scope_summary.is_none());
 }
 
 #[test]

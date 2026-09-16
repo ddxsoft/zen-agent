@@ -48,7 +48,7 @@ use crate::{
         },
         scoped_approval_handoff::{
             lifecycle_label as scoped_lifecycle_label, scoped_compatibility_projection,
-            ScopedApprovalHandoff,
+            select_approval_scope, ScopedApprovalHandoff,
         },
     },
     memory::workflow::{
@@ -447,6 +447,7 @@ impl TaskService {
                     request_id: input.request_id.clone().unwrap_or_default(),
                     approval_source: approval.source,
                     approval_state: approval.approval_state.as_str().to_owned(),
+                    effective_scope: zen_agent_domain::ApprovalScope::Once,
                     task,
                     session_id,
                     requested_action: approval.requested_action,
@@ -539,6 +540,7 @@ impl TaskService {
             request_id: input.request_id.unwrap_or_default(),
             approval_source: approval.source,
             approval_state: approval.approval_state.as_str().to_owned(),
+            effective_scope: zen_agent_domain::ApprovalScope::Once,
             task,
             session_id,
             requested_action: approval.requested_action,
@@ -611,10 +613,16 @@ impl TaskService {
             .await?;
         let approval_source = input.ingress.approval_source();
         let now = OffsetDateTime::now_utc();
+        let selected_scope = select_approval_scope(
+            input.requested_scope,
+            input.remember_for_profile,
+            &record.legal_scopes,
+        )?;
         let (resolved, newly_resolved) = match scoped
-            .decide_once(
+            .decide_with_scope(
                 &record,
                 decision,
+                selected_scope,
                 input.ingress,
                 restriction,
                 input.note.clone(),
@@ -666,6 +674,7 @@ impl TaskService {
             request_id: input.request_id.unwrap_or_default(),
             approval_source,
             approval_state: scoped_lifecycle_label(resolved.state).to_owned(),
+            effective_scope: selected_scope,
             task,
             session_id,
             requested_action: projection.requested_action,
@@ -735,6 +744,7 @@ impl TaskService {
             request_id,
             approval_source: approval.source,
             approval_state: approval.approval_state.as_str().to_owned(),
+            effective_scope: zen_agent_domain::ApprovalScope::Once,
             session_id: approval.session_id,
             requested_action: approval.requested_action,
             resolution_note: approval.resolution_note.unwrap_or_default(),

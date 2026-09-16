@@ -104,10 +104,10 @@ use zen_agent_proto::control::{
     ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApplyMcpRegistryDraftReply, ApplyMcpRegistryDraftRequest, ApplyRuntimeCacheCleanupReply,
-    ApplyRuntimeCacheCleanupRequest, ApprovalRequestSnapshot, ApproveChannelBindingReply,
-    ApproveChannelBindingRequest, ApproveRemoteRegistryReviewRequest, ApproveScheduleIntentReply,
-    ApproveScheduleIntentRequest, AssemblyEvidenceV2Snapshot, AssistantTerminalSnapshot,
-    AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
+    ApplyRuntimeCacheCleanupRequest, ApprovalRequestSnapshot, ApprovalScopeValue,
+    ApproveChannelBindingReply, ApproveChannelBindingRequest, ApproveRemoteRegistryReviewRequest,
+    ApproveScheduleIntentReply, ApproveScheduleIntentRequest, AssemblyEvidenceV2Snapshot,
+    AssistantTerminalSnapshot, AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
     BootstrapManagedRuntimeReply, BootstrapManagedRuntimeRequest, BudgetEvidenceV2Snapshot,
@@ -4273,6 +4273,7 @@ impl ApprovalControl for ControlPlaneGrpc {
                 request.note,
                 zen_agent_app::RespondApprovalOptions {
                     remember_for_profile: request.remember_for_profile,
+                    requested_scope: parse_requested_approval_scope(request.approval_scope)?,
                     session_id: optional_non_blank(request.session_id),
                     turn_id: optional_non_blank(request.turn_id),
                     tool_call_id: optional_non_blank(request.tool_call_id),
@@ -4292,6 +4293,7 @@ impl ApprovalControl for ControlPlaneGrpc {
             turn_id: reply.turn_id,
             tool_call_id: reply.tool_call_id,
             request_id: reply.request_id,
+            effective_scope: approval_scope_to_proto(reply.effective_scope),
         }))
     }
 
@@ -4883,43 +4885,19 @@ impl SessionControl for ControlPlaneGrpc {
             observed_peer,
         )
         .unwrap_or_else(|_| zen_agent_app::TrustedIngressContext::unclassified_control_plane());
-        let request = request.into_inner();
-        let turn_id = if request.turn_id.is_empty() {
-            None
-        } else {
-            Some(request.turn_id)
-        };
-        let reply = self
-            .app
-            .session()
-            .submit_prompt_from_ingress(
-                zen_agent_app::SubmitPromptInput {
-                    session_id: request.session_id,
-                    turn_id,
-                    prompt_text: request.prompt_text,
-                    skill_names: request.skill_names.clone(),
-                },
-                ingress,
-            )
-            .await
-            .map_err(map_submit_prompt_error)?;
+        submit_prompt_with_ingress(self, request.into_inner(), ingress).await
+    }
 
-        Ok(tonic::Response::new(SubmitPromptReply {
-            session_id: reply.session_id,
-            lifecycle_state: reply.lifecycle_state,
-            workspace_id: reply.workspace_id,
-            assistant_text: reply.assistant_text,
-            runtime_event_count: reply.runtime_event_count as u64,
-            last_event_type: reply.last_event_type.unwrap_or_default(),
-            task_id: reply.task_id,
-            task_lifecycle_state: reply.task_lifecycle_state,
-            approval_request_id: reply.approval_request_id.unwrap_or_default(),
-            approval_request_state: reply.approval_request_state.unwrap_or_default(),
-            background_job_id: reply.background_job_id.unwrap_or_default(),
-            background_job_state: reply.background_job_state.unwrap_or_default(),
-            applied_skills: request.skill_names,
-            turn_id: reply.turn_id,
-        }))
+    async fn submit_acp_prompt(
+        &self,
+        request: tonic::Request<SubmitPromptRequest>,
+    ) -> Result<tonic::Response<SubmitPromptReply>, tonic::Status> {
+        submit_prompt_with_ingress(
+            self,
+            request.into_inner(),
+            zen_agent_app::TrustedIngressContext::acp_bridge(),
+        )
+        .await
     }
 
     async fn interrupt_session(
@@ -8152,6 +8130,68 @@ fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {
     }
 }
 
+async fn submit_prompt_with_ingress(
+    service: &ControlPlaneGrpc,
+    request: SubmitPromptRequest,
+    ingress: zen_agent_app::TrustedIngressContext,
+) -> Result<tonic::Response<SubmitPromptReply>, tonic::Status> {
+    let turn_id = (!request.turn_id.is_empty()).then_some(request.turn_id);
+    let applied_skills = request.skill_names.clone();
+    let reply = service
+        .app
+        .session()
+        .submit_prompt_from_ingress(
+            zen_agent_app::SubmitPromptInput {
+                session_id: request.session_id,
+                turn_id,
+                prompt_text: request.prompt_text,
+                skill_names: request.skill_names,
+            },
+            ingress,
+        )
+        .await
+        .map_err(map_submit_prompt_error)?;
+
+    Ok(tonic::Response::new(SubmitPromptReply {
+        session_id: reply.session_id,
+        lifecycle_state: reply.lifecycle_state,
+        workspace_id: reply.workspace_id,
+        assistant_text: reply.assistant_text,
+        runtime_event_count: reply.runtime_event_count as u64,
+        last_event_type: reply.last_event_type.unwrap_or_default(),
+        task_id: reply.task_id,
+        task_lifecycle_state: reply.task_lifecycle_state,
+        approval_request_id: reply.approval_request_id.unwrap_or_default(),
+        approval_request_state: reply.approval_request_state.unwrap_or_default(),
+        background_job_id: reply.background_job_id.unwrap_or_default(),
+        background_job_state: reply.background_job_state.unwrap_or_default(),
+        applied_skills,
+        turn_id: reply.turn_id,
+    }))
+}
+
+fn parse_requested_approval_scope(
+    value: i32,
+) -> Result<Option<zen_agent_domain::ApprovalScope>, tonic::Status> {
+    match ApprovalScopeValue::try_from(value) {
+        Ok(ApprovalScopeValue::Unspecified) => Ok(None),
+        Ok(ApprovalScopeValue::Once) => Ok(Some(zen_agent_domain::ApprovalScope::Once)),
+        Ok(ApprovalScopeValue::Session) => Ok(Some(zen_agent_domain::ApprovalScope::Session)),
+        Ok(ApprovalScopeValue::ExactRule) => Ok(Some(zen_agent_domain::ApprovalScope::ExactRule)),
+        Err(_) => Err(tonic::Status::invalid_argument(
+            "unknown approval_scope is not allowed",
+        )),
+    }
+}
+
+fn approval_scope_to_proto(scope: zen_agent_domain::ApprovalScope) -> i32 {
+    match scope {
+        zen_agent_domain::ApprovalScope::Once => ApprovalScopeValue::Once as i32,
+        zen_agent_domain::ApprovalScope::Session => ApprovalScopeValue::Session as i32,
+        zen_agent_domain::ApprovalScope::ExactRule => ApprovalScopeValue::ExactRule as i32,
+    }
+}
+
 fn map_cancel_turn_error(error: anyhow::Error) -> tonic::Status {
     let reason = error.to_string();
     match reason.as_str() {
@@ -9453,6 +9493,9 @@ fn map_approval_error(error: anyhow::Error) -> tonic::Status {
         }
         "unsupported approval decision" => {
             tonic::Status::invalid_argument("unsupported approval decision")
+        }
+        "approval.scope.explicit_with_legacy_remember" | "approval.scope.unavailable" => {
+            tonic::Status::invalid_argument(error.to_string())
         }
         _ => internal_error(error),
     }
@@ -10876,6 +10919,7 @@ fn map_skill_package_export_snapshot(
 fn map_approval_snapshot(
     approval: zen_agent_app::ApprovalRequestSnapshot,
 ) -> ApprovalRequestSnapshot {
+    let protocol = approval.sandbox_approval.as_ref();
     ApprovalRequestSnapshot {
         approval_request_id: approval.approval_request_id,
         task_id: approval.task_id,
@@ -10921,6 +10965,198 @@ fn map_approval_snapshot(
         pattern_key: approval.approval_pattern_key.unwrap_or_default(),
         operator_explanation: approval.operator_explanation.unwrap_or_default(),
         remembered_decision_state: approval.remembered_decision_state,
+        execution_summary: protocol
+            .map(|value| map_typed_approval_summary(&value.execution_summary, value)),
+        reusable_scope_summary: protocol.and_then(|value| {
+            value
+                .reusable_scope_summary
+                .as_ref()
+                .map(|summary| map_typed_approval_summary(summary, value))
+        }),
+        legal_scopes: protocol
+            .map(|value| {
+                value
+                    .legal_scopes
+                    .iter()
+                    .copied()
+                    .map(approval_scope_to_proto)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        requested_scope: protocol
+            .map(|value| approval_scope_to_proto(value.requested_scope))
+            .unwrap_or(ApprovalScopeValue::Unspecified as i32),
+        effective_scope: protocol
+            .and_then(|value| value.effective_scope)
+            .map(approval_scope_to_proto)
+            .unwrap_or(ApprovalScopeValue::Unspecified as i32),
+        origin: protocol
+            .map(|value| value.origin.as_str().to_owned())
+            .unwrap_or_default(),
+        sandbox_readiness: None,
+    }
+}
+
+fn map_typed_approval_summary(
+    summary: &zen_agent_domain::RedactedApprovalSummary,
+    protocol: &zen_agent_app::SandboxApprovalProtocolSnapshot,
+) -> zen_agent_proto::control::TypedApprovalSummarySnapshot {
+    let arguments = serde_json::from_str::<serde_json::Value>(&summary.argument_shape_json)
+        .unwrap_or(serde_json::Value::Null);
+    let workspace_id = arguments
+        .get("workspace_id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let mounts = serde_json::from_str::<serde_json::Value>(&summary.mount_summary_json)
+        .ok()
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|mount| {
+            Some(zen_agent_proto::control::ApprovalMountSnapshot {
+                target: mount.get("target")?.as_str()?.to_owned(),
+                access: mount.get("access")?.as_str()?.to_owned(),
+            })
+        })
+        .collect();
+    let network_mode = serde_json::from_str::<serde_json::Value>(&summary.network_summary_json)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("mode")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "unknown".to_owned());
+    let resources = serde_json::from_str::<serde_json::Value>(&summary.resource_summary_json)
+        .unwrap_or(serde_json::Value::Null);
+    let resource_ceilings =
+        resources.is_object().then(
+            || zen_agent_proto::control::ApprovalResourceCeilingsSnapshot {
+                memory_bytes: resources
+                    .get("memory_bytes")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or_default(),
+                cpu_millis: resources
+                    .get("cpu_millis")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or_default()
+                    .min(u64::from(u32::MAX)) as u32,
+                process_count: resources
+                    .get("pids")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or_default()
+                    .min(u64::from(u32::MAX)) as u32,
+                timeout_millis: resources
+                    .get("wall_clock_ms")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or_default(),
+            },
+        );
+    let operation_family = if summary.safe_action.contains("output")
+        || protocol.risks.iter().any(|risk| risk.contains("write"))
+    {
+        "write"
+    } else {
+        "process"
+    };
+
+    zen_agent_proto::control::TypedApprovalSummarySnapshot {
+        safe_action: summary.safe_action.clone(),
+        target: "bound sandbox operation".to_owned(),
+        workspace_id,
+        operation_family: operation_family.to_owned(),
+        risks: protocol.risks.clone(),
+        policy_revision: protocol.policy_revision.clone(),
+        backend: protocol.backend.as_str().to_owned(),
+        bounded_attestation: protocol.bounded_attestation.clone(),
+        resource_identity_changed: false,
+        mounts,
+        network_mode,
+        environment_policy: None,
+        resource_ceilings,
+        expires_at: protocol.expires_at.clone(),
+        execution_state: protocol.execution_state.clone(),
+        breaker_state: "unknown".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod approval_protocol_projection_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn scoped_snapshot_maps_dual_summaries_without_raw_environment_or_host_paths() {
+        let execution = zen_agent_domain::RedactedApprovalSummary::new(
+            "native.shell.run",
+            r#"{"execution_plan_digest":"sha256:bounded","workspace_id":"workspace-1"}"#,
+            r#"[{"access":"read_write","source":{"path":"C:\\secret"},"target":"/workspace"}]"#,
+            r#"{"mode":"none"}"#,
+            r#"{"cpu_millis":100,"memory_bytes":1024,"pids":1,"wall_clock_ms":1000}"#,
+            r#"{"secret_references":["TOKEN"],"variable_names":["SECRET_VALUE"]}"#,
+        )
+        .unwrap();
+        let reusable = execution.clone();
+        let mapped = map_approval_snapshot(zen_agent_app::ApprovalRequestSnapshot {
+            approval_request_id: "approval-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            approval_state: "PENDING".to_owned(),
+            requested_action: String::new(),
+            reason: "approval.required".to_owned(),
+            resolution_note: None,
+            safety_context: None,
+            approval_pattern_key: None,
+            operator_explanation: None,
+            remembered_decision_state: "SCOPED_AUTHORITY".to_owned(),
+            sandbox_approval: Some(zen_agent_app::SandboxApprovalProtocolSnapshot {
+                execution_summary: execution,
+                reusable_scope_summary: Some(reusable),
+                legal_scopes: BTreeSet::from([
+                    zen_agent_domain::ApprovalScope::Once,
+                    zen_agent_domain::ApprovalScope::Session,
+                ]),
+                requested_scope: zen_agent_domain::ApprovalScope::Once,
+                effective_scope: None,
+                origin: zen_agent_domain::ExecutionOrigin::LocalInteractive,
+                risks: vec!["process_execute".to_owned()],
+                policy_revision: "policy-v1".to_owned(),
+                backend: zen_agent_domain::BackendKind::Docker,
+                bounded_attestation: "sha256:bounded".to_owned(),
+                expires_at: "2030-01-01T00:00:00Z".to_owned(),
+                execution_state: "pending".to_owned(),
+            }),
+        });
+
+        assert!(mapped.execution_summary.is_some());
+        assert!(mapped.reusable_scope_summary.is_some());
+        assert_eq!(mapped.requested_action, "");
+        assert_eq!(mapped.legal_scopes.len(), 2);
+        let rendered = format!("{mapped:?}");
+        assert!(!rendered.contains("SECRET_VALUE"));
+        assert!(!rendered.contains("C:\\secret"));
+    }
+
+    #[test]
+    fn legacy_approval_event_projection_discards_raw_action_note_and_paths() {
+        let payload = serde_json::json!({
+            "approval_request_id": "approval-1",
+            "task_id": "task-1",
+            "session_id": "session-1",
+            "turn_id": "turn-1",
+            "tool_call_id": "call-1",
+            "approval_state": "PENDING",
+            "requested_action": {"input_json": {"token": "secret="}},
+            "command": "echo secret",
+            "workspace_root": "C:\\private",
+        })
+        .to_string();
+        let projected = redact_approval_event_payload("ApprovalRequired", &payload);
+        assert!(projected.contains("legacy approval"));
+        assert!(!projected.contains("input_json"));
+        assert!(!projected.contains("secret="));
+        assert!(!projected.contains("C:\\private"));
     }
 }
 
@@ -11773,11 +12009,64 @@ fn map_mcp_runtime_diagnostics_snapshot(
 fn map_runtime_event_snapshot(
     event: zen_agent_app::RuntimeEventDeltaSnapshot,
 ) -> RuntimeEventSnapshot {
+    let payload_json = redact_approval_event_payload(&event.event_kind, &event.payload_json);
     RuntimeEventSnapshot {
         sequence_no: event.sequence_no as u64,
         event_type: event.event_kind,
-        payload_json: event.payload_json,
+        payload_json,
         recorded_at: event.recorded_at,
+    }
+}
+
+fn redact_approval_event_payload(event_kind: &str, payload_json: &str) -> String {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(payload_json) else {
+        return if matches!(event_kind, "ApprovalRequired" | "ApprovalResolved") {
+            "{}".to_owned()
+        } else {
+            payload_json.to_owned()
+        };
+    };
+    let string = |key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    match event_kind {
+        "ApprovalRequired" => serde_json::json!({
+            "approval_request_id": string("approval_request_id"),
+            "task_id": string("task_id"),
+            "session_id": string("session_id"),
+            "turn_id": string("turn_id"),
+            "tool_call_id": string("tool_call_id"),
+            "approval_state": string("approval_state"),
+            "expires_at": value.get("expires_at").cloned().unwrap_or(serde_json::Value::Null),
+            "requested_action": if string("requested_action").is_empty() { "" } else { "legacy approval" },
+            "reason": "legacy approval details unavailable",
+            "command": null,
+            "path": null,
+            "workspace_root": null,
+            "sandbox_profile_name": "",
+            "estimated_tool_units": 0,
+            "risk_reason": "legacy approval details unavailable",
+            "pattern_key": "",
+            "operator_explanation": "Legacy approval; raw details are storage-only.",
+        })
+        .to_string(),
+        "ApprovalResolved" => serde_json::json!({
+            "approval_request_id": string("approval_request_id"),
+            "task_id": string("task_id"),
+            "session_id": string("session_id"),
+            "turn_id": string("turn_id"),
+            "tool_call_id": string("tool_call_id"),
+            "approval_state": string("approval_state"),
+            "expires_at": value.get("expires_at").cloned().unwrap_or(serde_json::Value::Null),
+            "decision": string("decision"),
+            "note": "",
+        })
+        .to_string(),
+        _ => payload_json.to_owned(),
     }
 }
 

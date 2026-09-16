@@ -31,7 +31,10 @@ use crate::sandbox_execution::{
     brokered_output_tool_descriptor_digest, BrokeredOutputApplyRequest,
     PreparedBrokeredOutputApproval, BROKERED_OUTPUT_POLICY_REVISION, BROKERED_OUTPUT_TOOL_NAME,
 };
-use crate::{session::api::TrustedIngressContext, task::snapshot::ApprovalRequestSnapshot};
+use crate::{
+    session::api::TrustedIngressContext,
+    task::snapshot::{ApprovalRequestSnapshot, SandboxApprovalProtocolSnapshot},
+};
 
 const REQUEST_ID_NAMESPACE: Uuid = Uuid::from_u128(0xb3290c8e_4dfa_5d33_9a93_26c6703473fa);
 #[cfg_attr(not(test), allow(dead_code))]
@@ -611,10 +614,33 @@ impl ScopedApprovalHandoff {
             .map(scoped_approval_required_projection))
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn decide_once(
         &self,
         record: &ScopedApprovalRequestRecord,
         decision: ApprovalDecision,
+        ingress: TrustedIngressContext,
+        session_restriction: SessionAuthorityRestriction,
+        note: String,
+        now: OffsetDateTime,
+    ) -> Result<DecideScopedApprovalOutcome> {
+        self.decide_with_scope(
+            record,
+            decision,
+            ApprovalScope::Once,
+            ingress,
+            session_restriction,
+            note,
+            now,
+        )
+        .await
+    }
+
+    pub(crate) async fn decide_with_scope(
+        &self,
+        record: &ScopedApprovalRequestRecord,
+        decision: ApprovalDecision,
+        selected_scope: ApprovalScope,
         ingress: TrustedIngressContext,
         session_restriction: SessionAuthorityRestriction,
         note: String,
@@ -630,9 +656,7 @@ impl ScopedApprovalHandoff {
                 request_id: record.request_id.clone(),
                 expected_updated_at: record.updated_at,
                 decision,
-                // Compatibility RPCs cannot mint reusable authority. Task 5
-                // adds explicit scope selection to the protocol.
-                selected_scope: ApprovalScope::Once,
+                selected_scope,
                 actor,
                 note,
                 ttl_policy: self.ttl_policy.clone(),
@@ -640,6 +664,29 @@ impl ScopedApprovalHandoff {
             })
             .await
     }
+}
+
+pub(crate) fn select_approval_scope(
+    requested_scope: Option<ApprovalScope>,
+    remember_for_profile: bool,
+    legal_scopes: &BTreeSet<ApprovalScope>,
+) -> Result<ApprovalScope> {
+    if requested_scope.is_some() && remember_for_profile {
+        bail!("approval.scope.explicit_with_legacy_remember");
+    }
+    let selected = match (requested_scope, remember_for_profile) {
+        (Some(scope), false) => scope,
+        (None, true) if legal_scopes.contains(&ApprovalScope::ExactRule) => {
+            ApprovalScope::ExactRule
+        }
+        (None, _) => ApprovalScope::Once,
+        (Some(_), true) => unreachable!("explicit legacy combination rejected above"),
+    };
+    ensure!(
+        legal_scopes.contains(&selected),
+        "approval.scope.unavailable"
+    );
+    Ok(selected)
 }
 
 fn validate_server_facts(input: &ScopedApprovalHandoffInput) -> Result<ExecutionOrigin> {
@@ -845,21 +892,11 @@ fn scoped_snapshot(record: &ScopedApprovalRequestRecord) -> ScopedApprovalReques
 pub(crate) fn scoped_compatibility_projection(
     record: &ScopedApprovalRequestRecord,
 ) -> ApprovalRequestSnapshot {
-    let requested_action = serde_json::json!({
-        "schema_revision": 1,
-        "kind": "scoped_sandbox_approval",
-        "tool_name": record.tool_name,
-        "execution_plan_digest": record.execution_plan_digest.as_str(),
-        "backend": record.backend.as_str(),
-        "risk_classes": record.risk_classes.iter().map(|risk| risk.as_str()).collect::<Vec<_>>(),
-        "legal_scopes": record.legal_scopes.iter().map(|scope| scope.as_str()).collect::<Vec<_>>(),
-    })
-    .to_string();
     ApprovalRequestSnapshot {
         approval_request_id: record.request_id.to_string(),
         task_id: record.task_id.0.to_string(),
         approval_state: lifecycle_label(record.state).to_owned(),
-        requested_action,
+        requested_action: String::new(),
         reason: record
             .reason_codes
             .iter()
@@ -871,6 +908,27 @@ pub(crate) fn scoped_compatibility_projection(
         approval_pattern_key: None,
         operator_explanation: Some(record.summary.execution_summary.safe_action.clone()),
         remembered_decision_state: "SCOPED_AUTHORITY".to_owned(),
+        sandbox_approval: Some(SandboxApprovalProtocolSnapshot {
+            execution_summary: record.summary.execution_summary.clone(),
+            reusable_scope_summary: record.summary.reusable_scope_summary.clone(),
+            legal_scopes: record.legal_scopes.clone(),
+            requested_scope: record.requested_scope,
+            effective_scope: record.effective_scope,
+            origin: record.origin,
+            risks: record
+                .risk_classes
+                .iter()
+                .map(|risk| risk.as_str().to_owned())
+                .collect(),
+            policy_revision: record.policy_revision.clone(),
+            backend: record.backend,
+            bounded_attestation: record.execution_plan_digest.as_str().to_owned(),
+            expires_at: record
+                .expires_at
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default(),
+            execution_state: lifecycle_label(record.state).to_ascii_lowercase(),
+        }),
     }
 }
 
@@ -932,6 +990,33 @@ mod tests {
         RiskAssessment, SandboxControl, SandboxExecutionPlanInput, SandboxRequestIdentity,
         SecurityDigest,
     };
+
+    #[test]
+    fn compatibility_scope_selection_is_least_privilege_and_never_implies_session() {
+        let exact_legal = BTreeSet::from([ApprovalScope::Once, ApprovalScope::ExactRule]);
+        let session_legal = BTreeSet::from([ApprovalScope::Once, ApprovalScope::Session]);
+
+        assert_eq!(
+            select_approval_scope(None, false, &exact_legal).unwrap(),
+            ApprovalScope::Once
+        );
+        assert_eq!(
+            select_approval_scope(None, true, &exact_legal).unwrap(),
+            ApprovalScope::ExactRule
+        );
+        assert_eq!(
+            select_approval_scope(None, true, &session_legal).unwrap(),
+            ApprovalScope::Once
+        );
+        assert_eq!(
+            select_approval_scope(Some(ApprovalScope::Session), false, &session_legal).unwrap(),
+            ApprovalScope::Session
+        );
+        assert!(select_approval_scope(Some(ApprovalScope::Session), true, &session_legal).is_err());
+        assert!(
+            select_approval_scope(Some(ApprovalScope::ExactRule), false, &session_legal).is_err()
+        );
+    }
 
     fn digest(fill: char) -> SecurityDigest {
         SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()

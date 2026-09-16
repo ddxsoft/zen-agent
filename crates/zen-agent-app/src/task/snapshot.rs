@@ -1,8 +1,9 @@
 use crate::mcp::snapshot::McpRuntimeDiagnosticsSnapshot;
 use crate::{ChannelPromptEvidenceSnapshot, DraftFollowUpResumeSnapshot};
+use std::collections::BTreeSet;
 use zen_agent_domain::{
-    ApprovalRequestRecord, ApprovalSafetyContext, BackgroundJobRecord, DelegatedTaskScope,
-    TaskEventRecord, TaskRecord,
+    ApprovalRequestRecord, ApprovalSafetyContext, ApprovalScope, BackendKind, BackgroundJobRecord,
+    DelegatedTaskScope, ExecutionOrigin, RedactedApprovalSummary, TaskEventRecord, TaskRecord,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +27,23 @@ pub struct ApprovalRequestSnapshot {
     pub approval_pattern_key: Option<String>,
     pub operator_explanation: Option<String>,
     pub remembered_decision_state: String,
+    pub sandbox_approval: Option<SandboxApprovalProtocolSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxApprovalProtocolSnapshot {
+    pub execution_summary: RedactedApprovalSummary,
+    pub reusable_scope_summary: Option<RedactedApprovalSummary>,
+    pub legal_scopes: BTreeSet<ApprovalScope>,
+    pub requested_scope: ApprovalScope,
+    pub effective_scope: Option<ApprovalScope>,
+    pub origin: ExecutionOrigin,
+    pub risks: Vec<String>,
+    pub policy_revision: String,
+    pub backend: BackendKind,
+    pub bounded_attestation: String,
+    pub expires_at: String,
+    pub execution_state: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -3273,6 +3273,7 @@ fn proto_exposes_m5_approval_safety_contract() {
                 .to_owned(),
         operator_explanation: "Runs a shell command inside the configured workspace.".to_owned(),
         remembered_decision_state: "NONE".to_owned(),
+        ..Default::default()
     };
 
     let remember = zen_agent_proto::control::RespondApprovalRequest {
@@ -3285,6 +3286,103 @@ fn proto_exposes_m5_approval_safety_contract() {
 
     assert_eq!(approval.estimated_tool_units, 3);
     assert!(remember.remember_for_profile);
+}
+
+#[test]
+fn proto_exposes_m6_typed_approval_scope_contract_without_renumbering_legacy_fields() {
+    use zen_agent_proto::control::{
+        ApprovalEnvironmentPolicySnapshot, ApprovalMountSnapshot, ApprovalResourceCeilingsSnapshot,
+        ApprovalScopeValue, RespondApprovalRequest, SandboxReadinessSnapshot,
+        TypedApprovalSummarySnapshot,
+    };
+
+    let request = RespondApprovalRequest {
+        remember_for_profile: true,
+        approval_scope: ApprovalScopeValue::ExactRule as i32,
+        ..Default::default()
+    };
+    assert!(request.remember_for_profile);
+    assert_eq!(request.approval_scope, ApprovalScopeValue::ExactRule as i32);
+
+    let summary = TypedApprovalSummarySnapshot {
+        safe_action: "native.shell.run".to_owned(),
+        target: "workspace command".to_owned(),
+        workspace_id: "workspace-1".to_owned(),
+        operation_family: "process".to_owned(),
+        risks: vec!["process_execute".to_owned()],
+        policy_revision: "policy-v1".to_owned(),
+        backend: "docker".to_owned(),
+        bounded_attestation: "sha256:bounded".to_owned(),
+        resource_identity_changed: false,
+        mounts: vec![ApprovalMountSnapshot {
+            target: "/workspace".to_owned(),
+            access: "read_write".to_owned(),
+        }],
+        network_mode: "none".to_owned(),
+        environment_policy: Some(ApprovalEnvironmentPolicySnapshot {
+            name: "default".to_owned(),
+            digest: "sha256:environment".to_owned(),
+        }),
+        resource_ceilings: Some(ApprovalResourceCeilingsSnapshot {
+            memory_bytes: 1024,
+            cpu_millis: 100,
+            process_count: 1,
+            timeout_millis: 1000,
+        }),
+        expires_at: "2030-01-01T00:00:00Z".to_owned(),
+        execution_state: "pending".to_owned(),
+        breaker_state: "closed".to_owned(),
+    };
+    let approval = zen_agent_proto::control::ApprovalRequestSnapshot {
+        execution_summary: Some(summary),
+        reusable_scope_summary: None,
+        legal_scopes: vec![ApprovalScopeValue::Once as i32],
+        requested_scope: ApprovalScopeValue::Once as i32,
+        effective_scope: ApprovalScopeValue::Unspecified as i32,
+        origin: "local_interactive".to_owned(),
+        sandbox_readiness: Some(SandboxReadinessSnapshot {
+            state: "unknown".to_owned(),
+            blocking_reasons: vec!["not_observed".to_owned()],
+            backend: "docker".to_owned(),
+            attestation: String::new(),
+            authority_store_state: "unknown".to_owned(),
+            audit_breaker_state: "unknown".to_owned(),
+        }),
+        ..Default::default()
+    };
+    assert_eq!(approval.legal_scopes, vec![ApprovalScopeValue::Once as i32]);
+
+    let schema = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(schema.contains("bool remember_for_profile = 4;"));
+    assert!(schema.contains("ApprovalScopeValue approval_scope = 9;"));
+    assert!(schema.contains("ApprovalScopeValue effective_scope = 9;"));
+    assert!(
+        schema.contains("rpc SubmitAcpPrompt(SubmitPromptRequest) returns (SubmitPromptReply);")
+    );
+}
+
+#[test]
+fn frozen_v0192_approval_consumer_decodes_additive_m6_wire_payload() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let manifest = root.join("scripts/fixtures/v0200-m6-old-proto-consumer/Cargo.toml");
+    let target = root.join("target/v0200-m6-old-proto-consumer");
+    let status = std::process::Command::new("cargo")
+        .arg("run")
+        .arg("--quiet")
+        .arg("--locked")
+        .arg("--manifest-path")
+        .arg(manifest)
+        .arg("--target-dir")
+        .arg(target)
+        .status()
+        .expect("run frozen v0.19.2 proto consumer");
+    assert!(
+        status.success(),
+        "frozen old proto consumer must decode additive payload"
+    );
 }
 
 #[test]

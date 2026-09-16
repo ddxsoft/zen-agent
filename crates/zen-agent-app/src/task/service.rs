@@ -510,6 +510,7 @@ where
                 decision,
                 note,
                 remember_for_profile: options.remember_for_profile,
+                requested_scope: options.requested_scope,
                 session_id: options.session_id,
                 turn_id: options.turn_id,
                 tool_call_id: options.tool_call_id,
@@ -569,6 +570,7 @@ fn approval_response_result(
         turn_id: resolution.task.turn_id.clone(),
         tool_call_id: resolution.tool_call_id.clone(),
         request_id: resolution.request_id.clone(),
+        effective_scope: resolution.effective_scope,
     }
 }
 

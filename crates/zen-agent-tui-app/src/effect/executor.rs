@@ -423,6 +423,7 @@ impl TypedClientEffectHandler {
                 pattern_key: String::new(),
                 operator_explanation: String::new(),
                 remembered_decision_state: String::new(),
+                sandbox_approval: None,
             }),
         )
     }

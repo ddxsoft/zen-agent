@@ -231,6 +231,7 @@ pub(crate) fn map_budget_usage_snapshot(budget: ProtoBudgetUsageSnapshot) -> Bud
 pub(crate) fn map_approval_snapshot(
     approval: ProtoApprovalRequestSnapshot,
 ) -> ApprovalRequestSnapshot {
+    let sandbox_approval = map_sandbox_approval_protocol(&approval);
     ApprovalRequestSnapshot {
         approval_request_id: approval.approval_request_id,
         task_id: approval.task_id,
@@ -249,6 +250,90 @@ pub(crate) fn map_approval_snapshot(
         pattern_key: approval.pattern_key,
         operator_explanation: approval.operator_explanation,
         remembered_decision_state: approval.remembered_decision_state,
+        sandbox_approval,
+    }
+}
+
+fn map_sandbox_approval_protocol(
+    approval: &ProtoApprovalRequestSnapshot,
+) -> Option<SandboxApprovalProtocolSnapshot> {
+    let present = approval.execution_summary.is_some()
+        || approval.reusable_scope_summary.is_some()
+        || !approval.legal_scopes.is_empty()
+        || approval.requested_scope != 0
+        || approval.effective_scope != 0
+        || !approval.origin.is_empty()
+        || approval.sandbox_readiness.is_some();
+    present.then(|| SandboxApprovalProtocolSnapshot {
+        execution_summary: approval
+            .execution_summary
+            .clone()
+            .map(map_typed_approval_summary),
+        reusable_scope_summary: approval
+            .reusable_scope_summary
+            .clone()
+            .map(map_typed_approval_summary),
+        legal_scopes: approval
+            .legal_scopes
+            .iter()
+            .copied()
+            .map(crate::approval::approval_scope_from_proto)
+            .collect(),
+        requested_scope: crate::approval::approval_scope_from_proto(approval.requested_scope),
+        effective_scope: crate::approval::approval_scope_from_proto(approval.effective_scope),
+        origin: approval.origin.clone(),
+        sandbox_readiness: approval.sandbox_readiness.clone().map(|readiness| {
+            SandboxReadinessSnapshot {
+                state: readiness.state,
+                blocking_reasons: readiness.blocking_reasons,
+                backend: readiness.backend,
+                attestation: readiness.attestation,
+                authority_store_state: readiness.authority_store_state,
+                audit_breaker_state: readiness.audit_breaker_state,
+            }
+        }),
+    })
+}
+
+fn map_typed_approval_summary(
+    summary: zen_agent_proto::control::TypedApprovalSummarySnapshot,
+) -> TypedApprovalSummarySnapshot {
+    TypedApprovalSummarySnapshot {
+        safe_action: summary.safe_action,
+        target: summary.target,
+        workspace_id: summary.workspace_id,
+        operation_family: summary.operation_family,
+        risks: summary.risks,
+        policy_revision: summary.policy_revision,
+        backend: summary.backend,
+        bounded_attestation: summary.bounded_attestation,
+        resource_identity_changed: summary.resource_identity_changed,
+        mounts: summary
+            .mounts
+            .into_iter()
+            .map(|mount| ApprovalMountSnapshot {
+                target: mount.target,
+                access: mount.access,
+            })
+            .collect(),
+        network_mode: summary.network_mode,
+        environment_policy: summary.environment_policy.map(|policy| {
+            ApprovalEnvironmentPolicySnapshot {
+                name: policy.name,
+                digest: policy.digest,
+            }
+        }),
+        resource_ceilings: summary.resource_ceilings.map(|resources| {
+            ApprovalResourceCeilingsSnapshot {
+                memory_bytes: resources.memory_bytes,
+                cpu_millis: resources.cpu_millis,
+                process_count: resources.process_count,
+                timeout_millis: resources.timeout_millis,
+            }
+        }),
+        expires_at: summary.expires_at,
+        execution_state: summary.execution_state,
+        breaker_state: summary.breaker_state,
     }
 }
 
