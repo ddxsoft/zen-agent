@@ -1432,6 +1432,58 @@ where
         result
     }
 
+    async fn collect_successful_output_candidate(
+        &self,
+        lease: &mut SandboxLease,
+    ) -> Result<Option<zen_agent_domain::BrokeredOutputCandidateEvidence>, SandboxRuntimeError>
+    {
+        let key = lease.lease_id().to_string();
+        let entry = self.prepared_entry(lease).await?;
+        let mut prepared = entry.lock().await;
+        verify_public_lease(lease, prepared.lease())?;
+        if !prepared.output_requested() {
+            let termination = self.terminate_prepared(&mut prepared).await?;
+            debug_assert!(matches!(
+                termination,
+                SandboxTermination::Terminated | SandboxTermination::AlreadyTerminated
+            ));
+            lease.mark_terminated();
+            drop(prepared);
+            self.prepared.lock().await.remove(&key);
+            return Ok(None);
+        }
+        let candidate = self.collect_successful_output(&mut prepared).await?;
+        let captured = async {
+            let broker = crate::FilesystemWorkspaceOutputBroker::from_docker_service_root_policy(
+                self.service_root.clone(),
+                self.generation,
+            )?;
+            let evidence = broker.capture_staged_candidate(&candidate)?;
+            if snapshot::preview_tree_files(candidate.root(), candidate.max_entries())?.is_empty() {
+                zen_agent_ports::WorkspaceOutputApplyPort::discard(&broker, &evidence).await?;
+                return Ok(None);
+            }
+            Ok(Some(evidence))
+        }
+        .await;
+        lease.mark_terminated();
+        drop(prepared);
+        self.prepared.lock().await.remove(&key);
+        match captured {
+            Ok(evidence) => Ok(evidence),
+            Err(error) => {
+                if candidate.discard().is_err() {
+                    self.breaker
+                        .open("brokered output candidate cleanup failed after collection");
+                    return Err(SandboxRuntimeError::from_code(
+                        SandboxErrorCode::TerminationFailed,
+                    ));
+                }
+                Err(error)
+            }
+        }
+    }
+
     async fn activate_process_session(
         &self,
         lease: &mut SandboxLease,

@@ -302,6 +302,26 @@ impl DockerOutputCandidate {
         }
         Ok(())
     }
+
+    pub(crate) fn discard(&self) -> Result<(), SandboxRuntimeError> {
+        self.revalidate()?;
+        let execution_root = self.root.parent().ok_or_else(backend_unavailable)?;
+        let expected_root = self
+            .policy
+            .root
+            .join("sandbox")
+            .join("docker")
+            .join(self.source_execution_id.to_string())
+            .join("output.staging");
+        if self.root != expected_root {
+            return Err(resource_changed());
+        }
+        discard_directory(&self.root, execution_root);
+        if self.root.exists() {
+            return Err(backend_unavailable());
+        }
+        Ok(())
+    }
 }
 
 pub struct DockerSnapshotStore {

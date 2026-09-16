@@ -48,6 +48,7 @@ pub(crate) enum StoreCall {
 pub(crate) enum RuntimeCall {
     Prepare,
     Activate,
+    CollectOutput,
     Exchange,
     Terminate,
     Reconcile,
@@ -238,6 +239,11 @@ pub(crate) struct ScriptedSandboxRuntime {
     calls: Mutex<Vec<RuntimeCall>>,
     prepare: Mutex<VecDeque<Result<SandboxLease, SandboxRuntimeError>>>,
     activate: Mutex<VecDeque<Result<SandboxExecResult, SandboxRuntimeError>>>,
+    output_candidates: Mutex<
+        VecDeque<
+            Result<Option<zen_agent_domain::BrokeredOutputCandidateEvidence>, SandboxRuntimeError>,
+        >,
+    >,
     terminate: Mutex<VecDeque<Result<SandboxTermination, SandboxRuntimeError>>>,
     reconcile: Mutex<VecDeque<Result<ReconcileOutcome, SandboxRuntimeError>>>,
     exchanges: Mutex<VecDeque<Result<BoundedStdioReply, SandboxRuntimeError>>>,
@@ -263,6 +269,7 @@ impl ScriptedSandboxRuntime {
             calls: Mutex::new(Vec::new()),
             prepare: Mutex::new(prepare.into()),
             activate: Mutex::new(activate.into()),
+            output_candidates: Mutex::new(VecDeque::new()),
             terminate: Mutex::new(terminate.into()),
             reconcile: Mutex::new(reconcile.into()),
             exchanges: Mutex::new(VecDeque::new()),
@@ -303,6 +310,16 @@ impl ScriptedSandboxRuntime {
         let runtime = Arc::get_mut(&mut self).unwrap();
         runtime.allow_process_session = true;
         runtime.exchanges = Mutex::new(exchanges.into());
+        self
+    }
+
+    pub(crate) fn with_output_candidates(
+        mut self: Arc<Self>,
+        candidates: Vec<
+            Result<Option<zen_agent_domain::BrokeredOutputCandidateEvidence>, SandboxRuntimeError>,
+        >,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self).unwrap().output_candidates = Mutex::new(candidates.into());
         self
     }
 
@@ -363,6 +380,18 @@ impl SandboxRuntimePort for ScriptedSandboxRuntime {
             lease.mark_running()?;
         }
         result
+    }
+    async fn collect_successful_output_candidate(
+        &self,
+        _: &mut SandboxLease,
+    ) -> Result<Option<zen_agent_domain::BrokeredOutputCandidateEvidence>, SandboxRuntimeError>
+    {
+        self.calls.lock().unwrap().push(RuntimeCall::CollectOutput);
+        self.output_candidates
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Ok(None))
     }
     async fn activate_process_session(
         &self,

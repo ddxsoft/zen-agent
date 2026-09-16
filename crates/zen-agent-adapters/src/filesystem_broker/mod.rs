@@ -113,6 +113,58 @@ impl FilesystemWorkspaceOutputBroker {
         Ok(evidence)
     }
 
+    pub async fn prepare_apply_plan(
+        &self,
+        candidate: &BrokeredOutputCandidateEvidence,
+        workspace_id: &str,
+        workspace_root: &Path,
+    ) -> Result<BrokeredOutputApplyPlan, SandboxRuntimeError> {
+        let preview = <Self as WorkspaceOutputApplyPort>::preview(self, candidate).await?;
+        let workspace_binding = self.capture_workspace_root(workspace_root)?;
+        let mut mutations = Vec::with_capacity(preview.entries().len());
+        for entry in preview.entries() {
+            let relative_path = entry.relative_path().to_owned();
+            let max_bytes = entry.bytes().max(1);
+            match std::fs::symlink_metadata(workspace_root.join(&relative_path)) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    mutations.push(BrokeredOutputMutation::Create {
+                        relative_path,
+                        source_digest: entry.source_digest().clone(),
+                        max_bytes,
+                    });
+                }
+                Ok(_) => {
+                    let expected_target =
+                        self.capture_workspace_file(workspace_root, &relative_path, max_bytes)?;
+                    let expected_target_digest = expected_target
+                        .resource_identity()
+                        .content_digest()
+                        .cloned()
+                        .ok_or_else(changed)?;
+                    mutations.push(BrokeredOutputMutation::Replace {
+                        relative_path,
+                        source_digest: entry.source_digest().clone(),
+                        expected_target,
+                        expected_target_digest,
+                        max_bytes,
+                    });
+                }
+                Err(_) => return Err(changed()),
+            }
+        }
+        BrokeredOutputApplyPlan::new(zen_agent_domain::BrokeredOutputApplyPlanInput {
+            source_execution_id: candidate.source_execution_id().clone(),
+            candidate_digest: candidate.candidate_digest().clone(),
+            candidate_evidence_digest: candidate.evidence_digest().clone(),
+            workspace_id: workspace_id.to_owned(),
+            workspace_root: workspace_binding,
+            mutations,
+            max_files: candidate.max_entries(),
+            max_total_bytes: candidate.max_total_bytes(),
+        })
+        .map_err(|_| changed())
+    }
+
     pub async fn apply_once(
         &self,
         candidate: &BrokeredOutputCandidateEvidence,
@@ -242,6 +294,21 @@ impl WorkspaceOutputApplyPort for FilesystemWorkspaceOutputBroker {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
         BrokeredOutputPreview::new(candidate, entries).map_err(|_| changed())
+    }
+
+    async fn prepare_apply_plan(
+        &self,
+        candidate: &BrokeredOutputCandidateEvidence,
+        workspace_id: &str,
+        workspace_root: &Path,
+    ) -> Result<BrokeredOutputApplyPlan, SandboxRuntimeError> {
+        FilesystemWorkspaceOutputBroker::prepare_apply_plan(
+            self,
+            candidate,
+            workspace_id,
+            workspace_root,
+        )
+        .await
     }
 
     async fn apply_once(

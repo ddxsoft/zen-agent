@@ -12,10 +12,11 @@ use zen_agent_ports::{
 };
 
 use crate::sandbox_execution::{
-    CoordinateExecutionRequest, CoordinatedOneShotResult, CoordinatedProcessSession,
+    BrokeredOutputApplyRequest, BrokeredOutputApprovalContext, CoordinateExecutionRequest,
+    CoordinatedOneShotResult, CoordinatedOutputApplyResult, CoordinatedProcessSession,
     CoordinatorError, CoordinatorErrorCode, CrashSafeExecutionCoordinator, EffectAdmissionGate,
-    ProcessSessionDisposition, StartupRecoveryFailure, StartupRecoverySummary,
-    REASON_ADMISSION_DENIED,
+    PreparedBrokeredOutputApproval, ProcessSessionDisposition, StartupRecoveryFailure,
+    StartupRecoverySummary, REASON_ADMISSION_DENIED,
 };
 
 // M5 freezes and tests typed-authority execution APIs; M6 owns their production
@@ -125,12 +126,41 @@ impl SandboxProcessBridge {
         }
     }
 
+    pub(crate) fn with_output_broker(
+        mut self,
+        output: Arc<dyn zen_agent_ports::WorkspaceOutputApplyPort>,
+    ) -> Self {
+        self.coordinator = self.coordinator.with_output_broker(output);
+        self
+    }
+
     #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn execute_one_shot(
         &self,
         request: CoordinateExecutionRequest,
     ) -> Result<CoordinatedOneShotResult, CoordinatorError> {
         self.coordinator.execute_one_shot(request).await
+    }
+
+    // Task 5 wires the typed protocol projection to this Task 4 backend entrypoint.
+    #[allow(dead_code)]
+    pub(crate) async fn prepare_brokered_output_approval(
+        &self,
+        candidate: zen_agent_domain::BrokeredOutputCandidateEvidence,
+        context: BrokeredOutputApprovalContext,
+    ) -> Result<PreparedBrokeredOutputApproval, CoordinatorError> {
+        self.coordinator
+            .prepare_brokered_output_approval(candidate, context)
+            .await
+    }
+
+    // Task 5 wires the typed protocol projection to this Task 4 backend entrypoint.
+    #[allow(dead_code)]
+    pub(crate) async fn apply_brokered_output(
+        &self,
+        request: BrokeredOutputApplyRequest,
+    ) -> Result<CoordinatedOutputApplyResult, CoordinatorError> {
+        self.coordinator.apply_brokered_output(request).await
     }
 
     pub(crate) async fn execute_shell_one_shot(

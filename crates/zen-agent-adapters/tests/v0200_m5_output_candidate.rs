@@ -146,6 +146,50 @@ async fn docker_candidate_handoff_becomes_path_free_broker_evidence() -> Result<
 }
 
 #[tokio::test]
+async fn broker_prepares_create_and_preimage_bound_replace_from_fresh_workspace_state() -> Result<()>
+{
+    let directory = tempfile::tempdir()?;
+    let service_root = directory.path().join("service");
+    let workspace = directory.path().join("workspace");
+    fs::create_dir(&service_root)?;
+    fs::create_dir(&workspace)?;
+    fs::write(workspace.join("replace.txt"), b"old value")?;
+    let broker = broker(&service_root)?;
+    let source_execution_id = ExecutionIdentity::new();
+    let candidate_root = service_root
+        .join("sandbox")
+        .join("docker")
+        .join(source_execution_id.to_string())
+        .join("output.staging");
+    fs::create_dir_all(&candidate_root)?;
+    fs::write(candidate_root.join("create.txt"), b"created")?;
+    fs::write(candidate_root.join("replace.txt"), b"replacement")?;
+    let candidate = broker.capture_candidate(&source_execution_id, 2, 1024)?;
+
+    let port: &dyn WorkspaceOutputApplyPort = &broker;
+    let plan = port
+        .prepare_apply_plan(&candidate, "workspace-a", &workspace)
+        .await?;
+
+    assert_eq!(plan.workspace_id(), "workspace-a");
+    assert_eq!(plan.mutations().len(), 2);
+    assert!(matches!(
+        &plan.mutations()[0],
+        BrokeredOutputMutation::Create { relative_path, .. } if relative_path == "create.txt"
+    ));
+    assert!(matches!(
+        &plan.mutations()[1],
+        BrokeredOutputMutation::Replace {
+            relative_path,
+            expected_target_digest,
+            ..
+        } if relative_path == "replace.txt"
+            && expected_target_digest.as_str() == digest_bytes(b"old value").as_str()
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn broker_create_is_no_replace_and_consumes_only_opaque_candidate() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let service_root = directory.path().join("service");

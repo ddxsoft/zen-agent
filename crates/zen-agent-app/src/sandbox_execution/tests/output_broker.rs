@@ -6,12 +6,14 @@ use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
 use zen_agent_adapters::{migrate_approval_authority_v0200, SqliteApprovalAuthorityStore};
 use zen_agent_domain::{
-    ApprovalGrantId, ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy, BackendGeneration,
-    BackendKind, BrokeredOutputApplyPlan, BrokeredOutputApplyPlanInput,
+    ApprovalGrantId, ApprovalMode, ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy,
+    BackendGeneration, BackendKind, BrokeredOutputApplyPlan, BrokeredOutputApplyPlanInput,
     BrokeredOutputCandidateEvidence, BrokeredOutputMutation, BrokeredOutputPreview,
-    BrokeredOutputStartupReconcileReport, BrokeredOutputStartupReconcileRequest,
-    ExecutionAuditState, ExecutionEffectKind, ExecutionIdentity, ExecutionOrigin, ResourceBinding,
-    ResourceIdentity, RiskClass, SandboxArtifactIdentity, SandboxErrorCode, SandboxRuntimeError,
+    BrokeredOutputPreviewEntry, BrokeredOutputStartupReconcileReport,
+    BrokeredOutputStartupReconcileRequest, EnvironmentPolicy, ExecutionAuditState,
+    ExecutionEffectKind, ExecutionIdentity, ExecutionOrigin, GrantCoverageRequest, GrantScope,
+    GrantScopeInput, MountAccess, MountRule, NetworkMode, ResourceBinding, ResourceIdentity,
+    ResourceLimits, RiskClass, SandboxArtifactIdentity, SandboxErrorCode, SandboxRuntimeError,
     ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
     WorkspaceOutputApplyResult, WorkspaceOutputApplyRuntimeRequest,
 };
@@ -21,7 +23,13 @@ use zen_agent_ports::{
     ExecutionAuthority, WorkspaceOutputApplyPort,
 };
 
-use crate::sandbox_execution::{BrokeredOutputApplyRequest, CrashSafeExecutionCoordinator};
+use crate::sandbox_execution::output_broker::{
+    brokered_output_tool_descriptor_digest, prepare_brokered_output_approval,
+    BROKERED_OUTPUT_POLICY_REVISION,
+};
+use crate::sandbox_execution::{
+    BrokeredOutputApplyRequest, BrokeredOutputApprovalContext, CrashSafeExecutionCoordinator,
+};
 
 use super::support::ScriptedSandboxRuntime;
 use crate::sandbox_execution::coordinator::EffectAdmissionGate;
@@ -75,16 +83,179 @@ pub(crate) fn fixture() -> BrokeredOutputApplyRequest {
     }
 }
 
+fn reusable_scope(
+    request: &BrokeredOutputApplyRequest,
+    session_id: &str,
+    now: OffsetDateTime,
+) -> (GrantScope, GrantCoverageRequest) {
+    let root = request.plan.workspace_root().clone();
+    let mounts = vec![MountRule::new(
+        root.clone(),
+        "/workspace",
+        MountAccess::ReadWrite,
+        Some(request.plan.max_total_bytes()),
+        Some(u32::try_from(request.plan.max_files()).unwrap()),
+    )
+    .unwrap()];
+    let resources = ResourceLimits::bounded_defaults();
+    let input = GrantScopeInput {
+        schema_revision: 1,
+        policy_revision: BROKERED_OUTPUT_POLICY_REVISION.to_owned(),
+        scope: ApprovalScope::Session,
+        session_id: Some(session_id.to_owned()),
+        workspace_id: request.plan.workspace_id().to_owned(),
+        allowed_tool_family: "brokered.output.apply".to_owned(),
+        allowed_tool_family_digest: brokered_output_tool_descriptor_digest(),
+        process_operation: None,
+        process_executable: None,
+        process_contract_digest: None,
+        allowed_risk_classes: [RiskClass::WorkspaceWrite].into_iter().collect(),
+        approval_ceiling: ApprovalMode::Approve,
+        backend: BackendKind::BrokeredInProcess,
+        backend_trust_revision: request
+            .candidate
+            .service_root_authority_digest()
+            .as_str()
+            .to_owned(),
+        authorization_root: root.clone(),
+        mount_ceiling: mounts.clone(),
+        network_ceiling: NetworkMode::None,
+        environment_ceiling: EnvironmentPolicy::empty(),
+        resource_ceiling: resources.clone(),
+        brokered_writeback: true,
+        normalized_action_digest: None,
+        expires_at: now + time::Duration::hours(2),
+    };
+    let grant = GrantScope::new(input, now, &request.ttl_policy).unwrap();
+    let coverage = GrantCoverageRequest {
+        presented_grant_scope_digest: grant.grant_scope_digest().clone(),
+        schema_revision: 1,
+        policy_revision: BROKERED_OUTPUT_POLICY_REVISION.to_owned(),
+        scope: ApprovalScope::Session,
+        session_id: Some(session_id.to_owned()),
+        workspace_id: request.plan.workspace_id().to_owned(),
+        allowed_tool_family: "brokered.output.apply".to_owned(),
+        allowed_tool_family_digest: brokered_output_tool_descriptor_digest(),
+        process_operation: None,
+        process_executable: None,
+        process_contract_digest: None,
+        risk_classes: [RiskClass::WorkspaceWrite].into_iter().collect(),
+        resolved_decision: ApprovalMode::Approve,
+        backend: BackendKind::BrokeredInProcess,
+        backend_trust_revision: request
+            .candidate
+            .service_root_authority_digest()
+            .as_str()
+            .to_owned(),
+        authorization_root: root,
+        requested_mounts: mounts,
+        network: NetworkMode::None,
+        environment: EnvironmentPolicy::empty(),
+        resources,
+        brokered_writeback: true,
+        normalized_action_digest: None,
+    };
+    (grant, coverage)
+}
+
 #[test]
-fn output_request_accepts_only_matching_once_authority_before_intent() {
+fn output_request_accepts_once_or_matching_reusable_authority_before_intent() {
     let mut request = fixture();
     assert!(request.validate_before_intent().is_ok());
 
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let (_, coverage) = reusable_scope(&request, &session_id, OffsetDateTime::now_utc());
     request.authority = ExecutionAuthority::Reusable {
         request_id: ScopedApprovalRequestId::new(),
         grant_id: ApprovalGrantId::new(),
     };
     assert!(request.validate_before_intent().is_err());
+    request.reusable_coverage = Some(coverage);
+    assert!(request.validate_before_intent().is_ok());
+}
+
+#[tokio::test]
+async fn descriptor_gives_w1_w2_distinct_exact_plans_under_one_session_scope() {
+    let first = fixture();
+    let second_source = ExecutionIdentity::new();
+    let second_candidate = BrokeredOutputCandidateEvidence::new(
+        second_source.clone(),
+        digest('d'),
+        SandboxArtifactIdentity::parse(format!("docker-output-v1:{second_source}")).unwrap(),
+        first.candidate.service_root_authority_digest().clone(),
+        first.candidate.backend_generation(),
+        first.candidate.max_entries(),
+        first.candidate.max_total_bytes(),
+    )
+    .unwrap();
+    let second_plan = BrokeredOutputApplyPlan::new(BrokeredOutputApplyPlanInput {
+        source_execution_id: second_source,
+        candidate_digest: second_candidate.candidate_digest().clone(),
+        candidate_evidence_digest: second_candidate.evidence_digest().clone(),
+        workspace_id: first.plan.workspace_id().to_owned(),
+        workspace_root: first.plan.workspace_root().clone(),
+        mutations: vec![BrokeredOutputMutation::Replace {
+            relative_path: "result.txt".to_owned(),
+            source_digest: digest('e'),
+            expected_target: ResourceBinding::new(
+                "/workspace/result.txt",
+                ResourceIdentity::linux(1, 1, 1, 2, Some(digest('f'))).unwrap(),
+            )
+            .unwrap(),
+            expected_target_digest: digest('f'),
+            max_bytes: 64,
+        }],
+        max_files: first.plan.max_files(),
+        max_total_bytes: first.plan.max_total_bytes(),
+    })
+    .unwrap();
+    let first_preview = BrokeredOutputPreview::new(
+        &first.candidate,
+        vec![BrokeredOutputPreviewEntry::new("result.txt".to_owned(), digest('c'), 64).unwrap()],
+    )
+    .unwrap();
+    let second_preview = BrokeredOutputPreview::new(
+        &second_candidate,
+        vec![BrokeredOutputPreviewEntry::new("result.txt".to_owned(), digest('e'), 64).unwrap()],
+    )
+    .unwrap();
+    let broker = ScriptedOutputBroker::new(Vec::new())
+        .with_previews(vec![Ok(first_preview), Ok(second_preview)])
+        .with_plans(vec![Ok(first.plan.clone()), Ok(second_plan)]);
+    let now = OffsetDateTime::now_utc();
+    let context = |now| BrokeredOutputApprovalContext {
+        workspace_id: "workspace-a".to_owned(),
+        workspace_root: std::path::PathBuf::from("/workspace"),
+        session_id: "550e8400-e29b-41d4-a716-446655440002".to_owned(),
+        task_id: "550e8400-e29b-41d4-a716-446655440003".to_owned(),
+        origin: ExecutionOrigin::LocalInteractive,
+        ttl_policy: ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap(),
+        expected_breaker_epoch: 0,
+        cancellation: CancellationToken::new(),
+        now,
+    };
+
+    let w1 = prepare_brokered_output_approval(broker.clone(), first.candidate, context(now))
+        .await
+        .unwrap();
+    let w2 = prepare_brokered_output_approval(broker, second_candidate, context(now))
+        .await
+        .unwrap();
+
+    assert_ne!(w1.execution_id, w2.execution_id);
+    assert_ne!(
+        w1.plan.execution_plan_digest(),
+        w2.plan.execution_plan_digest()
+    );
+    assert_eq!(
+        w1.reusable_candidate.grant_scope_digest(),
+        w2.reusable_candidate.grant_scope_digest()
+    );
+    assert_eq!(
+        w1.reusable_candidate
+            .covers(&w2.reusable_coverage, now, false),
+        zen_agent_domain::GrantCoverage::Covered
+    );
 }
 
 #[test]
@@ -196,7 +367,7 @@ async fn output_preflight_requires_matching_real_m3_workspace_write_approval() {
     let now = OffsetDateTime::now_utc();
 
     assert!(request
-        .validate_approved_once(store.as_ref(), now)
+        .validate_approved_authority(store.as_ref(), now)
         .await
         .is_ok());
     assert!(store.list_recovery_candidates(1).await.unwrap().is_empty());
@@ -209,7 +380,7 @@ async fn process_risk_approval_cannot_be_substituted_for_output_apply() {
         approved_store(&request, RiskClass::ProcessExecute, BackendKind::Docker).await;
 
     assert!(request
-        .validate_approved_once(store.as_ref(), OffsetDateTime::now_utc())
+        .validate_approved_authority(store.as_ref(), OffsetDateTime::now_utc())
         .await
         .is_err());
     assert!(store.list_recovery_candidates(1).await.unwrap().is_empty());
@@ -226,7 +397,7 @@ async fn approved_output_execution_and_plan_cannot_be_substituted() {
     .await;
     changed_execution.execution_id = ExecutionIdentity::new();
     assert!(changed_execution
-        .validate_approved_once(store.as_ref(), OffsetDateTime::now_utc())
+        .validate_approved_authority(store.as_ref(), OffsetDateTime::now_utc())
         .await
         .is_err());
     assert!(store.list_recovery_candidates(1).await.unwrap().is_empty());
@@ -258,7 +429,7 @@ async fn approved_output_execution_and_plan_cannot_be_substituted() {
     })
     .unwrap();
     assert!(changed_plan
-        .validate_approved_once(store.as_ref(), OffsetDateTime::now_utc())
+        .validate_approved_authority(store.as_ref(), OffsetDateTime::now_utc())
         .await
         .is_err());
     assert!(store.list_recovery_candidates(1).await.unwrap().is_empty());
@@ -273,6 +444,8 @@ pub(crate) enum OutputCall {
 
 pub(crate) struct ScriptedOutputBroker {
     calls: Mutex<Vec<OutputCall>>,
+    previews: Mutex<VecDeque<Result<BrokeredOutputPreview, SandboxRuntimeError>>>,
+    plans: Mutex<VecDeque<Result<BrokeredOutputApplyPlan, SandboxRuntimeError>>>,
     apply: Mutex<VecDeque<Result<WorkspaceOutputApplyResult, SandboxRuntimeError>>>,
     reconcile: Mutex<VecDeque<Result<BrokeredOutputStartupReconcileReport, SandboxRuntimeError>>>,
 }
@@ -283,9 +456,27 @@ impl ScriptedOutputBroker {
     ) -> Arc<Self> {
         Arc::new(Self {
             calls: Mutex::new(Vec::new()),
+            previews: Mutex::new(VecDeque::new()),
+            plans: Mutex::new(VecDeque::new()),
             apply: Mutex::new(apply.into()),
             reconcile: Mutex::new(VecDeque::new()),
         })
+    }
+
+    pub(crate) fn with_previews(
+        mut self: Arc<Self>,
+        previews: Vec<Result<BrokeredOutputPreview, SandboxRuntimeError>>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self).unwrap().previews = Mutex::new(previews.into());
+        self
+    }
+
+    pub(crate) fn with_plans(
+        mut self: Arc<Self>,
+        plans: Vec<Result<BrokeredOutputApplyPlan, SandboxRuntimeError>>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self).unwrap().plans = Mutex::new(plans.into());
+        self
     }
 
     pub(crate) fn with_reconcile(
@@ -307,7 +498,24 @@ impl WorkspaceOutputApplyPort for ScriptedOutputBroker {
         &self,
         candidate: &BrokeredOutputCandidateEvidence,
     ) -> Result<BrokeredOutputPreview, SandboxRuntimeError> {
-        Ok(BrokeredOutputPreview::from_candidate(candidate))
+        self.previews
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Ok(BrokeredOutputPreview::from_candidate(candidate)))
+    }
+
+    async fn prepare_apply_plan(
+        &self,
+        _: &BrokeredOutputCandidateEvidence,
+        _: &str,
+        _: &std::path::Path,
+    ) -> Result<BrokeredOutputApplyPlan, SandboxRuntimeError> {
+        self.plans.lock().unwrap().pop_front().unwrap_or_else(|| {
+            Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::BackendUnavailable,
+            ))
+        })
     }
 
     async fn apply_once(

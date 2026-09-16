@@ -47,6 +47,7 @@ pub struct DockerPreparedLease {
     environment_policy: zen_agent_domain::EnvironmentPolicy,
     max_input_bytes: u64,
     process_session_ttl_seconds: Option<u64>,
+    output_requested: bool,
     output_limits: DockerOutputLimits,
     pending_output: Option<DockerOutputCandidate>,
 }
@@ -100,6 +101,10 @@ impl DockerPreparedLease {
 
     pub(crate) const fn process_session_ttl_seconds(&self) -> Option<u64> {
         self.process_session_ttl_seconds
+    }
+
+    pub(crate) const fn output_requested(&self) -> bool {
+        self.output_requested
     }
 
     pub fn into_parts(
@@ -215,6 +220,10 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             u32::try_from(profile.inode_limits.output).map_err(|_| capability_mismatch())?,
             profile.snapshot_max_entries,
         )?;
+        let output_requested = plan
+            .mounts()
+            .iter()
+            .any(|mount| mount.target() == "/output" && mount.access() == MountAccess::ReadWrite);
         let input = DockerPreparedSpecInput::new(
             plan.execution_id().to_string(),
             request.lease_id().to_string(),
@@ -239,6 +248,7 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             executable_identity,
             wall_clock_ms,
             output_limits,
+            output_requested,
             input,
             recovery_identity,
             invocation,
@@ -249,6 +259,7 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
         executable_identity,
         wall_clock_ms,
         output_limits,
+        output_requested,
         input,
         recovery_identity,
         invocation,
@@ -317,6 +328,7 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             environment_policy: plan.environment().clone(),
             max_input_bytes: plan.resources().max_input_bytes(),
             process_session_ttl_seconds: plan.process_session_ttl_seconds(),
+            output_requested,
             output_limits,
             pending_output: None,
         }),
@@ -608,6 +620,7 @@ pub(super) mod test_support {
             environment_policy: EnvironmentPolicy::empty(),
             max_input_bytes: 1_048_576,
             process_session_ttl_seconds: Some(60),
+            output_requested: false,
             output_limits: DockerOutputLimits::new(4 * 1024 * 1024, 1_024, 10_000).unwrap(),
             pending_output: None,
         };

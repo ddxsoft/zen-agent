@@ -3,7 +3,7 @@ use std::{fs, io::Write, path::Path, sync::Arc};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use zen_agent_domain::{BackendGeneration, SecurityDigest};
-use zen_agent_ports::{ApprovalAuthorityStorePort, SandboxRuntimePort};
+use zen_agent_ports::{ApprovalAuthorityStorePort, SandboxRuntimePort, WorkspaceOutputApplyPort};
 
 use super::sandbox_process_bridge::SandboxProcessBridge;
 use crate::sandbox_execution::EffectAdmissionGate;
@@ -14,9 +14,11 @@ const MAX_SERVICE_IDENTITY_BYTES: u64 = 4096;
 pub(crate) async fn install_recovered_bridge(
     authority: Arc<dyn ApprovalAuthorityStorePort>,
     runtime: Arc<dyn SandboxRuntimePort>,
+    output: Arc<dyn WorkspaceOutputApplyPort>,
 ) -> Result<Arc<SandboxProcessBridge>> {
     let gate = Arc::new(EffectAdmissionGate::new());
-    let bridge = Arc::new(SandboxProcessBridge::new(authority, runtime, gate));
+    let bridge =
+        Arc::new(SandboxProcessBridge::new(authority, runtime, gate).with_output_broker(output));
     let summary = bridge.recover_startup(256).await?;
     if !summary.startup_complete || summary.more_work || summary.breaker_open || !bridge.is_ready()
     {

@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 use zen_agent_domain::{
-    AuditBreakerHealth, ExecutionAuditState, ReconcileOutcome, SandboxErrorCode, SandboxExecResult,
-    SandboxTermination,
+    AuditBreakerHealth, BackendGeneration, BrokeredOutputCandidateEvidence, ExecutionAuditState,
+    ReconcileOutcome, SandboxArtifactIdentity, SandboxErrorCode, SandboxExecResult,
+    SandboxRuntimeError, SandboxTermination, SecurityDigest,
 };
 use zen_agent_ports::{
     AdvanceExecutionOutcome, BeginExecutionIntentOutcome, BreakerMutationOutcome,
@@ -11,6 +12,7 @@ use zen_agent_ports::{
 };
 
 use super::super::{CoordinatorErrorCode, CrashSafeExecutionCoordinator, EffectAdmissionGate};
+use super::output_broker::{OutputCall, ScriptedOutputBroker};
 use super::support::{
     admitted, fixture, fixture_with_execution, snapshot, RecordingApprovalAuthorityStore,
     RuntimeCall, Script, ScriptedSandboxRuntime, StoreCall,
@@ -153,11 +155,13 @@ async fn successful_one_shot_cleans_before_recording_success() {
 
     assert_eq!(result.execution.state, ExecutionAuditState::Succeeded);
     assert_eq!(result.output, output);
+    assert!(result.output_candidate.is_none());
     assert_eq!(
         runtime.calls(),
         [
             RuntimeCall::Prepare,
             RuntimeCall::Activate,
+            RuntimeCall::CollectOutput,
             RuntimeCall::Terminate
         ]
     );
@@ -173,6 +177,177 @@ async fn successful_one_shot_cleans_before_recording_success() {
             StoreCall::Advance(ExecutionAuditState::Succeeded),
         ]
     );
+}
+
+#[tokio::test]
+async fn successful_one_shot_propagates_candidate_collected_before_termination() {
+    let fixture = fixture(CancellationToken::new());
+    let source_execution_id = fixture.request.plan.execution_id().clone();
+    let candidate = BrokeredOutputCandidateEvidence::new(
+        source_execution_id.clone(),
+        SecurityDigest::parse(format!("sha256:{}", "a".repeat(64))).unwrap(),
+        SandboxArtifactIdentity::parse(format!("docker-output-v1:{source_execution_id}")).unwrap(),
+        SecurityDigest::parse(format!("sha256:{}", "b".repeat(64))).unwrap(),
+        BackendGeneration::new(1).unwrap(),
+        1,
+        1024,
+    )
+    .unwrap();
+    let output = SandboxExecResult::new(0, b"ok".to_vec(), Vec::new(), false, 1024).unwrap();
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![Script::Value(admitted()), Script::Value(admitted())],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            fixture.intent.clone(),
+        ))],
+        vec![
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.prepared.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.starting.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.running.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.succeeded.clone())),
+        ],
+        Vec::new(),
+    );
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Ok(fixture.lease)],
+        vec![Ok(output)],
+        vec![Ok(SandboxTermination::Terminated)],
+        Vec::new(),
+    )
+    .with_output_candidates(vec![Ok(Some(candidate.clone()))]);
+    let coordinator = CrashSafeExecutionCoordinator::new(store, runtime.clone(), ready_gate());
+
+    let result = coordinator.execute_one_shot(fixture.request).await.unwrap();
+
+    assert_eq!(result.output_candidate, Some(candidate));
+    assert_eq!(
+        runtime.calls(),
+        [
+            RuntimeCall::Prepare,
+            RuntimeCall::Activate,
+            RuntimeCall::CollectOutput,
+            RuntimeCall::Terminate,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn terminal_audit_failure_discards_a_collected_candidate_before_failing_closed() {
+    let fixture = fixture(CancellationToken::new());
+    let source_execution_id = fixture.request.plan.execution_id().clone();
+    let candidate = BrokeredOutputCandidateEvidence::new(
+        source_execution_id.clone(),
+        SecurityDigest::parse(format!("sha256:{}", "c".repeat(64))).unwrap(),
+        SandboxArtifactIdentity::parse(format!("docker-output-v1:{source_execution_id}")).unwrap(),
+        SecurityDigest::parse(format!("sha256:{}", "d".repeat(64))).unwrap(),
+        BackendGeneration::new(1).unwrap(),
+        1,
+        1024,
+    )
+    .unwrap();
+    let gate = ready_gate();
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![Script::Value(admitted()), Script::Value(admitted())],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            fixture.intent.clone(),
+        ))],
+        vec![
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.prepared.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.starting.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.running.clone())),
+            Script::Fail("terminal audit unavailable"),
+        ],
+        vec![Script::Value(BreakerMutationOutcome::Updated(snapshot(
+            AuditBreakerHealth::Open,
+            1,
+        )))],
+    );
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Ok(fixture.lease)],
+        vec![Ok(SandboxExecResult::new(
+            0,
+            Vec::new(),
+            Vec::new(),
+            false,
+            1024,
+        )
+        .unwrap())],
+        vec![Ok(SandboxTermination::Terminated)],
+        Vec::new(),
+    )
+    .with_output_candidates(vec![Ok(Some(candidate))]);
+    let output = ScriptedOutputBroker::new(Vec::new());
+    let coordinator = CrashSafeExecutionCoordinator::new(store, runtime, gate.clone())
+        .with_output_broker(output.clone());
+
+    let error = coordinator
+        .execute_one_shot(fixture.request)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), CoordinatorErrorCode::AuditUnavailable);
+    assert_eq!(output.calls(), [OutputCall::Discard]);
+    assert!(!gate.effects_admitted());
+}
+
+#[tokio::test]
+async fn termination_failure_discards_a_collected_candidate_before_failing_closed() {
+    let fixture = fixture(CancellationToken::new());
+    let source_execution_id = fixture.request.plan.execution_id().clone();
+    let candidate = BrokeredOutputCandidateEvidence::new(
+        source_execution_id.clone(),
+        SecurityDigest::parse(format!("sha256:{}", "e".repeat(64))).unwrap(),
+        SandboxArtifactIdentity::parse(format!("docker-output-v1:{source_execution_id}")).unwrap(),
+        SecurityDigest::parse(format!("sha256:{}", "f".repeat(64))).unwrap(),
+        BackendGeneration::new(1).unwrap(),
+        1,
+        1024,
+    )
+    .unwrap();
+    let gate = ready_gate();
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![Script::Value(admitted()), Script::Value(admitted())],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            fixture.intent.clone(),
+        ))],
+        vec![
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.prepared.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.starting.clone())),
+            Script::Value(AdvanceExecutionOutcome::Advanced(fixture.running.clone())),
+        ],
+        vec![Script::Value(BreakerMutationOutcome::Updated(snapshot(
+            AuditBreakerHealth::Open,
+            1,
+        )))],
+    );
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Ok(fixture.lease)],
+        vec![Ok(SandboxExecResult::new(
+            0,
+            Vec::new(),
+            Vec::new(),
+            false,
+            1024,
+        )
+        .unwrap())],
+        vec![Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::TerminationFailed,
+        ))],
+        Vec::new(),
+    )
+    .with_output_candidates(vec![Ok(Some(candidate))]);
+    let output = ScriptedOutputBroker::new(Vec::new());
+    let coordinator = CrashSafeExecutionCoordinator::new(store, runtime, gate.clone())
+        .with_output_broker(output.clone());
+
+    let error = coordinator
+        .execute_one_shot(fixture.request)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), CoordinatorErrorCode::AuditUnavailable);
+    assert_eq!(error.reason_code(), "approval.execution_cleanup_failed");
+    assert_eq!(output.calls(), [OutputCall::Discard]);
+    assert!(!gate.effects_admitted());
 }
 
 #[tokio::test]

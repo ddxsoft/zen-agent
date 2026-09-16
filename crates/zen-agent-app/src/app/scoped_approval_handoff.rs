@@ -27,9 +27,15 @@ use zen_agent_ports::{
     TransitionScopedRequestOutcome,
 };
 
+use crate::sandbox_execution::{
+    brokered_output_tool_descriptor_digest, BrokeredOutputApplyRequest,
+    PreparedBrokeredOutputApproval, BROKERED_OUTPUT_POLICY_REVISION, BROKERED_OUTPUT_TOOL_NAME,
+};
 use crate::{session::api::TrustedIngressContext, task::snapshot::ApprovalRequestSnapshot};
 
 const REQUEST_ID_NAMESPACE: Uuid = Uuid::from_u128(0xb3290c8e_4dfa_5d33_9a93_26c6703473fa);
+#[cfg_attr(not(test), allow(dead_code))]
+const OUTPUT_REQUEST_ID_NAMESPACE: Uuid = Uuid::from_u128(0xa3ad38e1_4a18_5250_a597_f2a32828d5b1);
 
 #[derive(Clone)]
 pub(crate) struct ScopedApprovalHandoff {
@@ -66,6 +72,21 @@ pub(crate) struct ScopedApprovalHandoffInput {
 
 pub(crate) enum ScopedApprovalAdmission {
     Reusable(PreparedSandboxContinuation),
+    Waiting(ScopedApprovalRequestSnapshot),
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct ScopedOutputApprovalHandoffInput {
+    pub ingress: TrustedIngressContext,
+    pub prepared: PreparedBrokeredOutputApproval,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub now: OffsetDateTime,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) enum ScopedOutputApprovalAdmission {
+    Authorized(BrokeredOutputApplyRequest),
     Waiting(ScopedApprovalRequestSnapshot),
 }
 
@@ -270,6 +291,179 @@ impl ScopedApprovalHandoff {
             }
             CreateScopedApprovalOutcome::Conflict => {
                 bail!("approval.request.conflict_recomputed_facts")
+            }
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) async fn admit_brokered_output(
+        &self,
+        input: ScopedOutputApprovalHandoffInput,
+    ) -> Result<ScopedOutputApprovalAdmission> {
+        ensure!(
+            input.ingress.origin() == Some(input.prepared.origin),
+            "approval.ingress.plan_mismatch"
+        );
+        ensure!(
+            input.prepared.plan.workspace_id() == input.prepared.workspace_id
+                && input.prepared.reusable_coverage.workspace_id == input.prepared.workspace_id
+                && input.prepared.reusable_coverage.session_id.as_deref()
+                    == Some(input.prepared.session_id.as_str()),
+            "approval.output.binding_mismatch"
+        );
+        let request_id = deterministic_output_request_id(&input);
+        if let Some(existing) = self.authority.get_scoped_request(&request_id).await? {
+            if !same_output_binding(&existing, &input) {
+                mark_stale_if_possible(self.authority.as_ref(), &existing, input.now).await?;
+                bail!("approval.request.stale_recomputed_facts");
+            }
+            return self.resume_existing_output(existing, input).await;
+        }
+
+        let reusable_allowed = input.prepared.origin == ExecutionOrigin::LocalInteractive
+            && input.ingress.allows_reusable();
+        if reusable_allowed {
+            match self
+                .authority
+                .find_reusable_grant(ReusableGrantQuery {
+                    grant_scope_digest: input
+                        .prepared
+                        .reusable_candidate
+                        .grant_scope_digest()
+                        .clone(),
+                    coverage: input.prepared.reusable_coverage.clone(),
+                    ttl_policy: self.ttl_policy.clone(),
+                    now: input.now,
+                })
+                .await?
+            {
+                ReusableGrantOutcome::Covered(grant) => {
+                    return Ok(ScopedOutputApprovalAdmission::Authorized(
+                        input.prepared.into_request(
+                            ExecutionAuthority::Reusable {
+                                request_id: grant.source_request_id,
+                                grant_id: grant.grant_id,
+                            },
+                            true,
+                        ),
+                    ));
+                }
+                ReusableGrantOutcome::NotFound
+                | ReusableGrantOutcome::Expired
+                | ReusableGrantOutcome::Revoked
+                | ReusableGrantOutcome::DigestMismatch
+                | ReusableGrantOutcome::StructuredScopeMismatch
+                | ReusableGrantOutcome::AuthorityWidening => {}
+            }
+        }
+
+        let candidate = reusable_allowed.then_some(&input.prepared.reusable_candidate);
+        let legal_scopes = if reusable_allowed {
+            BTreeSet::from([ApprovalScope::Once, ApprovalScope::Session])
+        } else {
+            BTreeSet::from([ApprovalScope::Once])
+        };
+        let request = ScopedApprovalRequestRecord {
+            request_id,
+            requested_execution_id: input.prepared.execution_id.clone(),
+            task_id: TaskId(Uuid::parse_str(&input.prepared.task_id)?),
+            session_id: SessionId(Uuid::parse_str(&input.prepared.session_id)?),
+            turn_id: input.turn_id,
+            tool_call_id: input.tool_call_id,
+            origin: input.prepared.origin,
+            operator_routing_identity: input.prepared.origin.as_str().to_owned(),
+            tool_name: BROKERED_OUTPUT_TOOL_NAME.to_owned(),
+            tool_descriptor_digest: brokered_output_tool_descriptor_digest(),
+            risk_classes: BTreeSet::from([RiskClass::WorkspaceWrite]),
+            reason_codes: BTreeSet::from(["approval.workspace_write".to_owned()]),
+            summary: ApprovalPresentationV1::from_exact_binding(
+                BROKERED_OUTPUT_TOOL_NAME,
+                input.prepared.plan.execution_plan_digest(),
+                candidate,
+            )?,
+            backend: BackendKind::BrokeredInProcess,
+            execution_plan_digest: input.prepared.plan.execution_plan_digest().clone(),
+            candidate_grant_scope_digest: candidate.map(|scope| scope.grant_scope_digest().clone()),
+            candidate_grant_scope_json: candidate
+                .map(GrantScope::to_persistence_json)
+                .transpose()?,
+            requested_scope: ApprovalScope::Once,
+            legal_scopes,
+            effective_scope: None,
+            policy_revision: BROKERED_OUTPUT_POLICY_REVISION.to_owned(),
+            state: ApprovalRequestLifecycle::Pending,
+            expires_at: input.now + Duration::seconds(self.ttl_policy.request_ttl_seconds() as i64),
+            decision_actor: None,
+            decision_note: None,
+            created_at: input.now,
+            updated_at: input.now,
+        };
+        match self.authority.create_scoped_request(request).await? {
+            CreateScopedApprovalOutcome::Created(record)
+            | CreateScopedApprovalOutcome::Duplicate(record) => Ok(
+                ScopedOutputApprovalAdmission::Waiting(scoped_snapshot(&record)),
+            ),
+            CreateScopedApprovalOutcome::Conflict => {
+                bail!("approval.request.conflict_recomputed_facts")
+            }
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    async fn resume_existing_output(
+        &self,
+        record: ScopedApprovalRequestRecord,
+        input: ScopedOutputApprovalHandoffInput,
+    ) -> Result<ScopedOutputApprovalAdmission> {
+        match record.state {
+            ApprovalRequestLifecycle::Pending => Ok(ScopedOutputApprovalAdmission::Waiting(
+                scoped_snapshot(&record),
+            )),
+            ApprovalRequestLifecycle::Approved
+                if record.effective_scope == Some(ApprovalScope::Once) =>
+            {
+                Ok(ScopedOutputApprovalAdmission::Authorized(
+                    input.prepared.into_request(
+                        ExecutionAuthority::Once {
+                            request_id: record.request_id,
+                        },
+                        false,
+                    ),
+                ))
+            }
+            ApprovalRequestLifecycle::Approved => {
+                let digest = record
+                    .candidate_grant_scope_digest
+                    .clone()
+                    .ok_or_else(|| anyhow!("approval.request.stale_scope"))?;
+                match self
+                    .authority
+                    .find_reusable_grant(ReusableGrantQuery {
+                        grant_scope_digest: digest,
+                        coverage: input.prepared.reusable_coverage.clone(),
+                        ttl_policy: self.ttl_policy.clone(),
+                        now: input.now,
+                    })
+                    .await?
+                {
+                    ReusableGrantOutcome::Covered(grant) => Ok(
+                        ScopedOutputApprovalAdmission::Authorized(input.prepared.into_request(
+                            ExecutionAuthority::Reusable {
+                                request_id: record.request_id,
+                                grant_id: grant.grant_id,
+                            },
+                            true,
+                        )),
+                    ),
+                    _ => bail!("approval.request.reusable_authority_unavailable"),
+                }
+            }
+            ApprovalRequestLifecycle::Denied
+            | ApprovalRequestLifecycle::Expired
+            | ApprovalRequestLifecycle::Stale
+            | ApprovalRequestLifecycle::Orphaned
+            | ApprovalRequestLifecycle::Consumed => {
+                bail!("approval.request.authority_unavailable")
             }
         }
     }
@@ -524,6 +718,53 @@ fn deterministic_request_id(input: &ScopedApprovalHandoffInput) -> ScopedApprova
     .expect("UUID v5 is lowercase and hyphenated")
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+fn deterministic_output_request_id(
+    input: &ScopedOutputApprovalHandoffInput,
+) -> ScopedApprovalRequestId {
+    let material = format!(
+        "v1\n{}\n{}\n{}\n{}\n{}",
+        input.prepared.execution_id,
+        input.prepared.task_id,
+        input.prepared.session_id,
+        input.turn_id,
+        input.tool_call_id
+    );
+    ScopedApprovalRequestId::parse(
+        &Uuid::new_v5(&OUTPUT_REQUEST_ID_NAMESPACE, material.as_bytes()).to_string(),
+    )
+    .expect("UUID v5 is lowercase and hyphenated")
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn same_output_binding(
+    record: &ScopedApprovalRequestRecord,
+    input: &ScopedOutputApprovalHandoffInput,
+) -> bool {
+    let reusable_allowed = input.prepared.origin == ExecutionOrigin::LocalInteractive
+        && input.ingress.allows_reusable();
+    record.requested_execution_id == input.prepared.execution_id
+        && record.task_id.0.to_string() == input.prepared.task_id
+        && record.session_id.0.to_string() == input.prepared.session_id
+        && record.turn_id == input.turn_id
+        && record.tool_call_id == input.tool_call_id
+        && record.origin == input.prepared.origin
+        && record.tool_name == BROKERED_OUTPUT_TOOL_NAME
+        && record.tool_descriptor_digest == brokered_output_tool_descriptor_digest()
+        && record.risk_classes == BTreeSet::from([RiskClass::WorkspaceWrite])
+        && record.backend == BackendKind::BrokeredInProcess
+        && record.execution_plan_digest == *input.prepared.plan.execution_plan_digest()
+        && record.policy_revision == BROKERED_OUTPUT_POLICY_REVISION
+        && record.candidate_grant_scope_digest
+            == reusable_allowed.then(|| {
+                input
+                    .prepared
+                    .reusable_candidate
+                    .grant_scope_digest()
+                    .clone()
+            })
+}
+
 fn same_recomputed_binding(
     record: &ScopedApprovalRequestRecord,
     input: &ScopedApprovalHandoffInput,
@@ -676,13 +917,20 @@ pub(crate) const fn lifecycle_label(state: ApprovalRequestLifecycle) -> &'static
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sandbox_execution::tests::output_broker::{
+        fixture as output_fixture, ScriptedOutputBroker,
+    };
+    use crate::sandbox_execution::{
+        prepare_brokered_output_approval, BrokeredOutputApprovalContext,
+    };
     use sha2::{Digest, Sha256};
     use zen_agent_adapters::{migrate_approval_authority_v0200, SqliteApprovalAuthorityStore};
     use zen_agent_domain::{
-        CapabilitySet, EnvironmentPolicy, ExecutionIdentity, ExecutionMode, MountAccess, MountRule,
-        NetworkMode, ProcessOperationKind, ProcessPolicy, ResourceBinding, ResourceIdentity,
-        ResourceLimits, RiskAssessment, SandboxControl, SandboxExecutionPlanInput,
-        SandboxRequestIdentity, SecurityDigest,
+        BrokeredOutputPreview, BrokeredOutputPreviewEntry, CapabilitySet, EnvironmentPolicy,
+        ExecutionIdentity, ExecutionMode, MountAccess, MountRule, NetworkMode,
+        ProcessOperationKind, ProcessPolicy, ResourceBinding, ResourceIdentity, ResourceLimits,
+        RiskAssessment, SandboxControl, SandboxExecutionPlanInput, SandboxRequestIdentity,
+        SecurityDigest,
     };
 
     fn digest(fill: char) -> SecurityDigest {
@@ -1001,6 +1249,107 @@ mod tests {
                 .await?,
             0
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pending_output_approval_recomputes_after_restart_and_resumes_once() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let configured = directory.path().join("authority.db");
+        migrate_approval_authority_v0200(&configured).await?;
+        let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            SqliteApprovalAuthorityStore::connect_v0200_fenced(&configured, ttl.clone()).await?,
+        );
+        let now = OffsetDateTime::now_utc();
+        let request = output_fixture();
+        let preview = BrokeredOutputPreview::new(
+            &request.candidate,
+            vec![BrokeredOutputPreviewEntry::new(
+                "result.txt".to_owned(),
+                digest('c'),
+                64,
+            )?],
+        )?;
+        let broker = ScriptedOutputBroker::new(Vec::new())
+            .with_previews(vec![Ok(preview)])
+            .with_plans(vec![Ok(request.plan.clone())]);
+        let prepared = prepare_brokered_output_approval(
+            broker,
+            request.candidate,
+            BrokeredOutputApprovalContext {
+                workspace_id: "workspace-a".to_owned(),
+                workspace_root: "/workspace".into(),
+                session_id: "550e8400-e29b-41d4-a716-446655440002".to_owned(),
+                task_id: "550e8400-e29b-41d4-a716-446655440003".to_owned(),
+                origin: ExecutionOrigin::LocalInteractive,
+                ttl_policy: ttl.clone(),
+                expected_breaker_epoch: 0,
+                cancellation: tokio_util::sync::CancellationToken::new(),
+                now,
+            },
+        )
+        .await?;
+        let ingress = || {
+            TrustedIngressContext::local_loopback_control_plane(
+                "127.0.0.1:50051".parse().unwrap(),
+                Some("127.0.0.1:50052".parse().unwrap()),
+            )
+            .unwrap()
+        };
+        let admission = |prepared| ScopedOutputApprovalHandoffInput {
+            ingress: ingress(),
+            prepared,
+            turn_id: "turn-output".to_owned(),
+            tool_call_id: "call-output".to_owned(),
+            now,
+        };
+        let first_handoff = ScopedApprovalHandoff::new(authority.clone(), ttl.clone());
+        let request_id = match first_handoff
+            .admit_brokered_output(admission(prepared.clone()))
+            .await?
+        {
+            ScopedOutputApprovalAdmission::Waiting(snapshot) => snapshot.request_id,
+            ScopedOutputApprovalAdmission::Authorized(_) => bail!("unexpected authority"),
+        };
+
+        let restarted_handoff = ScopedApprovalHandoff::new(authority.clone(), ttl);
+        match restarted_handoff
+            .admit_brokered_output(admission(prepared.clone()))
+            .await?
+        {
+            ScopedOutputApprovalAdmission::Waiting(snapshot) => {
+                assert_eq!(snapshot.request_id, request_id)
+            }
+            ScopedOutputApprovalAdmission::Authorized(_) => bail!("unexpected authority"),
+        }
+        let pending = authority
+            .get_scoped_request(&ScopedApprovalRequestId::parse(&request_id)?)
+            .await?
+            .unwrap();
+        restarted_handoff
+            .decide_once(
+                &pending,
+                ApprovalDecision::Approve,
+                ingress(),
+                SessionAuthorityRestriction::LocalCapable,
+                "approve output".to_owned(),
+                now + Duration::seconds(1),
+            )
+            .await?;
+        match restarted_handoff
+            .admit_brokered_output(ScopedOutputApprovalHandoffInput {
+                now: now + Duration::seconds(2),
+                ..admission(prepared)
+            })
+            .await?
+        {
+            ScopedOutputApprovalAdmission::Authorized(request) => {
+                assert!(matches!(request.authority, ExecutionAuthority::Once { .. }));
+                assert!(request.reusable_coverage.is_none());
+            }
+            ScopedOutputApprovalAdmission::Waiting(_) => bail!("approved output did not resume"),
+        }
         Ok(())
     }
 }

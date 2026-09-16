@@ -1,8 +1,10 @@
+use std::path::Path;
+
 use async_trait::async_trait;
 use zen_agent_domain::{
-    BrokeredOutputCandidateEvidence, BrokeredOutputPreview, BrokeredOutputStartupReconcileReport,
-    BrokeredOutputStartupReconcileRequest, SandboxRuntimeError, WorkspaceOutputApplyResult,
-    WorkspaceOutputApplyRuntimeRequest,
+    BrokeredOutputApplyPlan, BrokeredOutputCandidateEvidence, BrokeredOutputPreview,
+    BrokeredOutputStartupReconcileReport, BrokeredOutputStartupReconcileRequest,
+    SandboxRuntimeError, WorkspaceOutputApplyResult, WorkspaceOutputApplyRuntimeRequest,
 };
 
 #[async_trait]
@@ -11,6 +13,13 @@ pub trait WorkspaceOutputApplyPort: Send + Sync {
         &self,
         candidate: &BrokeredOutputCandidateEvidence,
     ) -> Result<BrokeredOutputPreview, SandboxRuntimeError>;
+
+    async fn prepare_apply_plan(
+        &self,
+        candidate: &BrokeredOutputCandidateEvidence,
+        workspace_id: &str,
+        workspace_root: &Path,
+    ) -> Result<BrokeredOutputApplyPlan, SandboxRuntimeError>;
 
     async fn apply_once(
         &self,

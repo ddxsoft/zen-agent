@@ -24,7 +24,10 @@ use super::contracts::{
     REASON_RUNTIME_FAILED, REASON_START_AMBIGUOUS, REASON_STATE_CONFLICT,
     REASON_TERMINAL_AUDIT_FAILED,
 };
-use super::output_broker::BrokeredOutputApplyRequest;
+use super::output_broker::{
+    prepare_brokered_output_approval, BrokeredOutputApplyRequest, BrokeredOutputApprovalContext,
+    PreparedBrokeredOutputApproval,
+};
 
 pub(crate) struct EffectAdmissionGate {
     startup_complete: AtomicBool,
@@ -82,7 +85,6 @@ impl CrashSafeExecutionCoordinator {
     }
 
     // M5 tests the exact-plan broker; M6 owns its production approval handoff.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn with_output_broker(mut self, output: Arc<dyn WorkspaceOutputApplyPort>) -> Self {
         self.output = Some(output);
         self
@@ -93,7 +95,7 @@ impl CrashSafeExecutionCoordinator {
         request: BrokeredOutputApplyRequest,
     ) -> Result<CoordinatedOutputApplyResult, CoordinatorError> {
         request
-            .validate_approved_once(self.authority.as_ref(), OffsetDateTime::now_utc())
+            .validate_approved_authority(self.authority.as_ref(), OffsetDateTime::now_utc())
             .await?;
         self.require_local_admission()?;
         self.check_persistent_admission(request.expected_breaker_epoch)
@@ -364,6 +366,22 @@ impl CrashSafeExecutionCoordinator {
         }
     }
 
+    // Task 5 wires the typed protocol projection to this Task 4 backend entrypoint.
+    #[allow(dead_code)]
+    pub(crate) async fn prepare_brokered_output_approval(
+        &self,
+        candidate: zen_agent_domain::BrokeredOutputCandidateEvidence,
+        context: BrokeredOutputApprovalContext,
+    ) -> Result<PreparedBrokeredOutputApproval, CoordinatorError> {
+        let output = self.output.clone().ok_or_else(|| {
+            coordinator_error(
+                CoordinatorErrorCode::Runtime(SandboxErrorCode::BackendUnavailable),
+                REASON_RUNTIME_FAILED,
+            )
+        })?;
+        prepare_brokered_output_approval(output, candidate, context).await
+    }
+
     pub async fn execute_one_shot(
         &self,
         request: CoordinateExecutionRequest,
@@ -577,7 +595,43 @@ impl CrashSafeExecutionCoordinator {
                             .await);
                     }
                 };
+                let output_candidate = if output.exit_code() == 0 {
+                    match self
+                        .runtime
+                        .collect_successful_output_candidate(&mut lease)
+                        .await
+                    {
+                        Ok(candidate) => candidate,
+                        Err(error) => {
+                            if self.terminate_proven(&mut lease).await.is_err() {
+                                return Err(self
+                                    .fail_closed(
+                                        None,
+                                        None,
+                                        request.expected_breaker_epoch,
+                                        REASON_CLEANUP_FAILED,
+                                    )
+                                    .await);
+                            }
+                            self.record_terminal(
+                                &running,
+                                ExecutionAuditState::Failed,
+                                Some(REASON_RUNTIME_FAILED),
+                                request.expected_breaker_epoch,
+                            )
+                            .await?;
+                            return Err(runtime_error(error));
+                        }
+                    }
+                } else {
+                    None
+                };
                 if self.terminate_proven(&mut lease).await.is_err() {
+                    if let (Some(output), Some(candidate)) =
+                        (self.output.as_ref(), output_candidate.as_ref())
+                    {
+                        let _ = output.discard(candidate).await;
+                    }
                     return Err(self
                         .fail_closed(
                             None,
@@ -594,15 +648,30 @@ impl CrashSafeExecutionCoordinator {
                 };
                 let reason =
                     (terminal_state == ExecutionAuditState::Failed).then_some(REASON_NONZERO_EXIT);
-                let execution = self
+                let execution = match self
                     .record_terminal(
                         &running,
                         terminal_state,
                         reason,
                         request.expected_breaker_epoch,
                     )
-                    .await?;
-                Ok(CoordinatedOneShotResult { execution, output })
+                    .await
+                {
+                    Ok(execution) => execution,
+                    Err(error) => {
+                        if let (Some(output), Some(candidate)) =
+                            (self.output.as_ref(), output_candidate.as_ref())
+                        {
+                            let _ = output.discard(candidate).await;
+                        }
+                        return Err(error);
+                    }
+                };
+                Ok(CoordinatedOneShotResult {
+                    execution,
+                    output,
+                    output_candidate,
+                })
             }
             Err(error) => {
                 if self.terminate_proven(&mut lease).await.is_err() {

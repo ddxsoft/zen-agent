@@ -2,9 +2,9 @@ use std::fmt;
 
 use tokio_util::sync::CancellationToken;
 use zen_agent_domain::{
-    ApprovalTtlPolicy, ExecutionIntentRecord, LeaseNonce, LeaseOwnerToken, ProcessSessionHandle,
-    SandboxErrorCode, SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan, SandboxLease,
-    SecurityDigest, WorkspaceOutputApplyResult,
+    ApprovalTtlPolicy, BrokeredOutputCandidateEvidence, ExecutionIntentRecord, LeaseNonce,
+    LeaseOwnerToken, ProcessSessionHandle, SandboxErrorCode, SandboxExecRequest, SandboxExecResult,
+    SandboxExecutionPlan, SandboxLease, SecurityDigest, WorkspaceOutputApplyResult,
 };
 use zen_agent_ports::ExecutionAuthority;
 
@@ -51,6 +51,7 @@ impl fmt::Debug for CoordinateExecutionRequest {
 pub struct CoordinatedOneShotResult {
     pub execution: ExecutionIntentRecord,
     pub output: SandboxExecResult,
+    pub output_candidate: Option<BrokeredOutputCandidateEvidence>,
 }
 
 #[derive(Debug, Clone)]
@@ -68,6 +69,12 @@ impl fmt::Debug for CoordinatedOneShotResult {
             .field(
                 "output_bytes",
                 &(self.output.stdout().len() + self.output.stderr().len()),
+            )
+            .field(
+                "output_candidate",
+                &self.output_candidate.as_ref().map(|candidate| {
+                    (candidate.source_execution_id(), candidate.evidence_digest())
+                }),
             )
             .finish()
     }

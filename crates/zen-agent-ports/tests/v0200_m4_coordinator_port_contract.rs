@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
     BackendHealth, BoundedStdioExchange, BoundedStdioReply, ExecutionAuditState, ExecutionIdentity,
-    ProcessSessionHandle, ReconcileOutcome, ReconcileRequest, SandboxAttestation,
+    ProcessSessionHandle, ReconcileOutcome, ReconcileRequest, SandboxAttestation, SandboxErrorCode,
     SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan, SandboxLease,
     SandboxPrepareRequest, SandboxProbeRequest, SandboxRuntimeError, SandboxStartupReconcileReport,
     SandboxStartupReconcileRequest, SandboxTermination,
@@ -32,6 +32,16 @@ impl SandboxRuntimePort for UnavailableRuntime {
         _: SandboxExecRequest,
     ) -> Result<SandboxExecResult, SandboxRuntimeError> {
         unimplemented!()
+    }
+
+    async fn collect_successful_output_candidate(
+        &self,
+        _: &mut SandboxLease,
+    ) -> Result<Option<zen_agent_domain::BrokeredOutputCandidateEvidence>, SandboxRuntimeError>
+    {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::BackendUnavailable,
+        ))
     }
     async fn activate_process_session(
         &self,

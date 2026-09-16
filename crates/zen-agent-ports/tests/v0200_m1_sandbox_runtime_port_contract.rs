@@ -49,6 +49,16 @@ impl SandboxRuntimePort for UnavailableRuntime {
         ))
     }
 
+    async fn collect_successful_output_candidate(
+        &self,
+        _: &mut SandboxLease,
+    ) -> Result<Option<zen_agent_domain::BrokeredOutputCandidateEvidence>, SandboxRuntimeError>
+    {
+        Err(SandboxRuntimeError::from_code(
+            SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
     async fn activate_process_session(
         &self,
         _lease: &mut SandboxLease,

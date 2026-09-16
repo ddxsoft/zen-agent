@@ -14,6 +14,7 @@ use zen_agent_ports::{
 use super::sandbox_process_bootstrap::{install_recovered_bridge, load_or_create_service_identity};
 use super::sandbox_process_bridge::{McpProcessSessionContext, SandboxProcessBridge};
 use crate::sandbox_execution::{
+    tests::output_broker::{OutputCall, ScriptedOutputBroker},
     tests::support::{
         admitted, fixture, one_shot_fixture_for_operation, process_fixture, snapshot,
         RecordingApprovalAuthorityStore, RuntimeCall, Script, ScriptedSandboxRuntime,
@@ -643,10 +644,14 @@ async fn bridge_is_installed_only_after_empty_startup_recovery() {
     let report = SandboxStartupReconcileReport::new(&request, Vec::new(), 0, 0, 0, 0).unwrap();
     let runtime = ScriptedSandboxRuntime::new(Vec::new(), Vec::new(), Vec::new(), Vec::new())
         .with_startup_reconcile(vec![Ok(report)]);
+    let output = ScriptedOutputBroker::new(Vec::new());
 
-    let bridge = install_recovered_bridge(store, runtime).await.unwrap();
+    let bridge = install_recovered_bridge(store, runtime, output.clone())
+        .await
+        .unwrap();
 
     assert!(bridge.is_ready());
+    assert_eq!(output.calls(), [OutputCall::Reconcile]);
 }
 
 #[tokio::test]
@@ -666,8 +671,9 @@ async fn startup_recovery_more_work_keeps_bridge_uninstalled() {
     let report = SandboxStartupReconcileReport::new(&request, Vec::new(), 0, 0, 0, 0).unwrap();
     let runtime = ScriptedSandboxRuntime::new(Vec::new(), Vec::new(), Vec::new(), Vec::new())
         .with_startup_reconcile(vec![Ok(report)]);
+    let output = ScriptedOutputBroker::new(Vec::new());
 
-    let result = install_recovered_bridge(store, runtime.clone()).await;
+    let result = install_recovered_bridge(store, runtime.clone(), output).await;
 
     assert!(result.is_err());
     assert_eq!(runtime.calls(), [RuntimeCall::ReconcileStartup]);
@@ -770,7 +776,8 @@ async fn internal_bridge_with_real_m3_authority_reaches_one_activation() {
         Vec::new(),
     )
     .with_startup_reconcile(vec![Ok(report)]);
-    let bridge = install_recovered_bridge(store, runtime.clone())
+    let output_broker = ScriptedOutputBroker::new(Vec::new());
+    let bridge = install_recovered_bridge(store, runtime.clone(), output_broker)
         .await
         .unwrap();
 

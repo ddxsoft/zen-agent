@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use zen_agent_domain::{
-    BackendHealth, BoundedStdioExchange, BoundedStdioReply, ProcessSessionHandle, ReconcileOutcome,
-    ReconcileRequest, SandboxAttestation, SandboxExecRequest, SandboxExecResult,
-    SandboxExecutionPlan, SandboxLease, SandboxPrepareRequest, SandboxProbeRequest,
-    SandboxRuntimeError, SandboxStartupReconcileReport, SandboxStartupReconcileRequest,
-    SandboxTermination,
+    BackendHealth, BoundedStdioExchange, BoundedStdioReply, BrokeredOutputCandidateEvidence,
+    ProcessSessionHandle, ReconcileOutcome, ReconcileRequest, SandboxAttestation,
+    SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan, SandboxLease,
+    SandboxPrepareRequest, SandboxProbeRequest, SandboxRuntimeError, SandboxStartupReconcileReport,
+    SandboxStartupReconcileRequest, SandboxTermination,
 };
 
 /// Runtime boundary for enforceable Docker/Windows/Linux sandbox adapters.
@@ -32,6 +32,11 @@ pub trait SandboxRuntimePort: Send + Sync {
         lease: &mut SandboxLease,
         request: SandboxExecRequest,
     ) -> Result<SandboxExecResult, SandboxRuntimeError>;
+
+    async fn collect_successful_output_candidate(
+        &self,
+        lease: &mut SandboxLease,
+    ) -> Result<Option<BrokeredOutputCandidateEvidence>, SandboxRuntimeError>;
 
     async fn activate_process_session(
         &self,

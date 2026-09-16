@@ -815,6 +815,12 @@ impl RuntimeBuilder {
             first_runtime.service_instance(),
             pending_intents,
         )?;
+        let output_broker = Arc::new(
+            zen_agent_adapters::FilesystemWorkspaceOutputBroker::from_docker_service_root_policy(
+                root_policy.clone(),
+                generation,
+            )?,
+        );
         let runtime = if generation == first_generation {
             first_runtime
         } else {
@@ -826,7 +832,9 @@ impl RuntimeBuilder {
                 environment,
             )?
         };
-        let bridge = match install_recovered_bridge(authority, Arc::new(runtime)).await {
+        let bridge = match install_recovered_bridge(authority, Arc::new(runtime), output_broker)
+            .await
+        {
             Ok(bridge) => bridge,
             Err(error) => {
                 tracing::warn!(reason_code = %error, "sandbox startup recovery blocked admission");

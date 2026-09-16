@@ -957,7 +957,7 @@ pub async fn activate_prepared_docker_one_shot<
     match result {
         Ok(result) => {
             prepared.lease_mut().mark_running()?;
-            if result.exit_code() == 0 {
+            if result.exit_code() == 0 && prepared.output_requested() {
                 let tar = match output_control.copy_output(&container_id).await {
                     Ok(tar) => tar,
                     Err(_) => {
