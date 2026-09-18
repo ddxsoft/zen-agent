@@ -25,9 +25,9 @@ use zen_agent_ports::{
     BeginExecutionIntentCommand, BeginExecutionIntentOutcome, BreakerMutationOutcome,
     CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
     EffectAdmissionOutcome, EffectAdmissionSnapshot, GrantRevocationOutcome,
-    OpenAuditBreakerCommand, RepairAuditBreakerCommand, ReusableGrantOutcome, ReusableGrantQuery,
-    RevokeGrantCommand, SandboxRuntimePort, TransitionScopedRequestCommand,
-    TransitionScopedRequestOutcome,
+    OpenAuditBreakerCommand, PendingBrokeredOutputBinding, RepairAuditBreakerCommand,
+    ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand, SandboxRuntimePort,
+    TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
 };
 
 use super::super::CoordinateExecutionRequest;
@@ -37,6 +37,7 @@ pub(crate) enum StoreCall {
     LoadAdmission,
     VerifyStartup,
     ListRecovery(usize),
+    ListLiveOutput(usize),
     GetExecution,
     Admission,
     Begin,
@@ -71,6 +72,7 @@ pub(crate) struct RecordingApprovalAuthorityStore {
     loaded_admission: Mutex<VecDeque<Script<EffectAdmissionSnapshot>>>,
     startup_health: Mutex<VecDeque<Script<BreakerMutationOutcome>>>,
     recovery_pages: Mutex<VecDeque<Script<Vec<zen_agent_domain::ExecutionIntentRecord>>>>,
+    live_output_bindings: Mutex<Vec<PendingBrokeredOutputBinding>>,
     executions: Mutex<VecDeque<Script<Option<zen_agent_domain::ExecutionIntentRecord>>>>,
 }
 
@@ -92,6 +94,7 @@ impl RecordingApprovalAuthorityStore {
             loaded_admission: Mutex::new(VecDeque::new()),
             startup_health: Mutex::new(VecDeque::new()),
             recovery_pages: Mutex::new(VecDeque::new()),
+            live_output_bindings: Mutex::new(Vec::new()),
             executions: Mutex::new(VecDeque::new()),
         })
     }
@@ -113,6 +116,14 @@ impl RecordingApprovalAuthorityStore {
 
     pub(crate) fn calls(&self) -> Vec<StoreCall> {
         self.calls.lock().unwrap().clone()
+    }
+
+    pub(crate) fn with_live_output_bindings(
+        mut self: Arc<Self>,
+        bindings: Vec<PendingBrokeredOutputBinding>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self).unwrap().live_output_bindings = Mutex::new(bindings);
+        self
     }
 
     pub(crate) fn advance_commands(&self) -> Vec<AdvanceExecutionCommand> {
@@ -139,6 +150,42 @@ impl ApprovalAuthorityStorePort for RecordingApprovalAuthorityStore {
         _: ScopedApprovalRequestRecord,
     ) -> Result<CreateScopedApprovalOutcome> {
         Err(anyhow!("unexpected create_scoped_request call"))
+    }
+    async fn create_scoped_output_request(
+        &self,
+        _: ScopedApprovalRequestRecord,
+        _: PendingBrokeredOutputBinding,
+    ) -> Result<CreateScopedApprovalOutcome> {
+        Err(anyhow!("unexpected create_scoped_output_request call"))
+    }
+    async fn get_pending_output_binding(
+        &self,
+        _: &ScopedApprovalRequestId,
+    ) -> Result<Option<PendingBrokeredOutputBinding>> {
+        Err(anyhow!("unexpected get_pending_output_binding call"))
+    }
+    async fn list_live_output_bindings(
+        &self,
+        limit: usize,
+        _: OffsetDateTime,
+    ) -> Result<Vec<PendingBrokeredOutputBinding>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(StoreCall::ListLiveOutput(limit));
+        Ok(self.live_output_bindings.lock().unwrap().clone())
+    }
+    async fn list_expired_pending_output_requests(
+        &self,
+        _: usize,
+        _: OffsetDateTime,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        Err(anyhow!(
+            "unexpected list_expired_pending_output_requests call"
+        ))
+    }
+    async fn retire_expired_output_binding(&self, _: &ScopedApprovalRequestId) -> Result<bool> {
+        Err(anyhow!("unexpected retire_expired_output_binding call"))
     }
     async fn get_scoped_request(
         &self,

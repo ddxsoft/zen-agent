@@ -111,6 +111,13 @@ pub fn project_readiness(
                 )
             }),
     );
+    if let Some(sandbox) = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "sandbox.execution" && check.category == "sandbox")
+    {
+        fields.push(field("sandbox", bounded_sandbox_readiness(sandbox)));
+    }
     fields.extend(
         snapshot
             .next_actions
@@ -144,6 +151,42 @@ pub fn project_readiness(
         fields,
         reason_codes,
     })
+}
+
+fn bounded_sandbox_readiness(check: &zen_agent_client::ReadinessCheckSnapshot) -> String {
+    let evidence = serde_json::from_str::<serde_json::Value>(&check.evidence_json)
+        .unwrap_or(serde_json::Value::Null);
+    let label = |key: &str, allowed: &[&str]| {
+        evidence
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| allowed.contains(value))
+            .unwrap_or("unknown")
+            .to_owned()
+    };
+    let epoch = evidence
+        .get("runtime_epoch")
+        .and_then(serde_json::Value::as_u64)
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "unknown".to_owned());
+    format!(
+        "backend={} authority={} schema={} epoch={} breaker={} incidents={} image={} cli={} daemon={} broker={} recovery={}",
+        label("backend", &["docker", "windows_native", "linux_native"]),
+        label("authority_store_state", &["ready", "unavailable", "unknown"]),
+        label("authority_schema", &["v0.20.0-m6"]),
+        epoch,
+        label("audit_breaker_state", &["closed", "open", "unknown"]),
+        evidence
+            .get("unresolved_incidents")
+            .and_then(serde_json::Value::as_u64)
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "unknown".to_owned()),
+        label("image_state", &["available", "stale", "unavailable", "unknown"]),
+        label("docker_cli_state", &["ready", "unavailable", "unknown"]),
+        label("docker_daemon_state", &["ready", "unavailable", "unknown"]),
+        label("output_broker_state", &["ready", "unavailable", "unknown"]),
+        label("startup_recovery_state", &["complete", "incomplete", "unknown"]),
+    )
 }
 
 pub fn project_skill_catalog_status(

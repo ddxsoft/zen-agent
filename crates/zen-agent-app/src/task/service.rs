@@ -521,7 +521,8 @@ where
 
         if resolution.approval_state == "APPROVED"
             && (resolution.policy_tool_action.is_some()
-                || resolution.scoped_process_continuation.is_some())
+                || resolution.scoped_process_continuation.is_some()
+                || resolution.scoped_output_request_id.is_some())
         {
             return self
                 .approved_tool_continuation_runner

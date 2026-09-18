@@ -78,6 +78,7 @@ pub(crate) struct RegisteredToolExecutionOutcome {
 #[derive(Debug, Clone)]
 pub(crate) enum RegisteredToolExecutionResult {
     Executed(RegisteredToolExecutionOutcome),
+    WaitingApproval(ApprovalRequestSnapshot),
     Failed(ToolCallFailureOutcome),
 }
 
@@ -491,6 +492,7 @@ pub(crate) struct ApprovalResponseResolution {
     pub policy_tool_action: Option<ApprovalPolicyToolAction>,
     pub scoped_process_continuation:
         Option<crate::app::scoped_approval_handoff::PreparedSandboxContinuation>,
+    pub scoped_output_request_id: Option<zen_agent_domain::ScopedApprovalRequestId>,
     pub next_sequence_no: i64,
 }
 
@@ -509,6 +511,11 @@ pub(crate) struct ApprovalPolicyToolAction {
 pub(crate) struct ApprovedToolContinuationPreparation {
     pub task: TaskRecord,
     pub next_sequence_no: i64,
+}
+
+pub(crate) struct ApprovedOutputContinuation {
+    pub outcome: RegisteredToolExecutionOutcome,
+    pub completion_mode: String,
 }
 
 #[derive(Debug, Clone)]

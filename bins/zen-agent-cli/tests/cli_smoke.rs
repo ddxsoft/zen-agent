@@ -1492,6 +1492,42 @@ async fn cli_formats_hook_readiness_surface() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn cli_readiness_shows_bounded_sandbox_facts_without_raw_payload() {
+    let mut snapshot = zen_agent_cli::client::ReadinessSnapshot::for_test_blocked();
+    snapshot.checks = vec![zen_agent_cli::client::ReadinessCheckSnapshot {
+        check_id: "sandbox.execution".to_owned(),
+        category: "sandbox".to_owned(),
+        state: "blocked".to_owned(),
+        reason_code: "readiness.sandbox.image_stale".to_owned(),
+        message: "immutable sandbox image identity is stale".to_owned(),
+        evidence_json: serde_json::json!({
+            "backend": "docker",
+            "authority_store_state": "ready",
+            "authority_schema": "v0.20.0-m6",
+            "runtime_epoch": 9,
+            "audit_breaker_state": "closed",
+            "unresolved_incidents": 0,
+            "image_state": "stale",
+            "docker_cli_state": "ready",
+            "docker_daemon_state": "ready",
+            "output_broker_state": "ready",
+            "startup_recovery_state": "complete",
+            "secret": "sk-live-hidden",
+            "host_path": "C:\\secret\\outside"
+        })
+        .to_string(),
+        next_action: None,
+    }];
+    let output = zen_agent_cli::format_readiness(&snapshot);
+    assert!(output.contains("sandbox: backend=docker"));
+    assert!(output.contains("authority=ready"));
+    assert!(output.contains("epoch=9"));
+    assert!(output.contains("image=stale"));
+    assert!(!output.contains("sk-live-hidden"));
+    assert!(!output.contains("C:\\secret\\outside"));
+}
+
 #[tokio::test]
 async fn status_command_reports_runtime_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

@@ -1,0 +1,41 @@
+{
+  "sandbox": {
+    "enabled": false,
+    "security_schema_revision": "v0.20.0-m2",
+    "fallback": "deny",
+    "routing": {
+      "local_interactive": "native_preferred",
+      "acp": "native_preferred",
+      "channel": "docker_required",
+      "scheduler": "docker_required",
+      "untrusted_extension": "docker_required",
+      "local_executable": "docker_required",
+      "mcp_stdio": "docker_required"
+    },
+    "docker": null,
+    "windows_native": null,
+    "linux_native": null,
+    "host_elevation": null
+  },
+  "approval": {
+    "enabled": false,
+    "preset": "supervised",
+    "request_ttl_seconds": 600,
+    "default_decision_on_timeout": "deny",
+    "allowed_scopes": ["once", "session", "exact_rule"],
+    "session_grant_ttl_seconds": 28800,
+    "exact_rule_grant_ttl_seconds": 86400,
+    "require_execution_audit": true,
+    "background_without_operator": "deny",
+    "risk_rules": {
+      "read": "allow",
+      "workspace_write": "approve",
+      "process_execute": "approve",
+      "network": "approve_once",
+      "install": "approve_once",
+      "destructive": "approve_once",
+      "credential_access": "deny",
+      "host_elevation": "approve_once"
+    }
+  }
+}

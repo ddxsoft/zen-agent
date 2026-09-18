@@ -205,6 +205,7 @@ pub(crate) type McpPkceCallbackSessionStore =
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
+    pub sandbox_readiness_provider: Arc<crate::readiness::snapshot::SandboxReadinessProvider>,
     pub scoped_approval_handoff: Option<Arc<ScopedApprovalHandoff>>,
     pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
@@ -649,6 +650,7 @@ impl RuntimeServices {
             task_events: handles.task_events.clone(),
             approvals: handles.approvals.clone(),
             scoped_approvals: options.scoped_approval_handoff.clone(),
+            sandbox_process_bridge: options.sandbox_process_bridge.clone(),
             tool_calls: handles.tool_calls.clone(),
             sessions: handles.sessions.clone(),
             background_jobs: handles.background_jobs.clone(),
@@ -3905,18 +3907,41 @@ impl RuntimeArchitecture {
         &self,
         input: crate::app::core_types::ApprovalResponseResolutionInput,
     ) -> anyhow::Result<crate::app::core_types::ApprovalResponseResolution> {
-        let (session_id, turn_id) = self
+        let (session_id, turn_id, recoverable_output_task) = self
             .services
             .task
             .approval_turn_binding(&input.approval_request_id)
             .await?;
-        let turn_context = self
+        let mut turn_context = self
             .turn_cancellations
             .context(&session_id.0.to_string(), &turn_id)?;
-        self.services
+        let mut recovered = false;
+        if turn_context.is_none() {
+            if let Some(task_id) = recoverable_output_task {
+                turn_context = Some(self.turn_cancellations.register(
+                    crate::session::cancellation::TurnKey {
+                        session_id: session_id.0.to_string(),
+                        turn_id: turn_id.clone(),
+                    },
+                    task_id.0.to_string(),
+                )?);
+                recovered = true;
+            }
+        }
+        let result = self
+            .services
             .task
             .resolve_approval_response(input, turn_context)
-            .await
+            .await;
+        if recovered && result.is_err() {
+            if let Some(context) = self
+                .turn_cancellations
+                .context(&session_id.0.to_string(), &turn_id)?
+            {
+                self.turn_cancellations.abandon(&context);
+            }
+        }
+        result
     }
 
     pub(crate) async fn complete_resolved_approval_without_tool_continuation(
@@ -3953,6 +3978,20 @@ impl RuntimeArchitecture {
         self.services
             .task
             .prepare_approved_tool_continuation(resolution)
+            .await
+    }
+
+    pub(crate) async fn continue_approved_brokered_output(
+        &self,
+        resolution: crate::app::core_types::ApprovalResponseResolution,
+    ) -> anyhow::Result<crate::app::core_types::ApprovedOutputContinuation> {
+        let request_id = resolution
+            .scoped_output_request_id
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("approval.output.request_missing"))?;
+        self.services
+            .task
+            .continue_approved_brokered_output(&request_id, resolution)
             .await
     }
 
@@ -4107,7 +4146,7 @@ impl RuntimeArchitecture {
         &self,
         executor: &dyn crate::app::contracts::PromptSubmitExecutor,
         input: crate::app::core_types::ApprovedToolContinuationInput,
-    ) -> anyhow::Result<crate::app::core_types::RegisteredToolExecutionOutcome> {
+    ) -> anyhow::Result<crate::app::core_types::RegisteredToolCallAppOutcome> {
         self.services
             .prompt_execution
             .execute_approved_tool_call(executor, input)

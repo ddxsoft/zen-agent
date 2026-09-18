@@ -86,8 +86,9 @@ pub use approval_authority_store::{
     BeginExecutionIntentOutcome, BreakerMutationOutcome, CreateScopedApprovalOutcome,
     DecideScopedApprovalCommand, DecideScopedApprovalOutcome, EffectAdmissionOutcome,
     EffectAdmissionSnapshot, ExecutionAuthority, GrantRevocationOutcome, OpenAuditBreakerCommand,
-    RepairAuditBreakerCommand, ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand,
-    TransitionScopedRequestCommand, TransitionScopedRequestOutcome, MAX_RECOVERY_CANDIDATE_LIMIT,
+    PendingBrokeredOutputBinding, RepairAuditBreakerCommand, ReusableGrantOutcome,
+    ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
+    TransitionScopedRequestOutcome, MAX_RECOVERY_CANDIDATE_LIMIT,
 };
 pub use approval_request_store::{ApprovalRequestStorePort, ApprovalResolutionAttempt};
 pub use autonomy_store::AutonomyStorePort;

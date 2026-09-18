@@ -163,6 +163,19 @@ impl SandboxProcessBridge {
         self.coordinator.apply_brokered_output(request).await
     }
 
+    pub(crate) async fn discard_brokered_output_candidate(
+        &self,
+        candidate: &zen_agent_domain::BrokeredOutputCandidateEvidence,
+    ) -> anyhow::Result<()> {
+        self.coordinator
+            .output
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("sandbox.output_broker_unavailable"))?
+            .discard(candidate)
+            .await
+            .map_err(anyhow::Error::from)
+    }
+
     pub(crate) async fn execute_shell_one_shot(
         &self,
         request: CoordinateExecutionRequest,

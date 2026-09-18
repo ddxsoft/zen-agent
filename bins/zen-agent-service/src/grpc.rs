@@ -39,6 +39,7 @@ use zen_agent_app::{
     McpOperatorOAuthRegistrationSummary, ProviderCheckRequest as AppProviderCheckRequest,
     ProviderCheckRunInput, ProviderCheckRunOutput, ProviderCheckRunner,
     ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
+    ConstrainedProcessDescriptorRegistrationForTest,
     SandboxRuntimeBootstrapConfig, SchedulerHealthState as AppSchedulerHealthState,
     SchedulerLeaseState as AppSchedulerLeaseState,
     SchedulerOperationSnapshot as AppSchedulerOperationSnapshot, SchedulerOperationsService,
@@ -703,12 +704,13 @@ impl ProviderCheckRunner for AnthropicProviderCheckRunner {
 
 impl ControlPlaneGrpc {
     pub async fn new(config: &ResolvedServiceConfig) -> Result<Self> {
-        Self::new_with_feishu_transport_override(config, None).await
+        Self::new_with_test_overrides(config, None, None).await
     }
 
-    async fn new_with_feishu_transport_override(
+    async fn new_with_test_overrides(
         config: &ResolvedServiceConfig,
         feishu_transport_override: Option<Arc<dyn FeishuOutboundTransportPort + Send + Sync>>,
+        constrained_descriptor: Option<ConstrainedProcessDescriptorRegistrationForTest>,
     ) -> Result<Self> {
         let initial_status = config.chat_model.provider_status();
         let provider_profiles = match (&config.sandbox, &config.approval) {
@@ -931,6 +933,9 @@ impl ControlPlaneGrpc {
                     sandbox: sandbox.clone(),
                     approval: approval.clone(),
                 });
+        }
+        if let Some(registration) = constrained_descriptor {
+            app_builder = app_builder.with_constrained_process_descriptor_for_test(registration);
         }
         if let Some(policy) = config.calibration_rollout_policy.clone() {
             app_builder = app_builder.with_calibration_rollout_policy(policy);
@@ -7071,8 +7076,8 @@ pub async fn serve_with_listener_shutdown_and_config<F>(
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    serve_with_listener_shutdown_config_and_feishu_transport_override(
-        listener, config, None, shutdown,
+    serve_with_listener_shutdown_config_and_test_overrides(
+        listener, config, None, None, shutdown,
     )
     .await
 }
@@ -7087,27 +7092,52 @@ pub async fn serve_with_listener_shutdown_config_and_feishu_transport_for_test<F
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    serve_with_listener_shutdown_config_and_feishu_transport_override(
+    serve_with_listener_shutdown_config_and_test_overrides(
         listener,
         config,
         Some(transport),
+        None,
         shutdown,
     )
     .await
 }
 
-async fn serve_with_listener_shutdown_config_and_feishu_transport_override<F>(
+#[doc(hidden)]
+pub async fn serve_with_listener_shutdown_config_and_constrained_descriptor_for_test<F>(
     listener: TcpListener,
     config: ResolvedServiceConfig,
-    feishu_transport_override: Option<Arc<dyn FeishuOutboundTransportPort + Send + Sync>>,
+    descriptor: ConstrainedProcessDescriptorRegistrationForTest,
     shutdown: F,
 ) -> Result<()>
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    let mut grpc =
-        ControlPlaneGrpc::new_with_feishu_transport_override(&config, feishu_transport_override)
-            .await?;
+    serve_with_listener_shutdown_config_and_test_overrides(
+        listener,
+        config,
+        None,
+        Some(descriptor),
+        shutdown,
+    )
+    .await
+}
+
+async fn serve_with_listener_shutdown_config_and_test_overrides<F>(
+    listener: TcpListener,
+    config: ResolvedServiceConfig,
+    feishu_transport_override: Option<Arc<dyn FeishuOutboundTransportPort + Send + Sync>>,
+    constrained_descriptor: Option<ConstrainedProcessDescriptorRegistrationForTest>,
+    shutdown: F,
+) -> Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let mut grpc = ControlPlaneGrpc::new_with_test_overrides(
+        &config,
+        feishu_transport_override,
+        constrained_descriptor,
+    )
+    .await?;
     grpc.control_plane_listener = listener.local_addr()?;
     let approval_expiry = ApprovalExpirySupervisor::start(grpc.app.clone()).await?;
     let approval_expiry_stop_for_shutdown = approval_expiry.stop_signal();

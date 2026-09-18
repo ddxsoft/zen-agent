@@ -545,6 +545,20 @@ impl StaticToolRegistry {
             ]),
         }
     }
+
+    #[doc(hidden)]
+    pub fn for_v0_17_m2_with_skill_discovery_and_fixture(enabled: bool, fixture: ToolSpec) -> Self {
+        Self {
+            inner: CompositeToolRegistry::from_sources(vec![
+                StaticNativeToolRegistry::for_v0_17_m2_with_skill_discovery(enabled).into_source(),
+                LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
+                ToolRegistrySource {
+                    source_name: "m6.fixture_only".to_owned(),
+                    tools: vec![fixture],
+                },
+            ]),
+        }
+    }
 }
 
 impl Default for StaticToolRegistry {

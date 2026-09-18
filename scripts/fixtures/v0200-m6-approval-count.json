@@ -1,0 +1,20 @@
+{
+  "schema_revision": "v0.20.0-m6-approval-count-v1",
+  "corpus_id": "m6-minimal-scoped-approval",
+  "workspace_id": "workspace-m6-count",
+  "session_id": "session-m6-count",
+  "steps": [
+    { "id": "P1", "family": "constrained_snapshot_test", "expected_new_approvals": 1 },
+    { "id": "W1", "family": "brokered_workspace_write", "expected_new_approvals": 1 },
+    { "id": "P2", "family": "constrained_snapshot_test", "expected_new_approvals": 0 },
+    { "id": "W2", "family": "brokered_workspace_write", "expected_new_approvals": 0 }
+  ],
+  "negative_variants": [
+    "zero_first_approval",
+    "merged_process_and_write_grant",
+    "cross_workspace_reuse",
+    "cross_session_reuse",
+    "opaque_rw_process_reuse",
+    "high_risk_reuse"
+  ]
+}

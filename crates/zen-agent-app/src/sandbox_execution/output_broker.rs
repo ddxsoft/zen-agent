@@ -81,9 +81,19 @@ impl BrokeredOutputApplyRequest {
             || !approval.risk_classes.contains(&RiskClass::WorkspaceWrite)
             || approval.backend != BackendKind::BrokeredInProcess
             || approval.tool_name != "brokered.output.apply"
-            || approval.candidate_grant_scope_digest.is_some()
-            || approval.candidate_grant_scope_json.is_some()
             || now >= approval.expires_at
+        {
+            return Err(admission_denied());
+        }
+        let binding = store
+            .get_pending_output_binding(request_id)
+            .await
+            .map_err(|_| admission_denied())?
+            .ok_or_else(admission_denied)?;
+        if binding.candidate() != &self.candidate
+            || binding.workspace_id() != self.plan.workspace_id()
+            || binding.workspace_root().to_str() != Some(self.plan.workspace_root().display_path())
+            || now >= binding.expires_at()
         {
             return Err(admission_denied());
         }

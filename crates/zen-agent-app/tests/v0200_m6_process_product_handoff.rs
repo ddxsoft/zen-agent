@@ -79,3 +79,36 @@ fn legacy_process_denials_remain_after_the_typed_continuation_branch() {
         .unwrap();
     assert!(typed < shell && shell < denial && denial < legacy);
 }
+
+#[test]
+fn constrained_process_candidate_enters_independent_output_approval_wait() {
+    let tool = include_str!("../src/app/services/tool.rs");
+    let continuation_start = tool
+        .find("async fn execute_scoped_process_continuation")
+        .unwrap();
+    let continuation_end = tool[continuation_start..]
+        .find("async fn admit_constrained_process")
+        .map(|offset| continuation_start + offset)
+        .unwrap();
+    let continuation = &tool[continuation_start..continuation_end];
+    assert!(continuation.contains("coordinated.output_candidate"));
+    let execution_start = tool.find("async fn execute_allowed_tool_request").unwrap();
+    let execution_end = tool[execution_start..]
+        .find("async fn execute_memory_recall_tool")
+        .map(|offset| execution_start + offset)
+        .unwrap();
+    let execution = &tool[execution_start..execution_end];
+    assert!(execution.contains("admit_brokered_output"));
+    assert!(execution.contains("RegisteredToolExecutionResult::WaitingApproval"));
+    assert!(execution.contains("request_scoped_process_approval"));
+}
+
+#[test]
+fn approved_output_response_rebuilds_from_binding_and_uses_production_broker() {
+    let task = include_str!("../src/app/services/task.rs");
+    assert!(task.contains("get_pending_output_binding"));
+    assert!(task.contains("prepare_brokered_output_approval"));
+    assert!(task.contains("resume_brokered_output"));
+    assert!(task.contains("apply_brokered_output"));
+    assert!(task.contains("discard_brokered_output_candidate"));
+}

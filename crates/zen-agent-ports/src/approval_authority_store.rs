@@ -2,13 +2,14 @@
 
 use anyhow::{bail, Result};
 use async_trait::async_trait;
+use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
 use zen_agent_domain::{
     ApprovalGrantId, ApprovalGrantRecord, ApprovalRequestLifecycle, ApprovalScope,
-    ApprovalTtlPolicy, AuditBreakerHealth, ExecutionAuditState, ExecutionIdentity,
-    ExecutionIntentRecord, GrantCoverageRequest, LeaseNonce, LeaseOwnerToken,
+    ApprovalTtlPolicy, AuditBreakerHealth, BrokeredOutputCandidateEvidence, ExecutionAuditState,
+    ExecutionIdentity, ExecutionIntentRecord, GrantCoverageRequest, LeaseNonce, LeaseOwnerToken,
     PreparedEvidenceRecord, ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest,
-    TaskId,
+    SessionId, TaskId, ToolCallId,
 };
 
 pub const MAX_RECOVERY_CANDIDATE_LIMIT: usize = 256;
@@ -31,6 +32,107 @@ pub enum CreateScopedApprovalOutcome {
     Created(ScopedApprovalRequestRecord),
     Duplicate(ScopedApprovalRequestRecord),
     Conflict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingBrokeredOutputBinding {
+    request_id: ScopedApprovalRequestId,
+    candidate: BrokeredOutputCandidateEvidence,
+    workspace_id: String,
+    workspace_root: PathBuf,
+    session_id: SessionId,
+    task_id: TaskId,
+    process_tool_call_id: ToolCallId,
+    provider_tool_call_id: Option<String>,
+    completion_mode: String,
+    expires_at: OffsetDateTime,
+}
+
+impl PendingBrokeredOutputBinding {
+    pub fn new(
+        request_id: ScopedApprovalRequestId,
+        candidate: BrokeredOutputCandidateEvidence,
+        workspace_id: String,
+        workspace_root: PathBuf,
+        session_id: SessionId,
+        task_id: TaskId,
+        process_tool_call_id: ToolCallId,
+        provider_tool_call_id: Option<String>,
+        completion_mode: String,
+        expires_at: OffsetDateTime,
+    ) -> Result<Self> {
+        if workspace_id.is_empty()
+            || workspace_id.len() > 256
+            || workspace_id.trim() != workspace_id
+            || workspace_id.chars().any(char::is_control)
+            || workspace_root.to_str().is_none()
+            || !(workspace_root.is_absolute()
+                || workspace_root
+                    .to_str()
+                    .is_some_and(|path| path.starts_with('/')))
+            || !matches!(completion_mode.as_str(), "tool_prompt" | "model_turn_loop")
+            || provider_tool_call_id.as_ref().is_some_and(|id| {
+                id.is_empty() || id.len() > 256 || id.chars().any(char::is_control)
+            })
+        {
+            bail!("pending output binding has invalid workspace identity");
+        }
+        Ok(Self {
+            request_id,
+            candidate,
+            workspace_id,
+            workspace_root,
+            session_id,
+            task_id,
+            process_tool_call_id,
+            provider_tool_call_id,
+            completion_mode,
+            expires_at,
+        })
+    }
+
+    pub fn validate_request(&self, request: &ScopedApprovalRequestRecord) -> Result<()> {
+        if request.request_id != self.request_id
+            || request.session_id != self.session_id
+            || request.task_id != self.task_id
+            || request.expires_at != self.expires_at
+            || request.tool_name != "brokered.output.apply"
+        {
+            bail!("pending output binding does not match scoped request");
+        }
+        Ok(())
+    }
+
+    pub fn request_id(&self) -> &ScopedApprovalRequestId {
+        &self.request_id
+    }
+    pub fn candidate(&self) -> &BrokeredOutputCandidateEvidence {
+        &self.candidate
+    }
+    pub fn workspace_id(&self) -> &str {
+        &self.workspace_id
+    }
+    pub fn workspace_root(&self) -> &Path {
+        &self.workspace_root
+    }
+    pub fn session_id(&self) -> &SessionId {
+        &self.session_id
+    }
+    pub fn task_id(&self) -> &TaskId {
+        &self.task_id
+    }
+    pub fn process_tool_call_id(&self) -> &ToolCallId {
+        &self.process_tool_call_id
+    }
+    pub fn provider_tool_call_id(&self) -> Option<&str> {
+        self.provider_tool_call_id.as_deref()
+    }
+    pub fn completion_mode(&self) -> &str {
+        &self.completion_mode
+    }
+    pub fn expires_at(&self) -> OffsetDateTime {
+        self.expires_at
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -245,6 +347,29 @@ pub trait ApprovalAuthorityStorePort: Send + Sync {
         &self,
         request: ScopedApprovalRequestRecord,
     ) -> Result<CreateScopedApprovalOutcome>;
+    async fn create_scoped_output_request(
+        &self,
+        request: ScopedApprovalRequestRecord,
+        binding: PendingBrokeredOutputBinding,
+    ) -> Result<CreateScopedApprovalOutcome>;
+    async fn get_pending_output_binding(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+    ) -> Result<Option<PendingBrokeredOutputBinding>>;
+    async fn list_live_output_bindings(
+        &self,
+        limit: usize,
+        now: OffsetDateTime,
+    ) -> Result<Vec<PendingBrokeredOutputBinding>>;
+    async fn list_expired_pending_output_requests(
+        &self,
+        limit: usize,
+        now: OffsetDateTime,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>>;
+    async fn retire_expired_output_binding(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+    ) -> Result<bool>;
     async fn get_scoped_request(
         &self,
         request_id: &ScopedApprovalRequestId,

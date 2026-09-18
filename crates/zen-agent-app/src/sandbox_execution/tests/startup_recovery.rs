@@ -1,13 +1,17 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 use zen_agent_domain::{
     AuditBreakerHealth, BrokeredOutputStartupReconcileReport, ExecutionAuditState,
     ExecutionEffectKind, ExecutionIdentity, SandboxErrorCode, SandboxRuntimeError,
-    SandboxStartupReconcileReport, SandboxStartupReconcileRequest, StartupClaimDisposition,
-    StartupClaimOutcome, StartupRecoveryEntry,
+    SandboxStartupReconcileReport, SandboxStartupReconcileRequest, ScopedApprovalRequestId,
+    SessionId, StartupClaimDisposition, StartupClaimOutcome, StartupRecoveryEntry, TaskId,
+    ToolCallId,
 };
-use zen_agent_ports::{AdvanceExecutionOutcome, BreakerMutationOutcome};
+use zen_agent_ports::{
+    AdvanceExecutionOutcome, BreakerMutationOutcome, PendingBrokeredOutputBinding,
+};
 
 use super::output_broker::{fixture as output_fixture, OutputCall, ScriptedOutputBroker};
 use super::support::{
@@ -19,6 +23,95 @@ use crate::sandbox_execution::{
 };
 
 const RECOVERY_FAILED: &str = "approval.execution_recovery_failed";
+
+#[tokio::test]
+async fn pending_output_binding_requires_a_recovery_broker() {
+    let pending = output_fixture();
+    let binding = PendingBrokeredOutputBinding::new(
+        ScopedApprovalRequestId::new(),
+        pending.candidate,
+        "workspace-m6".to_owned(),
+        PathBuf::from("/workspace"),
+        SessionId(uuid::Uuid::new_v4()),
+        TaskId(uuid::Uuid::new_v4()),
+        ToolCallId(uuid::Uuid::new_v4()),
+        None,
+        "tool_prompt".to_owned(),
+        time::OffsetDateTime::now_utc() + time::Duration::minutes(5),
+    )
+    .unwrap();
+    let store = RecordingApprovalAuthorityStore::new(
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        vec![Script::Value(BreakerMutationOutcome::Updated(snapshot(
+            AuditBreakerHealth::Open,
+            1,
+        )))],
+    )
+    .with_startup_recovery(
+        vec![Script::Value(snapshot(AuditBreakerHealth::Closed, 0))],
+        vec![Script::Value(BreakerMutationOutcome::AlreadyApplied(
+            snapshot(AuditBreakerHealth::Closed, 0),
+        ))],
+        vec![Script::Value(Vec::new())],
+        Vec::new(),
+    )
+    .with_live_output_bindings(vec![binding]);
+    let runtime = ScriptedSandboxRuntime::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let coordinator = CrashSafeExecutionCoordinator::new(
+        store.clone(),
+        runtime,
+        Arc::new(EffectAdmissionGate::new()),
+    );
+
+    assert!(coordinator.recover_startup(256).await.is_err());
+    assert!(store.calls().contains(&StoreCall::ListLiveOutput(256)));
+}
+
+#[tokio::test]
+async fn pending_output_binding_is_forwarded_to_broker_inventory() {
+    let pending = output_fixture();
+    let candidate = pending.candidate;
+    let binding = PendingBrokeredOutputBinding::new(
+        ScopedApprovalRequestId::new(),
+        candidate.clone(),
+        "workspace-m6".to_owned(),
+        PathBuf::from("/workspace"),
+        SessionId(uuid::Uuid::new_v4()),
+        TaskId(uuid::Uuid::new_v4()),
+        ToolCallId(uuid::Uuid::new_v4()),
+        None,
+        "tool_prompt".to_owned(),
+        time::OffsetDateTime::now_utc() + time::Duration::minutes(5),
+    )
+    .unwrap();
+    let store =
+        RecordingApprovalAuthorityStore::new(Vec::new(), Vec::new(), Vec::new(), Vec::new())
+            .with_startup_recovery(
+                vec![Script::Value(snapshot(AuditBreakerHealth::Closed, 0))],
+                vec![Script::Value(BreakerMutationOutcome::AlreadyApplied(
+                    snapshot(AuditBreakerHealth::Closed, 0),
+                ))],
+                vec![Script::Value(Vec::new()), Script::Value(Vec::new())],
+                Vec::new(),
+            )
+            .with_live_output_bindings(vec![binding]);
+    let runtime = ScriptedSandboxRuntime::new(Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        .with_startup_reconcile(vec![Ok(complete_report(&[], 0, 0))]);
+    let output = ScriptedOutputBroker::new(Vec::new());
+    let coordinator =
+        CrashSafeExecutionCoordinator::new(store, runtime, Arc::new(EffectAdmissionGate::new()))
+            .with_output_broker(output.clone());
+
+    let summary = coordinator.recover_startup(256).await.unwrap();
+
+    assert!(summary.startup_complete);
+    assert_eq!(
+        output.reconciled_pending_sources(),
+        vec![vec![candidate.source_execution_id().to_string()]]
+    );
+}
 
 #[tokio::test]
 async fn process_recovery_never_receives_output_apply_evidence() {

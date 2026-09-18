@@ -715,11 +715,14 @@ impl PromptExecutionEngine {
         &self,
         executor: &dyn PromptSubmitExecutor,
         input: ApprovedToolContinuationInput,
-    ) -> Result<RegisteredToolExecutionOutcome> {
+    ) -> Result<RegisteredToolCallAppOutcome> {
         let turn_context = input.turn_context.clone();
         let fallback_task = input.task.clone();
         let mut outcome = match executor.execute_approved_tool_call(input).await? {
             RegisteredToolExecutionResult::Executed(outcome) => outcome,
+            RegisteredToolExecutionResult::WaitingApproval(approval) => {
+                return Ok(RegisteredToolCallAppOutcome::WaitingApproval(approval));
+            }
             RegisteredToolExecutionResult::Failed(failure) => {
                 executor
                     .apply_foreground_tool_failure(failure, turn_context, fallback_task)
@@ -729,7 +732,7 @@ impl PromptExecutionEngine {
         };
         self.apply_pending_tool_transitions(executor, &mut outcome)
             .await?;
-        Ok(outcome)
+        Ok(RegisteredToolCallAppOutcome::Executed(outcome))
     }
 
     pub(crate) async fn apply_recommended_tool_transition(

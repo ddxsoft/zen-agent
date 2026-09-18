@@ -487,18 +487,39 @@ impl BrokeredOutputStartupCandidate {
 #[derive(Debug, Clone)]
 pub struct BrokeredOutputStartupReconcileRequest {
     candidates: Vec<BrokeredOutputStartupCandidate>,
+    pending_approvals: Vec<BrokeredOutputCandidateEvidence>,
 }
 
 impl BrokeredOutputStartupReconcileRequest {
     pub fn new(candidates: Vec<BrokeredOutputStartupCandidate>) -> Result<Self> {
-        if candidates.len() > 256 {
+        Self::new_with_pending(candidates, Vec::new())
+    }
+
+    pub fn new_with_pending(
+        candidates: Vec<BrokeredOutputStartupCandidate>,
+        pending_approvals: Vec<BrokeredOutputCandidateEvidence>,
+    ) -> Result<Self> {
+        if candidates.len().saturating_add(pending_approvals.len()) > 256 {
             bail!("output startup reconciliation batch exceeds 256 candidates");
         }
-        Ok(Self { candidates })
+        let mut source_ids = BTreeSet::new();
+        for candidate in &pending_approvals {
+            if !source_ids.insert(candidate.source_execution_id().to_string()) {
+                bail!("duplicate pending output source execution");
+            }
+        }
+        Ok(Self {
+            candidates,
+            pending_approvals,
+        })
     }
 
     pub fn candidates(&self) -> &[BrokeredOutputStartupCandidate] {
         &self.candidates
+    }
+
+    pub fn pending_approvals(&self) -> &[BrokeredOutputCandidateEvidence] {
+        &self.pending_approvals
     }
 }
 

@@ -18,10 +18,11 @@ use crate::readiness::workflow::{
     build_basic_readiness_snapshot, build_credential_readiness_check,
     build_hook_lifecycle_readiness_check, build_mcp_credential_readiness_check,
     build_memory_deposition_readiness_check, build_path_readiness_check,
-    build_provider_readiness_check, build_readiness_snapshot, build_session_skill_readiness_check,
-    build_shell_readiness_check, BasicReadinessInput, CredentialReadinessInput,
-    CredentialReadinessReferenceInput, HookReadinessInput, MemoryDepositionReadinessInput,
-    PathReadinessInput, ReadinessBuildInput, SessionSkillReadinessInput, ShellReadinessInput,
+    build_provider_readiness_check, build_readiness_snapshot, build_sandbox_readiness_check,
+    build_session_skill_readiness_check, build_shell_readiness_check, BasicReadinessInput,
+    CredentialReadinessInput, CredentialReadinessReferenceInput, HookReadinessInput,
+    MemoryDepositionReadinessInput, PathReadinessInput, ReadinessBuildInput,
+    SessionSkillReadinessInput, ShellReadinessInput,
 };
 
 #[derive(Clone)]
@@ -108,6 +109,9 @@ impl ReadinessService {
             session_found,
         })?
         .checks;
+        checks.push(build_sandbox_readiness_check(
+            self.deps.options.sandbox_readiness_provider.snapshot(),
+        ));
         checks.push(build_provider_readiness_check(provider));
         checks.push(build_credential_readiness_check(
             self.load_credential_readiness_input(CredentialReadinessQuery::default())

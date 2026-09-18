@@ -9,7 +9,9 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{SessionSkillMetricsRollup, SessionSkillStoreCounts};
 
-use super::snapshot::{ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot};
+use super::snapshot::{
+    ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot, SandboxReadinessInput,
+};
 use crate::channel::snapshot::FeishuProductionConfigSnapshot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -723,6 +725,178 @@ pub fn build_readiness_snapshot(input: ReadinessBuildInput) -> Result<ReadinessS
         next_actions,
         side_effects: ReadinessSideEffectMode::None.as_str().to_owned(),
     })
+}
+
+pub fn build_sandbox_readiness_check(input: SandboxReadinessInput) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = sandbox_readiness_verdict(&input);
+    let mut blocking_reasons = input.blocking_reasons.clone();
+    if state == ReadinessState::Blocked && !blocking_reasons.iter().any(|item| item == reason_code)
+    {
+        blocking_reasons.push(reason_code.to_owned());
+    }
+    readiness_check(
+        "sandbox.execution",
+        ReadinessCheckCategory::Sandbox,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "configured": input.configured,
+            "backend": input.backend,
+            "backend_state": input.backend_state,
+            "backend_reason": input.backend_reason,
+            "capability_state": input.capability_state,
+            "attestation": input.attestation,
+            "authority_store_state": input.authority_store_state,
+            "authority_schema": input.authority_schema,
+            "runtime_epoch": input.runtime_epoch,
+            "audit_breaker_state": input.audit_breaker_state,
+            "unresolved_incidents": input.unresolved_incidents,
+            "image_state": input.image_state,
+            "image_digest": input.image_digest,
+            "docker_cli_state": input.docker_cli_state,
+            "docker_daemon_state": input.docker_daemon_state,
+            "output_broker_state": input.output_broker_state,
+            "startup_recovery_state": input.startup_recovery_state,
+            "startup_more_work": input.startup_more_work,
+            "blocking_reasons": blocking_reasons,
+            "side_effects": ReadinessSideEffectMode::None.as_str(),
+        }),
+        next_action.map(str::to_owned),
+    )
+}
+
+fn sandbox_readiness_verdict(
+    input: &SandboxReadinessInput,
+) -> (
+    ReadinessState,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+) {
+    if !input.configured {
+        return (
+            ReadinessState::Warning,
+            "readiness.sandbox.not_configured",
+            "sandbox execution is not configured",
+            Some("Configure a verified sandbox backend before process execution."),
+        );
+    }
+    let blocked =
+        |reason, message, action| (ReadinessState::Blocked, reason, message, Some(action));
+    if input.authority_schema != "v0.20.0-m6" && !input.authority_schema.is_empty() {
+        return blocked(
+            "readiness.sandbox.authority_schema_mismatch",
+            "sandbox approval authority schema is not the active epoch",
+            "Upgrade the approval authority store before execution.",
+        );
+    }
+    if input.authority_store_state == "unavailable" {
+        return blocked(
+            "readiness.sandbox.authority_unavailable",
+            "sandbox approval authority store is unavailable",
+            "Restore the fenced approval authority store.",
+        );
+    }
+    if input.docker_cli_state == "unavailable" {
+        return blocked(
+            "readiness.sandbox.docker_cli_unavailable",
+            "trusted Docker CLI is unavailable",
+            "Restore the configured trusted Docker CLI.",
+        );
+    }
+    if input.docker_daemon_state == "unavailable" {
+        return blocked(
+            "readiness.sandbox.docker_daemon_unavailable",
+            "trusted Docker daemon is unavailable",
+            "Restore the configured trusted Docker daemon.",
+        );
+    }
+    if input.image_state == "stale" {
+        return blocked(
+            "readiness.sandbox.image_stale",
+            "immutable sandbox image identity is stale",
+            "Restore the configured immutable image identity.",
+        );
+    }
+    if input.image_state == "unavailable" {
+        return blocked(
+            "readiness.sandbox.image_unavailable",
+            "immutable sandbox image is unavailable",
+            "Provision the configured immutable sandbox image.",
+        );
+    }
+    if input.output_broker_state == "unavailable" {
+        return blocked(
+            "readiness.sandbox.output_broker_unavailable",
+            "production workspace output broker is unavailable",
+            "Restore the production workspace output broker.",
+        );
+    }
+    if input.audit_breaker_state == "open" {
+        return blocked(
+            "readiness.sandbox.audit_breaker_open",
+            "sandbox audit breaker is open",
+            "Resolve audit incidents before explicitly repairing the breaker.",
+        );
+    }
+    if input.startup_recovery_state == "incomplete" || input.startup_more_work == Some(true) {
+        return blocked(
+            "readiness.sandbox.startup_recovery_incomplete",
+            "sandbox startup recovery is incomplete",
+            "Complete sandbox startup recovery before admitting effects.",
+        );
+    }
+    if input.backend_state == "unavailable" {
+        return blocked(
+            "readiness.sandbox.backend_unavailable",
+            "sandbox backend is unavailable",
+            "Restore the configured sandbox backend prerequisites.",
+        );
+    }
+    let required_unknown = input.backend.trim().is_empty()
+        || input.backend_state != "ready"
+        || input.capability_state != "resolved"
+        || input.attestation.is_none()
+        || input.authority_store_state != "ready"
+        || input.authority_schema.trim().is_empty()
+        || input.runtime_epoch.is_none()
+        || input.audit_breaker_state != "closed"
+        || input.unresolved_incidents.is_none()
+        || input.image_state != "available"
+        || input.image_digest.is_none()
+        || input.docker_cli_state != "ready"
+        || input.docker_daemon_state != "ready"
+        || input.output_broker_state != "ready"
+        || input.startup_recovery_state != "complete"
+        || input.startup_more_work.is_none();
+    if required_unknown {
+        return blocked(
+            "readiness.sandbox.required_fact_unknown",
+            "a required sandbox readiness fact is unknown",
+            "Resolve every required sandbox readiness fact before execution.",
+        );
+    }
+    if input.unresolved_incidents != Some(0) {
+        return blocked(
+            "readiness.sandbox.audit_incidents_unresolved",
+            "sandbox audit incidents remain unresolved",
+            "Resolve sandbox audit incidents before execution.",
+        );
+    }
+    if !input.blocking_reasons.is_empty() {
+        return blocked(
+            "readiness.sandbox.prerequisite_blocked",
+            "a sandbox prerequisite is blocked",
+            "Resolve the reported sandbox prerequisite before execution.",
+        );
+    }
+    (
+        ReadinessState::Ready,
+        "readiness.sandbox.ready",
+        "sandbox execution prerequisites are ready",
+        None,
+    )
 }
 
 pub fn readiness_check(

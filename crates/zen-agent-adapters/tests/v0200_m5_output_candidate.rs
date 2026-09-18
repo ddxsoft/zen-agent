@@ -146,6 +146,26 @@ async fn docker_candidate_handoff_becomes_path_free_broker_evidence() -> Result<
 }
 
 #[tokio::test]
+async fn expired_output_discard_is_safe_after_startup_cleanup() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let service_root = directory.path().join("service");
+    fs::create_dir(&service_root)?;
+    let broker = broker(&service_root)?;
+    let execution_id = ExecutionIdentity::new();
+    let staged = service_root
+        .join("sandbox")
+        .join("docker")
+        .join(execution_id.to_string())
+        .join("output.staging");
+    fs::create_dir_all(&staged)?;
+    fs::write(staged.join("result.txt"), b"answer")?;
+    let candidate = broker.capture_candidate(&execution_id, 1, 1024)?;
+    broker.discard(&candidate).await?;
+    broker.discard(&candidate).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn broker_prepares_create_and_preimage_bound_replace_from_fresh_workspace_state() -> Result<()>
 {
     let directory = tempfile::tempdir()?;
@@ -399,6 +419,80 @@ async fn startup_inventory_discards_unclaimed_service_owned_candidate() -> Resul
     assert_eq!(report.inspected(), 0);
     assert_eq!(report.disposed_unclaimed(), 1);
     assert!(!candidate.root().exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_inventory_preserves_only_verified_pending_approval_candidate() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let service_root = directory.path().join("service");
+    fs::create_dir(&service_root)?;
+    protect_fixture_dacl(&service_root);
+    let policy = inspect_docker_service_root_policy(&service_root)?;
+    let snapshot = DockerSnapshotStore::new(policy.clone(), 16)?;
+    let broker = FilesystemWorkspaceOutputBroker::from_docker_service_root_policy(
+        policy,
+        BackendGeneration::new(1)?,
+    )?;
+    let retained_id = ExecutionIdentity::new();
+    let discarded_id = ExecutionIdentity::new();
+    let retained = snapshot.stage_output_tar(
+        &retained_id,
+        std::io::Cursor::new(tar_file("retained.txt", b"retained")),
+        DockerOutputLimits::new(32, 1, 1024)?,
+    )?;
+    let discarded = snapshot.stage_output_tar(
+        &discarded_id,
+        std::io::Cursor::new(tar_file("discarded.txt", b"discarded")),
+        DockerOutputLimits::new(32, 1, 1024)?,
+    )?;
+    let evidence = broker.capture_candidate(&retained_id, 1, 1024)?;
+
+    let report = broker
+        .reconcile_startup(BrokeredOutputStartupReconcileRequest::new_with_pending(
+            Vec::new(),
+            vec![evidence],
+        )?)
+        .await?;
+
+    assert_eq!(report.inspected(), 0);
+    assert_eq!(report.disposed_unclaimed(), 1);
+    assert!(retained.root().exists());
+    assert!(!discarded.root().exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_inventory_rejects_changed_pending_candidate_without_claiming_it() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let service_root = directory.path().join("service");
+    fs::create_dir(&service_root)?;
+    protect_fixture_dacl(&service_root);
+    let policy = inspect_docker_service_root_policy(&service_root)?;
+    let snapshot = DockerSnapshotStore::new(policy.clone(), 16)?;
+    let broker = FilesystemWorkspaceOutputBroker::from_docker_service_root_policy(
+        policy,
+        BackendGeneration::new(1)?,
+    )?;
+    let execution_id = ExecutionIdentity::new();
+    let staged = snapshot.stage_output_tar(
+        &execution_id,
+        std::io::Cursor::new(tar_file("result.txt", b"original")),
+        DockerOutputLimits::new(32, 1, 1024)?,
+    )?;
+    let evidence = broker.capture_candidate(&execution_id, 1, 1024)?;
+    fs::write(staged.root().join("result.txt"), b"changed")?;
+
+    let error = broker
+        .reconcile_startup(BrokeredOutputStartupReconcileRequest::new_with_pending(
+            Vec::new(),
+            vec![evidence],
+        )?)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), SandboxErrorCode::ResourceIdentityChanged);
+    assert!(staged.root().exists());
     Ok(())
 }
 

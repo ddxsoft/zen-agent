@@ -15,12 +15,13 @@ use zen_agent_domain::{
     GrantScopeInput, MountAccess, MountRule, NetworkMode, ResourceBinding, ResourceIdentity,
     ResourceLimits, RiskClass, SandboxArtifactIdentity, SandboxErrorCode, SandboxRuntimeError,
     ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
+    ToolCallId,
     WorkspaceOutputApplyResult, WorkspaceOutputApplyRuntimeRequest,
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalDecision, BreakerMutationOutcome,
     CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
-    ExecutionAuthority, WorkspaceOutputApplyPort,
+    ExecutionAuthority, PendingBrokeredOutputBinding, WorkspaceOutputApplyPort,
 };
 
 use crate::sandbox_execution::output_broker::{
@@ -309,7 +310,7 @@ async fn approved_store(
         operator_routing_identity: "local-user".to_owned(),
         tool_name: "brokered.output.apply".to_owned(),
         tool_descriptor_digest: digest('e'),
-        risk_classes: [risk].into_iter().collect(),
+        risk_classes: [RiskClass::WorkspaceWrite].into_iter().collect(),
         reason_codes: ["approval.required".to_owned()].into_iter().collect(),
         summary: zen_agent_domain::ApprovalPresentationV1::from_exact_binding(
             "brokered.output.apply",
@@ -317,7 +318,7 @@ async fn approved_store(
             None,
         )
         .unwrap(),
-        backend,
+        backend: BackendKind::BrokeredInProcess,
         execution_plan_digest: request.plan.execution_plan_digest().clone(),
         candidate_grant_scope_digest: None,
         candidate_grant_scope_json: None,
@@ -332,10 +333,41 @@ async fn approved_store(
         created_at: now,
         updated_at: now,
     };
+    let binding = PendingBrokeredOutputBinding::new(
+        request_id.clone(),
+        request.candidate.clone(),
+        request.plan.workspace_id().to_owned(),
+        request.plan.workspace_root().display_path().into(),
+        approval.session_id.clone(),
+        approval.task_id.clone(),
+        ToolCallId(uuid::Uuid::new_v4()),
+        None,
+        "tool_prompt".to_owned(),
+        approval.expires_at,
+    )
+    .unwrap();
     assert!(matches!(
-        store.create_scoped_request(approval.clone()).await.unwrap(),
+        store
+            .create_scoped_output_request(approval.clone(), binding)
+            .await
+            .unwrap(),
         CreateScopedApprovalOutcome::Created(_)
     ));
+    if risk != RiskClass::WorkspaceWrite || backend != BackendKind::BrokeredInProcess {
+        let connection = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(database.join("runtime-v0200.sqlite3")),
+        )
+        .await
+        .unwrap();
+        sqlx::query("UPDATE scoped_approval_requests_v1 SET risk_classes_json=?, backend_kind=? WHERE request_id=?")
+            .bind(serde_json::to_string(&[risk]).unwrap())
+            .bind(if backend == BackendKind::Docker { "DOCKER" } else { "BROKERED_IN_PROCESS" })
+            .bind(request_id.to_string())
+            .execute(&connection)
+            .await
+            .unwrap();
+    }
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
@@ -371,6 +403,34 @@ async fn output_preflight_requires_matching_real_m3_workspace_write_approval() {
         .await
         .is_ok());
     assert!(store.list_recovery_candidates(1).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn output_preflight_rejects_approved_request_without_candidate_binding() {
+    let request = fixture();
+    let (directory, store) = approved_store(
+        &request,
+        RiskClass::WorkspaceWrite,
+        BackendKind::BrokeredInProcess,
+    )
+    .await;
+    let database = directory
+        .path()
+        .join("m5-output-approval.db")
+        .join("runtime-v0200.sqlite3");
+    let connection = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(database),
+    )
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM pending_output_bindings_v1")
+        .execute(&connection)
+        .await
+        .unwrap();
+    assert!(request
+        .validate_approved_authority(store.as_ref(), OffsetDateTime::now_utc())
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -444,6 +504,7 @@ pub(crate) enum OutputCall {
 
 pub(crate) struct ScriptedOutputBroker {
     calls: Mutex<Vec<OutputCall>>,
+    reconciled_pending_sources: Mutex<Vec<Vec<String>>>,
     previews: Mutex<VecDeque<Result<BrokeredOutputPreview, SandboxRuntimeError>>>,
     plans: Mutex<VecDeque<Result<BrokeredOutputApplyPlan, SandboxRuntimeError>>>,
     apply: Mutex<VecDeque<Result<WorkspaceOutputApplyResult, SandboxRuntimeError>>>,
@@ -456,6 +517,7 @@ impl ScriptedOutputBroker {
     ) -> Arc<Self> {
         Arc::new(Self {
             calls: Mutex::new(Vec::new()),
+            reconciled_pending_sources: Mutex::new(Vec::new()),
             previews: Mutex::new(VecDeque::new()),
             plans: Mutex::new(VecDeque::new()),
             apply: Mutex::new(apply.into()),
@@ -489,6 +551,10 @@ impl ScriptedOutputBroker {
 
     pub(crate) fn calls(&self) -> Vec<OutputCall> {
         self.calls.lock().unwrap().clone()
+    }
+
+    pub(crate) fn reconciled_pending_sources(&self) -> Vec<Vec<String>> {
+        self.reconciled_pending_sources.lock().unwrap().clone()
     }
 }
 
@@ -540,9 +606,16 @@ impl WorkspaceOutputApplyPort for ScriptedOutputBroker {
 
     async fn reconcile_startup(
         &self,
-        _: BrokeredOutputStartupReconcileRequest,
+        request: BrokeredOutputStartupReconcileRequest,
     ) -> Result<BrokeredOutputStartupReconcileReport, SandboxRuntimeError> {
         self.calls.lock().unwrap().push(OutputCall::Reconcile);
+        self.reconciled_pending_sources.lock().unwrap().push(
+            request
+                .pending_approvals()
+                .iter()
+                .map(|candidate| candidate.source_execution_id().to_string())
+                .collect(),
+        );
         self.reconcile
             .lock()
             .unwrap()

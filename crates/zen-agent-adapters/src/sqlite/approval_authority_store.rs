@@ -1,6 +1,9 @@
-use std::sync::{
-    atomic::{AtomicU8, Ordering},
-    Arc,
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc,
+    },
 };
 
 use anyhow::{bail, Context, Result};
@@ -11,12 +14,13 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalAuditEventId, ApprovalGrantId, ApprovalGrantRecord, ApprovalGrantState,
     ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy, AuditBreakerHealth,
-    AuditBreakerIncidentId, BackendKind, ExecutionAuditEventId, ExecutionAuditState,
-    ExecutionIdentity, ExecutionIntentRecord, ExecutionOrigin, GrantCoverage, GrantScope,
-    LeaseNonce, LeaseOwnerToken, PreparedEvidenceRecord, ScopedApprovalRequestId,
-    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId, MAX_APPROVAL_ACTOR_BYTES,
-    MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODE_BYTES, MAX_EXACT_RULE_GRANT_TTL_SECONDS,
-    MAX_SESSION_GRANT_TTL_SECONDS,
+    AuditBreakerIncidentId, BackendGeneration, BackendKind, BrokeredOutputCandidateEvidence,
+    ExecutionAuditEventId, ExecutionAuditState, ExecutionIdentity, ExecutionIntentRecord,
+    ExecutionOrigin, GrantCoverage, GrantScope, LeaseNonce, LeaseOwnerToken,
+    PreparedEvidenceRecord, SandboxArtifactIdentity, ScopedApprovalRequestId,
+    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId, ToolCallId,
+    MAX_APPROVAL_ACTOR_BYTES, MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_REASON_CODE_BYTES,
+    MAX_EXACT_RULE_GRANT_TTL_SECONDS, MAX_SESSION_GRANT_TTL_SECONDS,
 };
 use zen_agent_ports::{
     validate_recovery_candidate_limit, AdvanceExecutionCommand, AdvanceExecutionOutcome,
@@ -24,8 +28,9 @@ use zen_agent_ports::{
     BeginExecutionIntentOutcome, BreakerMutationOutcome, CreateScopedApprovalOutcome,
     DecideScopedApprovalCommand, DecideScopedApprovalOutcome, EffectAdmissionOutcome,
     EffectAdmissionSnapshot, GrantRevocationOutcome, OpenAuditBreakerCommand,
-    RepairAuditBreakerCommand, ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand,
-    TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
+    PendingBrokeredOutputBinding, RepairAuditBreakerCommand, ReusableGrantOutcome,
+    ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
+    TransitionScopedRequestOutcome,
 };
 
 const LOCAL_AUDIT_HEALTH_UNKNOWN: u8 = 0;
@@ -77,6 +82,9 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         &self,
         request: ScopedApprovalRequestRecord,
     ) -> Result<CreateScopedApprovalOutcome> {
+        if request.tool_name == "brokered.output.apply" {
+            bail!("brokered output request requires an atomic candidate binding");
+        }
         request.validate(&self.ttl_policy)?;
         if request.state != ApprovalRequestLifecycle::Pending
             || request.effective_scope.is_some()
@@ -122,6 +130,154 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         }
         .await;
         finish_transaction(&mut connection, result).await
+    }
+
+    async fn create_scoped_output_request(
+        &self,
+        request: ScopedApprovalRequestRecord,
+        binding: PendingBrokeredOutputBinding,
+    ) -> Result<CreateScopedApprovalOutcome> {
+        request.validate(&self.ttl_policy)?;
+        binding.validate_request(&request)?;
+        if request.state != ApprovalRequestLifecycle::Pending
+            || request.effective_scope.is_some()
+            || request.decision_actor.is_some()
+            || request.decision_note.is_some()
+            || request.created_at != request.updated_at
+            || request.backend != BackendKind::BrokeredInProcess
+            || request.risk_classes
+                != [zen_agent_domain::RiskClass::WorkspaceWrite]
+                    .into_iter()
+                    .collect()
+        {
+            bail!("new brokered output request must be pristine and workspace-write only");
+        }
+        let mut connection = self.pool.acquire().await?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *connection)
+            .await?;
+        let result = async {
+            let existing = sqlx::query(
+                "SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ? OR (task_id = ? AND session_id = ? AND turn_id = ? AND tool_call_id = ?) LIMIT 1",
+            )
+            .bind(request.request_id.to_string())
+            .bind(request.task_id.0.to_string())
+            .bind(request.session_id.0.to_string())
+            .bind(&request.turn_id)
+            .bind(&request.tool_call_id)
+            .fetch_optional(&mut *connection)
+            .await?;
+            if let Some(row) = existing {
+                let existing = map_scoped_request_row(row, &self.ttl_policy)?;
+                let bound = sqlx::query("SELECT * FROM pending_output_bindings_v1 WHERE request_id=?")
+                    .bind(existing.request_id.to_string())
+                    .fetch_optional(&mut *connection)
+                    .await?
+                    .map(map_pending_output_binding_row)
+                    .transpose()?;
+                return Ok(if same_request_binding(&existing, &request) && bound.as_ref() == Some(&binding) {
+                    CreateScopedApprovalOutcome::Duplicate(existing)
+                } else {
+                    CreateScopedApprovalOutcome::Conflict
+                });
+            }
+            insert_request(&mut connection, &request).await?;
+            insert_pending_output_binding(&mut connection, &binding).await?;
+            insert_approval_event(&mut connection, &request.request_id, 0, "REQUESTED", request.created_at).await?;
+            Ok(CreateScopedApprovalOutcome::Created(request))
+        }
+        .await;
+        finish_transaction(&mut connection, result).await
+    }
+
+    async fn get_pending_output_binding(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+    ) -> Result<Option<PendingBrokeredOutputBinding>> {
+        let request = self.get_scoped_request(request_id).await?;
+        let row = sqlx::query("SELECT * FROM pending_output_bindings_v1 WHERE request_id=?")
+            .bind(request_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        match (request, row) {
+            (Some(request), Some(row)) => {
+                let binding = map_pending_output_binding_row(row)?;
+                binding.validate_request(&request)?;
+                Ok(Some(binding))
+            }
+            (Some(request), None)
+                if request.tool_name == "brokered.output.apply"
+                    && matches!(
+                        request.state,
+                        ApprovalRequestLifecycle::Pending | ApprovalRequestLifecycle::Approved
+                    ) =>
+            {
+                bail!("brokered output request is missing candidate binding")
+            }
+            (None, Some(_)) => bail!("orphaned pending output binding"),
+            (_, None) => Ok(None),
+        }
+    }
+
+    async fn list_live_output_bindings(
+        &self,
+        limit: usize,
+        now: OffsetDateTime,
+    ) -> Result<Vec<PendingBrokeredOutputBinding>> {
+        validate_recovery_candidate_limit(limit)?;
+        let rows = sqlx::query(
+            "SELECT b.* FROM pending_output_bindings_v1 b JOIN scoped_approval_requests_v1 r ON r.request_id=b.request_id WHERE r.lifecycle_state IN ('PENDING','APPROVED') AND julianday(r.expires_at)>julianday(?) AND NOT EXISTS (SELECT 1 FROM execution_intents_v1 e WHERE e.execution_id=r.requested_execution_id AND e.request_id=r.request_id AND e.effect_kind='BROKERED_OUTPUT_APPLY' AND e.lifecycle_state='SUCCEEDED') ORDER BY b.request_id LIMIT ?",
+        )
+        .bind(format_timestamp(now)?)
+        .bind(i64::try_from(limit + 1)?)
+        .fetch_all(&self.pool)
+        .await?;
+        if rows.len() > limit {
+            bail!("live output binding inventory exceeds recovery limit");
+        }
+        let mut bindings = Vec::with_capacity(rows.len());
+        for row in rows {
+            let binding = map_pending_output_binding_row(row)?;
+            let request = self
+                .get_scoped_request(binding.request_id())
+                .await?
+                .context("live output binding request is missing")?;
+            binding.validate_request(&request)?;
+            bindings.push(binding);
+        }
+        Ok(bindings)
+    }
+
+    async fn list_expired_pending_output_requests(
+        &self,
+        limit: usize,
+        now: OffsetDateTime,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        validate_recovery_candidate_limit(limit)?;
+        let rows = sqlx::query(
+            "SELECT r.* FROM scoped_approval_requests_v1 r JOIN pending_output_bindings_v1 b ON b.request_id=r.request_id WHERE r.tool_name='brokered.output.apply' AND r.lifecycle_state IN ('PENDING','EXPIRED') AND julianday(r.expires_at)<=julianday(?) ORDER BY r.expires_at, r.request_id LIMIT ?",
+        )
+        .bind(format_timestamp(now)?)
+        .bind(i64::try_from(limit)?)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| map_scoped_request_row(row, &self.ttl_policy))
+            .collect()
+    }
+
+    async fn retire_expired_output_binding(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+    ) -> Result<bool> {
+        let result = sqlx::query(
+            "DELETE FROM pending_output_bindings_v1 WHERE request_id=? AND EXISTS (SELECT 1 FROM scoped_approval_requests_v1 WHERE request_id=? AND lifecycle_state='EXPIRED')",
+        )
+        .bind(request_id.to_string())
+        .bind(request_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
     }
 
     async fn get_scoped_request(
@@ -1373,6 +1529,73 @@ async fn insert_request(
     .execute(&mut **connection)
     .await?;
     Ok(())
+}
+
+async fn insert_pending_output_binding(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    binding: &PendingBrokeredOutputBinding,
+) -> Result<()> {
+    let candidate = binding.candidate();
+    let workspace_root = binding
+        .workspace_root()
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("pending output workspace root is not UTF-8"))?;
+    sqlx::query(
+        "INSERT INTO pending_output_bindings_v1(request_id,workspace_id,workspace_root,session_id,task_id,process_tool_call_id,provider_tool_call_id,completion_mode,source_execution_id,candidate_digest,opaque_locator,service_root_authority_digest,backend_generation,max_entries,max_total_bytes,evidence_digest,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    )
+    .bind(binding.request_id().to_string())
+    .bind(binding.workspace_id())
+    .bind(workspace_root)
+    .bind(binding.session_id().0.to_string())
+    .bind(binding.task_id().0.to_string())
+    .bind(binding.process_tool_call_id().0.to_string())
+    .bind(binding.provider_tool_call_id())
+    .bind(binding.completion_mode())
+    .bind(candidate.source_execution_id().to_string())
+    .bind(candidate.candidate_digest().as_str())
+    .bind(candidate.opaque_locator().as_str())
+    .bind(candidate.service_root_authority_digest().as_str())
+    .bind(i64::try_from(candidate.backend_generation().value())?)
+    .bind(i64::try_from(candidate.max_entries())?)
+    .bind(i64::try_from(candidate.max_total_bytes())?)
+    .bind(candidate.evidence_digest().as_str())
+    .bind(format_timestamp(binding.expires_at())?)
+    .execute(&mut **connection)
+    .await?;
+    Ok(())
+}
+
+fn map_pending_output_binding_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<PendingBrokeredOutputBinding> {
+    let source_execution_id =
+        ExecutionIdentity::parse(&row.try_get::<String, _>("source_execution_id")?)?;
+    let candidate = BrokeredOutputCandidateEvidence::new(
+        source_execution_id,
+        SecurityDigest::parse(row.try_get::<String, _>("candidate_digest")?)?,
+        SandboxArtifactIdentity::parse(row.try_get::<String, _>("opaque_locator")?)?,
+        SecurityDigest::parse(row.try_get::<String, _>("service_root_authority_digest")?)?,
+        BackendGeneration::new(u64::try_from(row.try_get::<i64, _>("backend_generation")?)?)?,
+        u64::try_from(row.try_get::<i64, _>("max_entries")?)?,
+        u64::try_from(row.try_get::<i64, _>("max_total_bytes")?)?,
+    )?;
+    if candidate.evidence_digest().as_str() != row.try_get::<String, _>("evidence_digest")? {
+        bail!("pending output candidate evidence digest mismatch");
+    }
+    PendingBrokeredOutputBinding::new(
+        ScopedApprovalRequestId::parse(&row.try_get::<String, _>("request_id")?)?,
+        candidate,
+        row.try_get("workspace_id")?,
+        PathBuf::from(row.try_get::<String, _>("workspace_root")?),
+        SessionId(Uuid::parse_str(&row.try_get::<String, _>("session_id")?)?),
+        TaskId(Uuid::parse_str(&row.try_get::<String, _>("task_id")?)?),
+        ToolCallId(Uuid::parse_str(
+            &row.try_get::<String, _>("process_tool_call_id")?,
+        )?),
+        row.try_get("provider_tool_call_id")?,
+        row.try_get("completion_mode")?,
+        OffsetDateTime::parse(&row.try_get::<String, _>("expires_at")?, &Rfc3339)?,
+    )
 }
 
 async fn insert_approval_event(

@@ -14,12 +14,12 @@ use zen_agent_adapters::{
 };
 use zen_agent_core::{ApprovalProfileConfig, SandboxProfileConfig};
 use zen_agent_domain::{
-    BackendGeneration, CalibrationRolloutPolicy, ContextBudgetPolicy, ContextBudgetPolicyOverride,
-    ContextReductionPolicy, FrontierRuntimeMode, KnowledgeBackendDescriptor, KnowledgeBackendId,
-    KnowledgeBackendSourceScope, KnowledgeHit, KnowledgePromptRetrievalPolicy, KnowledgeReasonCode,
-    KnowledgeStaticValidationError, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
-    MemoryDepositionPolicy, PersonalBudgetLimit, RecallRolloutPolicy, SemanticFoldRuntimeConfig,
-    WorkspaceId, MAX_KNOWLEDGE_ALLOWED_BACKENDS,
+    AuditBreakerHealth, BackendGeneration, BackendHealth, CalibrationRolloutPolicy,
+    ContextBudgetPolicy, ContextBudgetPolicyOverride, ContextReductionPolicy, FrontierRuntimeMode,
+    KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeBackendSourceScope, KnowledgeHit,
+    KnowledgePromptRetrievalPolicy, KnowledgeReasonCode, KnowledgeStaticValidationError,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryDepositionPolicy, PersonalBudgetLimit,
+    RecallRolloutPolicy, SemanticFoldRuntimeConfig, WorkspaceId, MAX_KNOWLEDGE_ALLOWED_BACKENDS,
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalRequestStorePort, AutonomyStorePort,
@@ -46,10 +46,12 @@ use zen_agent_ports::{
     WorkspaceFrontierRuntimePolicyStorePort, WorkspaceReductionPolicyStorePort,
 };
 
+use crate::readiness::snapshot::SandboxReadinessProvider;
 use crate::{
     app::composition::{RuntimeArchitecture, RuntimeDependencyHandles, RuntimeOptions},
     app::constrained_process_descriptor::{
-        ConstrainedProcessDescriptor, ConstrainedProcessDescriptorRegistration,
+        constrained_process_tool_spec_for_test, ConstrainedProcessDescriptor,
+        ConstrainedProcessDescriptorRegistration,
     },
     app::runtime::ZenAgentApp,
     app::sandbox_process_bootstrap::{
@@ -58,7 +60,7 @@ use crate::{
     app::scoped_approval_handoff::ScopedApprovalHandoff,
     knowledge::{KnowledgeCoordinator, KnowledgeHitPolicy, KnowledgeHitPolicyDecision},
     session::workflow::skill_attachment::SkillAttachmentPolicySource,
-    McpOperatorConfigCatalogInput,
+    McpOperatorConfigCatalogInput, SandboxReadinessInput,
 };
 
 struct UnavailableCalibrationStore;
@@ -269,6 +271,11 @@ pub struct RuntimeDependencyConfig {
     sqlite_runtime_state_store: Option<SqliteRuntimeStateStore>,
     sandbox_runtime_bootstrap: Option<SandboxRuntimeBootstrapConfig>,
     constrained_process_descriptor_for_test: Option<ConstrainedProcessDescriptorRegistration>,
+    #[allow(dead_code)]
+    scoped_approval_handoff_for_test: Option<Arc<ScopedApprovalHandoff>>,
+    #[allow(dead_code)]
+    sandbox_process_bridge_for_test:
+        Option<Arc<crate::app::sandbox_process_bridge::SandboxProcessBridge>>,
 }
 
 #[derive(Clone, Default)]
@@ -310,6 +317,26 @@ impl RuntimeBuilder {
         registration: ConstrainedProcessDescriptorRegistration,
     ) -> Self {
         self.config.constrained_process_descriptor_for_test = Some(registration);
+        self
+    }
+
+    #[doc(hidden)]
+    #[allow(dead_code)]
+    pub(crate) fn with_scoped_approval_handoff_for_test(
+        mut self,
+        handoff: Arc<ScopedApprovalHandoff>,
+    ) -> Self {
+        self.config.scoped_approval_handoff_for_test = Some(handoff);
+        self
+    }
+
+    #[doc(hidden)]
+    #[allow(dead_code)]
+    pub(crate) fn with_sandbox_process_bridge_for_test(
+        mut self,
+        bridge: Arc<crate::app::sandbox_process_bridge::SandboxProcessBridge>,
+    ) -> Self {
+        self.config.sandbox_process_bridge_for_test = Some(bridge);
         self
     }
 
@@ -735,6 +762,17 @@ impl RuntimeBuilder {
 
     async fn runtime_options_with_sandbox(&self) -> anyhow::Result<RuntimeOptions> {
         let mut runtime_options = self.clone().runtime_options();
+        if let Some(registration) = self.config.constrained_process_descriptor_for_test.clone() {
+            runtime_options.constrained_process_descriptor = Some(Arc::new(
+                ConstrainedProcessDescriptor::register(registration)?,
+            ));
+        }
+        if let Some(handoff) = self.config.scoped_approval_handoff_for_test.clone() {
+            runtime_options.scoped_approval_handoff = Some(handoff);
+        }
+        if let Some(bridge) = self.config.sandbox_process_bridge_for_test.clone() {
+            runtime_options.sandbox_process_bridge = Some(bridge);
+        }
         let Some(config) = &self.config.sandbox_runtime_bootstrap else {
             return Ok(runtime_options);
         };
@@ -744,6 +782,16 @@ impl RuntimeBuilder {
         if !config.approval.require_execution_audit {
             anyhow::bail!("M5 sandbox bootstrap requires execution audit");
         }
+        let docker_config = config
+            .sandbox
+            .docker
+            .clone()
+            .filter(|docker| docker.enabled)
+            .ok_or_else(|| anyhow::anyhow!("M5 sandbox bootstrap requires enabled Docker"))?;
+        let readiness_provider = Arc::new(SandboxReadinessProvider::new(
+            configured_docker_readiness(&docker_config.image),
+        ));
+        runtime_options.sandbox_readiness_provider = readiness_provider.clone();
         let ttl_policy = zen_agent_domain::ApprovalTtlPolicy::new(
             config.approval.request_ttl_seconds,
             config.approval.session_grant_ttl_seconds,
@@ -755,18 +803,39 @@ impl RuntimeBuilder {
             .ok_or_else(|| {
                 anyhow::anyhow!("M5 sandbox bootstrap requires a fenced shared SQLite store")
             })?;
-        let authority: Arc<dyn ApprovalAuthorityStorePort> = Arc::new(
-            store
-                .v0200_approval_authority_store(ttl_policy.clone())
-                .await?,
-        );
+        let authority: Arc<dyn ApprovalAuthorityStorePort> = match store
+            .v0200_approval_authority_store(ttl_policy.clone())
+            .await
+        {
+            Ok(authority) => Arc::new(authority),
+            Err(error) => {
+                publish_sandbox_failure(
+                    &readiness_provider,
+                    "authority_store_state",
+                    "readiness.sandbox.authority_unavailable",
+                );
+                tracing::warn!(reason_code = %error, "sandbox approval authority unavailable");
+                return Ok(runtime_options);
+            }
+        };
         // Approval truth remains available even when Docker bootstrap later
         // fails. The process bridge is an executor; it is not the authority.
         runtime_options.scoped_approval_handoff = Some(Arc::new(ScopedApprovalHandoff::new(
             authority.clone(),
             ttl_policy,
         )));
-        let pending_intents = !authority.list_recovery_candidates(1).await?.is_empty();
+        let pending_intents = match authority.list_recovery_candidates(1).await {
+            Ok(candidates) => !candidates.is_empty(),
+            Err(error) => {
+                publish_sandbox_failure(
+                    &readiness_provider,
+                    "authority_store_state",
+                    "readiness.sandbox.authority_unavailable",
+                );
+                tracing::warn!(reason_code = %error, "sandbox authority recovery scan unavailable");
+                return Ok(runtime_options);
+            }
+        };
         let service_root = config.profile_dir.join("sandbox-runtime");
         match std::fs::symlink_metadata(&service_root) {
             Ok(metadata)
@@ -785,12 +854,6 @@ impl RuntimeBuilder {
         let mut root_policy = inspect_docker_service_root_policy(&service_root)?;
         root_policy.allowed_write_principals =
             BTreeSet::from([root_policy.service_identity.clone()]);
-        let docker_config = config
-            .sandbox
-            .docker
-            .clone()
-            .filter(|docker| docker.enabled)
-            .ok_or_else(|| anyhow::anyhow!("M5 sandbox bootstrap requires enabled Docker"))?;
         let transport = Arc::new(ProcessDockerCliTransport);
         let environment = Arc::new(EmptyProductionDockerActivationEnvironmentProvider::new());
         let first_generation = BackendGeneration::new(1)?;
@@ -803,6 +866,18 @@ impl RuntimeBuilder {
         ) {
             Ok(runtime) => runtime,
             Err(error) => {
+                let mut readiness = readiness_provider.snapshot();
+                readiness.backend_state = "unavailable".to_owned();
+                readiness.backend_reason = Some(error.code().as_str().to_owned());
+                readiness.image_state = match error.code() {
+                    zen_agent_domain::SandboxErrorCode::ImageStale => "stale",
+                    _ => "unavailable",
+                }
+                .to_owned();
+                readiness
+                    .blocking_reasons
+                    .push(error.code().as_str().to_owned());
+                readiness_provider.replace(readiness);
                 tracing::warn!(
                     reason_code = error.code().as_str(),
                     "Docker sandbox unavailable"
@@ -810,17 +885,38 @@ impl RuntimeBuilder {
                 return Ok(runtime_options);
             }
         };
-        let generation = load_or_create_service_identity(
+        let generation = match load_or_create_service_identity(
             &service_root,
             first_runtime.service_instance(),
             pending_intents,
-        )?;
-        let output_broker = Arc::new(
+        ) {
+            Ok(generation) => generation,
+            Err(error) => {
+                publish_sandbox_failure(
+                    &readiness_provider,
+                    "backend_state",
+                    "readiness.sandbox.service_identity_unavailable",
+                );
+                tracing::warn!(reason_code = %error, "sandbox service identity unavailable");
+                return Ok(runtime_options);
+            }
+        };
+        let output_broker = match
             zen_agent_adapters::FilesystemWorkspaceOutputBroker::from_docker_service_root_policy(
                 root_policy.clone(),
                 generation,
-            )?,
-        );
+            ) {
+                Ok(output) => Arc::new(output),
+                Err(error) => {
+                    publish_sandbox_failure(
+                        &readiness_provider,
+                        "output_broker_state",
+                        "readiness.sandbox.output_broker_unavailable",
+                    );
+                    tracing::warn!(reason_code = %error, "sandbox output broker unavailable");
+                    return Ok(runtime_options);
+                }
+            };
         let runtime = if generation == first_generation {
             first_runtime
         } else {
@@ -832,20 +928,76 @@ impl RuntimeBuilder {
                 environment,
             )?
         };
-        let bridge = match install_recovered_bridge(authority, Arc::new(runtime), output_broker)
-            .await
+        let bridge = match install_recovered_bridge(
+            authority.clone(),
+            Arc::new(runtime),
+            output_broker,
+        )
+        .await
         {
             Ok(bridge) => bridge,
             Err(error) => {
+                let mut readiness = readiness_provider.snapshot();
+                readiness.backend_state = "unavailable".to_owned();
+                readiness.backend_reason = Some("sandbox.startup_recovery_failed".to_owned());
+                readiness.startup_recovery_state = "incomplete".to_owned();
+                readiness.startup_more_work = Some(true);
+                readiness
+                    .blocking_reasons
+                    .push("readiness.sandbox.startup_recovery_incomplete".to_owned());
+                readiness_provider.replace(readiness);
                 tracing::warn!(reason_code = %error, "sandbox startup recovery blocked admission");
                 return Ok(runtime_options);
             }
         };
-        if let Some(registration) = self.config.constrained_process_descriptor_for_test.clone() {
-            runtime_options.constrained_process_descriptor = Some(Arc::new(
-                ConstrainedProcessDescriptor::register(registration)?,
-            ));
+        let admission = match authority.load_effect_admission().await {
+            Ok(admission) => admission,
+            Err(error) => {
+                publish_sandbox_failure(
+                    &readiness_provider,
+                    "authority_store_state",
+                    "readiness.sandbox.authority_unavailable",
+                );
+                tracing::warn!(reason_code = %error, "sandbox admission snapshot unavailable");
+                return Ok(runtime_options);
+            }
+        };
+        let mut readiness = readiness_provider.snapshot();
+        readiness.authority_store_state = "ready".to_owned();
+        readiness.authority_schema = "v0.20.0-m6".to_owned();
+        readiness.runtime_epoch = Some(admission.epoch);
+        readiness.audit_breaker_state = match admission.health {
+            AuditBreakerHealth::Unknown => "unknown",
+            AuditBreakerHealth::Open => "open",
+            AuditBreakerHealth::Closed => "closed",
         }
+        .to_owned();
+        readiness.unresolved_incidents = Some(admission.unresolved_incidents);
+        readiness.output_broker_state = "ready".to_owned();
+        readiness.startup_recovery_state = "complete".to_owned();
+        readiness.startup_more_work = Some(false);
+        match bridge.backend_health().await {
+            BackendHealth::Ready(attestation) => {
+                readiness.backend = attestation.backend().as_str().to_owned();
+                readiness.backend_state = "ready".to_owned();
+                readiness.capability_state = "resolved".to_owned();
+                readiness.attestation = Some(attestation.attestation_digest().as_str().to_owned());
+                readiness.image_state = "available".to_owned();
+                readiness.image_digest = attestation
+                    .image_digest()
+                    .map(|digest| digest.as_str().to_owned());
+                readiness.docker_cli_state = "ready".to_owned();
+                readiness.docker_daemon_state = "ready".to_owned();
+            }
+            BackendHealth::Unavailable(error) => {
+                readiness.backend_state = "unavailable".to_owned();
+                readiness.backend_reason = Some(error.code().as_str().to_owned());
+                readiness
+                    .blocking_reasons
+                    .push(error.code().as_str().to_owned());
+            }
+        }
+        readiness_provider.replace(readiness);
         runtime_options.sandbox_process_bridge = Some(bridge);
         Ok(runtime_options)
     }
@@ -935,6 +1087,42 @@ impl RuntimeBuilder {
     }
 }
 
+fn configured_docker_readiness(image: &str) -> SandboxReadinessInput {
+    SandboxReadinessInput {
+        configured: true,
+        backend: "docker".to_owned(),
+        backend_state: "unknown".to_owned(),
+        backend_reason: None,
+        capability_state: "unknown".to_owned(),
+        attestation: None,
+        authority_store_state: "unknown".to_owned(),
+        authority_schema: String::new(),
+        runtime_epoch: None,
+        audit_breaker_state: "unknown".to_owned(),
+        unresolved_incidents: None,
+        image_state: "unknown".to_owned(),
+        image_digest: image.split_once("@").map(|(_, digest)| digest.to_owned()),
+        docker_cli_state: "unknown".to_owned(),
+        docker_daemon_state: "unknown".to_owned(),
+        output_broker_state: "unknown".to_owned(),
+        startup_recovery_state: "unknown".to_owned(),
+        startup_more_work: None,
+        blocking_reasons: Vec::new(),
+    }
+}
+
+fn publish_sandbox_failure(provider: &SandboxReadinessProvider, field: &str, reason: &str) {
+    let mut readiness = provider.snapshot();
+    match field {
+        "authority_store_state" => readiness.authority_store_state = "unavailable".to_owned(),
+        "backend_state" => readiness.backend_state = "unavailable".to_owned(),
+        "output_broker_state" => readiness.output_broker_state = "unavailable".to_owned(),
+        _ => {}
+    }
+    readiness.blocking_reasons.push(reason.to_owned());
+    provider.replace(readiness);
+}
+
 async fn build_budgeted_sqlite_runtime_architecture(
     database_url: String,
     workspace_root: PathBuf,
@@ -1005,12 +1193,14 @@ where
         }
         None => NativeAndLegacyToolExecutor::for_p4_m3(),
     };
+    let tool_registry = tool_registry_for_runtime(
+        runtime_options.skill_discovery_tools_enabled,
+        runtime_options.constrained_process_descriptor.is_some(),
+    );
     build_sqlite_runtime_architecture_with_tooling(
         store,
         workspace_root,
-        StaticToolRegistry::for_v0_17_m2_with_skill_discovery(
-            runtime_options.skill_discovery_tools_enabled,
-        ),
+        tool_registry,
         tool_executor,
         chat_model,
         extension_catalog,
@@ -1018,6 +1208,20 @@ where
         runtime_options,
     )
     .await
+}
+
+fn tool_registry_for_runtime(
+    skill_discovery_enabled: bool,
+    constrained_fixture_registered: bool,
+) -> StaticToolRegistry {
+    if constrained_fixture_registered {
+        StaticToolRegistry::for_v0_17_m2_with_skill_discovery_and_fixture(
+            skill_discovery_enabled,
+            constrained_process_tool_spec_for_test(),
+        )
+    } else {
+        StaticToolRegistry::for_v0_17_m2_with_skill_discovery(skill_discovery_enabled)
+    }
 }
 
 pub(crate) async fn build_sqlite_runtime_architecture_with_tooling<R, X, M, K>(
@@ -1123,6 +1327,28 @@ fn unique_database_url() -> String {
         uuid::Uuid::new_v4()
     ));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+#[cfg(test)]
+mod m6_fixture_registry_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn runtime_registry_exposes_fixture_only_when_descriptor_is_registered() {
+        let default = tool_registry_for_runtime(false, false);
+        assert!(default
+            .get_tool("constrained.snapshot.test")
+            .await
+            .unwrap()
+            .is_none());
+
+        let fixture = tool_registry_for_runtime(false, true);
+        assert!(fixture
+            .get_tool("constrained.snapshot.test")
+            .await
+            .unwrap()
+            .is_some());
+    }
 }
 
 fn default_session_tool_budget() -> PersonalBudgetLimit {

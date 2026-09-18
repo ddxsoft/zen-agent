@@ -4075,6 +4075,27 @@ pub(crate) async fn apply_v0200_authority_schema(pool: &SqlitePool) -> Result<()
             CHECK((candidate_grant_scope_digest IS NULL) = (candidate_grant_scope_json IS NULL))
         );
 
+        CREATE TABLE IF NOT EXISTS pending_output_bindings_v1 (
+            request_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            workspace_root TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            process_tool_call_id TEXT NOT NULL,
+            provider_tool_call_id TEXT,
+            completion_mode TEXT NOT NULL CHECK(completion_mode IN ('tool_prompt','model_turn_loop')),
+            source_execution_id TEXT NOT NULL UNIQUE,
+            candidate_digest TEXT NOT NULL,
+            opaque_locator TEXT NOT NULL,
+            service_root_authority_digest TEXT NOT NULL,
+            backend_generation INTEGER NOT NULL CHECK(backend_generation > 0),
+            max_entries INTEGER NOT NULL CHECK(max_entries BETWEEN 1 AND 4096),
+            max_total_bytes INTEGER NOT NULL CHECK(max_total_bytes > 0),
+            evidence_digest TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            FOREIGN KEY(request_id) REFERENCES scoped_approval_requests_v1(request_id)
+        );
+
         CREATE TABLE IF NOT EXISTS approval_grants_v1 (
             grant_id TEXT PRIMARY KEY,
             source_request_id TEXT NOT NULL UNIQUE,

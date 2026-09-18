@@ -4,6 +4,8 @@ pub mod feishu_callback_bridge;
 pub mod grpc;
 pub mod http;
 pub mod integration_test;
+#[doc(hidden)]
+pub mod m6_approval_count;
 pub mod scheduler;
 
 use anyhow::Result;

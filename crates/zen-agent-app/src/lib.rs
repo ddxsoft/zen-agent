@@ -588,6 +588,7 @@ pub use readiness::managed_runtime_status::{
 };
 pub use readiness::snapshot::{
     ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot, ReadinessSummarySnapshot,
+    SandboxReadinessInput,
 };
 pub use readiness::workflow::{
     build_basic_readiness_snapshot as build_basic_readiness_snapshot_for_test,
@@ -609,7 +610,9 @@ pub use readiness::workflow::{
     build_prompt_context_readiness_check as build_prompt_context_readiness_check_for_test,
     build_provider_profile_readiness_check as build_provider_profile_readiness_check_for_test,
     build_readiness_snapshot as build_readiness_snapshot_for_test,
-    build_registry_static_readiness_check, build_session_skill_readiness_check,
+    build_registry_static_readiness_check,
+    build_sandbox_readiness_check as build_sandbox_readiness_check_for_test,
+    build_session_skill_readiness_check,
     build_shell_readiness_check as build_shell_readiness_check_for_test,
     build_skill_executable_readiness_check as build_skill_executable_readiness_check_for_test,
     build_skill_lifecycle_readiness_check as build_skill_lifecycle_readiness_check_for_test,

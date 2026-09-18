@@ -42,10 +42,11 @@ use crate::{
         },
         core_types::{
             ApprovalPolicyToolAction, ApprovalResponseResolution, ApprovalResponseResolutionInput,
-            ApprovedToolContinuationPreparation, PolicyToolApprovalOutcome,
-            PolicyToolApprovalRequest, RuntimeTaskTransitionOutcome, TaskExecutionState,
-            TaskTransitionInput,
+            ApprovedOutputContinuation, ApprovedToolContinuationPreparation,
+            PolicyToolApprovalOutcome, PolicyToolApprovalRequest, RegisteredToolExecutionOutcome,
+            RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionInput,
         },
+        sandbox_process_bridge::SandboxProcessBridge,
         scoped_approval_handoff::{
             lifecycle_label as scoped_lifecycle_label, scoped_compatibility_projection,
             select_approval_scope, ScopedApprovalHandoff,
@@ -95,6 +96,7 @@ pub(crate) struct TaskServiceDeps {
     pub task_events: Arc<dyn TaskEventStorePort>,
     pub approvals: Arc<dyn ApprovalRequestStorePort>,
     pub scoped_approvals: Option<Arc<ScopedApprovalHandoff>>,
+    pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
     pub sessions: Arc<dyn SessionStorePort>,
     pub tool_calls: Arc<dyn ToolCallStorePort>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
@@ -161,10 +163,69 @@ impl TaskService {
     pub(crate) async fn approval_turn_binding(
         &self,
         approval_request_id: &str,
-    ) -> Result<(zen_agent_domain::SessionId, String)> {
+    ) -> Result<(zen_agent_domain::SessionId, String, Option<TaskId>)> {
         if let Some(scoped) = &self.deps.scoped_approvals {
             if let Some(record) = scoped.get_scoped_request(approval_request_id).await? {
-                return Ok((record.session_id, record.turn_id));
+                let recoverable_output_task = if record.tool_name
+                    == crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME
+                    && matches!(
+                        record.state,
+                        zen_agent_domain::ApprovalRequestLifecycle::Pending
+                            | zen_agent_domain::ApprovalRequestLifecycle::Approved
+                            | zen_agent_domain::ApprovalRequestLifecycle::Consumed
+                    )
+                    && record.expires_at > OffsetDateTime::now_utc()
+                {
+                    let binding = scoped
+                        .get_pending_output_binding(&record.request_id)
+                        .await?;
+                    binding.validate_request(&record)?;
+                    let task = self
+                        .deps
+                        .tasks
+                        .get_task(&record.task_id)
+                        .await?
+                        .ok_or_else(|| anyhow!("approval.output.task_missing"))?;
+                    let applied_output = if matches!(
+                        record.state,
+                        zen_agent_domain::ApprovalRequestLifecycle::Approved
+                            | zen_agent_domain::ApprovalRequestLifecycle::Consumed
+                    ) {
+                        scoped.brokered_output_apply_succeeded(&record).await?
+                    } else {
+                        false
+                    };
+                    let planned_after_apply =
+                        if task.lifecycle_state == TaskLifecycleState::Planned && applied_output {
+                            let call = self
+                                .deps
+                                .tool_calls
+                                .get_tool_call(binding.process_tool_call_id())
+                                .await?
+                                .ok_or_else(|| anyhow!("approval.output.process_call_missing"))?;
+                            call.lifecycle_state == ToolCallLifecycleState::Succeeded
+                                && call.task_id == task.task_id
+                                && call.session_id == task.session_id
+                                && call.tool_name == "constrained.snapshot.test"
+                                && call.output_json.is_some()
+                        } else {
+                            false
+                        };
+                    anyhow::ensure!(
+                        (task.lifecycle_state == TaskLifecycleState::WaitingApproval
+                            || planned_after_apply)
+                            && (record.state
+                                != zen_agent_domain::ApprovalRequestLifecycle::Consumed
+                                || applied_output)
+                            && task.session_id == record.session_id
+                            && task.turn_id == record.turn_id,
+                        "approval.output.task_binding_mismatch"
+                    );
+                    Some(task.task_id)
+                } else {
+                    None
+                };
+                return Ok((record.session_id, record.turn_id, recoverable_output_task));
             }
         }
         let approval_request_id = ApprovalRequestId(Uuid::parse_str(approval_request_id)?);
@@ -180,7 +241,7 @@ impl TaskService {
             .get_task(&approval.task_id)
             .await?
             .ok_or_else(|| anyhow!("task not found for approval request"))?;
-        Ok((task.session_id, task.turn_id))
+        Ok((task.session_id, task.turn_id, None))
     }
 
     pub(crate) fn new(deps: TaskServiceDeps) -> Self {
@@ -454,6 +515,7 @@ impl TaskService {
                     resolution_note: approval.resolution_note.unwrap_or_default(),
                     policy_tool_action,
                     scoped_process_continuation: None,
+                    scoped_output_request_id: None,
                     next_sequence_no,
                 });
             }
@@ -547,6 +609,7 @@ impl TaskService {
             resolution_note: approval.resolution_note.unwrap_or_default(),
             policy_tool_action,
             scoped_process_continuation: None,
+            scoped_output_request_id: None,
             next_sequence_no,
         })
     }
@@ -639,6 +702,27 @@ impl TaskService {
             {
                 (record, false)
             }
+            DecideScopedApprovalOutcome::AlreadyResolved(record)
+                if decision == ApprovalDecision::Approve
+                    && record.state == zen_agent_domain::ApprovalRequestLifecycle::Consumed =>
+            {
+                anyhow::ensure!(
+                    record.tool_name == crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME
+                        && record.effective_scope == Some(zen_agent_domain::ApprovalScope::Once)
+                        && selected_scope == zen_agent_domain::ApprovalScope::Once
+                        && scoped.brokered_output_apply_succeeded(&record).await?,
+                    "approval.request.conflict"
+                );
+                let binding = scoped
+                    .get_pending_output_binding(&record.request_id)
+                    .await?;
+                binding.validate_request(&record)?;
+                anyhow::ensure!(
+                    binding.task_id() == &task.task_id && binding.session_id() == &task.session_id,
+                    "approval.output.task_binding_mismatch"
+                );
+                (record, false)
+            }
             DecideScopedApprovalOutcome::Expired(_)
             | DecideScopedApprovalOutcome::AlreadyResolved(_)
             | DecideScopedApprovalOutcome::ScopeUnavailable
@@ -656,24 +740,33 @@ impl TaskService {
             .await?;
         }
         let projection = scoped_compatibility_projection(&resolved);
-        let scoped_process_continuation =
-            if resolved.state == zen_agent_domain::ApprovalRequestLifecycle::Approved {
-                Some(
-                    scoped
-                        .resume_registered(&resolved.request_id.to_string(), now)
-                        .await?,
-                )
-            } else {
-                scoped.discard_registered(&resolved.request_id.to_string())?;
-                None
-            };
+        let is_brokered_output =
+            resolved.tool_name == crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME;
+        let scoped_process_continuation = if is_brokered_output {
+            None
+        } else if resolved.state == zen_agent_domain::ApprovalRequestLifecycle::Approved {
+            Some(
+                scoped
+                    .resume_registered(&resolved.request_id.to_string(), now)
+                    .await?,
+            )
+        } else {
+            scoped.discard_registered(&resolved.request_id.to_string())?;
+            None
+        };
         Ok(ApprovalResponseResolution {
             turn_context,
             approval_request_id: resolved.request_id.to_string(),
             tool_call_id: resolved.tool_call_id,
             request_id: input.request_id.unwrap_or_default(),
             approval_source,
-            approval_state: scoped_lifecycle_label(resolved.state).to_owned(),
+            approval_state: if is_brokered_output
+                && resolved.state == zen_agent_domain::ApprovalRequestLifecycle::Consumed
+            {
+                "APPROVED".to_owned()
+            } else {
+                scoped_lifecycle_label(resolved.state).to_owned()
+            },
             effective_scope: selected_scope,
             task,
             session_id,
@@ -681,6 +774,7 @@ impl TaskService {
             resolution_note: resolved.decision_note.unwrap_or_default(),
             policy_tool_action: None,
             scoped_process_continuation,
+            scoped_output_request_id: is_brokered_output.then_some(resolved.request_id),
             next_sequence_no,
         })
     }
@@ -750,6 +844,7 @@ impl TaskService {
             resolution_note: approval.resolution_note.unwrap_or_default(),
             policy_tool_action,
             scoped_process_continuation: None,
+            scoped_output_request_id: None,
             next_sequence_no,
             task,
         })
@@ -833,7 +928,107 @@ impl TaskService {
                 Err(_) => result.failed_count += 1,
             }
         }
+        if let Some(scoped) = &self.deps.scoped_approvals {
+            for request in scoped
+                .list_expired_pending_output_requests(input.limit, input.now)
+                .await?
+            {
+                let expired = match scoped
+                    .expire_pending_output_request(&request, input.now)
+                    .await
+                {
+                    Ok(expired) => expired,
+                    Err(_) => {
+                        result.failed_count += 1;
+                        continue;
+                    }
+                };
+                if expired {
+                    result.expired_count += 1;
+                }
+                match self.finalize_expired_output_request(&request).await {
+                    Ok(completed) => {
+                        if scoped
+                            .retire_expired_output_binding(&request.request_id)
+                            .await
+                            .is_err()
+                        {
+                            result.failed_count += 1;
+                        } else if completed {
+                            result.completed_count += 1;
+                        }
+                    }
+                    Err(_) => result.failed_count += 1,
+                }
+            }
+        }
         Ok(result)
+    }
+
+    async fn finalize_expired_output_request(
+        &self,
+        request: &ScopedApprovalRequestRecord,
+    ) -> Result<bool> {
+        let task = self
+            .deps
+            .tasks
+            .get_task(&request.task_id)
+            .await?
+            .ok_or_else(|| anyhow!("approval.output.task_missing"))?;
+        if matches!(
+            task.lifecycle_state,
+            TaskLifecycleState::Canceled
+                | TaskLifecycleState::Completed
+                | TaskLifecycleState::Failed
+        ) {
+            self.discard_brokered_output_candidate(&request.request_id)
+                .await?;
+            return Ok(false);
+        }
+        anyhow::ensure!(
+            task.lifecycle_state == TaskLifecycleState::WaitingApproval,
+            "approval.output.expiry_task_state_invalid"
+        );
+        let events = self.deps.journal.list(&request.session_id).await?;
+        let mut next_sequence_no = events.len() as i64 + 1;
+        let already_resolved = events.iter().any(|event| {
+            event.event_kind == RuntimeEventKind::ApprovalResolved
+                && serde_json::from_str::<ApprovalResolvedPayload>(&event.payload_json).is_ok_and(
+                    |payload| payload.approval_request_id == request.request_id.to_string(),
+                )
+        });
+        if !already_resolved {
+            let mut expired = request.clone();
+            expired.state = zen_agent_domain::ApprovalRequestLifecycle::Expired;
+            self.append_scoped_approval_resolved_event(
+                &expired,
+                &task,
+                &mut next_sequence_no,
+                "approval_expired_fail_closed".to_owned(),
+            )
+            .await?;
+        }
+        self.discard_brokered_output_candidate(&request.request_id)
+            .await?;
+        let resolution = ApprovalResponseResolution {
+            turn_context: None,
+            approval_request_id: request.request_id.to_string(),
+            tool_call_id: request.tool_call_id.clone(),
+            request_id: String::new(),
+            approval_source: zen_agent_domain::ApprovalSource::ExistingClient,
+            approval_state: "DENIED".to_owned(),
+            effective_scope: zen_agent_domain::ApprovalScope::Once,
+            task,
+            session_id: request.session_id.clone(),
+            requested_action: scoped_compatibility_projection(request).requested_action,
+            resolution_note: "approval_expired_fail_closed".to_owned(),
+            policy_tool_action: None,
+            scoped_process_continuation: None,
+            scoped_output_request_id: Some(request.request_id.clone()),
+            next_sequence_no,
+        };
+        self.complete_approval_denied(resolution).await?;
+        Ok(true)
     }
 
     pub(crate) async fn reconcile_fail_closed_approvals(
@@ -909,6 +1104,16 @@ impl TaskService {
         &self,
         resolution: ApprovalResponseResolution,
     ) -> Result<TaskRecord> {
+        if let Some(request_id) = resolution.scoped_output_request_id.clone() {
+            return match resolution.approval_state.as_str() {
+                "APPROVED" => Err(anyhow!("approval.output.requires_tool_continuation")),
+                "DENIED" => {
+                    self.discard_brokered_output_candidate(&request_id).await?;
+                    self.complete_approval_denied(resolution).await
+                }
+                _ => Err(anyhow!("approval.output.authority_unavailable")),
+            };
+        }
         match resolution.approval_state.as_str() {
             "APPROVED" if resolution.policy_tool_action.is_none() => {
                 self.complete_non_tool_approval_approved(resolution).await
@@ -919,6 +1124,304 @@ impl TaskService {
             "DENIED" => self.complete_approval_denied(resolution).await,
             _ => Err(anyhow!("unsupported approval resolution state")),
         }
+    }
+
+    async fn discard_brokered_output_candidate(
+        &self,
+        request_id: &zen_agent_domain::ScopedApprovalRequestId,
+    ) -> Result<()> {
+        let scoped = self
+            .deps
+            .scoped_approvals
+            .as_ref()
+            .ok_or_else(|| anyhow!("approval.scoped_authority_unavailable"))?;
+        let bridge = self
+            .deps
+            .sandbox_process_bridge
+            .as_ref()
+            .ok_or_else(|| anyhow!("sandbox.output_broker_unavailable"))?;
+        let binding = scoped.get_pending_output_binding(request_id).await?;
+        bridge
+            .discard_brokered_output_candidate(binding.candidate())
+            .await
+    }
+
+    pub(crate) async fn continue_approved_brokered_output(
+        &self,
+        request_id: &zen_agent_domain::ScopedApprovalRequestId,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<ApprovedOutputContinuation> {
+        let scoped = self
+            .deps
+            .scoped_approvals
+            .as_ref()
+            .ok_or_else(|| anyhow!("approval.scoped_authority_unavailable"))?;
+        let bridge = self
+            .deps
+            .sandbox_process_bridge
+            .as_ref()
+            .ok_or_else(|| anyhow!("sandbox.output_broker_unavailable"))?;
+        let record = scoped
+            .get_scoped_request(&request_id.to_string())
+            .await?
+            .ok_or_else(|| anyhow!("approval.output.request_missing"))?;
+        let binding = scoped.get_pending_output_binding(request_id).await?;
+        binding.validate_request(&record)?;
+        anyhow::ensure!(
+            binding.task_id() == &resolution.task.task_id
+                && binding.session_id() == &resolution.session_id,
+            "approval.output.task_binding_mismatch"
+        );
+        let session = self
+            .deps
+            .sessions
+            .get_session(&resolution.session_id)
+            .await?
+            .ok_or_else(|| anyhow!("approval.output.session_missing"))?;
+        anyhow::ensure!(
+            session.workspace_id == binding.workspace_id()
+                && session.authorization_root == binding.workspace_root(),
+            "approval.output.workspace_binding_mismatch"
+        );
+        let restriction = self
+            .deps
+            .sessions
+            .session_authority_restriction(&resolution.session_id)
+            .await?;
+        let ingress =
+            crate::session::api::TrustedIngressContext::from_session_restriction(restriction);
+        anyhow::ensure!(
+            ingress.origin() == Some(record.origin),
+            "approval.output.origin_mismatch"
+        );
+        let effect_already_succeeded = scoped.brokered_output_apply_succeeded(&record).await?;
+        if !effect_already_succeeded {
+            let now = OffsetDateTime::now_utc();
+            let prepared = bridge
+                .prepare_brokered_output_approval(
+                    binding.candidate().clone(),
+                    crate::sandbox_execution::BrokeredOutputApprovalContext {
+                        workspace_id: binding.workspace_id().to_owned(),
+                        workspace_root: binding.workspace_root().to_path_buf(),
+                        session_id: resolution.session_id.0.to_string(),
+                        task_id: resolution.task.task_id.0.to_string(),
+                        origin: record.origin,
+                        ttl_policy: scoped.ttl_policy().clone(),
+                        expected_breaker_epoch: 0,
+                        cancellation: resolution
+                            .turn_context
+                            .as_ref()
+                            .map(
+                                crate::session::cancellation::TurnExecutionContext::cancellation_token,
+                            )
+                            .unwrap_or_default(),
+                        now,
+                    },
+                )
+                .await
+                .map_err(anyhow::Error::from)?;
+            let request = scoped
+                .resume_brokered_output(&record, prepared, now)
+                .await?;
+            bridge
+                .apply_brokered_output(request)
+                .await
+                .map_err(anyhow::Error::from)?;
+        }
+        let call = if effect_already_succeeded {
+            let existing = self
+                .deps
+                .tool_calls
+                .get_tool_call(binding.process_tool_call_id())
+                .await?
+                .ok_or_else(|| anyhow!("approval.output.process_call_missing"))?;
+            anyhow::ensure!(
+                existing.task_id == *binding.task_id()
+                    && existing.session_id == *binding.session_id()
+                    && existing.tool_name == "constrained.snapshot.test"
+                    && existing.output_json.is_some(),
+                "approval.output.process_call_mismatch"
+            );
+            match existing.lifecycle_state {
+                ToolCallLifecycleState::Running => {
+                    finish_bound_output_process_call(self.deps.tool_calls.as_ref(), &binding)
+                        .await?
+                }
+                ToolCallLifecycleState::Succeeded => existing,
+                _ => bail!("approval.output.process_call_mismatch"),
+            }
+        } else {
+            finish_bound_output_process_call(self.deps.tool_calls.as_ref(), &binding).await?
+        };
+        let output_json = call
+            .output_json
+            .clone()
+            .ok_or_else(|| anyhow!("approval.output.process_result_missing"))?;
+        let prior_events = self.deps.journal.list(&resolution.session_id).await?;
+        let mut next_sequence_no = resolution
+            .next_sequence_no
+            .max(prior_events.len() as i64 + 1);
+        let completed = prior_events
+            .iter()
+            .filter(|event| event.event_kind == RuntimeEventKind::ToolCallCompleted)
+            .filter_map(|event| {
+                serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json).ok()
+            })
+            .filter(|payload| payload.tool_call_id == call.tool_call_id.0.to_string())
+            .collect::<Vec<_>>();
+        anyhow::ensure!(
+            completed.len() <= 1,
+            "approval.output.process_event_duplicate"
+        );
+        if let Some(existing) = completed.first() {
+            anyhow::ensure!(
+                existing.task_id == resolution.task.task_id.0.to_string()
+                    && existing.turn_id == resolution.task.turn_id
+                    && existing.tool_name == call.tool_name
+                    && existing.outcome == ToolCallLifecycleState::Succeeded.as_str()
+                    && existing.output_json == output_json,
+                "approval.output.process_event_mismatch"
+            );
+        } else {
+            self.deps
+                .journal
+                .append(
+                    &resolution.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::ToolCallCompleted,
+                    serde_json::to_string(&ToolCallCompletedPayload {
+                        tool_call_id: call.tool_call_id.0.to_string(),
+                        task_id: resolution.task.task_id.0.to_string(),
+                        turn_id: resolution.task.turn_id.clone(),
+                        tool_name: call.tool_name.clone(),
+                        outcome: call.lifecycle_state.as_str().to_owned(),
+                        output_projection_json: Some(tool_event_output_projection(&output_json)),
+                        output_json: output_json.clone(),
+                    })?,
+                )
+                .await?;
+        }
+        let planned = if resolution.task.lifecycle_state == TaskLifecycleState::Planned {
+            anyhow::ensure!(
+                effect_already_succeeded,
+                "approval.output.planned_without_succeeded_effect"
+            );
+            let planned_runtime = prior_events
+                .iter()
+                .filter(|event| event.event_kind == RuntimeEventKind::TaskStateChanged)
+                .filter_map(|event| {
+                    serde_json::from_str::<TaskStateChangedPayload>(&event.payload_json).ok()
+                })
+                .filter(|payload| {
+                    payload.task_id == resolution.task.task_id.0.to_string()
+                        && payload.to_state == TaskLifecycleState::Planned.as_str()
+                })
+                .collect::<Vec<_>>();
+            let matching_runtime = planned_runtime
+                .iter()
+                .filter(|payload| {
+                    payload.from_state == TaskLifecycleState::WaitingApproval.as_str()
+                        && payload.reason == "brokered output approved"
+                })
+                .count();
+            let task_events = self
+                .deps
+                .task_events
+                .list_task_events(&resolution.task.task_id)
+                .await?;
+            let planned_task_events = task_events
+                .iter()
+                .filter(|event| event.event_kind == TaskEventKind::TaskTransitioned)
+                .filter_map(|event| {
+                    serde_json::from_str::<TaskTransitionedPayload>(&event.payload_json).ok()
+                })
+                .filter(|payload| payload.to_state == TaskLifecycleState::Planned.as_str())
+                .collect::<Vec<_>>();
+            let matching_task = planned_task_events
+                .iter()
+                .filter(|payload| {
+                    payload.from_state == TaskLifecycleState::WaitingApproval.as_str()
+                        && payload.reason == "brokered output approved"
+                })
+                .count();
+            anyhow::ensure!(
+                planned_runtime.len() == matching_runtime
+                    && matching_runtime <= 1
+                    && planned_task_events.len() == matching_task
+                    && matching_task <= 1,
+                "approval.output.planned_transition_mismatch"
+            );
+            if matching_task == 0 {
+                self.deps
+                    .task_events
+                    .append_task_event(TaskEventRecord {
+                        event_id: TaskEventId(Uuid::new_v4()),
+                        task_id: resolution.task.task_id.clone(),
+                        sequence_no: task_events.len() as i64 + 1,
+                        event_kind: TaskEventKind::TaskTransitioned,
+                        payload_json: serde_json::to_string(&TaskTransitionedPayload {
+                            from_state: TaskLifecycleState::WaitingApproval.as_str().to_owned(),
+                            to_state: TaskLifecycleState::Planned.as_str().to_owned(),
+                            reason: "brokered output approved".to_owned(),
+                        })?,
+                        recorded_at: OffsetDateTime::now_utc(),
+                    })
+                    .await?;
+            }
+            if matching_runtime == 0 {
+                self.deps
+                    .journal
+                    .append(
+                        &resolution.session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::TaskStateChanged,
+                        serde_json::to_string(&TaskStateChangedPayload {
+                            task_id: resolution.task.task_id.0.to_string(),
+                            from_state: TaskLifecycleState::WaitingApproval.as_str().to_owned(),
+                            to_state: TaskLifecycleState::Planned.as_str().to_owned(),
+                            reason: "brokered output approved".to_owned(),
+                        })?,
+                    )
+                    .await?;
+            }
+            resolution.task
+        } else {
+            self.transition_record_and_runtime_event(
+                &resolution.session_id,
+                resolution.task,
+                TaskLifecycleState::Planned,
+                "brokered output approved",
+                &mut next_sequence_no,
+            )
+            .await?
+        };
+        let executing = self
+            .transition_record_and_runtime_event(
+                &resolution.session_id,
+                planned,
+                TaskLifecycleState::Executing,
+                "resuming after brokered output",
+                &mut next_sequence_no,
+            )
+            .await?;
+        Ok(ApprovedOutputContinuation {
+            outcome: RegisteredToolExecutionOutcome {
+                task: executing,
+                tool_result_message: zen_agent_domain::ModelMessage::tool(
+                    binding
+                        .provider_tool_call_id()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| call.tool_call_id.0.to_string()),
+                    Some(call.tool_name),
+                    output_json,
+                ),
+                next_sequence_no,
+                pending_task_transitions: Vec::new(),
+                recommended_task_transition: None,
+                is_unknown_or_invisible_reject: false,
+            },
+            completion_mode: binding.completion_mode().to_owned(),
+        })
     }
 
     pub(crate) async fn prepare_approved_tool_continuation(
@@ -1053,6 +1556,54 @@ impl TaskService {
         resolution: ApprovalResponseResolution,
     ) -> Result<(TaskRecord, u64)> {
         let mut next_sequence_no = resolution.next_sequence_no;
+        if let Some(request_id) = resolution.scoped_output_request_id.as_ref() {
+            let scoped = self
+                .deps
+                .scoped_approvals
+                .as_ref()
+                .ok_or_else(|| anyhow!("approval.scoped_authority_unavailable"))?;
+            let binding = scoped.get_pending_output_binding(request_id).await?;
+            let call =
+                fail_bound_output_process_call(self.deps.tool_calls.as_ref(), &binding).await?;
+            let output_json = call
+                .output_json
+                .clone()
+                .ok_or_else(|| anyhow!("approval.output.process_result_missing"))?;
+            let already_completed = self
+                .deps
+                .journal
+                .list(&resolution.session_id)
+                .await?
+                .iter()
+                .any(|event| {
+                    event.event_kind == RuntimeEventKind::ToolCallCompleted
+                        && serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json)
+                            .is_ok_and(|payload| {
+                                payload.tool_call_id == call.tool_call_id.0.to_string()
+                            })
+                });
+            if !already_completed {
+                self.deps
+                    .journal
+                    .append(
+                        &resolution.session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::ToolCallCompleted,
+                        serde_json::to_string(&ToolCallCompletedPayload {
+                            tool_call_id: call.tool_call_id.0.to_string(),
+                            task_id: resolution.task.task_id.0.to_string(),
+                            turn_id: resolution.task.turn_id.clone(),
+                            tool_name: call.tool_name,
+                            outcome: call.lifecycle_state.as_str().to_owned(),
+                            output_projection_json: Some(tool_event_output_projection(
+                                &output_json,
+                            )),
+                            output_json,
+                        })?,
+                    )
+                    .await?;
+            }
+        }
         if let Some(action) = resolution.policy_tool_action {
             let output_json = tool_runtime_contract_output_json(
                 ToolRuntimeContractKind::ApprovalDenied,
@@ -3246,5 +3797,1149 @@ impl ChannelTaskReader for TaskService {
             .tasks
             .get_latest_task_for_session(session_id)
             .await
+    }
+}
+
+async fn finish_bound_output_process_call(
+    store: &dyn ToolCallStorePort,
+    binding: &zen_agent_ports::PendingBrokeredOutputBinding,
+) -> Result<zen_agent_domain::ToolCallRecord> {
+    let mut call = store
+        .get_tool_call(binding.process_tool_call_id())
+        .await?
+        .ok_or_else(|| anyhow!("approval.output.process_call_missing"))?;
+    anyhow::ensure!(
+        call.task_id == *binding.task_id()
+            && call.session_id == *binding.session_id()
+            && call.tool_name == "constrained.snapshot.test"
+            && call.lifecycle_state == ToolCallLifecycleState::Running
+            && call.output_json.is_some(),
+        "approval.output.process_call_mismatch"
+    );
+    call.lifecycle_state = ToolCallLifecycleState::Succeeded;
+    call.updated_at = OffsetDateTime::now_utc();
+    store.update_tool_call(call).await
+}
+
+async fn fail_bound_output_process_call(
+    store: &dyn ToolCallStorePort,
+    binding: &zen_agent_ports::PendingBrokeredOutputBinding,
+) -> Result<zen_agent_domain::ToolCallRecord> {
+    let denied_output = tool_runtime_contract_output_json(
+        ToolRuntimeContractKind::ApprovalDenied,
+        "brokered output approval denied",
+        "process output was not written to the workspace",
+        String::new(),
+        true,
+    );
+    let mut call = store
+        .get_tool_call(binding.process_tool_call_id())
+        .await?
+        .ok_or_else(|| anyhow!("approval.output.process_call_missing"))?;
+    anyhow::ensure!(
+        call.task_id == *binding.task_id()
+            && call.session_id == *binding.session_id()
+            && call.tool_name == "constrained.snapshot.test"
+            && ((call.lifecycle_state == ToolCallLifecycleState::Running
+                && call.output_json.is_some())
+                || (call.lifecycle_state == ToolCallLifecycleState::Failed
+                    && call.output_json.as_deref() == Some(denied_output.as_str()))),
+        "approval.output.process_call_mismatch"
+    );
+    if call.lifecycle_state == ToolCallLifecycleState::Failed {
+        return Ok(call);
+    }
+    call.lifecycle_state = ToolCallLifecycleState::Failed;
+    call.output_json = Some(denied_output);
+    call.updated_at = OffsetDateTime::now_utc();
+    store.update_tool_call(call).await
+}
+
+#[cfg(test)]
+mod pending_output_process_tests {
+    use super::*;
+    use crate::sandbox_execution::{
+        prepare_brokered_output_approval,
+        tests::{
+            output_broker::{fixture as output_fixture, OutputCall, ScriptedOutputBroker},
+            support::ScriptedSandboxRuntime,
+        },
+        BrokeredOutputApprovalContext, EffectAdmissionGate,
+    };
+    use zen_agent_adapters::{
+        migrate_approval_authority_v0200, SqliteApprovalAuthorityStore, SqliteRuntimeStateStore,
+    };
+    use zen_agent_domain::{
+        ApprovalPresentationV1, ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy,
+        BackendKind, BrokeredOutputPreview, BrokeredOutputPreviewEntry, ExecutionOrigin, RiskClass,
+        ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId,
+        SessionLifecycleState, SessionRecord, ToolCallId, ToolCallRecord,
+        WorkspaceOutputApplyResult,
+    };
+    use zen_agent_ports::{ApprovalAuthorityStorePort, PendingBrokeredOutputBinding};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum WritebackScenario {
+        Normal,
+        InterruptedAfterEffect,
+        InterruptedAfterProcess,
+        InterruptedAfterEvent,
+        InterruptedAfterPlanned,
+        InterruptedAfterPlannedTaskEvent,
+        InterruptedAfterPlannedRow,
+    }
+
+    #[tokio::test]
+    async fn approved_session_writeback_leaves_no_live_recovery_binding() -> Result<()> {
+        approved_session_writeback_scenario(WritebackScenario::Normal).await
+    }
+
+    #[tokio::test]
+    async fn interrupted_session_writeback_finishes_process_without_reapplying() -> Result<()> {
+        approved_session_writeback_scenario(WritebackScenario::InterruptedAfterEffect).await
+    }
+
+    #[tokio::test]
+    async fn interrupted_after_process_completion_emits_one_result_without_reapplying() -> Result<()>
+    {
+        approved_session_writeback_scenario(WritebackScenario::InterruptedAfterProcess).await
+    }
+
+    #[tokio::test]
+    async fn interrupted_after_process_event_does_not_duplicate_result() -> Result<()> {
+        approved_session_writeback_scenario(WritebackScenario::InterruptedAfterEvent).await
+    }
+
+    #[tokio::test]
+    async fn interrupted_after_planned_task_transition_reaches_executing_once() -> Result<()> {
+        approved_session_writeback_scenario(WritebackScenario::InterruptedAfterPlanned).await
+    }
+
+    #[tokio::test]
+    async fn consumed_once_writeback_retries_approved_response_without_reapplying() -> Result<()> {
+        approved_writeback_scenario(
+            WritebackScenario::InterruptedAfterPlanned,
+            ApprovalScope::Once,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn interrupted_before_planned_runtime_event_repairs_the_missing_event() -> Result<()> {
+        approved_session_writeback_scenario(WritebackScenario::InterruptedAfterPlannedTaskEvent)
+            .await
+    }
+
+    #[tokio::test]
+    async fn interrupted_before_planned_task_event_repairs_both_missing_events() -> Result<()> {
+        approved_session_writeback_scenario(WritebackScenario::InterruptedAfterPlannedRow).await
+    }
+
+    async fn approved_session_writeback_scenario(scenario: WritebackScenario) -> Result<()> {
+        approved_writeback_scenario(scenario, ApprovalScope::Session).await
+    }
+
+    async fn approved_writeback_scenario(
+        scenario: WritebackScenario,
+        scope: ApprovalScope,
+    ) -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let runtime_path = directory.path().join("runtime.sqlite3");
+        let runtime_url = format!(
+            "sqlite://{}",
+            runtime_path.to_string_lossy().replace('\\', "/")
+        );
+        let authority_path = directory.path().join("authority.db");
+        migrate_approval_authority_v0200(&authority_path).await?;
+        let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            SqliteApprovalAuthorityStore::connect_v0200_fenced(&authority_path, ttl.clone())
+                .await?,
+        );
+        authority
+            .verify_startup_audit_health(0, OffsetDateTime::now_utc())
+            .await?;
+        let runtime = crate::RuntimeTestBuilder::sqlite()
+            .with_database_url(runtime_url.clone())
+            .with_workspace_root(directory.path().join("workspace"))
+            .build()
+            .await?;
+        let store = SqliteRuntimeStateStore::connect(&runtime_url).await?;
+        let now = OffsetDateTime::now_utc();
+        let session = store
+            .create_session(SessionRecord {
+                session_id: SessionId(Uuid::new_v4()),
+                workspace_id: "workspace-a".to_owned(),
+                authorization_root: "/workspace".into(),
+                working_directory: "/workspace".into(),
+                lifecycle_state: SessionLifecycleState::Idle,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let task = store
+            .create_task(TaskRecord {
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                turn_id: Uuid::new_v4().to_string(),
+                workspace_id: session.workspace_id.clone(),
+                input_text: "tool:constrained.snapshot.test".to_owned(),
+                lifecycle_state: TaskLifecycleState::WaitingApproval,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let call = store
+            .create_tool_call(ToolCallRecord {
+                tool_call_id: ToolCallId(Uuid::new_v4()),
+                task_id: task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                tool_name: "constrained.snapshot.test".to_owned(),
+                input_json: "{}".to_owned(),
+                lifecycle_state: ToolCallLifecycleState::Running,
+                output_json: Some("{\"exit_code\":0}".to_owned()),
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let fixture = output_fixture();
+        let preview = BrokeredOutputPreview::new(
+            &fixture.candidate,
+            vec![BrokeredOutputPreviewEntry::new(
+                "result.txt".to_owned(),
+                SecurityDigest::parse(format!("sha256:{}", "c".repeat(64)))?,
+                64,
+            )?],
+        )?;
+        let broker = ScriptedOutputBroker::new(vec![Ok(WorkspaceOutputApplyResult::new(vec![
+            "result.txt".to_owned(),
+        ])?)])
+        .with_previews(vec![Ok(preview.clone()), Ok(preview)])
+        .with_plans(vec![Ok(fixture.plan.clone()), Ok(fixture.plan.clone())]);
+        let prepared = prepare_brokered_output_approval(
+            broker.clone(),
+            fixture.candidate,
+            BrokeredOutputApprovalContext {
+                workspace_id: session.workspace_id.clone(),
+                workspace_root: session.authorization_root.clone(),
+                session_id: session.session_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                origin: ExecutionOrigin::LocalInteractive,
+                ttl_policy: ttl.clone(),
+                expected_breaker_epoch: 0,
+                cancellation: tokio_util::sync::CancellationToken::new(),
+                now,
+            },
+        )
+        .await
+        .map_err(|error| anyhow!("test prepare: {error}"))?;
+        let handoff = Arc::new(ScopedApprovalHandoff::new(authority.clone(), ttl.clone()));
+        let ingress = crate::session::api::TrustedIngressContext::local_loopback_control_plane(
+            "127.0.0.1:50051".parse()?,
+            Some("127.0.0.1:50052".parse()?),
+        )?;
+        let request_id = match handoff
+            .admit_brokered_output(
+                crate::app::scoped_approval_handoff::ScopedOutputApprovalHandoffInput {
+                    ingress: ingress.clone(),
+                    prepared,
+                    turn_id: task.turn_id.clone(),
+                    tool_call_id: call.tool_call_id.0.to_string(),
+                    provider_tool_call_id: Some("provider-p".to_owned()),
+                    completion_mode: "model_turn_loop".to_owned(),
+                    now,
+                },
+            )
+            .await
+            .map_err(|error| anyhow!("test admission: {error}"))?
+        {
+            crate::app::scoped_approval_handoff::ScopedOutputApprovalAdmission::Waiting(
+                snapshot,
+            ) => snapshot.request_id,
+            _ => bail!("expected W approval"),
+        };
+        let request_id = ScopedApprovalRequestId::parse(&request_id)?;
+        let pending = authority.get_scoped_request(&request_id).await?.unwrap();
+        handoff
+            .decide_with_scope(
+                &pending,
+                ApprovalDecision::Approve,
+                scope,
+                ingress,
+                zen_agent_domain::SessionAuthorityRestriction::LocalCapable,
+                "approve output".to_owned(),
+                now + time::Duration::seconds(1),
+            )
+            .await
+            .map_err(|error| anyhow!("test decision: {error}"))?;
+        assert_eq!(
+            authority
+                .list_live_output_bindings(10, now + time::Duration::seconds(2))
+                .await?
+                .len(),
+            1
+        );
+        let gate = Arc::new(EffectAdmissionGate::new());
+        gate.mark_startup_complete_after_empty_recovery();
+        let bridge = Arc::new(
+            SandboxProcessBridge::new(
+                authority.clone(),
+                ScriptedSandboxRuntime::new(vec![], vec![], vec![], vec![]),
+                gate,
+            )
+            .with_output_broker(broker.clone()),
+        );
+        let resolution = || ApprovalResponseResolution {
+            turn_context: None,
+            approval_request_id: request_id.to_string(),
+            tool_call_id: call.tool_call_id.0.to_string(),
+            request_id: Uuid::new_v4().to_string(),
+            approval_source: zen_agent_domain::ApprovalSource::ExistingClient,
+            approval_state: "APPROVED".to_owned(),
+            effective_scope: scope,
+            task: task.clone(),
+            session_id: session.session_id.clone(),
+            requested_action: "approve".to_owned(),
+            resolution_note: String::new(),
+            policy_tool_action: None,
+            scoped_process_continuation: None,
+            scoped_output_request_id: Some(request_id.clone()),
+            next_sequence_no: 1,
+        };
+        if scenario == WritebackScenario::Normal {
+            let mut service = runtime.app.architecture().task_service().clone();
+            service.deps.scoped_approvals = Some(handoff.clone());
+            service.deps.sandbox_process_bridge = Some(bridge.clone());
+            service
+                .continue_approved_brokered_output(&request_id, resolution())
+                .await?;
+            assert_eq!(broker.calls(), [OutputCall::Apply]);
+            assert_eq!(
+                store
+                    .get_tool_call(&call.tool_call_id)
+                    .await?
+                    .unwrap()
+                    .lifecycle_state,
+                ToolCallLifecycleState::Succeeded
+            );
+            assert!(authority
+                .list_live_output_bindings(10, now + time::Duration::seconds(2))
+                .await?
+                .is_empty());
+            return Ok(());
+        }
+        assert!(matches!(
+            authority
+                .check_effect_admission(0, OffsetDateTime::now_utc())
+                .await?,
+            zen_agent_ports::EffectAdmissionOutcome::Admitted { .. }
+        ));
+        let approved = authority.get_scoped_request(&request_id).await?.unwrap();
+        let binding = authority
+            .get_pending_output_binding(&request_id)
+            .await?
+            .unwrap();
+        let prepared = bridge
+            .prepare_brokered_output_approval(
+                binding.candidate().clone(),
+                BrokeredOutputApprovalContext {
+                    workspace_id: binding.workspace_id().to_owned(),
+                    workspace_root: binding.workspace_root().to_path_buf(),
+                    session_id: session.session_id.0.to_string(),
+                    task_id: task.task_id.0.to_string(),
+                    origin: approved.origin,
+                    ttl_policy: ttl.clone(),
+                    expected_breaker_epoch: 0,
+                    cancellation: tokio_util::sync::CancellationToken::new(),
+                    now: OffsetDateTime::now_utc(),
+                },
+            )
+            .await?;
+        let write_request = handoff
+            .resume_brokered_output(&approved, prepared, OffsetDateTime::now_utc())
+            .await?;
+        bridge.apply_brokered_output(write_request).await?;
+        assert_eq!(broker.calls(), [OutputCall::Apply]);
+        if scope == ApprovalScope::Once {
+            assert_eq!(
+                authority
+                    .get_scoped_request(&request_id)
+                    .await?
+                    .unwrap()
+                    .state,
+                ApprovalRequestLifecycle::Consumed
+            );
+        }
+        if matches!(
+            scenario,
+            WritebackScenario::InterruptedAfterProcess
+                | WritebackScenario::InterruptedAfterEvent
+                | WritebackScenario::InterruptedAfterPlanned
+                | WritebackScenario::InterruptedAfterPlannedTaskEvent
+                | WritebackScenario::InterruptedAfterPlannedRow
+        ) {
+            finish_bound_output_process_call(&store, &binding).await?;
+        }
+        if matches!(
+            scenario,
+            WritebackScenario::InterruptedAfterEvent
+                | WritebackScenario::InterruptedAfterPlanned
+                | WritebackScenario::InterruptedAfterPlannedTaskEvent
+                | WritebackScenario::InterruptedAfterPlannedRow
+        ) {
+            let mut sequence_no = 1;
+            runtime
+                .app
+                .architecture()
+                .task_service()
+                .deps
+                .journal
+                .append(
+                    &session.session_id,
+                    &mut sequence_no,
+                    RuntimeEventKind::ToolCallCompleted,
+                    serde_json::to_string(&ToolCallCompletedPayload {
+                        tool_call_id: call.tool_call_id.0.to_string(),
+                        task_id: task.task_id.0.to_string(),
+                        turn_id: task.turn_id.clone(),
+                        tool_name: call.tool_name.clone(),
+                        outcome: ToolCallLifecycleState::Succeeded.as_str().to_owned(),
+                        output_projection_json: Some(tool_event_output_projection(
+                            call.output_json.as_deref().unwrap(),
+                        )),
+                        output_json: call.output_json.clone().unwrap(),
+                    })?,
+                )
+                .await?;
+        }
+        if scenario == WritebackScenario::InterruptedAfterPlanned {
+            let mut sequence_no = 2;
+            runtime
+                .app
+                .architecture()
+                .task_service()
+                .transition_record_and_runtime_event(
+                    &session.session_id,
+                    task.clone(),
+                    TaskLifecycleState::Planned,
+                    "brokered output approved",
+                    &mut sequence_no,
+                )
+                .await?;
+        }
+        if scenario == WritebackScenario::InterruptedAfterPlannedTaskEvent {
+            runtime
+                .app
+                .architecture()
+                .task_service()
+                .transition_record(
+                    task.clone(),
+                    TaskLifecycleState::Planned,
+                    "brokered output approved",
+                )
+                .await?;
+        }
+        if scenario == WritebackScenario::InterruptedAfterPlannedRow {
+            let mut interrupted = task.clone();
+            interrupted.lifecycle_state = TaskLifecycleState::Planned;
+            interrupted.updated_at = OffsetDateTime::now_utc();
+            store.update_task(interrupted).await?;
+        }
+        assert_eq!(
+            store
+                .get_tool_call(&call.tool_call_id)
+                .await?
+                .unwrap()
+                .lifecycle_state,
+            if matches!(
+                scenario,
+                WritebackScenario::InterruptedAfterProcess
+                    | WritebackScenario::InterruptedAfterEvent
+                    | WritebackScenario::InterruptedAfterPlanned
+                    | WritebackScenario::InterruptedAfterPlannedTaskEvent
+                    | WritebackScenario::InterruptedAfterPlannedRow
+            ) {
+                ToolCallLifecycleState::Succeeded
+            } else {
+                ToolCallLifecycleState::Running
+            }
+        );
+        assert_eq!(
+            store
+                .get_task(&task.task_id)
+                .await?
+                .unwrap()
+                .lifecycle_state,
+            if matches!(
+                scenario,
+                WritebackScenario::InterruptedAfterPlanned
+                    | WritebackScenario::InterruptedAfterPlannedTaskEvent
+                    | WritebackScenario::InterruptedAfterPlannedRow
+            ) {
+                TaskLifecycleState::Planned
+            } else {
+                TaskLifecycleState::WaitingApproval
+            }
+        );
+        drop(bridge);
+        drop(handoff);
+        drop(runtime);
+        drop(authority);
+        drop(store);
+
+        let reopened = Arc::new(
+            SqliteApprovalAuthorityStore::connect_v0200_fenced(&authority_path, ttl.clone())
+                .await?,
+        );
+        assert!(reopened
+            .list_live_output_bindings(10, now + time::Duration::seconds(2))
+            .await?
+            .is_empty());
+        reopened
+            .verify_startup_audit_health(0, OffsetDateTime::now_utc())
+            .await?;
+        let restarted = crate::RuntimeTestBuilder::sqlite()
+            .with_database_url(runtime_url.clone())
+            .with_workspace_root(directory.path().join("workspace"))
+            .build()
+            .await?;
+        let reopened_store = SqliteRuntimeStateStore::connect(&runtime_url).await?;
+        let gate = Arc::new(EffectAdmissionGate::new());
+        gate.mark_startup_complete_after_empty_recovery();
+        let resumed_bridge = Arc::new(
+            SandboxProcessBridge::new(
+                reopened.clone(),
+                ScriptedSandboxRuntime::new(vec![], vec![], vec![], vec![]),
+                gate,
+            )
+            .with_output_broker(broker.clone()),
+        );
+        let mut service = restarted.app.architecture().task_service().clone();
+        service.deps.scoped_approvals =
+            Some(Arc::new(ScopedApprovalHandoff::new(reopened.clone(), ttl)));
+        service.deps.sandbox_process_bridge = Some(resumed_bridge);
+        let retry = if scenario == WritebackScenario::InterruptedAfterPlanned {
+            let (bound_session, bound_turn, recoverable_task) = service
+                .approval_turn_binding(&request_id.to_string())
+                .await?;
+            assert_eq!(bound_session, session.session_id);
+            assert_eq!(bound_turn, task.turn_id);
+            assert_eq!(recoverable_task, Some(task.task_id.clone()));
+            let turns = crate::session::cancellation::TurnCancellationRegistry::new(8);
+            let turn_context = turns.register(
+                crate::session::cancellation::TurnKey {
+                    session_id: session.session_id.0.to_string(),
+                    turn_id: task.turn_id.clone(),
+                },
+                task.task_id.0.to_string(),
+            )?;
+            let ingress = crate::session::api::TrustedIngressContext::local_loopback_control_plane(
+                "127.0.0.1:50051".parse()?,
+                Some("127.0.0.1:50052".parse()?),
+            )?;
+            service
+                .resolve_approval_response(
+                    ApprovalResponseResolutionInput {
+                        approval_request_id: request_id.to_string(),
+                        decision: "approve".to_owned(),
+                        note: "retry approved output".to_owned(),
+                        remember_for_profile: false,
+                        requested_scope: Some(scope),
+                        session_id: None,
+                        turn_id: None,
+                        tool_call_id: None,
+                        request_id: None,
+                        ingress,
+                    },
+                    Some(turn_context),
+                )
+                .await?
+        } else {
+            let mut retry = resolution();
+            retry.task = reopened_store.get_task(&task.task_id).await?.unwrap();
+            retry
+        };
+        assert_eq!(retry.approval_state, "APPROVED");
+        service
+            .continue_approved_brokered_output(&request_id, retry)
+            .await
+            .map_err(|error| anyhow!("test continuation: {error}"))?;
+        assert_eq!(broker.calls(), [OutputCall::Apply]);
+        assert_eq!(
+            reopened_store
+                .get_tool_call(&call.tool_call_id)
+                .await?
+                .unwrap()
+                .lifecycle_state,
+            ToolCallLifecycleState::Succeeded
+        );
+        assert_eq!(
+            reopened_store
+                .get_task(&task.task_id)
+                .await?
+                .unwrap()
+                .lifecycle_state,
+            TaskLifecycleState::Executing
+        );
+        assert_eq!(
+            reopened
+                .get_scoped_request(&request_id)
+                .await?
+                .unwrap()
+                .state,
+            if scope == ApprovalScope::Once {
+                ApprovalRequestLifecycle::Consumed
+            } else {
+                ApprovalRequestLifecycle::Approved
+            }
+        );
+        assert!(reopened
+            .get_pending_output_binding(&request_id)
+            .await?
+            .is_some());
+        let events = restarted
+            .app
+            .session()
+            .list_runtime_events_after(session.session_id.0.to_string(), 0)
+            .await?;
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_kind == "ToolCallCompleted")
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_kind == "TaskStateChanged")
+                .count(),
+            2
+        );
+        assert_eq!(
+            reopened_store
+                .list_task_events(&task.task_id)
+                .await?
+                .iter()
+                .filter(|event| event.event_kind == TaskEventKind::TaskTransitioned)
+                .count(),
+            2
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn write_approval_finishes_only_its_bound_running_process_call() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let database = directory.path().join("process-calls.sqlite3");
+        let url = format!("sqlite://{}", database.to_string_lossy().replace('\\', "/"));
+        let store = SqliteRuntimeStateStore::connect(&url).await?;
+        let now = OffsetDateTime::now_utc();
+        let session = store
+            .create_session(SessionRecord {
+                session_id: SessionId(Uuid::new_v4()),
+                workspace_id: "workspace-output".to_owned(),
+                authorization_root: directory.path().to_path_buf(),
+                working_directory: directory.path().to_path_buf(),
+                lifecycle_state: SessionLifecycleState::Idle,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let task = store
+            .create_task(TaskRecord {
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                turn_id: Uuid::new_v4().to_string(),
+                workspace_id: session.workspace_id.clone(),
+                input_text: "tool:constrained.snapshot.test".to_owned(),
+                lifecycle_state: TaskLifecycleState::WaitingApproval,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let call = store
+            .create_tool_call(ToolCallRecord {
+                tool_call_id: ToolCallId(Uuid::new_v4()),
+                task_id: task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                tool_name: "constrained.snapshot.test".to_owned(),
+                input_json: "{}".to_owned(),
+                lifecycle_state: ToolCallLifecycleState::Running,
+                output_json: Some("{\"exit_code\":0}".to_owned()),
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let binding = PendingBrokeredOutputBinding::new(
+            ScopedApprovalRequestId::new(),
+            crate::sandbox_execution::tests::output_broker::fixture().candidate,
+            session.workspace_id,
+            directory.path().to_path_buf(),
+            session.session_id,
+            task.task_id,
+            call.tool_call_id.clone(),
+            Some("provider-p".to_owned()),
+            "model_turn_loop".to_owned(),
+            now + time::Duration::minutes(5),
+        )?;
+
+        let finished = finish_bound_output_process_call(&store, &binding).await?;
+        assert_eq!(finished.lifecycle_state, ToolCallLifecycleState::Succeeded);
+        assert_eq!(finished.output_json.as_deref(), Some("{\"exit_code\":0}"));
+        assert!(finish_bound_output_process_call(&store, &binding)
+            .await
+            .is_err());
+        let denied_call = store
+            .create_tool_call(ToolCallRecord {
+                tool_call_id: ToolCallId(Uuid::new_v4()),
+                task_id: binding.task_id().clone(),
+                session_id: binding.session_id().clone(),
+                tool_name: "constrained.snapshot.test".to_owned(),
+                input_json: "{}".to_owned(),
+                lifecycle_state: ToolCallLifecycleState::Running,
+                output_json: Some("{\"exit_code\":0}".to_owned()),
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let denied_binding = PendingBrokeredOutputBinding::new(
+            ScopedApprovalRequestId::new(),
+            crate::sandbox_execution::tests::output_broker::fixture().candidate,
+            "workspace-output".to_owned(),
+            directory.path().to_path_buf(),
+            binding.session_id().clone(),
+            binding.task_id().clone(),
+            denied_call.tool_call_id,
+            Some("provider-p-denied".to_owned()),
+            "model_turn_loop".to_owned(),
+            now + time::Duration::minutes(5),
+        )?;
+        let failed = fail_bound_output_process_call(&store, &denied_binding).await?;
+        assert_eq!(failed.lifecycle_state, ToolCallLifecycleState::Failed);
+        assert_eq!(
+            fail_bound_output_process_call(&store, &denied_binding)
+                .await?
+                .lifecycle_state,
+            ToolCallLifecycleState::Failed
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn expired_write_approval_retries_after_restart_and_retires_binding() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let runtime_path = directory.path().join("runtime.sqlite3");
+        let runtime_url = format!(
+            "sqlite://{}",
+            runtime_path.to_string_lossy().replace('\\', "/")
+        );
+        let workspace_root = directory.path().join("workspace");
+        let authority_path = directory.path().join("authority.db");
+        migrate_approval_authority_v0200(&authority_path).await?;
+        let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            SqliteApprovalAuthorityStore::connect_v0200_fenced(&authority_path, ttl.clone())
+                .await?,
+        );
+        let first_runtime = crate::RuntimeTestBuilder::sqlite()
+            .with_database_url(runtime_url.clone())
+            .with_workspace_root(workspace_root.clone())
+            .build()
+            .await?;
+        let session_id = SessionId(Uuid::parse_str(
+            &first_runtime
+                .app
+                .session()
+                .start_session()
+                .await?
+                .session_id,
+        )?);
+        let store = SqliteRuntimeStateStore::connect(&runtime_url).await?;
+        let session = store.get_session(&session_id).await?.expect("session");
+        let now = OffsetDateTime::now_utc();
+        let task = store
+            .create_task(TaskRecord {
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                turn_id: Uuid::new_v4().to_string(),
+                workspace_id: session.workspace_id.clone(),
+                input_text: "tool:constrained.snapshot.test".to_owned(),
+                lifecycle_state: TaskLifecycleState::WaitingApproval,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let call = store
+            .create_tool_call(ToolCallRecord {
+                tool_call_id: ToolCallId(Uuid::new_v4()),
+                task_id: task.task_id.clone(),
+                session_id: session_id.clone(),
+                tool_name: "constrained.snapshot.test".to_owned(),
+                input_json: "{}".to_owned(),
+                lifecycle_state: ToolCallLifecycleState::Running,
+                output_json: Some("{\"exit_code\":0}".to_owned()),
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let candidate = crate::sandbox_execution::tests::output_broker::fixture().candidate;
+        let request_id = ScopedApprovalRequestId::new();
+        let created_at = now - time::Duration::minutes(11);
+        let expires_at = created_at + time::Duration::minutes(10);
+        let digest = SecurityDigest::parse(format!("sha256:{}", "a".repeat(64)))?;
+        let request = ScopedApprovalRequestRecord {
+            request_id: request_id.clone(),
+            requested_execution_id: candidate.source_execution_id().clone(),
+            task_id: task.task_id.clone(),
+            session_id: session_id.clone(),
+            turn_id: task.turn_id.clone(),
+            tool_call_id: Uuid::new_v4().to_string(),
+            origin: ExecutionOrigin::LocalInteractive,
+            operator_routing_identity: "local-user".to_owned(),
+            tool_name: crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME.to_owned(),
+            tool_descriptor_digest: digest.clone(),
+            risk_classes: [RiskClass::WorkspaceWrite].into_iter().collect(),
+            reason_codes: ["approval.workspace_write".to_owned()]
+                .into_iter()
+                .collect(),
+            summary: ApprovalPresentationV1::from_exact_binding(
+                "brokered.output.apply",
+                &digest,
+                None,
+            )?,
+            backend: BackendKind::BrokeredInProcess,
+            execution_plan_digest: digest,
+            candidate_grant_scope_digest: None,
+            candidate_grant_scope_json: None,
+            requested_scope: ApprovalScope::Once,
+            legal_scopes: [ApprovalScope::Once].into_iter().collect(),
+            effective_scope: None,
+            policy_revision: crate::sandbox_execution::BROKERED_OUTPUT_POLICY_REVISION.to_owned(),
+            state: ApprovalRequestLifecycle::Pending,
+            expires_at,
+            decision_actor: None,
+            decision_note: None,
+            created_at,
+            updated_at: created_at,
+        };
+        let binding = PendingBrokeredOutputBinding::new(
+            request_id.clone(),
+            candidate,
+            session.workspace_id.clone(),
+            session.authorization_root.clone(),
+            session_id.clone(),
+            task.task_id.clone(),
+            call.tool_call_id.clone(),
+            Some("provider-p".to_owned()),
+            "model_turn_loop".to_owned(),
+            expires_at,
+        )?;
+        authority
+            .create_scoped_output_request(request, binding)
+            .await?;
+
+        let mut interrupted = first_runtime.app.architecture().task_service().clone();
+        interrupted.deps.scoped_approvals = Some(Arc::new(ScopedApprovalHandoff::new(
+            authority.clone(),
+            ttl.clone(),
+        )));
+        let first = interrupted
+            .expire_pending_approvals(ExpirePendingApprovalsInput { now, limit: 10 })
+            .await?;
+        assert_eq!(first.expired_count, 1);
+        assert_eq!(first.failed_count, 1);
+        assert_eq!(
+            store
+                .get_task(&task.task_id)
+                .await?
+                .unwrap()
+                .lifecycle_state,
+            TaskLifecycleState::WaitingApproval
+        );
+        assert_eq!(
+            store
+                .get_tool_call(&call.tool_call_id)
+                .await?
+                .unwrap()
+                .lifecycle_state,
+            ToolCallLifecycleState::Running
+        );
+        assert_eq!(
+            authority
+                .get_scoped_request(&request_id)
+                .await?
+                .unwrap()
+                .state,
+            ApprovalRequestLifecycle::Expired
+        );
+        assert!(authority
+            .get_pending_output_binding(&request_id)
+            .await?
+            .is_some());
+        drop(interrupted);
+        drop(first_runtime);
+
+        let second_runtime = crate::RuntimeTestBuilder::sqlite()
+            .with_database_url(runtime_url.clone())
+            .with_workspace_root(workspace_root)
+            .build()
+            .await?;
+        let reopened = Arc::new(
+            SqliteApprovalAuthorityStore::connect_v0200_fenced(&authority_path, ttl.clone())
+                .await?,
+        );
+        let gate = Arc::new(EffectAdmissionGate::new());
+        gate.mark_startup_complete_after_empty_recovery();
+        let broker = ScriptedOutputBroker::new(Vec::new());
+        let bridge = Arc::new(
+            SandboxProcessBridge::new(
+                reopened.clone(),
+                ScriptedSandboxRuntime::new(vec![], vec![], vec![], vec![]),
+                gate,
+            )
+            .with_output_broker(broker.clone()),
+        );
+        let mut resumed = second_runtime.app.architecture().task_service().clone();
+        resumed.deps.scoped_approvals =
+            Some(Arc::new(ScopedApprovalHandoff::new(reopened.clone(), ttl)));
+        resumed.deps.sandbox_process_bridge = Some(bridge);
+        let second = resumed
+            .expire_pending_approvals(ExpirePendingApprovalsInput { now, limit: 10 })
+            .await?;
+        assert_eq!(second.completed_count, 1);
+        assert_eq!(second.failed_count, 0);
+        assert_eq!(broker.calls(), [OutputCall::Discard]);
+        assert_eq!(
+            store
+                .get_task(&task.task_id)
+                .await?
+                .unwrap()
+                .lifecycle_state,
+            TaskLifecycleState::Canceled
+        );
+        assert_eq!(
+            store
+                .get_tool_call(&call.tool_call_id)
+                .await?
+                .unwrap()
+                .lifecycle_state,
+            ToolCallLifecycleState::Failed
+        );
+        assert!(reopened
+            .get_pending_output_binding(&request_id)
+            .await?
+            .is_none());
+        let events = second_runtime
+            .app
+            .session()
+            .list_runtime_events_after(session_id.0.to_string(), 0)
+            .await?;
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_kind == "ApprovalResolved")
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_kind == "ToolCallCompleted")
+                .count(),
+            1
+        );
+        let third = resumed
+            .expire_pending_approvals(ExpirePendingApprovalsInput { now, limit: 10 })
+            .await?;
+        assert_eq!(third.expired_count, 0);
+        assert_eq!(third.completed_count, 0);
+        assert_eq!(third.failed_count, 0);
+        assert_eq!(broker.calls(), [OutputCall::Discard]);
+        assert_eq!(
+            second_runtime
+                .app
+                .session()
+                .list_runtime_events_after(session_id.0.to_string(), 0)
+                .await?
+                .len(),
+            events.len(),
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn public_write_approval_applies_once_and_resumes_model_turn_loop() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let runtime_path = directory.path().join("runtime.sqlite3");
+        let runtime_url = format!(
+            "sqlite://{}",
+            runtime_path.to_string_lossy().replace('\\', "/")
+        );
+        let workspace_root = directory.path().join("workspace");
+        let authority_path = directory.path().join("authority.db");
+        migrate_approval_authority_v0200(&authority_path).await?;
+        let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            SqliteApprovalAuthorityStore::connect_v0200_fenced(&authority_path, ttl.clone())
+                .await?,
+        );
+        authority
+            .verify_startup_audit_health(0, OffsetDateTime::now_utc())
+            .await?;
+        let fixture = output_fixture();
+        let preview = BrokeredOutputPreview::new(
+            &fixture.candidate,
+            vec![BrokeredOutputPreviewEntry::new(
+                "result.txt".to_owned(),
+                SecurityDigest::parse(format!("sha256:{}", "c".repeat(64)))?,
+                64,
+            )?],
+        )?;
+        let broker = ScriptedOutputBroker::new(vec![Ok(WorkspaceOutputApplyResult::new(vec![
+            "result.txt".to_owned(),
+        ])?)])
+        .with_previews(vec![Ok(preview.clone()), Ok(preview)])
+        .with_plans(vec![Ok(fixture.plan.clone()), Ok(fixture.plan.clone())]);
+        let gate = Arc::new(EffectAdmissionGate::new());
+        gate.mark_startup_complete_after_empty_recovery();
+        let bridge = Arc::new(
+            SandboxProcessBridge::new(
+                authority.clone(),
+                ScriptedSandboxRuntime::new(vec![], vec![], vec![], vec![]),
+                gate,
+            )
+            .with_output_broker(broker.clone()),
+        );
+        let handoff = Arc::new(ScopedApprovalHandoff::new(authority.clone(), ttl.clone()));
+        let runtime = crate::RuntimeBuilder::sqlite_defaults()
+            .with_database_url(runtime_url.clone())
+            .with_workspace_root(workspace_root.clone())
+            .with_scoped_approval_handoff_for_test(handoff.clone())
+            .with_sandbox_process_bridge_for_test(bridge)
+            .build()
+            .await?;
+        let store = SqliteRuntimeStateStore::connect(&runtime_url).await?;
+        let now = OffsetDateTime::now_utc();
+        let session = store
+            .create_session(SessionRecord {
+                session_id: SessionId(Uuid::new_v4()),
+                workspace_id: "workspace-a".to_owned(),
+                authorization_root: "/workspace".into(),
+                working_directory: "/workspace".into(),
+                lifecycle_state: SessionLifecycleState::Idle,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let task = store
+            .create_task(TaskRecord {
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                turn_id: Uuid::new_v4().to_string(),
+                workspace_id: session.workspace_id.clone(),
+                input_text: "tool:constrained.snapshot.test".to_owned(),
+                lifecycle_state: TaskLifecycleState::WaitingApproval,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let call = store
+            .create_tool_call(ToolCallRecord {
+                tool_call_id: ToolCallId(Uuid::new_v4()),
+                task_id: task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                tool_name: "constrained.snapshot.test".to_owned(),
+                input_json: "{}".to_owned(),
+                lifecycle_state: ToolCallLifecycleState::Running,
+                output_json: Some("{\"exit_code\":0}".to_owned()),
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let prepared = prepare_brokered_output_approval(
+            broker.clone(),
+            fixture.candidate,
+            BrokeredOutputApprovalContext {
+                workspace_id: session.workspace_id.clone(),
+                workspace_root: session.authorization_root.clone(),
+                session_id: session.session_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                origin: ExecutionOrigin::LocalInteractive,
+                ttl_policy: ttl.clone(),
+                expected_breaker_epoch: 0,
+                cancellation: tokio_util::sync::CancellationToken::new(),
+                now,
+            },
+        )
+        .await
+        .map_err(|error| anyhow!("test prepare: {error}"))?;
+        let ingress = crate::session::api::TrustedIngressContext::local_loopback_control_plane(
+            "127.0.0.1:50051".parse()?,
+            Some("127.0.0.1:50052".parse()?),
+        )?;
+        let request_id = match handoff
+            .admit_brokered_output(
+                crate::app::scoped_approval_handoff::ScopedOutputApprovalHandoffInput {
+                    ingress: ingress.clone(),
+                    prepared,
+                    turn_id: task.turn_id.clone(),
+                    tool_call_id: call.tool_call_id.0.to_string(),
+                    provider_tool_call_id: Some("provider-p".to_owned()),
+                    completion_mode: "model_turn_loop".to_owned(),
+                    now,
+                },
+            )
+            .await
+            .map_err(|error| anyhow!("test admission: {error}"))?
+        {
+            crate::app::scoped_approval_handoff::ScopedOutputApprovalAdmission::Waiting(
+                snapshot,
+            ) => snapshot.request_id,
+            _ => bail!("expected W approval"),
+        };
+        let result = runtime
+            .task()
+            .respond_approval_from_ingress(
+                request_id.clone(),
+                "approve".to_owned(),
+                "approve output".to_owned(),
+                crate::RespondApprovalOptions {
+                    requested_scope: Some(ApprovalScope::Session),
+                    ..crate::RespondApprovalOptions::default()
+                },
+                ingress,
+            )
+            .await?;
+        assert_eq!(result.approval_state, "APPROVED");
+        assert_eq!(result.task_id, task.task_id.0.to_string());
+        assert_eq!(result.task_lifecycle_state, "COMPLETED");
+        assert_eq!(broker.calls(), [OutputCall::Apply]);
+        assert_eq!(
+            store
+                .get_tool_call(&call.tool_call_id)
+                .await?
+                .unwrap()
+                .lifecycle_state,
+            ToolCallLifecycleState::Succeeded
+        );
+        let events = runtime
+            .session()
+            .list_runtime_events_after(session.session_id.0.to_string(), 0)
+            .await?;
+        assert!(
+            events
+                .iter()
+                .any(|event| event.event_kind == "ModelCallStarted"),
+            "W approval must resume the model turn loop, not the stub tool completion"
+        );
+        assert!(events
+            .iter()
+            .all(|event| { !event.payload_json.contains("stub-tool:") }));
+        assert!(authority
+            .list_live_output_bindings(10, now + time::Duration::seconds(2))
+            .await?
+            .is_empty());
+        Ok(())
     }
 }

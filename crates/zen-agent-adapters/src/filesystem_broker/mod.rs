@@ -328,6 +328,16 @@ impl WorkspaceOutputApplyPort for FilesystemWorkspaceOutputBroker {
             return Err(changed());
         }
         let root = self.candidate_root(candidate.source_execution_id());
+        let service_root =
+            std::fs::symlink_metadata(&self.service_root).map_err(|_| unavailable())?;
+        if !service_root.file_type().is_dir() {
+            return Err(unavailable());
+        }
+        match std::fs::symlink_metadata(root.parent().ok_or_else(unavailable)?) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(unavailable()),
+            Ok(_) => {}
+        }
         platform::discard_candidate(&self.service_root, &root)
     }
 
@@ -349,6 +359,12 @@ impl WorkspaceOutputApplyPort for FilesystemWorkspaceOutputBroker {
                 return Err(changed());
             }
             preserved.insert(candidate.source_execution_id().to_string());
+        }
+        for candidate in request.pending_approvals() {
+            self.preview(candidate).await?;
+            if !preserved.insert(candidate.source_execution_id().to_string()) {
+                return Err(changed());
+            }
         }
         let mut discarded = 0_u64;
         let mut ambiguous = 0_u64;

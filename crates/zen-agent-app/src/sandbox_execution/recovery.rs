@@ -7,7 +7,10 @@ use zen_agent_domain::{
     ExecutionIntentRecord, SandboxStartupReconcileRequest, StartupRecoveryEntry,
     MAX_STARTUP_RECONCILE_ENTRIES,
 };
-use zen_agent_ports::{AdvanceExecutionCommand, AdvanceExecutionOutcome, BreakerMutationOutcome};
+use zen_agent_ports::{
+    AdvanceExecutionCommand, AdvanceExecutionOutcome, BreakerMutationOutcome,
+    PendingBrokeredOutputBinding,
+};
 
 use super::contracts::{
     CoordinatorError, CoordinatorErrorCode, StartupRecoveryFailure, StartupRecoverySummary,
@@ -63,6 +66,18 @@ impl CrashSafeExecutionCoordinator {
             summary.retained = summary.scanned;
             return Err(self.recovery_failure(summary, verified.epoch).await);
         }
+        let pending_output = match self
+            .authority
+            .list_live_output_bindings(limit, OffsetDateTime::now_utc())
+            .await
+        {
+            Ok(bindings) => bindings,
+            Err(_) => return Err(self.recovery_failure(summary, verified.epoch).await),
+        };
+        if pending_output.len().saturating_add(candidates.len()) > MAX_STARTUP_RECONCILE_ENTRIES {
+            summary.retained = summary.scanned;
+            return Err(self.recovery_failure(summary, verified.epoch).await);
+        }
         let process_candidates = candidates
             .iter()
             .filter(|candidate| candidate.effect_kind == ExecutionEffectKind::SandboxProcess)
@@ -73,7 +88,7 @@ impl CrashSafeExecutionCoordinator {
             .filter(|candidate| candidate.effect_kind == ExecutionEffectKind::BrokeredOutputApply)
             .cloned()
             .collect::<Vec<_>>();
-        if !output_candidates.is_empty() && self.output.is_none() {
+        if (!output_candidates.is_empty() || !pending_output.is_empty()) && self.output.is_none() {
             summary.retained = summary.scanned;
             return Err(self.recovery_failure(summary, verified.epoch).await);
         }
@@ -108,7 +123,8 @@ impl CrashSafeExecutionCoordinator {
             .saturating_add(report.disposed_unclaimed_filesystem_count());
 
         if let Some(output) = self.output.as_ref() {
-            let output_request = match output_recovery_request(&output_candidates) {
+            let output_request = match output_recovery_request(&output_candidates, &pending_output)
+            {
                 Ok(request) => request,
                 Err(()) => {
                     summary.retained = summary.scanned;
@@ -233,6 +249,7 @@ impl CrashSafeExecutionCoordinator {
 
 fn output_recovery_request(
     candidates: &[ExecutionIntentRecord],
+    pending: &[PendingBrokeredOutputBinding],
 ) -> Result<BrokeredOutputStartupReconcileRequest, ()> {
     let entries = candidates
         .iter()
@@ -261,7 +278,14 @@ fn output_recovery_request(
             .map_err(|_| ())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    BrokeredOutputStartupReconcileRequest::new(entries).map_err(|_| ())
+    BrokeredOutputStartupReconcileRequest::new_with_pending(
+        entries,
+        pending
+            .iter()
+            .map(|binding| binding.candidate().clone())
+            .collect(),
+    )
+    .map_err(|_| ())
 }
 
 fn recovery_request(

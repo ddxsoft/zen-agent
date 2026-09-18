@@ -10,8 +10,9 @@ use zen_agent_ports::{
     ApprovalAuthorityStorePort, BeginExecutionIntentCommand, BeginExecutionIntentOutcome,
     BreakerMutationOutcome, CreateScopedApprovalOutcome, DecideScopedApprovalCommand,
     DecideScopedApprovalOutcome, EffectAdmissionOutcome, EffectAdmissionSnapshot,
-    ExecutionAuthority, GrantRevocationOutcome, OpenAuditBreakerCommand, RepairAuditBreakerCommand,
-    ReusableGrantOutcome, ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
+    ExecutionAuthority, GrantRevocationOutcome, OpenAuditBreakerCommand,
+    PendingBrokeredOutputBinding, RepairAuditBreakerCommand, ReusableGrantOutcome,
+    ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
     TransitionScopedRequestOutcome, MAX_RECOVERY_CANDIDATE_LIMIT,
 };
 
@@ -23,6 +24,42 @@ impl ApprovalAuthorityStorePort for ContractStore {
         &self,
         _request: ScopedApprovalRequestRecord,
     ) -> Result<CreateScopedApprovalOutcome> {
+        unimplemented!()
+    }
+
+    async fn create_scoped_output_request(
+        &self,
+        _request: ScopedApprovalRequestRecord,
+        _binding: PendingBrokeredOutputBinding,
+    ) -> Result<CreateScopedApprovalOutcome> {
+        unimplemented!()
+    }
+
+    async fn get_pending_output_binding(
+        &self,
+        _request_id: &ScopedApprovalRequestId,
+    ) -> Result<Option<PendingBrokeredOutputBinding>> {
+        unimplemented!()
+    }
+
+    async fn list_live_output_bindings(
+        &self,
+        _limit: usize,
+        _now: OffsetDateTime,
+    ) -> Result<Vec<PendingBrokeredOutputBinding>> {
+        unimplemented!()
+    }
+    async fn list_expired_pending_output_requests(
+        &self,
+        _limit: usize,
+        _now: OffsetDateTime,
+    ) -> Result<Vec<ScopedApprovalRequestRecord>> {
+        unimplemented!()
+    }
+    async fn retire_expired_output_binding(
+        &self,
+        _request_id: &ScopedApprovalRequestId,
+    ) -> Result<bool> {
         unimplemented!()
     }
 

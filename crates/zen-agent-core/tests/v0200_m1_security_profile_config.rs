@@ -117,6 +117,30 @@ fn recommended_security_profile_parses_and_validates() -> anyhow::Result<()> {
 }
 
 #[test]
+fn m6_upgrade_profile_selects_fenced_store_without_enabling_execution() -> anyhow::Result<()> {
+    let security: Value = serde_json::from_str(include_str!(
+        "../../../scripts/fixtures/v0200-m6-upgrade-security.json"
+    ))?;
+    let mut profile = serde_json::json!({
+        "bind_address": "127.0.0.1:50051",
+        "chat_model": { "provider": "stub" }
+    });
+    profile["sandbox"] = security["sandbox"].clone();
+    profile["approval"] = security["approval"].clone();
+    let parsed = parse(profile)?;
+    assert!(parsed.sandbox.is_some() && parsed.approval.is_some());
+    assert_eq!(
+        parsed.resolved_sandbox_enablement(),
+        ResolvedSandboxEnablement::DenyProcessExecution
+    );
+    assert_eq!(
+        parsed.resolved_approval_enablement(),
+        ResolvedApprovalEnablement::DenyEffectfulExecution
+    );
+    Ok(())
+}
+
+#[test]
 fn docker_cli_authority_accepts_an_explicit_trust_anchor_and_closed_principal_sets() {
     let mut value = valid_value();
     let cli = std::env::current_exe().unwrap();

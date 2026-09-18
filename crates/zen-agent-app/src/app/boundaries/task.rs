@@ -11,8 +11,8 @@ use crate::{
     app::{
         core_types::{
             ApprovalResponseResolution, ApprovalResponseResolutionInput,
-            ApprovedToolContinuationInput, RegisteredToolExecutionOutcome,
-            RegisteredToolExecutionResult,
+            ApprovedToolContinuationInput, RegisteredToolCallAppOutcome,
+            RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
         },
         services::{
             approved_tool_continuation::{
@@ -251,6 +251,13 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
+    async fn execute_approved_output_call(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> anyhow::Result<crate::app::core_types::ApprovedOutputContinuation> {
+        self.continue_approved_brokered_output(resolution).await
+    }
+
     async fn prepare_approved_tool_continuation(
         &self,
         resolution: ApprovalResponseResolution,
@@ -272,11 +279,14 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
     async fn execute_approved_tool_call(
         &self,
         input: ApprovedToolContinuationInput,
-    ) -> anyhow::Result<RegisteredToolExecutionOutcome> {
+    ) -> anyhow::Result<RegisteredToolCallAppOutcome> {
         let turn_context = input.turn_context.clone();
         let fallback_task = input.task.clone();
         let mut outcome = match self.execute_approved_tool_runtime_call(input).await? {
             RegisteredToolExecutionResult::Executed(outcome) => outcome,
+            RegisteredToolExecutionResult::WaitingApproval(approval) => {
+                return Ok(RegisteredToolCallAppOutcome::WaitingApproval(approval));
+            }
             RegisteredToolExecutionResult::Failed(failure) => {
                 self.apply_foreground_tool_failure_with_terminal(
                     failure,
@@ -289,7 +299,7 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         };
         self.apply_pending_model_tool_transitions(&mut outcome)
             .await?;
-        Ok(outcome)
+        Ok(RegisteredToolCallAppOutcome::Executed(outcome))
     }
 
     async fn compact_approved_tool_outcome_for_replay(

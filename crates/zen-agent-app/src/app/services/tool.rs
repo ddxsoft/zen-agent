@@ -44,7 +44,10 @@ use crate::{
             ToolCallFailureOutcome, ToolTaskTransitionIntent,
         },
         sandbox_process_bridge::{McpProcessSessionContext, SandboxProcessBridge},
-        scoped_approval_handoff::{PreparedSandboxContinuation, ScopedApprovalHandoff},
+        scoped_approval_handoff::{
+            PreparedSandboxContinuation, ScopedApprovalHandoff, ScopedOutputApprovalAdmission,
+            ScopedOutputApprovalHandoffInput,
+        },
     },
     autonomy::workflow::audit::{
         extract_mcp_mutation_scope_summary, mcp_mutation_risk_class,
@@ -167,7 +170,10 @@ impl ToolService {
         tool_spec: &ToolSpec,
         continuation: PreparedSandboxContinuation,
         turn_context: Option<&TurnExecutionContext>,
-    ) -> Result<ToolExecutionResult> {
+    ) -> Result<(
+        ToolExecutionResult,
+        Option<zen_agent_domain::BrokeredOutputCandidateEvidence>,
+    )> {
         use zen_agent_domain::{ExecutionMode, LeaseNonce, LeaseOwnerToken, ProcessOperationKind};
 
         let bridge = self
@@ -214,6 +220,7 @@ impl ToolService {
             (ProcessOperationKind::OpaqueShell, ExecutionMode::OneShot) => bridge
                 .execute_shell_one_shot(request)
                 .await
+                .map(|output| (output, None))
                 .map_err(anyhow::Error::from),
             (
                 ProcessOperationKind::LocalSkillExecutable
@@ -224,15 +231,18 @@ impl ToolService {
                     .execute_extension_one_shot(request)
                     .await
                     .map_err(anyhow::Error::from)?;
-                Ok(ToolExecutionResult::succeeded(
-                    serde_json::json!({
-                        "contract_kind": "sandboxed_local_executable_output",
-                        "exit_code": coordinated.output.exit_code(),
-                        "stdout": String::from_utf8_lossy(coordinated.output.stdout()),
-                        "stderr": String::from_utf8_lossy(coordinated.output.stderr()),
-                        "truncated": coordinated.output.truncated(),
-                    })
-                    .to_string(),
+                Ok((
+                    ToolExecutionResult::succeeded(
+                        serde_json::json!({
+                            "contract_kind": "sandboxed_local_executable_output",
+                            "exit_code": coordinated.output.exit_code(),
+                            "stdout": String::from_utf8_lossy(coordinated.output.stdout()),
+                            "stderr": String::from_utf8_lossy(coordinated.output.stderr()),
+                            "truncated": coordinated.output.truncated(),
+                        })
+                        .to_string(),
+                    ),
+                    None,
                 ))
             }
             (ProcessOperationKind::ConstrainedSnapshotTest, ExecutionMode::OneShot) => {
@@ -240,15 +250,18 @@ impl ToolService {
                     .execute_constrained_one_shot(request)
                     .await
                     .map_err(anyhow::Error::from)?;
-                Ok(ToolExecutionResult::succeeded(
-                    serde_json::json!({
-                        "contract_kind": "constrained_snapshot_test_output",
-                        "exit_code": coordinated.output.exit_code(),
-                        "stdout": String::from_utf8_lossy(coordinated.output.stdout()),
-                        "stderr": String::from_utf8_lossy(coordinated.output.stderr()),
-                        "truncated": coordinated.output.truncated(),
-                    })
-                    .to_string(),
+                Ok((
+                    ToolExecutionResult::succeeded(
+                        serde_json::json!({
+                            "contract_kind": "constrained_snapshot_test_output",
+                            "exit_code": coordinated.output.exit_code(),
+                            "stdout": String::from_utf8_lossy(coordinated.output.stdout()),
+                            "stderr": String::from_utf8_lossy(coordinated.output.stderr()),
+                            "truncated": coordinated.output.truncated(),
+                        })
+                        .to_string(),
+                    ),
+                    coordinated.output_candidate,
                 ))
             }
             (ProcessOperationKind::McpStdioServer, ExecutionMode::ProcessSession) => {
@@ -261,14 +274,17 @@ impl ToolService {
                     .start_mcp_stdio_session(context, request)
                     .await
                     .map_err(anyhow::Error::from)?;
-                Ok(ToolExecutionResult::succeeded(
-                    serde_json::json!({
-                        "contract_kind": "mcp_stdio_process_session_started",
-                        "lease_expires_at": binding.lease_expires_at
-                            .format(&time::format_description::well_known::Rfc3339)
-                            .ok(),
-                    })
-                    .to_string(),
+                Ok((
+                    ToolExecutionResult::succeeded(
+                        serde_json::json!({
+                            "contract_kind": "mcp_stdio_process_session_started",
+                            "lease_expires_at": binding.lease_expires_at
+                                .format(&time::format_description::well_known::Rfc3339)
+                                .ok(),
+                        })
+                        .to_string(),
+                    ),
+                    None,
                 ))
             }
             _ => Err(anyhow!("approval.execution_admission_denied")),
@@ -358,6 +374,69 @@ impl ToolService {
                     now: OffsetDateTime::now_utc(),
                 },
             )
+            .await
+    }
+
+    async fn admit_brokered_output(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        process_tool_call_id: &str,
+        provider_tool_call_id: Option<&str>,
+        completion_mode: &str,
+        candidate: zen_agent_domain::BrokeredOutputCandidateEvidence,
+        turn_context: Option<&TurnExecutionContext>,
+    ) -> Result<ScopedOutputApprovalAdmission> {
+        let bridge = self
+            .deps
+            .sandbox_process_bridge
+            .as_ref()
+            .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?;
+        let handoff = self
+            .deps
+            .scoped_approval_handoff
+            .as_ref()
+            .ok_or_else(|| anyhow!("approval.scoped_authority_unavailable"))?;
+        let restriction = self
+            .deps
+            .sessions
+            .session_authority_restriction(&session.session_id)
+            .await?;
+        let ingress =
+            crate::session::api::TrustedIngressContext::from_session_restriction(restriction);
+        let origin = ingress
+            .origin()
+            .ok_or_else(|| anyhow!("approval.ingress.unclassified"))?;
+        let now = OffsetDateTime::now_utc();
+        let prepared = bridge
+            .prepare_brokered_output_approval(
+                candidate,
+                crate::sandbox_execution::BrokeredOutputApprovalContext {
+                    workspace_id: session.workspace_id.clone(),
+                    workspace_root: session.authorization_root.clone(),
+                    session_id: session.session_id.0.to_string(),
+                    task_id: task.task_id.0.to_string(),
+                    origin,
+                    ttl_policy: handoff.ttl_policy().clone(),
+                    expected_breaker_epoch: 0,
+                    cancellation: turn_context
+                        .map(TurnExecutionContext::cancellation_token)
+                        .unwrap_or_default(),
+                    now,
+                },
+            )
+            .await
+            .map_err(anyhow::Error::from)?;
+        handoff
+            .admit_brokered_output(ScopedOutputApprovalHandoffInput {
+                ingress,
+                prepared,
+                turn_id: task.turn_id.clone(),
+                tool_call_id: process_tool_call_id.to_owned(),
+                provider_tool_call_id: provider_tool_call_id.map(str::to_owned),
+                completion_mode: completion_mode.to_owned(),
+                now,
+            })
             .await
     }
 
@@ -1128,6 +1207,10 @@ impl ToolService {
 
         let binding_validation =
             validate_session_tool_binding(&session.authorization_root, &session.working_directory);
+        let output_completion_mode = scoped_process_continuation
+            .as_ref()
+            .map(|continuation| continuation.completion_mode().to_owned());
+        let mut scoped_output_candidate = None;
         let (execution_result, discovery_evidence) = if let Err(error) = binding_validation {
             (Err(error), Vec::new())
         } else if tool_call.tool_name == "memory.recall_on_demand" {
@@ -1158,7 +1241,11 @@ impl ToolService {
                     continuation,
                     turn_context.as_ref(),
                 )
-                .await,
+                .await
+                .map(|(result, candidate)| {
+                    scoped_output_candidate = candidate;
+                    result
+                }),
                 Vec::new(),
             )
         } else if tool_call.tool_name == "native.shell.run" {
@@ -1240,6 +1327,46 @@ impl ToolService {
                 )
                 .await?;
         }
+        let mut output_waiting_approval = None;
+        let execution_result = match (execution_result, scoped_output_candidate) {
+            (Ok(result), Some(candidate))
+                if tool_execution_failure_message(&tool_call.tool_name, &result).is_none() =>
+            {
+                match self
+                    .admit_brokered_output(
+                        &session,
+                        &waiting_task,
+                        &tool_call.tool_call_id.0.to_string(),
+                        tool_prompt.provider_tool_call_id.as_deref(),
+                        output_completion_mode
+                            .as_deref()
+                            .ok_or_else(|| anyhow!("approval.output.continuation_missing"))?,
+                        candidate,
+                        turn_context.as_ref(),
+                    )
+                    .await
+                {
+                    Ok(ScopedOutputApprovalAdmission::Waiting(snapshot)) => {
+                        output_waiting_approval = Some(snapshot);
+                        Ok(result)
+                    }
+                    Ok(ScopedOutputApprovalAdmission::Authorized(request)) => {
+                        let bridge = self
+                            .deps
+                            .sandbox_process_bridge
+                            .as_ref()
+                            .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?;
+                        bridge
+                            .apply_brokered_output(request)
+                            .await
+                            .map(|_| result)
+                            .map_err(anyhow::Error::from)
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            (result, _) => result,
+        };
         let mut execution = match execution_result {
             Ok(execution) => execution,
             Err(error) => {
@@ -1309,6 +1436,63 @@ impl ToolService {
             return Ok(RegisteredToolExecutionResult::Failed(
                 self.tool_failure_outcome(error_message, pending_task_transitions),
             ));
+        }
+
+        if let Some(snapshot) = output_waiting_approval {
+            let process_tool_name = tool_call.tool_name.clone();
+            persist_pending_output_tool_call(
+                self.deps.tool_calls.as_ref(),
+                tool_call,
+                execution.output_json,
+            )
+            .await?;
+            if let Some(side_effects) = &self.deps.side_effects {
+                side_effects.on_post_tool_use().await;
+            }
+            let charge = BudgetChargeRecord {
+                budget_charge_id: BudgetChargeId(Uuid::new_v4()),
+                workspace_id: session.workspace_id.clone(),
+                session_id: session.session_id.0.to_string(),
+                task_id: waiting_task.task_id.0.to_string(),
+                tool_name: process_tool_name.clone(),
+                tool_units: policy_decision.estimated_tool_units,
+                created_at: OffsetDateTime::now_utc(),
+            };
+            self.deps.budget.record_budget_charge(charge).await?;
+            self.deps.journal.append(
+                &session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::BudgetCharged,
+                serde_json::to_string(&BudgetChargedPayload {
+                    task_id: waiting_task.task_id.0.to_string(),
+                    tool_name: process_tool_name,
+                    tool_units: policy_decision.estimated_tool_units,
+                    consumed_tool_units: consumed_before + policy_decision.estimated_tool_units,
+                    tool_toolset: tool_metadata.toolset.clone(),
+                    tool_source: tool_metadata.source.clone(),
+                    default_compaction_rule: tool_metadata.default_compaction_rule.clone(),
+                })?,
+            ).await?;
+            let outcome = self
+                .deps
+                .approvals
+                .request_scoped_process_approval(ScopedProcessApprovalRequest {
+                    session,
+                    task: waiting_task,
+                    request_id: snapshot.request_id,
+                    tool_call_id: snapshot.tool_call_id,
+                    tool_name: crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME.to_owned(),
+                    sequence_start: next_sequence_no,
+                })
+                .await?;
+            return match outcome {
+                PolicyToolApprovalOutcome::WaitingApproval(approval) => {
+                    Ok(RegisteredToolExecutionResult::WaitingApproval(approval))
+                }
+                PolicyToolApprovalOutcome::RememberedApproved { .. } => {
+                    Err(anyhow!("approval.scoped_remembered_authority_forbidden"))
+                }
+            };
         }
 
         tool_call.lifecycle_state = ToolCallLifecycleState::Succeeded;
@@ -1894,6 +2078,11 @@ impl ToolService {
             RegisteredToolExecutionResult::Executed(outcome) => {
                 ToolCallExecutionOutcome::Completed(RegisteredToolCallAppOutcome::Executed(outcome))
             }
+            RegisteredToolExecutionResult::WaitingApproval(approval) => {
+                ToolCallExecutionOutcome::Completed(RegisteredToolCallAppOutcome::WaitingApproval(
+                    approval,
+                ))
+            }
             RegisteredToolExecutionResult::Failed(failure) => {
                 ToolCallExecutionOutcome::Failed(failure)
             }
@@ -1986,6 +2175,21 @@ fn registered_tool_call_id(provider_tool_call_id: Option<&str>) -> ToolCallId {
             .and_then(|value| Uuid::parse_str(value).ok())
             .unwrap_or_else(Uuid::new_v4),
     )
+}
+
+async fn persist_pending_output_tool_call(
+    store: &dyn ToolCallStorePort,
+    mut tool_call: ToolCallRecord,
+    output_json: String,
+) -> Result<ToolCallRecord> {
+    anyhow::ensure!(
+        tool_call.lifecycle_state == ToolCallLifecycleState::Running
+            && tool_call.output_json.is_none(),
+        "approval.output.process_call_not_running"
+    );
+    tool_call.output_json = Some(output_json);
+    tool_call.updated_at = OffsetDateTime::now_utc();
+    store.update_tool_call(tool_call).await
 }
 
 fn build_unknown_or_invisible_tool_result_json(
@@ -2698,6 +2902,59 @@ mod workspace_binding_tests {
             .arg(target)
             .output()?;
         anyhow::ensure!(output.status.success(), "failed to create test junction");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod pending_output_tool_call_tests {
+    use super::*;
+    use zen_agent_adapters::SqliteRuntimeStateStore;
+    use zen_agent_domain::{SessionLifecycleState, SessionRecord, TaskLifecycleState, TaskRecord};
+    use zen_agent_ports::{SessionStorePort, TaskStorePort};
+
+    #[tokio::test]
+    async fn process_result_remains_running_until_write_approval() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("tool-calls.sqlite3");
+        let url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
+        let store = SqliteRuntimeStateStore::connect(&url).await?;
+        let now = OffsetDateTime::now_utc();
+        let session = store.create_session(SessionRecord {
+            session_id: zen_agent_domain::SessionId(Uuid::new_v4()),
+            workspace_id: "workspace-output".to_owned(),
+            authorization_root: directory.path().to_path_buf(),
+            working_directory: directory.path().to_path_buf(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        }).await?;
+        let task = store.create_task(TaskRecord {
+            task_id: TaskId(Uuid::new_v4()),
+            session_id: session.session_id.clone(),
+            turn_id: Uuid::new_v4().to_string(),
+            workspace_id: session.workspace_id,
+            input_text: "tool:constrained.snapshot.test".to_owned(),
+            lifecycle_state: TaskLifecycleState::Executing,
+            created_at: now,
+            updated_at: now,
+        }).await?;
+        let call = store.create_tool_call(ToolCallRecord {
+            tool_call_id: ToolCallId(Uuid::new_v4()),
+            task_id: task.task_id,
+            session_id: task.session_id,
+            tool_name: "constrained.snapshot.test".to_owned(),
+            input_json: "{}".to_owned(),
+            lifecycle_state: ToolCallLifecycleState::Running,
+            output_json: None,
+            created_at: now,
+            updated_at: now,
+        }).await?;
+
+        persist_pending_output_tool_call(&store, call.clone(), "{\"exit_code\":0}".to_owned()).await?;
+        let persisted = store.get_tool_call(&call.tool_call_id).await?.unwrap();
+        assert_eq!(persisted.lifecycle_state, ToolCallLifecycleState::Running);
+        assert_eq!(persisted.output_json.as_deref(), Some("{\"exit_code\":0}"));
         Ok(())
     }
 }

@@ -40,6 +40,11 @@ pub fn format_readiness(document: &PresentationDocument) -> Result<String, &'sta
         ),
     ];
     lines.extend(values(block, "check").into_iter().map(str::to_owned));
+    lines.extend(
+        values(block, "sandbox")
+            .into_iter()
+            .map(|value| format!("sandbox: {value}")),
+    );
     let next_actions = values(block, "next_action");
     if !next_actions.is_empty() {
         lines.push("next_actions:".to_owned());
