@@ -1466,7 +1466,7 @@ async fn successful_one_shot_exports_output_before_remove_and_preserves_candidat
     );
     let store = DockerSnapshotStore::new(service_policy(service.path()), 16).unwrap();
     let attestation = prepared_attestation();
-    let plan = prepared_plan(source.path(), &attestation);
+    let plan = prepared_plan_with_requested_output(source.path(), &attestation);
     let approved = plan
         .approved_resource_bindings()
         .into_iter()
@@ -2274,6 +2274,30 @@ fn prepared_plan(root: &std::path::Path, attestation: &SandboxAttestation) -> Sa
     prepared_plan_with_mode(root, attestation, "/workspace", ExecutionMode::OneShot)
 }
 
+fn prepared_plan_with_requested_output(
+    root: &std::path::Path,
+    attestation: &SandboxAttestation,
+) -> SandboxExecutionPlan {
+    std::fs::create_dir_all(root.join("output")).unwrap();
+    let limits = profile_limits();
+    prepared_plan_with_mode_payload_entry_and_mounts(
+        root,
+        attestation,
+        "/workspace",
+        ExecutionMode::OneShot,
+        &static_elf_fixture(),
+        "tool",
+        vec![MountRule::new(
+            snapshot_binding(&root.join("output"), directory_digest(&root.join("output"))),
+            "/output",
+            MountAccess::ReadWrite,
+            Some(limits.output_root_bytes()),
+            Some(64),
+        )
+        .unwrap()],
+    )
+}
+
 fn prepared_plan_with_mount_target(
     root: &std::path::Path,
     attestation: &SandboxAttestation,
@@ -2351,11 +2375,40 @@ fn prepared_plan_with_mode_payload_and_entry(
     payload: &[u8],
     manifest_entry: &str,
 ) -> SandboxExecutionPlan {
+    prepared_plan_with_mode_payload_entry_and_mounts(
+        root,
+        attestation,
+        mount_target,
+        mode,
+        payload,
+        manifest_entry,
+        Vec::new(),
+    )
+}
+
+fn prepared_plan_with_mode_payload_entry_and_mounts(
+    root: &std::path::Path,
+    attestation: &SandboxAttestation,
+    mount_target: &str,
+    mode: ExecutionMode,
+    payload: &[u8],
+    manifest_entry: &str,
+    extra_mounts: Vec<MountRule>,
+) -> SandboxExecutionPlan {
     write_bundle_fixture_with_entry(&root.join("src"), manifest_entry, payload);
     let root_binding = snapshot_binding(root, directory_digest(root));
     let source_binding = snapshot_binding(&root.join("src"), directory_digest(&root.join("src")));
     let executable_binding =
         snapshot_binding(&root.join("src").join("tool"), bytes_digest(payload));
+    let mut mounts = vec![MountRule::new(
+        root_binding.clone(),
+        mount_target,
+        MountAccess::ReadOnly,
+        None,
+        None,
+    )
+    .unwrap()];
+    mounts.extend(extra_mounts);
     SandboxExecutionPlan::new(SandboxExecutionPlanInput {
         execution_id: ExecutionIdentity::parse("00000000-0000-4000-8000-000000000001").unwrap(),
         schema_revision: 1,
@@ -2369,7 +2422,7 @@ fn prepared_plan_with_mode_payload_and_entry(
         backend: zen_agent_domain::BackendKind::Docker,
         backend_version: "docker-27.3.1".to_owned(),
         backend_attestation_digest: attestation.attestation_digest().clone(),
-        authorization_root: root_binding.clone(),
+        authorization_root: root_binding,
         working_directory: source_binding,
         executable: executable_binding,
         inputs: Vec::new(),
@@ -2379,14 +2432,7 @@ fn prepared_plan_with_mode_payload_and_entry(
             0,
         )
         .unwrap(),
-        mounts: vec![MountRule::new(
-            root_binding,
-            mount_target,
-            MountAccess::ReadOnly,
-            None,
-            None,
-        )
-        .unwrap()],
+        mounts,
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
         resources: profile_limits(),
