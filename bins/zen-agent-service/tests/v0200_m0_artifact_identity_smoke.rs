@@ -1,6 +1,6 @@
 use std::process::Command;
 
-const DEVELOPMENT_VERSION: &str = "0.20.0-dev.1";
+const ALPHA_VERSION: &str = "0.20.0-alpha.1";
 const WORKSPACE_PACKAGE_COUNT: usize = 18;
 
 fn workspace_root() -> std::path::PathBuf {
@@ -12,7 +12,7 @@ fn workspace_root() -> std::path::PathBuf {
 }
 
 #[test]
-fn workspace_packages_and_lockfile_share_v0200_dev1_identity() {
+fn workspace_packages_and_lockfile_share_v0200_alpha1_identity() {
     let workspace = workspace_root();
     let output = Command::new(env!("CARGO"))
         .args(["metadata", "--no-deps", "--format-version", "1"])
@@ -31,17 +31,17 @@ fn workspace_packages_and_lockfile_share_v0200_dev1_identity() {
         let name = package["name"].as_str().expect("package name");
         assert_eq!(
             package["version"].as_str(),
-            Some(DEVELOPMENT_VERSION),
+            Some(ALPHA_VERSION),
             "metadata identity drift for {name}"
         );
         assert!(
             lockfile.contains(&format!(
-                "name = \"{name}\"\nversion = \"{DEVELOPMENT_VERSION}\""
+                "name = \"{name}\"\nversion = \"{ALPHA_VERSION}\""
             )),
             "Cargo.lock identity drift for {name}"
         );
     }
-    assert_eq!(env!("CARGO_PKG_VERSION"), DEVELOPMENT_VERSION);
+    assert_eq!(env!("CARGO_PKG_VERSION"), ALPHA_VERSION);
 }
 
 #[test]
