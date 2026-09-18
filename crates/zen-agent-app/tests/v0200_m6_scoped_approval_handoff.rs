@@ -20,8 +20,15 @@ fn handoff_has_two_outcomes_and_never_dual_writes_legacy_authority() {
     assert!(source.contains(".create_scoped_request(request)"));
     assert!(!source.contains("create_approval_request"));
     assert!(!source.contains("pub requested_action"));
-    assert!(!source.contains("input_json"));
     assert!(!source.contains("raw_authority"));
+    let public_snapshot = source
+        .split("struct ScopedApprovalRequestSnapshot")
+        .nth(1)
+        .unwrap()
+        .split('}')
+        .next()
+        .unwrap();
+    assert!(!public_snapshot.contains("input_json"));
 }
 
 #[test]
@@ -65,7 +72,7 @@ fn compatibility_projection_is_safe_and_legacy_resolution_is_read_only() {
         .split("pub(crate) const fn lifecycle_label")
         .next()
         .unwrap();
-    assert!(projection.contains("scoped_sandbox_approval"));
+    assert!(projection.contains("sandbox_approval: Some(SandboxApprovalProtocolSnapshot"));
     assert!(projection.contains("safety_context: None"));
     assert!(projection.contains("approval_pattern_key: None"));
     assert!(!projection.contains("candidate_grant_scope_json"));
@@ -86,7 +93,7 @@ fn compatibility_projection_is_safe_and_legacy_resolution_is_read_only() {
     assert!(task.contains("scoped.get_projection(&approval_request_id)"));
     assert!(task.contains("latest_projection_for_task(&task.task_id)"));
     assert!(task.contains("approval.legacy_authority_read_only_v0200"));
-    assert!(task.contains(".decide_once("));
+    assert!(task.contains(".decide_with_scope("));
     assert!(!task.contains("selected_scope: ApprovalScope::Session"));
 }
 

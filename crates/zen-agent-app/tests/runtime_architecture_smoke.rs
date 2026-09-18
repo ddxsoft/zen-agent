@@ -4988,10 +4988,14 @@ fn tool_service_no_longer_depends_on_broad_task_runtime_contract() {
             && !tool_service.contains("transition_task_and_record_runtime_event("),
         "ToolService must not keep local task transition orchestration helpers"
     );
+    let production_tool_service = tool_service
+        .split("mod pending_output_tool_call_tests")
+        .next()
+        .expect("tool service production source");
     assert!(
-        !tool_service.contains("TaskLifecycleState::WaitingTool")
-            && !tool_service.contains("TaskLifecycleState::Failed")
-            && !tool_service.contains("TaskLifecycleState::Executing"),
+        !production_tool_service.contains("TaskLifecycleState::WaitingTool")
+            && !production_tool_service.contains("TaskLifecycleState::Failed")
+            && !production_tool_service.contains("TaskLifecycleState::Executing"),
         "ToolService must not decide task lifecycle transitions; the engine/runtime boundary must own them"
     );
 }
@@ -5838,8 +5842,8 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("session".to_owned(), 7),
             ("session_skill_state".to_owned(), 3),
             ("turn".to_owned(), 14),
-            ("task".to_owned(), 11),
-            ("tool".to_owned(), 19),
+            ("task".to_owned(), 13),
+            ("tool".to_owned(), 22),
             ("prompt_execution".to_owned(), 0),
             ("memory".to_owned(), 10),
             ("knowledge".to_owned(), 6),

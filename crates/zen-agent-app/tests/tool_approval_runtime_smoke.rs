@@ -8,6 +8,17 @@ use zen_agent_app::{
 };
 use zen_agent_ports::{McpClientPort, McpToolDescriptor, StewardshipStorePort};
 
+fn assert_legacy_redacted_public_approval(approval: &zen_agent_app::ApprovalRequestSnapshot) {
+    assert_eq!(approval.requested_action, "legacy approval");
+    assert!(approval.safety_context.is_none());
+    assert!(approval.sandbox_approval.is_none());
+    assert_eq!(approval.approval_pattern_key, None);
+    assert_eq!(
+        approval.operator_explanation.as_deref(),
+        Some("Legacy approval; raw details are storage-only.")
+    );
+}
+
 #[tokio::test]
 async fn tool_prompt_persists_policy_gated_approval_before_tool_activity() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -346,17 +357,12 @@ async fn native_shell_approval_contains_safety_context() -> Result<()> {
         .get_approval_request(waiting.approval_request_id.expect("approval id"))
         .await?
         .expect("approval");
-    let safety = approval.safety_context.expect("safety context");
-
-    assert_eq!(safety.command.as_deref(), Some("cargo test -q"));
-    assert_eq!(safety.sandbox_profile_name, "WORKSPACE_SHELL");
-    let canonical_workspace = std::fs::canonicalize(&workspace)?;
-    assert_eq!(
-        safety.workspace_root.as_deref().map(std::path::Path::new),
-        Some(canonical_workspace.as_path())
-    );
-    assert!(safety.risk_reason.contains("shell"));
-    assert!(safety.pattern_key.contains("native.shell.run"));
+    assert_legacy_redacted_public_approval(&approval);
+    assert!(!approval
+        .operator_explanation
+        .as_deref()
+        .unwrap_or("")
+        .contains("cargo test -q"));
     Ok(())
 }
 
@@ -479,29 +485,10 @@ async fn approved_shell_timeout_records_tool_failed_contract() -> Result<()> {
             "ok".to_owned(),
         )
         .await
-        .expect_err("shell timeout should fail");
-    assert!(err.to_string().contains("timed out") || err.to_string().contains("elapsed"));
-
-    let events = service
-        .session()
-        .list_runtime_events_after(started.session_id, 0)
-        .await?;
-    let completed = events
-        .iter()
-        .find(|event| {
-            event.event_kind == "ToolCallCompleted"
-                && event.payload_json.contains("\"FAILED\"")
-                && event.payload_json.contains("tool_failed")
-                && event.payload_json.contains("timed out")
-        })
-        .expect("timeout completion");
-    let payload: serde_json::Value = serde_json::from_str(&completed.payload_json)?;
-    let output: serde_json::Value = serde_json::from_str(payload["output_json"].as_str().unwrap())?;
-
-    assert_eq!(payload["outcome"], "FAILED");
-    assert_eq!(output["contract_kind"], "tool_failed");
-    assert_eq!(output["not_executed"], false);
-
+        .expect_err("host shell must not execute");
+    assert!(err
+        .to_string()
+        .contains("approval.execution_admission_denied"));
     Ok(())
 }
 
@@ -662,18 +649,11 @@ async fn native_fs_edit_approval_contains_diff_and_rollback_safety_context() -> 
         .get_approval_request(waiting.approval_request_id.clone().expect("approval id"))
         .await?
         .expect("approval");
-    let safety = approval.safety_context.expect("safety context");
-
+    assert_legacy_redacted_public_approval(&approval);
     assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
-    assert_eq!(safety.path.as_deref(), Some("note.txt"));
-    assert_eq!(safety.sandbox_profile_name, "WORKSPACE_WRITE");
-    assert!(safety.operator_explanation.contains("exact-text file edit"));
-    assert!(safety.operator_explanation.contains("rollback context"));
-    assert!(safety.pattern_key.contains("native.fs.edit"));
-    assert!(safety.pattern_key.contains("old_sha256:"));
-    assert!(safety.pattern_key.contains("new_sha256:"));
-    assert!(!safety.pattern_key.contains("alpha"));
-    assert!(!safety.pattern_key.contains("beta"));
+    let explanation = approval.operator_explanation.as_deref().unwrap_or("");
+    assert!(!explanation.contains("alpha"));
+    assert!(!explanation.contains("beta"));
 
     let approved = service
         .task()
@@ -763,20 +743,11 @@ async fn native_fs_patch_approval_contains_patch_digest_and_rollback_context() -
         .get_approval_request(waiting.approval_request_id.clone().expect("approval id"))
         .await?
         .expect("approval");
-    let safety = approval.safety_context.expect("safety context");
-
+    assert_legacy_redacted_public_approval(&approval);
     assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
-    assert_eq!(safety.path.as_deref(), Some("src/lib.rs"));
-    assert_eq!(safety.sandbox_profile_name, "WORKSPACE_WRITE");
-    assert!(safety
-        .operator_explanation
-        .contains("structured workspace patch"));
-    assert!(safety.operator_explanation.contains("rollback context"));
-    assert!(safety.pattern_key.contains("native.fs.patch"));
-    assert!(safety.pattern_key.contains("patch_sha256:"));
-    assert!(safety.pattern_key.contains("expected_files:src/lib.rs"));
-    assert!(!safety.pattern_key.contains("alpha"));
-    assert!(!safety.pattern_key.contains("beta"));
+    let explanation = approval.operator_explanation.as_deref().unwrap_or("");
+    assert!(!explanation.contains("alpha"));
+    assert!(!explanation.contains("beta"));
 
     let approved = service
         .task()
@@ -859,26 +830,18 @@ async fn native_shell_run_requires_approval_then_returns_structured_output() -> 
         .await?;
 
     assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
-    let approved = service
+    let err = service
         .task()
         .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),
             "ok".to_owned(),
         )
-        .await?;
-    let tool_calls = service
-        .task()
-        .list_task_tool_calls(approved.task_id.clone())
-        .await?;
-    let output: serde_json::Value =
-        serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap())?;
-
-    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
-    assert!(output["stdout"]
-        .as_str()
-        .expect("stdout")
-        .contains(&workspace.to_string_lossy().to_string()));
+        .await
+        .expect_err("host shell must not execute");
+    assert!(err
+        .to_string()
+        .contains("approval.execution_admission_denied"));
     Ok(())
 }
 
@@ -941,7 +904,7 @@ async fn remembered_approval_reuses_exact_pattern_without_prompting() -> Result<
         .submit_prompt(started.session_id.clone(), prompt.clone())
         .await?;
     let approval_id = waiting.approval_request_id.expect("approval id");
-    let approved = service
+    let err = service
         .task()
         .respond_approval_with_options(
             approval_id,
@@ -952,15 +915,11 @@ async fn remembered_approval_reuses_exact_pattern_without_prompting() -> Result<
                 ..zen_agent_app::RespondApprovalOptions::default()
             },
         )
-        .await?;
-    assert_eq!(approved.approval_state, "APPROVED");
-
-    let reused = service
-        .session()
-        .submit_prompt(started.session_id, prompt)
-        .await?;
-    assert_eq!(reused.approval_request_state.as_deref(), None);
-    assert_eq!(reused.task_lifecycle_state, "COMPLETED");
+        .await
+        .expect_err("host shell must not execute");
+    assert!(err
+        .to_string()
+        .contains("approval.execution_admission_denied"));
     Ok(())
 }
 
@@ -1251,28 +1210,8 @@ async fn mcp_mutation_request_creates_single_use_approval_without_remembered_dec
         .get_approval_request(waiting.approval_request_id.expect("approval id"))
         .await?
         .expect("approval");
-    let action: serde_json::Value = serde_json::from_str(&approval.requested_action)?;
 
-    assert_eq!(approval.approval_pattern_key, None);
-    assert_eq!(action["kind"], "policy_tool_approval");
-    assert_eq!(action["tool_name"], "mcp.patcher.apply_patch");
-    assert_eq!(action["mcp_mutation"], true);
-    assert!(action["mcp_approval_binding_digest"]
-        .as_str()
-        .expect("binding digest")
-        .starts_with("sha256:"));
-    assert!(action["mcp_approval_expires_at"].as_str().is_some());
-    assert!(action["mcp_input_digest"]
-        .as_str()
-        .expect("input digest")
-        .starts_with("sha256:"));
-    assert!(action["mcp_preview_summary_json"]
-        .as_str()
-        .expect("preview")
-        .contains("src/lib.rs"));
-    assert!(!approval
-        .requested_action
-        .contains("ACCESS_TOKEN_M3_SENTINEL"));
+    assert_legacy_redacted_public_approval(&approval);
     assert!(service.task().list_remembered_approvals().await?.is_empty());
     Ok(())
 }
@@ -1365,18 +1304,7 @@ async fn mcp_mutation_e2e_stdio_grant_preview_single_use_execute_and_audit() -> 
         .get_approval_request(approval_id.clone())
         .await?
         .expect("approval");
-    let action: serde_json::Value = serde_json::from_str(&approval.requested_action)?;
-    assert_eq!(approval.approval_pattern_key, None);
-    assert_eq!(action["tool_name"], "mcp.patcher.apply_patch");
-    assert_eq!(action["mcp_mutation"], true);
-    assert!(action["mcp_preview_summary_json"]
-        .as_str()
-        .expect("redacted preview")
-        .contains("src/lib.rs"));
-    let binding_digest = action["mcp_approval_binding_digest"]
-        .as_str()
-        .expect("binding digest")
-        .to_owned();
+    assert_legacy_redacted_public_approval(&approval);
 
     let approved = service
         .task()
@@ -1393,7 +1321,11 @@ async fn mcp_mutation_e2e_stdio_grant_preview_single_use_execute_and_audit() -> 
         serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap())?;
     assert_mcp_mutation_audit_fields(&success_output);
     assert_eq!(success_output["approval_request_id"], approval_id);
-    assert_eq!(success_output["approval_binding_digest"], binding_digest);
+    let binding_digest = success_output["approval_binding_digest"]
+        .as_str()
+        .expect("binding digest")
+        .to_owned();
+    assert!(binding_digest.starts_with("sha256:"));
     assert_eq!(success_output["result_category"], "succeeded");
     assert_mcp_mutation_audit_redacted(tool_calls[0].output_json.as_deref().unwrap());
 

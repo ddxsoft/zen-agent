@@ -86,8 +86,8 @@ fn bridge_is_carried_once_via_runtime_options() {
         composition
             .matches("sandbox_process_bridge: options.sandbox_process_bridge.clone()")
             .count(),
-        2,
-        "the same RuntimeOptions bridge must be passed to tool and extension services",
+        3,
+        "the same RuntimeOptions bridge must be passed to task, extension and tool services",
     );
 
     let handles_start = composition

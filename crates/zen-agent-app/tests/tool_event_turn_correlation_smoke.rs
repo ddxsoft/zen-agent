@@ -46,7 +46,7 @@ async fn normal_tool_events_share_the_explicit_turn_and_safe_projection() -> Res
             skill_names: Vec::new(),
         })
         .await?;
-    assert_eq!(ack.task_lifecycle_state, "PLANNED");
+    assert_eq!(ack.task_lifecycle_state, "COMPLETED");
     wait_for_event_kind(&service, &session.session_id, "ToolCallCompleted").await?;
     let events = service
         .session()
@@ -96,7 +96,7 @@ async fn rejected_tool_completion_keeps_the_explicit_turn() -> Result<()> {
     let session = service.session().start_session().await?;
     let turn_id = Uuid::new_v4().to_string();
 
-    let ack = service
+    let rejected = service
         .session()
         .submit_prompt_with_input(SubmitPromptInput {
             session_id: session.session_id.clone(),
@@ -104,8 +104,11 @@ async fn rejected_tool_completion_keeps_the_explicit_turn() -> Result<()> {
             prompt_text: r#"tool:unknown.tool {"value":"hello"}"#.to_owned(),
             skill_names: Vec::new(),
         })
-        .await?;
-    assert_eq!(ack.task_lifecycle_state, "PLANNED");
+        .await
+        .expect_err("unknown tool should be policy rejected");
+    assert!(rejected
+        .to_string()
+        .contains("policy rejected tool: unknown.tool"));
     wait_for_event_kind(&service, &session.session_id, "ToolCallCompleted").await?;
     let events = service
         .session()
@@ -133,7 +136,7 @@ async fn invalid_model_tool_call_keeps_the_explicit_turn_and_projection() -> Res
     let session = service.session().start_session().await?;
     let turn_id = Uuid::new_v4().to_string();
 
-    let ack = service
+    let invalid = service
         .session()
         .submit_prompt_with_input(SubmitPromptInput {
             session_id: session.session_id.clone(),
@@ -141,8 +144,11 @@ async fn invalid_model_tool_call_keeps_the_explicit_turn_and_projection() -> Res
             prompt_text: "please request invalid tool call".to_owned(),
             skill_names: Vec::new(),
         })
-        .await?;
-    assert_eq!(ack.task_lifecycle_state, "PLANNED");
+        .await
+        .expect_err("invalid model tool call should fail the submit");
+    assert!(invalid
+        .to_string()
+        .contains("model requested invalid tool call"));
     wait_for_event_kind(&service, &session.session_id, "ToolCallCompleted").await?;
     let events = service
         .session()
@@ -191,18 +197,9 @@ async fn executor_failure_keeps_the_explicit_turn_and_projection() -> Result<()>
             skill_names: Vec::new(),
         })
         .await?;
-    assert_eq!(waiting.task_lifecycle_state, "PLANNED");
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
     wait_for_event_kind(&service, &session.session_id, "ApprovalRequired").await?;
-    let approval_id = service
-        .session()
-        .list_runtime_events_after(session.session_id.clone(), 0)
-        .await?
-        .into_iter()
-        .find(|event| event.event_kind == "ApprovalRequired")
-        .map(|event| serde_json::from_str::<ApprovalRequiredPayload>(&event.payload_json))
-        .transpose()?
-        .expect("approval required")
-        .approval_request_id;
+    let approval_id = waiting.approval_request_id.clone().expect("approval id");
     let error = service
         .task()
         .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
@@ -265,18 +262,9 @@ async fn approval_denied_completion_preserves_turn_and_tool_correlation() -> Res
             skill_names: Vec::new(),
         })
         .await?;
-    assert_eq!(waiting.task_lifecycle_state, "PLANNED");
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
     wait_for_event_kind(&service, &session.session_id, "ApprovalRequired").await?;
-    let approval_id = service
-        .session()
-        .list_runtime_events_after(session.session_id.clone(), 0)
-        .await?
-        .into_iter()
-        .find(|event| event.event_kind == "ApprovalRequired")
-        .map(|event| serde_json::from_str::<ApprovalRequiredPayload>(&event.payload_json))
-        .transpose()?
-        .expect("approval required")
-        .approval_request_id;
+    let approval_id = waiting.approval_request_id.clone().expect("approval id");
 
     service
         .task()

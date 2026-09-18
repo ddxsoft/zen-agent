@@ -817,10 +817,7 @@ async fn quiescence_timeout_quarantines_without_turn_cancelled() -> Result<()> {
     .unwrap_err();
     assert_eq!(next.to_string(), "prompt.session_quarantined");
     executor.release.notify_one();
-    assert_eq!(
-        submitted.await?.unwrap_err().to_string(),
-        "timeout waiting for turn continuation"
-    );
+    assert_eq!(submitted.await?.unwrap_err().to_string(), "turn.cancelled");
     Ok(())
 }
 

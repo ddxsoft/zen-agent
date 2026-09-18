@@ -907,18 +907,14 @@ async fn mcp_snapshot_projects_exact_allowlisted_current_tools() -> Result<()> {
         .await?;
 
     let visible = service.list_visible_tools_for_model().await?;
-    let tool = visible
+    assert!(visible
         .iter()
-        .find(|tool| tool.name == "mcp.docs.search_docs")
-        .expect("snapshot projected mcp tool");
-    assert_eq!(tool.backend, ToolBackend::Mcp);
-    assert_eq!(tool.permission_level, ToolPermissionLevel::Read);
-
+        .all(|tool| !tool.name.starts_with("mcp.docs.")));
     let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
     assert!(diagnostics
         .tools
         .iter()
-        .any(|tool| { tool.name == "mcp.docs.search_docs" && tool.model_visible }));
+        .all(|tool| tool.name != "mcp.docs.search_docs"));
     Ok(())
 }
 
@@ -982,17 +978,16 @@ async fn mcp_operator_attest_makes_missing_readonly_hint_model_visible() -> Resu
         )
         .await?;
 
-    service
+    let evidence = service
         .diagnostics()
         .check_mcp_server_for_operator("tavily")
         .await?;
+    assert_eq!(evidence.reason_code, "mcp.stdio_session_context_required");
 
     let visible = service.list_visible_tools_for_model().await?;
-    let tool = visible
+    assert!(!visible
         .iter()
-        .find(|tool| tool.name == "mcp.tavily.tavily_search")
-        .expect("attested mcp tool should be model-visible");
-    assert_eq!(tool.permission_level, ToolPermissionLevel::Read);
+        .any(|tool| tool.name == "mcp.tavily.tavily_search"));
 
     let inspected = service
         .extensions()
@@ -1023,34 +1018,21 @@ async fn mcp_catalog_projects_mutation_tools_as_hidden_until_granted() -> Result
         )
         .await?;
 
-    service
+    let evidence = service
         .diagnostics()
         .check_mcp_server_for_operator("patcher")
         .await?;
+    assert_eq!(evidence.reason_code, "mcp.stdio_session_context_required");
 
     let registered = service.list_registered_tools(ToolSpecQuery::all()).await?;
-    let projected = registered
+    assert!(!registered
         .iter()
-        .find(|tool| tool.name == "mcp.patcher.apply_patch")
-        .expect("mutation mcp tool registered");
-    assert_eq!(projected.source.as_str(), "mcp");
-    assert_eq!(projected.backend, ToolBackend::McpStdio);
-    assert_eq!(projected.permission_level, ToolPermissionLevel::Dangerous);
-    assert!(projected.requires_approval_hint);
+        .any(|tool| tool.name == "mcp.patcher.apply_patch"));
 
     let visible = service.list_visible_tools_for_model().await?;
     assert!(!visible
         .iter()
         .any(|tool| tool.name == "mcp.patcher.apply_patch"));
-
-    let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
-    let tool = diagnostics
-        .tools
-        .iter()
-        .find(|tool| tool.name == "mcp.patcher.apply_patch")
-        .expect("mutation mcp tool diagnostics");
-    assert!(!tool.model_visible);
-    assert_eq!(tool.visibility_reason_code, "FILTERED_SCOPE");
     Ok(())
 }
 
@@ -1138,29 +1120,24 @@ async fn current_mcp_snapshot_tool_executes_through_the_runtime_mcp_client() -> 
         .build_mcp_operator()
         .await?;
 
-    service
+    let evidence = service
         .diagnostics()
         .check_mcp_server_for_operator("docs")
         .await?;
+    assert_eq!(evidence.reason_code, "mcp.stdio_session_context_required");
     let session = service.session().start_session().await?;
 
-    let reply = service
+    let rejected = service
         .session()
         .submit_prompt(
             session.session_id,
             "tool:mcp.docs.search_docs {\"query\":\"runtime snapshot\"}".to_owned(),
         )
-        .await?;
-    let calls = service.task().list_task_tool_calls(reply.task_id).await?;
-
-    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].tool_name, "mcp.docs.search_docs");
-    assert!(calls[0]
-        .output_json
-        .as_deref()
-        .expect("MCP tool output")
-        .contains("MCP fake output"));
+        .await
+        .expect_err("stdio catalog is unavailable without contextful MCP session");
+    assert!(rejected
+        .to_string()
+        .contains("policy rejected tool: mcp.docs.search_docs"));
     Ok(())
 }
 
