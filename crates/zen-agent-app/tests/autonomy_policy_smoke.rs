@@ -336,14 +336,13 @@ async fn ask_before_action_scheduled_automation_creates_approval_request() -> an
         .get_approval_request(approval_id)
         .await?
         .expect("approval");
-    assert!(approval
-        .requested_action
-        .contains("\"kind\":\"scheduled_automation\""));
-    assert!(approval
-        .safety_context
-        .expect("safety context")
-        .risk_reason
-        .contains("kind=scheduled_automation"));
+    assert_eq!(approval.approval_state, "PENDING");
+    assert_eq!(approval.requested_action, "legacy approval");
+    assert!(approval.safety_context.is_none());
+    assert_eq!(
+        approval.operator_explanation.as_deref(),
+        Some("Legacy approval; raw details are storage-only.")
+    );
     Ok(())
 }
 
