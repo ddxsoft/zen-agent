@@ -5591,6 +5591,7 @@ dependencies = [
  "http",
  "serde_json",
  "sha2",
+ "sqlx",
  "tempfile",
  "time",
  "tokio",

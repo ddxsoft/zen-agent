@@ -38,6 +38,33 @@ function ValidDigest([string]$Value) {
     return $Value -cmatch '^[0-9a-f]{64}$' -and $Value -cne ('0' * 64)
 }
 
+function Get-RequiredEnvironment([string]$Name) {
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        Require $false "missing_environment:$Name"
+        return ''
+    }
+    return $value
+}
+
+function Set-ProtectedServiceDirectoryAcl(
+    [string]$Path,
+    [Security.Principal.SecurityIdentifier]$Sid
+) {
+    $security = [Security.AccessControl.DirectorySecurity]::new()
+    $security.SetAccessRuleProtection($true, $false)
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+        $Sid,
+        [Security.AccessControl.FileSystemRights]::FullControl,
+        [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
+        [Security.AccessControl.PropagationFlags]::None,
+        [Security.AccessControl.AccessControlType]::Allow
+    )
+    [void]$security.AddAccessRule($rule)
+    $directory = [IO.DirectoryInfo]::new($Path)
+    [IO.FileSystemAclExtensions]::SetAccessControl($directory, $security)
+}
+
 function Validate-HarnessLog($command) {
     $path = [string]$command.log_path
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -194,9 +221,58 @@ try {
         $observationPath = Join-Path $evidenceRoot 'product-observation.json'
         $stdoutPath = Join-Path $evidenceRoot 'stdout.log'
         $stderrPath = Join-Path $evidenceRoot 'stderr.log'
-        $env:ZEN_AGENT_M6_PRODUCT_EVIDENCE_PATH = $observationPath
-        $env:ZEN_AGENT_M6_IMAGE = $Image
-        $env:ZEN_AGENT_M6_CORPUS = $corpusPath
+        $liveRoot = Join-Path $evidenceRoot 'live-root'
+        $probePath = Join-Path $evidenceRoot 'constrained-tool'
+        $dockerCli = Get-RequiredEnvironment 'ZEN_AGENT_M2_DOCKER_CLI'
+        $cliTrustRoot = Get-RequiredEnvironment 'ZEN_AGENT_M2_CLI_TRUST_ROOT'
+        $cliOwners = Get-RequiredEnvironment 'ZEN_AGENT_M2_CLI_OWNER'
+        $cliWriters = Get-RequiredEnvironment 'ZEN_AGENT_M2_CLI_WRITE_PRINCIPAL'
+        $endpoint = Get-RequiredEnvironment 'ZEN_AGENT_M2_ENDPOINT'
+        $endpointOwners = Get-RequiredEnvironment 'ZEN_AGENT_M2_ENDPOINT_OWNER'
+        $pipeServer = Get-RequiredEnvironment 'ZEN_AGENT_M2_PIPE_SERVER_PATH'
+        $pipeServerHash = Get-RequiredEnvironment 'ZEN_AGENT_M2_PIPE_SERVER_SHA256'
+        $identityManifest = Get-RequiredEnvironment 'ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST'
+        if ($blocked.Count -eq 0) {
+            New-Item -ItemType Directory -Force -Path $liveRoot | Out-Null
+            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            Set-ProtectedServiceDirectoryAcl -Path $evidenceRoot -Sid $sid
+            Set-ProtectedServiceDirectoryAcl -Path $liveRoot -Sid $sid
+            $dockerIdentityText = & $dockerCli '--host' $endpoint 'version' '--format' '{{json .}}' 2>&1
+            if ($LASTEXITCODE -ne 0) { Require $false 'docker_daemon_unavailable' }
+            else {
+                $dockerIdentity = ($dockerIdentityText -join "`n") | ConvertFrom-Json
+                $env:ZEN_AGENT_M6_CLI_VERSIONS = "$($dockerIdentity.Client.Version);$($dockerIdentity.Server.Version)"
+            }
+            $rustc = Get-Command rustc -ErrorAction Stop
+            & $rustc.Source '+1.91.1' '--edition' '2021' '--target' 'x86_64-unknown-linux-musl' '-C' 'linker=rust-lld' '-C' 'target-feature=+crt-static' '-C' 'opt-level=2' '-C' 'strip=symbols' (Join-Path $repo 'packaging/sandbox/v0.20.0/live-probe.rs') '-o' $probePath
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $probePath -PathType Leaf)) { Require $false 'live_probe_build_failed' }
+            $env:ZEN_AGENT_M6_WORKLOAD = [IO.Path]::GetFullPath($probePath)
+            $env:ZEN_AGENT_M6_LIVE_ROOT = $liveRoot
+            $env:ZEN_AGENT_M6_PRODUCT_EVIDENCE_PATH = $observationPath
+            $env:ZEN_AGENT_M6_IMAGE = $Image
+            $env:ZEN_AGENT_M6_CORPUS = $corpusPath
+            $env:ZEN_AGENT_M2_DOCKER_CLI = $dockerCli
+            $env:ZEN_AGENT_M2_CLI_TRUST_ROOT = $cliTrustRoot
+            $env:ZEN_AGENT_M2_CLI_OWNER = $cliOwners
+            $env:ZEN_AGENT_M2_CLI_WRITE_PRINCIPAL = $cliWriters
+            $env:ZEN_AGENT_M2_ENDPOINT = $endpoint
+            $env:ZEN_AGENT_M2_ENDPOINT_OWNER = $endpointOwners
+            $env:ZEN_AGENT_M2_PIPE_SERVER_PATH = $pipeServer
+            $env:ZEN_AGENT_M2_PIPE_SERVER_SHA256 = $pipeServerHash
+            $env:ZEN_AGENT_M2_IMAGE_IDENTITY_MANIFEST = [IO.Path]::GetFullPath($identityManifest)
+            foreach ($name in @(
+                'DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','DOCKER_CERT_PATH','DOCKER_TLS_VERIFY',
+                'DOCKER_API_VERSION','DOCKER_CLI_PLUGIN_EXTRA_DIRS','DOCKER_AUTH_CONFIG',
+                'DOCKER_CONTENT_TRUST','DOCKER_CONTENT_TRUST_SERVER','DOCKER_CUSTOM_HEADERS',
+                'DOCKER_DEFAULT_PLATFORM','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY',
+                'http_proxy','https_proxy','all_proxy','no_proxy'
+            )) {
+                Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            }
+            Remove-Item Env:\CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+            $env:CARGO_TARGET_DIR = Join-Path $repo 'target'
+            $env:CARGO_BUILD_JOBS = '1'
+        }
         $cargo = (Get-Command cargo -ErrorAction Stop).Source
         $arguments = @('test','-j','1','-p','zen-agent-service','--test','v0200_m6_product_approval_live','--','--ignored','--exact','--nocapture')
         $process = Start-Process -FilePath $cargo -ArgumentList $arguments -WorkingDirectory $repo -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath

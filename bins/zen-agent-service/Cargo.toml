@@ -33,6 +33,7 @@ ed25519-dalek.workspace = true
 http.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sqlx.workspace = true
 tempfile = "3"
 tower.workspace = true
 uuid.workspace = true
