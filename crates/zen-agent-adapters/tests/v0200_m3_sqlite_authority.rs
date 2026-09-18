@@ -1841,6 +1841,7 @@ async fn schema_is_separate_fenced_and_uses_exact_tables_and_pragmas() -> Result
             "execution_audit_events_v1",
             "execution_intents_v1",
             "legacy_remembered_approval_audit_v1",
+            "pending_output_bindings_v1",
             "scoped_approval_requests_v1",
         ]
     );
@@ -1880,6 +1881,10 @@ async fn schema_is_separate_fenced_and_uses_exact_tables_and_pragmas() -> Result
         (
             "legacy_remembered_approval_audit_v1",
             "legacy_record_id profile_id source_identity_digest source_decision migration_state source_created_at migrated_at",
+        ),
+        (
+            "pending_output_bindings_v1",
+            "request_id workspace_id workspace_root session_id task_id process_tool_call_id provider_tool_call_id completion_mode source_execution_id candidate_digest opaque_locator service_root_authority_digest backend_generation max_entries max_total_bytes evidence_digest expires_at",
         ),
     ] {
         let rows = sqlx::query(&format!("PRAGMA table_info({table})"))
