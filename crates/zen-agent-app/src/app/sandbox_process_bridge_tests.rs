@@ -58,6 +58,7 @@ async fn internal_bridge_with_typed_authority_reaches_one_activation() {
         [
             RuntimeCall::Prepare,
             RuntimeCall::Activate,
+            RuntimeCall::CollectOutput,
             RuntimeCall::Terminate,
         ]
     );
@@ -123,6 +124,7 @@ async fn typed_shell_one_shot_maps_coordinator_output_to_tool_result() {
         [
             RuntimeCall::Prepare,
             RuntimeCall::Activate,
+            RuntimeCall::CollectOutput,
             RuntimeCall::Terminate,
         ]
     );
@@ -194,6 +196,7 @@ async fn typed_extension_one_shot_accepts_only_skill_or_plugin_operation() {
             [
                 RuntimeCall::Prepare,
                 RuntimeCall::Activate,
+                RuntimeCall::CollectOutput,
                 RuntimeCall::Terminate,
             ]
         );
@@ -240,6 +243,7 @@ async fn constrained_snapshot_test_reaches_exactly_one_activation() {
         [
             RuntimeCall::Prepare,
             RuntimeCall::Activate,
+            RuntimeCall::CollectOutput,
             RuntimeCall::Terminate,
         ]
     );
