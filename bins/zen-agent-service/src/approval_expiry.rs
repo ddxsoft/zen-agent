@@ -85,7 +85,7 @@ fn log_summary(reason_code: &'static str, summary: ApprovalExpirySweepResult) {
 mod tests {
     use super::*;
     use uuid::Uuid;
-    use zen_agent_app::{RuntimeTestBuilder, SubmitPromptInput};
+    use zen_agent_app::{RuntimeTestBuilder, SubmitPromptInput, TrustedIngressContext};
     use zen_agent_domain::ApprovalRequestId;
     use zen_agent_ports::ApprovalRequestStorePort;
 
@@ -104,17 +104,21 @@ mod tests {
         let turn_id = Uuid::new_v4().to_string();
         let ack = app
             .session()
-            .submit_prompt_with_input(SubmitPromptInput {
-                session_id: session.session_id.clone(),
-                turn_id: Some(turn_id),
-                prompt_text: "approval:supervised".to_owned(),
-                skill_names: Vec::new(),
-            })
+            .submit_prompt_from_ingress(
+                SubmitPromptInput {
+                    session_id: session.session_id.clone(),
+                    turn_id: Some(turn_id),
+                    prompt_text: "approval:supervised".to_owned(),
+                    skill_names: Vec::new(),
+                },
+                TrustedIngressContext::acp_bridge(),
+            )
             .await?;
-        assert_eq!(ack.task_lifecycle_state, "PLANNED");
-        assert!(ack.approval_request_id.is_none());
-
-        let approval_id = {
+        let approval_id = if let Some(approval_request_id) = ack.approval_request_id.as_deref() {
+            assert_eq!(ack.task_lifecycle_state, "WAITING_APPROVAL");
+            ApprovalRequestId(Uuid::parse_str(approval_request_id)?)
+        } else {
+            assert_eq!(ack.task_lifecycle_state, "PLANNED");
             let mut found = None;
             for _ in 0..50 {
                 let events = app

@@ -15,8 +15,7 @@ use zen_agent_domain::{
     GrantScopeInput, MountAccess, MountRule, NetworkMode, ResourceBinding, ResourceIdentity,
     ResourceLimits, RiskClass, SandboxArtifactIdentity, SandboxErrorCode, SandboxRuntimeError,
     ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
-    ToolCallId,
-    WorkspaceOutputApplyResult, WorkspaceOutputApplyRuntimeRequest,
+    ToolCallId, WorkspaceOutputApplyResult, WorkspaceOutputApplyRuntimeRequest,
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalDecision, BreakerMutationOutcome,

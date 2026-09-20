@@ -50,6 +50,13 @@ impl SessionControl for TurnCaptureService {
         }))
     }
 
+    async fn submit_acp_prompt(
+        &self,
+        request: Request<SubmitPromptRequest>,
+    ) -> Result<Response<SubmitPromptReply>, Status> {
+        self.submit_prompt(request).await
+    }
+
     async fn start_session(
         &self,
         _: Request<StartSessionRequest>,

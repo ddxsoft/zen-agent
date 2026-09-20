@@ -1459,20 +1459,23 @@ impl ToolService {
                 created_at: OffsetDateTime::now_utc(),
             };
             self.deps.budget.record_budget_charge(charge).await?;
-            self.deps.journal.append(
-                &session.session_id,
-                &mut next_sequence_no,
-                RuntimeEventKind::BudgetCharged,
-                serde_json::to_string(&BudgetChargedPayload {
-                    task_id: waiting_task.task_id.0.to_string(),
-                    tool_name: process_tool_name,
-                    tool_units: policy_decision.estimated_tool_units,
-                    consumed_tool_units: consumed_before + policy_decision.estimated_tool_units,
-                    tool_toolset: tool_metadata.toolset.clone(),
-                    tool_source: tool_metadata.source.clone(),
-                    default_compaction_rule: tool_metadata.default_compaction_rule.clone(),
-                })?,
-            ).await?;
+            self.deps
+                .journal
+                .append(
+                    &session.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::BudgetCharged,
+                    serde_json::to_string(&BudgetChargedPayload {
+                        task_id: waiting_task.task_id.0.to_string(),
+                        tool_name: process_tool_name,
+                        tool_units: policy_decision.estimated_tool_units,
+                        consumed_tool_units: consumed_before + policy_decision.estimated_tool_units,
+                        tool_toolset: tool_metadata.toolset.clone(),
+                        tool_source: tool_metadata.source.clone(),
+                        default_compaction_rule: tool_metadata.default_compaction_rule.clone(),
+                    })?,
+                )
+                .await?;
             let outcome = self
                 .deps
                 .approvals
@@ -2920,38 +2923,45 @@ mod pending_output_tool_call_tests {
         let url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
         let store = SqliteRuntimeStateStore::connect(&url).await?;
         let now = OffsetDateTime::now_utc();
-        let session = store.create_session(SessionRecord {
-            session_id: zen_agent_domain::SessionId(Uuid::new_v4()),
-            workspace_id: "workspace-output".to_owned(),
-            authorization_root: directory.path().to_path_buf(),
-            working_directory: directory.path().to_path_buf(),
-            lifecycle_state: SessionLifecycleState::Idle,
-            created_at: now,
-            updated_at: now,
-        }).await?;
-        let task = store.create_task(TaskRecord {
-            task_id: TaskId(Uuid::new_v4()),
-            session_id: session.session_id.clone(),
-            turn_id: Uuid::new_v4().to_string(),
-            workspace_id: session.workspace_id,
-            input_text: "tool:constrained.snapshot.test".to_owned(),
-            lifecycle_state: TaskLifecycleState::Executing,
-            created_at: now,
-            updated_at: now,
-        }).await?;
-        let call = store.create_tool_call(ToolCallRecord {
-            tool_call_id: ToolCallId(Uuid::new_v4()),
-            task_id: task.task_id,
-            session_id: task.session_id,
-            tool_name: "constrained.snapshot.test".to_owned(),
-            input_json: "{}".to_owned(),
-            lifecycle_state: ToolCallLifecycleState::Running,
-            output_json: None,
-            created_at: now,
-            updated_at: now,
-        }).await?;
+        let session = store
+            .create_session(SessionRecord {
+                session_id: zen_agent_domain::SessionId(Uuid::new_v4()),
+                workspace_id: "workspace-output".to_owned(),
+                authorization_root: directory.path().to_path_buf(),
+                working_directory: directory.path().to_path_buf(),
+                lifecycle_state: SessionLifecycleState::Idle,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let task = store
+            .create_task(TaskRecord {
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                turn_id: Uuid::new_v4().to_string(),
+                workspace_id: session.workspace_id,
+                input_text: "tool:constrained.snapshot.test".to_owned(),
+                lifecycle_state: TaskLifecycleState::Executing,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let call = store
+            .create_tool_call(ToolCallRecord {
+                tool_call_id: ToolCallId(Uuid::new_v4()),
+                task_id: task.task_id,
+                session_id: task.session_id,
+                tool_name: "constrained.snapshot.test".to_owned(),
+                input_json: "{}".to_owned(),
+                lifecycle_state: ToolCallLifecycleState::Running,
+                output_json: None,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
 
-        persist_pending_output_tool_call(&store, call.clone(), "{\"exit_code\":0}".to_owned()).await?;
+        persist_pending_output_tool_call(&store, call.clone(), "{\"exit_code\":0}".to_owned())
+            .await?;
         let persisted = store.get_tool_call(&call.tool_call_id).await?.unwrap();
         assert_eq!(persisted.lifecycle_state, ToolCallLifecycleState::Running);
         assert_eq!(persisted.output_json.as_deref(), Some("{\"exit_code\":0}"));

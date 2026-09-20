@@ -9,7 +9,9 @@ fn m3_permission_policy_remains_single_use_after_m4_cancel_wiring() {
     assert!(permission.contains("REJECT_ONCE_OPTION_ID"));
     assert!(!permission.contains("PermissionOptionKind::AllowAlways"));
     assert!(!permission.contains("PermissionOptionKind::RejectAlways"));
-    assert!(zen_client.contains("remember_for_profile: false"));
+    assert!(zen_client.contains("respond_approval_scoped"));
+    assert!(zen_client.contains("ApprovalScopeSnapshot::Once"));
+    assert!(!zen_client.contains("remember_for_profile: true"));
     assert!(connection.contains("handle_cancel_notification"));
     assert!(zen_client.contains("cancel_turn"));
     assert!(!connection.contains("interrupt_session("));

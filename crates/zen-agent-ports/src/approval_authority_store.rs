@@ -49,6 +49,7 @@ pub struct PendingBrokeredOutputBinding {
 }
 
 impl PendingBrokeredOutputBinding {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         request_id: ScopedApprovalRequestId,
         candidate: BrokeredOutputCandidateEvidence,

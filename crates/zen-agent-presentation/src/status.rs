@@ -153,7 +153,9 @@ pub fn project_readiness(
     })
 }
 
-fn bounded_sandbox_readiness(check: &zen_agent_client::ReadinessCheckSnapshot) -> String {
+fn bounded_sandbox_readiness(
+    check: &zen_agent_client::snapshots::ReadinessCheckSnapshot,
+) -> String {
     let evidence = serde_json::from_str::<serde_json::Value>(&check.evidence_json)
         .unwrap_or(serde_json::Value::Null);
     let label = |key: &str, allowed: &[&str]| {

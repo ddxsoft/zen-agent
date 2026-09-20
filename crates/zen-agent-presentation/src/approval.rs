@@ -349,7 +349,7 @@ fn scope_label(scope: ApprovalScopeSnapshot, restricted: &mut bool) -> String {
 }
 
 fn format_resource_ceilings(
-    resources: &zen_agent_client::ApprovalResourceCeilingsSnapshot,
+    resources: &zen_agent_client::snapshots::ApprovalResourceCeilingsSnapshot,
 ) -> String {
     format!(
         "memory_bytes={} cpu_millis={} process_count={} timeout_millis={}",
