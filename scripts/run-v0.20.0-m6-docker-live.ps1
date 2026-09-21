@@ -241,7 +241,14 @@ try {
             if ($LASTEXITCODE -ne 0) { Require $false 'docker_daemon_unavailable' }
             else {
                 $dockerIdentity = ($dockerIdentityText -join "`n") | ConvertFrom-Json
-                $env:ZEN_AGENT_M6_CLI_VERSIONS = "$($dockerIdentity.Client.Version);$($dockerIdentity.Server.Version)"
+                $cliVersions = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                if (-not [string]::IsNullOrWhiteSpace([string]$dockerIdentity.Client.Version)) {
+                    [void]$cliVersions.Add([string]$dockerIdentity.Client.Version)
+                }
+                if (-not [string]::IsNullOrWhiteSpace([string]$dockerIdentity.Server.Version)) {
+                    [void]$cliVersions.Add([string]$dockerIdentity.Server.Version)
+                }
+                $env:ZEN_AGENT_M6_CLI_VERSIONS = (@($cliVersions) -join ';')
             }
             $rustc = Get-Command rustc -ErrorAction Stop
             & $rustc.Source '+1.91.1' '--edition' '2021' '--target' 'x86_64-unknown-linux-musl' '-C' 'linker=rust-lld' '-C' 'target-feature=+crt-static' '-C' 'opt-level=2' '-C' 'strip=symbols' (Join-Path $repo 'packaging/sandbox/v0.20.0/live-probe.rs') '-o' $probePath

@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -44,6 +44,23 @@ fn product_live_target_declares_closed_observation_schema_and_corpus() {
             "ZEN_AGENT_M6_CORPUS",
             "ZEN_AGENT_M6_PRODUCT_EVIDENCE_PATH"
         ]
+    );
+}
+
+#[test]
+fn product_live_allowlist_deduplicates_identical_cli_versions() {
+    assert_eq!(
+        unique_env_values("28.0.4;28.0.4"),
+        vec!["28.0.4".to_owned()]
+    );
+    assert_eq!(
+        unique_env_values("28.0.4;28.0.5"),
+        vec!["28.0.4".to_owned(), "28.0.5".to_owned()]
+    );
+    let runner = include_str!("../../../scripts/run-v0.20.0-m6-docker-live.ps1");
+    assert!(
+        !runner.contains("$($dockerIdentity.Client.Version);$($dockerIdentity.Server.Version)"),
+        "M6 runner must not emit duplicate Client/Server versions into allowed_cli_versions"
     );
 }
 
@@ -245,12 +262,23 @@ fn live_workspace_root() -> Result<PathBuf> {
 }
 
 fn split_env(name: &str) -> Result<Vec<String>> {
-    Ok(required_env(name)?
+    Ok(unique_env_values(&required_env(name)?))
+}
+
+fn unique_env_values(raw: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut seen = BTreeSet::new();
+    for value in raw
         .split([';', ','])
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
-        .collect())
+    {
+        if seen.insert(value.clone()) {
+            values.push(value);
+        }
+    }
+    values
 }
 
 fn write_live_service_config(path: &Path, docker: &LiveDockerControl) -> Result<PathBuf> {
