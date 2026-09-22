@@ -35,9 +35,7 @@ fn workspace_packages_and_lockfile_share_v0200_alpha1_identity() {
             "metadata identity drift for {name}"
         );
         assert!(
-            lockfile.contains(&format!(
-                "name = \"{name}\"\nversion = \"{ALPHA_VERSION}\""
-            )),
+            lockfile.contains(&format!("name = \"{name}\"\nversion = \"{ALPHA_VERSION}\"")),
             "Cargo.lock identity drift for {name}"
         );
     }

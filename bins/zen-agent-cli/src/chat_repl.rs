@@ -14,16 +14,11 @@ const STREAM_CATCH_UP_TIMEOUT: Duration = Duration::from_secs(30);
 const LATEST_USER_PROMPT_MAX_CHARS: usize = 4_096;
 const DAILY_PLAN_PROMPT_MAX_BYTES: usize = 4_096;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 pub enum ChatEventModeArg {
+    #[default]
     Stream,
     Poll,
-}
-
-impl Default for ChatEventModeArg {
-    fn default() -> Self {
-        Self::Stream
-    }
 }
 
 impl From<ChatEventModeArg> for ChatEventMode {
@@ -715,13 +710,10 @@ where
             stderr
                 .write_all(
                     format!(
-                        "session {}\n{}\nevent-mode: {}\n",
+                        "session {}\n{}{}\nevent-mode: {}\n",
                         state.session_id,
-                        format!(
-                            "{}{}",
-                            format_session_skill_state(&state.confirmed_state),
-                            format_skill_status(state.legacy_turn_overrides.as_slice())
-                        ),
+                        format_session_skill_state(&state.confirmed_state),
+                        format_skill_status(state.legacy_turn_overrides.as_slice()),
                         state.event_mode
                     )
                     .as_bytes(),

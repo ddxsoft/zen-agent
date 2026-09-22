@@ -483,7 +483,7 @@ fn scheduler_renderers_preserve_unknown_codes_and_safe_operational_fields() -> R
     assert!(rendered_status.contains("claimed=10 executed=9 failed=1"));
     assert!(rendered_status.contains("worker BACKGROUND_JOB state=RUNNING"));
 
-    let rendered_queue = zen_agent_cli::format_scheduler_queue(&[item.clone()]);
+    let rendered_queue = zen_agent_cli::format_scheduler_queue(std::slice::from_ref(&item));
     assert!(rendered_queue.contains("BACKGROUND_JOB job-1 FUTURE_STATE"));
     assert!(rendered_queue.contains("attempts=2/5"));
     assert!(rendered_queue.contains("lease=EXPIRED"));

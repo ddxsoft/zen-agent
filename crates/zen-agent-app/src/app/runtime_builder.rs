@@ -1329,28 +1329,6 @@ fn unique_database_url() -> String {
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }
 
-#[cfg(test)]
-mod m6_fixture_registry_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn runtime_registry_exposes_fixture_only_when_descriptor_is_registered() {
-        let default = tool_registry_for_runtime(false, false);
-        assert!(default
-            .get_tool("constrained.snapshot.test")
-            .await
-            .unwrap()
-            .is_none());
-
-        let fixture = tool_registry_for_runtime(false, true);
-        assert!(fixture
-            .get_tool("constrained.snapshot.test")
-            .await
-            .unwrap()
-            .is_some());
-    }
-}
-
 fn default_session_tool_budget() -> PersonalBudgetLimit {
     PersonalBudgetLimit::session_tool_units(16)
 }
@@ -1576,4 +1554,26 @@ where
         workspace_root,
         session_tool_budget_limit,
     )
+}
+
+#[cfg(test)]
+mod m6_fixture_registry_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn runtime_registry_exposes_fixture_only_when_descriptor_is_registered() {
+        let default = tool_registry_for_runtime(false, false);
+        assert!(default
+            .get_tool("constrained.snapshot.test")
+            .await
+            .unwrap()
+            .is_none());
+
+        let fixture = tool_registry_for_runtime(false, true);
+        assert!(fixture
+            .get_tool("constrained.snapshot.test")
+            .await
+            .unwrap()
+            .is_some());
+    }
 }

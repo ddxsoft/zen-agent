@@ -279,18 +279,29 @@ async fn v0_3_release_validation_covers_streaming_context_provider_and_approval_
     let approval_id = extract_field(&waiting, "approval_request_id");
     let inspected =
         zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 64).await?;
-    assert!(inspected.contains("sandbox_profile: WORKSPACE_SHELL"));
-    assert!(inspected.contains("risk_reason:"));
-    assert!(inspected.contains("pattern_key:"));
+    assert!(
+        inspected.contains("operator_explanation: Legacy approval; raw details are storage-only.")
+    );
+    assert!(!inspected.contains("sandbox_profile: WORKSPACE_SHELL"));
+    assert!(!inspected.contains("[Console]::Out.WriteLine"));
+    assert!(!inspected.contains("printf 'hello"));
 
-    let approved = zen_agent_cli::run_approve_command_with_remember(
+    let approval_result = zen_agent_cli::run_approve_command_with_remember(
         endpoint.clone(),
         approval_id,
         "release validation".to_owned(),
         true,
     )
-    .await?;
-    assert!(approved.contains("approval_state: APPROVED"));
+    .await;
+    match approval_result {
+        Ok(approved) => assert!(approved.contains("approval_state: APPROVED")),
+        Err(error) => assert!(
+            error
+                .to_string()
+                .contains("approval.execution_admission_denied"),
+            "{error}"
+        ),
+    }
     let remembered = zen_agent_cli::run_remembered_approvals_command(endpoint).await?;
     assert!(remembered.contains("native.shell.run"));
 

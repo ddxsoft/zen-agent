@@ -4,9 +4,7 @@ use zen_agent_service::m6_approval_count::{
     count_scoped_approval_observations, parse_approval_count_corpus, ApprovalCountObservation,
 };
 
-const CORPUS: &str = include_str!(
-    "../../../scripts/fixtures/v0200-m6-approval-count.json"
-);
+const CORPUS: &str = include_str!("../../../scripts/fixtures/v0200-m6-approval-count.json");
 
 #[test]
 fn frozen_corpus_declares_exact_positive_sequence_and_negative_variants() {
@@ -71,13 +69,23 @@ fn conflicting_request_or_audit_identity_cannot_inflate_the_count() {
     let corpus = parse_approval_count_corpus(CORPUS).unwrap();
     let same_request = vec![
         observation("P1", "constrained_snapshot_test", "request-p", "audit-p"),
-        observation("P2", "constrained_snapshot_test", "request-p", "audit-other"),
+        observation(
+            "P2",
+            "constrained_snapshot_test",
+            "request-p",
+            "audit-other",
+        ),
     ];
     assert!(count_scoped_approval_observations(&corpus, &same_request).is_err());
 
     let same_audit = vec![
         observation("P1", "constrained_snapshot_test", "request-p", "audit-p"),
-        observation("P2", "constrained_snapshot_test", "request-other", "audit-p"),
+        observation(
+            "P2",
+            "constrained_snapshot_test",
+            "request-other",
+            "audit-p",
+        ),
     ];
     assert!(count_scoped_approval_observations(&corpus, &same_audit).is_err());
 }

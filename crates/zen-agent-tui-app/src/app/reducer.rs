@@ -2624,35 +2624,6 @@ fn normalized_approval_scopes(
     normalized
 }
 
-#[cfg(test)]
-mod approval_scope_tests {
-    use super::normalized_approval_scopes;
-    use zen_agent_client::ApprovalScopeSnapshot;
-
-    #[test]
-    fn approval_scopes_are_once_first_and_unknown_values_are_removed() {
-        assert_eq!(
-            normalized_approval_scopes(
-                vec![
-                    ApprovalScopeSnapshot::ExactRule,
-                    ApprovalScopeSnapshot::Unknown(77),
-                    ApprovalScopeSnapshot::Session,
-                ],
-                true,
-            ),
-            vec![
-                ApprovalScopeSnapshot::Once,
-                ApprovalScopeSnapshot::ExactRule,
-                ApprovalScopeSnapshot::Session,
-            ]
-        );
-        assert_eq!(
-            normalized_approval_scopes(vec![ApprovalScopeSnapshot::ExactRule], false),
-            vec![ApprovalScopeSnapshot::Once]
-        );
-    }
-}
-
 fn clear_resolved_approval(state: &mut AppState, request_id: &str) {
     if state
         .approval_correlation
@@ -3051,4 +3022,33 @@ fn invalid_action(state: &mut AppState) -> Reduction {
     });
     state.dirty.status_bar = true;
     Reduction::changed(Vec::new())
+}
+
+#[cfg(test)]
+mod approval_scope_tests {
+    use super::normalized_approval_scopes;
+    use zen_agent_client::ApprovalScopeSnapshot;
+
+    #[test]
+    fn approval_scopes_are_once_first_and_unknown_values_are_removed() {
+        assert_eq!(
+            normalized_approval_scopes(
+                vec![
+                    ApprovalScopeSnapshot::ExactRule,
+                    ApprovalScopeSnapshot::Unknown(77),
+                    ApprovalScopeSnapshot::Session,
+                ],
+                true,
+            ),
+            vec![
+                ApprovalScopeSnapshot::Once,
+                ApprovalScopeSnapshot::ExactRule,
+                ApprovalScopeSnapshot::Session,
+            ]
+        );
+        assert_eq!(
+            normalized_approval_scopes(vec![ApprovalScopeSnapshot::ExactRule], false),
+            vec![ApprovalScopeSnapshot::Once]
+        );
+    }
 }

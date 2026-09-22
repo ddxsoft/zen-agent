@@ -439,7 +439,7 @@ fn classify_knowledge_backends(snapshot: KnowledgeListSnapshot) -> DoctorCheckRe
             backend
                 .latest_check
                 .as_ref()
-                .map_or(true, |check| !check.state.eq_ignore_ascii_case("ready"))
+                .is_none_or(|check| !check.state.eq_ignore_ascii_case("ready"))
         })
         .count();
     if warning_count > 0 {

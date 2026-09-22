@@ -1,4 +1,3 @@
-#[allow(dead_code)]
 mod support;
 
 use clap::{CommandFactory, Parser};

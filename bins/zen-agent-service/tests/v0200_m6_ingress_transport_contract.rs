@@ -8,7 +8,7 @@ fn submit_handler_binds_ingress_to_listener_and_transport_before_decoding() {
         .split("    async fn submit_prompt(")
         .nth(1)
         .unwrap()
-        .split("    async fn interrupt_session(")
+        .split("    async fn submit_acp_prompt(")
         .next()
         .unwrap();
     let transport = handler
@@ -20,10 +20,15 @@ fn submit_handler_binds_ingress_to_listener_and_transport_before_decoding() {
     assert!(handler.contains("remote_addr"));
     assert!(handler.contains("local_loopback_control_plane"));
     assert!(handler.contains("unclassified_control_plane"));
-    assert_eq!(handler.matches(".submit_prompt_from_ingress(").count(), 1);
+    assert_eq!(handler.matches("submit_prompt_with_ingress(").count(), 1);
+    let helper = source
+        .split("async fn submit_prompt_with_ingress(")
+        .nth(1)
+        .expect("shared submit helper");
+    assert_eq!(helper.matches(".submit_prompt_from_ingress(").count(), 1);
     assert!(!handler.contains("request.metadata()"));
     let serve = source
-        .split("async fn serve_with_listener_shutdown_config_and_feishu_transport_override<F>(")
+        .split("async fn serve_with_listener_shutdown_config_and_test_overrides<F>(")
         .nth(1)
         .unwrap();
     assert!(serve.contains("grpc.control_plane_listener = listener.local_addr()?"));

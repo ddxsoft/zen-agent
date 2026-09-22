@@ -230,7 +230,7 @@ pub async fn run_cli_typed(cli: Cli, input: InvocationInput) -> RootExecution {
             }
             if args
                 .explicit_message()
-                .map_or(true, |message| message.trim().is_empty())
+                .is_none_or(|message| message.trim().is_empty())
             {
                 return RootExecution::command(
                     Err(crate::launch::UsageError::input_required().into_cli_error()),

@@ -14,7 +14,7 @@ fn format_gate_checks_every_workspace_package_serially() {
     for required in [
         "cargo metadata --no-deps --format-version 1",
         "workspace_members",
-        "cargo fmt --package",
+        "rustfmt --edition",
         "--check",
     ] {
         assert!(

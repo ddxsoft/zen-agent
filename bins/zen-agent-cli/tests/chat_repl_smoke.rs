@@ -424,21 +424,23 @@ async fn skill_daily_recommend_chat_explicit_prompt_does_not_select_until_legacy
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut requests = Vec::new();
-    let mut observer = |request: &ChatDailyPlanRequestObservation| requests.push(request.clone());
+    {
+        let mut observer =
+            |request: &ChatDailyPlanRequestObservation| requests.push(request.clone());
 
-    run_repl_chat_with_reader_observed(
-        endpoint.clone(),
-        ChatCommandArgs {
-            skill_names: vec!["skill.cli-second".to_owned()],
-            ..ChatCommandArgs::default()
-        },
-        &mut reader,
-        &mut stdout,
-        &mut stderr,
-        &mut observer,
-    )
-    .await?;
-    drop(observer);
+        run_repl_chat_with_reader_observed(
+            endpoint.clone(),
+            ChatCommandArgs {
+                skill_names: vec!["skill.cli-second".to_owned()],
+                ..ChatCommandArgs::default()
+            },
+            &mut reader,
+            &mut stdout,
+            &mut stderr,
+            &mut observer,
+        )
+        .await?;
+    }
 
     let stdout = String::from_utf8(stdout).expect("stdout utf-8");
     let stderr = String::from_utf8(stderr).expect("stderr utf-8");
@@ -474,18 +476,20 @@ async fn skill_daily_recommend_chat_recent_prompt_and_no_prompt_paths() -> anyho
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut requests = Vec::new();
-    let mut observer = |request: &ChatDailyPlanRequestObservation| requests.push(request.clone());
+    {
+        let mut observer =
+            |request: &ChatDailyPlanRequestObservation| requests.push(request.clone());
 
-    run_repl_chat_with_reader_observed(
-        endpoint.clone(),
-        ChatCommandArgs::default(),
-        &mut reader,
-        &mut stdout,
-        &mut stderr,
-        &mut observer,
-    )
-    .await?;
-    drop(observer);
+        run_repl_chat_with_reader_observed(
+            endpoint.clone(),
+            ChatCommandArgs::default(),
+            &mut reader,
+            &mut stdout,
+            &mut stderr,
+            &mut observer,
+        )
+        .await?;
+    }
     let stderr = String::from_utf8(stderr).expect("stderr utf-8");
     assert!(stderr.contains("mode: skill.daily_plan.recommendation"));
     assert_eq!(requests.len(), 1);
@@ -497,17 +501,19 @@ async fn skill_daily_recommend_chat_recent_prompt_and_no_prompt_paths() -> anyho
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut requests = Vec::new();
-    let mut observer = |request: &ChatDailyPlanRequestObservation| requests.push(request.clone());
-    run_repl_chat_with_reader_observed(
-        endpoint.clone(),
-        ChatCommandArgs::default(),
-        &mut reader,
-        &mut stdout,
-        &mut stderr,
-        &mut observer,
-    )
-    .await?;
-    drop(observer);
+    {
+        let mut observer =
+            |request: &ChatDailyPlanRequestObservation| requests.push(request.clone());
+        run_repl_chat_with_reader_observed(
+            endpoint.clone(),
+            ChatCommandArgs::default(),
+            &mut reader,
+            &mut stdout,
+            &mut stderr,
+            &mut observer,
+        )
+        .await?;
+    }
     let stderr = String::from_utf8(stderr).expect("stderr utf-8");
     assert!(stderr.contains("usage: /skill recommend <prompt>"));
     assert!(!stderr.contains("mode: skill.daily_plan.recommendation"));
@@ -529,18 +535,20 @@ async fn skill_daily_chat_skills_and_explain_render_daily_plan() -> anyhow::Resu
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut requests = Vec::new();
-    let mut observer = |request: &ChatDailyPlanRequestObservation| requests.push(request.clone());
+    {
+        let mut observer =
+            |request: &ChatDailyPlanRequestObservation| requests.push(request.clone());
 
-    run_repl_chat_with_reader_observed(
-        endpoint.clone(),
-        ChatCommandArgs::default(),
-        &mut reader,
-        &mut stdout,
-        &mut stderr,
-        &mut observer,
-    )
-    .await?;
-    drop(observer);
+        run_repl_chat_with_reader_observed(
+            endpoint.clone(),
+            ChatCommandArgs::default(),
+            &mut reader,
+            &mut stdout,
+            &mut stderr,
+            &mut observer,
+        )
+        .await?;
+    }
 
     let stderr = String::from_utf8(stderr).expect("stderr utf-8");
     assert!(stderr.contains("skills: none"));

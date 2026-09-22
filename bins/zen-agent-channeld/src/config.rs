@@ -4,7 +4,7 @@ use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ChanneldConfig {
     pub service: ServiceBridgeConfig,
@@ -74,18 +74,6 @@ pub struct ChanneldConfigSummary {
     pub initial_backoff_ms: u64,
     pub max_backoff_ms: u64,
     pub health_log_interval_ms: u64,
-}
-
-impl Default for ChanneldConfig {
-    fn default() -> Self {
-        Self {
-            service: ServiceBridgeConfig::default(),
-            feishu_webhook: FeishuWebhookConfig::default(),
-            email_poll: EmailPollConfig::default(),
-            health: HealthConfig::default(),
-            supervision: SupervisionConfig::default(),
-        }
-    }
 }
 
 impl Default for ServiceBridgeConfig {

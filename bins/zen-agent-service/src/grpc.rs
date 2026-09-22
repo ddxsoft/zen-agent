@@ -28,9 +28,8 @@ use zen_agent_adapters::{
     LocalRuntimeCacheLifecycle, LocalRuntimeResolver, McpClientRouter, McpHttpClient,
     McpHttpServerConfig, McpOAuthHttpClient, McpOAuthProtectedTokenStore,
     McpPkceLoopbackCallbackListenerFactory, McpRoute, McpServerConfig, McpSseClient,
-    McpSseServerConfig, McpStdioClient, McpStdioServerConfig, OpenAiCompatibleChatModel,
-    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticFeishuCallbackSecretResolver,
-    StubChatModel,
+    McpSseServerConfig, OpenAiCompatibleChatModel, SqliteRuntimeStateStore,
+    StaticCompatibilityCatalog, StaticFeishuCallbackSecretResolver, StubChatModel,
 };
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
@@ -816,26 +815,6 @@ impl ControlPlaneGrpc {
         ));
         let mcp_oauth_workflow = Arc::new(McpOAuthHttpClient::new(5, 10, 65536)?);
         let credential_pool = Arc::new(credential_pool_from_config(config, &mcp_report.configs)?);
-        let stdio_client = Arc::new(McpStdioClient::new(
-            mcp_report
-                .configs
-                .iter()
-                .filter(|mcp| mcp.transport == "stdio")
-                .filter_map(|mcp| {
-                    Some(McpStdioServerConfig {
-                        server_id: mcp.server_id.clone(),
-                        command: mcp.command.clone()?,
-                        args: mcp.args.clone(),
-                        working_dir: mcp.working_dir.clone().map(Into::into),
-                        timeout_secs: mcp.timeout_secs,
-                        runtime_kind: None,
-                        script_entrypoint: None,
-                        runtime_resolution: None,
-                        env_keys: mcp.env_keys.clone(),
-                    })
-                })
-                .collect(),
-        ));
         let http_client = Arc::new(McpHttpClient::new(
             mcp_report
                 .configs
@@ -871,11 +850,8 @@ impl ControlPlaneGrpc {
         let mut routes = Vec::new();
         for config in &mcp_report.configs {
             match config.transport.as_str() {
-                "stdio" => routes.push(McpRoute::new(
-                    &config.server_id,
-                    "stdio",
-                    stdio_client.clone(),
-                )),
+                // Stdio stays off this context-free router. Operator catalog still lists it.
+                "stdio" => {}
                 "http" => routes.push(McpRoute::new(
                     &config.server_id,
                     "http",

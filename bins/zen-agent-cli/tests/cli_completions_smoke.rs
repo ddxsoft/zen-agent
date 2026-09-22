@@ -1,6 +1,5 @@
 use std::process::{Command as ProcessCommand, Output};
 
-#[allow(dead_code)]
 mod support;
 
 const CANONICAL_ROOTS: [&str; 13] = [

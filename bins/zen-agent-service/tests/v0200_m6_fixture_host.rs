@@ -20,10 +20,7 @@ async fn grpc_fixture_host_rejects_unvalidated_descriptor_before_serving() -> Re
         authorization_root: root.path().to_path_buf(),
         source_root: root.path().to_path_buf(),
         bundle_root: root.path().to_path_buf(),
-        expected_executable_sha256: SecurityDigest::parse(format!(
-            "sha256:{}",
-            "a".repeat(64)
-        ))?,
+        expected_executable_sha256: SecurityDigest::parse(format!("sha256:{}", "a".repeat(64)))?,
         image_platform: "linux/amd64".to_owned(),
     };
     assert!(zen_agent_service::grpc::serve_with_listener_shutdown_config_and_constrained_descriptor_for_test(
@@ -65,7 +62,9 @@ async fn grpc_fixture_host_opens_with_closed_descriptor_and_no_docker() -> Resul
         if let Ok(mut client) = HealthControlClient::connect(endpoint.clone()).await {
             if let Ok(response) = client.check(HealthCheckRequest {}).await {
                 observed = response.into_inner().status == "SERVING";
-                if observed { break; }
+                if observed {
+                    break;
+                }
             }
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -76,11 +75,18 @@ async fn grpc_fixture_host_opens_with_closed_descriptor_and_no_docker() -> Resul
     Ok(())
 }
 
-fn valid_registration(root: &std::path::Path) -> Result<ConstrainedProcessDescriptorRegistrationForTest> {
+fn valid_registration(
+    root: &std::path::Path,
+) -> Result<ConstrainedProcessDescriptorRegistrationForTest> {
     let auth = root.join("snapshot");
     let source = auth.join("source");
     let bundle = auth.join("bundle");
-    for directory in [&source, &bundle, &auth.join("scratch"), &auth.join("output")] {
+    for directory in [
+        &source,
+        &bundle,
+        &auth.join("scratch"),
+        &auth.join("output"),
+    ] {
         std::fs::create_dir_all(directory)?;
     }
     let mut executable = vec![0_u8; 120];
@@ -103,14 +109,17 @@ fn valid_registration(root: &std::path::Path) -> Result<ConstrainedProcessDescri
     executable[112..120].copy_from_slice(&0x1000_u64.to_le_bytes());
     let digest = format!("sha256:{:x}", Sha256::digest(&executable));
     std::fs::write(bundle.join("tool"), executable)?;
-    std::fs::write(bundle.join("manifest.json"), serde_json::to_vec(&serde_json::json!({
-        "schema_revision": "v0.20.0-workload-bundle-v1",
-        "platform": "linux",
-        "entry": "tool",
-        "entry_sha256": digest,
-        "interpreter": null,
-        "dependencies": []
-    }))?)?;
+    std::fs::write(
+        bundle.join("manifest.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schema_revision": "v0.20.0-workload-bundle-v1",
+            "platform": "linux",
+            "entry": "tool",
+            "entry_sha256": digest,
+            "interpreter": null,
+            "dependencies": []
+        }))?,
+    )?;
     Ok(ConstrainedProcessDescriptorRegistrationForTest {
         descriptor_file: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../scripts/fixtures/v0200-m6-constrained-test/descriptor.json"),

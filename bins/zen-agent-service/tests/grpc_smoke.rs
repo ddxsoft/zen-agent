@@ -514,6 +514,7 @@ fn grpc_maps_local_ecosystem_snapshot_without_client_side_truth() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn grpc_provider_status_reports_runtime_closure_snapshot() -> Result<()> {
     let _guard = env_lock();
     std::env::remove_var("ZEN_AGENT_LLM_PROVIDER_IMPL");
@@ -553,6 +554,7 @@ async fn grpc_provider_status_reports_runtime_closure_snapshot() -> Result<()> {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn grpc_provider_status_reports_explicit_legacy_runtime() -> Result<()> {
     let _guard = env_lock();
     std::env::set_var("ZEN_AGENT_LLM_PROVIDER_IMPL", "legacy");
@@ -6150,9 +6152,8 @@ async fn grpc_watch_session_events_returns_terminal_marker_for_cursor_beyond_lat
         .payload_json
         .contains("requested cursor is beyond latest"));
 
-    match timeout(Duration::from_millis(250), stream.message()).await {
-        Ok(reply) => assert!(reply?.is_none()),
-        Err(_) => {}
+    if let Ok(reply) = timeout(Duration::from_millis(250), stream.message()).await {
+        assert!(reply?.is_none());
     }
 
     let _ = shutdown_tx.send(());
@@ -6426,6 +6427,7 @@ async fn grpc_get_readiness_returns_m3_shell_path_snapshot() -> Result<()> {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn grpc_get_readiness_reports_provider_credential_metadata_without_secret() -> Result<()> {
     let _guard = env_lock();
     std::env::set_var("ZEN_AGENT_TEST_M2_PROVIDER_KEY", "sk-m2-grpc-secret");
@@ -6469,6 +6471,7 @@ async fn grpc_get_readiness_reports_provider_credential_metadata_without_secret(
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn grpc_managed_runtime_bootstrap_is_explicit_and_redacted() -> Result<()> {
     let _guard = env_lock();
     std::env::set_var("ZEN_AGENT_TEST_M3_PROVIDER_KEY", "sk-m3-provider-fixture");
@@ -6512,6 +6515,7 @@ async fn grpc_managed_runtime_bootstrap_is_explicit_and_redacted() -> Result<()>
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn grpc_managed_runtime_status_is_service_owned_and_records_latest_bootstrap() -> Result<()> {
     let _guard = env_lock();
     std::env::set_var("ZEN_AGENT_TEST_M4_PROVIDER_KEY", "sk-m4-provider-fixture");

@@ -123,7 +123,7 @@ async fn entry_writes_batch_jsonl_and_uses_batch_exit_code() -> anyhow::Result<(
     assert!(output.stderr.is_empty());
     let types = String::from_utf8(output.stdout)?
         .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line))
+        .map(serde_json::from_str::<serde_json::Value>)
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .map(|line| line["type"].as_str().unwrap().to_owned())

@@ -890,6 +890,7 @@ pub async fn run_channel_bindings_command(
     Ok(crate::format_channel_bindings(&bindings))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run_channel_approve_command(
     endpoint: String,
     adapter_id: String,
@@ -1368,6 +1369,7 @@ pub async fn run_memory_evidence_list_command(
     Ok(crate::format_memory_evidence(&chunks))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run_memory_recall_command(
     endpoint: String,
     workspace_id: String,
@@ -1432,6 +1434,7 @@ pub async fn run_memory_importance_override_command(
     Ok(crate::format_memory_importance_records(&[record]))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run_memory_recall_command_with_options(
     endpoint: String,
     workspace_id: String,
@@ -1740,7 +1743,7 @@ pub async fn run_streaming_prompt_command_with_skills(
     let mut events = Vec::new();
 
     while events.len() < stream_limit {
-        let remaining = stream_limit.saturating_sub(events.len()).min(16).max(1);
+        let remaining = stream_limit.saturating_sub(events.len()).clamp(1, 16);
         let batch = timeout(
             Duration::from_millis(1500),
             client::watch_session_events_until(

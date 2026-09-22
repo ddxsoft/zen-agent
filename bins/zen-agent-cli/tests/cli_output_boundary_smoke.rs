@@ -31,10 +31,11 @@ fn direct_output_violations(path: &Path, text: &str) -> Vec<String> {
     text.lines()
         .enumerate()
         .flat_map(|(index, line)| {
-            FORBIDDEN.into_iter().filter_map(move |needle| {
-                line.contains(needle)
-                    .then(|| format!("{}:{}:{needle}", path.display(), index.saturating_add(1)))
-            })
+            FORBIDDEN
+                .into_iter()
+                .filter(|needle| line.contains(needle))
+                .map(|needle| format!("{}:{}:{needle}", path.display(), index.saturating_add(1)))
+                .collect::<Vec<_>>()
         })
         .collect()
 }

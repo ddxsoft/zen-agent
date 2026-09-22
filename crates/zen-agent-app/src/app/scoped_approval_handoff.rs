@@ -255,11 +255,8 @@ impl ScopedApprovalHandoff {
             }
         }
 
-        let legal_scopes = if candidate.is_some() {
-            BTreeSet::from([
-                ApprovalScope::Once,
-                candidate.as_ref().expect("checked").scope(),
-            ])
+        let legal_scopes = if let Some(matched) = candidate.as_ref() {
+            BTreeSet::from([ApprovalScope::Once, matched.scope()])
         } else {
             BTreeSet::from([ApprovalScope::Once])
         };
@@ -924,10 +921,10 @@ fn validate_server_facts(input: &ScopedApprovalHandoffInput) -> Result<Execution
     Ok(origin)
 }
 
-fn effective_reusable_candidate<'a>(
-    input: &'a ScopedApprovalHandoffInput,
+fn effective_reusable_candidate(
+    input: &ScopedApprovalHandoffInput,
     origin: ExecutionOrigin,
-) -> Result<(Option<&'a GrantScope>, Option<&'a GrantCoverageRequest>)> {
+) -> Result<(Option<&GrantScope>, Option<&GrantCoverageRequest>)> {
     match (&input.reusable_candidate, &input.reusable_coverage) {
         (None, None) => Ok((None, None)),
         (Some(candidate), Some(coverage)) => {

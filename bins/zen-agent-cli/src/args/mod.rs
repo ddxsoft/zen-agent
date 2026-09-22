@@ -953,6 +953,7 @@ pub enum AutonomyCommand {
     },
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 pub enum DiagnosticsCommand {
     Aggregate {
@@ -978,6 +979,7 @@ pub enum DiagnosticsCommand {
     },
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 pub enum CanaryPromotionCommand {
     Record {
