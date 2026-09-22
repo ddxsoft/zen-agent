@@ -284,6 +284,15 @@ fn unique_env_values(raw: &str) -> Vec<String> {
 fn write_live_service_config(path: &Path, docker: &LiveDockerControl) -> Result<PathBuf> {
     let identity_bytes = std::fs::read(&docker.identity_manifest)?;
     let identity: serde_json::Value = serde_json::from_slice(&identity_bytes)?;
+    let service_root = path
+        .parent()
+        .context("product_profile_dir_missing")?
+        .join("sandbox-runtime");
+    if !service_root.exists() {
+        std::fs::create_dir(&service_root).context("product_service_root_create")?;
+    }
+    let staged_identity = service_root.join("image-identity.json");
+    std::fs::write(&staged_identity, &identity_bytes).context("product_identity_stage")?;
     let string = |key: &str| {
         identity
             .get(key)
@@ -350,7 +359,7 @@ fn write_live_service_config(path: &Path, docker: &LiveDockerControl) -> Result<
                 "index_digest": identity.get("index_digest"),
                 "manifest_digest": string("manifest_digest")?,
                 "config_digest": string("config_digest")?,
-                "metadata_path": docker.identity_manifest,
+                "metadata_path": staged_identity,
                 "metadata_sha256": format!("{:x}", Sha256::digest(&identity_bytes))
             },
             "container_identity": { "uid": 65532, "gid": 65532 },
