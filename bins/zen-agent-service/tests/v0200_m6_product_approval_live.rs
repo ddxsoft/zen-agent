@@ -476,7 +476,7 @@ async fn run_product_sequence(endpoint: &str, database_url: &str) -> Result<Prod
         "product_p1_missing_approval"
     );
     let p1_id = p1_prompt.approval_request_id.clone();
-    approve_session(endpoint, &primary.session_id, &p1_id, "approve p1").await?;
+    approve_session(endpoint, &p1_id, "approve p1").await?;
     let w1_session = wait_for_approval(endpoint, &primary.session_id, Some(&p1_id)).await?;
     ensure!(
         w1_session.latest_task_lifecycle_state == "WAITING_APPROVAL"
@@ -485,7 +485,7 @@ async fn run_product_sequence(endpoint: &str, database_url: &str) -> Result<Prod
     );
     let w1_id = w1_session.latest_approval_request_id.clone();
     let before_sha256 = hash_optional_result(&primary.authorization_root);
-    approve_session(endpoint, &primary.session_id, &w1_id, "approve w1").await?;
+    approve_session(endpoint, &w1_id, "approve w1").await?;
     wait_for_task_state(endpoint, &primary.session_id, "COMPLETED").await?;
     let artifact = copy_writeback_artifact(&primary.authorization_root)?;
     let after_sha256 = hex_file(&artifact)?;
@@ -512,13 +512,7 @@ async fn run_product_sequence(endpoint: &str, database_url: &str) -> Result<Prod
             bail!("product_w2_created_new_approval");
         }
         if latest.latest_task_lifecycle_state == "WAITING_APPROVAL" {
-            approve_session(
-                endpoint,
-                &primary.session_id,
-                &latest.latest_approval_request_id,
-                "reuse w2",
-            )
-            .await?;
+            approve_session(endpoint, &latest.latest_approval_request_id, "reuse w2").await?;
         }
     }
     wait_for_task_state(endpoint, &primary.session_id, "COMPLETED").await?;
@@ -557,7 +551,6 @@ async fn submit_constrained(
 
 async fn approve_session(
     endpoint: &str,
-    session_id: &str,
     approval_request_id: &str,
     note: &str,
 ) -> Result<zen_agent_client::ApprovalResponseSnapshot> {
@@ -565,7 +558,7 @@ async fn approve_session(
         endpoint.to_owned(),
         ScopedApprovalResponseRequest {
             approval_request_id: approval_request_id.to_owned(),
-            session_id: session_id.to_owned(),
+            session_id: String::new(),
             turn_id: String::new(),
             tool_call_id: String::new(),
             request_id: String::new(),
@@ -651,7 +644,7 @@ async fn prove_negative_variants(
         endpoint.to_owned(),
         ScopedApprovalResponseRequest {
             approval_request_id: cross.approval_request_id,
-            session_id: other.session_id.clone(),
+            session_id: String::new(),
             turn_id: String::new(),
             tool_call_id: String::new(),
             request_id: String::new(),
@@ -672,7 +665,7 @@ async fn prove_negative_variants(
         endpoint.to_owned(),
         ScopedApprovalResponseRequest {
             approval_request_id: zero.approval_request_id,
-            session_id: denied.session_id,
+            session_id: String::new(),
             turn_id: String::new(),
             tool_call_id: String::new(),
             request_id: String::new(),
@@ -699,7 +692,7 @@ async fn prove_negative_variants(
         endpoint.to_owned(),
         ScopedApprovalResponseRequest {
             approval_request_id: opaque.approval_request_id,
-            session_id: primary_session.to_owned(),
+            session_id: String::new(),
             turn_id: String::new(),
             tool_call_id: String::new(),
             request_id: String::new(),
