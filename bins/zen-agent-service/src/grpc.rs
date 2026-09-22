@@ -35,11 +35,10 @@ use zen_agent_adapters::{
 use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
     ChannelIngressRequest, ChannelPairingAction, CompatibilityAppService,
-    McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
-    McpOperatorOAuthRegistrationSummary, ProviderCheckRequest as AppProviderCheckRequest,
-    ProviderCheckRunInput, ProviderCheckRunOutput, ProviderCheckRunner,
-    ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
-    ConstrainedProcessDescriptorRegistrationForTest,
+    ConstrainedProcessDescriptorRegistrationForTest, McpOperatorConfigCatalogInput,
+    McpOperatorConfigErrorInput, McpOperatorConfigInput, McpOperatorOAuthRegistrationSummary,
+    ProviderCheckRequest as AppProviderCheckRequest, ProviderCheckRunInput, ProviderCheckRunOutput,
+    ProviderCheckRunner, ProviderCheckSnapshot as AppProviderCheckSnapshot, RuntimeBuilder,
     SandboxRuntimeBootstrapConfig, SchedulerHealthState as AppSchedulerHealthState,
     SchedulerLeaseState as AppSchedulerLeaseState,
     SchedulerOperationSnapshot as AppSchedulerOperationSnapshot, SchedulerOperationsService,
@@ -7076,10 +7075,8 @@ pub async fn serve_with_listener_shutdown_and_config<F>(
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    serve_with_listener_shutdown_config_and_test_overrides(
-        listener, config, None, None, shutdown,
-    )
-    .await
+    serve_with_listener_shutdown_config_and_test_overrides(listener, config, None, None, shutdown)
+        .await
 }
 
 #[doc(hidden)]

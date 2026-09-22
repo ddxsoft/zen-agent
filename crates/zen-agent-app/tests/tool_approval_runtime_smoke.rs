@@ -1165,10 +1165,18 @@ async fn mcp_mutation_with_expired_local_grant_is_rejected_before_approval() -> 
         .session()
         .list_runtime_events_after(started.session_id, 0)
         .await?;
-    assert!(events.iter().any(|event| {
-        event.event_kind == "PolicyDecisionRecorded"
-            && event.payload_json.contains("mcp.tool.grant_expired")
-    }));
+    let observed = events
+        .iter()
+        .map(|event| format!("{} {}", event.event_kind, event.payload_json))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        events.iter().any(|event| {
+            event.event_kind == "PolicyDecisionRecorded"
+                && event.payload_json.contains("mcp.tool.grant_expired")
+        }),
+        "missing grant_expired decision:\n{observed}"
+    );
     Ok(())
 }
 
@@ -1194,24 +1202,16 @@ async fn mcp_mutation_request_creates_single_use_approval_without_remembered_dec
         .await?;
 
     let started = service.session().start_session().await?;
-    let waiting = service
+    let rejected = service
         .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:mcp.patcher.apply_patch {\"path\":\"src/lib.rs\",\"patch\":\"@@ -1 +1 @@\",\"token\":\"ACCESS_TOKEN_M3_SENTINEL\"}".to_owned(),
         )
-        .await?;
-
-    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
-    assert_eq!(waiting.approval_request_state.as_deref(), Some("PENDING"));
-
-    let approval = service
-        .task()
-        .get_approval_request(waiting.approval_request_id.expect("approval id"))
-        .await?
-        .expect("approval");
-
-    assert_legacy_redacted_public_approval(&approval);
+        .await
+        .expect_err("verified stdio grant must not open approval without a process session");
+    assert!(rejected.to_string().contains("policy rejected tool"));
+    assert_stdio_mutation_session_denied(&service, &started.session_id).await?;
     assert!(service.task().list_remembered_approvals().await?.is_empty());
     Ok(())
 }
@@ -1221,7 +1221,34 @@ const MCP_M3_REFRESH_TOKEN_SENTINEL: &str = "REFRESH_TOKEN_M3_SENTINEL";
 const MCP_M3_CLIENT_SECRET_SENTINEL: &str = "CLIENT_SECRET_M3_SENTINEL";
 const MCP_M3_RAW_BODY_SENTINEL: &str = "RAW_BODY_M3_SENTINEL";
 
-fn assert_mcp_mutation_audit_redacted(blob: &str) {
+async fn assert_stdio_mutation_session_denied(
+    service: &zen_agent_app::ZenAgentApp,
+    session_id: &str,
+) -> Result<()> {
+    let events = service
+        .session()
+        .list_runtime_events_after(session_id.to_owned(), 0)
+        .await?;
+    let observed = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.event_kind.as_str(),
+                "PolicyDecisionRecorded" | "ToolCallCompleted" | "ToolCallRequested"
+            )
+        })
+        .map(|event| format!("{} {}", event.event_kind, event.payload_json))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        events.iter().any(|event| {
+            event.event_kind == "PolicyDecisionRecorded"
+                && event
+                    .payload_json
+                    .contains("mcp.stdio_session_context_required")
+        }),
+        "missing stdio session denial:\n{observed}"
+    );
     for sentinel in [
         MCP_M3_ACCESS_TOKEN_SENTINEL,
         MCP_M3_REFRESH_TOKEN_SENTINEL,
@@ -1229,43 +1256,11 @@ fn assert_mcp_mutation_audit_redacted(blob: &str) {
         MCP_M3_RAW_BODY_SENTINEL,
     ] {
         assert!(
-            !blob.contains(sentinel),
-            "audit leak detected for sentinel {sentinel}: {blob}"
+            !observed.contains(sentinel),
+            "denial evidence leaked sentinel {sentinel}"
         );
     }
-
-    let audit = if let Ok(payload) = serde_json::from_str::<serde_json::Value>(blob) {
-        if let Some(output) = payload.get("output_json").and_then(|value| value.as_str()) {
-            serde_json::from_str(output).expect("audit output_json payload")
-        } else {
-            payload
-        }
-    } else {
-        serde_json::from_str(blob).expect("audit json payload")
-    };
-
-    assert_eq!(audit["contract_kind"], "mcp_mutation_outcome");
-    assert!(
-        audit.get("output_json").is_none(),
-        "raw MCP payload must not appear in audit evidence: {audit}"
-    );
-    assert!(
-        audit.get("access_token").is_none(),
-        "credential material must not appear in audit evidence: {audit}"
-    );
-}
-
-fn assert_mcp_mutation_audit_fields(audit: &serde_json::Value) {
-    assert_eq!(audit["contract_kind"], "mcp_mutation_outcome");
-    assert!(audit["approval_request_id"].as_str().is_some());
-    assert!(audit["approval_binding_digest"]
-        .as_str()
-        .expect("binding digest")
-        .starts_with("sha256:"));
-    assert_eq!(audit["risk_class"], "write_workspace");
-    assert!(audit["scope_summary"].as_str().is_some());
-    assert!(audit["result_category"].as_str().is_some());
-    assert!(audit.get("rollback_hint").is_some());
+    Ok(())
 }
 
 #[tokio::test]
@@ -1289,7 +1284,7 @@ async fn mcp_mutation_e2e_stdio_grant_preview_single_use_execute_and_audit() -> 
         .await?;
 
     let started = service.session().start_session().await?;
-    let waiting = service
+    let rejected = service
         .session()
         .submit_prompt(
             started.session_id.clone(),
@@ -1297,75 +1292,10 @@ async fn mcp_mutation_e2e_stdio_grant_preview_single_use_execute_and_audit() -> 
                 "tool:mcp.patcher.apply_patch {{\"path\":\"src/lib.rs\",\"patch\":\"@@ -1 +1 @@\",\"token\":\"{MCP_M3_ACCESS_TOKEN_SENTINEL}\",\"client_secret\":\"{MCP_M3_CLIENT_SECRET_SENTINEL}\",\"rollback_hint\":\"restore workspace snapshot\"}}"
             ),
         )
-        .await?;
-    let approval_id = waiting.approval_request_id.clone().expect("approval id");
-    let approval = service
-        .task()
-        .get_approval_request(approval_id.clone())
-        .await?
-        .expect("approval");
-    assert_legacy_redacted_public_approval(&approval);
-
-    let approved = service
-        .task()
-        .respond_approval(approval_id.clone(), "approve".to_owned(), "ok".to_owned())
-        .await?;
-    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
-    assert!(service.task().list_remembered_approvals().await?.is_empty());
-
-    let tool_calls = service
-        .task()
-        .list_task_tool_calls(approved.task_id.clone())
-        .await?;
-    let success_output: serde_json::Value =
-        serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap())?;
-    assert_mcp_mutation_audit_fields(&success_output);
-    assert_eq!(success_output["approval_request_id"], approval_id);
-    let binding_digest = success_output["approval_binding_digest"]
-        .as_str()
-        .expect("binding digest")
-        .to_owned();
-    assert!(binding_digest.starts_with("sha256:"));
-    assert_eq!(success_output["result_category"], "succeeded");
-    assert_mcp_mutation_audit_redacted(tool_calls[0].output_json.as_deref().unwrap());
-
-    let events = service
-        .session()
-        .list_runtime_events_after(started.session_id.clone(), 0)
-        .await?;
-    let completed = events
-        .iter()
-        .find(|event| {
-            event.event_kind == "ToolCallCompleted"
-                && event.payload_json.contains("mcp.patcher.apply_patch")
-                && event.payload_json.contains("SUCCEEDED")
-        })
-        .expect("successful tool completion event");
-    assert_mcp_mutation_audit_redacted(&completed.payload_json);
-    let payload: serde_json::Value = serde_json::from_str(&completed.payload_json)?;
-    let event_output: serde_json::Value =
-        serde_json::from_str(payload["output_json"].as_str().unwrap())?;
-    assert_mcp_mutation_audit_fields(&event_output);
-    assert_eq!(event_output["approval_binding_digest"], binding_digest);
-    let transcript = service
-        .session()
-        .get_session_transcript(started.session_id.clone())
-        .await?;
-    let transcript_text = transcript
-        .items
-        .iter()
-        .filter(|item| item.role != "user")
-        .map(|item| item.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    for sentinel in [
-        MCP_M3_ACCESS_TOKEN_SENTINEL,
-        MCP_M3_REFRESH_TOKEN_SENTINEL,
-        MCP_M3_CLIENT_SECRET_SENTINEL,
-        MCP_M3_RAW_BODY_SENTINEL,
-    ] {
-        assert!(!transcript_text.contains(sentinel));
-    }
+        .await
+        .expect_err("stdio mutation must not execute without a process session");
+    assert!(rejected.to_string().contains("policy rejected tool"));
+    assert_stdio_mutation_session_denied(&service, &started.session_id).await?;
 
     let failure_workspace = unique_workspace("mcp-mutation-audit-failure")?;
     let failure_service = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -1385,7 +1315,7 @@ async fn mcp_mutation_e2e_stdio_grant_preview_single_use_execute_and_audit() -> 
         .check_mcp_server_for_operator("patcher")
         .await?;
     let failure_started = failure_service.session().start_session().await?;
-    let failure_waiting = failure_service
+    let failure_rejected = failure_service
         .session()
         .submit_prompt(
             failure_started.session_id.clone(),
@@ -1393,49 +1323,12 @@ async fn mcp_mutation_e2e_stdio_grant_preview_single_use_execute_and_audit() -> 
                 "tool:mcp.patcher.apply_patch {{\"path\":\"../outside.txt\",\"patch\":\"@@ -1 +1 @@\",\"authorization\":\"Bearer {MCP_M3_REFRESH_TOKEN_SENTINEL}\",\"raw_body\":\"{MCP_M3_RAW_BODY_SENTINEL}\"}}"
             ),
         )
-        .await?;
-    let failure_approval_id = failure_waiting
-        .approval_request_id
-        .clone()
-        .expect("approval id");
-    let failure_task_id = failure_waiting.task_id.clone();
-    let failure_error = failure_service
-        .task()
-        .respond_approval(
-            failure_approval_id.clone(),
-            "approve".to_owned(),
-            "ok".to_owned(),
-        )
         .await
-        .expect_err("workspace escape should fail after approval");
-    assert!(failure_error
+        .expect_err("out-of-scope stdio mutation must be denied before approval");
+    assert!(failure_rejected
         .to_string()
-        .contains("mcp.tool.path_out_of_scope"));
-
-    let failure_calls = failure_service
-        .task()
-        .list_task_tool_calls(failure_task_id.clone())
-        .await?;
-    let failure_output: serde_json::Value =
-        serde_json::from_str(failure_calls[0].output_json.as_deref().unwrap())?;
-    assert_mcp_mutation_audit_fields(&failure_output);
-    assert_eq!(failure_output["approval_request_id"], failure_approval_id);
-    assert_eq!(failure_output["result_category"], "failed");
-    assert_mcp_mutation_audit_redacted(failure_calls[0].output_json.as_deref().unwrap());
-
-    let failure_events = failure_service
-        .session()
-        .list_runtime_events_after(failure_started.session_id, 0)
-        .await?;
-    let failure_event = failure_events
-        .iter()
-        .find(|event| {
-            event.event_kind == "ToolCallCompleted"
-                && event.payload_json.contains("mcp.patcher.apply_patch")
-                && event.payload_json.contains("FAILED")
-        })
-        .expect("failed tool completion event");
-    assert_mcp_mutation_audit_redacted(&failure_event.payload_json);
+        .contains("policy rejected tool"));
+    assert_stdio_mutation_session_denied(&failure_service, &failure_started.session_id).await?;
     Ok(())
 }
 
@@ -1460,33 +1353,17 @@ async fn mcp_mutation_approval_is_atomically_single_use() -> Result<()> {
         .await?;
 
     let started = service.session().start_session().await?;
-    let waiting = service
+    let rejected = service
         .session()
         .submit_prompt(
-            started.session_id,
+            started.session_id.clone(),
             "tool:mcp.patcher.apply_patch {\"path\":\"src/lib.rs\",\"patch\":\"@@ -1 +1 @@\"}"
                 .to_owned(),
         )
-        .await?;
-    let approval_id = waiting.approval_request_id.expect("approval id");
-
-    let approved = service
-        .task()
-        .respond_approval(approval_id.clone(), "approve".to_owned(), "ok".to_owned())
-        .await?;
-    assert_eq!(approved.approval_state, "APPROVED");
-    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
-
-    let replay = service
-        .task()
-        .respond_approval(approval_id, "approve".to_owned(), "again".to_owned())
         .await
-        .expect_err("second use should be rejected");
-    let replay = replay.to_string();
-    assert!(
-        replay.contains("mcp.tool.approval_replayed"),
-        "unexpected replay error: {replay}"
-    );
+        .expect_err("stdio mutation must not create a reusable approval");
+    assert!(rejected.to_string().contains("policy rejected tool"));
+    assert_stdio_mutation_session_denied(&service, &started.session_id).await?;
     Ok(())
 }
 

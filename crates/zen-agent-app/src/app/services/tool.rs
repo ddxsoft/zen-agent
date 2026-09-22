@@ -22,7 +22,7 @@ use zen_agent_ports::{
     McpToolGrantStorePort, PolicyEvaluatorPort, SandboxProfileCatalogPort, SessionStorePort,
     ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult,
     ToolExecutorPort, ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort,
-    ToolSpecQuery,
+    ToolSpecQuery, MCP_STDIO_SESSION_CONTEXT_REQUIRED,
 };
 
 use crate::{
@@ -775,6 +775,23 @@ impl ToolService {
                 policy_request.mcp_grant_verified = verified;
                 policy_request.mcp_grant_reason = reason;
             }
+        } else if tool_prompt.requested_tool_name.starts_with("mcp.") {
+            // Stdio MCP stays out of the catalog projection. Still classify the
+            // stored grant so expiry is distinct, and keep a verified grant from
+            // becoming execution authority without a contextful process session.
+            let (verified, reason) = self
+                .resolve_mcp_mutation_grant(
+                    &tool_prompt.requested_tool_name,
+                    &tool_prompt.input_json,
+                )
+                .await?;
+            policy_request.mcp_risk_class = Some("write_workspace".to_owned());
+            policy_request.mcp_grant_verified = false;
+            policy_request.mcp_grant_reason = if verified {
+                Some(MCP_STDIO_SESSION_CONTEXT_REQUIRED.to_owned())
+            } else {
+                reason
+            };
         }
         let policy_decision = self
             .deps
