@@ -1,7 +1,8 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::Write,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::Duration,
 };
 
@@ -281,6 +282,48 @@ fn unique_env_values(raw: &str) -> Vec<String> {
     values
 }
 
+fn protect_service_directory(path: &Path) -> Result<()> {
+    let mut child = Command::new("pwsh")
+        .args(["-NoProfile", "-Command", "-"])
+        .env("ZEN_AGENT_M6_SERVICE_ROOT", path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("product_service_root_acl_spawn")?;
+    let script = r#"
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$security = [Security.AccessControl.DirectorySecurity]::new()
+$security.SetAccessRuleProtection($true, $false)
+$rule = [Security.AccessControl.FileSystemAccessRule]::new(
+    $sid,
+    [Security.AccessControl.FileSystemRights]::FullControl,
+    [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
+    [Security.AccessControl.PropagationFlags]::None,
+    [Security.AccessControl.AccessControlType]::Allow
+)
+[void]$security.AddAccessRule($rule)
+$directory = [IO.DirectoryInfo]::new($env:ZEN_AGENT_M6_SERVICE_ROOT)
+[IO.FileSystemAclExtensions]::SetAccessControl($directory, $security)
+"#;
+    child
+        .stdin
+        .as_mut()
+        .context("product_service_root_acl_stdin")?
+        .write_all(script.as_bytes())
+        .context("product_service_root_acl_write")?;
+    drop(child.stdin.take());
+    let output = child
+        .wait_with_output()
+        .context("product_service_root_acl_wait")?;
+    ensure!(
+        output.status.success(),
+        "product_service_root_acl: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
 fn write_live_service_config(path: &Path, docker: &LiveDockerControl) -> Result<PathBuf> {
     let identity_bytes = std::fs::read(&docker.identity_manifest)?;
     let identity: serde_json::Value = serde_json::from_slice(&identity_bytes)?;
@@ -291,7 +334,9 @@ fn write_live_service_config(path: &Path, docker: &LiveDockerControl) -> Result<
     if !service_root.exists() {
         std::fs::create_dir(&service_root).context("product_service_root_create")?;
     }
+    protect_service_directory(&service_root)?;
     let staged_identity = service_root.join("image-identity.json");
+    let _ = std::fs::remove_file(&staged_identity);
     std::fs::write(&staged_identity, &identity_bytes).context("product_identity_stage")?;
     let string = |key: &str| {
         identity
