@@ -221,7 +221,7 @@ try {
         $observationPath = Join-Path $evidenceRoot 'product-observation.json'
         $stdoutPath = Join-Path $evidenceRoot 'stdout.log'
         $stderrPath = Join-Path $evidenceRoot 'stderr.log'
-        $liveRoot = Join-Path $evidenceRoot 'live-root'
+        $liveRoot = Join-Path $targetRoot 'm6'
         $probePath = Join-Path $evidenceRoot 'constrained-tool'
         $dockerCli = Get-RequiredEnvironment 'ZEN_AGENT_M2_DOCKER_CLI'
         $cliTrustRoot = Get-RequiredEnvironment 'ZEN_AGENT_M2_CLI_TRUST_ROOT'
