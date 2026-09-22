@@ -248,7 +248,15 @@ fn redacted_summary_is_bounded_and_debug_does_not_reveal_values() {
     .unwrap();
     let debug = format!("{summary:?}");
     assert!(!debug.contains("edit workspace files"));
-    assert!(RedactedApprovalSummary::new("x".repeat(1025), "{}", "{}", "{}", "{}", "[]").is_err());
+    assert!(RedactedApprovalSummary::new(
+        "x".repeat(zen_agent_domain::MAX_APPROVAL_SUMMARY_FIELD_BYTES + 1),
+        "{}",
+        "{}",
+        "{}",
+        "{}",
+        "[]",
+    )
+    .is_err());
 }
 
 #[test]
