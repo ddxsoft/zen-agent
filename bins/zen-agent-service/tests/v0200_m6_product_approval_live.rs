@@ -1,6 +1,5 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
@@ -283,15 +282,13 @@ fn unique_env_values(raw: &str) -> Vec<String> {
 }
 
 fn protect_service_directory(path: &Path) -> Result<()> {
-    let mut child = Command::new("pwsh")
-        .args(["-NoProfile", "-Command", "-"])
-        .env("ZEN_AGENT_M6_SERVICE_ROOT", path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("product_service_root_acl_spawn")?;
-    let script = r#"
+    let script_path = std::env::temp_dir().join(format!(
+        "zen-agent-m6-protect-service-root-{}.ps1",
+        std::process::id()
+    ));
+    std::fs::write(
+        &script_path,
+        r#"
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $security = [Security.AccessControl.DirectorySecurity]::new()
 $security.SetAccessRuleProtection($true, $false)
@@ -305,17 +302,25 @@ $rule = [Security.AccessControl.FileSystemAccessRule]::new(
 [void]$security.AddAccessRule($rule)
 $directory = [IO.DirectoryInfo]::new($env:ZEN_AGENT_M6_SERVICE_ROOT)
 [IO.FileSystemAclExtensions]::SetAccessControl($directory, $security)
-"#;
-    child
-        .stdin
-        .as_mut()
-        .context("product_service_root_acl_stdin")?
-        .write_all(script.as_bytes())
-        .context("product_service_root_acl_write")?;
-    drop(child.stdin.take());
-    let output = child
-        .wait_with_output()
-        .context("product_service_root_acl_wait")?;
+$actual = [IO.FileSystemAclExtensions]::GetAccessControl($directory)
+if (-not $actual.AreAccessRulesProtected) { throw 'service root DACL is not protected' }
+"#,
+    )
+    .context("product_service_root_acl_script")?;
+    let output = Command::new("pwsh")
+        .args([
+            "-NoProfile",
+            "-File",
+            script_path
+                .to_str()
+                .context("product_service_root_acl_path")?,
+        ])
+        .env("ZEN_AGENT_M6_SERVICE_ROOT", path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .context("product_service_root_acl_spawn")?;
+    let _ = std::fs::remove_file(&script_path);
     ensure!(
         output.status.success(),
         "product_service_root_acl: {}",
