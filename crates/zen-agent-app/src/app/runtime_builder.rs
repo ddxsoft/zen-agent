@@ -4,6 +4,8 @@ use std::{
     sync::Arc,
 };
 
+use async_trait::async_trait;
+
 use zen_agent_adapters::{
     inspect_docker_service_root_policy, BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor,
     DockerSandboxRuntime, EmptyKnowledgeBackendRegistry,
@@ -1210,6 +1212,32 @@ where
     .await
 }
 
+#[derive(Clone)]
+struct RuntimeToolPolicy {
+    inner: StaticPersonalPolicyEvaluator,
+    admit_constrained_fixture: bool,
+}
+
+#[async_trait]
+impl PolicyEvaluatorPort for RuntimeToolPolicy {
+    async fn evaluate_tool_request(
+        &self,
+        request: zen_agent_domain::ToolPolicyRequest,
+    ) -> anyhow::Result<zen_agent_domain::PolicyDecision> {
+        if self.admit_constrained_fixture && request.tool_name == "constrained.snapshot.test" {
+            let units = request.estimated_tool_units;
+            let mut decision = zen_agent_domain::PolicyDecision::require_approval_with_sandbox(
+                &request.tool_name,
+                "closed constrained snapshot test fixture",
+                "WORKSPACE_SHELL",
+            );
+            decision.estimated_tool_units = units;
+            return Ok(decision);
+        }
+        self.inner.evaluate_tool_request(request).await
+    }
+}
+
 fn tool_registry_for_runtime(
     skill_discovery_enabled: bool,
     constrained_fixture_registered: bool,
@@ -1301,7 +1329,10 @@ where
         &BuiltinPromptInjectionGuard,
         &BuiltinToolOutputCompactor,
         &chat_model,
-        &StaticPersonalPolicyEvaluator::for_p4_m4(),
+        &RuntimeToolPolicy {
+            inner: StaticPersonalPolicyEvaluator::for_p4_m4(),
+            admit_constrained_fixture: runtime_options.constrained_process_descriptor.is_some(),
+        },
         &store,
         &StaticSandboxProfileCatalog::for_p4_m4(),
         &extension_catalog,
