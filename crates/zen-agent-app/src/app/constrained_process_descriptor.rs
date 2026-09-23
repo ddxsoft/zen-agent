@@ -167,7 +167,7 @@ impl ConstrainedProcessDescriptor {
             "descriptor case set mismatch"
         );
         ensure!(
-            file.max_input_bytes == 256,
+            file.max_input_bytes == 1_048_576,
             "descriptor input ceiling mismatch"
         );
         ensure!(

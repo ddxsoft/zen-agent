@@ -387,7 +387,7 @@ fn write_live_service_config(path: &Path, docker: &LiveDockerControl) -> Result<
             "scratch_mb": 1,
             "output_mb": 1,
             "timeout_seconds": 30,
-            "max_input_bytes": 256,
+            "max_input_bytes": 1048576,
             "max_output_bytes": 65536,
             "cap_drop_all": true,
             "no_new_privileges": true,

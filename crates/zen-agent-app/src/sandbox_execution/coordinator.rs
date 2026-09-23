@@ -1239,9 +1239,6 @@ fn validate_process_session_binding(
 }
 
 fn runtime_error(error: SandboxRuntimeError) -> CoordinatorError {
-    if std::env::var_os("ZEN_AGENT_M6_PRODUCT_EVIDENCE_PATH").is_some() {
-        eprintln!("m6_sandbox_error={:?}", error.code());
-    }
     coordinator_error(
         CoordinatorErrorCode::Runtime(error.code()),
         REASON_RUNTIME_FAILED,

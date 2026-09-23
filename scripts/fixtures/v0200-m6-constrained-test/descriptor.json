@@ -9,7 +9,7 @@
     "emit-alpha",
     "emit-beta"
   ],
-  "max_input_bytes": 256,
+  "max_input_bytes": 1048576,
   "max_output_bytes": 65536,
   "network": "none",
   "environment": "empty",
