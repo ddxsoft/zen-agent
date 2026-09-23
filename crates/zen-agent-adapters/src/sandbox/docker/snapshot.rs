@@ -967,7 +967,7 @@ fn copy_directory(
             }
         }
     }
-    records.sort_by(|left, right| left.path().cmp(right.path()));
+    records.sort_by(|left, right| snapshot_record_key(left).cmp(&snapshot_record_key(right)));
     Ok(CopyStats {
         bytes,
         entries,
@@ -1036,12 +1036,18 @@ enum TreeRecord {
     File(PathBuf, u64, SecurityDigest),
 }
 
-impl TreeRecord {
-    fn path(&self) -> &Path {
-        match self {
-            Self::Directory(path) | Self::File(path, ..) => path,
-        }
+fn snapshot_record_key(record: &TreeRecord) -> (u8, String) {
+    match record {
+        TreeRecord::Directory(path) => (b'd', snapshot_record_path(path)),
+        TreeRecord::File(path, ..) => (b'f', snapshot_record_path(path)),
     }
+}
+
+fn snapshot_record_path(path: &Path) -> String {
+    path.components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn digest_records(records: &[TreeRecord]) -> Result<SecurityDigest, SandboxRuntimeError> {
@@ -1127,7 +1133,7 @@ fn copy_directory_digest_only(
             }
         }
     }
-    records.sort_by(|left, right| left.path().cmp(right.path()));
+    records.sort_by(|left, right| snapshot_record_key(left).cmp(&snapshot_record_key(right)));
     Ok((records, bytes, entries))
 }
 
