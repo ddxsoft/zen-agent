@@ -1815,6 +1815,28 @@ pub async fn create_verified_docker_canary<C: DockerCanaryControl>(
     canary
 }
 
+fn trace_live_docker(detail: &str) {
+    if std::env::var_os("ZEN_AGENT_M6_PRODUCT_EVIDENCE_PATH").is_none() {
+        return;
+    }
+    let mut line = detail.replace(['\r', '\n'], " ");
+    if line.len() > 500 {
+        line.truncate(500);
+    }
+    eprintln!("m6_docker {line}");
+}
+
+fn trace_live_docker_output(label: &str, output: &DockerCommandOutput) {
+    if output.exit_code == 0 && output.stderr.is_empty() {
+        return;
+    }
+    trace_live_docker(&format!(
+        "{label} exit={} stderr={}",
+        output.exit_code,
+        String::from_utf8_lossy(&output.stderr)
+    ));
+}
+
 impl<T: DockerCliTransport> DockerControlPlane<T> {
     pub fn new(
         config: DockerSandboxProfileConfig,
@@ -1856,12 +1878,13 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         let endpoint_before = verify_local_endpoint_identity(&self.config)?;
         let control_dir = self.service_root.root.join("docker-control-config");
         let control_identity = ensure_empty_control_directory(&control_dir, &self.service_root)?;
+        let label = format!("op={operation:?}");
         let invocation = build_docker_invocation(&self.config, &control_dir, operation)?;
-        let output = self
-            .transport
-            .output(invocation)
-            .await
-            .map_err(|_| backend_unavailable())?;
+        let output = self.transport.output(invocation).await.map_err(|error| {
+            trace_live_docker(&format!("{label} transport={error:?}"));
+            backend_unavailable()
+        })?;
+        trace_live_docker_output(&label, &output);
         let endpoint_after = verify_local_endpoint_identity(&self.config)?;
         if endpoint_before != endpoint_after
             || verify_cli_file_identity(&self.config)? != cli_identity
@@ -1906,11 +1929,11 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
         let cli_authority = verify_cli_authority(&self.config)?;
         let endpoint_before = verify_local_endpoint_identity(&self.config)?;
         let control_identity = ensure_empty_control_directory(&control_dir, &self.service_root)?;
-        let output = self
-            .transport
-            .output(invocation)
-            .await
-            .map_err(|_| backend_unavailable())?;
+        let output = self.transport.output(invocation).await.map_err(|error| {
+            trace_live_docker(&format!("prebuilt transport={error:?}"));
+            backend_unavailable()
+        })?;
+        trace_live_docker_output("prebuilt", &output);
         if verify_local_endpoint_identity(&self.config)? != endpoint_before
             || verify_cli_file_identity(&self.config)? != cli_identity
             || verify_cli_authority(&self.config)? != cli_authority
