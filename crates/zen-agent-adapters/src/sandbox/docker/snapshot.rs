@@ -172,11 +172,9 @@ impl DockerSealedSnapshot {
             )?);
         }
         if current != self.authority_manifest {
-            eprintln!("m6_start snapshot_authority_changed");
             return Err(resource_changed());
         }
         if digest_tree(&self.root, self.max_entries)?.0 != self.digest {
-            eprintln!("m6_start snapshot_digest_changed");
             return Err(resource_changed());
         }
         for mount in &self.control_mounts {
@@ -790,7 +788,7 @@ impl DockerSnapshotStore {
     ) -> Result<DockerOutputCandidate, SandboxRuntimeError> {
         let execution_root = self.execution_root(execution)?;
         create_private_directory(&execution_root)?;
-        verify_tree_authority(&execution_root, &self.policy)?;
+        verify_execution_root_excluding_container_output(&execution_root, &self.policy)?;
         let staging = execution_root.join(format!("output.staging-{}", Uuid::new_v4()));
         create_private_directory(&staging)?;
         let result = extract_validated_tar(reader, &staging, limits).and_then(|digest| {
@@ -832,6 +830,33 @@ impl DockerSnapshotStore {
         create_private_directory(&sandbox_root)?;
         Ok(sandbox_root.join(execution.to_string()))
     }
+}
+
+fn verify_execution_root_excluding_container_output(
+    execution_root: &Path,
+    policy: &DockerServiceRootPolicy,
+) -> Result<(), SandboxRuntimeError> {
+    verify_path_authority(execution_root, policy)?;
+    for entry in std::fs::read_dir(execution_root).map_err(|_| backend_unavailable())? {
+        let entry = entry.map_err(|_| backend_unavailable())?;
+        let path = entry.path();
+        let metadata = std::fs::symlink_metadata(&path).map_err(|_| backend_unavailable())?;
+        if is_link_or_reparse(&metadata) {
+            return Err(backend_unavailable());
+        }
+        // The closed one-shot bind is created mode 0o777 so uid 65532 can write.
+        // Docker 28 then materializes those files with a host ACL this service
+        // root does not admit. The export is re-staged from the tar; the bind
+        // itself is not an authority input.
+        if entry.file_name() == "output" {
+            if !metadata.is_dir() {
+                return Err(backend_unavailable());
+            }
+            continue;
+        }
+        verify_tree_authority(&path, policy)?;
+    }
+    Ok(())
 }
 
 fn verify_path_authority(

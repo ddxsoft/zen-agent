@@ -102,6 +102,86 @@ fn protect_fixture_dacl(root: &std::path::Path) {
 #[cfg(not(windows))]
 fn protect_fixture_dacl(_: &std::path::Path) {}
 
+#[test]
+fn staging_accepts_tar_when_container_bind_output_is_not_private() {
+    let directory = tempfile::tempdir().unwrap();
+    let service_root = directory.path().join("service");
+    fs::create_dir(&service_root).unwrap();
+    protect_fixture_dacl(&service_root);
+    let policy = inspect_docker_service_root_policy(&service_root).unwrap();
+    let snapshot = DockerSnapshotStore::new(policy, 16).unwrap();
+    let execution_id = ExecutionIdentity::new();
+    let output = service_root
+        .join("sandbox")
+        .join("docker")
+        .join(execution_id.to_string())
+        .join("output");
+    fs::create_dir_all(&output).unwrap();
+    poison_container_bind(&output);
+
+    let candidate = snapshot
+        .stage_output_tar(
+            &execution_id,
+            std::io::Cursor::new(tar_file("result.txt", b"answer")),
+            DockerOutputLimits::new(6, 1, 2).unwrap(),
+        )
+        .unwrap();
+
+    assert_eq!(
+        fs::read(candidate.root().join("result.txt")).unwrap(),
+        b"answer"
+    );
+}
+
+#[cfg(unix)]
+fn poison_container_bind(output: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(output, fs::Permissions::from_mode(0o777)).unwrap();
+}
+
+#[cfg(windows)]
+fn poison_container_bind(output: &std::path::Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+    use windows_sys::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION};
+
+    let file = output.join("from-container.txt");
+    fs::write(&file, b"from-container").unwrap();
+    let sddl = "D:(A;;FA;;;WD)"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    let mut descriptor = std::ptr::null_mut();
+    assert_ne!(
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        },
+        0
+    );
+    let wide_path = file
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    assert_ne!(
+        unsafe {
+            SetFileSecurityW(
+                wide_path.as_ptr(),
+                DACL_SECURITY_INFORMATION,
+                descriptor.cast(),
+            )
+        },
+        0
+    );
+    unsafe { LocalFree(descriptor) };
+}
+
 #[tokio::test]
 async fn docker_candidate_handoff_becomes_path_free_broker_evidence() -> Result<()> {
     let directory = tempfile::tempdir()?;

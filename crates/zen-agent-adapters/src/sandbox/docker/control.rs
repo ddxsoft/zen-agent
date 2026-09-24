@@ -1948,7 +1948,6 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             || invocation.environment() != &sanitized_platform_environment()
             || !invocation.env_clear()
         {
-            eprintln!("m6_start spawn_rejected");
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::StartAmbiguous,
             ));
@@ -1964,16 +1963,12 @@ impl<T: DockerCliTransport> DockerControlPlane<T> {
             .transport
             .spawn_attached(invocation)
             .await
-            .map_err(|error| {
-                eprintln!("m6_start spawn_attached {error:?}");
-                SandboxRuntimeError::from_code(SandboxErrorCode::StartAmbiguous)
-            })?;
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::StartAmbiguous))?;
         if verify_local_endpoint_identity(&self.config)? != endpoint_before
             || verify_cli_file_identity(&self.config)? != cli_identity
             || verify_cli_authority(&self.config)? != cli_authority
             || ensure_empty_control_directory(&control_dir, &self.service_root)? != control_identity
         {
-            eprintln!("m6_start identity_changed_after_spawn");
             let _ = attached.kill().await;
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::StartAmbiguous,
@@ -2153,17 +2148,12 @@ impl<T: DockerCliTransport> DockerLifecycleControl for DockerControlPlane<T> {
         prepared: &DockerPreparedLease,
     ) -> Result<(), SandboxRuntimeError> {
         if profile != &self.config {
-            eprintln!("m6_start revalidate_profile_mismatch");
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::ExecutionPlanStale,
             ));
         }
         let image = self.invoke_raw(DockerOperation::ImageInspect).await?;
         if image.exit_code != 0 {
-            eprintln!(
-                "m6_start revalidate_image_unavailable exit={}",
-                image.exit_code
-            );
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::ImageUnavailable,
             ));

@@ -842,23 +842,17 @@ async fn receive_one_shot_terminal_barrier(
         attached
             .write_frame(&activation, limits)
             .await
-            .map_err(|error| {
-                eprintln!("m6_start write_frame {error:?}");
-                start_ambiguous()
-            })?;
+            .map_err(|_| start_ambiguous())?;
         let mut protocol = DockerOneShotProtocol::new_with_expected_identity(
             max_output_bytes,
             expected_executable_identity,
         )?;
         loop {
-            let frame = attached.read_frame(limits).await.map_err(|error| {
-                eprintln!("m6_start read_frame {error:?}");
-                start_ambiguous()
-            })?;
-            if let Some(result) = protocol.accept(frame).map_err(|error| {
-                eprintln!("m6_start accept {error:?}");
-                error
-            })? {
+            let frame = attached
+                .read_frame(limits)
+                .await
+                .map_err(|_| start_ambiguous())?;
+            if let Some(result) = protocol.accept(frame)? {
                 return Ok(result);
             }
         }
@@ -870,7 +864,6 @@ async fn receive_one_shot_terminal_barrier(
             Err(error)
         }
         Err(_) => {
-            eprintln!("m6_start barrier_timeout");
             bounded_kill(attached).await;
             Err(start_ambiguous())
         }
@@ -967,23 +960,21 @@ pub async fn activate_prepared_docker_one_shot<
             if result.exit_code() == 0 && prepared.output_requested() {
                 let tar = match output_control.copy_output(&container_id).await {
                     Ok(tar) => tar,
-                    Err(error) => {
-                        eprintln!("m6_start copy_output_failed {error:?}");
+                    Err(_) => {
                         let _ = output_control.remove(&container_id).await;
                         return Err(termination_failed());
                     }
                 };
-                if let Err(error) = prepared.stage_output(tar) {
-                    eprintln!("m6_start stage_output_failed {error:?}");
+                if prepared.stage_output(tar).is_err() {
                     let _ = output_control.remove(&container_id).await;
                     return Err(termination_failed());
                 }
             }
             let release_timeout = Duration::from_secs(profile.control.control_timeout_seconds);
-            if let Err(error) =
-                release_one_shot_terminal_barrier(attached.as_mut(), limits, release_timeout).await
+            if release_one_shot_terminal_barrier(attached.as_mut(), limits, release_timeout)
+                .await
+                .is_err()
             {
-                eprintln!("m6_start release_failed {error:?}");
                 let _ = output_control.remove(&container_id).await;
                 return Err(termination_failed());
             }
