@@ -1215,6 +1215,21 @@ fn digest_resource(path: &Path, max_entries: u64) -> Result<SecurityDigest, Sand
     Err(resource_changed())
 }
 
+fn strip_docker_cp_output_prefix(path: &Path) -> Option<PathBuf> {
+    let mut parts = path.components();
+    match parts.next() {
+        Some(Component::Normal(name)) if name == "output" => {
+            let rest = parts.collect::<PathBuf>();
+            if rest.as_os_str().is_empty() {
+                None
+            } else {
+                Some(rest)
+            }
+        }
+        _ => Some(path.to_path_buf()),
+    }
+}
+
 fn extract_validated_tar<R: Read>(
     reader: R,
     staging: &Path,
@@ -1228,11 +1243,16 @@ fn extract_validated_tar<R: Read>(
     let mut materialized_directories = BTreeSet::new();
     for entry in archive.entries().map_err(|_| output_limit())? {
         let mut entry = entry.map_err(|_| output_limit())?;
+        let raw_path = entry.path().map_err(|_| output_limit())?.into_owned();
+        // `docker cp <id>:/output -` archives the directory name. The workspace
+        // file is `result.txt`, not `output/result.txt`.
+        let Some(path) = strip_docker_cp_output_prefix(&raw_path) else {
+            continue;
+        };
         entries = entries.checked_add(1).ok_or_else(output_limit)?;
         if entries > limits.max_entries {
             return Err(output_limit());
         }
-        let path = entry.path().map_err(|_| output_limit())?.into_owned();
         validate_relative_path(&path).map_err(|_| output_limit())?;
         for parent in path
             .ancestors()

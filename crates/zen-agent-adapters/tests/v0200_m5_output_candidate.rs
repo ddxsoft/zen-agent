@@ -133,6 +133,31 @@ fn staging_accepts_tar_when_container_bind_output_is_not_private() {
     );
 }
 
+#[test]
+fn staging_strips_docker_cp_output_directory_prefix() {
+    let directory = tempfile::tempdir().unwrap();
+    let service_root = directory.path().join("service");
+    fs::create_dir(&service_root).unwrap();
+    protect_fixture_dacl(&service_root);
+    let policy = inspect_docker_service_root_policy(&service_root).unwrap();
+    let snapshot = DockerSnapshotStore::new(policy, 16).unwrap();
+    let execution_id = ExecutionIdentity::new();
+
+    let candidate = snapshot
+        .stage_output_tar(
+            &execution_id,
+            std::io::Cursor::new(tar_file("output/result.txt", b"alpha\n")),
+            DockerOutputLimits::new(6, 1, 4).unwrap(),
+        )
+        .unwrap();
+
+    assert_eq!(
+        fs::read(candidate.root().join("result.txt")).unwrap(),
+        b"alpha\n"
+    );
+    assert!(!candidate.root().join("output").exists());
+}
+
 #[cfg(unix)]
 fn poison_container_bind(output: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt;
