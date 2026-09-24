@@ -10,6 +10,11 @@ use super::{control, DockerInvocation, DockerTransportError};
 
 pub const INIT_PATH: &str = "/usr/local/bin/zen-agent-sandbox-init";
 
+/// Closed one-shot containers run the sandbox init and one workload process.
+/// A pids cgroup limit of 2 rejects that fork, so the init exits before it
+/// writes a protocol frame.
+pub(crate) const CLOSED_PROCESS_PIDS_LIMIT: u32 = 3;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DockerCreateRecoveryIdentity {
     name: String,
@@ -169,7 +174,7 @@ impl DockerPreparedSpecInput {
         mut self,
         resource_limits: ResourceLimits,
     ) -> Result<Self, SandboxRuntimeError> {
-        if !self.allow_children && resource_limits.pids() < 2 {
+        if !self.allow_children && resource_limits.pids() < CLOSED_PROCESS_PIDS_LIMIT {
             return Err(capability_mismatch());
         }
         self.resource_limits = Some(resource_limits);
@@ -256,7 +261,7 @@ pub fn build_docker_create_invocation(
     let pids = if input.allow_children {
         limits.pids()
     } else {
-        2
+        CLOSED_PROCESS_PIDS_LIMIT
     };
     let mut argv = vec![
         "--host".to_owned(),

@@ -103,7 +103,7 @@ pub fn verify_docker_prepared_inspect(
     let expected_pids = if input.allow_children() {
         i64::from(limits.pids())
     } else {
-        2
+        i64::from(super::spec::CLOSED_PROCESS_PIDS_LIMIT)
     };
     let expected_tmpfs = BTreeMap::from([
         (

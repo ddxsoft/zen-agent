@@ -264,7 +264,7 @@ fn create_argv_is_complete_deterministic_and_contains_no_raw_authority() {
         "--ipc=none",
         "--env=PATH=",
         "--user=65532:65532",
-        "--pids-limit=2",
+        "--pids-limit=3",
         "--memory=536870912",
         "--memory-swap=536870912",
         "--cpus=1.000",
