@@ -2154,10 +2154,6 @@ impl<T: DockerCliTransport> DockerLifecycleControl for DockerControlPlane<T> {
         }
         let image = self.invoke_raw(DockerOperation::ImageInspect).await?;
         if image.exit_code != 0 {
-            eprintln!(
-                "m6_start revalidate_image_unavailable exit={}",
-                image.exit_code
-            );
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::ImageUnavailable,
             ));
@@ -2178,11 +2174,7 @@ impl<T: DockerCliTransport> DockerLifecycleControl for DockerControlPlane<T> {
             &self.config,
             prepared.spec_input(),
         )
-        .map_err(|error| {
-            eprintln!("m6_start revalidate_inspect_mismatch {error:?}");
-            error
-        })?;
-        Ok(())
+        .map(|_| ())
     }
 
     async fn start(

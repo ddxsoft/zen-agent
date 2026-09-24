@@ -956,37 +956,32 @@ pub async fn activate_prepared_docker_one_shot<
     .await;
     match result {
         Ok(result) => {
-            eprintln!("m6_start barrier_ok exit={}", result.exit_code());
             prepared.lease_mut().mark_running()?;
             if result.exit_code() == 0 && prepared.output_requested() {
                 let tar = match output_control.copy_output(&container_id).await {
                     Ok(tar) => tar,
-                    Err(error) => {
-                        eprintln!("m6_start copy_output_failed {error:?}");
+                    Err(_) => {
                         let _ = output_control.remove(&container_id).await;
                         return Err(termination_failed());
                     }
                 };
-                if let Err(error) = prepared.stage_output(tar) {
-                    eprintln!("m6_start stage_output_failed {error:?}");
+                if prepared.stage_output(tar).is_err() {
                     let _ = output_control.remove(&container_id).await;
                     return Err(termination_failed());
                 }
             }
             let release_timeout = Duration::from_secs(profile.control.control_timeout_seconds);
-            if let Err(error) =
-                release_one_shot_terminal_barrier(attached.as_mut(), limits, release_timeout).await
+            if release_one_shot_terminal_barrier(attached.as_mut(), limits, release_timeout)
+                .await
+                .is_err()
             {
-                eprintln!("m6_start release_failed {error:?}");
                 let _ = output_control.remove(&container_id).await;
                 return Err(termination_failed());
             }
             Ok(result)
         }
         Err(error) => {
-            eprintln!("m6_start barrier_err code={:?}", error.code());
             if control.remove(&container_id).await.is_err() {
-                eprintln!("m6_start remove_after_barrier_failed");
                 return Err(SandboxRuntimeError::from_code(
                     SandboxErrorCode::TerminationFailed,
                 ));

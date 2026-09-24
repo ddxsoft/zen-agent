@@ -1180,7 +1180,10 @@ impl TaskService {
             .ok_or_else(|| anyhow!("approval.output.session_missing"))?;
         anyhow::ensure!(
             session.workspace_id == binding.workspace_id()
-                && session.authorization_root == binding.workspace_root(),
+                && same_output_workspace_root(
+                    &session.authorization_root,
+                    binding.workspace_root()
+                ),
             "approval.output.workspace_binding_mismatch"
         );
         let restriction = self
@@ -3855,8 +3858,33 @@ async fn fail_bound_output_process_call(
     store.update_tool_call(call).await
 }
 
+fn same_output_workspace_root(
+    session_root: &std::path::Path,
+    binding_root: &std::path::Path,
+) -> bool {
+    normalized_output_workspace_root(session_root) == normalized_output_workspace_root(binding_root)
+}
+
+fn normalized_output_workspace_root(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy();
+    text.strip_prefix(r"\\?\")
+        .unwrap_or(text.as_ref())
+        .replace('\\', "/")
+}
+
 #[cfg(test)]
 mod pending_output_process_tests {
+    #[test]
+    fn verbatim_windows_session_root_matches_brokered_display_path() {
+        let session = std::path::Path::new(r"\\?\E:\taiyi-soft\zen-agent\target\m6");
+        let binding = std::path::Path::new("E:/taiyi-soft/zen-agent/target/m6");
+        assert!(super::same_output_workspace_root(session, binding));
+        assert!(!super::same_output_workspace_root(
+            session,
+            std::path::Path::new("E:/other")
+        ));
+    }
+
     use super::*;
     use crate::sandbox_execution::{
         prepare_brokered_output_approval,

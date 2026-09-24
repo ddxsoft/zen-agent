@@ -674,7 +674,6 @@ impl CrashSafeExecutionCoordinator {
                 })
             }
             Err(error) => {
-                eprintln!("m6_start activate_err code={:?}", error.code());
                 if self.terminate_proven(&mut lease).await.is_err() {
                     return Err(self
                         .fail_closed(
