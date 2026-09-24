@@ -124,18 +124,24 @@ impl FilesystemWorkspaceOutputBroker {
         let mut mutations = Vec::with_capacity(preview.entries().len());
         for entry in preview.entries() {
             let relative_path = entry.relative_path().to_owned();
-            let max_bytes = entry.bytes().max(1);
+            let source_limit = entry.bytes().max(1);
             match std::fs::symlink_metadata(workspace_root.join(&relative_path)) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     mutations.push(BrokeredOutputMutation::Create {
                         relative_path,
                         source_digest: entry.source_digest().clone(),
-                        max_bytes,
+                        max_bytes: source_limit,
                     });
                 }
                 Ok(_) => {
-                    let expected_target =
-                        self.capture_workspace_file(workspace_root, &relative_path, max_bytes)?;
+                    // The approved ceiling bounds the preimage. The replacement
+                    // can be smaller than the file already in the workspace.
+                    let preimage_limit = candidate.max_total_bytes().max(source_limit);
+                    let expected_target = self.capture_workspace_file(
+                        workspace_root,
+                        &relative_path,
+                        preimage_limit,
+                    )?;
                     let expected_target_digest = expected_target
                         .resource_identity()
                         .content_digest()
@@ -146,7 +152,7 @@ impl FilesystemWorkspaceOutputBroker {
                         source_digest: entry.source_digest().clone(),
                         expected_target,
                         expected_target_digest,
-                        max_bytes,
+                        max_bytes: preimage_limit,
                     });
                 }
                 Err(_) => return Err(changed()),

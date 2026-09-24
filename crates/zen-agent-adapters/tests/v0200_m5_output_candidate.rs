@@ -415,6 +415,35 @@ async fn broker_create_is_no_replace_and_consumes_only_opaque_candidate() -> Res
 }
 
 #[tokio::test]
+async fn prepare_plan_replaces_preimage_larger_than_the_new_file() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let service_root = directory.path().join("service");
+    let workspace = directory.path().join("workspace");
+    fs::create_dir(&service_root)?;
+    fs::create_dir(&workspace)?;
+    fs::write(workspace.join("result.txt"), b"alpha\n")?;
+    let broker = broker(&service_root)?;
+    let source_execution_id = ExecutionIdentity::new();
+    let candidate_root = service_root
+        .join("sandbox")
+        .join("docker")
+        .join(source_execution_id.to_string())
+        .join("output.staging");
+    fs::create_dir_all(&candidate_root)?;
+    fs::write(candidate_root.join("result.txt"), b"beta\n")?;
+    let candidate = broker.capture_candidate(&source_execution_id, 8, 1024)?;
+
+    let plan = broker
+        .prepare_apply_plan(&candidate, "workspace-a", &workspace)
+        .await?;
+    let result = broker.apply_once(&candidate, &plan).await?;
+
+    assert_eq!(result.applied_paths(), ["result.txt"]);
+    assert_eq!(fs::read(workspace.join("result.txt"))?, b"beta\n");
+    Ok(())
+}
+
+#[tokio::test]
 async fn broker_replace_requires_exact_preimage_and_leaves_no_quarantine() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let service_root = directory.path().join("service");
