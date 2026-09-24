@@ -967,21 +967,23 @@ pub async fn activate_prepared_docker_one_shot<
             if result.exit_code() == 0 && prepared.output_requested() {
                 let tar = match output_control.copy_output(&container_id).await {
                     Ok(tar) => tar,
-                    Err(_) => {
+                    Err(error) => {
+                        eprintln!("m6_start copy_output_failed {error:?}");
                         let _ = output_control.remove(&container_id).await;
                         return Err(termination_failed());
                     }
                 };
-                if prepared.stage_output(tar).is_err() {
+                if let Err(error) = prepared.stage_output(tar) {
+                    eprintln!("m6_start stage_output_failed {error:?}");
                     let _ = output_control.remove(&container_id).await;
                     return Err(termination_failed());
                 }
             }
             let release_timeout = Duration::from_secs(profile.control.control_timeout_seconds);
-            if release_one_shot_terminal_barrier(attached.as_mut(), limits, release_timeout)
-                .await
-                .is_err()
+            if let Err(error) =
+                release_one_shot_terminal_barrier(attached.as_mut(), limits, release_timeout).await
             {
+                eprintln!("m6_start release_failed {error:?}");
                 let _ = output_control.remove(&container_id).await;
                 return Err(termination_failed());
             }

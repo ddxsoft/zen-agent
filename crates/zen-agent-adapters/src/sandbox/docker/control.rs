@@ -2153,12 +2153,17 @@ impl<T: DockerCliTransport> DockerLifecycleControl for DockerControlPlane<T> {
         prepared: &DockerPreparedLease,
     ) -> Result<(), SandboxRuntimeError> {
         if profile != &self.config {
+            eprintln!("m6_start revalidate_profile_mismatch");
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::ExecutionPlanStale,
             ));
         }
         let image = self.invoke_raw(DockerOperation::ImageInspect).await?;
         if image.exit_code != 0 {
+            eprintln!(
+                "m6_start revalidate_image_unavailable exit={}",
+                image.exit_code
+            );
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::ImageUnavailable,
             ));
