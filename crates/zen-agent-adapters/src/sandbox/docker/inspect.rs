@@ -105,7 +105,7 @@ pub fn verify_docker_prepared_inspect(
     } else {
         i64::from(super::spec::CLOSED_PROCESS_PIDS_LIMIT)
     };
-    let expected_tmpfs = BTreeMap::from([
+    let mut expected_tmpfs = BTreeMap::from([
         (
             "/tmp".to_owned(),
             format!(
@@ -122,16 +122,8 @@ pub fn verify_docker_prepared_inspect(
                 profile.inode_limits.scratch
             ),
         ),
-        (
-            "/output".to_owned(),
-            format!(
-                "rw,noexec,nosuid,nodev,size={},nr_inodes={}",
-                limits.output_root_bytes(),
-                profile.inode_limits.output
-            ),
-        ),
     ]);
-    let expected_mounts = BTreeMap::from([
+    let mut expected_mounts = BTreeMap::from([
         (
             "/workspace".to_owned(),
             docker_bind_source(input.snapshot_root()).map_err(|_| capability_mismatch())?,
@@ -156,16 +148,41 @@ pub fn verify_docker_prepared_inspect(
                 .map_err(|_| capability_mismatch())?,
         ),
     ]);
+    if let Some(output) = input.output_bind() {
+        expected_mounts.insert(
+            "/output".to_owned(),
+            docker_bind_source(output).map_err(|_| capability_mismatch())?,
+        );
+    } else {
+        expected_tmpfs.insert(
+            "/output".to_owned(),
+            format!(
+                "rw,noexec,nosuid,nodev,size={},nr_inodes={}",
+                limits.output_root_bytes(),
+                profile.inode_limits.output
+            ),
+        );
+    }
     let mut mounts = BTreeMap::new();
+    let mut output_writable = false;
     for mount in wire.mounts {
-        if mount.kind != "bind"
-            || mount.read_write
-            || mounts.insert(mount.destination, mount.source).is_some()
-        {
+        if mount.kind != "bind" {
+            return Err(capability_mismatch());
+        }
+        if mount.destination == "/output" {
+            if !mount.read_write || output_writable {
+                return Err(capability_mismatch());
+            }
+            output_writable = true;
+        } else if mount.read_write {
+            return Err(capability_mismatch());
+        }
+        if mounts.insert(mount.destination, mount.source).is_some() {
             return Err(capability_mismatch());
         }
     }
-    if wire.id != expected_id
+    if input.output_bind().is_some() != output_writable
+        || wire.id != expected_id
         || wire.state.running
         || wire.image != profile.image_identity.config_digest
         || wire.path != INIT_PATH

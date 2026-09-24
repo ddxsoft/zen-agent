@@ -625,7 +625,7 @@ fn stopped_inspect_rejects_every_security_projection_widening() {
         ),
         (
             "pids",
-            Box::new(|v| v["HostConfig"]["PidsLimit"] = serde_json::json!(3)),
+            Box::new(|v| v["HostConfig"]["PidsLimit"] = serde_json::json!(4)),
         ),
         (
             "cpu",
@@ -760,6 +760,29 @@ impl DockerPrepareControl for ScriptedPrepareControl {
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect::<BTreeMap<_, _>>();
         self.inspect.lock().unwrap()["Config"]["Labels"] = serde_json::json!(labels);
+        if let Some(arg) = invocation.argv().iter().find(|arg| {
+            arg.starts_with("--mount=type=bind,source=")
+                && arg.ends_with(",target=/output")
+                && !arg.contains("readonly")
+        }) {
+            let source = arg
+                .trim_start_matches("--mount=type=bind,source=")
+                .trim_end_matches(",target=/output");
+            let mut inspect = self.inspect.lock().unwrap();
+            inspect["HostConfig"]["Tmpfs"]
+                .as_object_mut()
+                .unwrap()
+                .remove("/output");
+            inspect["Mounts"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "Type": "bind",
+                    "Source": source,
+                    "Destination": "/output",
+                    "RW": true
+                }));
+        }
         if matches!(self.create_outcome, ScriptedCreateOutcome::MalformedStdout) {
             return Ok(DockerCommandOutput {
                 exit_code: 0,

@@ -224,7 +224,7 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             .mounts()
             .iter()
             .any(|mount| mount.target() == "/output" && mount.access() == MountAccess::ReadWrite);
-        let input = DockerPreparedSpecInput::new(
+        let mut input = DockerPreparedSpecInput::new(
             plan.execution_id().to_string(),
             request.lease_id().to_string(),
             raw_digest(request.owner_token().as_str().as_bytes())?,
@@ -238,6 +238,9 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             plan.process().allow_children,
         )?
         .with_resource_limits(plan.resources().clone())?;
+        if output_requested {
+            input = input.with_output_bind(snapshot.prepare_output_bind()?)?;
+        }
         let recovery_identity = input
             .recovery_identity()
             .map_err(|_| capability_mismatch())?;

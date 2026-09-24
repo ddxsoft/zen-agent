@@ -112,6 +112,7 @@ pub struct DockerPreparedSpecInput {
     control_root: PathBuf,
     allow_children: bool,
     resource_limits: Option<ResourceLimits>,
+    output_bind: Option<PathBuf>,
 }
 
 impl DockerPreparedSpecInput {
@@ -167,7 +168,26 @@ impl DockerPreparedSpecInput {
             control_root: control_root.to_path_buf(),
             allow_children,
             resource_limits: None,
+            output_bind: None,
         })
+    }
+
+    /// Docker 28 `docker cp` reads the container rootfs and misses files written
+    /// on a tmpfs. A private writable bind is what the export barrier can copy.
+    pub fn with_output_bind(mut self, path: PathBuf) -> Result<Self, SandboxRuntimeError> {
+        let metadata = std::fs::symlink_metadata(&path).map_err(|_| capability_mismatch())?;
+        if !metadata.is_dir()
+            || metadata.file_type().is_symlink()
+            || !safe_mount_root(&path)
+            || std::fs::read_dir(&path)
+                .map_err(|_| capability_mismatch())?
+                .next()
+                .is_some()
+        {
+            return Err(capability_mismatch());
+        }
+        self.output_bind = Some(path);
+        Ok(self)
     }
 
     pub fn with_resource_limits(
@@ -232,6 +252,9 @@ impl DockerPreparedSpecInput {
     pub(crate) fn resource_limits(&self) -> Option<&ResourceLimits> {
         self.resource_limits.as_ref()
     }
+    pub(crate) fn output_bind(&self) -> Option<&Path> {
+        self.output_bind.as_deref()
+    }
 }
 
 pub fn build_docker_create_invocation(
@@ -262,6 +285,15 @@ pub fn build_docker_create_invocation(
         limits.pids()
     } else {
         CLOSED_PROCESS_PIDS_LIMIT
+    };
+    let output_mount = if let Some(path) = input.output_bind() {
+        bind_mount_writable(path, "/output")?
+    } else {
+        format!(
+            "--tmpfs=/output:rw,noexec,nosuid,nodev,size={},nr_inodes={}",
+            limits.output_root_bytes(),
+            config.inode_limits.output
+        )
     };
     let mut argv = vec![
         "--host".to_owned(),
@@ -296,11 +328,7 @@ pub fn build_docker_create_invocation(
             limits.scratch_bytes(),
             config.inode_limits.scratch
         ),
-        format!(
-            "--tmpfs=/output:rw,noexec,nosuid,nodev,size={},nr_inodes={}",
-            limits.output_root_bytes(),
-            config.inode_limits.output
-        ),
+        output_mount,
         bind_mount(&input.snapshot_root, "/workspace")?,
         bind_mount(&input.bundle_root, "/.zen-bundle")?,
         bind_mount(&input.control_root.join("hosts"), "/etc/hosts")?,
@@ -332,6 +360,11 @@ fn bind_mount(source: &Path, target: &str) -> Result<String, DockerTransportErro
     Ok(format!(
         "--mount=type=bind,source={source},target={target},readonly"
     ))
+}
+
+fn bind_mount_writable(source: &Path, target: &str) -> Result<String, DockerTransportError> {
+    let source = docker_bind_source(source)?;
+    Ok(format!("--mount=type=bind,source={source},target={target}"))
 }
 
 pub(crate) fn docker_bind_source(source: &Path) -> Result<String, DockerTransportError> {

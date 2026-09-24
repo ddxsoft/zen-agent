@@ -245,6 +245,18 @@ impl DockerSealedSnapshot {
             .stage_output_tar(execution, reader, limits)
     }
 
+    pub(crate) fn prepare_output_bind(&self) -> Result<PathBuf, SandboxRuntimeError> {
+        let snapshot_parent = self.root.parent().ok_or_else(backend_unavailable)?;
+        let execution_root = snapshot_parent.parent().ok_or_else(backend_unavailable)?;
+        let output = execution_root.join("output");
+        if output.exists() {
+            return Err(backend_unavailable());
+        }
+        create_output_bind_directory(&output)?;
+        verify_path_authority(&output, &self.policy)?;
+        Ok(output)
+    }
+
     pub(crate) fn discard_inputs_preserving_output(&self) -> Result<(), SandboxRuntimeError> {
         self.revalidate()?;
         let snapshot_parent = self.root.parent().ok_or_else(backend_unavailable)?;
@@ -254,7 +266,11 @@ impl DockerSealedSnapshot {
         if control_root.exists() {
             discard_directory(&control_root, execution_root);
         }
-        if snapshot_parent.exists() || control_root.exists() {
+        let output_bind = execution_root.join("output");
+        if output_bind.exists() {
+            discard_directory(&output_bind, execution_root);
+        }
+        if snapshot_parent.exists() || control_root.exists() || output_bind.exists() {
             return Err(backend_unavailable());
         }
         Ok(())
@@ -1355,6 +1371,20 @@ fn normalized_path_bytes(path: &Path) -> Result<Vec<u8>, SandboxRuntimeError> {
         .collect::<Vec<_>>()
         .join("/")
         .into_bytes())
+}
+
+fn create_output_bind_directory(path: &Path) -> Result<(), SandboxRuntimeError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .mode(0o777)
+            .create(path)
+            .map_err(|_| backend_unavailable())?;
+    }
+    #[cfg(windows)]
+    std::fs::create_dir(path).map_err(|_| backend_unavailable())?;
+    Ok(())
 }
 
 fn create_private_directory(path: &Path) -> Result<(), SandboxRuntimeError> {
