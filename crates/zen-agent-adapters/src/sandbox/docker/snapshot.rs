@@ -172,6 +172,7 @@ impl DockerSealedSnapshot {
             )?);
         }
         if current != self.authority_manifest {
+            eprintln!("m6_start snapshot_authority_changed");
             return Err(resource_changed());
         }
         if digest_tree(&self.root, self.max_entries)?.0 != self.digest {
