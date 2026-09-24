@@ -842,16 +842,19 @@ async fn receive_one_shot_terminal_barrier(
         attached
             .write_frame(&activation, limits)
             .await
-            .map_err(|_| start_ambiguous())?;
+            .map_err(|error| {
+                trace_m6_start(&format!("write_frame {error:?}"));
+                start_ambiguous()
+            })?;
         let mut protocol = DockerOneShotProtocol::new_with_expected_identity(
             max_output_bytes,
             expected_executable_identity,
         )?;
         loop {
-            let frame = attached
-                .read_frame(limits)
-                .await
-                .map_err(|_| start_ambiguous())?;
+            let frame = attached.read_frame(limits).await.map_err(|error| {
+                trace_m6_start(&format!("read_frame {error:?}"));
+                start_ambiguous()
+            })?;
             if let Some(result) = protocol.accept(frame)? {
                 return Ok(result);
             }
@@ -860,10 +863,12 @@ async fn receive_one_shot_terminal_barrier(
     match tokio::time::timeout(timeout, operation).await {
         Ok(Ok(result)) => Ok(result),
         Ok(Err(error)) => {
+            trace_m6_start(&format!("protocol {error:?}"));
             bounded_kill(attached).await;
             Err(error)
         }
         Err(_) => {
+            trace_m6_start("timeout");
             bounded_kill(attached).await;
             Err(start_ambiguous())
         }
@@ -1329,7 +1334,10 @@ impl DockerOneShotProtocol {
                 )
                 .map(Some)
             }
-            _ => Err(start_ambiguous()),
+            other => {
+                trace_m6_start(&format!("reject {other:?}"));
+                Err(start_ambiguous())
+            }
         }
     }
 
@@ -1546,6 +1554,18 @@ fn append_bounded(
 
 fn start_ambiguous() -> SandboxRuntimeError {
     SandboxRuntimeError::from_code(SandboxErrorCode::StartAmbiguous)
+}
+
+fn trace_m6_start(detail: &str) {
+    if std::env::var_os("ZEN_AGENT_M6_PRODUCT_EVIDENCE_PATH").is_none() {
+        return;
+    }
+    let mut line = detail.replace(['\r', '\n'], " ");
+    if line.len() > 500 {
+        let end = line.floor_char_boundary(500);
+        line.truncate(end);
+    }
+    eprintln!("m6_start {line}");
 }
 
 fn output_limit() -> SandboxRuntimeError {
