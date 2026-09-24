@@ -842,17 +842,23 @@ async fn receive_one_shot_terminal_barrier(
         attached
             .write_frame(&activation, limits)
             .await
-            .map_err(|_| start_ambiguous())?;
+            .map_err(|error| {
+                eprintln!("m6_start write_frame {error:?}");
+                start_ambiguous()
+            })?;
         let mut protocol = DockerOneShotProtocol::new_with_expected_identity(
             max_output_bytes,
             expected_executable_identity,
         )?;
         loop {
-            let frame = attached
-                .read_frame(limits)
-                .await
-                .map_err(|_| start_ambiguous())?;
-            if let Some(result) = protocol.accept(frame)? {
+            let frame = attached.read_frame(limits).await.map_err(|error| {
+                eprintln!("m6_start read_frame {error:?}");
+                start_ambiguous()
+            })?;
+            if let Some(result) = protocol.accept(frame).map_err(|error| {
+                eprintln!("m6_start accept {error:?}");
+                error
+            })? {
                 return Ok(result);
             }
         }
@@ -864,6 +870,7 @@ async fn receive_one_shot_terminal_barrier(
             Err(error)
         }
         Err(_) => {
+            eprintln!("m6_start barrier_timeout");
             bounded_kill(attached).await;
             Err(start_ambiguous())
         }
