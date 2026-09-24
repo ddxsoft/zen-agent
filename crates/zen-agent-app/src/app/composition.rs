@@ -611,6 +611,7 @@ impl RuntimeServices {
             context_guard: handles.context_guard.clone(),
             tasks: handles.tasks.clone(),
             approvals: handles.approvals.clone(),
+            scoped_approvals: options.scoped_approval_handoff.clone(),
             background_jobs: handles.background_jobs.clone(),
             session_skill_states: handles.session_skill_states.clone(),
         }));

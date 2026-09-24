@@ -17,10 +17,13 @@ use zen_agent_ports::{
 };
 
 use crate::{
-    app::contracts::{
-        ChannelControlSessionPort, ChannelSessionInterruptOutcome, ChannelSessionResolver,
-        MemorySessionReader, RuntimeEventJournal, SessionDiagnosticsBaseInput,
-        SessionDiagnosticsReader, SessionRuntimeReader, StewardshipSessionReader,
+    app::{
+        contracts::{
+            ChannelControlSessionPort, ChannelSessionInterruptOutcome, ChannelSessionResolver,
+            MemorySessionReader, RuntimeEventJournal, SessionDiagnosticsBaseInput,
+            SessionDiagnosticsReader, SessionRuntimeReader, StewardshipSessionReader,
+        },
+        scoped_approval_handoff::ScopedApprovalHandoff,
     },
     build_bootstrap_workspace,
     memory::workflow::retrieval::CapturedMessagesPort,
@@ -45,6 +48,7 @@ pub(crate) struct SessionServiceDeps {
     pub context_guard: Arc<dyn ContextGuardStorePort>,
     pub tasks: Arc<dyn TaskStorePort>,
     pub approvals: Arc<dyn ApprovalRequestStorePort>,
+    pub scoped_approvals: Option<Arc<ScopedApprovalHandoff>>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
     pub session_skill_states: Arc<dyn SessionSkillStateStorePort>,
 }
@@ -321,13 +325,22 @@ impl SessionService {
             .background_jobs
             .get_latest_background_job_for_session(&session_id)
             .await?;
-        Ok(Some(build_session_snapshot_from_summary(
+        let mut snapshot = build_session_snapshot_from_summary(
             &session,
             &summary,
             latest_task.as_ref(),
             latest_approval.as_ref(),
             latest_background_job.as_ref(),
-        )))
+        );
+        if let (Some(task), Some(scoped)) =
+            (latest_task.as_ref(), self.deps.scoped_approvals.as_ref())
+        {
+            if let Some(approval) = scoped.latest_projection_for_task(&task.task_id).await? {
+                snapshot.latest_approval_request_id = Some(approval.approval_request_id);
+                snapshot.latest_approval_request_state = Some(approval.approval_state);
+            }
+        }
+        Ok(Some(snapshot))
     }
 
     pub(crate) async fn interrupt_session(
@@ -809,6 +822,7 @@ mod tests {
                 context_guard: Arc::new(store.clone()),
                 tasks: Arc::new(store.clone()),
                 approvals: Arc::new(store.clone()),
+                scoped_approvals: None,
                 background_jobs: Arc::new(store.clone()),
                 session_skill_states: Arc::new(store),
             },
