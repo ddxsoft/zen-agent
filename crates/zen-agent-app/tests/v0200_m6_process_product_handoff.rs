@@ -104,6 +104,33 @@ fn constrained_process_candidate_enters_independent_output_approval_wait() {
 }
 
 #[test]
+fn opaque_shell_approval_is_scoped_and_once_only_before_legacy_policy() {
+    let tool = include_str!("../src/app/services/tool.rs");
+    let call = tool
+        .find(".admit_opaque_shell(")
+        .expect("native.shell.run must admit a scoped request");
+    let legacy = tool
+        .find(".request_policy_tool_approval(")
+        .expect("legacy policy approval remains for non-shell tools");
+    assert!(call < legacy);
+    let body_start = tool
+        .find("async fn admit_opaque_shell")
+        .expect("opaque shell admission");
+    let body_end = tool[body_start..]
+        .find("\n    async fn ")
+        .map(|offset| body_start + offset)
+        .unwrap_or(tool.len());
+    let body = &tool[body_start..body_end];
+    assert!(body.contains("reusable_candidate: None"));
+    assert!(body.contains("reusable_coverage: None"));
+    assert!(body.contains("prepare_opaque_shell"));
+    let denial = tool
+        .find("tool_call.tool_name == \"native.shell.run\"")
+        .expect("untyped shell execution denial");
+    assert!(tool[denial..].contains("approval.execution_admission_denied"));
+}
+
+#[test]
 fn approved_output_response_rebuilds_from_binding_and_uses_production_broker() {
     let task = include_str!("../src/app/services/task.rs");
     assert!(task.contains("get_pending_output_binding"));

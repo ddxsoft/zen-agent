@@ -14,6 +14,7 @@ pub(crate) mod sandbox_process_bridge;
 // opaque continuation from the process product routes.
 #[doc(hidden)]
 pub mod constrained_process_descriptor;
+pub(crate) mod opaque_shell_admission;
 #[cfg(test)]
 mod sandbox_process_bridge_tests;
 pub(crate) mod scoped_approval_handoff;

@@ -43,6 +43,7 @@ use crate::{
             ScopedProcessApprovalRequest, TaskTransitionRecommendation, ToolCallExecutionOutcome,
             ToolCallFailureOutcome, ToolTaskTransitionIntent,
         },
+        opaque_shell_admission::{prepare_opaque_shell, OpaqueShellBuildContext},
         sandbox_process_bridge::{McpProcessSessionContext, SandboxProcessBridge},
         scoped_approval_handoff::{
             PreparedSandboxContinuation, ScopedApprovalHandoff, ScopedOutputApprovalAdmission,
@@ -371,6 +372,78 @@ impl ToolService {
                     estimated_tool_units,
                     reusable_candidate,
                     reusable_coverage,
+                    now: OffsetDateTime::now_utc(),
+                },
+            )
+            .await
+    }
+
+    async fn admit_opaque_shell(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        tool_prompt: &ParsedToolPrompt,
+        completion_mode: &str,
+        sandbox_profile_name: &str,
+        estimated_tool_units: u32,
+    ) -> Result<crate::app::scoped_approval_handoff::ScopedApprovalAdmission> {
+        if tool_prompt.requested_tool_name != "native.shell.run" {
+            return Err(anyhow!("approval.execution_admission_denied"));
+        }
+        let bridge = self
+            .deps
+            .sandbox_process_bridge
+            .as_ref()
+            .ok_or_else(|| anyhow!("sandbox.backend_unavailable"))?;
+        let handoff = self
+            .deps
+            .scoped_approval_handoff
+            .as_ref()
+            .ok_or_else(|| anyhow!("approval.scoped_authority_unavailable"))?;
+        let attestation = match bridge.backend_health().await {
+            zen_agent_domain::BackendHealth::Ready(attestation) => attestation,
+            zen_agent_domain::BackendHealth::Unavailable(_) => {
+                return Err(anyhow!("sandbox.backend_unavailable"))
+            }
+        };
+        let restriction = self
+            .deps
+            .sessions
+            .session_authority_restriction(&session.session_id)
+            .await?;
+        let ingress =
+            crate::session::api::TrustedIngressContext::from_session_restriction(restriction);
+        let origin = ingress
+            .origin()
+            .ok_or_else(|| anyhow!("approval.ingress.unclassified"))?;
+        let prepared = prepare_opaque_shell(
+            &tool_prompt.input_json,
+            OpaqueShellBuildContext {
+                workspace_id: session.workspace_id.clone(),
+                session_id: session.session_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                authorization_root: session.authorization_root.clone(),
+                origin,
+                attestation,
+            },
+        )?;
+        handoff
+            .admit(
+                crate::app::scoped_approval_handoff::ScopedApprovalHandoffInput {
+                    ingress,
+                    plan: prepared.plan,
+                    exec: prepared.exec,
+                    turn_id: task.turn_id.clone(),
+                    tool_call_id: tool_prompt
+                        .provider_tool_call_id
+                        .clone()
+                        .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                    input_json: tool_prompt.input_json.clone(),
+                    completion_mode: completion_mode.to_owned(),
+                    sandbox_profile_name: sandbox_profile_name.to_owned(),
+                    estimated_tool_units,
+                    reusable_candidate: None,
+                    reusable_coverage: None,
                     now: OffsetDateTime::now_utc(),
                 },
             )
@@ -908,6 +981,54 @@ impl ToolService {
                         )
                         .await?;
                     Ok(self.tool_execution_result_to_call_outcome(outcome))
+                }
+                crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Waiting(snapshot) => {
+                    let outcome = self
+                        .deps
+                        .approvals
+                        .request_scoped_process_approval(ScopedProcessApprovalRequest {
+                            session,
+                            task: executing_task,
+                            request_id: snapshot.request_id,
+                            tool_call_id: snapshot.tool_call_id,
+                            tool_name: tool_prompt.requested_tool_name,
+                            sequence_start: next_sequence_no,
+                        })
+                        .await?;
+                    match outcome {
+                        PolicyToolApprovalOutcome::WaitingApproval(approval) => {
+                            Ok(ToolCallExecutionOutcome::Completed(
+                                RegisteredToolCallAppOutcome::WaitingApproval(approval),
+                            ))
+                        }
+                        PolicyToolApprovalOutcome::RememberedApproved { .. } => {
+                            Err(anyhow!("approval.scoped_remembered_authority_forbidden"))
+                        }
+                    }
+                }
+            };
+        }
+
+        if tool_prompt.requested_tool_name == "native.shell.run"
+            && matches!(
+                policy_decision.outcome,
+                PolicyDecisionOutcome::RequireApproval
+            )
+            && self.deps.scoped_approval_handoff.is_some()
+        {
+            let admission = self
+                .admit_opaque_shell(
+                    &session,
+                    &executing_task,
+                    &tool_prompt,
+                    &completion_mode,
+                    &policy_decision.sandbox_profile_name,
+                    policy_decision.estimated_tool_units,
+                )
+                .await?;
+            return match admission {
+                crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Reusable(_) => {
+                    Err(anyhow!("approval.opaque_shell_reuse_forbidden"))
                 }
                 crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Waiting(snapshot) => {
                     let outcome = self
