@@ -321,8 +321,16 @@ try {
     $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
     if ($null -eq $pythonCommand) { $pythonCommand = Get-Command python3 -ErrorAction Stop }
     $python = $pythonCommand.Source
-    $query = 'import json,pathlib,sqlite3,sys; c=sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri()+"?mode=ro",uri=True); q=lambda s:c.execute(s).fetchone()[0]; m=c.execute("SELECT schema_revision,runtime_epoch,migration_state FROM approval_authority_metadata_v1 WHERE singleton=1").fetchone(); print(json.dumps({"active":q("SELECT COUNT(*) FROM approval_requests WHERE approval_state IN (''PENDING'',''APPROVED'')"),"remembered":q("SELECT COUNT(*) FROM remembered_approval_decisions"),"legacy_audit":q("SELECT COUNT(*) FROM legacy_remembered_approval_audit_v1"),"metadata":m}))'
-    $databaseRead = @(& $python -c $query $fencedDatabase 2>&1) -join "`n"
+    $reader = Join-Path $evidenceRoot 'read-fenced-database.py'
+    [IO.File]::WriteAllText($reader, @'
+import json, pathlib, sqlite3, sys
+connection = sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True)
+def count(sql):
+    return connection.execute(sql).fetchone()[0]
+metadata = connection.execute("SELECT schema_revision, runtime_epoch, migration_state FROM approval_authority_metadata_v1 WHERE singleton=1").fetchone()
+print(json.dumps({"active": count("SELECT COUNT(*) FROM approval_requests WHERE approval_state IN ('PENDING','APPROVED')"), "remembered": count("SELECT COUNT(*) FROM remembered_approval_decisions"), "legacy_audit": count("SELECT COUNT(*) FROM legacy_remembered_approval_audit_v1"), "metadata": metadata}))
+'@, [Text.UTF8Encoding]::new($false))
+    $databaseRead = @(& $python $reader $fencedDatabase 2>&1) -join "`n"
     if ($LASTEXITCODE -ne 0) { throw 'candidate_database_read_failed' }
     [IO.File]::WriteAllText((Join-Path $evidenceRoot 'candidate-database-read.json'), $databaseRead, [Text.UTF8Encoding]::new($false))
     $migration = $databaseRead | ConvertFrom-Json -AsHashtable
