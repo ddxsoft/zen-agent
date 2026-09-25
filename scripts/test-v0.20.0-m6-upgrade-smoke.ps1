@@ -181,11 +181,20 @@ function Build-Binaries([string]$workingDirectory, [string]$cargoTarget, [string
     $cargo = (Get-Command cargo -ErrorAction Stop).Source
     $stdout = Join-Path $evidenceRoot "$name-build.stdout.log"
     $stderr = Join-Path $evidenceRoot "$name-build.stderr.log"
-    $window = if ($IsWindows) { @{ WindowStyle = 'Hidden' } } else { @{} }
-    $build = Start-Process @window -FilePath $cargo -ArgumentList @('build','--locked','-j','1','-p','zen-agent-service','-p','zen-agent-cli') `
-        -WorkingDirectory $workingDirectory -Environment @{ CARGO_TARGET_DIR = $cargoTarget } `
-        -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
-    if ($build.ExitCode -ne 0) { throw "cargo_build_failed:$name" }
+    $previousTarget = $env:CARGO_TARGET_DIR
+    $env:CARGO_TARGET_DIR = $cargoTarget
+    Push-Location $workingDirectory
+    try {
+        & $cargo build --locked -j 1 -p zen-agent-service -p zen-agent-cli 1> $stdout 2> $stderr
+        if ($LASTEXITCODE -ne 0) { throw "cargo_build_failed:$name" }
+    } finally {
+        Pop-Location
+        if ($null -eq $previousTarget) {
+            Remove-Item Env:\CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+        } else {
+            $env:CARGO_TARGET_DIR = $previousTarget
+        }
+    }
     return @{ stdout_sha256 = Digest $stdout; stderr_sha256 = Digest $stderr }
 }
 
