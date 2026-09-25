@@ -518,8 +518,13 @@ async fn run_product_sequence(endpoint: &str, database_url: &str) -> Result<Prod
     wait_for_task_state(endpoint, &primary.session_id, "COMPLETED").await?;
 
     let negatives = prove_negative_variants(endpoint, &primary.session_id, &p1_id).await?;
-    let identities =
-        load_approval_identities(database_url, &primary.session_id, &p1_id, &w1_id).await?;
+    let identities = load_approval_identities(
+        &fenced_identity_database_url(database_url)?,
+        &primary.session_id,
+        &p1_id,
+        &w1_id,
+    )
+    .await?;
     Ok(ProductSequence {
         p1: identities.0,
         w1: identities.1,
@@ -711,6 +716,45 @@ async fn prove_negative_variants(
         "opaque_rw_process_reuse".to_owned(),
         "high_risk_reuse".to_owned(),
     ])
+}
+
+fn fenced_identity_database_url(database_url: &str) -> Result<String> {
+    let path = database_url
+        .strip_prefix("sqlite://")
+        .context("product_identity_database_url")?;
+    ensure!(
+        !path.is_empty() && !path.contains(['?', '#']),
+        "product_identity_database_url"
+    );
+    let configured = PathBuf::from(path);
+    let database = if configured.is_dir() {
+        configured.join("runtime-v0200.sqlite3")
+    } else {
+        configured
+    };
+    ensure!(database.is_file(), "product_fenced_database_missing");
+    Ok(format!(
+        "sqlite://{}",
+        database.to_string_lossy().replace('\\', "/")
+    ))
+}
+
+#[test]
+fn fenced_identity_database_url_uses_runtime_file_inside_directory() {
+    let root = tempfile::tempdir().expect("temp");
+    let configured = root.path().join("state.sqlite3");
+    std::fs::create_dir(&configured).expect("fence dir");
+    let runtime = configured.join("runtime-v0200.sqlite3");
+    std::fs::write(&runtime, b"").expect("runtime file");
+    let url = format!(
+        "sqlite://{}",
+        configured.to_string_lossy().replace('\\', "/")
+    );
+    let resolved = fenced_identity_database_url(&url).expect("resolved");
+    assert_eq!(
+        resolved,
+        format!("sqlite://{}", runtime.to_string_lossy().replace('\\', "/"))
+    );
 }
 
 async fn load_approval_identities(
