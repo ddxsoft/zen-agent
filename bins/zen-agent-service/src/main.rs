@@ -25,8 +25,19 @@ enum Command {
     },
 }
 
+fn main() -> Result<()> {
+    // Debug builds of the serve future exceed the 1 MiB Windows main stack.
+    std::thread::Builder::new()
+        .name("zen-agent-service".to_owned())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(service_main)
+        .expect("service thread")
+        .join()
+        .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn service_main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter("info").init();
     match Cli::parse().command {
         Command::Serve {
