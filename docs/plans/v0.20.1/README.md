@@ -1,0 +1,58 @@
+# v0.20.1 — Memory Reliability Fixes
+
+日期：2026-10-04。状态：设计与计划完成，实施未开始，`release_ready=false`。
+
+## 文档入口
+
+- [修复设计](../../architecture/v0.20/v0.20.1/2026-10-04-zen-agent-v0.20.1-memory-reliability-design.md)
+- [分阶段实施计划](2026-10-04-zen-agent-v0.20.1-memory-reliability-implementation-plan.md)
+- [审评基线与原始证据](2026-10-04-zen-agent-memory-review-baseline.md)
+
+## 发行边界
+
+本版本只修复记忆可靠性。当前源版本 `0.20.0-alpha.1`，审查提交 `2fba1dbdab05f7ffc92f8b8f3b0861d49b346acf`。可独立开发；正式资格验证在 stable v0.20.0 完成后，对集成提交重新执行。方案阶段不更新 Cargo 版本、不修改产品实现。
+
+## 分阶段里程碑
+
+| 阶段 | 交付物 | 依赖 | 退出条件 | 状态 |
+| --- | --- | --- | --- | --- |
+| M1 写入安全 | 统一脱敏、可信来源权限、历史读取保护 | 审评基线 | MR01/MR15 反例通过，普通文本不退化，无可信权限提升 | 未开始 |
+| M2 持久化与去重 | v2 key、canonical admission、事务关联、迁移基础 | M1 | MR02/MR03，双连接并发、注入失败与旧库恢复通过 | 未开始 |
+| M3 后台归档 | 正确 gate、session progress、CAS、有界页和预算 | M2 | MR04/MR05/MR06，多会话/重启/重复 backlog 不丢事件 | 未开始 |
+| M4 召回可靠性 | optional failure 隔离、FTS guards/BM25、vector freshness、importance | M1/M2 | MR07/MR10/MR11/MR12/MR13，三模式与回退路径通过 | 未开始 |
+| M5 证据与发行验收 | 实际 diagnostics/Evidence/Shadow、真实语料、迁移演练、release closure | M3/M4 | MR08/MR09/MR14，全 15 项与最终资格 gate 通过 | 未开始 |
+
+实施顺序 M1→M2→M3→M4→M5；M4 的 adapter 工作可以在 M2 后独立开展，但不要求并行代理。每项独立测试和提交，阶段完成后保留检查点，不用一次大提交隐藏行为变更。M1/M2 的数据保护无需等待所有召回优化完成才评审。
+
+## 缺陷到任务的追踪矩阵
+
+编号沿用审评次序；P1/P2 是审评优先级，状态不因方案编写而关闭。
+
+| 编号 | 优先级 | 缺陷 | 实施任务 | 必需反例/验收 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| MR01 | P1 | JSON/空格密钥漏脱敏 | M1-T1 | JSON、嵌套、空格/冒号、引用、UTF-8、历史读取、截断、幂等 | 未修复 |
+| MR02 | P2 | duplicate REPLACE canonical candidate | M2-T2 | Accepted/Proposed 均保留 ID、关联、importance；并发与事务回滚 | 未修复 |
+| MR03 | P2 | WORKSPACE key 缺 namespace | M2-T1、M2-T3 | 两 workspace 相同内容独立；USER 相同内容全局去重；旧库迁移 | 未修复 |
+| MR04 | P2 | minimum tools 不足仍 fired | M3-T1 | tools=0/7/8，growth/turns 边界，零输入不转 legacy | 未修复 |
+| MR05 | P2 | workspace run cursor 跨 session | M3-T2、M3-T3 | A=1200 不压制 B=1；失败、重启、CAS、旧无 session run | 未修复 |
+| MR06 | P2 | candidate budget 在去重前消费 | M3-T3 | 前 8 个重复之后第 9 个新候选；cursor 不越过未处理事件 | 未修复 |
+| MR07 | P2 | vector preflight 硬失败阻断 lexical | M4-T1 | inspect/statistics/timeout/fetch 故障仍得到独立词法命中 | 未修复 |
+| MR08 | P2 | normalized diagnostics 虚构 hybrid/无故障 | M5-T1 | hybrid=false、FTS不可用、全部通道失败、authoritative 故障准确 | 未修复 |
+| MR09 | P2 | Evidence V2 虚构 mode/revision/counts | M5-T2 | Legacy/Shadow/Canary/Default/kill switch，历史事件缺席不猜测 | 未修复 |
+| MR10 | P2 | raw FTS 绕过禁用/完整性 | M4-T2 | 真实 raw+normalized 开关与部分 backfill；Keyword 继续 | 未修复 |
+| MR11 | P2 | BM25 权重列偏移 | M4-T2 | 真实等长 title-only 命中优于 body-only；新 revision 绑定 | 未修复 |
+| MR12 | P2 | stale vector 仍 Ready | M4-T3 | 新增、修改、scope 移动、USER 影响多 workspace、失败重建、并发变化 | 未修复 |
+| MR13 | P2 | importance 覆盖 vector 基础分 | M4-T4 | 700+4=704、重复调用不叠加、committed 优先、kill switch | 未修复 |
+| MR14 | P2 | Shadow 结果丢弃 | M5-T3 | 集合/排序差异、failure evidence、4 KiB 上限、production 不变 | 未修复 |
+| MR15 | P2 | 任意 tool payload 被提为 USER preference | M1-T2 | Tool/assistant/引用/否定/来源不明均不能自动写 USER | 未修复 |
+
+## 发布阻断项
+
+- 尚未实施上述修复；审评时 162 项 focused smoke 通过只说明旧测试没有覆盖反例。
+- 当前 v0.20.0 尚处于 alpha 源版本；不能宣布 v0.20.1 已具备正式发行基线。
+- 数据库迁移必须有一致性备份、重复执行和失败回滚证据；不可将已覆盖的历史候选当作自动恢复。
+- 任何必需资格测试未执行或失败、版本/提交/配置变化后证据失效，均保持 `release_ready=false`。
+
+## 后续能力议题（此次不实施）
+
+生产 importance 自动提案、按需事实读取、人工候选审批、遗忘/纠错/冲突生命周期、真正语义向量检索和多租户，需要分别设计与排期；旧文档中明确延后的能力不算本次新增缺陷。真实语料先用于验证本次可靠性，不以统计通过宣称这些能力已经补齐。
