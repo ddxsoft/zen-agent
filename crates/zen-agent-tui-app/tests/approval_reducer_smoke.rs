@@ -10,7 +10,7 @@ use zen_agent_tui_app::app::{
     reduce, Action, AppNoticeCode, AppState, ApprovalAction, ApprovalChoice, ApprovalDecision,
     ApprovalEventKind, ApprovalEventUpdate, ApprovalPosture, ComposerAction, ConfirmationAction,
     NavigationAction, OverlayKind, ProjectedServiceBatch, ServiceAction, SessionAction,
-    SubmitDisposition, WatchMode,
+    SubmitDisposition, TerminalAction, WatchMode,
 };
 use zen_agent_tui_app::effect::{EffectCompletion, EffectKind, EffectResult, LoadedApproval};
 use zen_agent_tui_app::input::ActionRegistry;
@@ -77,6 +77,13 @@ fn thin_approval() -> ApprovalBlock {
 
 fn selected_state() -> AppState {
     let mut state = AppState::default();
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 100,
+            height: 28,
+        }),
+    );
     state.session.selected_session_id = Some("session-1".to_owned());
     state
 }
@@ -115,8 +122,12 @@ fn apply_required(state: &mut AppState) {
 }
 
 fn rendered_text(state: &AppState) -> String {
+    rendered_text_at(state, 100, 28)
+}
+
+fn rendered_text_at(state: &AppState, width: u16, height: u16) -> String {
     let layout = ChatLayout::compute(
-        Rect::new(0, 0, 100, 28),
+        Rect::new(0, 0, width, height),
         &LayoutContext {
             overlay: state.overlay.map(|overlay| overlay.kind),
         },
@@ -134,7 +145,7 @@ fn rendered_text(state: &AppState) -> String {
         workspace_label: "workspace",
         endpoint_label: "endpoint",
     };
-    let mut terminal = Terminal::new(TestBackend::new(100, 28)).expect("terminal");
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
     terminal
         .draw(|frame| render_shell_regions(frame, state, &layout, &context))
         .expect("draw");
@@ -145,6 +156,145 @@ fn rendered_text(state: &AppState) -> String {
         .iter()
         .map(|cell| cell.symbol())
         .collect()
+}
+
+#[test]
+fn shell_approve_requires_entire_command_visible_after_resize() {
+    let mut state = selected_state();
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 80,
+            height: 24,
+        }),
+    );
+    apply_required(&mut state);
+    let command = format!(
+        "printf '{}' | python3 guess_number.py ENDMARKER",
+        "1\\n".repeat(15)
+    );
+    let approval = state.approval.as_mut().expect("approval overlay");
+    approval.block.meta.sensitivity = Sensitivity::RestrictedOmitted;
+    approval.block.summary = format!(
+        "action=native.shell.run | target=bound sandbox operation {}",
+        "a".repeat(120)
+    );
+    approval.block.fields = vec![
+        PresentationField {
+            key: "action",
+            value: "native.shell.run".to_owned(),
+        },
+        PresentationField {
+            key: "command_reviewable",
+            value: "true".to_owned(),
+        },
+        PresentationField {
+            key: "command",
+            value: command,
+        },
+    ];
+    approval
+        .block
+        .fields
+        .extend((0..20).map(|index| PresentationField {
+            key: "detail",
+            value: format!("field-{index}"),
+        }));
+
+    let visible = rendered_text_at(&state, 80, 24);
+    assert!(
+        visible.contains("command: printf"),
+        "command start: {visible}"
+    );
+    assert!(visible.contains("ENDMARKER"), "command end: {visible}");
+    assert!(visible.contains("Approve"), "approve choice: {visible}");
+
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 40,
+            height: 10,
+        }),
+    );
+    let clipped = rendered_text_at(&state, 40, 10);
+    assert!(!clipped.contains("Approve"), "small overlay: {clipped}");
+    state.approval.as_mut().expect("approval overlay").selected = ApprovalChoice::Approve;
+    let submitted = reduce(&mut state, Action::Approval(ApprovalAction::Submit));
+    assert!(
+        submitted.effects.is_empty(),
+        "clipped command must not approve"
+    );
+}
+
+#[test]
+fn approval_choices_stay_visible_when_details_overflow() {
+    let mut state = AppState::default();
+    let selected = reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    let load = selected
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::LoadSession { .. }))
+        .expect("load effect");
+    let mut block = safe_approval();
+    block.fields.extend((0..40).map(|index| PresentationField {
+        key: "detail",
+        value: format!("field-{index}"),
+    }));
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: load.id,
+            scope: load.scope,
+            result: EffectResult::SessionLoaded {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 0,
+                pending_approval: Some(LoadedApproval {
+                    approval_request_id: REQUEST_ID.to_owned(),
+                    block,
+                    legal_scopes: vec![ApprovalScopeSnapshot::Once],
+                    reusable_approval_allowed: false,
+                }),
+            },
+        }),
+    );
+    let layout = ChatLayout::compute(
+        Rect::new(0, 0, 80, 16),
+        &LayoutContext {
+            overlay: state.overlay.map(|overlay| overlay.kind),
+        },
+    );
+    let registry = ActionRegistry;
+    let context = RenderContext {
+        capabilities: TerminalCapabilities {
+            stdout_is_terminal: true,
+            unicode: false,
+            border_set: BorderSet::Ascii,
+            color_depth: ColorDepth::NoColor,
+        },
+        theme: Theme::default_dark(),
+        registry: &registry,
+        workspace_label: "workspace",
+        endpoint_label: "endpoint",
+    };
+    let mut terminal = Terminal::new(TestBackend::new(80, 16)).expect("terminal");
+    terminal
+        .draw(|frame| render_shell_regions(frame, &state, &layout, &context))
+        .expect("draw");
+    let text: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        text.contains("Approve") && text.contains("Deny") && text.contains("Cancel"),
+        "choice row must stay on screen when approval details overflow, got {text}"
+    );
 }
 
 #[test]
@@ -579,6 +729,56 @@ fn waiting_approval_reconcile_installs_live_approval_overlay() {
 }
 
 #[test]
+fn stored_shell_approval_without_command_cannot_be_approved() {
+    let mut state = selected_state();
+    let scope = state.effect_scope();
+    let mut processor = SequenceProcessor::new(scope.clone(), 0);
+    let event = classify_safe_runtime_event(&RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 1,
+        event_type: "ApprovalRequired".to_owned(),
+        payload_json: format!(
+            r#"{{"approval_request_id":"{REQUEST_ID}","task_id":"task-1","session_id":"session-1","approval_state":"PENDING","requested_action":"","reason":"sandbox.opaque_shell","command":null,"path":null,"workspace_root":null,"sandbox_profile_name":"docker","estimated_tool_units":0,"risk_reason":"sandbox.opaque_shell","pattern_key":"","operator_explanation":"native.shell.run"}}"#
+        ),
+        recorded_at: "2026-09-27T07:20:10Z".to_owned(),
+        requested_after_sequence_no: 0,
+        latest_sequence_no: 1,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+    let SequenceOutcome::Applied(batch) = processor.push(ScopedServiceBatch {
+        effect_id: zen_agent_tui_app::effect::EffectId(1),
+        scope,
+        session_id: "session-1".to_owned(),
+        effective_mode: WatchMode::Stream,
+        notice_code: None,
+        events: vec![event],
+    }) else {
+        panic!("stored shell approval should project");
+    };
+    reduce(
+        &mut state,
+        Action::Service(ServiceAction::EventsApplied(batch)),
+    );
+    let text = rendered_text(&state);
+    assert!(
+        text.contains("native.shell.run"),
+        "tool name should remain visible: {text}"
+    );
+    assert!(
+        !text.contains("Approve"),
+        "missing command must disable approval: {text}"
+    );
+    assert_eq!(
+        state.approval.as_ref().map(|approval| approval.selected),
+        Some(ApprovalChoice::Deny)
+    );
+    state.approval.as_mut().expect("approval overlay").selected = ApprovalChoice::Approve;
+    let submitted = reduce(&mut state, Action::Approval(ApprovalAction::Submit));
+    assert!(submitted.effects.is_empty());
+}
+
+#[test]
 fn uninformed_waiting_approval_defaults_to_deny_and_rejects_approve() {
     let mut state = selected_state();
     state.composer.buffer = "项目如何配置mcp".to_owned();
@@ -733,4 +933,62 @@ fn waiting_approval_reconcile_without_pending_keeps_watch_overlay_and_skips_lega
         Some(AppNoticeCode::ApprovalRequiresLegacy)
     );
     assert!(state.validate().is_ok());
+}
+
+#[test]
+fn thin_submit_overlay_upgrades_when_informed_approval_event_arrives() {
+    let mut state = selected_state();
+    state.composer.buffer = "请运行测试guess_number.py".to_owned();
+    state.composer.cursor = state.composer.buffer.len();
+    let submit = reduce(
+        &mut state,
+        Action::Composer(ComposerAction::Submit { skills: Vec::new() }),
+    )
+    .effects
+    .into_iter()
+    .next()
+    .expect("submit");
+
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: submit.id,
+            scope: submit.scope,
+            result: EffectResult::SubmitReconciled {
+                session_id: "session-1".to_owned(),
+                blocks: Vec::new(),
+                applied_sequence: 7,
+                disposition: SubmitDisposition::WaitingApproval,
+                pending_approval: Some(LoadedApproval {
+                    approval_request_id: REQUEST_ID.to_owned(),
+                    block: thin_approval(),
+                    legal_scopes: vec![ApprovalScopeSnapshot::Once],
+                    reusable_approval_allowed: false,
+                }),
+            },
+        }),
+    );
+    assert!(
+        !rendered_text(&state).contains("Approve"),
+        "thin submit overlay must start without Approve"
+    );
+
+    apply_required(&mut state);
+    let text = rendered_text(&state);
+    assert!(
+        text.contains("Approve") && text.contains("native.shell.run"),
+        "informed ApprovalRequired must upgrade the thin overlay, got {text}"
+    );
+    assert_eq!(
+        state.approval.as_ref().map(|approval| approval.selected),
+        Some(ApprovalChoice::Approve)
+    );
+    let submitted = reduce(&mut state, Action::Approval(ApprovalAction::Submit));
+    assert!(
+        submitted
+            .effects
+            .iter()
+            .any(|effect| matches!(effect.kind, EffectKind::RespondApproval { .. })),
+        "upgraded overlay must submit Approve"
+    );
 }

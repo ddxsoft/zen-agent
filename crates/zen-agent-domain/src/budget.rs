@@ -11,6 +11,9 @@ pub enum BudgetScope {
 pub struct PersonalBudgetLimit {
     pub scope: BudgetScope,
     pub max_tool_units: u32,
+    /// When true, tool execution does not stop on this session's consumed units.
+    #[serde(default)]
+    pub unlimited: bool,
 }
 
 impl PersonalBudgetLimit {
@@ -18,10 +21,44 @@ impl PersonalBudgetLimit {
         Self {
             scope: BudgetScope::Session,
             max_tool_units,
+            unlimited: false,
+        }
+    }
+
+    pub fn unlimited_session() -> Self {
+        Self {
+            scope: BudgetScope::Session,
+            max_tool_units: 0,
+            unlimited: true,
+        }
+    }
+
+    /// `None` is the omitted/`null` profile value: no session cap.
+    /// `Some` keeps the existing consumed-plus-requested check.
+    pub fn from_configured_session_cap(max_tool_units: Option<u32>) -> Self {
+        match max_tool_units {
+            Some(max_tool_units) => Self::session_tool_units(max_tool_units),
+            None => Self::unlimited_session(),
+        }
+    }
+
+    pub fn is_unlimited(&self) -> bool {
+        self.unlimited
+    }
+
+    /// Finite cap used by readiness. `None` means the check must not treat the session as exhausted.
+    pub fn enforced_max_tool_units(&self) -> Option<u32> {
+        if self.unlimited {
+            None
+        } else {
+            Some(self.max_tool_units)
         }
     }
 
     pub fn allows(&self, consumed_tool_units: u32, requested_tool_units: u32) -> bool {
+        if self.unlimited {
+            return true;
+        }
         consumed_tool_units.saturating_add(requested_tool_units) <= self.max_tool_units
     }
 }

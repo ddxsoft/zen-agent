@@ -388,6 +388,56 @@ fn compact_output(
     }
 
     let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+    if parsed.get("reason_code").and_then(|value| value.as_str())
+        == Some("shell.duplicate_successful_command")
+    {
+        let previous = parsed.get("previous_result");
+        if previous.is_some_and(|value| value.to_string().len() <= 16 * 1024) {
+            return Ok((
+                ToolOutputCompactionRule::JsonFieldPrune,
+                json!({
+                    "status": "not_executed",
+                    "reason_code": "shell.duplicate_successful_command",
+                    "previous_tool_call_id": parsed.get("previous_tool_call_id"),
+                    "previous_result": previous,
+                    "previous_output_complete": true,
+                })
+                .to_string(),
+            ));
+        }
+        let previous_stdout = previous
+            .and_then(|value| value.get("stdout"))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        let previous_stderr = previous
+            .and_then(|value| value.get("stderr"))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        return Ok((
+            ToolOutputCompactionRule::JsonFieldPrune,
+            json!({
+                "status": "not_executed",
+                "reason_code": "shell.duplicate_successful_command",
+                "previous_tool_call_id": parsed.get("previous_tool_call_id"),
+                "previous_exit_code": previous.and_then(|value| value.get("exit_code")),
+                "previous_output_complete": false,
+                "previous_stdout_head": first_lines(previous_stdout, 12)
+                    .into_iter()
+                    .map(|line| truncate_utf8_bytes(&line, 512))
+                    .collect::<Vec<_>>(),
+                "previous_stdout_tail": last_lines(previous_stdout, 12)
+                    .into_iter()
+                    .map(|line| truncate_utf8_bytes(&line, 512))
+                    .collect::<Vec<_>>(),
+                "previous_stderr_tail": last_lines(previous_stderr, 8)
+                    .into_iter()
+                    .map(|line| truncate_utf8_bytes(&line, 256))
+                    .collect::<Vec<_>>(),
+                "next_step": "Answer from the previous result; use repeat_reason if a fresh run is needed."
+            })
+            .to_string(),
+        ));
+    }
     let stdout = parsed
         .get("stdout")
         .and_then(|value| value.as_str())
@@ -415,6 +465,10 @@ fn compact_output(
             json!({
                 "exit_code": exit_code,
                 "summary_kind": "git_status",
+                "sandbox_working_directory": parsed.get("sandbox_working_directory"),
+                "workspace_view": parsed.get("workspace_view"),
+                "host_absolute_paths_available": parsed.get("host_absolute_paths_available"),
+                "workspace_path_hint": parsed.get("workspace_path_hint"),
                 "selected_lines": select_git_status_lines(stdout),
                 "stderr": summarize_tail(stderr, 8),
                 "stdout_truncated": stdout_truncated,
@@ -430,6 +484,10 @@ fn compact_output(
             json!({
                 "exit_code": exit_code,
                 "summary_kind": "cargo_test",
+                "sandbox_working_directory": parsed.get("sandbox_working_directory"),
+                "workspace_view": parsed.get("workspace_view"),
+                "host_absolute_paths_available": parsed.get("host_absolute_paths_available"),
+                "workspace_path_hint": parsed.get("workspace_path_hint"),
                 "selected_lines": select_cargo_test_lines(stdout),
             })
             .to_string(),
@@ -441,6 +499,10 @@ fn compact_output(
         json!({
             "exit_code": exit_code,
             "summary_kind": "shell_head_tail",
+            "sandbox_working_directory": parsed.get("sandbox_working_directory"),
+            "workspace_view": parsed.get("workspace_view"),
+            "host_absolute_paths_available": parsed.get("host_absolute_paths_available"),
+            "workspace_path_hint": parsed.get("workspace_path_hint"),
             "stdout_head": first_lines(stdout, 12),
             "stdout_tail": last_lines(stdout, 12),
             "stderr_tail": last_lines(stderr, 8),

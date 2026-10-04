@@ -11,6 +11,7 @@ use std::{
 };
 
 use anyhow::{anyhow, bail, ensure, Result};
+use tempfile::TempDir;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
@@ -71,6 +72,7 @@ pub(crate) struct ScopedApprovalHandoffInput {
     pub ingress: TrustedIngressContext,
     pub plan: Arc<SandboxExecutionPlan>,
     pub exec: SandboxExecRequest,
+    pub staging: Option<Arc<TempDir>>,
     pub turn_id: String,
     pub tool_call_id: String,
     pub input_json: String,
@@ -110,6 +112,7 @@ pub(crate) enum ScopedOutputApprovalAdmission {
 pub(crate) struct PreparedSandboxContinuation {
     plan: Arc<SandboxExecutionPlan>,
     exec: SandboxExecRequest,
+    _staging: Option<Arc<TempDir>>,
     authority: ExecutionAuthority,
     reusable_coverage: Option<GrantCoverageRequest>,
     input_json: String,
@@ -198,6 +201,10 @@ impl ScopedApprovalHandoff {
         &self.ttl_policy
     }
 
+    pub(crate) async fn current_breaker_epoch(&self) -> Result<u64> {
+        Ok(self.authority.load_effect_admission().await?.epoch)
+    }
+
     pub(crate) async fn admit(
         &self,
         input: ScopedApprovalHandoffInput,
@@ -234,6 +241,7 @@ impl ScopedApprovalHandoff {
                         PreparedSandboxContinuation {
                             plan: input.plan.clone(),
                             exec: input.exec.clone(),
+                            _staging: input.staging.clone(),
                             authority: ExecutionAuthority::Reusable {
                                 request_id: grant.source_request_id,
                                 grant_id: grant.grant_id,
@@ -617,6 +625,7 @@ impl ScopedApprovalHandoff {
                         PreparedSandboxContinuation {
                             plan: input.plan.clone(),
                             exec: input.exec.clone(),
+                            _staging: input.staging.clone(),
                             authority: ExecutionAuthority::Once {
                                 request_id: record.request_id,
                             },
@@ -648,6 +657,7 @@ impl ScopedApprovalHandoff {
                         PreparedSandboxContinuation {
                             plan: input.plan.clone(),
                             exec: input.exec.clone(),
+                            _staging: input.staging.clone(),
                             authority: ExecutionAuthority::Reusable {
                                 request_id: record.request_id,
                                 grant_id: grant.grant_id,
@@ -1117,7 +1127,7 @@ pub(crate) fn scoped_compatibility_projection(
         approval_request_id: record.request_id.to_string(),
         task_id: record.task_id.0.to_string(),
         approval_state: lifecycle_label(record.state).to_owned(),
-        requested_action: String::new(),
+        requested_action: record.summary.execution_summary.safe_action.clone(),
         reason: record
             .reason_codes
             .iter()
@@ -1181,6 +1191,19 @@ pub(crate) fn scoped_approval_required_projection(
     }
 }
 
+pub(crate) fn with_operator_shell_command(
+    mut event: ApprovalRequiredPayload,
+    command: Option<String>,
+) -> ApprovalRequiredPayload {
+    let Some(command) = command.filter(|value| {
+        !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control)
+    }) else {
+        return event;
+    };
+    event.command = Some(command);
+    event
+}
+
 pub(crate) const fn lifecycle_label(state: ApprovalRequestLifecycle) -> &'static str {
     match state {
         ApprovalRequestLifecycle::Pending => "PENDING",
@@ -1205,12 +1228,61 @@ mod tests {
     use sha2::{Digest, Sha256};
     use zen_agent_adapters::{migrate_approval_authority_v0200, SqliteApprovalAuthorityStore};
     use zen_agent_domain::{
-        BrokeredOutputPreview, BrokeredOutputPreviewEntry, CapabilitySet, EnvironmentPolicy,
-        ExecutionIdentity, ExecutionMode, MountAccess, MountRule, NetworkMode,
+        ApprovalRequiredPayload, BrokeredOutputPreview, BrokeredOutputPreviewEntry, CapabilitySet,
+        EnvironmentPolicy, ExecutionIdentity, ExecutionMode, MountAccess, MountRule, NetworkMode,
         ProcessOperationKind, ProcessPolicy, ResourceBinding, ResourceIdentity, ResourceLimits,
         RiskAssessment, SandboxControl, SandboxExecutionPlanInput, SandboxRequestIdentity,
         SecurityDigest,
     };
+
+    #[tokio::test]
+    async fn current_breaker_epoch_matches_effect_admission_snapshot() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let configured = directory.path().join("authority.db");
+        migrate_approval_authority_v0200(&configured).await?;
+        let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            SqliteApprovalAuthorityStore::connect_v0200_fenced(&configured, ttl.clone()).await?,
+        );
+        let handoff = ScopedApprovalHandoff::new(authority.clone(), ttl);
+        let snapshot = authority.load_effect_admission().await?;
+        assert_eq!(
+            handoff.current_breaker_epoch().await?,
+            snapshot.epoch,
+            "handoff must surface the live effect-admission epoch"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn operator_shell_command_is_shown_only_when_it_is_plain_text() {
+        let event = ApprovalRequiredPayload {
+            approval_request_id: "request-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            session_id: "session-1".to_owned(),
+            turn_id: "turn-1".to_owned(),
+            tool_call_id: "call-1".to_owned(),
+            approval_state: "PENDING".to_owned(),
+            expires_at: None,
+            requested_action: "native.shell.run".to_owned(),
+            reason: "sandbox.opaque_shell".to_owned(),
+            command: None,
+            path: None,
+            workspace_root: None,
+            sandbox_profile_name: "docker".to_owned(),
+            estimated_tool_units: 0,
+            risk_reason: "sandbox.opaque_shell".to_owned(),
+            pattern_key: String::new(),
+            operator_explanation: "native.shell.run".to_owned(),
+        };
+        let shown =
+            with_operator_shell_command(event.clone(), Some("python3 guess_number.py".to_owned()));
+        assert_eq!(shown.requested_action, "native.shell.run");
+        assert_eq!(shown.command.as_deref(), Some("python3 guess_number.py"));
+        let hidden =
+            with_operator_shell_command(event, Some("python3\nguess_number.py".to_owned()));
+        assert!(hidden.command.is_none());
+    }
 
     #[test]
     fn output_approval_call_id_is_distinct_stable_and_source_bound() {
@@ -1392,6 +1464,7 @@ mod tests {
             .unwrap(),
             plan,
             exec,
+            staging: None,
             turn_id: "turn-1".to_owned(),
             tool_call_id: "call-1".to_owned(),
             input_json: "{}".to_owned(),
@@ -1461,6 +1534,7 @@ mod tests {
         assert!(event.command.is_none());
         assert!(event.path.is_none());
         assert!(event.workspace_root.is_none());
+        assert_eq!(event.requested_action, "native.shell.run");
         assert!(!event.requested_action.contains("/workspace"));
 
         let pending = authority

@@ -124,7 +124,7 @@ fn consecutive_same_stream_deltas_become_one_final_frame_block() {
 }
 
 #[test]
-fn different_streams_and_control_events_are_never_coalesced() {
+fn different_streams_keep_separate_answers_without_control_notices() {
     let mut processor = SequenceProcessor::new(scope(), 0);
 
     let projected = applied(processor.push(batch(vec![
@@ -133,7 +133,7 @@ fn different_streams_and_control_events_are_never_coalesced() {
         event(3, ChatEventPayload::TurnCompleted),
     ])));
 
-    assert_eq!(projected.conversation.len(), 3);
+    assert_eq!(projected.conversation.len(), 2);
     assert!(matches!(
         projected.conversation[0],
         ConversationBlock::Assistant(_)
@@ -142,10 +142,7 @@ fn different_streams_and_control_events_are_never_coalesced() {
         projected.conversation[1],
         ConversationBlock::Assistant(_)
     ));
-    assert!(matches!(
-        projected.conversation[2],
-        ConversationBlock::Notice(_)
-    ));
+    assert_eq!(projected.stream_postures.len(), 1);
 }
 
 #[test]

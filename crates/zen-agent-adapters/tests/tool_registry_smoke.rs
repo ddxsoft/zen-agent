@@ -391,7 +391,7 @@ async fn v0_6_7_m2_native_fs_edit_is_available() -> Result<()> {
 }
 
 #[tokio::test]
-async fn v0_6_7_m3_patch_and_readonly_git_are_available() -> Result<()> {
+async fn v0_6_7_m3_patch_is_available_and_readonly_git_needs_backend() -> Result<()> {
     let registry = StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git();
 
     let patch = registry
@@ -414,7 +414,7 @@ async fn v0_6_7_m3_patch_and_readonly_git_are_available() -> Result<()> {
             .get_tool(tool_name)
             .await?
             .unwrap_or_else(|| panic!("missing git tool {tool_name}"));
-        assert_eq!(git_tool.availability, ToolAvailability::Available);
+        assert_eq!(git_tool.availability, ToolAvailability::SetupNeeded);
         assert_eq!(git_tool.permission_level, ToolPermissionLevel::Read);
         assert_eq!(git_tool.toolset, "git");
         assert_eq!(

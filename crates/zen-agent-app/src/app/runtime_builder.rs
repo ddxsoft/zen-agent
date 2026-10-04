@@ -721,12 +721,13 @@ impl RuntimeBuilder {
         let workspace_root = self.config.workspace_root.ok_or_else(|| {
             anyhow::anyhow!("RuntimeBuilder requires workspace_root for configured chat model")
         })?;
+        let session_tool_budget = self.config.session_tool_budget;
         let architecture = build_sqlite_runtime_architecture(
             &database_url,
             workspace_root,
             chat_model,
             StaticExtensionCatalog::for_p5_m1(),
-            default_session_tool_budget(),
+            PersonalBudgetLimit::from_configured_session_cap(session_tool_budget),
             runtime_options,
         )
         .await?;
@@ -750,12 +751,13 @@ impl RuntimeBuilder {
         let workspace_root = self.config.workspace_root.clone().ok_or_else(|| {
             anyhow::anyhow!("RuntimeBuilder requires workspace_root for configured catalog")
         })?;
+        let session_tool_budget = self.config.session_tool_budget;
         let architecture = build_sqlite_runtime_architecture(
             &database_url,
             workspace_root,
             chat_model,
             extension_catalog,
-            default_session_tool_budget(),
+            PersonalBudgetLimit::from_configured_session_cap(session_tool_budget),
             runtime_options,
         )
         .await?;
@@ -1361,7 +1363,7 @@ fn unique_database_url() -> String {
 }
 
 fn default_session_tool_budget() -> PersonalBudgetLimit {
-    PersonalBudgetLimit::session_tool_units(16)
+    PersonalBudgetLimit::unlimited_session()
 }
 
 fn unique_workspace_root() -> PathBuf {

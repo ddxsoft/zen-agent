@@ -321,7 +321,7 @@ pub(crate) fn build_prompt_source_sections(
             kind: PromptSectionKind::Workspace,
             evidence_class: PromptSectionEvidenceClass::Instruction,
             content: format!(
-                "You are zen-agent operating in workspace `{}`.\nWorking directory: `{}`.",
+                "You are zen-agent operating in workspace `{}`.\nWorking directory: `{}`.\nAfter tools finish, answer the user directly with the observed result. Do not expose internal planning or end with a promise to answer later. Match the language of the latest natural-language user request; if the current request is only a command, use the language of the preceding user conversation. Do not rerun an identical successful shell command unless the user needs a fresh result.",
                 input.workspace_id,
                 input.working_directory.display()
             ),

@@ -31,6 +31,10 @@ pub enum ChatEventPayload {
         accumulated_text: String,
     },
     TurnCompleted,
+    TurnCompletedWithText {
+        text: String,
+        stream_id: String,
+    },
     TurnInterrupted,
     TurnFailed {
         category: String,
@@ -58,6 +62,7 @@ pub enum ChatEventPayload {
         task_id: String,
         from_state: String,
         to_state: String,
+        reason: String,
     },
     Unknown {
         event_type: String,
@@ -76,7 +81,7 @@ impl ChatEventPayload {
         match self {
             Self::UserPrompt { .. } => "UserPromptSubmitted",
             Self::AssistantDelta { .. } => "AssistantDelta",
-            Self::TurnCompleted => "AssistantTurnCompleted",
+            Self::TurnCompleted | Self::TurnCompletedWithText { .. } => "AssistantTurnCompleted",
             Self::TurnInterrupted => "AssistantTurnInterrupted",
             Self::TurnFailed { .. } => "AssistantTurnFailed",
             Self::ModelRetryScheduled => "ModelRetryScheduled",
@@ -235,6 +240,13 @@ pub fn project_chat_event(
             accumulated_text,
         } => project_delta(event, stream_id, accumulated_text, session),
         ChatEventPayload::TurnCompleted => single_notice(event, "assistant_turn_completed"),
+        ChatEventPayload::TurnCompletedWithText { text, stream_id } => {
+            let mut document = project_delta(event, stream_id, text, session);
+            document
+                .blocks
+                .extend(single_notice(event, "assistant_turn_completed").blocks);
+            document
+        }
         ChatEventPayload::TurnInterrupted => single_error(event, "assistant_turn_interrupted"),
         ChatEventPayload::TurnFailed { category } => {
             let (safe, restricted) = redact_operator_text(category);
@@ -266,7 +278,8 @@ pub fn project_chat_event(
             task_id,
             from_state,
             to_state,
-        } => project_task_event(event, task_id, from_state, to_state, session),
+            reason,
+        } => project_task_event(event, task_id, from_state, to_state, reason, session),
         ChatEventPayload::Unknown { event_type } => {
             unknown_document(project_unknown_runtime_event(event_type, event.sequence_no))
         }
@@ -422,6 +435,7 @@ fn project_task_event(
     task_id: &str,
     from_state: &str,
     to_state: &str,
+    reason: &str,
     session: &mut ProjectionSession,
 ) -> PresentationDocument {
     if task_id.trim().is_empty() || to_state.trim().is_empty() {
@@ -434,17 +448,25 @@ fn project_task_event(
             },
         );
     }
+    let mut fields = vec![PresentationField {
+        key: "from_state",
+        value: from_state.to_owned(),
+    }];
+    let failure_reason = reason.trim();
+    if to_state.eq_ignore_ascii_case("FAILED") && !failure_reason.is_empty() {
+        fields.push(PresentationField {
+            key: "reason",
+            value: failure_reason.to_owned(),
+        });
+    }
     let block_id = block_id_from_parts(&["chat-task", task_id]);
-    let digest = semantic_digest_of_redacted_fields(&[from_state, to_state]);
+    let digest = semantic_digest_of_redacted_fields(&[from_state, to_state, failure_reason]);
     let update = session.observe_snapshot_block(&block_id, &digest);
     let block = TaskStatusBlock {
         meta: event_meta(event, update.block_id, update.revision, false),
         task_id: task_id.to_owned(),
         state: to_state.to_owned(),
-        fields: vec![PresentationField {
-            key: "from_state",
-            value: from_state.to_owned(),
-        }],
+        fields,
     };
     restricted_document(PresentationBlock::TaskStatus(block), "chat_task", false)
 }

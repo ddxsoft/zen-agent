@@ -4,13 +4,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
-use crossterm::event::{self, Event};
+use crossterm::event::{self, Event, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::backend::CrosstermBackend;
 use ratatui::{Frame, Terminal};
 use zen_agent_client::{ChatEventLoopConfig, ChatEventMode};
 
 use crate::app::{
-    Action, AppState, ComposerAction, Route, SessionAction, TerminalAction, WatchMode,
+    Action, AppState, ComposerAction, PointerAction, Route, SessionAction, TerminalAction,
+    WatchMode,
 };
 use crate::effect::{EffectExecutor, EffectRuntime, TypedClientEffectHandler};
 use crate::input::{map_key_event, map_paste, ActionRegistry};
@@ -108,6 +109,19 @@ fn map_terminal_event_with_registry(
         })),
         Event::Key(key) => map_key_event(registry, key),
         Event::Paste(text) => map_paste(text),
+        Event::Mouse(mouse) => map_primary_click(mouse),
+        _ => None,
+    }
+}
+
+fn map_primary_click(mouse: MouseEvent) -> Option<RuntimeInput> {
+    match mouse.kind {
+        MouseEventKind::Down(MouseButton::Left) => Some(RuntimeInput::Action(Action::Pointer(
+            PointerAction::PrimaryClick {
+                column: mouse.column,
+                row: mouse.row,
+            },
+        ))),
         _ => None,
     }
 }

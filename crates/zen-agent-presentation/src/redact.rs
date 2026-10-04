@@ -69,6 +69,9 @@ pub fn redact_operator_text(value: &str) -> (String, bool) {
     let sensitive_markers = [
         "tenant_access_token",
         "app_secret",
+        "client_secret",
+        "secret_access_key",
+        "secret_key",
         "verification_token",
         "encrypt_key",
         "bearer ",
@@ -76,6 +79,12 @@ pub fn redact_operator_text(value: &str) -> (String, bool) {
         "api_key",
         "password",
         "secret",
+        "secret=",
+        "secret =",
+        "secret:",
+        "secret :",
+        "\"secret\"",
+        "'secret'",
     ];
     let has_url_credentials = value
         .split_once("://")

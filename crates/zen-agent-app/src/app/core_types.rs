@@ -473,6 +473,7 @@ pub(crate) struct ScopedProcessApprovalRequest {
     pub request_id: String,
     pub tool_call_id: String,
     pub tool_name: String,
+    pub command: Option<String>,
     pub sequence_start: i64,
 }
 

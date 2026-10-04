@@ -43,7 +43,10 @@ use crate::{
             ScopedProcessApprovalRequest, TaskTransitionRecommendation, ToolCallExecutionOutcome,
             ToolCallFailureOutcome, ToolTaskTransitionIntent,
         },
-        opaque_shell_admission::{prepare_opaque_shell, OpaqueShellBuildContext},
+        opaque_shell_admission::{
+            opaque_shell_display_command, prepare_opaque_shell, shell_command_and_repeat_intent,
+            OpaqueShellBuildContext,
+        },
         sandbox_process_bridge::{McpProcessSessionContext, SandboxProcessBridge},
         scoped_approval_handoff::{
             PreparedSandboxContinuation, ScopedApprovalHandoff, ScopedOutputApprovalAdmission,
@@ -201,6 +204,7 @@ impl ToolService {
                 .ok_or_else(|| anyhow!("approval.execution_admission_denied"))?
                 .revalidate_plan(plan)?;
         }
+        let expected_breaker_epoch = handoff.current_breaker_epoch().await?;
         let request = crate::sandbox_execution::CoordinateExecutionRequest {
             authority: continuation.authority().clone(),
             plan: plan.as_ref().clone(),
@@ -211,7 +215,7 @@ impl ToolService {
             reusable_coverage,
             lease_nonce: LeaseNonce::parse(Uuid::new_v4().simple().to_string())?,
             owner_token: LeaseOwnerToken::parse(Uuid::new_v4().simple().to_string())?,
-            expected_breaker_epoch: 0,
+            expected_breaker_epoch,
             ttl_policy: handoff.ttl_policy().clone(),
             cancellation: turn_context
                 .map(TurnExecutionContext::cancellation_token)
@@ -361,6 +365,7 @@ impl ToolService {
                     ingress,
                     plan: prepared.plan,
                     exec: prepared.exec,
+                    staging: None,
                     turn_id: task.turn_id.clone(),
                     tool_call_id: tool_prompt
                         .provider_tool_call_id
@@ -433,6 +438,7 @@ impl ToolService {
                     ingress,
                     plan: prepared.plan,
                     exec: prepared.exec,
+                    staging: Some(prepared.staging),
                     turn_id: task.turn_id.clone(),
                     tool_call_id: tool_prompt
                         .provider_tool_call_id
@@ -481,6 +487,7 @@ impl ToolService {
             .origin()
             .ok_or_else(|| anyhow!("approval.ingress.unclassified"))?;
         let now = OffsetDateTime::now_utc();
+        let expected_breaker_epoch = handoff.current_breaker_epoch().await?;
         let prepared = bridge
             .prepare_brokered_output_approval(
                 candidate,
@@ -491,7 +498,7 @@ impl ToolService {
                     task_id: task.task_id.0.to_string(),
                     origin,
                     ttl_policy: handoff.ttl_policy().clone(),
-                    expected_breaker_epoch: 0,
+                    expected_breaker_epoch,
                     cancellation: turn_context
                         .map(TurnExecutionContext::cancellation_token)
                         .unwrap_or_default(),
@@ -725,7 +732,9 @@ impl ToolService {
                 .await?;
             (
                 Some(usage.consumed_tool_units),
-                Some(self.deps.session_tool_budget_limit.max_tool_units),
+                self.deps
+                    .session_tool_budget_limit
+                    .enforced_max_tool_units(),
             )
         } else {
             (None, None)
@@ -818,6 +827,28 @@ impl ToolService {
         let registered_tool = self
             .resolve_registered_tool(&tool_prompt.requested_tool_name)
             .await?;
+        if tool_prompt.requested_tool_name == "native.shell.run" {
+            if let Ok((_, false)) = shell_command_and_repeat_intent(&tool_prompt.input_json) {
+                let previous_calls = self
+                    .deps
+                    .tool_calls
+                    .list_task_tool_calls(&executing_task.task_id)
+                    .await?;
+                if let Some(previous) =
+                    find_successful_shell_duplicate(&previous_calls, &tool_prompt.input_json)
+                {
+                    return self
+                        .skip_duplicate_shell_request(
+                            session,
+                            executing_task,
+                            tool_prompt,
+                            sequence_start,
+                            previous,
+                        )
+                        .await;
+                }
+            }
+        }
         let tool_metadata = tool_metadata_for_event(registered_tool.as_ref());
         let mut policy_request = zen_agent_domain::ToolPolicyRequest::for_tool(
             session.workspace_id.clone(),
@@ -992,6 +1023,7 @@ impl ToolService {
                             request_id: snapshot.request_id,
                             tool_call_id: snapshot.tool_call_id,
                             tool_name: tool_prompt.requested_tool_name,
+                            command: None,
                             sequence_start: next_sequence_no,
                         })
                         .await?;
@@ -1040,6 +1072,7 @@ impl ToolService {
                             request_id: snapshot.request_id,
                             tool_call_id: snapshot.tool_call_id,
                             tool_name: tool_prompt.requested_tool_name,
+                            command: opaque_shell_display_command(&tool_prompt.input_json),
                             sequence_start: next_sequence_no,
                         })
                         .await?;
@@ -1140,6 +1173,100 @@ impl ToolService {
             )
             .await?;
         Ok(self.tool_execution_result_to_call_outcome(outcome))
+    }
+
+    async fn skip_duplicate_shell_request(
+        &self,
+        session: zen_agent_domain::SessionRecord,
+        executing_task: zen_agent_domain::TaskRecord,
+        tool_prompt: ParsedToolPrompt,
+        sequence_start: i64,
+        previous: &ToolCallRecord,
+    ) -> Result<ToolCallExecutionOutcome> {
+        let provider_tool_call_id = tool_prompt.provider_tool_call_id.clone();
+        let now = OffsetDateTime::now_utc();
+        let mut stored = self
+            .deps
+            .tool_calls
+            .create_tool_call(ToolCallRecord {
+                tool_call_id: registered_tool_call_id(provider_tool_call_id.as_deref()),
+                task_id: executing_task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                tool_name: tool_prompt.requested_tool_name,
+                input_json: tool_prompt.input_json,
+                lifecycle_state: ToolCallLifecycleState::Requested,
+                output_json: None,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let mut next_sequence_no = sequence_start;
+        self.deps
+            .journal
+            .append(
+                &session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ToolCallRequested,
+                serde_json::to_string(&ToolCallRequestedPayload {
+                    tool_call_id: stored.tool_call_id.0.to_string(),
+                    task_id: executing_task.task_id.0.to_string(),
+                    turn_id: executing_task.turn_id.clone(),
+                    tool_name: stored.tool_name.clone(),
+                })?,
+            )
+            .await?;
+
+        let previous_result = previous
+            .output_json
+            .as_deref()
+            .and_then(|output| serde_json::from_str::<serde_json::Value>(output).ok());
+        let output_json = serde_json::json!({
+            "status": "not_executed",
+            "reason_code": "shell.duplicate_successful_command",
+            "previous_tool_call_id": previous.tool_call_id.0.to_string(),
+            "previous_result": previous_result,
+            "next_step": "Use the previous result to answer. If a fresh run is required, call native.shell.run with a nonempty repeat_reason; it will require approval again."
+        })
+        .to_string();
+        stored.lifecycle_state = ToolCallLifecycleState::Denied;
+        stored.output_json = Some(output_json.clone());
+        stored.updated_at = OffsetDateTime::now_utc();
+        let stored = self.deps.tool_calls.update_tool_call(stored).await?;
+        self.deps
+            .journal
+            .append(
+                &session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ToolCallCompleted,
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: stored.tool_call_id.0.to_string(),
+                    task_id: executing_task.task_id.0.to_string(),
+                    turn_id: executing_task.turn_id.clone(),
+                    tool_name: stored.tool_name.clone(),
+                    outcome: ToolRuntimeOutcome::Rejected.as_str().to_owned(),
+                    output_projection_json: Some(tool_event_output_projection(&output_json)),
+                    output_json: output_json.clone(),
+                })?,
+            )
+            .await?;
+        Ok(ToolCallExecutionOutcome::Completed(
+            RegisteredToolCallAppOutcome::Executed(RegisteredToolExecutionOutcome {
+                task: executing_task.clone(),
+                tool_result_message: ModelMessage::tool(
+                    provider_tool_call_id.unwrap_or_else(|| stored.tool_call_id.0.to_string()),
+                    Some(stored.tool_name),
+                    output_json,
+                ),
+                next_sequence_no,
+                pending_task_transitions: vec![
+                    self.mark_tool_requested_without_runtime_event(executing_task)
+                ],
+                recommended_task_transition: Some(
+                    TaskTransitionRecommendation::tool_execution_finished(),
+                ),
+                is_unknown_or_invisible_reject: false,
+            }),
+        ))
     }
 
     async fn resolve_mcp_mutation_grant(
@@ -1623,6 +1750,7 @@ impl ToolService {
                     request_id: snapshot.request_id,
                     tool_call_id: snapshot.tool_call_id,
                     tool_name: crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME.to_owned(),
+                    command: None,
                     sequence_start: next_sequence_no,
                 })
                 .await?;
@@ -2585,10 +2713,109 @@ fn merge_registry_tools_with_snapshot(
     (registry_tools, conflicts)
 }
 
+fn find_successful_shell_duplicate<'a>(
+    previous_calls: &'a [ToolCallRecord],
+    input_json: &str,
+) -> Option<&'a ToolCallRecord> {
+    let input = serde_json::from_str::<serde_json::Value>(input_json).ok()?;
+    let command = input.get("command")?.as_str()?;
+    let workspace_files = input
+        .get("workspace_files")
+        .and_then(serde_json::Value::as_str);
+    previous_calls.iter().rev().find(|call| {
+        call.tool_name == "native.shell.run"
+            && call.lifecycle_state == ToolCallLifecycleState::Succeeded
+            && serde_json::from_str::<serde_json::Value>(&call.input_json)
+                .ok()
+                .is_some_and(|previous_input| {
+                    previous_input
+                        .get("command")
+                        .and_then(serde_json::Value::as_str)
+                        == Some(command)
+                        && previous_input
+                            .get("workspace_files")
+                            .and_then(serde_json::Value::as_str)
+                            == workspace_files
+                })
+            && call
+                .output_json
+                .as_deref()
+                .and_then(|output| serde_json::from_str::<serde_json::Value>(output).ok())
+                .is_some_and(|output| {
+                    output.get("exit_code").and_then(serde_json::Value::as_i64) == Some(0)
+                        && output.get("timed_out").and_then(serde_json::Value::as_bool)
+                            == Some(false)
+                        && output
+                            .get("stdout_truncated")
+                            .and_then(serde_json::Value::as_bool)
+                            == Some(false)
+                        && output
+                            .get("stderr_truncated")
+                            .and_then(serde_json::Value::as_bool)
+                            == Some(false)
+                })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use zen_agent_domain::{ToolBackend, ToolInputSchema};
+
+    #[test]
+    fn duplicate_shell_guard_only_matches_completed_successful_command() {
+        let now = OffsetDateTime::now_utc();
+        let mut prior = ToolCallRecord {
+            tool_call_id: ToolCallId(Uuid::new_v4()),
+            task_id: TaskId(Uuid::new_v4()),
+            session_id: zen_agent_domain::SessionId(Uuid::new_v4()),
+            tool_name: "native.shell.run".to_owned(),
+            input_json: r#"{"command":"seq 1 100 | python3 guess_number.py"}"#.to_owned(),
+            lifecycle_state: ToolCallLifecycleState::Succeeded,
+            output_json: Some(r#"{"exit_code":0,"timed_out":false,"stdout_truncated":false,"stderr_truncated":false}"#.to_owned()),
+            created_at: now,
+            updated_at: now,
+        };
+        let input = r#"{"command":"seq 1 100 | python3 guess_number.py"}"#;
+        assert!(find_successful_shell_duplicate(&[prior.clone()], input).is_some());
+        assert!(find_successful_shell_duplicate(
+            &[prior.clone()],
+            r#"{"command":"seq 1 100 | python3 guess_number.py","workspace_files":"data.csv"}"#
+        )
+        .is_none());
+        assert!(
+            find_successful_shell_duplicate(&[prior.clone()], r#"{"command":"echo hi"}"#).is_none()
+        );
+        prior.output_json = Some(r#"{"exit_code":1,"timed_out":false}"#.to_owned());
+        assert!(find_successful_shell_duplicate(&[prior.clone()], input).is_none());
+        prior.output_json = Some(r#"{"exit_code":0,"timed_out":true}"#.to_owned());
+        assert!(find_successful_shell_duplicate(&[prior.clone()], input).is_none());
+        prior.lifecycle_state = ToolCallLifecycleState::Failed;
+        assert!(find_successful_shell_duplicate(&[prior], input).is_none());
+    }
+
+    #[test]
+    fn scoped_process_continuation_uses_live_breaker_epoch() {
+        let source = include_str!("tool.rs");
+        let marker = "async fn execute_scoped_process_continuation(";
+        let start = source
+            .find(marker)
+            .expect("execute_scoped_process_continuation must exist");
+        let body = &source[start..];
+        let end = body
+            .find("\n    async fn ")
+            .or_else(|| body.find("\n    pub("))
+            .unwrap_or(body.len().min(start + 4_000));
+        let fn_body = &body[..end];
+        assert!(
+            fn_body.contains("handoff.current_breaker_epoch().await?"),
+            "approved process continuation must load the live breaker epoch"
+        );
+        assert!(
+            !fn_body.contains("expected_breaker_epoch: 0"),
+            "approved process continuation must not hardcode expected_breaker_epoch: 0"
+        );
+    }
 
     #[test]
     fn m5_process_origins_require_typed_authority() {
@@ -2726,7 +2953,11 @@ impl crate::app::contracts::ToolDiagnosticsReader for ToolService {
         Ok(BudgetUsageAppSnapshot {
             session_id: session_id.to_owned(),
             consumed_tool_units: usage.consumed_tool_units,
-            max_tool_units: self.deps.session_tool_budget_limit.max_tool_units,
+            max_tool_units: self
+                .deps
+                .session_tool_budget_limit
+                .enforced_max_tool_units()
+                .unwrap_or(u32::MAX),
         })
     }
 

@@ -6,10 +6,10 @@ use zen_agent_domain::{
     ContextPlanningRolloutOverride, ContextReductionPolicy, ContextReductionPolicyOverride,
     FrontierRuntimeMode, MemoryDepositionPolicy, MemoryImportanceSignal, MemoryScope,
     ModelCallStartedPayload, ModelMessage, ModelMessageRole, ModelToolCall,
-    ProviderCalibrationMode, ToolCallCompletedPayload, ToolCallRequestedPayload,
-    ToolCallStartedPayload,
+    ProviderCalibrationMode, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
+    ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
 };
-use zen_agent_ports::ChatModelPort;
+use zen_agent_ports::{ChatModelPort, TaskStorePort, ToolCallStorePort};
 
 #[test]
 fn skill_discovery_routing_precedes_external_tool_executor_dispatch() {
@@ -1781,6 +1781,276 @@ struct LongToolLoopCanaryModel {
     max_context_units: Option<u32>,
     call_count: Arc<Mutex<usize>>,
     captured_requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
+}
+
+#[derive(Clone, Default)]
+struct UnfinishedFinalModel {
+    calls: Arc<Mutex<usize>>,
+    requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
+}
+
+#[derive(Clone)]
+struct DuplicateShellModel {
+    database_url: String,
+    calls: Arc<Mutex<usize>>,
+    repeat_reason: bool,
+}
+
+#[async_trait]
+impl ChatModelPort for DuplicateShellModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let next_call = {
+            let mut calls = self.calls.lock().expect("calls lock");
+            *calls += 1;
+            *calls
+        };
+        if next_call == 1 {
+            let store =
+                zen_agent_adapters::SqliteRuntimeStateStore::connect(&self.database_url).await?;
+            let task = store.list_tasks().await?.pop().expect("executing task");
+            let now = time::OffsetDateTime::now_utc();
+            let stdout = (1..=30)
+                .map(|line| {
+                    if line == 15 {
+                        "answer: 27".to_owned()
+                    } else {
+                        format!("guess {line}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            store
+                .create_tool_call(ToolCallRecord {
+                    tool_call_id: ToolCallId(uuid::Uuid::new_v4()),
+                    task_id: task.task_id,
+                    session_id: task.session_id,
+                    tool_name: "native.shell.run".to_owned(),
+                    input_json: r#"{"command":"seq 1 100 | python3 guess_number.py"}"#.to_owned(),
+                    lifecycle_state: ToolCallLifecycleState::Succeeded,
+                    output_json: Some(
+                        serde_json::json!({
+                            "exit_code": 0,
+                            "timed_out": false,
+                            "stdout_truncated": false,
+                            "stderr_truncated": false,
+                            "stdout": stdout,
+                        })
+                        .to_string(),
+                    ),
+                    created_at: now,
+                    updated_at: now,
+                })
+                .await?;
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "repeat-shell-call".to_owned(),
+                        tool_name: "native.shell.run".to_owned(),
+                        arguments_json: if self.repeat_reason {
+                            r#"{"command":"seq 1 100 | python3 guess_number.py","repeat_reason":"Verify random output on a fresh run"}"#.to_owned()
+                        } else {
+                            r#"{"command":"seq 1 100 | python3 guess_number.py"}"#.to_owned()
+                        },
+                    }],
+                },
+            });
+        }
+        assert!(request.messages.iter().any(|message| message
+            .content
+            .contains("shell.duplicate_successful_command")));
+        assert!(request
+            .messages
+            .iter()
+            .any(|message| message.content.contains("answer: 27")));
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("上次成功运行的答案是 27。"),
+            },
+        })
+    }
+
+    fn capability_metadata(&self) -> zen_agent_ports::ChatModelCapabilityMetadata {
+        zen_agent_ports::ChatModelCapabilityMetadata {
+            provider: "test".to_owned(),
+            model: "duplicate-shell".to_owned(),
+            max_context_units: Some(32_000),
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("test_model_non_streaming".to_owned()),
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+        }
+    }
+}
+
+#[tokio::test]
+async fn repeated_successful_shell_call_is_skipped_before_approval() -> Result<()> {
+    let path = std::env::temp_dir().join(format!(
+        "zen-agent-duplicate-shell-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", path.to_string_lossy());
+    let model = DuplicateShellModel {
+        database_url: database_url.clone(),
+        calls: Arc::new(Mutex::new(0)),
+        repeat_reason: false,
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url)
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let session = service.session().start_session().await?;
+    let reply = service
+        .session()
+        .submit_prompt(
+            session.session_id.clone(),
+            "运行调试guess_number.py".to_owned(),
+        )
+        .await?;
+    let tool_calls = service.task().list_task_tool_calls(reply.task_id).await?;
+    let events = service
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(reply.assistant_text, "上次成功运行的答案是 27。");
+    assert_eq!(*model.calls.lock().expect("calls lock"), 2);
+    assert_eq!(tool_calls.len(), 2);
+    let skipped = tool_calls
+        .iter()
+        .find(|call| call.lifecycle_state == "DENIED")
+        .expect("duplicate shell call was skipped");
+    assert!(skipped
+        .output_json
+        .as_deref()
+        .unwrap_or_default()
+        .contains("shell.duplicate_successful_command"));
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "ApprovalRequired"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_shell_rerun_reason_still_requires_fresh_approval() -> Result<()> {
+    let path = std::env::temp_dir().join(format!(
+        "zen-agent-explicit-shell-rerun-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", path.to_string_lossy());
+    let model = DuplicateShellModel {
+        database_url: database_url.clone(),
+        calls: Arc::new(Mutex::new(0)),
+        repeat_reason: true,
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(database_url)
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let session = service.session().start_session().await?;
+
+    let reply = service
+        .session()
+        .submit_prompt(session.session_id.clone(), "请重新运行调试".to_owned())
+        .await?;
+    let events = service
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+
+    assert_eq!(reply.task_lifecycle_state, "WAITING_APPROVAL");
+    assert!(reply.approval_request_id.is_some());
+    assert_eq!(*model.calls.lock().expect("calls lock"), 1);
+    assert!(events
+        .iter()
+        .any(|event| event.event_kind == "ApprovalRequired"));
+    Ok(())
+}
+
+#[async_trait]
+impl ChatModelPort for UnfinishedFinalModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        self.requests.lock().expect("requests lock").push(request);
+        let mut calls = self.calls.lock().expect("calls lock");
+        *calls += 1;
+        let text = if *calls == 1 {
+            "The command completed. Let me write a clear explanation."
+        } else {
+            "命令已执行；请查看上方工具输出。"
+        };
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant(text),
+            },
+        })
+    }
+
+    fn capability_metadata(&self) -> zen_agent_ports::ChatModelCapabilityMetadata {
+        zen_agent_ports::ChatModelCapabilityMetadata {
+            provider: "test".to_owned(),
+            model: "unfinished-final".to_owned(),
+            max_context_units: Some(32_000),
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("test_model_non_streaming".to_owned()),
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+        }
+    }
+}
+
+#[tokio::test]
+async fn unfinished_self_directed_final_is_repaired_before_task_completion() -> Result<()> {
+    let model = UnfinishedFinalModel::default();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let session = service.session().start_session().await?;
+
+    let reply = service
+        .session()
+        .submit_prompt(session.session_id, "请报告命令运行结果".to_owned())
+        .await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(reply.assistant_text, "命令已执行；请查看上方工具输出。");
+    assert_eq!(*model.calls.lock().expect("calls lock"), 2);
+    let requests = model.requests.lock().expect("requests lock");
+    assert!(requests[1].tools.is_empty());
+    assert!(requests[1].messages.iter().any(|message| message
+        .content
+        .contains("Let me write a clear explanation.")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn unfinished_final_gets_a_repair_call_even_with_one_tool_turn() -> Result<()> {
+    let model = UnfinishedFinalModel::default();
+    let database_url = format!(
+        "sqlite://{}",
+        std::env::temp_dir()
+            .join(format!(
+                "zen-agent-one-turn-{}.sqlite3",
+                uuid::Uuid::new_v4()
+            ))
+            .to_string_lossy()
+    );
+    let service = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .with_workspace_root(unique_workspace("one-turn-final-repair")?)
+        .with_max_model_tool_turns(1)
+        .build_with_chat_model(model.clone())
+        .await?;
+    let session = service.session().start_session().await?;
+
+    let reply = service
+        .session()
+        .submit_prompt(session.session_id, "请报告命令运行结果".to_owned())
+        .await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(reply.assistant_text, "命令已执行；请查看上方工具输出。");
+    assert_eq!(*model.calls.lock().expect("calls lock"), 2);
+    Ok(())
 }
 
 impl LongToolLoopCanaryModel {

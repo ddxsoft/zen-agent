@@ -1,3 +1,4 @@
+use unicode_width::UnicodeWidthChar;
 use zen_agent_client::snapshots::{
     ApprovalRequestSnapshot, ApprovalScopeSnapshot, SandboxApprovalProtocolSnapshot,
 };
@@ -12,12 +13,40 @@ pub fn project_approval(
     snapshot: &ApprovalRequestSnapshot,
     session: &mut ProjectionSession,
 ) -> PresentationDocument {
-    let (summary, fields, reason_code, restricted) =
+    let (mut summary, mut fields, reason_code, mut restricted) =
         if let Some(protocol) = &snapshot.sandbox_approval {
             typed_approval_projection(protocol)
         } else {
             legacy_approval_projection(snapshot)
         };
+    if snapshot.requested_action == "native.shell.run" {
+        fields.push(field("requested_tool", "native.shell.run"));
+        if let Some(command) = snapshot
+            .command
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            if command.len() <= 4096
+                && command.chars().all(|character| {
+                    UnicodeWidthChar::width(character).is_some_and(|width| width > 0)
+                })
+            {
+                let (command, omitted) = redact_operator_text(command);
+                restricted |= omitted;
+                if !omitted {
+                    fields.push(field("command_reviewable", "true"));
+                }
+                if snapshot.sandbox_approval.is_some() {
+                    summary.push_str(" | command=");
+                    summary.push_str(&command);
+                }
+                fields.push(field("command", command));
+            } else {
+                restricted = true;
+                fields.push(field("command", "[omitted:invalid_command]"));
+            }
+        }
+    }
     let request_digest =
         block_id_from_parts(&["approval-request", snapshot.approval_request_id.as_str()]).0;
     let semantic_digest = semantic_digest_of_redacted_fields(&[

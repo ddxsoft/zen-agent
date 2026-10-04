@@ -915,6 +915,9 @@ impl ControlPlaneGrpc {
         if let Some(policy) = config.calibration_rollout_policy.clone() {
             app_builder = app_builder.with_calibration_rollout_policy(policy);
         }
+        if let Some(max_tool_units) = config.session_tool_budget {
+            app_builder = app_builder.with_session_tool_budget(max_tool_units);
+        }
         if let Some(transport) = feishu_transport_override {
             let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
                 .with_feishu_outbound_for_test(transport);

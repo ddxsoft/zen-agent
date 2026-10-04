@@ -37,6 +37,7 @@ pub struct SequenceProcessor {
     paused_gap: Option<(u64, u64)>,
     projection: ProjectionSession,
     active_stream_block: Option<zen_agent_presentation::BlockId>,
+    active_stream_id: Option<String>,
 }
 
 impl SequenceProcessor {
@@ -48,6 +49,7 @@ impl SequenceProcessor {
             paused_gap: None,
             projection,
             active_stream_block: None,
+            active_stream_id: None,
         }
     }
 
@@ -90,17 +92,30 @@ impl SequenceProcessor {
 
         let mut frame = ProjectionFrame::default();
         let mut accepted = accepted_indices.into_iter().peekable();
-        for (index, event) in batch.events.into_iter().enumerate() {
+        for (index, mut event) in batch.events.into_iter().enumerate() {
             if accepted.peek().copied() != Some(index) {
                 continue;
             }
             accepted.next();
+            if let ChatEventPayload::AssistantDelta { stream_id, .. } = &event.payload {
+                self.active_stream_id = Some(stream_id.clone());
+            }
+            if let ChatEventPayload::TurnCompletedWithText { stream_id, .. } = &mut event.payload {
+                if let Some(active_stream_id) = &self.active_stream_id {
+                    *stream_id = active_stream_id.clone();
+                }
+            }
             let terminal_posture = match &event.payload {
-                ChatEventPayload::TurnCompleted => Some(StreamPosture::Completed),
+                ChatEventPayload::TurnCompleted
+                | ChatEventPayload::TurnCompletedWithText { .. } => Some(StreamPosture::Completed),
                 ChatEventPayload::TurnInterrupted => Some(StreamPosture::Interrupted),
                 _ => None,
             };
-            let is_delta = matches!(&event.payload, ChatEventPayload::AssistantDelta { .. });
+            let is_delta = matches!(
+                &event.payload,
+                ChatEventPayload::AssistantDelta { .. }
+                    | ChatEventPayload::TurnCompletedWithText { .. }
+            );
             match &event.payload {
                 ChatEventPayload::ApprovalSnapshot(snapshot) => {
                     frame.approval_event = Some(ApprovalEventUpdate {
@@ -131,6 +146,9 @@ impl SequenceProcessor {
                         .stream_postures
                         .push(StreamPostureUpdate { block_id, posture });
                 }
+                self.active_stream_id = None;
+            } else if matches!(&event.payload, ChatEventPayload::TurnFailed { .. }) {
+                self.active_stream_id = None;
             }
             frame.extend_live(document.blocks);
         }
@@ -153,6 +171,7 @@ impl SequenceProcessor {
         self.applied_sequence = snapshot.runtime_event_count;
         self.paused_gap = None;
         self.active_stream_block = None;
+        self.active_stream_id = None;
         frame.into_batch(
             scope,
             snapshot.session_id.clone(),
@@ -224,10 +243,96 @@ pub fn classify_safe_runtime_event(event: &RuntimeEventSnapshot) -> ChatEventInp
                 }
             }
         },
-        "AssistantTurnCompleted" => ChatEventPayload::TurnCompleted,
+        "AssistantTurnCompleted" => serde_json::from_str::<serde_json::Value>(&event.payload_json)
+            .ok()
+            .and_then(|payload| {
+                payload
+                    .get("assistant_text")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|text| !text.is_empty())
+                    .map(|text| ChatEventPayload::TurnCompletedWithText {
+                        text: text.to_owned(),
+                        stream_id: payload
+                            .get("turn_id")
+                            .and_then(serde_json::Value::as_str)
+                            .filter(|id| !id.is_empty())
+                            .or_else(|| payload.get("task_id").and_then(serde_json::Value::as_str))
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("completed-{}", event.sequence_no)),
+                    })
+            })
+            .unwrap_or(ChatEventPayload::TurnCompleted),
         "AssistantTurnInterrupted" => ChatEventPayload::TurnInterrupted,
         "AssistantTurnFailed" => ChatEventPayload::TurnFailed {
             category: "service_failure".to_owned(),
+        },
+        "TaskStateChanged" => match task_transition(event) {
+            Ok((task_id, from_state, to_state, reason)) => ChatEventPayload::TaskStateChanged {
+                task_id,
+                from_state,
+                to_state,
+                reason,
+            },
+            Err(zen_agent_client::RuntimeEventPayloadError::Malformed) => {
+                ChatEventPayload::Malformed {
+                    event_type: event.event_type.clone(),
+                }
+            }
+            Err(zen_agent_client::RuntimeEventPayloadError::MissingField(field)) => {
+                ChatEventPayload::MissingField {
+                    event_type: event.event_type.clone(),
+                    field,
+                }
+            }
+        },
+        "ToolCallRequested" | "ToolCallStarted" => match tool_identity(event) {
+            Ok((tool_call_id, tool_name)) => ChatEventPayload::ToolCall {
+                tool_call_id,
+                tool_name,
+                state: if event.event_type == "ToolCallRequested" {
+                    "REQUESTED".to_owned()
+                } else {
+                    "STARTED".to_owned()
+                },
+                outcome: String::new(),
+            },
+            Err(zen_agent_client::RuntimeEventPayloadError::Malformed) => {
+                ChatEventPayload::Malformed {
+                    event_type: event.event_type.clone(),
+                }
+            }
+            Err(zen_agent_client::RuntimeEventPayloadError::MissingField(field)) => {
+                ChatEventPayload::MissingField {
+                    event_type: event.event_type.clone(),
+                    field,
+                }
+            }
+        },
+        "ToolCallCompleted" => match event.parse_tool_completion() {
+            Ok(completion) => {
+                let failed = completion.outcome.eq_ignore_ascii_case("FAILED");
+                ChatEventPayload::ToolCall {
+                    tool_call_id: completion.tool_call_id,
+                    tool_name: completion.tool_name,
+                    state: completion.outcome,
+                    outcome: if failed {
+                        tool_failure_reason(&event.payload_json)
+                    } else {
+                        String::new()
+                    },
+                }
+            }
+            Err(zen_agent_client::RuntimeEventPayloadError::Malformed) => {
+                ChatEventPayload::Malformed {
+                    event_type: event.event_type.clone(),
+                }
+            }
+            Err(zen_agent_client::RuntimeEventPayloadError::MissingField(field)) => {
+                ChatEventPayload::MissingField {
+                    event_type: event.event_type.clone(),
+                    field,
+                }
+            }
         },
         "ModelRetryScheduled" => ChatEventPayload::ModelRetryScheduled,
         "ProviderClientRebuilt" => ChatEventPayload::ProviderClientRebuilt,
@@ -279,16 +384,13 @@ impl ProjectionFrame {
                     self.conversation.push(ConversationBlock::Reasoning(block));
                 }
                 PresentationBlock::TaskStatus(block) => {
-                    self.task = Some(block.clone());
-                    self.conversation.push(ConversationBlock::TaskStatus(block));
+                    self.task = Some(block);
                 }
                 PresentationBlock::ToolCall(block) => {
-                    self.tool = Some(block.clone());
-                    self.conversation.push(ConversationBlock::ToolCall(block));
+                    self.tool = Some(block);
                 }
                 PresentationBlock::Approval(block) => {
-                    self.approval = Some(block.clone());
-                    self.conversation.push(ConversationBlock::Approval(block));
+                    self.approval = Some(block);
                 }
                 PresentationBlock::ToolResult(block) => {
                     self.conversation.push(ConversationBlock::ToolResult(block))
@@ -300,7 +402,12 @@ impl ProjectionFrame {
                     .conversation
                     .push(ConversationBlock::Diagnostics(block)),
                 PresentationBlock::Notice(block) => {
-                    self.conversation.push(ConversationBlock::Notice(block));
+                    if !matches!(
+                        block.code.as_str(),
+                        "assistant_turn_completed" | "provider_client_rebuilt"
+                    ) {
+                        self.conversation.push(ConversationBlock::Notice(block));
+                    }
                 }
                 PresentationBlock::Error(block) => {
                     self.error = Some(block.clone());
@@ -346,10 +453,168 @@ impl ProjectionFrame {
     }
 }
 
+fn task_transition(
+    event: &RuntimeEventSnapshot,
+) -> Result<(String, String, String, String), zen_agent_client::RuntimeEventPayloadError> {
+    let payload = parse_payload_object(&event.payload_json)?;
+    Ok((
+        required_json_string(&payload, "task_id")?,
+        required_json_string(&payload, "from_state")?,
+        required_json_string(&payload, "to_state")?,
+        payload
+            .get("reason")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+    ))
+}
+
+fn tool_identity(
+    event: &RuntimeEventSnapshot,
+) -> Result<(String, String), zen_agent_client::RuntimeEventPayloadError> {
+    let payload = parse_payload_object(&event.payload_json)?;
+    Ok((
+        required_json_string(&payload, "tool_call_id")?,
+        required_json_string(&payload, "tool_name")?,
+    ))
+}
+
+fn required_json_string(
+    payload: &serde_json::Value,
+    key: &'static str,
+) -> Result<String, zen_agent_client::RuntimeEventPayloadError> {
+    payload
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or(zen_agent_client::RuntimeEventPayloadError::MissingField(
+            key,
+        ))
+}
+
+fn parse_payload_object(
+    json: &str,
+) -> Result<serde_json::Value, zen_agent_client::RuntimeEventPayloadError> {
+    let payload = serde_json::from_str::<serde_json::Value>(json)
+        .map_err(|_| zen_agent_client::RuntimeEventPayloadError::Malformed)?;
+    if !payload.is_object() {
+        return Err(zen_agent_client::RuntimeEventPayloadError::Malformed);
+    }
+    Ok(payload)
+}
+
+fn tool_failure_reason(payload_json: &str) -> String {
+    let safe_code = serde_json::from_str::<serde_json::Value>(payload_json)
+        .ok()
+        .and_then(|payload| {
+            payload
+                .get("output_projection_json")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|projection| serde_json::from_str::<serde_json::Value>(projection).ok())
+        })
+        .and_then(|projection| {
+            ["error", "reason", "code"]
+                .into_iter()
+                .filter_map(|key| projection.get(key).and_then(serde_json::Value::as_str))
+                .find(|code| {
+                    matches!(
+                        *code,
+                        "sandbox.approval_expired"
+                            | "sandbox.audit_unavailable"
+                            | "sandbox.backend_unavailable"
+                            | "sandbox.capability_mismatch"
+                            | "sandbox.execution_plan_stale"
+                            | "sandbox.filesystem_escape"
+                            | "sandbox.image_stale"
+                            | "sandbox.image_unavailable"
+                            | "sandbox.lease_state_invalid"
+                            | "sandbox.network_denied"
+                            | "sandbox.output_apply_ambiguous"
+                            | "sandbox.output_apply_conflict"
+                            | "sandbox.output_limit_exceeded"
+                            | "sandbox.reconcile_failed"
+                            | "sandbox.resource_identity_changed"
+                            | "sandbox.session_expired"
+                            | "sandbox.start_ambiguous"
+                            | "sandbox.termination_failed"
+                    )
+                })
+                .map(str::to_owned)
+        });
+    safe_code.unwrap_or_else(|| "tool execution failed".to_owned())
+}
+
 fn projection_key(scope: &EffectScope) -> String {
     format!(
         "{}:{}",
         scope.generation,
         scope.session_id.as_deref().unwrap_or_default()
     )
+}
+
+pub fn session_status_blocks(
+    session_id: &str,
+    task_id: &str,
+    task_state: &str,
+    tool_name: &str,
+    tool_state: &str,
+) -> Vec<ConversationBlock> {
+    let mut session = ProjectionSession::new(format!("session-status:{session_id}"));
+    let mut blocks = Vec::new();
+    if !task_id.trim().is_empty() && !task_state.trim().is_empty() {
+        blocks.extend(projected_blocks(
+            &mut session,
+            ChatEventInput {
+                session_id: session_id.to_owned(),
+                sequence_no: 0,
+                event_type: "TaskStateChanged".to_owned(),
+                recorded_at: String::new(),
+                payload: ChatEventPayload::TaskStateChanged {
+                    task_id: task_id.to_owned(),
+                    from_state: "LOADED".to_owned(),
+                    to_state: task_state.to_owned(),
+                    reason: String::new(),
+                },
+            },
+        ));
+    }
+    if !tool_name.trim().is_empty() {
+        let state = if tool_state.trim().is_empty() {
+            "RECORDED".to_owned()
+        } else {
+            tool_state.to_owned()
+        };
+        blocks.extend(projected_blocks(
+            &mut session,
+            ChatEventInput {
+                session_id: session_id.to_owned(),
+                sequence_no: 0,
+                event_type: "ToolCallCompleted".to_owned(),
+                recorded_at: String::new(),
+                payload: ChatEventPayload::ToolCall {
+                    tool_call_id: "latest".to_owned(),
+                    tool_name: tool_name.to_owned(),
+                    state,
+                    outcome: if tool_state.eq_ignore_ascii_case("FAILED") {
+                        "tool execution failed".to_owned()
+                    } else {
+                        String::new()
+                    },
+                },
+            },
+        ));
+    }
+    blocks
+}
+
+fn projected_blocks(
+    session: &mut ProjectionSession,
+    event: ChatEventInput,
+) -> Vec<ConversationBlock> {
+    project_chat_event(&event, session)
+        .blocks
+        .into_iter()
+        .map(ConversationBlock::from)
+        .collect()
 }

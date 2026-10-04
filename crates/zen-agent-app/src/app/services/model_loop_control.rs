@@ -31,6 +31,31 @@ pub(crate) trait ModelLoopControlRuntimePort: Sync {
 pub(crate) struct ModelLoopControlService;
 
 impl ModelLoopControlService {
+    pub(crate) async fn fail_incomplete_final_answer<R>(
+        runtime: &R,
+        turn_context: &crate::session::cancellation::TurnExecutionContext,
+        executing_task: TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) -> Result<()>
+    where
+        R: ModelLoopControlRuntimePort + ?Sized,
+    {
+        if !turn_context
+            .try_claim_terminal(crate::session::cancellation::TurnTerminalOutcome::Failed)
+        {
+            return Err(anyhow!("turn.terminal_lost"));
+        }
+        const REASON: &str = "model final answer incomplete after repair";
+        if let Err(error) =
+            Self::fail_model_loop_task(runtime, turn_context, executing_task, REASON, task_events)
+                .await
+        {
+            turn_context.quarantine();
+            return Err(error);
+        }
+        Err(anyhow!(REASON))
+    }
+
     pub(crate) async fn fail_exhausted_model_tool_loop<R>(
         runtime: &R,
         input: ModelLoopExhaustedInput,

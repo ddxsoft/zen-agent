@@ -42,6 +42,8 @@ pub struct AppState {
     pub(crate) approval_correlation: Option<ApprovalCorrelation>,
     pub notifications: NotificationQueue,
     pub dirty: DirtyRegions,
+    pub terminal_columns: u16,
+    pub terminal_rows: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -345,6 +347,7 @@ pub struct ContextState {
     pub approval: Option<ApprovalBlock>,
     pub error: Option<ErrorBlock>,
     pub skills: Vec<SkillSummary>,
+    pub scroll_offset: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -369,6 +372,19 @@ pub struct ApprovalUiState {
 }
 
 pub(crate) fn approval_block_is_informed(block: &ApprovalBlock) -> bool {
+    let shell = block.fields.iter().any(|field| {
+        matches!(field.key, "action" | "requested_tool") && field.value == "native.shell.run"
+    });
+    if shell {
+        return block
+            .fields
+            .iter()
+            .any(|field| field.key == "command_reviewable" && field.value == "true")
+            && block
+                .fields
+                .iter()
+                .any(|field| field.key == "command" && !field.value.trim().is_empty());
+    }
     block
         .fields
         .iter()
@@ -616,6 +632,8 @@ impl Default for AppState {
             approval_correlation: None,
             notifications: NotificationQueue::default(),
             dirty: DirtyRegions::ALL,
+            terminal_columns: 0,
+            terminal_rows: 0,
         }
     }
 }

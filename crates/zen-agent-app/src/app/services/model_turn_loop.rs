@@ -212,13 +212,57 @@ impl ModelTurnLoopService {
             match completion.outcome {
                 ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
                     turn_context.checkpoint()?;
+                    let assistant_text = if is_unfinished_final_answer(&assistant_message.content) {
+                        messages.push(assistant_message);
+                        messages.push(ModelMessage::user(
+                            "Your previous response ended with an intention to write the answer. Finish the user-facing answer now. State the actual result directly, in the user's language. Do not include planning or call tools again.",
+                        ));
+                        context_planning_seed = refresh_seed_for_messages(
+                            &context_planning_seed,
+                            &messages,
+                            &CharFallbackContextUnitEstimator,
+                        );
+                        let repaired = Self::prepare_and_execute_model_completion(
+                            runtime,
+                            &turn_context,
+                            &session,
+                            &executing_task,
+                            &messages,
+                            task_events,
+                            &mut next_sequence_no,
+                            PromptExecutionMode::DraftOnlyNoTools,
+                            &context_planning_seed,
+                            &context_evidence_base,
+                        )
+                        .await?;
+                        turn_context.checkpoint()?;
+                        match repaired.completion.outcome {
+                            ChatCompletionOutcome::FinalAssistantMessage { assistant_message }
+                                if !is_unfinished_final_answer(&assistant_message.content) =>
+                            {
+                                assistant_message.content
+                            }
+                            _ => {
+                                ModelLoopControlService::fail_incomplete_final_answer(
+                                    runtime,
+                                    &turn_context,
+                                    executing_task,
+                                    task_events,
+                                )
+                                .await?;
+                                unreachable!("incomplete final failure returns an error");
+                            }
+                        }
+                    } else {
+                        assistant_message.content
+                    };
                     return ModelAssistantCompletionService::complete_final_assistant_model_turn(
                         runtime,
                         FinalAssistantCompletionInput::model_assistant(
                             turn_context,
                             session.clone(),
                             executing_task,
-                            assistant_message.content,
+                            assistant_text,
                         ),
                         task_events,
                         &mut next_sequence_no,
@@ -343,5 +387,67 @@ impl ModelTurnLoopService {
             next_sequence_no,
         )
         .await
+    }
+}
+
+fn is_unfinished_final_answer(content: &str) -> bool {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let last_sentence = trimmed
+        .trim_end_matches(['.', '!', '?', '。', '！', '？', '…'])
+        .rsplit(['.', '!', '?', '。', '！', '？', '\n'])
+        .next()
+        .unwrap_or(trimmed)
+        .trim()
+        .to_ascii_lowercase();
+    let has_colon = last_sentence.contains(':') || last_sentence.contains('：');
+    let ends_with_colon = last_sentence.ends_with(':') || last_sentence.ends_with('：');
+    if (has_colon && !ends_with_colon) || last_sentence.chars().count() > 120 {
+        return false;
+    }
+    [
+        "let me write",
+        "let me explain",
+        "let me summarize",
+        "let me provide",
+        "i should now write",
+        "i need to write",
+        "now i can write",
+        "i'll write",
+        "i'll explain",
+        "i'll summarize",
+        "i will write",
+        "i will explain",
+        "我来解释",
+        "我来总结",
+        "我来写",
+        "让我解释",
+        "让我总结",
+        "接下来我会解释",
+        "下面我会说明",
+    ]
+    .iter()
+    .any(|prefix| last_sentence.starts_with(prefix))
+}
+
+#[cfg(test)]
+mod final_answer_tests {
+    use super::is_unfinished_final_answer;
+
+    #[test]
+    fn unfinished_intentions_in_both_languages_need_repair() {
+        assert!(is_unfinished_final_answer(
+            "The command completed. Let me write a clear explanation."
+        ));
+        assert!(is_unfinished_final_answer("I'll explain..."));
+        assert!(is_unfinished_final_answer("命令已经运行。我来解释一下……"));
+        assert!(is_unfinished_final_answer("I'll explain:"));
+        assert!(is_unfinished_final_answer("我来解释："));
+        assert!(!is_unfinished_final_answer("答案是 27。"));
+        assert!(!is_unfinished_final_answer(
+            "I'll explain: the answer is 27."
+        ));
     }
 }

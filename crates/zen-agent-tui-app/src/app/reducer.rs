@@ -29,8 +29,7 @@ impl Reduction {
 
 pub fn reduce(state: &mut AppState, action: Action) -> Reduction {
     if let Some(reduction) = reduce_modal_input(state, &action) {
-        debug_assert!(state.validate().is_ok());
-        return reduction;
+        return finish_reduction(state, reduction);
     }
     let reduction = match action {
         Action::Bootstrap { watch_mode } => reduce_bootstrap(state, watch_mode),
@@ -43,6 +42,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Reduction {
         Action::Session(action) => reduce_session(state, action),
         Action::Service(action) => reduce_service(state, action),
         Action::EffectCompleted(completion) => reduce_completion(state, completion),
+        Action::Pointer(action) => reduce_pointer(state, action),
         Action::Terminal(TerminalAction::Resized { width, height }) => {
             reduce_terminal_resize(state, width, height)
         }
@@ -67,6 +67,13 @@ pub fn reduce(state: &mut AppState, action: Action) -> Reduction {
         Action::Terminal(TerminalAction::QuitRequested) | Action::Tick(_) => Reduction::unchanged(),
     };
 
+    finish_reduction(state, reduction)
+}
+
+fn finish_reduction(state: &mut AppState, mut reduction: Reduction) -> Reduction {
+    if clamp_context_scroll(state) {
+        reduction.state_changed = true;
+    }
     debug_assert!(state.validate().is_ok());
     reduction
 }
@@ -118,9 +125,11 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
     if batch.scope != state.effect_scope()
         || state.session.selected_session_id.as_deref() != Some(batch.session_id.as_str())
         || state.session.recovery != RecoveryState::Watching
-        || batch.through_sequence <= state.conversation.applied_sequence
     {
         return Reduction::unchanged();
+    }
+    if batch.through_sequence <= state.conversation.applied_sequence {
+        return upgrade_stale_approval_event(state, &batch);
     }
 
     let approval_block = batch.approval.clone();
@@ -190,6 +199,8 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
                             vec![zen_agent_client::ApprovalScopeSnapshot::Once],
                             false,
                         );
+                    } else {
+                        upgrade_pending_approval_block(state, block);
                     }
                 }
             }
@@ -199,6 +210,35 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
 
     state.conversation.applied_sequence = batch.through_sequence;
     Reduction::changed(Vec::new())
+}
+
+fn upgrade_stale_approval_event(state: &mut AppState, batch: &ProjectedServiceBatch) -> Reduction {
+    let Some(update) = batch.approval_event.as_ref() else {
+        return Reduction::unchanged();
+    };
+    if update.kind != ApprovalEventKind::Required {
+        return Reduction::unchanged();
+    }
+    let Some(block) = batch.approval.clone() else {
+        return Reduction::unchanged();
+    };
+    let already_showing = state
+        .approval_correlation
+        .as_ref()
+        .is_some_and(|correlation| {
+            correlation.request_id == update.request_id
+                && correlation.session_id == batch.session_id
+        });
+    if !already_showing || !approval_block_is_informed(&block) {
+        return Reduction::unchanged();
+    }
+    let before = state.approval.clone();
+    upgrade_pending_approval_block(state, block);
+    if state.approval == before {
+        Reduction::unchanged()
+    } else {
+        Reduction::changed(Vec::new())
+    }
 }
 
 fn reduce_sequence_gap(state: &mut AppState, scope: EffectScope, session_id: String) -> Reduction {
@@ -922,10 +962,19 @@ enum ProjectionReplaceMode {
 
 fn replace_session_projection(
     state: &mut AppState,
-    blocks: Vec<ConversationBlock>,
+    mut blocks: Vec<ConversationBlock>,
     applied_sequence: u64,
     mode: ProjectionReplaceMode,
 ) {
+    absorb_context_blocks(state, &blocks);
+    blocks.retain(|block| {
+        !matches!(
+            block,
+            ConversationBlock::TaskStatus(_)
+                | ConversationBlock::ToolCall(_)
+                | ConversationBlock::Approval(_)
+        )
+    });
     state.conversation.scrollback.replace_all(blocks);
     if mode == ProjectionReplaceMode::InitialSessionLoad {
         state.conversation.scrollback.follow_latest();
@@ -933,6 +982,34 @@ fn replace_session_projection(
     state.conversation.applied_sequence = applied_sequence;
     state.dirty.conversation = true;
     state.dirty.status_bar = true;
+}
+
+fn absorb_context_blocks(state: &mut AppState, blocks: &[ConversationBlock]) {
+    let mut changed = false;
+    for block in blocks {
+        match block {
+            ConversationBlock::TaskStatus(block) => {
+                state.context.task = Some(block.clone());
+                changed = true;
+            }
+            ConversationBlock::ToolCall(block) => {
+                state.context.tool = Some(block.clone());
+                changed = true;
+            }
+            ConversationBlock::Approval(block) => {
+                state.context.approval = Some(block.clone());
+                changed = true;
+            }
+            ConversationBlock::Error(block) => {
+                state.context.error = Some(block.clone());
+                changed = true;
+            }
+            _ => {}
+        }
+    }
+    if changed {
+        state.dirty.context = true;
+    }
 }
 
 fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
@@ -1097,10 +1174,16 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
 }
 
 fn reduce_chat(state: &mut AppState, action: ChatAction) -> Reduction {
-    if state.overlay.is_some() {
-        return Reduction::unchanged();
+    if let Some(overlay) = state.overlay {
+        return match (overlay.kind, action) {
+            (OverlayKind::Context, ChatAction::ScrollBy(delta)) => scroll_context(state, delta),
+            _ => Reduction::unchanged(),
+        };
     }
     match action {
+        ChatAction::ScrollBy(delta) if state.focus == FocusTarget::Context => {
+            scroll_context(state, delta)
+        }
         ChatAction::ScrollBy(delta) => scroll_conversation(state, delta),
         ChatAction::FollowLatest => {
             let viewport = &state.conversation.scrollback.viewport;
@@ -1228,6 +1311,8 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
                 move_session_highlight(state, -1)
             }
             (OverlayKind::Sessions, NavigationAction::MoveNext) => move_session_highlight(state, 1),
+            (OverlayKind::Context, NavigationAction::MovePrevious) => scroll_context(state, 1),
+            (OverlayKind::Context, NavigationAction::MoveNext) => scroll_context(state, -1),
             (OverlayKind::Sessions, NavigationAction::Activate) => {
                 activate_session_and_return_to_chat(state)
             }
@@ -1286,7 +1371,7 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
         NavigationAction::MovePrevious => match state.focus {
             FocusTarget::Sessions => move_session_highlight(state, -1),
             FocusTarget::Conversation => scroll_conversation(state, 1),
-            FocusTarget::Context => Reduction::unchanged(),
+            FocusTarget::Context => scroll_context(state, 1),
             FocusTarget::Composer if state.composer.completion.is_some() => {
                 move_completion(state, -1)
             }
@@ -1295,7 +1380,7 @@ fn reduce_navigation(state: &mut AppState, action: NavigationAction) -> Reductio
         NavigationAction::MoveNext => match state.focus {
             FocusTarget::Sessions => move_session_highlight(state, 1),
             FocusTarget::Conversation => scroll_conversation(state, -1),
-            FocusTarget::Context => Reduction::unchanged(),
+            FocusTarget::Context => scroll_context(state, -1),
             FocusTarget::Composer if state.composer.completion.is_some() => {
                 move_completion(state, 1)
             }
@@ -1412,6 +1497,11 @@ fn prepare_session_switch(state: &mut AppState, session_id: String) -> EffectSco
     state.approval = None;
     state.confirmation = None;
     state.approval_correlation = None;
+    state.context.task = None;
+    state.context.tool = None;
+    state.context.approval = None;
+    state.context.error = None;
+    state.context.scroll_offset = 0;
     if matches!(
         state.overlay.map(|overlay| overlay.kind),
         Some(OverlayKind::Approval | OverlayKind::Confirmation)
@@ -2536,6 +2626,9 @@ fn reduce_modal_input(state: &mut AppState, action: &Action) -> Option<Reduction
             Action::Navigation(NavigationAction::Activate) => {
                 Some(reduce_approval(state, ApprovalAction::Submit))
             }
+            Action::Pointer(PointerAction::PrimaryClick { column, row }) => {
+                Some(activate_approval_click(state, *column, *row))
+            }
             Action::Navigation(
                 NavigationAction::Escape
                 | NavigationAction::CloseOverlay
@@ -2583,6 +2676,8 @@ fn install_pending_approval(
         request_id,
         session_id,
     });
+    state.context.approval = Some(block.clone());
+    state.dirty.context = true;
     let selected = if approval_block_is_informed(&block) {
         ApprovalChoice::Approve
     } else {
@@ -2598,6 +2693,24 @@ fn install_pending_approval(
     });
     state.confirmation = None;
     state.overlay = Some(Overlay::new(OverlayKind::Approval, state.focus));
+    state.dirty.overlay = true;
+    state.dirty.context = true;
+    state.dirty.status_bar = true;
+}
+
+fn upgrade_pending_approval_block(state: &mut AppState, block: ApprovalBlock) {
+    let Some(ui) = state.approval.as_mut() else {
+        return;
+    };
+    if ui.posture != ApprovalPosture::AwaitingDecision || !approval_block_is_informed(&block) {
+        return;
+    }
+    if approval_block_is_informed(&ui.block) {
+        return;
+    }
+    ui.block = block.clone();
+    ui.selected = ApprovalChoice::Approve;
+    state.context.approval = Some(block);
     state.dirty.overlay = true;
     state.dirty.context = true;
     state.dirty.status_bar = true;
@@ -2635,6 +2748,7 @@ fn clear_resolved_approval(state: &mut AppState, request_id: &str) {
     state.approval = None;
     state.confirmation = None;
     state.approval_correlation = None;
+    state.context.approval = None;
     if matches!(
         state.overlay.map(|overlay| overlay.kind),
         Some(OverlayKind::Approval | OverlayKind::Confirmation)
@@ -2642,6 +2756,7 @@ fn clear_resolved_approval(state: &mut AppState, request_id: &str) {
         state.overlay = None;
     }
     state.dirty.overlay = true;
+    state.dirty.context = true;
     state.dirty.status_bar = true;
 }
 
@@ -2666,13 +2781,13 @@ fn reduce_approval(state: &mut AppState, action: ApprovalAction) -> Reduction {
         state.dirty.overlay = true;
         return Reduction::changed(Vec::new());
     }
+    let can_approve = crate::widgets::approval_can_approve(state);
     let Some(ui) = state.approval.as_mut() else {
         return Reduction::unchanged();
     };
     match action {
         ApprovalAction::Open => unreachable!("handled above"),
         ApprovalAction::MovePrevious if ui.posture == ApprovalPosture::AwaitingDecision => {
-            let can_approve = ui.can_approve();
             ui.selected = match ui.selected {
                 ApprovalChoice::Approve => ApprovalChoice::Approve,
                 ApprovalChoice::Deny if can_approve => ApprovalChoice::Approve,
@@ -2713,7 +2828,7 @@ fn reduce_approval(state: &mut AppState, action: ApprovalAction) -> Reduction {
         }
         ApprovalAction::Submit if ui.posture == ApprovalPosture::AwaitingDecision => {
             match ui.selected {
-                ApprovalChoice::Approve if ui.can_approve() => {
+                ApprovalChoice::Approve if can_approve => {
                     submit_approval_decision(state, ApprovalDecision::Approve)
                 }
                 ApprovalChoice::Approve => Reduction::unchanged(),
@@ -2722,7 +2837,6 @@ fn reduce_approval(state: &mut AppState, action: ApprovalAction) -> Reduction {
             }
         }
         ApprovalAction::Retry => {
-            let can_approve = ui.can_approve();
             let ApprovalPosture::Failed { decision } = ui.posture else {
                 return Reduction::unchanged();
             };
@@ -2981,6 +3095,53 @@ fn scroll_conversation(state: &mut AppState, delta: i32) -> Reduction {
     Reduction::changed(Vec::new())
 }
 
+fn scroll_context(state: &mut AppState, delta: i32) -> Reduction {
+    let offset = state.context.scroll_offset;
+    let max = context_scroll_limit(state).unwrap_or(0);
+    let offset_at_limit = offset.min(max);
+    let next = if delta >= 0 {
+        offset_at_limit.saturating_sub(u16::try_from(delta.unsigned_abs()).unwrap_or(u16::MAX))
+    } else {
+        offset_at_limit
+            .saturating_add(u16::try_from(delta.unsigned_abs()).unwrap_or(u16::MAX))
+            .min(max)
+    };
+    if next == offset {
+        return Reduction::unchanged();
+    }
+    state.context.scroll_offset = next;
+    state.dirty.context = true;
+    Reduction::changed(Vec::new())
+}
+
+fn context_scroll_limit(state: &AppState) -> Option<u16> {
+    let layout = crate::layout::ChatLayout::compute(
+        ratatui::layout::Rect::new(0, 0, state.terminal_columns, state.terminal_rows),
+        &crate::layout::LayoutContext {
+            overlay: state.overlay.map(|overlay| overlay.kind),
+        },
+    );
+    layout
+        .context
+        .map(|area| crate::widgets::context_max_scroll_offset(state, area))
+}
+
+fn clamp_context_scroll(state: &mut AppState) -> bool {
+    if state.context.scroll_offset == 0 {
+        return false;
+    }
+    let Some(max) = context_scroll_limit(state) else {
+        return false;
+    };
+    let clamped = state.context.scroll_offset.min(max);
+    if clamped == state.context.scroll_offset {
+        return false;
+    }
+    state.context.scroll_offset = clamped;
+    state.dirty.context = true;
+    true
+}
+
 fn selected_summary_index(state: &AppState) -> Option<usize> {
     let selected = state.session.selected_session_id.as_deref()?;
     state
@@ -2990,7 +3151,38 @@ fn selected_summary_index(state: &AppState) -> Option<usize> {
         .position(|summary| summary.session_id == selected)
 }
 
+fn reduce_pointer(state: &mut AppState, action: PointerAction) -> Reduction {
+    match action {
+        PointerAction::PrimaryClick { column, row } if state.approval.is_some() => {
+            activate_approval_click(state, column, row)
+        }
+        PointerAction::PrimaryClick { .. } => Reduction::unchanged(),
+    }
+}
+
+fn activate_approval_click(state: &mut AppState, column: u16, row: u16) -> Reduction {
+    let Some(choice) = crate::widgets::approval_choice_at(state, column, row) else {
+        return Reduction::unchanged();
+    };
+    if let Some(approval) = state.approval.as_mut() {
+        approval.selected = choice;
+    }
+    reduce_approval(state, ApprovalAction::Submit)
+}
+
 fn reduce_terminal_resize(state: &mut AppState, width: u16, height: u16) -> Reduction {
+    state.terminal_columns = width;
+    state.terminal_rows = height;
+    if state.approval.is_some() {
+        if !crate::widgets::approval_can_approve(state) {
+            if let Some(approval) = state.approval.as_mut() {
+                if approval.selected == ApprovalChoice::Approve {
+                    approval.selected = ApprovalChoice::Deny;
+                }
+            }
+        }
+        state.dirty.overlay = true;
+    }
     let layout = crate::layout::ChatLayout::compute(
         ratatui::layout::Rect::new(0, 0, width, height),
         &crate::layout::LayoutContext {

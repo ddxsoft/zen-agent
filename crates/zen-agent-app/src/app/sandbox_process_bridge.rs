@@ -210,6 +210,10 @@ impl SandboxProcessBridge {
                 "shell_host": backend.as_str(),
                 "shell_classification": "sandboxed_opaque",
                 "shell_reason_code": "sandbox.opaque_shell",
+                "sandbox_working_directory": "/workspace",
+                "workspace_view": "isolated_snapshot",
+                "host_absolute_paths_available": false,
+                "workspace_path_hint": "Use relative paths under /workspace. Large workspaces contain only the explicitly declared workspace_files; host absolute paths are not mounted.",
             })
             .to_string(),
         ))

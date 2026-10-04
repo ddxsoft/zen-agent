@@ -1,14 +1,23 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::backend::TestBackend;
+use ratatui::layout::Rect;
+use ratatui::Terminal;
 use zen_agent_client::snapshots::RuntimeEventSnapshot;
 use zen_agent_tui_app::app::{
-    reduce, Action, AppState, ChatAction, ComposerAction, NavigationAction, OverlayKind,
-    ServiceAction, TerminalAction, WatchMode,
+    reduce, Action, AppState, ApprovalDecision, ChatAction, ComposerAction, NavigationAction,
+    OverlayKind, ServiceAction, TerminalAction, WatchMode,
 };
+use zen_agent_tui_app::effect::EffectKind;
 use zen_agent_tui_app::input::{map_key_event, map_paste, ActionRegistry};
+use zen_agent_tui_app::layout::{ChatLayout, LayoutContext};
+use zen_agent_tui_app::preview::map_terminal_event;
 use zen_agent_tui_app::runtime::{
     classify_safe_runtime_event, RuntimeInput, ScopedServiceBatch, SequenceOutcome,
     SequenceProcessor,
 };
+use zen_agent_tui_app::terminal::{BorderSet, TerminalCapabilities};
+use zen_agent_tui_app::theme::{ColorDepth, Theme};
+use zen_agent_tui_app::widgets::{render_shell_regions, RenderContext};
 
 const SESSION_ID: &str = "session-1";
 const REQUEST_ID: &str = "approval-request-input";
@@ -48,6 +57,51 @@ fn approval_state() -> AppState {
         Action::Service(ServiceAction::EventsApplied(batch)),
     );
     state
+}
+
+fn rendered_symbols(state: &AppState, width: u16, height: u16) -> Vec<String> {
+    let layout = ChatLayout::compute(
+        Rect::new(0, 0, width, height),
+        &LayoutContext {
+            overlay: state.overlay.map(|overlay| overlay.kind),
+        },
+    );
+    let registry = ActionRegistry;
+    let context = RenderContext {
+        capabilities: TerminalCapabilities {
+            stdout_is_terminal: true,
+            unicode: false,
+            border_set: BorderSet::Ascii,
+            color_depth: ColorDepth::NoColor,
+        },
+        theme: Theme::default_dark(),
+        registry: &registry,
+        workspace_label: "workspace",
+        endpoint_label: "endpoint",
+    };
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+    terminal
+        .draw(|frame| render_shell_regions(frame, state, &layout, &context))
+        .expect("draw");
+    let width = usize::from(width);
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .chunks(width)
+        .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+        .collect()
+}
+
+fn word_cell(rows: &[String], word: &str) -> Option<(u16, u16)> {
+    rows.iter().enumerate().find_map(|(row, line)| {
+        line.find(word).map(|column| {
+            (
+                u16::try_from(column).expect("column"),
+                u16::try_from(row).expect("row"),
+            )
+        })
+    })
 }
 
 fn mapped_action(key: KeyEvent) -> Action {
@@ -107,6 +161,47 @@ fn approval_layer_keeps_escape_ctrl_c_ctrl_q_semantics_explicit() {
             KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL),
         ),
         Some(RuntimeInput::Terminal(TerminalAction::QuitRequested))
+    );
+}
+
+#[test]
+fn clicking_deny_selects_it_and_submits_the_decision() {
+    let mut state = approval_state();
+    let width = 100;
+    let height = 28;
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized { width, height }),
+    );
+    let rows = rendered_symbols(&state, width, height);
+    let (column, row) = word_cell(&rows, "Deny").expect("Deny stays visible in the approval layer");
+    let event = crossterm::event::Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+    let Some(RuntimeInput::Action(action)) = map_terminal_event(event) else {
+        panic!("approval choice click must become an action");
+    };
+    let reduction = reduce(&mut state, action);
+    let decision = reduction
+        .effects
+        .iter()
+        .find_map(|effect| match &effect.kind {
+            EffectKind::RespondApproval { decision, .. } => Some(*decision),
+            _ => None,
+        });
+    assert_eq!(decision, Some(ApprovalDecision::Deny));
+    assert!(
+        matches!(
+            state.approval.as_ref().map(|approval| approval.posture),
+            Some(zen_agent_tui_app::app::ApprovalPosture::Submitting {
+                decision: ApprovalDecision::Deny,
+                ..
+            })
+        ),
+        "clicking Deny must submit and leave the layer in flight"
     );
 }
 

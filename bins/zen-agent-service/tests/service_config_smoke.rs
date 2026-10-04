@@ -1516,3 +1516,62 @@ fn model_reliability_rejects_unsafe_or_unbounded_profiles_before_provider_build(
     assert!(error.to_string().contains("api_key"));
     Ok(())
 }
+
+#[test]
+fn session_tool_budget_defaults_to_unlimited_and_accepts_a_positive_cap() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+
+    let omitted = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    assert_eq!(omitted.session_tool_budget, None);
+
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+      "bind_address":"127.0.0.1:50051",
+      "session_tool_budget": null,
+      "chat_model":{"provider":"stub"}
+    }"#,
+    )?;
+    let explicit_null = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    assert_eq!(explicit_null.session_tool_budget, None);
+
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+      "bind_address":"127.0.0.1:50051",
+      "session_tool_budget": 64,
+      "chat_model":{"provider":"stub"}
+    }"#,
+    )?;
+    let capped = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    assert_eq!(capped.session_tool_budget, Some(64));
+
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+      "bind_address":"127.0.0.1:50051",
+      "session_tool_budget": 0,
+      "chat_model":{"provider":"stub"}
+    }"#,
+    )?;
+    let error =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+            .expect_err("zero session tool budget must fail");
+    assert!(error.to_string().contains("session_tool_budget"));
+    Ok(())
+}

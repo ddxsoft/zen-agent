@@ -21,6 +21,9 @@ use crate::theme::{Theme, ThemeRole};
 
 pub use header::safe_endpoint_label;
 
+pub(crate) use approval::{approval_can_approve, approval_choice_at};
+pub(crate) use context::max_scroll_offset as context_max_scroll_offset;
+
 pub struct RenderContext<'a> {
     pub capabilities: TerminalCapabilities,
     pub theme: Theme,

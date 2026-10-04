@@ -707,6 +707,14 @@ fn submit_approval_block() -> ApprovalBlock {
                 key: "target",
                 value: "cargo test".to_owned(),
             },
+            PresentationField {
+                key: "command_reviewable",
+                value: "true".to_owned(),
+            },
+            PresentationField {
+                key: "command",
+                value: "cargo test".to_owned(),
+            },
         ],
     }
 }

@@ -11,7 +11,7 @@ use uuid::Uuid;
 use zen_agent_domain::{
     evaluate_memory_archivist_threshold, ApprovalRememberedDecisionAppliedPayload,
     ApprovalRememberedDecisionRejectedPayload, ApprovalRequestId, ApprovalRequestRecord,
-    ApprovalRequestState, ApprovalRequiredPayload, ApprovalResolvedPayload,
+    ApprovalRequestState, ApprovalRequiredPayload, ApprovalResolvedPayload, ApprovalSafetyContext,
     AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobId,
     BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobScheduledPayload,
     BackgroundJobStartedPayload, ContextSignalEmittedPayload, LearningIntentReviewState,
@@ -340,7 +340,32 @@ impl TaskService {
         approval_request_id: String,
     ) -> Result<Option<ApprovalRequestSnapshot>> {
         if let Some(scoped) = &self.deps.scoped_approvals {
-            if let Some(projection) = scoped.get_projection(&approval_request_id).await? {
+            if let Some(record) = scoped.get_scoped_request(&approval_request_id).await? {
+                let mut projection = scoped_compatibility_projection(&record);
+                if record.tool_name == "native.shell.run" {
+                    let events = self.deps.journal.list(&record.session_id).await?;
+                    if let Some(command) = matching_shell_approval_command(
+                        &events,
+                        &approval_request_id,
+                        &projection.task_id,
+                        &record.session_id,
+                        &record.turn_id,
+                        &record.tool_call_id,
+                    ) {
+                        projection.safety_context = Some(ApprovalSafetyContext {
+                            command: Some(command),
+                            path: None,
+                            workspace_root: None,
+                            authorization_root: None,
+                            working_directory: None,
+                            sandbox_profile_name: record.backend.as_str().to_owned(),
+                            estimated_tool_units: 0,
+                            risk_reason: projection.reason.clone(),
+                            pattern_key: String::new(),
+                            operator_explanation: projection.requested_action.clone(),
+                        });
+                    }
+                }
                 return Ok(Some(projection));
             }
         }
@@ -1200,6 +1225,7 @@ impl TaskService {
         let effect_already_succeeded = scoped.brokered_output_apply_succeeded(&record).await?;
         if !effect_already_succeeded {
             let now = OffsetDateTime::now_utc();
+            let expected_breaker_epoch = scoped.current_breaker_epoch().await?;
             let prepared = bridge
                 .prepare_brokered_output_approval(
                     binding.candidate().clone(),
@@ -1210,7 +1236,7 @@ impl TaskService {
                         task_id: resolution.task.task_id.0.to_string(),
                         origin: record.origin,
                         ttl_policy: scoped.ttl_policy().clone(),
-                        expected_breaker_epoch: 0,
+                        expected_breaker_epoch,
                         cancellation: resolution
                             .turn_context
                             .as_ref()
@@ -3475,6 +3501,12 @@ impl ApprovalCommands for TaskService {
         let event = scoped
             .approval_required_projection(&input.request_id)
             .await?
+            .map(|event| {
+                crate::app::scoped_approval_handoff::with_operator_shell_command(
+                    event,
+                    input.command.clone(),
+                )
+            })
             .ok_or_else(|| anyhow!("approval request not found"))?;
         anyhow::ensure!(
             projection.task_id == input.task.task_id.0.to_string()
@@ -3870,6 +3902,94 @@ fn normalized_output_workspace_root(path: &std::path::Path) -> String {
     text.strip_prefix(r"\\?\")
         .unwrap_or(text.as_ref())
         .replace('\\', "/")
+}
+
+fn matching_shell_approval_command(
+    events: &[RuntimeEventRecord],
+    request_id: &str,
+    task_id: &str,
+    session_id: &zen_agent_domain::SessionId,
+    turn_id: &str,
+    tool_call_id: &str,
+) -> Option<String> {
+    events.iter().rev().find_map(|event| {
+        if event.event_kind != RuntimeEventKind::ApprovalRequired || event.session_id != *session_id
+        {
+            return None;
+        }
+        let payload = serde_json::from_str::<ApprovalRequiredPayload>(&event.payload_json).ok()?;
+        if payload.approval_request_id != request_id
+            || payload.task_id != task_id
+            || payload.session_id != session_id.0.to_string()
+            || payload.turn_id != turn_id
+            || payload.tool_call_id != tool_call_id
+            || payload.requested_action != "native.shell.run"
+        {
+            return None;
+        }
+        payload.command.filter(|command| {
+            !command.is_empty() && command.len() <= 4096 && !command.chars().any(char::is_control)
+        })
+    })
+}
+
+#[cfg(test)]
+mod shell_approval_reconnect_tests {
+    use super::*;
+    use zen_agent_domain::{RuntimeEventId, SessionId};
+
+    #[test]
+    fn command_requires_matching_persisted_approval_event() {
+        let session_id = SessionId(Uuid::new_v4());
+        let event = RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: session_id.clone(),
+            sequence_no: 3,
+            event_kind: RuntimeEventKind::ApprovalRequired,
+            payload_json: serde_json::json!({
+                "approval_request_id": "request-1",
+                "task_id": "task-1",
+                "session_id": session_id.0.to_string(),
+                "turn_id": "turn-1",
+                "tool_call_id": "call-1",
+                "requested_action": "native.shell.run",
+                "reason": "sandbox.opaque_shell",
+                "command": "python3 guess_number.py",
+                "path": null,
+                "workspace_root": null,
+                "sandbox_profile_name": "docker",
+                "estimated_tool_units": 0,
+                "risk_reason": "sandbox.opaque_shell",
+                "pattern_key": "",
+                "operator_explanation": "native.shell.run"
+            })
+            .to_string(),
+            recorded_at: OffsetDateTime::now_utc(),
+        };
+        let events = [event];
+        assert_eq!(
+            matching_shell_approval_command(
+                &events,
+                "request-1",
+                "task-1",
+                &session_id,
+                "turn-1",
+                "call-1"
+            ),
+            Some("python3 guess_number.py".to_owned())
+        );
+        assert_eq!(
+            matching_shell_approval_command(
+                &events,
+                "request-2",
+                "task-1",
+                &session_id,
+                "turn-1",
+                "call-1"
+            ),
+            None
+        );
+    }
 }
 
 #[cfg(test)]

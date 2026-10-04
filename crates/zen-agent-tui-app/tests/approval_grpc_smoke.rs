@@ -22,7 +22,7 @@ use zen_agent_proto::control::{
 };
 use zen_agent_tui_app::app::{
     reduce, Action, AppState, ApprovalAction, ApprovalDecision, ApprovalPosture, ServiceAction,
-    WatchMode,
+    TerminalAction, WatchMode,
 };
 use zen_agent_tui_app::effect::{
     Effect, EffectCompletion, EffectFailureCode, EffectHandler, EffectId, EffectKind, EffectResult,
@@ -228,6 +228,13 @@ fn scope() -> EffectScope {
 
 fn selected_state() -> AppState {
     let mut state = AppState::default();
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 100,
+            height: 28,
+        }),
+    );
     state.session.selected_session_id = Some(SESSION_ID.to_owned());
     apply_required(&mut state);
     state
@@ -274,9 +281,9 @@ fn submit(state: &mut AppState) -> Effect {
 async fn approve_and_deny_call_real_grpc_once_with_typed_decision() -> Result<(), Box<dyn Error>> {
     let fixture = GrpcFixture::start().await?;
 
-    for (id, decision, expected) in [
-        (1, ApprovalDecision::Approve, "APPROVED"),
-        (2, ApprovalDecision::Deny, "DENIED"),
+    for (id, decision, expected, expected_note) in [
+        (1, ApprovalDecision::Approve, "approve", "Approved from TUI"),
+        (2, ApprovalDecision::Deny, "deny", "Denied from TUI"),
     ] {
         let completion = fixture.respond(id, decision).await;
         assert!(matches!(
@@ -288,7 +295,23 @@ async fn approve_and_deny_call_real_grpc_once_with_typed_decision() -> Result<()
         assert_eq!(request.approval_request_id, REQUEST_ID);
         assert_eq!(request.decision, expected);
         assert_eq!(request.approval_scope, ApprovalScopeValue::Once as i32);
-        assert!(request.note.is_empty());
+        assert_eq!(request.note, expected_note);
+        let correlated = !request.session_id.is_empty()
+            && !request.turn_id.is_empty()
+            && !request.tool_call_id.is_empty()
+            && !request.request_id.is_empty();
+        let uncorrelated = request.session_id.is_empty()
+            && request.turn_id.is_empty()
+            && request.tool_call_id.is_empty()
+            && request.request_id.is_empty();
+        assert!(
+            correlated || uncorrelated,
+            "approval response must not send a partial correlation, got session={} turn={} tool={} request={}",
+            request.session_id,
+            request.turn_id,
+            request.tool_call_id,
+            request.request_id
+        );
         assert_eq!(captured.len(), id as usize);
     }
     Ok(())

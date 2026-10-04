@@ -579,7 +579,11 @@ async fn builtin_tool_output_compactor_summarizes_verbose_shell_output() -> Resu
                 "stdout": "line\n".repeat(500),
                 "stderr": "",
                 "stdout_truncated": false,
-                "stderr_truncated": false
+                "stderr_truncated": false,
+                "sandbox_working_directory": "/workspace",
+                "workspace_view": "isolated_snapshot",
+                "host_absolute_paths_available": false,
+                "workspace_path_hint": "Use relative paths under /workspace."
             })
             .to_string(),
             reduction_policy: zen_agent_domain::ContextReductionPolicy::default(),
@@ -590,6 +594,14 @@ async fn builtin_tool_output_compactor_summarizes_verbose_shell_output() -> Resu
     assert_eq!(
         result.evidence.rule,
         ToolOutputCompactionRule::ShellOutputHeadTail
+    );
+    let compacted: serde_json::Value = serde_json::from_str(&result.compacted_output_json)?;
+    assert_eq!(compacted["sandbox_working_directory"], "/workspace");
+    assert_eq!(compacted["workspace_view"], "isolated_snapshot");
+    assert_eq!(compacted["host_absolute_paths_available"], false);
+    assert_eq!(
+        compacted["workspace_path_hint"],
+        "Use relative paths under /workspace."
     );
     Ok(())
 }

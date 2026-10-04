@@ -7,7 +7,8 @@ use zen_agent_presentation::{
 use zen_agent_tui_app::app::{ConversationBlock, FoldPolicy, WatchMode};
 use zen_agent_tui_app::effect::{EffectId, EffectScope};
 use zen_agent_tui_app::runtime::{
-    classify_safe_runtime_event, ScopedServiceBatch, SequenceOutcome, SequenceProcessor,
+    classify_safe_runtime_event, session_status_blocks, ScopedServiceBatch, SequenceOutcome,
+    SequenceProcessor,
 };
 
 fn meta(id: &str) -> BlockMeta {
@@ -126,7 +127,7 @@ fn event(
 }
 
 #[test]
-fn tool_task_and_approval_update_context_and_conversation_from_one_typed_batch() {
+fn tool_task_and_approval_update_context_without_entering_conversation() {
     let scope = EffectScope {
         generation: 1,
         session_id: Some("session-1".to_owned()),
@@ -154,6 +155,7 @@ fn tool_task_and_approval_update_context_and_conversation_from_one_typed_batch()
                     task_id: "task-1".to_owned(),
                     from_state: "PENDING".to_owned(),
                     to_state: "RUNNING".to_owned(),
+                    reason: String::new(),
                 },
             ),
             event(
@@ -169,18 +171,12 @@ fn tool_task_and_approval_update_context_and_conversation_from_one_typed_batch()
     let SequenceOutcome::Applied(batch) = outcome else {
         panic!("expected applied typed batch");
     };
-    assert!(batch
-        .conversation
-        .iter()
-        .any(|block| matches!(block, ConversationBlock::ToolCall(_))));
-    assert!(batch
-        .conversation
-        .iter()
-        .any(|block| matches!(block, ConversationBlock::TaskStatus(_))));
-    assert!(batch
-        .conversation
-        .iter()
-        .any(|block| matches!(block, ConversationBlock::Approval(_))));
+    assert!(!batch.conversation.iter().any(|block| matches!(
+        block,
+        ConversationBlock::ToolCall(_)
+            | ConversationBlock::TaskStatus(_)
+            | ConversationBlock::Approval(_)
+    )));
     assert!(batch.tool.is_some());
     assert!(batch.task.is_some());
     assert!(batch.approval.is_some());
@@ -200,7 +196,7 @@ fn runtime_event(sequence_no: u64, event_type: &str, payload_json: &str) -> Runt
     }
 }
 
-fn apply_events(events: Vec<RuntimeEventSnapshot>) -> Vec<ConversationBlock> {
+fn apply_batch(events: Vec<RuntimeEventSnapshot>) -> zen_agent_tui_app::app::ProjectedServiceBatch {
     let scope = EffectScope {
         generation: 1,
         session_id: Some("session-1".to_owned()),
@@ -217,7 +213,11 @@ fn apply_events(events: Vec<RuntimeEventSnapshot>) -> Vec<ConversationBlock> {
     let SequenceOutcome::Applied(batch) = outcome else {
         panic!("expected applied batch");
     };
-    batch.conversation
+    batch
+}
+
+fn apply_events(events: Vec<RuntimeEventSnapshot>) -> Vec<ConversationBlock> {
+    apply_batch(events).conversation
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn user_prompt_and_assistant_delta_render_as_message_bodies() {
 }
 
 #[test]
-fn unclassified_runtime_events_do_not_fill_conversation_with_omitted() {
+fn runtime_control_events_do_not_fill_the_conversation() {
     let conversation = apply_events(vec![
         runtime_event(1, "ModelCallStarted", "{}"),
         runtime_event(
@@ -257,10 +257,181 @@ fn unclassified_runtime_events_do_not_fill_conversation_with_omitted() {
         runtime_event(3, "AssistantTurnCompleted", "{}"),
     ]);
 
-    assert!(!conversation
+    assert!(conversation.is_empty());
+}
+
+#[test]
+fn completed_turn_replaces_unfinished_stream_text_with_final_answer() {
+    let conversation = apply_events(vec![
+        runtime_event(
+            1,
+            "AssistantDelta",
+            r#"{"stream_id":"custom-stream","delta_text":"Let me write a clear explanation."}"#,
+        ),
+        runtime_event(
+            2,
+            "AssistantTurnCompleted",
+            r#"{"task_id":"task-1","turn_id":"turn-1","assistant_text":"命令已执行。"}"#,
+        ),
+    ]);
+    let answers = conversation
         .iter()
-        .any(|block| matches!(block, ConversationBlock::Unknown(_))));
-    assert!(conversation
+        .filter_map(|block| match block {
+            ConversationBlock::Assistant(message) => Some(message.text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(answers, vec!["命令已执行。"]);
+}
+
+#[test]
+fn completed_turns_keep_separate_answers_in_one_session() {
+    let conversation = apply_events(vec![
+        runtime_event(
+            1,
+            "AssistantDelta",
+            r#"{"task_id":"task-1","turn_id":"turn-1","delta_text":"old draft"}"#,
+        ),
+        runtime_event(
+            2,
+            "AssistantTurnCompleted",
+            r#"{"task_id":"task-1","turn_id":"turn-1","assistant_text":"第一轮答案。"}"#,
+        ),
+        runtime_event(
+            3,
+            "AssistantDelta",
+            r#"{"task_id":"task-2","turn_id":"turn-2","delta_text":"second draft"}"#,
+        ),
+        runtime_event(
+            4,
+            "AssistantTurnCompleted",
+            r#"{"task_id":"task-2","turn_id":"turn-2","assistant_text":"第二轮答案。"}"#,
+        ),
+    ]);
+    let answers = conversation
         .iter()
-        .any(|block| matches!(block, ConversationBlock::Notice(_))));
+        .filter_map(|block| match block {
+            ConversationBlock::Assistant(message) => Some(message.text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(answers, vec!["第一轮答案。", "第二轮答案。"]);
+}
+
+#[test]
+fn failed_tool_completion_is_available_in_the_context_snapshot() {
+    let batch = apply_batch(vec![runtime_event(
+        1,
+        "ToolCallCompleted",
+        r#"{"tool_call_id":"call-1","task_id":"task-1","turn_id":"turn-1","tool_name":"native.git.status","outcome":"FAILED","output_json":"{\"error\":\"RAW_TOOL_SECRET\"}","output_projection_json":"{\"error\":\"sandbox.backend_unavailable\"}"}"#,
+    )]);
+
+    let block = batch.tool.expect("tool state must be available in Context");
+    assert_eq!(block.tool_name, "native.git.status");
+    assert_eq!(block.state, "FAILED");
+    assert!(
+        block.summary.contains("sandbox.backend_unavailable"),
+        "summary should name the failure reason, got {}",
+        block.summary
+    );
+    assert!(!block.summary.contains("RAW_TOOL_SECRET"));
+}
+
+#[test]
+fn failed_tool_never_uses_raw_output_as_context_reason() {
+    let batch = apply_batch(vec![runtime_event(
+        1,
+        "ToolCallCompleted",
+        r#"{"tool_call_id":"call-1","task_id":"task-1","tool_name":"native.git.status","outcome":"FAILED","output_json":"{\"error\":\"RAW_TOOL_SECRET\"}"}"#,
+    )]);
+    let tool = batch.tool.expect("tool status");
+    assert!(!tool.summary.contains("RAW_TOOL_SECRET"));
+    assert!(tool.summary.contains("tool execution failed"));
+}
+
+#[test]
+fn loaded_tool_status_uses_generic_failure_reason() {
+    let blocks = session_status_blocks(
+        "session-1",
+        "task-1",
+        "EXECUTING",
+        "native.git.status",
+        "FAILED",
+    );
+    assert!(blocks.iter().any(|block| matches!(
+        block,
+        ConversationBlock::ToolCall(tool)
+            if tool.summary == "native.git.status tool execution failed"
+    )));
+}
+
+#[test]
+fn failed_task_transition_keeps_the_budget_reason_in_context() {
+    let batch = apply_batch(vec![runtime_event(
+        1,
+        "TaskStateChanged",
+        r#"{"task_id":"task-1","from_state":"EXECUTING","to_state":"FAILED","reason":"tool budget exceeded"}"#,
+    )]);
+
+    let block = batch.task.expect("task state must be available in Context");
+    assert_eq!(block.state, "FAILED");
+    assert!(
+        block
+            .fields
+            .iter()
+            .any(|field| field.key == "reason" && field.value == "tool budget exceeded"),
+        "Context should retain the task failure reason, got {:?}",
+        block.fields
+    );
+}
+
+#[test]
+fn task_reason_decodes_json_escapes_and_rejects_incomplete_payload() {
+    let valid = classify_safe_runtime_event(&runtime_event(
+        1,
+        "TaskStateChanged",
+        r#"{"task_id":"task-1","from_state":"PENDING","to_state":"FAILED","reason":"line\n\u4e2d"}"#,
+    ));
+    assert!(matches!(
+        valid.payload,
+        zen_agent_presentation::ChatEventPayload::TaskStateChanged { reason, .. }
+            if reason == "line\n中"
+    ));
+
+    let incomplete = classify_safe_runtime_event(&runtime_event(
+        2,
+        "TaskStateChanged",
+        r#"{"task_id":"task-1","from_state":"PENDING","to_state":"FAILED""#,
+    ));
+    assert!(matches!(
+        incomplete.payload,
+        zen_agent_presentation::ChatEventPayload::Malformed { .. }
+    ));
+}
+
+#[test]
+fn task_and_tool_runtime_events_fill_the_context_snapshot() {
+    let batch = apply_batch(vec![
+        runtime_event(
+            1,
+            "TaskStateChanged",
+            r#"{"task_id":"task-1","from_state":"PLANNED","to_state":"EXECUTING","reason":"starting inline execution"}"#,
+        ),
+        runtime_event(
+            2,
+            "ToolCallStarted",
+            r#"{"tool_call_id":"call-1","task_id":"task-1","turn_id":"turn-1","tool_name":"native.git.status"}"#,
+        ),
+    ]);
+
+    let task = batch
+        .task
+        .expect("context snapshot must keep the current task");
+    assert_eq!(task.task_id, "task-1");
+    assert_eq!(task.state, "EXECUTING");
+    let tool = batch
+        .tool
+        .expect("context snapshot must keep the current tool");
+    assert_eq!(tool.tool_name, "native.git.status");
+    assert_eq!(tool.state, "STARTED");
 }

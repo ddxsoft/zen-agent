@@ -574,6 +574,12 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
     assert_eq!(shell[0].name, "native.shell.run");
     assert!(shell[0].is_high_frequency);
     assert!(shell[0].requires_approval_hint);
+    assert!(shell[0].input_schema.requires_field("command"));
+    assert!(shell[0]
+        .input_schema
+        .optional_fields
+        .iter()
+        .any(|field| field.name == "repeat_reason" && field.value_type == "string"));
     Ok(())
 }
 
@@ -620,10 +626,6 @@ async fn runtime_resolves_visible_tools_from_composite_registry() -> Result<()> 
             "native.shell.run",
             "native.fs.edit",
             "native.fs.patch",
-            "native.git.status",
-            "native.git.log",
-            "native.git.diff",
-            "native.git.show",
             "memory.recall_on_demand",
             "legacy.echo",
         ]
@@ -656,10 +658,6 @@ async fn visible_tools_preserve_existing_high_frequency_subset() -> Result<()> {
             "native.shell.run",
             "native.fs.edit",
             "native.fs.patch",
-            "native.git.status",
-            "native.git.log",
-            "native.git.diff",
-            "native.git.show",
         ]
     );
     Ok(())
@@ -674,7 +672,7 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
     let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
 
     assert_eq!(diagnostics.registered_tool_count, 17);
-    assert_eq!(diagnostics.visible_tool_count, 15);
+    assert_eq!(diagnostics.visible_tool_count, 11);
     assert_eq!(diagnostics.conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,
@@ -698,6 +696,13 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
     assert_eq!(fs_read.toolset, "filesystem");
     assert_eq!(fs_read.visibility_reason_code, "VISIBLE");
     assert!(fs_read.model_visible);
+    let git_status = diagnostics
+        .tools
+        .iter()
+        .find(|tool| tool.name == "native.git.status")
+        .expect("git status diagnostics");
+    assert!(!git_status.model_visible);
+    assert_eq!(git_status.visibility_reason_code, "FILTERED_UNAVAILABLE");
     assert!(diagnostics.tools.iter().any(|tool| {
         tool.name == "native.fs.list"
             && tool.category == "filesystem"

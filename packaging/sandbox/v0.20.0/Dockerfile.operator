@@ -1,0 +1,13 @@
+# Local operator image. The published v0.20.0 contract image stays scratch.
+# BusyBox and Python come from the local Alpine toolchain stage. The final
+# stage is scratch so upstream OCI labels and ENV do not enter the image
+# config. Startup checks require an exact label set and Env equal to PATH=.
+FROM rust:1.91.1-alpine3.22 AS runtime
+RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories \
+    && apk add --no-cache python3 \
+    && rm -rf /var/cache/apk/*
+FROM scratch
+COPY --from=runtime / /
+COPY zen-agent-sandbox-init /usr/local/bin/zen-agent-sandbox-init
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/zen-agent-sandbox-init","--protocol","v1"]

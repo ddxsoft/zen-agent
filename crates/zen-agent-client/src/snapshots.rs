@@ -240,7 +240,14 @@ impl RuntimeEventSnapshot {
                 task_id: optional_string("task_id").unwrap_or_default(),
                 approval_state: optional_string("approval_state")
                     .unwrap_or_else(|| "PENDING".to_owned()),
-                requested_action: optional_string("requested_action").unwrap_or_default(),
+                requested_action: {
+                    let requested = optional_string("requested_action").unwrap_or_default();
+                    if requested.trim().is_empty() {
+                        optional_string("operator_explanation").unwrap_or_default()
+                    } else {
+                        requested
+                    }
+                },
                 reason: optional_string("reason").unwrap_or_default(),
                 resolution_note: String::new(),
                 command: optional_string("command"),
@@ -286,6 +293,19 @@ impl RuntimeEventSnapshot {
         let stream_id = value
             .get("stream_id")
             .and_then(|item| item.as_str())
+            .filter(|id| !id.is_empty())
+            .or_else(|| {
+                value
+                    .get("turn_id")
+                    .and_then(|item| item.as_str())
+                    .filter(|id| !id.is_empty())
+            })
+            .or_else(|| {
+                value
+                    .get("task_id")
+                    .and_then(|item| item.as_str())
+                    .filter(|id| !id.is_empty())
+            })
             .unwrap_or("turn-default");
         Ok(AssistantDeltaSnapshot {
             stream_id: stream_id.to_owned(),

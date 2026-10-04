@@ -292,8 +292,14 @@ impl StaticNativeToolRegistry {
                 .with_default_compaction_rule("filesystem_grep_summary"),
                 ToolSpec::native(
                     "native.shell.run",
-                    "Run a bounded non-interactive shell command from the workspace root.",
-                    ToolInputSchema::object(vec![("command".to_owned(), "string".to_owned())]),
+                    "Run a bounded non-interactive shell command in an isolated /workspace snapshot. Host absolute paths are unavailable. For large workspaces, workspace_files is required: list every relative file the command may read, including script imports and data, using shell quoting for names with spaces. Set workspace_files to an empty string only when no workspace files are needed. A successful identical command in the same task is not run twice unless repeat_reason explains why a fresh run is needed; each fresh run requires approval.",
+                    ToolInputSchema::object_with_optional(
+                        vec![("command".to_owned(), "string".to_owned())],
+                        vec![
+                            ("repeat_reason".to_owned(), "string".to_owned()),
+                            ("workspace_files".to_owned(), "string".to_owned()),
+                        ],
+                    ),
                 )
                 .with_category(ToolCategory::Shell)
                 .with_permission_level(ToolPermissionLevel::Execute)
@@ -331,7 +337,10 @@ impl StaticNativeToolRegistry {
         tools.extend(Self::coder_tool_placeholders(
             ToolAvailability::Available,
             ToolAvailability::Available,
-            ToolAvailability::Available,
+            // The readonly Git executor is fail-closed until it has a verified
+            // process backend. Keep the tools discoverable to operators, but
+            // do not advertise them to the model as executable.
+            ToolAvailability::SetupNeeded,
         ));
         let mut memory_recall = ToolSpec::native(
             "memory.recall_on_demand",

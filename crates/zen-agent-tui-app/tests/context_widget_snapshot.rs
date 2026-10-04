@@ -3,8 +3,8 @@ use ratatui::layout::Rect;
 use ratatui::Terminal;
 use zen_agent_client::snapshots::RuntimeEventSnapshot;
 use zen_agent_presentation::{
-    ApprovalBlock, BlockId, BlockMeta, CollapsePosture, ErrorBlock, Sensitivity, TaskStatusBlock,
-    ToolCallBlock,
+    ApprovalBlock, BlockId, BlockMeta, CollapsePosture, ErrorBlock, PresentationField, Sensitivity,
+    TaskStatusBlock, ToolCallBlock,
 };
 use zen_agent_tui_app::app::{
     reduce, Action, AppState, ComposerAction, ConversationBlock, FocusTarget, Overlay, OverlayKind,
@@ -214,6 +214,70 @@ fn wide_medium_compact_context_snapshots_use_same_rows() {
 }
 
 #[test]
+fn context_shows_task_and_approval_details_without_truncating_long_values() {
+    let mut state = representative_context_state();
+    state.context.task.as_mut().expect("task").fields = vec![PresentationField {
+        key: "from_state",
+        value: "EXECUTING".to_owned(),
+    }];
+    let approval = state.context.approval.as_mut().expect("approval");
+    approval.reason_code = Some("SHELL_COMMAND".to_owned());
+    approval.fields = vec![PresentationField {
+        key: "command",
+        value: "python3 guess_number.py --verbose --deterministic".to_owned(),
+    }];
+
+    let rendered = context_rows(state, 140)
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(rendered.contains("from_state: EXECUTING"));
+    assert!(rendered.contains("reason: SHELL_COMMAND"));
+    assert!(rendered.contains("python3 guess_number.py --verbose --deterministic"));
+}
+
+#[test]
+fn context_scroll_offset_reveals_details_below_the_visible_rows() {
+    let mut state = representative_context_state();
+    state.context.task.as_mut().expect("task").fields = (0..30)
+        .map(|index| PresentationField {
+            key: "reason",
+            value: format!("VALUE_{index}"),
+        })
+        .collect();
+    state.context.scroll_offset = 1;
+
+    let rendered = context_rows(state, 140).join(" ");
+    assert!(!rendered.contains("task: task-1 [running]"));
+    assert!(rendered.contains("reason: VALUE_0"));
+}
+
+#[test]
+fn context_scroll_offset_cannot_scroll_past_all_content() {
+    let mut state = representative_context_state();
+    state.context.scroll_offset = u16::MAX;
+
+    let rendered = context_rows(state, 140).join(" ");
+    assert!(rendered.contains("task: task-1 [running]"));
+}
+
+#[test]
+fn context_scroll_reaches_the_last_word_wrapped_detail() {
+    let mut state = representative_context_state();
+    state.context.task.as_mut().expect("task").fields = (0..30)
+        .map(|index| PresentationField {
+            key: "reason",
+            value: format!("abcdefghijklmnopqr stuvwxyzabcdefghij qrstuvwxyzabcdefgh item_{index}"),
+        })
+        .collect();
+    state.context.scroll_offset = u16::MAX;
+
+    let rendered = context_rows(state, 140).join(" ");
+    assert!(rendered.contains("item_29"));
+}
+
+#[test]
 fn stale_batch_cannot_change_context() {
     let mut state = representative_context_state();
     let before = state.clone();
@@ -273,7 +337,11 @@ fn context_output_omits_payload_json_and_secret_sentinels() {
         &mut state,
         Action::Service(ServiceAction::EventsApplied(batch)),
     );
-    let frame = context_rows(state, 140).join("\n");
+    let frame = context_rows(state, 140)
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     assert!(!frame.contains("payload_json"));
     assert!(!frame.contains(SECRET));
     assert!(frame.contains("error: assistant_turn_failed:"));

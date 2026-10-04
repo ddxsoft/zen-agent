@@ -258,6 +258,33 @@ async fn native_fs_glob_ignores_default_ignored_directories() -> Result<()> {
 }
 
 #[tokio::test]
+async fn native_fs_glob_omits_opaque_shell_snapshot_copies() -> Result<()> {
+    let workspace = unique_workspace("fs-glob-opaque-shell")?;
+    let snapshot = workspace.join(".zen-agent/opaque-shell-run/run-1");
+    std::fs::create_dir_all(&snapshot)?;
+    std::fs::write(workspace.join("guess_number.py"), "print('source')")?;
+    std::fs::write(snapshot.join("guess_number.py"), "print('copy')")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.glob".to_owned(),
+            input_json: serde_json::json!({ "pattern": "**/guess_number.py" }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["original_count"], 1);
+    assert_eq!(output["matches"][0]["path"], "guess_number.py");
+    assert_eq!(
+        output["ignored_directories"][0],
+        ".zen-agent/opaque-shell-run"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn native_fs_glob_truncates_to_limit_deterministically() -> Result<()> {
     let workspace = unique_workspace("fs-glob-limit")?;
     for name in ["a.rs", "b.rs", "c.rs"] {

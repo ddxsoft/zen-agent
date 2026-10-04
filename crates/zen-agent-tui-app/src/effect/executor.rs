@@ -22,7 +22,8 @@ use crate::app::{
     SkillsViewData, SubmitDisposition, TaskMutationIntent, WatchMode, OPERATOR_ID,
 };
 use crate::runtime::{
-    classify_safe_runtime_event, EffectDispatcher, ScopedServiceBatch, SequenceProcessor,
+    classify_safe_runtime_event, session_status_blocks, EffectDispatcher, ScopedServiceBatch,
+    SequenceProcessor,
 };
 
 use super::{
@@ -56,8 +57,15 @@ const RECONNECT_DELAY_CAP: Duration = Duration::from_secs(5);
 
 fn service_decision(decision: crate::app::ApprovalDecision) -> &'static str {
     match decision {
-        crate::app::ApprovalDecision::Approve => "APPROVED",
-        crate::app::ApprovalDecision::Deny => "DENIED",
+        crate::app::ApprovalDecision::Approve => "approve",
+        crate::app::ApprovalDecision::Deny => "deny",
+    }
+}
+
+fn service_decision_note(decision: crate::app::ApprovalDecision) -> &'static str {
+    match decision {
+        crate::app::ApprovalDecision::Approve => "Approved from TUI",
+        crate::app::ApprovalDecision::Deny => "Denied from TUI",
     }
 }
 
@@ -447,6 +455,11 @@ impl TypedClientEffectHandler {
                 PresentationBlock::Approval(block) => Some(block),
                 _ => None,
             })?;
+        if !crate::app::approval_block_is_informed(&block)
+            && snapshot.requested_action != "native.shell.run"
+        {
+            return None;
+        }
         let (legal_scopes, reusable_approval_allowed) = snapshot
             .sandbox_approval
             .as_ref()
@@ -566,9 +579,18 @@ impl EffectHandler for TypedClientEffectHandler {
                             &scope,
                             snapshot.latest_approval.as_ref(),
                         );
+                        let task = snapshot.latest_task.as_ref();
+                        let mut blocks = projected.conversation;
+                        blocks.extend(session_status_blocks(
+                            &session_id,
+                            task.map(|item| item.task_id.as_str()).unwrap_or(""),
+                            task.map(|item| item.lifecycle_state.as_str()).unwrap_or(""),
+                            &snapshot.latest_tool_name,
+                            &snapshot.latest_tool_outcome,
+                        ));
                         Ok(EffectResult::SessionLoaded {
                             session_id,
-                            blocks: projected.conversation,
+                            blocks,
                             applied_sequence: projected.through_sequence,
                             pending_approval,
                         })
@@ -741,14 +763,18 @@ impl EffectHandler for TypedClientEffectHandler {
                 approval_scope,
             } => match zen_agent_client::respond_approval_scoped(
                 self.endpoint.clone(),
+                // The control plane rejects a session id that arrives without
+                // turn, tool-call, and request ids. This surface does not yet
+                // carry that full quartet, so the response stays uncorrelated
+                // and the approval layer can close.
                 ScopedApprovalResponseRequest {
                     approval_request_id: approval_request_id.clone(),
-                    session_id: session_id.clone(),
+                    session_id: String::new(),
                     turn_id: String::new(),
                     tool_call_id: String::new(),
                     request_id: String::new(),
                     decision: service_decision(decision).to_owned(),
-                    note: String::new(),
+                    note: service_decision_note(decision).to_owned(),
                     approval_scope,
                 },
             )
@@ -1330,11 +1356,131 @@ impl EffectHandler for TypedClientEffectHandler {
 
 #[cfg(test)]
 mod approval_safety_tests {
-    use super::reusable_approval_is_safe;
+    use super::{reusable_approval_is_safe, EffectScope, TypedClientEffectHandler};
     use zen_agent_client::{
         ApprovalEnvironmentPolicySnapshot, ApprovalMountSnapshot, ApprovalResourceCeilingsSnapshot,
         ApprovalScopeSnapshot, SandboxApprovalProtocolSnapshot, TypedApprovalSummarySnapshot,
     };
+
+    #[test]
+    fn reconnected_shell_approval_stays_visible_but_cannot_approve_without_command() {
+        let mut snapshot = zen_agent_client::ApprovalRequestSnapshot {
+            approval_request_id: "request-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            approval_state: "PENDING".to_owned(),
+            requested_action: "native.shell.run".to_owned(),
+            reason: "sandbox.opaque_shell".to_owned(),
+            resolution_note: String::new(),
+            command: None,
+            path: None,
+            workspace_root: None,
+            authorization_root: None,
+            working_directory: None,
+            sandbox_profile_name: "docker".to_owned(),
+            estimated_tool_units: 0,
+            risk_reason: "sandbox.opaque_shell".to_owned(),
+            pattern_key: String::new(),
+            operator_explanation: "native.shell.run".to_owned(),
+            remembered_decision_state: String::new(),
+            sandbox_approval: None,
+        };
+        let mut execution_summary = summary(vec!["process_execute".to_owned()]);
+        execution_summary.safe_action = "native.shell.run".to_owned();
+        snapshot.sandbox_approval = Some(SandboxApprovalProtocolSnapshot {
+            execution_summary: Some(execution_summary),
+            reusable_scope_summary: None,
+            legal_scopes: vec![ApprovalScopeSnapshot::Once],
+            requested_scope: ApprovalScopeSnapshot::Once,
+            effective_scope: ApprovalScopeSnapshot::Unspecified,
+            origin: "local_interactive".to_owned(),
+            sandbox_readiness: None,
+        });
+        let scope = EffectScope {
+            generation: 1,
+            session_id: Some("session-1".to_owned()),
+        };
+        let missing = TypedClientEffectHandler::project_loaded_approval(&scope, Some(&snapshot))
+            .expect("pending shell approval remains visible");
+        assert!(!crate::app::approval_block_is_informed(&missing.block));
+        snapshot
+            .sandbox_approval
+            .as_mut()
+            .expect("typed protocol")
+            .execution_summary = None;
+        let incomplete = TypedClientEffectHandler::project_loaded_approval(&scope, Some(&snapshot))
+            .expect("incomplete shell approval remains visible");
+        assert!(!crate::app::approval_block_is_informed(&incomplete.block));
+        let mut execution_summary = summary(vec!["process_execute".to_owned()]);
+        execution_summary.safe_action = "native.shell.run".to_owned();
+        snapshot
+            .sandbox_approval
+            .as_mut()
+            .expect("typed protocol")
+            .execution_summary = Some(execution_summary);
+        snapshot.command = Some("python3 guess_number.py".to_owned());
+        let restored = TypedClientEffectHandler::project_loaded_approval(&scope, Some(&snapshot))
+            .expect("saved command");
+        assert!(crate::app::approval_block_is_informed(&restored.block));
+    }
+
+    #[test]
+    fn sparse_typed_shell_approval_can_review_visible_command_without_reuse() {
+        let mut execution_summary = summary(vec!["process_execute".to_owned()]);
+        execution_summary.safe_action = "native.shell.run".to_owned();
+        execution_summary.workspace_id.clear();
+        execution_summary.mounts.clear();
+        execution_summary.environment_policy = None;
+        let mut snapshot = zen_agent_client::ApprovalRequestSnapshot {
+            approval_request_id: "request-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            approval_state: "PENDING".to_owned(),
+            requested_action: "native.shell.run".to_owned(),
+            reason: "sandbox.opaque_shell".to_owned(),
+            resolution_note: String::new(),
+            command: Some("printf '1\\n2\\n' | python3 guess_number.py".to_owned()),
+            path: None,
+            workspace_root: None,
+            authorization_root: None,
+            working_directory: None,
+            sandbox_profile_name: "docker".to_owned(),
+            estimated_tool_units: 0,
+            risk_reason: "sandbox.opaque_shell".to_owned(),
+            pattern_key: String::new(),
+            operator_explanation: "native.shell.run".to_owned(),
+            remembered_decision_state: "SCOPED_AUTHORITY".to_owned(),
+            sandbox_approval: Some(SandboxApprovalProtocolSnapshot {
+                execution_summary: Some(execution_summary),
+                reusable_scope_summary: None,
+                legal_scopes: vec![ApprovalScopeSnapshot::Once],
+                requested_scope: ApprovalScopeSnapshot::Once,
+                effective_scope: ApprovalScopeSnapshot::Unspecified,
+                origin: "local_interactive".to_owned(),
+                sandbox_readiness: None,
+            }),
+        };
+        let scope = EffectScope {
+            generation: 1,
+            session_id: Some("session-1".to_owned()),
+        };
+        let visible = TypedClientEffectHandler::project_loaded_approval(&scope, Some(&snapshot))
+            .expect("pending shell approval");
+        assert_eq!(
+            visible.block.meta.sensitivity,
+            zen_agent_presentation::Sensitivity::RestrictedOmitted
+        );
+        assert!(crate::app::approval_block_is_informed(&visible.block));
+        assert!(!visible.reusable_approval_allowed);
+
+        snapshot.command = Some("echo api_key=hidden".to_owned());
+        let redacted = TypedClientEffectHandler::project_loaded_approval(&scope, Some(&snapshot))
+            .expect("redacted shell approval remains visible");
+        assert!(!crate::app::approval_block_is_informed(&redacted.block));
+
+        snapshot.command = Some("\u{200b}".to_owned());
+        let invisible = TypedClientEffectHandler::project_loaded_approval(&scope, Some(&snapshot))
+            .expect("invisible shell approval remains visible");
+        assert!(!crate::app::approval_block_is_informed(&invisible.block));
+    }
 
     fn summary(risks: Vec<String>) -> TypedApprovalSummarySnapshot {
         TypedApprovalSummarySnapshot {

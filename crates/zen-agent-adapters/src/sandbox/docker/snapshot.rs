@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1113,6 +1114,295 @@ fn digest_records(records: &[TreeRecord]) -> Result<SecurityDigest, SandboxRunti
         }
     }
     security_digest_bytes(hasher.finalize().as_slice())
+}
+
+pub fn measure_snapshot_tree(
+    root: &Path,
+) -> Result<(SecurityDigest, u64, u64), SandboxRuntimeError> {
+    digest_tree(root, 10_000)
+}
+
+/// Stage an entire workspace or an explicit set of relative files. Source
+/// directories stay open during traversal, so replacing a parent with a
+/// symlink cannot redirect a pending read outside the approved workspace.
+pub fn copy_bounded_snapshot_inputs(
+    root: &Path,
+    destination: &Path,
+    relative_files: Option<&[PathBuf]>,
+    max_bytes: u64,
+    max_entries: u64,
+) -> Result<(), SandboxRuntimeError> {
+    if max_bytes == 0 || max_entries == 0 {
+        return Err(resource_changed());
+    }
+    let root = canonical_directory(root)?;
+    let destination = canonical_directory(destination)?;
+    let root_handle = open_snapshot_directory(&root)?;
+    let mut remaining = max_bytes;
+    let mut entries = 0_u64;
+    let mut seen = BTreeSet::new();
+    if let Some(relative_files) = relative_files {
+        for relative in relative_files {
+            validate_relative_path(relative)?;
+            if !seen.insert(collision_key(relative)?) {
+                return Err(resource_changed());
+            }
+            let input = open_snapshot_relative_file(&root_handle, &root, relative)?;
+            let target = destination.join(relative);
+            let copied = copy_snapshot_open_file(input, &target, remaining)?;
+            remaining = remaining.checked_sub(copied).ok_or_else(resource_changed)?;
+            entries = entries.checked_add(1).ok_or_else(resource_changed)?;
+            if entries > max_entries {
+                return Err(resource_changed());
+            }
+        }
+    } else {
+        let root_directory = Arc::new(SnapshotSourceDirectory {
+            handle: root_handle,
+            path: root,
+            _parent: None,
+        });
+        let mut pending = vec![(root_directory, PathBuf::new())];
+        while let Some((directory, relative_directory)) = pending.pop() {
+            for child in read_snapshot_directory(&directory.handle, &directory.path)? {
+                let name = child.map_err(|_| resource_changed())?.file_name();
+                let relative = relative_directory.join(&name);
+                validate_relative_path(&relative)?;
+                if !seen.insert(collision_key(&relative)?) {
+                    return Err(resource_changed());
+                }
+                entries = entries.checked_add(1).ok_or_else(resource_changed)?;
+                if entries > max_entries {
+                    return Err(resource_changed());
+                }
+                let child_path = directory.path.join(&name);
+                if let Ok(child_handle) =
+                    open_snapshot_child_directory(&directory.handle, &child_path, &name)
+                {
+                    create_private_directory(&destination.join(&relative))?;
+                    pending.push((
+                        Arc::new(SnapshotSourceDirectory {
+                            handle: child_handle,
+                            path: child_path,
+                            _parent: Some(directory.clone()),
+                        }),
+                        relative,
+                    ));
+                } else {
+                    let input = open_snapshot_child_file(&directory.handle, &child_path, &name)?;
+                    let copied =
+                        copy_snapshot_open_file(input, &destination.join(&relative), remaining)?;
+                    remaining = remaining.checked_sub(copied).ok_or_else(resource_changed)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+struct SnapshotSourceDirectory {
+    handle: File,
+    path: PathBuf,
+    // On Windows, keeping each ancestor open without FILE_SHARE_DELETE pins
+    // the path used by ReadDir and child opens.
+    _parent: Option<Arc<SnapshotSourceDirectory>>,
+}
+
+fn copy_snapshot_open_file(
+    mut input: File,
+    destination: &Path,
+    max_bytes: u64,
+) -> Result<u64, SandboxRuntimeError> {
+    let before = input.metadata().map_err(|_| resource_changed())?;
+    if !before.is_file() || before.len() > max_bytes {
+        return Err(resource_changed());
+    }
+    reject_hardlinks(&before, &input)?;
+    let identity = opened_file_identity(&input)?;
+    if let Some(parent) = destination.parent() {
+        create_private_directory(parent)?;
+    }
+    let mut output = create_private_file(destination)?;
+    let mut copied = 0_u64;
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = input.read(&mut buffer).map_err(|_| resource_changed())?;
+        if read == 0 {
+            break;
+        }
+        copied = copied
+            .checked_add(u64::try_from(read).map_err(|_| resource_changed())?)
+            .ok_or_else(resource_changed)?;
+        if copied > max_bytes {
+            return Err(resource_changed());
+        }
+        output
+            .write_all(&buffer[..read])
+            .map_err(|_| backend_unavailable())?;
+    }
+    output.sync_all().map_err(|_| backend_unavailable())?;
+    let after = input.metadata().map_err(|_| resource_changed())?;
+    if copied != before.len()
+        || !same_identity(&before, &after)
+        || identity != opened_file_identity(&input)?
+    {
+        return Err(resource_changed());
+    }
+    Ok(copied)
+}
+
+fn open_snapshot_relative_file(
+    root_handle: &File,
+    root: &Path,
+    relative: &Path,
+) -> Result<File, SandboxRuntimeError> {
+    let mut directory = root_handle.try_clone().map_err(|_| resource_changed())?;
+    let mut held_parents = Vec::new();
+    let mut directory_path = root.to_path_buf();
+    let mut components = relative.components().peekable();
+    while let Some(component) = components.next() {
+        let Component::Normal(name) = component else {
+            return Err(filesystem_escape());
+        };
+        let child_path = directory_path.join(name);
+        if components.peek().is_none() {
+            return open_snapshot_child_file(&directory, &child_path, name);
+        }
+        let child_directory = open_snapshot_child_directory(&directory, &child_path, name)?;
+        held_parents.push(directory);
+        directory = child_directory;
+        directory_path = child_path;
+    }
+    Err(filesystem_escape())
+}
+
+#[cfg(unix)]
+fn open_snapshot_directory(path: &Path) -> Result<File, SandboxRuntimeError> {
+    use std::os::unix::{ffi::OsStrExt, io::FromRawFd};
+    let name =
+        std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| filesystem_escape())?;
+    let fd = unsafe {
+        libc::open(
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(resource_changed());
+    }
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+#[cfg(unix)]
+fn open_snapshot_child_directory(
+    parent: &File,
+    _path: &Path,
+    name: &std::ffi::OsStr,
+) -> Result<File, SandboxRuntimeError> {
+    open_snapshot_child_unix(
+        parent,
+        name,
+        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+    )
+}
+
+#[cfg(unix)]
+fn open_snapshot_child_file(
+    parent: &File,
+    _path: &Path,
+    name: &std::ffi::OsStr,
+) -> Result<File, SandboxRuntimeError> {
+    let file = open_snapshot_child_unix(
+        parent,
+        name,
+        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+    )?;
+    if !file.metadata().map_err(|_| resource_changed())?.is_file() {
+        return Err(resource_changed());
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn open_snapshot_child_unix(
+    parent: &File,
+    name: &std::ffi::OsStr,
+    flags: i32,
+) -> Result<File, SandboxRuntimeError> {
+    use std::os::unix::{
+        ffi::OsStrExt,
+        io::{AsRawFd, FromRawFd},
+    };
+    let name = std::ffi::CString::new(name.as_bytes()).map_err(|_| filesystem_escape())?;
+    let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(resource_changed());
+    }
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+#[cfg(unix)]
+fn read_snapshot_directory(
+    directory: &File,
+    _path: &Path,
+) -> Result<std::fs::ReadDir, SandboxRuntimeError> {
+    use std::os::unix::io::AsRawFd;
+    #[cfg(target_os = "linux")]
+    let fd_path = format!("/proc/self/fd/{}", directory.as_raw_fd());
+    #[cfg(not(target_os = "linux"))]
+    let fd_path = format!("/dev/fd/{}", directory.as_raw_fd());
+    std::fs::read_dir(fd_path).map_err(|_| resource_changed())
+}
+
+#[cfg(windows)]
+fn open_snapshot_directory(path: &Path) -> Result<File, SandboxRuntimeError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+    };
+    let mut options = OpenOptions::new();
+    let file = options
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|_| resource_changed())?;
+    let metadata = file.metadata().map_err(|_| resource_changed())?;
+    if !metadata.is_dir() || is_link_or_reparse(&metadata) {
+        return Err(resource_changed());
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn open_snapshot_child_directory(
+    _parent: &File,
+    path: &Path,
+    _name: &std::ffi::OsStr,
+) -> Result<File, SandboxRuntimeError> {
+    open_snapshot_directory(path)
+}
+
+#[cfg(windows)]
+fn open_snapshot_child_file(
+    _parent: &File,
+    path: &Path,
+    _name: &std::ffi::OsStr,
+) -> Result<File, SandboxRuntimeError> {
+    let file = open_regular_file_no_follow(path).map_err(|_| resource_changed())?;
+    let metadata = file.metadata().map_err(|_| resource_changed())?;
+    if !metadata.is_file() || is_link_or_reparse(&metadata) {
+        return Err(resource_changed());
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn read_snapshot_directory(
+    _directory: &File,
+    path: &Path,
+) -> Result<std::fs::ReadDir, SandboxRuntimeError> {
+    std::fs::read_dir(path).map_err(|_| resource_changed())
 }
 
 pub(crate) fn digest_tree(

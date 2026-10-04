@@ -99,6 +99,10 @@ pub struct ServiceProfileConfig {
     /// Max model↔tool iterations per Chat turn. Omit to use the runtime default (8).
     #[serde(default)]
     pub max_model_tool_turns: Option<usize>,
+    /// Session-scoped tool-call cap. Omit or null for no cap. A positive integer
+    /// stops the next tool when consumed units plus the request exceed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_tool_budget: Option<u32>,
     /// Optional LLM compaction policy. Omit to keep default-disabled deterministic path.
     #[serde(default)]
     pub llm_compaction: Option<LlmCompactionProfileConfig>,
@@ -1132,6 +1136,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             channel_streaming: None,
             memory_deposition: None,
             max_model_tool_turns: None,
+            session_tool_budget: None,
             llm_compaction: None,
             llm_compaction_breaker: None,
             semantic_fold: None,

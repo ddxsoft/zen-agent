@@ -53,6 +53,8 @@ pub struct ResolvedServiceConfig {
     pub channel_streaming: ResolvedChannelStreamingConfig,
     pub memory_deposition_policy: MemoryDepositionPolicy,
     pub max_model_tool_turns: usize,
+    /// `None` means the session has no tool-unit cap.
+    pub session_tool_budget: Option<u32>,
     pub skill_discovery_tools_enabled: bool,
     pub skill_proposal_creation_enabled: bool,
     pub session_skill_prompt_inheritance_enabled: bool,
@@ -607,6 +609,15 @@ fn resolve_max_model_tool_turns(configured: Option<usize>) -> Result<usize> {
     Ok(value)
 }
 
+fn resolve_session_tool_budget(configured: Option<u32>) -> Result<Option<u32>> {
+    if configured == Some(0) {
+        return Err(anyhow!(
+            "session_tool_budget must be a positive integer or null"
+        ));
+    }
+    Ok(configured)
+}
+
 pub fn resolve_service_config(
     explicit_bind_address: Option<SocketAddr>,
     explicit_database_url: Option<String>,
@@ -723,6 +734,11 @@ pub fn resolve_service_config(
             .as_ref()
             .and_then(|config| config.max_model_tool_turns),
     )?;
+    let session_tool_budget = resolve_session_tool_budget(
+        profile
+            .as_ref()
+            .and_then(|config| config.session_tool_budget),
+    )?;
     let llm_compaction_policy = resolve_llm_compaction_policy(
         profile
             .as_ref()
@@ -810,6 +826,7 @@ pub fn resolve_service_config(
         channel_streaming,
         memory_deposition_policy,
         max_model_tool_turns,
+        session_tool_budget,
         skill_discovery_tools_enabled,
         skill_proposal_creation_enabled,
         session_skill_prompt_inheritance_enabled,

@@ -27,6 +27,25 @@ fn personal_budget_limit_tracks_session_tool_units() {
 }
 
 #[test]
+fn omitted_session_tool_budget_allows_further_tool_units() {
+    let limit = PersonalBudgetLimit::from_configured_session_cap(None);
+
+    assert!(limit.is_unlimited());
+    assert!(limit.allows(16, 1));
+    assert!(limit.enforced_max_tool_units().is_none());
+}
+
+#[test]
+fn configured_session_tool_budget_still_stops_at_the_cap() {
+    let limit = PersonalBudgetLimit::from_configured_session_cap(Some(16));
+
+    assert!(!limit.is_unlimited());
+    assert!(limit.allows(15, 1));
+    assert!(!limit.allows(16, 1));
+    assert_eq!(limit.enforced_max_tool_units(), Some(16));
+}
+
+#[test]
 fn sandbox_profile_defaults_to_no_external_access() {
     let profile = SandboxProfile::no_external_access();
 

@@ -57,6 +57,8 @@ const IGNORED_DIRECTORIES: &[&str] = &[
     "dist",
     "build",
     ".cache",
+    ".zen-opaque-shell",
+    "opaque-shell-run",
 ];
 
 impl NativeToolExecutor {

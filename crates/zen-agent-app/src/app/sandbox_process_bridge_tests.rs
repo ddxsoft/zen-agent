@@ -119,6 +119,13 @@ async fn typed_shell_one_shot_maps_coordinator_output_to_tool_result() {
     assert_eq!(output["stderr_truncated"], false);
     assert_eq!(output["shell_host"], "docker");
     assert_eq!(output["shell_classification"], "sandboxed_opaque");
+    assert_eq!(output["sandbox_working_directory"], "/workspace");
+    assert_eq!(output["workspace_view"], "isolated_snapshot");
+    assert_eq!(output["host_absolute_paths_available"], false);
+    assert!(output["workspace_path_hint"]
+        .as_str()
+        .unwrap()
+        .contains("relative paths"));
     assert_eq!(
         runtime.calls(),
         [

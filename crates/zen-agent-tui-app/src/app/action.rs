@@ -21,7 +21,13 @@ pub enum Action {
     Session(SessionAction),
     Service(ServiceAction),
     EffectCompleted(EffectCompletion),
+    Pointer(PointerAction),
     Tick(Instant),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerAction {
+    PrimaryClick { column: u16, row: u16 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

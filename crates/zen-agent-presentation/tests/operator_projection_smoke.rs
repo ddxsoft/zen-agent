@@ -324,6 +324,35 @@ fn typed_summary(
 }
 
 #[test]
+fn typed_shell_approval_shows_the_saved_command() {
+    let mut snapshot = approval_snapshot();
+    snapshot.requested_action = "native.shell.run".to_owned();
+    snapshot.command = Some("python3 guess_number.py".to_owned());
+    snapshot.sandbox_approval = Some(SandboxApprovalProtocolSnapshot {
+        execution_summary: Some(typed_summary(
+            "native.shell.run",
+            "2026-09-16T10:00:00Z",
+            67_108_864,
+        )),
+        reusable_scope_summary: None,
+        legal_scopes: vec![ApprovalScopeSnapshot::Once],
+        requested_scope: ApprovalScopeSnapshot::Once,
+        effective_scope: ApprovalScopeSnapshot::Unspecified,
+        origin: "local_interactive".to_owned(),
+        sandbox_readiness: None,
+    });
+    let mut session = ProjectionSession::new("typed-shell-approval");
+    let document = project_approval(&snapshot, &mut session);
+    let PresentationBlock::Approval(block) = &document.blocks[0] else {
+        panic!("approval block");
+    };
+    assert!(block
+        .fields
+        .iter()
+        .any(|field| field.key == "command" && field.value == "python3 guess_number.py"));
+}
+
+#[test]
 fn typed_approval_projection_orders_exact_and_reusable_safe_fields_without_raw_payloads() {
     let mut snapshot = approval_snapshot();
     snapshot.requested_action = r#"{"input_json":{"token":"secret-sentinel"}}"#.to_owned();
@@ -466,6 +495,16 @@ fn approval_projection_omits_credentials_outside_paths_and_remembered_intent() {
             block_kind: "approval"
         }
     )));
+}
+
+#[test]
+fn shell_approval_hides_secret_named_environment_variables() {
+    let mut snapshot = approval_snapshot();
+    snapshot.requested_action = "native.shell.run".to_owned();
+    snapshot.command = Some("echo MY_SECRET_TOKEN=abc".to_owned());
+    let mut session = ProjectionSession::new("shell-approval-secret");
+    let document = project_approval(&snapshot, &mut session);
+    assert!(!format!("{document:?}").contains("MY_SECRET_TOKEN=abc"));
 }
 
 #[test]

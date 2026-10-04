@@ -1,5 +1,6 @@
 use zen_agent_presentation::{
-    BlockId, BlockMeta, CollapsePosture, MessageBlock, Sensitivity, StreamKey, ToolResultBlock,
+    BlockId, BlockMeta, CollapsePosture, MessageBlock, Sensitivity, StreamKey, TaskStatusBlock,
+    ToolCallBlock, ToolResultBlock,
 };
 use zen_agent_tui_app::app::{
     merge_reconciled_blocks, reduce, Action, AppNoticeCode, AppState, ComposerAction,
@@ -2112,4 +2113,142 @@ fn interrupt_completion_and_failure_clear_interrupt_pending() {
     ));
     assert!(failed_state.conversation.pending_user.is_some());
     assert!(failed_state.validate().is_ok());
+}
+
+#[test]
+fn loading_a_session_keeps_task_and_tool_status_only_in_context() {
+    let mut state = AppState::default();
+    let selection = reduce(
+        &mut state,
+        Action::Session(SessionAction::Select("session-1".to_owned())),
+    );
+    let load = selection
+        .effects
+        .into_iter()
+        .find(|effect| matches!(effect.kind, EffectKind::LoadSession { .. }))
+        .expect("select emits load");
+    let meta = BlockMeta {
+        id: BlockId("status".to_owned()),
+        revision: 1,
+        stream_key: None,
+        sequence_no: Some(1),
+        occurred_at: None,
+        sensitivity: Sensitivity::OperatorSafe,
+        collapse: CollapsePosture::Expanded,
+    };
+    reduce(
+        &mut state,
+        Action::EffectCompleted(EffectCompletion {
+            id: load.id,
+            scope: load.scope,
+            result: EffectResult::SessionLoaded {
+                session_id: "session-1".to_owned(),
+                blocks: vec![
+                    ConversationBlock::TaskStatus(TaskStatusBlock {
+                        meta: meta.clone(),
+                        task_id: "task-1".to_owned(),
+                        state: "FAILED".to_owned(),
+                        fields: Vec::new(),
+                    }),
+                    ConversationBlock::ToolCall(ToolCallBlock {
+                        meta,
+                        tool_name: "native.git.status".to_owned(),
+                        state: "FAILED".to_owned(),
+                        summary: "native.git.status sandbox.backend_unavailable".to_owned(),
+                    }),
+                ],
+                applied_sequence: 2,
+                pending_approval: None,
+            },
+        }),
+    );
+
+    let task = state
+        .context
+        .task
+        .expect("loaded task must appear in context");
+    assert_eq!(task.task_id, "task-1");
+    assert_eq!(task.state, "FAILED");
+    let tool = state
+        .context
+        .tool
+        .expect("loaded tool must appear in context");
+    assert_eq!(tool.tool_name, "native.git.status");
+    assert!(tool.summary.contains("sandbox.backend_unavailable"));
+    assert!(!state
+        .conversation
+        .scrollback
+        .store
+        .blocks()
+        .iter()
+        .any(|block| matches!(
+            block,
+            ConversationBlock::TaskStatus(_) | ConversationBlock::ToolCall(_)
+        )));
+}
+
+#[test]
+fn page_scroll_moves_the_focused_context_panel() {
+    let mut state = AppState::default();
+    state.focus = FocusTarget::Context;
+    state.context.task = Some(TaskStatusBlock {
+        meta: BlockMeta {
+            id: BlockId("scroll-task".to_owned()),
+            revision: 1,
+            stream_key: None,
+            sequence_no: None,
+            occurred_at: None,
+            sensitivity: Sensitivity::OperatorSafe,
+            collapse: CollapsePosture::Expanded,
+        },
+        task_id: "task-1".to_owned(),
+        state: "RUNNING".to_owned(),
+        fields: (0..40)
+            .map(|index| zen_agent_presentation::PresentationField {
+                key: "reason",
+                value: format!("line {index}"),
+            })
+            .collect(),
+    });
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 140,
+            height: 30,
+        }),
+    );
+
+    reduce(
+        &mut state,
+        Action::Chat(zen_agent_tui_app::app::ChatAction::ScrollBy(-8)),
+    );
+    assert_eq!(state.context.scroll_offset, 8);
+
+    reduce(
+        &mut state,
+        Action::Chat(zen_agent_tui_app::app::ChatAction::ScrollBy(3)),
+    );
+    assert_eq!(state.context.scroll_offset, 5);
+
+    reduce(
+        &mut state,
+        Action::Chat(zen_agent_tui_app::app::ChatAction::ScrollBy(-1000)),
+    );
+    let bottom = state.context.scroll_offset;
+    assert!(bottom > 0);
+    assert!(
+        bottom < 1000,
+        "stored offset must stop at the last visible row"
+    );
+    let beyond_bottom = reduce(
+        &mut state,
+        Action::Chat(zen_agent_tui_app::app::ChatAction::ScrollBy(-1000)),
+    );
+    assert!(!beyond_bottom.state_changed);
+    assert_eq!(state.context.scroll_offset, bottom);
+    reduce(
+        &mut state,
+        Action::Chat(zen_agent_tui_app::app::ChatAction::ScrollBy(1)),
+    );
+    assert_eq!(state.context.scroll_offset, bottom - 1);
 }

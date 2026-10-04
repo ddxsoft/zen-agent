@@ -351,7 +351,7 @@ static DESCRIPTORS: &[ActionDescriptor] = &[
     descriptor(
         CommandId::PageUp,
         "PageUp",
-        "Scroll toward older blocks",
+        "Scroll focused panel up",
         &[chord(KeyCode::PageUp, NONE)],
         true,
         false,
@@ -359,7 +359,7 @@ static DESCRIPTORS: &[ActionDescriptor] = &[
     descriptor(
         CommandId::PageDown,
         "PageDown",
-        "Scroll toward latest blocks",
+        "Scroll focused panel down",
         &[chord(KeyCode::PageDown, NONE)],
         true,
         false,

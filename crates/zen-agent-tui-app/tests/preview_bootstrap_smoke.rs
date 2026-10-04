@@ -9,7 +9,7 @@ use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use zen_agent_tui_app::app::{
     Action, AppState, ComposerAction, ConnectionState, NavigationAction, OverlayKind,
-    RecoveryState, TerminalAction, WatchMode,
+    PointerAction, RecoveryState, TerminalAction, WatchMode,
 };
 use zen_agent_tui_app::effect::{Effect, EffectExecutor, EffectKind};
 use zen_agent_tui_app::preview::{
@@ -215,7 +215,14 @@ fn terminal_events_map_to_owned_runtime_inputs_through_the_registry() {
         row: 1,
         modifiers: KeyModifiers::NONE,
     });
-    for ignored in [release, mouse, Event::FocusGained, Event::FocusLost] {
+    assert_eq!(
+        map_terminal_event(mouse),
+        action(Action::Pointer(PointerAction::PrimaryClick {
+            column: 1,
+            row: 1,
+        }))
+    );
+    for ignored in [release, Event::FocusGained, Event::FocusLost] {
         assert_eq!(map_terminal_event(ignored), None);
     }
 }

@@ -3,11 +3,16 @@
 //! The plan is a fresh Docker one-shot. It does not carry a reusable grant,
 //! so a constrained-snapshot session grant cannot cover a later shell call.
 
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::{ensure, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use tempfile::TempDir;
 use zen_agent_domain::{
     ApprovalMode, ApprovalScope, BackendKind, EnvironmentPolicy, ExecutionIdentity, ExecutionMode,
     ExecutionOrigin, MountAccess, MountRule, NetworkMode, ProcessOperationKind, ProcessPolicy,
@@ -32,6 +37,11 @@ pub(crate) struct OpaqueShellBuildContext {
 pub(crate) struct PreparedOpaqueShell {
     pub plan: Arc<SandboxExecutionPlan>,
     pub exec: SandboxExecRequest,
+    pub staging: Arc<TempDir>,
+}
+
+pub(crate) fn opaque_shell_display_command(input_json: &str) -> Option<String> {
+    parse_command(input_json).ok()
 }
 
 pub(crate) fn prepare_opaque_shell(
@@ -42,16 +52,29 @@ pub(crate) fn prepare_opaque_shell(
         context.attestation.backend() == BackendKind::Docker,
         "opaque_shell.docker_required"
     );
-    let command = parse_command(input_json)?;
-    let display = workspace_display(&context.authorization_root)?;
-    let workspace_digest = digest_text("zen-agent/opaque-shell-workspace/v1", &display)?;
-    let executable_digest = digest_text("zen-agent/opaque-shell-executable/v1", "/bin/sh")?;
+    let input = parse_shell_input(input_json)?;
+    let command = input.command.clone();
+    let (layout, staging) = layout_opaque_shell(
+        &context.authorization_root,
+        input.workspace_files.as_deref(),
+    )?;
+    let root_display = workspace_display(&layout.authorization)?;
+    let executable_display = workspace_display(&layout.executable)?;
     let action_digest = digest_text("zen-agent/opaque-shell-action/v1", &command)?;
     let tool_digest = digest_text("zen-agent/opaque-shell-tool/v1", TOOL_NAME)?;
-    let workspace = ResourceBinding::new(display, ResourceIdentity::snapshot(workspace_digest)?)?;
-    let executable =
-        ResourceBinding::new("/bin/sh", ResourceIdentity::snapshot(executable_digest)?)?;
-    let argv = vec!["/bin/sh".to_owned(), "-c".to_owned(), command];
+    let workspace = ResourceBinding::new(
+        root_display,
+        ResourceIdentity::snapshot(layout.tree_digest)?,
+    )?;
+    let executable = ResourceBinding::new(
+        executable_display,
+        ResourceIdentity::snapshot(layout.executable_digest)?,
+    )?;
+    let argv = vec![
+        "/.zen-bundle/zen-shell".to_owned(),
+        "-c".to_owned(),
+        command,
+    ];
     let resources = ResourceLimits::bounded_defaults();
     let exec = SandboxExecRequest::new(argv.clone(), Vec::new(), resources.max_output_bytes())?;
     let request_identity = SandboxRequestIdentity::from_normalized(&argv, digest_bytes(&[])?, 0)?;
@@ -100,10 +123,264 @@ pub(crate) fn prepare_opaque_shell(
         required_controls: context.attestation.supported_controls().clone(),
     })?);
     context.attestation.verify_plan(&plan)?;
-    Ok(PreparedOpaqueShell { plan, exec })
+    Ok(PreparedOpaqueShell {
+        plan,
+        exec,
+        staging,
+    })
+}
+
+const SNAPSHOT_BYTE_LIMIT: u64 = 1024 * 1024;
+const SNAPSHOT_ENTRY_LIMIT: u64 = 10_000;
+const BUNDLE_ENTRY: &str = "zen-shell";
+
+struct OpaqueShellLayout {
+    authorization: PathBuf,
+    executable: PathBuf,
+    tree_digest: SecurityDigest,
+    executable_digest: SecurityDigest,
+}
+
+fn shell_trampoline_bytes() -> &'static [u8] {
+    include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../packaging/sandbox/v0.20.0/zen-shell-linux-amd64"
+    ))
+}
+
+fn layout_opaque_shell(
+    workspace: &Path,
+    workspace_files: Option<&str>,
+) -> Result<(OpaqueShellLayout, Arc<TempDir>)> {
+    ensure!(
+        !shell_trampoline_bytes().is_empty(),
+        "opaque_shell.trampoline_required"
+    );
+    let staging = Arc::new(
+        tempfile::Builder::new()
+            .prefix("zen-agent-opaque-shell-")
+            .tempdir()?,
+    );
+    if stage_complete_workspace(workspace, staging.path())? {
+        return Ok((finish_layout(staging.path())?, staging));
+    }
+    let workspace_files = workspace_files
+        .ok_or_else(|| anyhow::anyhow!("opaque_shell.workspace_projection_requires_files"))?;
+    let referenced = referenced_files(workspace, workspace_files)?;
+    let mut remaining = SNAPSHOT_BYTE_LIMIT
+        .saturating_sub(u64::try_from(shell_trampoline_bytes().len()).unwrap_or(u64::MAX))
+        .saturating_sub(1024);
+    for relative in &referenced {
+        let size = std::fs::symlink_metadata(workspace.join(relative))?.len();
+        ensure!(size <= remaining, "opaque_shell.workspace_too_large");
+        remaining -= size;
+    }
+    zen_agent_adapters::copy_bounded_snapshot_inputs(
+        workspace,
+        staging.path(),
+        Some(&referenced),
+        SNAPSHOT_BYTE_LIMIT
+            .saturating_sub(u64::try_from(shell_trampoline_bytes().len()).unwrap_or(u64::MAX))
+            .saturating_sub(1024),
+        SNAPSHOT_ENTRY_LIMIT.saturating_sub(4),
+    )?;
+    install_bundle(staging.path())?;
+    Ok((finish_layout(staging.path())?, staging))
+}
+
+fn stage_complete_workspace(workspace: &Path, staging: &Path) -> Result<bool> {
+    let bundle_bytes = u64::try_from(shell_trampoline_bytes().len()).unwrap_or(u64::MAX);
+    if !workspace_fits_snapshot_limit(workspace, bundle_bytes) {
+        return Ok(false);
+    }
+    let Some((_, bytes, entries)) = measured_tree(workspace)? else {
+        return Ok(false);
+    };
+    if bytes.saturating_add(bundle_bytes).saturating_add(1024) > SNAPSHOT_BYTE_LIMIT
+        || entries.saturating_add(4) > SNAPSHOT_ENTRY_LIMIT
+    {
+        return Ok(false);
+    }
+    zen_agent_adapters::copy_bounded_snapshot_inputs(
+        workspace,
+        staging,
+        None,
+        SNAPSHOT_BYTE_LIMIT
+            .saturating_sub(bundle_bytes)
+            .saturating_sub(1024),
+        SNAPSHOT_ENTRY_LIMIT.saturating_sub(4),
+    )?;
+    install_bundle(staging)?;
+    Ok(true)
+}
+
+fn workspace_fits_snapshot_limit(workspace: &Path, bundle_bytes: u64) -> bool {
+    let mut bytes = bundle_bytes.saturating_add(if bundle_bytes == 0 { 0 } else { 1024 });
+    let mut entries = if bundle_bytes == 0 { 0 } else { 4_u64 };
+    let mut pending = vec![workspace.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let Ok(children) = std::fs::read_dir(&directory) else {
+            return false;
+        };
+        for child in children {
+            let Ok(child) = child else {
+                return false;
+            };
+            entries = entries.saturating_add(1);
+            if entries > SNAPSHOT_ENTRY_LIMIT {
+                return false;
+            }
+            let path = child.path();
+            let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                return false;
+            };
+            if metadata.is_dir() {
+                pending.push(path);
+            } else if metadata.is_file() {
+                bytes = bytes.saturating_add(metadata.len());
+                if bytes > SNAPSHOT_BYTE_LIMIT {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn finish_layout(root: &Path) -> Result<OpaqueShellLayout> {
+    let authorization = std::fs::canonicalize(root)?;
+    let executable = authorization.join(".zen-opaque-shell").join(BUNDLE_ENTRY);
+    let Some((tree_digest, bytes, entries)) = measured_tree(&authorization)? else {
+        anyhow::bail!("opaque_shell.workspace_too_large");
+    };
+    ensure!(
+        bytes <= SNAPSHOT_BYTE_LIMIT && entries <= SNAPSHOT_ENTRY_LIMIT,
+        "opaque_shell.workspace_too_large"
+    );
+    let executable_digest = SecurityDigest::parse(format!(
+        "sha256:{:x}",
+        Sha256::digest(std::fs::read(&executable)?)
+    ))?;
+    Ok(OpaqueShellLayout {
+        authorization,
+        executable,
+        tree_digest,
+        executable_digest,
+    })
+}
+
+fn measured_tree(root: &Path) -> Result<Option<(SecurityDigest, u64, u64)>> {
+    match zen_agent_adapters::measure_snapshot_tree(root) {
+        Ok((digest, bytes, entries)) => Ok(Some((digest, bytes, entries))),
+        Err(_) => Ok(None),
+    }
+}
+
+fn install_bundle(root: &Path) -> Result<()> {
+    let directory = root.join(".zen-opaque-shell");
+    std::fs::create_dir_all(&directory)?;
+    let bytes = shell_trampoline_bytes();
+    let digest = format!("sha256:{:x}", Sha256::digest(bytes));
+    let entry = directory.join(BUNDLE_ENTRY);
+    std::fs::write(&entry, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let manifest = serde_json::json!({
+        "schema_revision": "v0.20.0-workload-bundle-v1",
+        "platform": "linux",
+        "entry": BUNDLE_ENTRY,
+        "entry_sha256": digest,
+        "interpreter": null,
+        "dependencies": []
+    });
+    std::fs::write(
+        directory.join("manifest.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    Ok(())
+}
+
+fn referenced_files(workspace: &Path, workspace_files: &str) -> Result<Vec<PathBuf>> {
+    let root = std::fs::canonicalize(workspace)?;
+    let mut files = Vec::new();
+    for token in shell_words_for_paths(workspace_files)? {
+        let token = token.as_str();
+        let relative = token.strip_prefix("./").unwrap_or(token);
+        ensure!(
+            !relative.is_empty()
+                && !relative.starts_with('/')
+                && !relative.contains('\\')
+                && !relative.contains(':')
+                && !relative
+                    .split('/')
+                    .any(|part| part.is_empty() || part == ".."),
+            "opaque_shell.workspace_files_invalid"
+        );
+        let source = workspace.join(relative);
+        let metadata = std::fs::symlink_metadata(&source)?;
+        ensure!(
+            metadata.is_file() && !metadata.file_type().is_symlink(),
+            "opaque_shell.workspace_files_invalid"
+        );
+        let canonical = std::fs::canonicalize(&source)?;
+        ensure!(
+            canonical == root.join(relative),
+            "opaque_shell.workspace_files_invalid"
+        );
+        files.push(PathBuf::from(relative));
+    }
+    Ok(files)
+}
+
+fn shell_words_for_paths(command: &str) -> Result<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut escaped = false;
+    for character in command.chars() {
+        if escaped {
+            word.push(character);
+            escaped = false;
+        } else if character == '\\' && quote != Some('\'') {
+            escaped = true;
+        } else if quote == Some(character) {
+            quote = None;
+        } else if quote.is_none() && matches!(character, '\'' | '"') {
+            quote = Some(character);
+        } else if quote.is_none() && character.is_whitespace() {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+        } else {
+            word.push(character);
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    ensure!(
+        quote.is_none() && !escaped,
+        "opaque_shell.workspace_files_invalid"
+    );
+    Ok(words)
 }
 
 fn parse_command(input_json: &str) -> Result<String> {
+    parse_shell_input(input_json).map(|input| input.command)
+}
+
+pub(crate) fn shell_command_and_repeat_intent(input_json: &str) -> Result<(String, bool)> {
+    let input = parse_shell_input(input_json)?;
+    Ok((input.command, input.repeat_reason.is_some()))
+}
+
+fn parse_shell_input(input_json: &str) -> Result<OpaqueShellInput> {
     let input: OpaqueShellInput = serde_json::from_str(input_json)?;
     ensure!(
         !input.command.is_empty()
@@ -111,7 +388,21 @@ fn parse_command(input_json: &str) -> Result<String> {
             && !input.command.chars().any(char::is_control),
         "opaque_shell.command_required"
     );
-    Ok(input.command)
+    if let Some(reason) = input.repeat_reason.as_deref() {
+        ensure!(
+            !reason.trim().is_empty()
+                && reason.len() <= 200
+                && !reason.chars().any(char::is_control),
+            "opaque_shell.repeat_reason_invalid"
+        );
+    }
+    if let Some(files) = input.workspace_files.as_deref() {
+        ensure!(
+            files.len() <= COMMAND_LIMIT && !files.chars().any(char::is_control),
+            "opaque_shell.workspace_files_invalid"
+        );
+    }
+    Ok(input)
 }
 
 fn workspace_display(path: &Path) -> Result<String> {
@@ -148,6 +439,10 @@ fn digest_bytes(bytes: &[u8]) -> Result<SecurityDigest> {
 #[serde(deny_unknown_fields)]
 struct OpaqueShellInput {
     command: String,
+    #[serde(default)]
+    repeat_reason: Option<String>,
+    #[serde(default)]
+    workspace_files: Option<String>,
 }
 
 #[cfg(test)]
@@ -177,12 +472,32 @@ mod tests {
         assert_eq!(
             prepared.exec.argv(),
             [
-                "/bin/sh".to_owned(),
+                "/.zen-bundle/zen-shell".to_owned(),
                 "-c".to_owned(),
                 "echo hello".to_owned()
             ]
         );
-        assert_eq!(plan.authorization_root().display_path(), expected_display());
+        let bundle =
+            PathBuf::from(plan.authorization_root().display_path()).join(".zen-opaque-shell");
+        let manifest = zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(
+            &bundle,
+            "linux/amd64",
+        )
+        .expect("opaque shell bundle");
+        assert_eq!(manifest.entry, "zen-shell");
+        assert!(manifest.interpreter.is_none());
+        assert!(manifest.dependencies.is_empty());
+        assert_eq!(
+            plan.executable()
+                .resource_identity()
+                .content_digest()
+                .map(|digest| digest.as_str()),
+            Some(manifest.entry_sha256.as_str())
+        );
+        assert_ne!(
+            plan.authorization_root().display_path(),
+            workspace_display(&canonical_root()).expect("display")
+        );
         let other = prepare_opaque_shell(
             r#"{"command":"echo other"}"#,
             context(ExecutionOrigin::LocalInteractive),
@@ -211,6 +526,13 @@ mod tests {
         .is_err());
     }
 
+    #[test]
+    fn explicit_shell_rerun_reason_does_not_change_command_binding() {
+        let command = r#"{"command":"echo hello","repeat_reason":"Check whether output changed"}"#;
+        assert_eq!(parse_command(command).expect("valid rerun"), "echo hello");
+        assert!(parse_command(r#"{"command":"echo hello","repeat_reason":" "}"#).is_err());
+    }
+
     fn context(origin: ExecutionOrigin) -> OpaqueShellBuildContext {
         OpaqueShellBuildContext {
             workspace_id: "workspace-1".to_owned(),
@@ -223,19 +545,198 @@ mod tests {
     }
 
     fn authorization_root() -> PathBuf {
-        if cfg!(windows) {
-            PathBuf::from(r"\\?\E:\opaque-shell")
-        } else {
-            PathBuf::from("/opaque-shell")
+        static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        ROOT.get_or_init(|| {
+            let root =
+                std::env::temp_dir().join(format!("zen-opaque-shell-test-{}", std::process::id()));
+            std::fs::create_dir_all(&root).expect("opaque shell test root");
+            root
+        })
+        .clone()
+    }
+
+    fn canonical_root() -> PathBuf {
+        std::fs::canonicalize(authorization_root()).expect("canonical root")
+    }
+
+    #[test]
+    fn oversized_workspace_projects_only_the_referenced_file() {
+        let directory = tempfile::tempdir().expect("projection root");
+        let root = directory.path().to_path_buf();
+        std::fs::write(root.join("guess_number.py"), b"print(1)\n").expect("script");
+        std::fs::File::create(root.join("big.bin"))
+            .expect("sparse padding")
+            .set_len(4 * 1024 * 1024 * 1024)
+            .expect("large sparse file");
+        assert!(!workspace_fits_snapshot_limit(&root, 0));
+        let mut fixture = context(ExecutionOrigin::LocalInteractive);
+        fixture.authorization_root = root.clone();
+        let prepared = prepare_opaque_shell(
+            r#"{"command":"python3 guess_number.py","workspace_files":"guess_number.py"}"#,
+            fixture,
+        )
+        .expect("projected shell");
+        let projection = PathBuf::from(prepared.plan.authorization_root().display_path());
+        assert_ne!(projection, std::fs::canonicalize(&root).expect("root"));
+        assert_eq!(
+            std::fs::read(projection.join("guess_number.py")).expect("copied script"),
+            b"print(1)\n"
+        );
+        assert!(!projection.join("big.bin").exists());
+        zen_agent_sandbox_init::WorkloadBundleManifest::load_and_verify_linux_abi(
+            &projection.join(".zen-opaque-shell"),
+            "linux/amd64",
+        )
+        .expect("projected bundle");
+    }
+
+    #[test]
+    fn oversized_workspace_requires_an_explicit_file_set() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let root = directory.path().to_path_buf();
+        std::fs::write(root.join("script.py"), b"print(1)\n").expect("script");
+        std::fs::File::create(root.join("padding.bin"))
+            .expect("padding")
+            .set_len(2 * SNAPSHOT_BYTE_LIMIT)
+            .expect("large workspace");
+        let mut fixture = context(ExecutionOrigin::LocalInteractive);
+        fixture.authorization_root = root;
+        let error = prepare_opaque_shell(r#"{"command":"python3 script.py"}"#, fixture)
+            .err()
+            .expect("implicit file set must be rejected");
+        assert!(error
+            .to_string()
+            .contains("opaque_shell.workspace_projection_requires_files"));
+    }
+
+    #[test]
+    fn repeated_shell_admission_snapshots_the_full_workspace() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let root = directory.path().to_path_buf();
+        std::fs::write(root.join("marker.txt"), b"visible").expect("marker");
+        for command in ["ls", "pwd"] {
+            let mut fixture = context(ExecutionOrigin::LocalInteractive);
+            fixture.authorization_root = root.clone();
+            let input = serde_json::json!({ "command": command }).to_string();
+            let prepared = prepare_opaque_shell(&input, fixture).expect("shell admission");
+            let snapshot = PathBuf::from(prepared.plan.authorization_root().display_path());
+            assert_ne!(
+                snapshot,
+                std::fs::canonicalize(&root).expect("canonical workspace")
+            );
+            assert_eq!(
+                std::fs::read(snapshot.join("marker.txt")).expect("snapshot marker"),
+                b"visible"
+            );
         }
     }
 
-    fn expected_display() -> &'static str {
-        if cfg!(windows) {
-            "E:/opaque-shell"
-        } else {
-            "/opaque-shell"
-        }
+    #[test]
+    fn preparing_shell_approval_does_not_modify_the_workspace() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let root = directory.path().to_path_buf();
+        std::fs::write(root.join("marker.txt"), b"visible").expect("marker");
+        let mut fixture = context(ExecutionOrigin::LocalInteractive);
+        fixture.authorization_root = root.clone();
+        let _prepared = prepare_opaque_shell(r#"{"command":"cat marker.txt"}"#, fixture)
+            .expect("shell admission");
+        let names = std::fs::read_dir(&root)
+            .expect("workspace entries")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec![std::ffi::OsString::from("marker.txt")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preparing_shell_approval_cannot_follow_workspace_symlink() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let outside = tempfile::tempdir().expect("outside");
+        let root = directory.path().to_path_buf();
+        std::os::unix::fs::symlink(outside.path(), root.join(".zen-agent"))
+            .expect("workspace symlink");
+        std::fs::write(root.join("input.txt"), b"visible").expect("input");
+        std::fs::File::create(root.join("padding.bin"))
+            .expect("padding")
+            .set_len(2 * SNAPSHOT_BYTE_LIMIT)
+            .expect("large workspace");
+        let mut fixture = context(ExecutionOrigin::LocalInteractive);
+        fixture.authorization_root = root;
+        let _ = prepare_opaque_shell(r#"{"command":"cat input.txt"}"#, fixture);
+        assert_eq!(
+            std::fs::read_dir(outside.path())
+                .expect("outside entries")
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn quoted_filename_is_included_in_large_workspace_projection() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let root = directory.path().to_path_buf();
+        std::fs::write(root.join("my script.py"), b"print(1)\n").expect("script");
+        std::fs::File::create(root.join("padding.bin"))
+            .expect("padding")
+            .set_len(2 * SNAPSHOT_BYTE_LIMIT)
+            .expect("sparse padding");
+        let mut fixture = context(ExecutionOrigin::LocalInteractive);
+        fixture.authorization_root = root;
+        let prepared = prepare_opaque_shell(
+            &serde_json::json!({
+                "command": "python3 \"my script.py\"",
+                "workspace_files": "\"my script.py\""
+            })
+            .to_string(),
+            fixture,
+        )
+        .expect("shell admission");
+        let projection = PathBuf::from(prepared.plan.authorization_root().display_path());
+        assert_eq!(
+            std::fs::read(projection.join("my script.py")).expect("quoted script"),
+            b"print(1)\n"
+        );
+    }
+
+    #[test]
+    fn oversized_workspace_rejects_directory_listing_without_projected_files() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let root = directory.path().to_path_buf();
+        std::fs::write(root.join("important.txt"), b"visible").expect("important file");
+        std::fs::File::create(root.join("padding.bin"))
+            .expect("padding")
+            .set_len(2 * SNAPSHOT_BYTE_LIMIT)
+            .expect("large workspace");
+        let mut fixture = context(ExecutionOrigin::LocalInteractive);
+        fixture.authorization_root = root;
+        let error = prepare_opaque_shell(r#"{"command":"ls"}"#, fixture)
+            .err()
+            .expect("incomplete directory view must be rejected");
+        assert!(error
+            .to_string()
+            .contains("opaque_shell.workspace_projection_requires_files"));
+    }
+
+    #[test]
+    fn oversized_referenced_file_is_rejected_before_copy() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let root = directory.path().to_path_buf();
+        std::fs::File::create(root.join("large.bin"))
+            .expect("large file")
+            .set_len(2 * SNAPSHOT_BYTE_LIMIT)
+            .expect("sparse large file");
+        let mut fixture = context(ExecutionOrigin::LocalInteractive);
+        fixture.authorization_root = root.clone();
+        let error = prepare_opaque_shell(
+            r#"{"command":"cat large.bin","workspace_files":"large.bin"}"#,
+            fixture,
+        )
+        .err()
+        .expect("oversized referenced file must fail");
+        assert!(error
+            .to_string()
+            .contains("opaque_shell.workspace_too_large"));
+        assert!(!root.join(".zen-agent").exists());
     }
 
     fn docker_attestation() -> SandboxAttestation {

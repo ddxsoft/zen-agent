@@ -125,6 +125,7 @@ fn terminal_recovery_and_task_events_have_typed_blocks() {
                 task_id: "task-1".to_owned(),
                 from_state: "RUNNING".to_owned(),
                 to_state: "COMPLETED".to_owned(),
+                reason: String::new(),
             },
         ),
         &mut session,
