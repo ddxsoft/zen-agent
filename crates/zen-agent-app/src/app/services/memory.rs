@@ -676,6 +676,16 @@ impl MemoryService {
         &self,
         input: MemoryDepositionProposalInput,
     ) -> Result<MemoryDepositionCandidate> {
+        Ok(self
+            .admit_memory_deposition_proposal(input)
+            .await?
+            .candidate)
+    }
+
+    async fn admit_memory_deposition_proposal(
+        &self,
+        input: MemoryDepositionProposalInput,
+    ) -> Result<zen_agent_domain::MemoryDepositionAdmissionReceipt> {
         let now = OffsetDateTime::now_utc();
         let mut candidate = build_memory_deposition_candidate(
             input,
@@ -687,7 +697,10 @@ impl MemoryService {
             candidate.state = MemoryDepositionState::Skipped;
             candidate.skip_reason = Some(MemoryDepositionSkipReason::PolicyDisabled);
             candidate.updated_at = now;
-            return Ok(candidate);
+            return Ok(zen_agent_domain::MemoryDepositionAdmissionReceipt {
+                candidate,
+                inserted: false,
+            });
         }
 
         if candidate.state == MemoryDepositionState::Proposed
@@ -700,19 +713,7 @@ impl MemoryService {
             candidate.updated_at = now;
         }
 
-        if candidate.state == MemoryDepositionState::Proposed
-            && self
-                .deps
-                .deposition
-                .get_memory_deposition_candidate_by_duplicate_key(&candidate.duplicate_key)
-                .await?
-                .is_some()
-        {
-            candidate.state = MemoryDepositionState::Skipped;
-            candidate.skip_reason = Some(MemoryDepositionSkipReason::Duplicate);
-            candidate.updated_at = now;
-        }
-
+        let mut accepted_memory = None;
         if candidate.state == MemoryDepositionState::Proposed
             && self
                 .deps
@@ -739,20 +740,26 @@ impl MemoryService {
                     return self
                         .deps
                         .deposition
-                        .persist_memory_deposition_candidate(candidate)
+                        .admit_memory_deposition(zen_agent_domain::MemoryDepositionAdmission {
+                            candidate,
+                            accepted_memory: None,
+                        })
                         .await;
                 }
             };
             let admission = admit_memory_record_write(record);
-            let stored = self.deps.memories.create_memory(admission.record).await?;
             candidate.state = MemoryDepositionState::Accepted;
-            candidate.accepted_memory_id = Some(stored.memory_id);
+            candidate.accepted_memory_id = Some(admission.record.memory_id.clone());
+            accepted_memory = Some(admission.record);
             candidate.updated_at = now;
         }
 
         self.deps
             .deposition
-            .persist_memory_deposition_candidate(candidate)
+            .admit_memory_deposition(zen_agent_domain::MemoryDepositionAdmission {
+                candidate,
+                accepted_memory,
+            })
             .await
     }
 
@@ -987,9 +994,14 @@ impl MemoryService {
         let mut skipped_count = 0;
         let mut duplicate_count = 0;
         for proposal in proposals {
-            let candidate = self.propose_memory_deposition_candidate(proposal).await?;
+            let receipt = self.admit_memory_deposition_proposal(proposal).await?;
+            if !receipt.inserted {
+                duplicate_count += 1;
+                continue;
+            }
+            let candidate = receipt.candidate;
             match candidate.state.as_str() {
-                "proposed" => proposed_count += 1,
+                "proposed" | "accepted" => proposed_count += 1,
                 "skipped" => {
                     skipped_count += 1;
                     if candidate

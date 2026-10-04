@@ -145,6 +145,15 @@ pub struct CommittedMemoryImportance {
 
 #[async_trait]
 pub trait MemoryDepositionStorePort: Send + Sync {
+    /// Atomically admits a canonical candidate, optional accepted memory and its FTS row.
+    /// Implementations must not emulate this with independent writes.
+    async fn admit_memory_deposition(
+        &self,
+        _input: zen_agent_domain::MemoryDepositionAdmission,
+    ) -> Result<zen_agent_domain::MemoryDepositionAdmissionReceipt> {
+        anyhow::bail!("atomic memory deposition admission is unsupported")
+    }
+
     async fn persist_memory_deposition_candidate(
         &self,
         candidate: MemoryDepositionCandidate,

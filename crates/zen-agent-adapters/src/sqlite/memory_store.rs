@@ -40,35 +40,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         memory.validate()?;
 
         let mut tx = self.pool.begin().await?;
-        sqlx::query(
-            r#"
-            INSERT INTO memories (
-                memory_id,
-                workspace_id,
-                scope,
-                session_id,
-                source_task_id,
-                title,
-                content,
-                created_at,
-                updated_at
-            )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-            "#,
-        )
-        .bind(memory.memory_id.0.to_string())
-        .bind(memory.workspace_id.clone())
-        .bind(memory.scope.as_str())
-        .bind(memory.session_id.as_ref().map(|id| id.0.to_string()))
-        .bind(memory.source_task_id.as_ref().map(|id| id.0.to_string()))
-        .bind(memory.title.clone())
-        .bind(memory.content.clone())
-        .bind(format_timestamp(memory.created_at)?)
-        .bind(format_timestamp(memory.updated_at)?)
-        .execute(&mut *tx)
-        .await?;
-
-        sync_memory_fts_row(&mut tx, &memory).await?;
+        insert_memory_tx(&mut tx, &memory).await?;
         tx.commit().await?;
 
         Ok(memory)
@@ -1397,86 +1369,36 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
         &self,
         candidate: MemoryDepositionCandidate,
     ) -> Result<MemoryDepositionCandidate> {
-        candidate.validate()?;
-        let source_event_ids_json = serde_json::to_string(&candidate.source_event_ids)?;
+        Ok(self
+            .persist_deposition_atomic(candidate, None, true)
+            .await?
+            .candidate)
+    }
 
-        sqlx::query(
-            r#"
-            INSERT OR REPLACE INTO memory_deposition_candidates (
-                candidate_id,
-                workspace_id,
-                scope,
-                kind,
-                state,
-                source,
-                rule_sub_key,
-                duplicate_key,
-                title_preview,
-                content_preview,
-                confidence_label,
-                importance_signal,
-                reason,
-                source_event_ids_json,
-                source_sequence_start,
-                source_sequence_end,
-                skip_reason,
-                degraded_reason,
-                accepted_memory_id,
-                created_at,
-                updated_at
-            )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
-            "#,
-        )
-        .bind(candidate.candidate_id.0.to_string())
-        .bind(candidate.workspace_id.clone())
-        .bind(candidate.scope.as_str())
-        .bind(candidate.kind.as_str())
-        .bind(candidate.state.as_str())
-        .bind(candidate.source.as_str())
-        .bind(candidate.rule_sub_key.clone())
-        .bind(candidate.duplicate_key.clone())
-        .bind(candidate.title_preview.clone())
-        .bind(candidate.content_preview.clone())
-        .bind(candidate.confidence_label.clone())
-        .bind(candidate.importance_signal.map(|signal| signal.as_str().to_owned()))
-        .bind(candidate.reason.clone())
-        .bind(source_event_ids_json)
-        .bind(candidate.source_sequence_start)
-        .bind(candidate.source_sequence_end)
-        .bind(candidate.skip_reason.map(|reason| reason.as_str().to_owned()))
-        .bind(candidate.degraded_reason.map(|reason| reason.as_str().to_owned()))
-        .bind(candidate.accepted_memory_id.as_ref().map(|id| id.0.to_string()))
-        .bind(format_timestamp(candidate.created_at)?)
-        .bind(format_timestamp(candidate.updated_at)?)
-        .execute(&self.pool)
-        .await?;
-
-        Ok(candidate)
+    async fn admit_memory_deposition(
+        &self,
+        input: zen_agent_domain::MemoryDepositionAdmission,
+    ) -> Result<zen_agent_domain::MemoryDepositionAdmissionReceipt> {
+        if input.candidate.state == MemoryDepositionState::Accepted
+            && input.accepted_memory.is_none()
+        {
+            anyhow::bail!("accepted deposition requires an atomic memory write");
+        }
+        self.persist_deposition_atomic(input.candidate, input.accepted_memory, false)
+            .await
     }
 
     async fn get_memory_deposition_candidate_by_duplicate_key(
         &self,
         duplicate_key: &str,
     ) -> Result<Option<MemoryDepositionCandidate>> {
-        let row = sqlx::query(
-            r#"
-            SELECT
-                candidate_id, workspace_id, scope, kind, state, source, rule_sub_key,
-                duplicate_key, title_preview, content_preview, confidence_label, importance_signal, reason,
-                source_event_ids_json, source_sequence_start, source_sequence_end,
-                skip_reason, degraded_reason, accepted_memory_id, created_at, updated_at
-            FROM memory_deposition_candidates
-            WHERE duplicate_key = ?1
-            "#,
-        )
-        .bind(duplicate_key)
-        .fetch_optional(&self.pool)
-        .await?;
-
+        let row =
+            sqlx::query("SELECT * FROM memory_deposition_candidates WHERE duplicate_key = ?1")
+                .bind(duplicate_key)
+                .fetch_optional(&self.pool)
+                .await?;
         row.map(map_memory_deposition_candidate_row).transpose()
     }
-
     async fn list_latest_memory_deposition_candidates(
         &self,
         workspace_id: &str,
@@ -2209,4 +2131,148 @@ fn normalize_review_filters(states: Option<&Vec<MemoryEvidenceReviewState>>) -> 
             rejected: false,
         }
     }
+}
+
+impl SqliteRuntimeStateStore {
+    async fn persist_deposition_atomic(
+        &self,
+        candidate: MemoryDepositionCandidate,
+        accepted_memory: Option<MemoryRecord>,
+        allow_review_update: bool,
+    ) -> Result<zen_agent_domain::MemoryDepositionAdmissionReceipt> {
+        candidate.validate()?;
+        let mut tx = self.pool.begin().await?;
+        let source_event_ids_json = serde_json::to_string(&candidate.source_event_ids)?;
+
+        let write = sqlx::query(
+            r#"
+            INSERT INTO memory_deposition_candidates (
+                candidate_id,
+                workspace_id,
+                scope,
+                kind,
+                state,
+                source,
+                rule_sub_key,
+                duplicate_key,
+                title_preview,
+                content_preview,
+                confidence_label,
+                importance_signal,
+                reason,
+                source_event_ids_json,
+                source_sequence_start,
+                source_sequence_end,
+                skip_reason,
+                degraded_reason,
+                accepted_memory_id,
+                created_at,
+                updated_at,
+                duplicate_key_version
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
+            ON CONFLICT DO NOTHING
+            "#,
+        )
+        .bind(candidate.candidate_id.0.to_string())
+        .bind(candidate.workspace_id.clone())
+        .bind(candidate.scope.as_str())
+        .bind(candidate.kind.as_str())
+        .bind(if accepted_memory.is_some() { "proposed" } else { candidate.state.as_str() })
+        .bind(candidate.source.as_str())
+        .bind(candidate.rule_sub_key.clone())
+        .bind(candidate.duplicate_key.clone())
+        .bind(candidate.title_preview.clone())
+        .bind(candidate.content_preview.clone())
+        .bind(candidate.confidence_label.clone())
+        .bind(candidate.importance_signal.map(|signal| signal.as_str().to_owned()))
+        .bind(candidate.reason.clone())
+        .bind(source_event_ids_json)
+        .bind(candidate.source_sequence_start)
+        .bind(candidate.source_sequence_end)
+        .bind(candidate.skip_reason.map(|reason| reason.as_str().to_owned()))
+        .bind(candidate.degraded_reason.map(|reason| reason.as_str().to_owned()))
+        .bind(if accepted_memory.is_some() { None } else { candidate.accepted_memory_id.as_ref().map(|id| id.0.to_string()) })
+        .bind(format_timestamp(candidate.created_at)?)
+        .bind(format_timestamp(candidate.updated_at)?)
+        .bind(2i64)
+        .execute(&mut *tx)
+        .await?;
+
+        let inserted = write.rows_affected() == 1;
+        if inserted {
+            if let Some(memory) = accepted_memory {
+                if candidate.state != MemoryDepositionState::Accepted
+                    || candidate.accepted_memory_id.as_ref() != Some(&memory.memory_id)
+                    || candidate.title_preview != memory.title
+                    || candidate.content_preview != memory.content
+                    || candidate.scope != memory.scope
+                    || (candidate.scope == MemoryScope::Workspace
+                        && memory.workspace_id.as_deref() != Some(candidate.workspace_id.as_str()))
+                {
+                    anyhow::bail!("accepted memory does not match deposition candidate");
+                }
+                memory.validate()?;
+                insert_memory_tx(&mut tx, &memory).await?;
+                sqlx::query("UPDATE memory_deposition_candidates SET state='accepted', accepted_memory_id=?1 WHERE candidate_id=?2 AND state='proposed'")
+                    .bind(memory.memory_id.0.to_string()).bind(candidate.candidate_id.0.to_string()).execute(&mut *tx).await?;
+            }
+        } else if allow_review_update {
+            sqlx::query("UPDATE memory_deposition_candidates SET state=?1, importance_signal=?2, skip_reason=?3, degraded_reason=?4, accepted_memory_id=?5, updated_at=?6 WHERE candidate_id=?7 AND duplicate_key=?8 AND state='proposed'")
+                .bind(candidate.state.as_str())
+                .bind(candidate.importance_signal.map(|signal| signal.as_str().to_owned()))
+                .bind(candidate.skip_reason.map(|reason| reason.as_str().to_owned()))
+                .bind(candidate.degraded_reason.map(|reason| reason.as_str().to_owned()))
+                .bind(candidate.accepted_memory_id.as_ref().map(|id| id.0.to_string()))
+                .bind(format_timestamp(candidate.updated_at)?)
+                .bind(candidate.candidate_id.0.to_string()).bind(&candidate.duplicate_key)
+                .execute(&mut *tx).await?;
+        }
+        let row = sqlx::query("SELECT * FROM memory_deposition_candidates WHERE duplicate_key=?1")
+            .bind(&candidate.duplicate_key)
+            .fetch_one(&mut *tx)
+            .await?;
+        let canonical = map_memory_deposition_candidate_row(row)?;
+        tx.commit().await?;
+        Ok(zen_agent_domain::MemoryDepositionAdmissionReceipt {
+            candidate: canonical,
+            inserted,
+        })
+    }
+}
+
+async fn insert_memory_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    memory: &MemoryRecord,
+) -> Result<()> {
+    sqlx::query(
+        r#"
+            INSERT INTO memories (
+                memory_id,
+                workspace_id,
+                scope,
+                session_id,
+                source_task_id,
+                title,
+                content,
+                created_at,
+                updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "#,
+    )
+    .bind(memory.memory_id.0.to_string())
+    .bind(memory.workspace_id.clone())
+    .bind(memory.scope.as_str())
+    .bind(memory.session_id.as_ref().map(|id| id.0.to_string()))
+    .bind(memory.source_task_id.as_ref().map(|id| id.0.to_string()))
+    .bind(memory.title.clone())
+    .bind(memory.content.clone())
+    .bind(format_timestamp(memory.created_at)?)
+    .bind(format_timestamp(memory.updated_at)?)
+    .execute(&mut **tx)
+    .await?;
+
+    sync_memory_fts_row(tx, memory).await?;
+    Ok(())
 }

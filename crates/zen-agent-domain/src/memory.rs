@@ -1188,6 +1188,18 @@ pub fn evaluate_memory_archivist_threshold(
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MemoryDepositionCandidateId(pub Uuid);
 
+#[derive(Debug, Clone)]
+pub struct MemoryDepositionAdmission {
+    pub candidate: MemoryDepositionCandidate,
+    pub accepted_memory: Option<MemoryRecord>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MemoryDepositionAdmissionReceipt {
+    pub candidate: MemoryDepositionCandidate,
+    pub inserted: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MemoryDepositionRunId(pub Uuid);
 
@@ -1231,12 +1243,13 @@ impl MemoryDepositionCandidate {
         now: OffsetDateTime,
     ) -> Result<Self> {
         let rule_sub_key = (!rule_sub_key.trim().is_empty()).then_some(rule_sub_key);
-        let duplicate_key = derive_memory_deposition_duplicate_key(
+        let duplicate_key = derive_memory_deposition_duplicate_key_v2(
+            &workspace_id,
             &scope,
             kind,
-            rule_sub_key.as_deref().unwrap_or("none"),
+            rule_sub_key.as_deref().unwrap_or_default(),
             &content_preview,
-        );
+        )?;
         let candidate = Self {
             candidate_id: MemoryDepositionCandidateId(Uuid::new_v4()),
             workspace_id,
@@ -1386,6 +1399,38 @@ pub fn derive_memory_deposition_duplicate_key(
         rule_sub_key.trim(),
         &digest[..16]
     )
+}
+
+pub fn derive_memory_deposition_duplicate_key_v2(
+    workspace_id: &str,
+    scope: &MemoryScope,
+    kind: MemoryDepositionKind,
+    rule_sub_key: &str,
+    content_preview: &str,
+) -> Result<String> {
+    let namespace = match scope {
+        MemoryScope::User => "global-single-user",
+        MemoryScope::Workspace if !workspace_id.trim().is_empty() => workspace_id,
+        _ => {
+            return Err(anyhow!(
+                "deposition requires USER or a named WORKSPACE scope"
+            ))
+        }
+    };
+    let normalized = content_preview.trim().to_ascii_lowercase();
+    let mut hasher = Sha256::new();
+    for field in [
+        "zen-agent.memory-deposition.v2",
+        scope.as_str(),
+        namespace,
+        kind.as_str(),
+        rule_sub_key.trim(),
+        normalized.as_str(),
+    ] {
+        hasher.update((field.len() as u64).to_be_bytes());
+        hasher.update(field.as_bytes());
+    }
+    Ok(format!("v2:{}", hex_lower(hasher.finalize().as_slice())))
 }
 
 fn contains_obvious_secret_marker(value: &str) -> bool {

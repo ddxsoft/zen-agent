@@ -470,7 +470,8 @@ async fn sqlite_memory_vector_index_schema_excludes_raw_embeddings_and_external_
             "scope",
             "index_revision",
             "content_terms",
-            "updated_at"
+            "updated_at",
+            "source_digest"
         ]
     );
     let rendered = columns.join(",");

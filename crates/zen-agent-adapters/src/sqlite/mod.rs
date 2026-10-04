@@ -33,6 +33,7 @@ mod mcp_oauth_device_store;
 mod mcp_operator_store;
 mod mcp_registry_store;
 mod mcp_tool_grant_store;
+mod memory_migration;
 mod memory_store;
 mod profile_store;
 mod provider_check_store;
@@ -82,7 +83,11 @@ impl SqliteRuntimeStateStore {
         approval_migration::migrate_approval_authority_v0200(configured_path).await?;
         let authority =
             SqliteApprovalAuthorityStore::connect_v0200_fenced(configured_path, ttl_policy).await?;
+        let backup =
+            memory_migration::prepare_memory_reliability_migration(&authority.pool).await?;
+        memory_migration::migrate_memory_reliability_v1(&authority.pool, backup).await?;
         schema::apply_schema(&authority.pool).await?;
+        memory_migration::migrate_memory_reliability_v1(&authority.pool, None).await?;
         let store = Self {
             pool: authority.pool.clone(),
             fts_recall_enabled: true,
@@ -137,7 +142,10 @@ impl SqliteRuntimeStateStore {
             .acquire_timeout(Duration::from_secs(30))
             .connect_with(options)
             .await?;
+        let backup = memory_migration::prepare_memory_reliability_migration(&pool).await?;
+        memory_migration::migrate_memory_reliability_v1(&pool, backup).await?;
         schema::apply_schema(&pool).await?;
+        memory_migration::migrate_memory_reliability_v1(&pool, None).await?;
         let store = Self {
             pool,
             fts_recall_enabled,

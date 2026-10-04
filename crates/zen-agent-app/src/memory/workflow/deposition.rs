@@ -78,7 +78,11 @@ pub(crate) fn build_memory_deposition_candidate(
         input.workspace_id,
         input.scope,
         kind,
-        MemoryDepositionSource::ToolOutcome,
+        if input.source_event_ids.is_empty() {
+            MemoryDepositionSource::ToolOutcome
+        } else {
+            MemoryDepositionSource::RuntimeEventRange
+        },
         rule_sub_key,
         title,
         content,

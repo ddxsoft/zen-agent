@@ -3024,18 +3024,7 @@ impl TaskService {
                 candidate.skip_reason = Some(MemoryDepositionSkipReason::PendingLearningIntent);
                 candidate.updated_at = now;
             }
-            if candidate.state == MemoryDepositionState::Proposed
-                && self
-                    .deps
-                    .memory_deposition
-                    .get_memory_deposition_candidate_by_duplicate_key(&candidate.duplicate_key)
-                    .await?
-                    .is_some()
-            {
-                candidate.state = MemoryDepositionState::Skipped;
-                candidate.skip_reason = Some(MemoryDepositionSkipReason::Duplicate);
-                candidate.updated_at = now;
-            }
+            let mut accepted_memory = None;
             if candidate.state == MemoryDepositionState::Proposed
                 && self
                     .deps
@@ -3068,12 +3057,25 @@ impl TaskService {
                     }
                 };
                 let admission = admit_memory_record_write(record);
-                let stored = self.deps.memories.create_memory(admission.record).await?;
                 candidate.state = MemoryDepositionState::Accepted;
-                candidate.accepted_memory_id = Some(stored.memory_id);
+                candidate.accepted_memory_id = Some(admission.record.memory_id.clone());
+                accepted_memory = Some(admission.record);
                 candidate.updated_at = now;
             }
 
+            let receipt = self
+                .deps
+                .memory_deposition
+                .admit_memory_deposition(zen_agent_domain::MemoryDepositionAdmission {
+                    candidate,
+                    accepted_memory,
+                })
+                .await?;
+            if !receipt.inserted {
+                duplicate_count += 1;
+                continue;
+            }
+            let candidate = receipt.candidate;
             match candidate.state {
                 MemoryDepositionState::Proposed | MemoryDepositionState::Accepted => {
                     proposed_count += 1;
@@ -3086,10 +3088,6 @@ impl TaskService {
                 }
                 MemoryDepositionState::Rejected | MemoryDepositionState::Degraded => {}
             }
-            self.deps
-                .memory_deposition
-                .persist_memory_deposition_candidate(candidate)
-                .await?;
         }
 
         let mut run = MemoryDepositionRunSummary::new(
