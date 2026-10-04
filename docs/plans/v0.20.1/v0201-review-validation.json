@@ -1,0 +1,182 @@
+{
+  "schema_revision": 1,
+  "date": "2026-10-05",
+  "source_version": "0.20.0-alpha.1",
+  "source_baseline_commit": "2fd9859ccb991c463cfd530989c4073c3e766fd6",
+  "source_commit": "3840d63ab1d6aa03f5ed62f25fb5d438a6cac8fb",
+  "source_state": "committed repair on main workspace; tested file hashes and committed blob hashes recorded",
+  "platform": "Windows/MSVC local",
+  "release_ready": false,
+  "environment": {
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0",
+    "ZEN_MEMORY_CAPTURE_RESULT": "unset",
+    "ZEN_MEMORY_FREEZE_BASELINE": "unset"
+  },
+  "focused": {
+    "command_count": 10,
+    "result_groups": 40,
+    "passed": 819,
+    "failed": 0,
+    "ignored": 3,
+    "commands": [
+      {
+        "command": "cargo test -p zen-agent-app --lib --test v0201_memory_reliability_smoke --test v0201_memory_recall_quality --test v0201_memory_recall_evidence_smoke --test memory_context_smoke --test background_job_runtime_smoke --test background_job_recovery_smoke --test v0192_m1_recall_characterization_smoke --test v0192_m2_recall_scoring_smoke --test v0192_m2_recall_quality_corpus --test v0192_m2_recall_rollout_smoke --test recall_fusion_shadow_smoke --test v0192_m4_context_evidence_runtime_smoke --test v0192_m4_context_evidence_characterization_smoke --test v0192_m4_context_evidence_snapshot_smoke --test diagnostics_runtime_smoke --test tool_turn_loop_smoke --test v0192_m6_integrated_qualification_smoke --test v0200_m6_ingress_origin_policy -q -j 1",
+        "exit_code": 0,
+        "result_groups": 19,
+        "passed": 567,
+        "failed": 0,
+        "ignored": 3,
+        "log_path": "target/v0201-review-final-app.log",
+        "log_sha256": "c82bd0ac4f005c5712a4be429efb515ef1d2e6985beae1504cc0cb54bc9eb2dd"
+      },
+      {
+        "command": "cargo test -p zen-agent-adapters --lib --test sqlite_memory_runtime_smoke --test v0201_memory_reliability_smoke --test v0201_memory_migration_smoke --test sqlite_context_evidence_compat_smoke --test sqlite_background_job_runtime_smoke -q -j 1",
+        "exit_code": 0,
+        "result_groups": 6,
+        "passed": 106,
+        "failed": 0,
+        "ignored": 0,
+        "log_path": "target/v0201-review-final-adapters.log",
+        "log_sha256": "1440956083b160a82cfb56830ce82d6598e0b802e2874c403d560f7b22f64657"
+      },
+      {
+        "command": "cargo test -p zen-agent-domain --lib --test memory_domain_smoke --test v0201_memory_reliability_smoke --test memory_recall_scoring_domain_smoke --test memory_recall_fusion_domain_smoke --test v0192_m4_context_evidence_contract --test v0192_m4_context_evidence_wire_smoke -q -j 1",
+        "exit_code": 0,
+        "result_groups": 7,
+        "passed": 63,
+        "failed": 0,
+        "ignored": 0,
+        "log_path": "target/v0201-review-final-domain.log",
+        "log_sha256": "d394ec8ea21fa1cafeb5530d4e80d0c5b11d26b415051260ca942e2e8c20826a"
+      },
+      {
+        "command": "cargo test -p zen-agent-client --lib --test v0192_m4_context_evidence_client_smoke -q -j 1",
+        "exit_code": 0,
+        "result_groups": 2,
+        "passed": 45,
+        "failed": 0,
+        "ignored": 0,
+        "log_path": "target/v0201-review-final-client.log",
+        "log_sha256": "f89490a6e7b211fa6f0bdb975380d06ce3c2e4e99d9a1874855835850d4d71e7"
+      },
+      {
+        "command": "cargo test -p zen-agent-ports --test memory_ports_smoke -q -j 1",
+        "exit_code": 0,
+        "result_groups": 1,
+        "passed": 13,
+        "failed": 0,
+        "ignored": 0,
+        "log_path": "target/v0201-review-final-ports.log",
+        "log_sha256": "e214b6937cce94b2e99b5eb90a2a2e7269723f77ec8c991e6680672a5130657a"
+      },
+      {
+        "command": "cargo test -p zen-agent-acp --test v0_15_3_boundary_smoke -q -j 1",
+        "exit_code": 0,
+        "result_groups": 1,
+        "passed": 17,
+        "failed": 0,
+        "ignored": 0,
+        "log_path": "target/v0201-review-final-acp.log",
+        "log_sha256": "99b18da0d1c14e91cc508d30d18a64edfc8bf372bb340885c8b60953d2083332"
+      },
+      {
+        "command": "cargo test -p zen-agent-app --test runtime_architecture_smoke composition_root_does_not_own_long_runtime_workflows_after_m4 -q -j 1",
+        "exit_code": 0,
+        "result_groups": 1,
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "log_path": "target/v0201-review-final-architecture.log",
+        "log_sha256": "75163419683a928f10a1ec00eb9d9ad90473d36f2e990c8b4750bf1d1ef84b28"
+      },
+      {
+        "command": "cargo test -p zen-agent-service --test release_closure_smoke v0_8_4_release_validation_covers_recall_quality_and_bounded_linkage_surfaces -q -j 1",
+        "exit_code": 0,
+        "result_groups": 1,
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "log_path": "target/v0201-review-final-service-closure.log",
+        "log_sha256": "d6883b17c399f080b752b779a4d8f894626d38b0a6288c5c475f7f22f91edb41"
+      },
+      {
+        "command": "cargo test -p zen-agent-service --test grpc_smoke memory_ -q -j 1",
+        "exit_code": 0,
+        "result_groups": 1,
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0,
+        "log_path": "target/v0201-review-final-service-memory.log",
+        "log_sha256": "9b61cad416d29d1b260b1935ab686f46ba6da2b8b9852e7501bc3f3c29620724"
+      },
+      {
+        "command": "cargo test -p zen-agent-service --test grpc_smoke grpc_aggregated_diagnostics_returns_goal_evidence_graph -q -j 1",
+        "exit_code": 0,
+        "result_groups": 1,
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "log_path": "target/v0201-review-final-service-goal.log",
+        "log_sha256": "c2e4b6a419316b2fa7f1e624ac2eace4a28123eaff103b0fb94fccd782868ab0"
+      }
+    ]
+  },
+  "format": {
+    "packages": 18,
+    "failed": 0,
+    "method": "cargo fmt -p <package> -- --check",
+    "log_path": "target/v0201-review-final-format.log",
+    "log_sha256": "f517a07e9c21893ec5d106377dad767dffed035714a64e988dd05ecb94aa6fe9"
+  },
+  "code_file_sha256": {
+    "crates/zen-agent-adapters/src/sqlite/memory_store.rs": "519ad7db0f3bc6537dfe134f49bc45153afb2c56a8117ce0374ef708bf4423c5",
+    "crates/zen-agent-adapters/src/sqlite/mod.rs": "3318ab4321bd06d5be9dce7fcb7b83c5770a8af3e549bf166dc1438bf40928f0",
+    "crates/zen-agent-adapters/src/sqlite/runtime_event_store.rs": "40d5a7a5324c6e8cd052b7902bc37e4e608fbb82f4308284f251092dd282ca57",
+    "crates/zen-agent-adapters/tests/v0201_memory_reliability_smoke.rs": "fc04e573ff96d51913cd934c5f0b61c64c0cdc9a5386eec507971035eb687dd5",
+    "crates/zen-agent-app/src/app/composition.rs": "b6883aa9f5c89a9e7c0aee9e76f5578cdd9cafe901673847668d0683ca37fcae",
+    "crates/zen-agent-app/src/app/mod.rs": "aff3696292f399ac793701402927f3e5d571a102b342fcb104a40c0c1a746faa",
+    "crates/zen-agent-app/src/app/context_signal.rs": "ffa723a04cf5ec93fd9c1b8b6cdb4f5199bf8550adf900c4826ab6bd08cd9b7a",
+    "crates/zen-agent-app/src/app/services/prompt_context.rs": "952ee36bb5dbd564d09cb1c666664c4b9e9b3f12cf7b0b2a95afc058159b8e33",
+    "crates/zen-agent-app/src/memory/workflow/recall_execution.rs": "aa0664e849de8c5b9b414873e5e2d06ca06339f8a363c6132dda041e53c646a3",
+    "crates/zen-agent-app/src/session/workflow/replay.rs": "38af2fddd17cada5f6ff7d360bb56fa57f29d68ea6c791eb27cf0839bcdd74fe",
+    "crates/zen-agent-app/src/session/workflow/submit_prompt.rs": "667f31199693eb07efcb297a573c703a97fbefdb0c032fa98a26b6482cc4074b",
+    "crates/zen-agent-app/tests/v0201_memory_recall_evidence_smoke.rs": "d67bba7bfafc8d8bf9e447701256678b6c708352b196cddd4248ce54109dd7e3",
+    "crates/zen-agent-domain/src/runtime_event.rs": "5c123b99bcce6d31ce39051c4976293413eec21c12142df4398b4901dd942484"
+  },
+  "cargo_lock_sha256": "af1a1a841313c51bb7165fcfbf5148b9742b51e4d52a3988706cb88574fdb9c9",
+  "real_sqlite_corpus": {
+    "cases": 24,
+    "passed": 24,
+    "critical_passed": 14,
+    "other_passed": 10
+  },
+  "release_blockers": [
+    "stable v0.20.0 integration baseline absent",
+    "Windows/Linux/Docker protected qualification not run on current candidate",
+    "whole-workspace exploratory gate was not green"
+  ],
+  "code_git_blob_sha256": {
+    "crates/zen-agent-adapters/src/sqlite/memory_store.rs": "234dc65713ad8dfc57e62fe53853fb30ddd53cfcb983e2fc280cd17ab50c7865",
+    "crates/zen-agent-adapters/src/sqlite/mod.rs": "9a93b2f3fb12193e398067d63ca02904387e6bcde287c5839c95073a00f06a3e",
+    "crates/zen-agent-adapters/src/sqlite/runtime_event_store.rs": "40d5a7a5324c6e8cd052b7902bc37e4e608fbb82f4308284f251092dd282ca57",
+    "crates/zen-agent-adapters/tests/v0201_memory_reliability_smoke.rs": "fc04e573ff96d51913cd934c5f0b61c64c0cdc9a5386eec507971035eb687dd5",
+    "crates/zen-agent-app/src/app/composition.rs": "b6883aa9f5c89a9e7c0aee9e76f5578cdd9cafe901673847668d0683ca37fcae",
+    "crates/zen-agent-app/src/app/mod.rs": "aff3696292f399ac793701402927f3e5d571a102b342fcb104a40c0c1a746faa",
+    "crates/zen-agent-app/src/app/context_signal.rs": "ffa723a04cf5ec93fd9c1b8b6cdb4f5199bf8550adf900c4826ab6bd08cd9b7a",
+    "crates/zen-agent-app/src/app/services/prompt_context.rs": "952ee36bb5dbd564d09cb1c666664c4b9e9b3f12cf7b0b2a95afc058159b8e33",
+    "crates/zen-agent-app/src/memory/workflow/recall_execution.rs": "aa0664e849de8c5b9b414873e5e2d06ca06339f8a363c6132dda041e53c646a3",
+    "crates/zen-agent-app/src/session/workflow/replay.rs": "38af2fddd17cada5f6ff7d360bb56fa57f29d68ea6c791eb27cf0839bcdd74fe",
+    "crates/zen-agent-app/src/session/workflow/submit_prompt.rs": "7eb5d2348824a6ed685b5957aa4f38193ff7bba88e740e61d899f01e0282ea69",
+    "crates/zen-agent-app/tests/v0201_memory_recall_evidence_smoke.rs": "d67bba7bfafc8d8bf9e447701256678b6c708352b196cddd4248ce54109dd7e3",
+    "crates/zen-agent-domain/src/runtime_event.rs": "5c123b99bcce6d31ce39051c4976293413eec21c12142df4398b4901dd942484"
+  },
+  "diff_check": {
+    "exit_code": 0
+  },
+  "ignored": [
+    "app lib: M4 Docker live environment",
+    "app lib: M5 Docker live environment",
+    "v0192_m2_recall_quality_corpus: explicit release-profile latency evidence"
+  ]
+}

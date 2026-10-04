@@ -1,6 +1,6 @@
 # v0.20.1 — Memory Reliability Fixes
 
-日期：2026-10-04。状态：M1—M5 记忆修复已完成本机开发验证，正式资格待集成，`release_ready=false`。
+原方案日期：2026-10-04；复审修正日期：2026-10-05。当前复审修正本机验证 819 passed、0 failed、3 ignored，正式资格待集成，`release_ready=false`。
 
 ## 文档入口
 
@@ -10,6 +10,7 @@
 - [最终开发验证记录](2026-10-04-zen-agent-v0.20.1-validation-notes.md)
 - [15项修复收尾与发布阻断](2026-10-04-zen-agent-v0.20.1-release-closure.md)
 - [机器可读本机验证摘要](v0201-local-validation.json)
+- [复审修正验证摘要（2026-10-05）](v0201-review-validation.json)
 - [数据库升级与恢复说明](memory-migration-operations.md)
 - [审评基线与原始证据](2026-10-04-zen-agent-memory-review-baseline.md)
 
@@ -53,7 +54,9 @@
 
 ## 发布阻断项
 
-- M5记忆聚焦809 passed、0 failed、3 ignored；全量探索退出101，其余阻断详见validation notes。审评时162项旧smoke不能替代新增反例。
+复审后重新验证 MR08/MR09/MR14，以及 MR03/MR10/MR13 的边界：预算筛选后才生成 evidence/Shadow diff，Legacy 读取失败保留真实 runtime，空查询/无命中/通道不可用准确分类，USER accepted importance 跨工作区一致，FTS 不以行数相同替代 identity 覆盖，Shadow 比较事件单独降级。当前结果以复审修正摘要为准；旧 809/0/3 仅是 8ffbd161 检查点的历史记录。修正提交 `3840d63a` 已保存在主工作区；摘要用提交身份和逐文件 SHA-256 绑定实际测试源。
+
+- 本轮记忆聚焦819 passed、0 failed、3 ignored；M5历史结果809/0/3保留。全量探索退出101，其余阻断详见validation notes。审评时162项旧smoke不能替代新增反例。
 - 当前 v0.20.0 尚处于 alpha 源版本；不能宣布 v0.20.1 已具备正式发行基线。
 - 数据库迁移必须有一致性备份、重复执行和失败回滚证据；不可将已覆盖的历史候选当作自动恢复。
 - 任何必需资格测试未执行或失败、版本/提交/配置变化后证据失效，均保持 `release_ready=false`。
