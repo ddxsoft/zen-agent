@@ -257,12 +257,14 @@ impl SqliteRuntimeStateStore {
             .fetch_one(&self.pool)
             .await?
             .get::<i64, _>("count");
-        let indexed = sqlx::query("SELECT COUNT(*) AS count FROM memory_fts")
+        let indexed = sqlx::query("SELECT COUNT(*) AS count, COUNT(DISTINCT f.memory_id) AS distinct_count, COALESCE(SUM(m.memory_id IS NULL), 0) AS orphan_count FROM memory_fts f LEFT JOIN memories m ON m.memory_id = f.memory_id")
             .fetch_one(&self.pool)
             .await?
-            .get::<i64, _>("count");
+            ;
         Ok(metadata.get::<i64, _>("schema_version") == 1
             && metadata.get::<i64, _>("covered_memory_count") == total
-            && indexed == total)
+            && indexed.get::<i64, _>("count") == total
+            && indexed.get::<i64, _>("distinct_count") == total
+            && indexed.get::<i64, _>("orphan_count") == 0)
     }
 }

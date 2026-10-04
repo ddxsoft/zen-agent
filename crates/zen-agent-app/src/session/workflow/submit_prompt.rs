@@ -873,6 +873,7 @@ fn assemble_replay_messages_with_trace_and_sections(
             | RuntimeEventKind::ProviderCostEstimated
             | RuntimeEventKind::TaskStateChanged
             | RuntimeEventKind::ContextSignalEmitted
+            | RuntimeEventKind::MemoryRecallShadowCompared
             | RuntimeEventKind::ContextFinalGuardEvaluated
             | RuntimeEventKind::TurnCancelled
             | RuntimeEventKind::ProviderErrorClassified

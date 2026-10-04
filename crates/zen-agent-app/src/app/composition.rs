@@ -5781,14 +5781,10 @@ impl RuntimeArchitecture {
         task_id: &TaskId,
         trace: &PromptAssemblyTrace,
     ) -> anyhow::Result<()> {
-        self.append_runtime_event(
+        self.append_context_signal_with_shadow_evidence(
             session_id,
             next_sequence_no,
-            RuntimeEventKind::ContextSignalEmitted,
-            serde_json::to_string(&PromptExecutionWorkflow::context_signal_emitted_payload(
-                task_id.0.to_string(),
-                trace,
-            ))?,
+            PromptExecutionWorkflow::context_signal_emitted_payload(task_id.0.to_string(), trace),
         )
         .await?;
         self.append_reduction_metric_sample_from_trace(session_id, task_id, trace)

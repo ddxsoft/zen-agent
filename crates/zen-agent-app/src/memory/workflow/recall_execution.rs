@@ -15,6 +15,7 @@ pub(crate) struct MemoryRecallExecution {
     pub fusion: Option<RecallFusionShadowReport>,
     pub gate: Option<RecallGateOutput>,
     pub selection: Option<RecallSelectionOutput>,
+    pub legacy_budget_excluded: u32,
     pub score_revision: u16,
     pub shadow: Option<MemoryRecallShadowDiff>,
     pub note: Option<String>,
@@ -43,6 +44,12 @@ impl MemoryRecallExecution {
             counts.insert(
                 zen_agent_domain::RecallDecisionReason::Selected,
                 self.outcome.results.len() as u32,
+            );
+        }
+        if self.legacy_budget_excluded > 0 {
+            counts.insert(
+                zen_agent_domain::RecallDecisionReason::RetrievalBudgetExceeded,
+                self.legacy_budget_excluded,
             );
         }
         RecallEvidence {
@@ -113,7 +120,7 @@ pub(crate) enum MemoryRecallShadowFailure {
 }
 
 impl MemoryRecallShadowFailure {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Timeout => "timeout",
             Self::ExecutionFailed => "execution_failed",
@@ -188,6 +195,7 @@ pub(crate) const OPTIONAL_RECALL_TIMEOUT: std::time::Duration = std::time::Durat
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MemoryVectorGateStatus {
+    NotEvaluated,
     DisabledByPolicy,
     Allowed,
     PreflightFailed(MemoryVectorPreflightFailure),
@@ -202,6 +210,7 @@ pub(crate) enum MemoryVectorGateStatus {
 impl MemoryVectorGateStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::NotEvaluated => "not_evaluated",
             Self::DisabledByPolicy => "disabled_by_policy",
             Self::Allowed => "allowed",
             Self::PreflightFailed(MemoryVectorPreflightFailure::QualityUnavailable) => {
@@ -280,6 +289,7 @@ mod tests {
             fusion: None,
             gate: None,
             selection: None,
+            legacy_budget_excluded: 0,
             score_revision: 1,
             shadow: None,
             note: None,

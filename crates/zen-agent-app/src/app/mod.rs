@@ -1,5 +1,6 @@
 pub(crate) mod calibration_rollout;
 pub(crate) mod composition;
+mod context_signal;
 pub(crate) mod contracts;
 pub(crate) mod coordinator;
 pub(crate) mod core_types;

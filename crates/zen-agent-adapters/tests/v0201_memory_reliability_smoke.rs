@@ -293,6 +293,162 @@ fn candidate(workspace: &str, scope: MemoryScope) -> MemoryDepositionCandidate {
     .unwrap()
 }
 
+fn review_query(prompt: &str) -> MemoryRecallQuery {
+    MemoryRecallQuery {
+        workspace_id: "b".into(),
+        session_id: None,
+        scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+        prompt: prompt.into(),
+        limit: 8,
+        char_budget: 4096,
+        min_score: Some(1),
+        now: OffsetDateTime::now_utc(),
+    }
+}
+
+#[tokio::test]
+async fn review_legacy_zero_matches_distinguish_query_store_and_gate() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+    let empty = store
+        .recall_memories_for_context_with_diagnostics(review_query("!? "))
+        .await?;
+    assert_eq!(
+        empty.diagnostics.zero_match_bucket,
+        Some(MemoryRecallZeroMatchBucket::NoTerms)
+    );
+    let empty = store
+        .recall_memories_for_context_with_diagnostics(review_query("signal"))
+        .await?;
+    assert_eq!(
+        empty.diagnostics.zero_match_bucket,
+        Some(MemoryRecallZeroMatchBucket::StoreEmpty)
+    );
+    store
+        .create_memory(MemoryRecord::new_user(
+            "signal".into(),
+            "signal fact".into(),
+            OffsetDateTime::now_utc(),
+        ))
+        .await?;
+    let unrelated = store
+        .recall_memories_for_context_with_diagnostics(review_query("unrelated"))
+        .await?;
+    assert_eq!(unrelated.diagnostics.scored_count, 0);
+    assert_eq!(unrelated.diagnostics.zero_match_bucket, None);
+    let mut gated_query = review_query("signal");
+    gated_query.min_score = Some(u32::MAX);
+    let gated = store
+        .recall_memories_for_context_with_diagnostics(gated_query)
+        .await?;
+    assert!(gated.diagnostics.scored_count > 0);
+    assert_eq!(
+        gated.diagnostics.zero_match_bucket,
+        Some(MemoryRecallZeroMatchBucket::BelowMinScore)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_user_accepted_importance_is_global_but_workspace_importance_is_scoped() -> Result<()>
+{
+    let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+    let mut ids = Vec::new();
+    for scope in [MemoryScope::User, MemoryScope::Workspace] {
+        let mut c = candidate("a", scope.clone());
+        let m = if scope == MemoryScope::User {
+            MemoryRecord::new_user(
+                c.title_preview.clone(),
+                c.content_preview.clone(),
+                OffsetDateTime::now_utc(),
+            )
+        } else {
+            MemoryRecord::new_workspace(
+                "a".into(),
+                c.title_preview.clone(),
+                c.content_preview.clone(),
+                OffsetDateTime::now_utc(),
+            )
+        };
+        c.state = MemoryDepositionState::Accepted;
+        c.accepted_memory_id = Some(m.memory_id.clone());
+        c.importance_signal = Some(MemoryImportanceSignal::ExplicitUserEdict);
+        ids.push(m.memory_id.clone());
+        store
+            .admit_memory_deposition(MemoryDepositionAdmission {
+                candidate: c,
+                accepted_memory: Some(m),
+            })
+            .await?;
+    }
+    assert_eq!(
+        store
+            .list_accepted_memory_importance("a", &ids)
+            .await?
+            .len(),
+        2
+    );
+    let global = store.list_accepted_memory_importance("b", &ids).await?;
+    assert_eq!(global.len(), 1);
+    assert_eq!(global[0].memory_id, ids[0]);
+    assert_eq!(
+        global[0].importance_signal,
+        MemoryImportanceSignal::ExplicitUserEdict
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_fts_count_parity_does_not_hide_missing_and_orphaned_identity() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite://{}",
+        dir.path()
+            .join("fts.sqlite")
+            .to_string_lossy()
+            .replace('\\', "/")
+    );
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    let m = store
+        .create_memory(MemoryRecord::new_user(
+            "signal".into(),
+            "signal fact".into(),
+            OffsetDateTime::now_utc(),
+        ))
+        .await?;
+    store
+        .run_due_maintenance_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+    let raw = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::query("UPDATE memory_fts SET memory_id = 'orphan'")
+        .execute(&raw)
+        .await?;
+    let batch = store
+        .load_fts_recall_channel(RecallChannelRequest::for_query(review_query("signal")))
+        .await?;
+    assert_eq!(
+        batch.degraded_reason,
+        Some(RecallChannelDegradedReason::FtsIndexNotReady)
+    );
+    let reopened = SqliteRuntimeStateStore::connect(&url).await?;
+    assert!(
+        reopened
+            .run_due_maintenance_jobs_once(OffsetDateTime::now_utc())
+            .await?
+            > 0
+    );
+    let batch = reopened
+        .load_fts_recall_channel(RecallChannelRequest::for_query(review_query("signal")))
+        .await?;
+    assert_eq!(batch.degraded_reason, None);
+    assert_eq!(batch.hits[0].identity.0, m.memory_id);
+    let orphan_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM memory_fts WHERE memory_id = 'orphan'")
+            .fetch_one(&raw)
+            .await?;
+    assert_eq!(orphan_count, 0);
+    Ok(())
+}
+
 #[tokio::test]
 async fn migration_backs_up_legacy_rows_and_preserves_identity() -> Result<()> {
     use sqlx::Row;

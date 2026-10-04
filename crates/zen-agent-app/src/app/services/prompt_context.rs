@@ -117,11 +117,49 @@ impl PromptContextService {
         if runtime.effective_production == RecallProductionPath::Normalized {
             return self.recall_normalized_memories_for_prompt(query).await;
         }
-        let lexical = self
+        let lexical = match self
             .deps
             .memories
             .recall_memories_for_context_with_diagnostics(query.clone())
-            .await?;
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(_) => {
+                let status = MemoryRecallExecutionStatus::AuthoritativeStoreFailed;
+                return Ok(MemoryRecallExecution {
+                    outcome: MemoryRecallOutcome {
+                        results: Vec::new(),
+                        diagnostics: zen_agent_domain::MemoryRecallDiagnostics {
+                            active_channels: Vec::new(),
+                            execution_status: Some(status),
+                            adapter_path:
+                                zen_agent_domain::MemoryRecallAdapterPath::KeywordFallback,
+                            candidate_count: 0,
+                            scored_count: 0,
+                            post_min_score_count: 0,
+                            selected_count: 0,
+                            zero_match_bucket: None,
+                            degraded_reason: Some(
+                                zen_agent_domain::MemoryRecallDegradedReason::StoreErrorFallback,
+                            ),
+                        },
+                    },
+                    runtime,
+                    vector_gate: MemoryVectorGateStatus::NotEvaluated,
+                    active_channels: Vec::new(),
+                    status,
+                    fusion: None,
+                    gate: None,
+                    selection: None,
+                    legacy_budget_excluded: 0,
+                    score_revision: 1,
+                    shadow: None,
+                    note: Some("fallback_without_memory".into()),
+                    vector_candidate_count: None,
+                    vector_selected_count: None,
+                });
+            }
+        };
         let channels = match lexical.diagnostics.adapter_path {
             zen_agent_domain::MemoryRecallAdapterPath::Fts => {
                 vec![zen_agent_domain::RecallChannel::Fts]
@@ -199,6 +237,19 @@ impl PromptContextService {
                 self.context_policy.memory_recall_limit,
             )
             .await;
+        // Finalize production selection before evidence and the Shadow comparison.
+        // Keep Legacy's existing order and oversized-record skip behavior.
+        let before_budget = outcome.results.len();
+        outcome.results = select_memory_recall_results_for_prompt(
+            std::mem::take(&mut outcome.results),
+            query.char_budget,
+        );
+        let legacy_budget_excluded = (before_budget - outcome.results.len()) as u32;
+        outcome.diagnostics.selected_count = outcome.results.len() as u32;
+        if before_budget > 0 && outcome.results.is_empty() {
+            outcome.diagnostics.zero_match_bucket =
+                Some(MemoryRecallZeroMatchBucket::BudgetExhausted);
+        }
         let vector_selected_count = vector_candidate_count.map(|_| {
             outcome
                 .results
@@ -222,6 +273,7 @@ impl PromptContextService {
             fusion: None,
             gate: None,
             selection: None,
+            legacy_budget_excluded,
             score_revision: 1,
             shadow: None,
             note,
@@ -404,6 +456,7 @@ impl PromptContextService {
                     RecallChannelDegradedReason::IoTimeout
                         | RecallChannelDegradedReason::IoFailure
                         | RecallChannelDegradedReason::Unsupported
+                        | RecallChannelDegradedReason::FtsIndexNotReady
                 )
             )
         };
@@ -633,6 +686,7 @@ impl PromptContextService {
             fusion: Some(fusion.report),
             gate: Some(gate),
             selection: Some(selection),
+            legacy_budget_excluded: 0,
             score_revision: policy.scoring_revision,
             shadow: None,
             note,
@@ -699,8 +753,7 @@ impl PromptContextSources for PromptContextService {
                 recall_evidence = Some(execution.evidence());
                 let vector_count = execution.vector_candidate_count;
                 let vector_selected = execution.vector_selected_count;
-                let policy_enabled =
-                    execution.vector_gate != MemoryVectorGateStatus::DisabledByPolicy;
+                let policy_enabled = self.context_policy.hybrid_recall_enabled;
                 let vector_failure = execution.vector_gate.as_str().to_owned();
                 let mut source = build_memory_recall_source_data(
                     execution.outcome,
@@ -1004,7 +1057,9 @@ fn build_memory_recall_source_data(
             }
             .as_note_str()
             .to_owned(),
-            memory_recall_error: None,
+            memory_recall_error: (outcome.diagnostics.execution_status
+                == Some(MemoryRecallExecutionStatus::AuthoritativeStoreFailed))
+            .then_some(MemoryFailureCategory::Store),
             memory_recall_note: note_override.unwrap_or_else(|| "no_recall_matches".to_owned()),
             memory_recall_summary: None,
             memory_recall_citations: Vec::new(),
@@ -1773,6 +1828,134 @@ mod tests {
         Ok(())
     }
     #[tokio::test]
+    async fn review_unready_fts_and_failed_keyword_are_all_channels_failed() -> Result<()> {
+        let mut store = v0201_lexical_fixture();
+        store.raw_error = true;
+        store.fts_not_ready = true;
+        let service = prompt_context_service_with_rollout(
+            Arc::new(store),
+            RecallRolloutPolicy::release_default(),
+        );
+        let execution = service.recall_memories_for_prompt(v0201_query()).await?;
+        assert_eq!(
+            execution.status,
+            MemoryRecallExecutionStatus::AllChannelsFailed
+        );
+        assert_eq!(execution.outcome.diagnostics.zero_match_bucket, None);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn review_global_user_importance_reranks_and_local_committed_tag_precedes() -> Result<()>
+    {
+        use zen_agent_adapters::SqliteRuntimeStateStore;
+        use zen_agent_domain::*;
+        for rollout in [
+            RecallRolloutPolicy::default(),
+            RecallRolloutPolicy {
+                configured_mode: RecallRolloutMode::Shadow,
+                canary_basis_points: 0,
+                kill_switch: false,
+            },
+            RecallRolloutPolicy {
+                configured_mode: RecallRolloutMode::Canary,
+                canary_basis_points: 0,
+                kill_switch: false,
+            },
+            RecallRolloutPolicy {
+                configured_mode: RecallRolloutMode::ReleaseDefault,
+                canary_basis_points: 0,
+                kill_switch: true,
+            },
+            RecallRolloutPolicy::release_default(),
+        ] {
+            let store = Arc::new(SqliteRuntimeStateStore::connect("sqlite::memory:").await?);
+            let now = OffsetDateTime::UNIX_EPOCH;
+            let mut preferred =
+                MemoryRecord::new_user("release".into(), "release fact".into(), now);
+            preferred.memory_id = MemoryId(Uuid::from_u128(2));
+            let mut competitor = preferred.clone();
+            competitor.memory_id = MemoryId(Uuid::from_u128(1));
+            store.create_memory(competitor.clone()).await?;
+            let mut c = MemoryDepositionCandidate::new(
+                "workspace-a".into(),
+                MemoryScope::User,
+                MemoryDepositionKind::Decision,
+                MemoryDepositionSource::RuntimeEventRange,
+                String::new(),
+                preferred.title.clone(),
+                preferred.content.clone(),
+                "high".into(),
+                now,
+            )?;
+            c.state = MemoryDepositionState::Accepted;
+            c.accepted_memory_id = Some(preferred.memory_id.clone());
+            c.importance_signal = Some(MemoryImportanceSignal::ExplicitUserEdict);
+            store
+                .admit_memory_deposition(MemoryDepositionAdmission {
+                    candidate: c,
+                    accepted_memory: Some(preferred.clone()),
+                })
+                .await?;
+            let mut service =
+                prompt_context_service_with_rollout(Arc::new(FakeMemoryStore::default()), rollout);
+            service.deps.memories = store.clone();
+            service.deps.memory_deposition = store.clone();
+            service.context_policy.memory_recall_limit = 1;
+            let mut query = v0201_query();
+            query.workspace_id = "workspace-b".into();
+            query.scopes = vec![MemoryScope::User];
+            let before = service.recall_memories_for_prompt(query.clone()).await?;
+            assert_eq!(
+                before.outcome.results[0].record.memory_id,
+                preferred.memory_id
+            );
+            assert_eq!(
+                before.outcome.results[0]
+                    .score_breakdown
+                    .as_ref()
+                    .unwrap()
+                    .importance_boost,
+                8
+            );
+            let mut low = MemoryImportanceRecord::new_proposal(
+                query.workspace_id.clone(),
+                preferred.memory_id.clone(),
+                MemoryImportanceTag::Low,
+                MemoryImportanceSignal::StableWorkspaceDecision,
+                MemoryImportanceSource::OperatorOverride,
+                now,
+            )?;
+            low.review_state = MemoryImportanceReviewState::Committed;
+            store.persist_memory_importance_record(low).await?;
+            let overridden = service.recall_memories_for_prompt(query.clone()).await?;
+            assert_eq!(
+                overridden.outcome.results[0]
+                    .score_breakdown
+                    .as_ref()
+                    .unwrap()
+                    .importance_boost,
+                4
+            );
+            let mut medium = MemoryImportanceRecord::new_proposal(
+                query.workspace_id.clone(),
+                competitor.memory_id.clone(),
+                MemoryImportanceTag::Medium,
+                MemoryImportanceSignal::RepeatedToolFailure,
+                MemoryImportanceSource::OperatorOverride,
+                now,
+            )?;
+            medium.review_state = MemoryImportanceReviewState::Committed;
+            store.persist_memory_importance_record(medium).await?;
+            let after = service.recall_memories_for_prompt(query).await?;
+            assert_eq!(after.outcome.results.len(), 1);
+            assert_eq!(
+                after.outcome.results[0].record.memory_id,
+                competitor.memory_id
+            );
+        }
+        Ok(())
+    }
+    #[tokio::test]
     async fn v0201_shadow_failure_and_timeout_preserve_production() -> Result<()> {
         for timeout in [false, true] {
             let mut store = v0201_lexical_fixture();
@@ -2157,6 +2340,19 @@ mod tests {
         );
         assert_eq!(loaded.memory_recall_note, "fallback_without_memory");
         assert_eq!(loaded.profile_facts, vec![expected_fact]);
+        let recall = loaded
+            .recall_evidence
+            .expect("actual failed execution evidence");
+        assert_eq!(
+            recall.execution_status,
+            Some(MemoryRecallExecutionStatus::AuthoritativeStoreFailed)
+        );
+        assert_eq!(
+            recall.origin,
+            zen_agent_domain::RecallEvidenceOrigin::ActualExecution
+        );
+        assert!(!recall.fusion_counts_observed);
+        assert_eq!(recall.production_path, RecallProductionPath::Legacy);
         Ok(())
     }
 
@@ -2509,6 +2705,7 @@ mod tests {
         context_records_error: bool,
         quality_delay: bool,
         raw_error: bool,
+        fts_not_ready: bool,
         raw_delay: bool,
         raw_invalid: bool,
         authoritative_error: bool,
@@ -2529,6 +2726,7 @@ mod tests {
                 context_records_error: false,
                 quality_delay: false,
                 raw_error: false,
+                fts_not_ready: false,
                 raw_delay: false,
                 raw_invalid: false,
                 authoritative_error: false,
@@ -2549,6 +2747,7 @@ mod tests {
                 context_records_error: false,
                 quality_delay: false,
                 raw_error: false,
+                fts_not_ready: false,
                 raw_delay: false,
                 raw_invalid: false,
                 authoritative_error: false,
@@ -2583,6 +2782,17 @@ mod tests {
             _request: RecallChannelRequest,
         ) -> Result<RecallChannelBatch> {
             self.raw_fts_calls.fetch_add(1, Ordering::SeqCst);
+            if self.fts_not_ready {
+                return Ok(RecallChannelBatch {
+                    channel: RecallChannel::Fts,
+                    hits: Vec::new(),
+                    scanned_count: 0,
+                    truncated: false,
+                    degraded_reason: Some(
+                        zen_agent_domain::RecallChannelDegradedReason::FtsIndexNotReady,
+                    ),
+                });
+            }
             if self.raw_delay {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             }

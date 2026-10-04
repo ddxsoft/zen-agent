@@ -430,13 +430,17 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
                 scored_count,
                 post_min_score_count,
                 selected_count: 0,
-                zero_match_bucket: results.is_empty().then_some(if candidates.is_empty() {
-                    MemoryRecallZeroMatchBucket::StoreEmpty
+                zero_match_bucket: if !results.is_empty() {
+                    None
                 } else if terms.is_empty() {
-                    MemoryRecallZeroMatchBucket::NoTerms
+                    Some(MemoryRecallZeroMatchBucket::NoTerms)
+                } else if candidates.is_empty() {
+                    Some(MemoryRecallZeroMatchBucket::StoreEmpty)
+                } else if scored_count > 0 {
+                    Some(MemoryRecallZeroMatchBucket::BelowMinScore)
                 } else {
-                    MemoryRecallZeroMatchBucket::BelowMinScore
-                }),
+                    None
+                },
                 degraded_reason: fallback,
             },
             results,
@@ -857,6 +861,12 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
 impl MemoryFtsMaintenancePort for SqliteRuntimeStateStore {
     async fn backfill_memory_fts(&self, limit: usize) -> Result<MemoryFtsBackfillStatus> {
         let mut tx = self.pool.begin().await?;
+        // Historical indexes can have orphaned or duplicate identities even when
+        // their row count matches the authoritative store. Repair those first.
+        sqlx::query("DELETE FROM memory_fts WHERE NOT EXISTS (SELECT 1 FROM memories WHERE memories.memory_id = memory_fts.memory_id)")
+            .execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM memory_fts WHERE rowid NOT IN (SELECT MIN(rowid) FROM memory_fts GROUP BY memory_id)")
+            .execute(&mut *tx).await?;
         let rows = sqlx::query(
             "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE NOT EXISTS (SELECT 1 FROM memory_fts WHERE memory_fts.memory_id = memories.memory_id) ORDER BY memory_id ASC LIMIT ?1",
         )
@@ -1639,18 +1649,21 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
 
         let mut builder = QueryBuilder::new(
             r#"
-            SELECT accepted_memory_id, scope, importance_signal
-            FROM memory_deposition_candidates
-            WHERE workspace_id = 
+            SELECT c.accepted_memory_id, c.scope, c.importance_signal
+            FROM memory_deposition_candidates c
+            JOIN memories m ON m.memory_id = c.accepted_memory_id AND m.scope = c.scope
+            WHERE (m.scope = 'USER' OR (c.workspace_id =
             "#,
         );
         builder.push_bind(workspace_id);
+        builder.push(" AND m.workspace_id = ");
+        builder.push_bind(workspace_id);
         builder.push(
             r#"
-              AND state = 'accepted'
-              AND accepted_memory_id IS NOT NULL
-              AND importance_signal IS NOT NULL
-              AND accepted_memory_id IN (
+              )) AND c.state = 'accepted'
+              AND c.accepted_memory_id IS NOT NULL
+              AND c.importance_signal IS NOT NULL
+              AND c.accepted_memory_id IN (
             "#,
         );
         let mut separated = builder.separated(", ");
@@ -1659,7 +1672,7 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
         }
         separated.push_unseparated(
             r#")
-            ORDER BY updated_at DESC, candidate_id DESC
+            ORDER BY c.updated_at DESC, c.candidate_id DESC
             "#,
         );
 
