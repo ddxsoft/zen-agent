@@ -1,0 +1,76 @@
+{
+  "schema_revision": 1,
+  "date": "2026-10-04",
+  "source_commit": "8ffbd1618bc1d905f032aa8e5e84b8c82cbbbbad",
+  "source_version": "0.20.0-alpha.1",
+  "platform": "Windows/MSVC local",
+  "release_ready": false,
+  "environment": {
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0",
+    "ZEN_MEMORY_CAPTURE_RESULT": "unset",
+    "ZEN_MEMORY_FREEZE_BASELINE": "unset"
+  },
+  "focused": {
+    "exit_code": 0,
+    "command_count": 10,
+    "result_groups": 40,
+    "passed": 809,
+    "failed": 0,
+    "ignored": 3,
+    "commands": [
+      "cargo test -p zen-agent-app --lib --test v0201_memory_reliability_smoke --test v0201_memory_recall_quality --test v0201_memory_recall_evidence_smoke --test memory_context_smoke --test background_job_runtime_smoke --test background_job_recovery_smoke --test v0192_m1_recall_characterization_smoke --test v0192_m2_recall_scoring_smoke --test v0192_m2_recall_quality_corpus --test v0192_m2_recall_rollout_smoke --test recall_fusion_shadow_smoke --test v0192_m4_context_evidence_runtime_smoke --test v0192_m4_context_evidence_characterization_smoke --test v0192_m4_context_evidence_snapshot_smoke --test diagnostics_runtime_smoke --test tool_turn_loop_smoke --test v0192_m6_integrated_qualification_smoke --test v0200_m6_ingress_origin_policy -q -j 1",
+      "cargo test -p zen-agent-adapters --lib --test sqlite_memory_runtime_smoke --test v0201_memory_reliability_smoke --test v0201_memory_migration_smoke --test sqlite_context_evidence_compat_smoke --test sqlite_background_job_runtime_smoke -q -j 1",
+      "cargo test -p zen-agent-domain --lib --test memory_domain_smoke --test v0201_memory_reliability_smoke --test memory_recall_scoring_domain_smoke --test memory_recall_fusion_domain_smoke --test v0192_m4_context_evidence_contract --test v0192_m4_context_evidence_wire_smoke -q -j 1",
+      "cargo test -p zen-agent-client --lib --test v0192_m4_context_evidence_client_smoke -q -j 1",
+      "cargo test -p zen-agent-ports --test memory_ports_smoke -q -j 1",
+      "cargo test -p zen-agent-acp --test v0_15_3_boundary_smoke -q -j 1",
+      "cargo test -p zen-agent-app --test runtime_architecture_smoke composition_root_does_not_own_long_runtime_workflows_after_m4 -q -j 1",
+      "cargo test -p zen-agent-service --test release_closure_smoke v0_8_4_release_validation_covers_recall_quality_and_bounded_linkage_surfaces -q -j 1",
+      "cargo test -p zen-agent-service --test grpc_smoke memory_ -q -j 1",
+      "cargo test -p zen-agent-service --test grpc_smoke grpc_aggregated_diagnostics_returns_goal_evidence_graph -q -j 1"
+    ],
+    "log_path": "target/v0201-m5-final-focused.log",
+    "log_sha256": "a2f7f4afc4db33d4f4479a052a51c536035425c8d4b4b889a0763884bf288120"
+  },
+  "ignored": [
+    "app lib: M4 Docker live environment",
+    "app lib: M5 Docker live environment",
+    "v0192_m2_recall_quality_corpus: explicit release-profile latency evidence"
+  ],
+  "format": {
+    "packages": 18,
+    "failed": 0,
+    "method": "cargo fmt -p <package> -- --check",
+    "log_sha256": "f517a07e9c21893ec5d106377dad767dffed035714a64e988dd05ecb94aa6fe9"
+  },
+  "diff_check": {
+    "exit_code": 0
+  },
+  "exploratory_workspace": {
+    "exit_code": 101,
+    "passed": 5299,
+    "failed": 30,
+    "ignored": 13,
+    "failed_targets": 24,
+    "source_state": "M5 exploratory working tree; subsequent fixes verified by focused run; not final source failure count",
+    "command": "cargo test --workspace --no-fail-fast -q -j 1",
+    "log_path": "target/v0201-workspace.log",
+    "log_sha256": "84d3b67234cc21a5e61d4c9bd003dac5c0b8d08592213ed8d3cc7bad621d8a6b"
+  },
+  "corpus": {
+    "cases": 24,
+    "correct": 24,
+    "critical_correct": 14,
+    "other_correct": 10,
+    "baseline_source_commit": "4cf53e0d",
+    "native_revision": 2,
+    "scoring_revision": 3
+  },
+  "cargo_lock_raw_sha256": "af1a1a841313c51bb7165fcfbf5148b9742b51e4d52a3988706cb88574fdb9c9",
+  "qualification_pending": [
+    "stable v0.20.0 integration and final version identity",
+    "full workspace required gates",
+    "Windows/Linux/Docker sandbox and approval protected-runner evidence"
+  ]
+}
